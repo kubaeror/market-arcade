@@ -220,8 +220,20 @@ impl World {
     ///
     /// Returns [`WorldError::QuestNotFound`], [`WorldError::ChoiceRequired`]
     /// or [`WorldError::QuestNotCompleted`].
-    #[allow(clippy::too_many_lines)]
     pub fn claim_quest(
+        &mut self,
+        profile_id: &str,
+        quest_id: &str,
+        now_ms: i64,
+    ) -> Result<ClaimOutcome, WorldError> {
+        let mut trial = self.clone();
+        let outcome = trial.claim_quest_inner(profile_id, quest_id, now_ms)?;
+        *self = trial;
+        Ok(outcome)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn claim_quest_inner(
         &mut self,
         profile_id: &str,
         quest_id: &str,
@@ -244,8 +256,8 @@ impl World {
             .player_progression(profile_id)
             .and_then(|state| state.quests.get(quest_id))
             .map(|record| record.status);
-        let status = match status {
-            Some(QuestStatus::Completed) => QuestStatus::Completed,
+        match status {
+            Some(QuestStatus::Completed) => {}
             Some(QuestStatus::ChoiceRequired) => return Err(WorldError::ChoiceRequired),
             Some(QuestStatus::Active) => {
                 let _ = refresh_quest_internal(self, profile_id, quest_id, now_ms);
@@ -254,7 +266,7 @@ impl World {
                     .and_then(|state| state.quests.get(quest_id))
                     .map(|record| record.status);
                 match refreshed {
-                    Some(QuestStatus::Completed) => QuestStatus::Completed,
+                    Some(QuestStatus::Completed) => {}
                     Some(QuestStatus::ChoiceRequired) => return Err(WorldError::ChoiceRequired),
                     _ => return Err(WorldError::QuestNotCompleted),
                 }
@@ -269,9 +281,17 @@ impl World {
                     "quest has no active record".to_string(),
                 ));
             }
-        };
-        let _ = status;
-        let summary = rewards::apply_rewards(self, profile_id, quest_id, &quest.rewards, now_ms)?;
+        }
+        let xp_event_type =
+            rewards::xp_event_type_for_category(&quest.category, quest.reset_group.as_deref());
+        let summary = rewards::apply_rewards(
+            self,
+            profile_id,
+            quest_id,
+            &quest.rewards,
+            xp_event_type,
+            now_ms,
+        )?;
         let world_time_ms = self.world_time_ms;
         let is_capstone = self
             .progression

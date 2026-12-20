@@ -80,6 +80,11 @@ pub struct ItemInstance {
     /// Source label (`market`, `reward`, `container`, …).
     #[serde(default)]
     pub source: String,
+    /// Preserved provenance origin source across transfers (`armory`,
+    /// `liquidation`, `market`, `vault`, …). Empty on older snapshots falls
+    /// back to `source`.
+    #[serde(default)]
+    pub origin_source: String,
     /// Order/iceberg group holding this instance in escrow, if any.
     #[serde(default)]
     pub escrow_order_id: Option<String>,
@@ -101,6 +106,24 @@ pub struct ItemInstance {
 }
 
 impl ItemInstance {
+    /// Effective provenance source for quest/trade filters.
+    #[must_use]
+    pub fn effective_origin_source(&self) -> &str {
+        if self.origin_source.is_empty() {
+            &self.source
+        } else {
+            &self.origin_source
+        }
+    }
+
+    /// Preserves the current source as provenance origin before a transfer
+    /// overwrites `source` with the new acquisition label.
+    pub fn preserve_origin_before_transfer(&mut self) {
+        if self.origin_source.is_empty() {
+            self.origin_source.clone_from(&self.source);
+        }
+    }
+
     /// Whether the instance is locked at game time `world_time_ms`.
     #[must_use]
     pub fn is_locked(&self, world_time_ms: i64) -> bool {
@@ -140,12 +163,25 @@ pub struct ItemStack {
     /// Source label.
     #[serde(default)]
     pub source: String,
+    /// Preserved provenance origin source across transfers.
+    #[serde(default)]
+    pub origin_source: String,
     /// Locker assignment (Task 6 extends lockers).
     #[serde(default)]
     pub locker_id: Option<String>,
 }
 
 impl ItemStack {
+    /// Effective provenance source for quest/trade filters.
+    #[must_use]
+    pub fn effective_origin_source(&self) -> &str {
+        if self.origin_source.is_empty() {
+            &self.source
+        } else {
+            &self.origin_source
+        }
+    }
+
     /// Whether the stack is locked at game time `world_time_ms`.
     #[must_use]
     pub fn is_locked(&self, world_time_ms: i64) -> bool {
@@ -163,6 +199,9 @@ pub struct StackLot {
     /// Proportional cost basis in cents.
     #[serde(default)]
     pub cost_basis_cents: i64,
+    /// Preserved provenance origin source of the detached stack units.
+    #[serde(default)]
+    pub origin_source: String,
 }
 
 /// All inventory primitives stored in the world snapshot.
@@ -250,6 +289,7 @@ impl crate::world::World {
                 lock_kind,
                 cost_basis_cents,
                 source: source.to_string(),
+                origin_source: source.to_string(),
                 escrow_order_id: None,
                 pattern_label: None,
                 pattern_tier: None,
@@ -303,12 +343,63 @@ impl crate::world::World {
                 "cost basis must not be negative".to_string(),
             ));
         }
+        self.mint_stack_with_origin(
+            owner_id,
+            sku,
+            qty,
+            cost_basis_total_cents,
+            source,
+            source,
+            unlock_at_ms,
+            lock_kind,
+        )
+    }
+
+    /// Mints a stack preserving a specific provenance `origin_source` while
+    /// recording `source` as the latest acquisition label.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mint_stack_with_origin(
+        &mut self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+        cost_basis_total_cents: i64,
+        source: &str,
+        origin_source: &str,
+        unlock_at_ms: Option<i64>,
+        lock_kind: Option<LockKind>,
+    ) -> Result<String, WorldError> {
+        if owner_id.trim().is_empty() || sku.trim().is_empty() {
+            return Err(WorldError::InvalidQty(
+                "owner_id and sku must not be empty".to_string(),
+            ));
+        }
+        if qty == 0 {
+            return Err(WorldError::InvalidQty(
+                "stack quantity must be positive".to_string(),
+            ));
+        }
+        if cost_basis_total_cents < 0 {
+            return Err(WorldError::InvalidQty(
+                "cost basis must not be negative".to_string(),
+            ));
+        }
+        let origin = if origin_source.is_empty() {
+            source
+        } else {
+            origin_source
+        };
         Ok(self.insert_stack(
             owner_id,
             sku,
             qty,
             cost_basis_total_cents,
             source,
+            origin,
             unlock_at_ms,
             lock_kind,
         ))
@@ -322,6 +413,7 @@ impl crate::world::World {
         qty: u64,
         cost_basis_total_cents: i64,
         source: &str,
+        origin_source: &str,
         unlock_at_ms: Option<i64>,
         lock_kind: Option<LockKind>,
     ) -> String {
@@ -345,6 +437,7 @@ impl crate::world::World {
                 unlock_at_ms,
                 lock_kind,
                 source: source.to_string(),
+                origin_source: origin_source.to_string(),
                 locker_id: None,
             },
         );
@@ -425,12 +518,18 @@ impl crate::world::World {
             if lot.qty == 0 {
                 continue;
             }
+            let origin = if lot.origin_source.is_empty() {
+                source
+            } else {
+                lot.origin_source.as_str()
+            };
             let _ = self.insert_stack(
                 owner_id,
                 &lot.sku,
                 lot.qty,
                 lot.cost_basis_cents,
                 source,
+                origin,
                 None,
                 None,
             );

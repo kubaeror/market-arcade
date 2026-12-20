@@ -161,6 +161,7 @@ impl crate::world::World {
         let unlock_at_ms = self.purchase_unlock_at_ms();
         let mut tape_ids = Vec::new();
         let mut basis_given_total = 0i64;
+        let mut sold_sources: Vec<String> = Vec::new();
 
         // Profile gives unique instances.
         for (index, id) in offer.profile_gives_instances.iter().enumerate() {
@@ -171,6 +172,10 @@ impl crate::world::World {
                         instance_id: id.clone(),
                     }
                 })?;
+                let source = instance.effective_origin_source().to_string();
+                if !source.is_empty() && !sold_sources.contains(&source) {
+                    sold_sources.push(source);
+                }
                 (instance.sku.clone(), instance.cost_basis_cents)
             };
             basis_given_total = basis_given_total.saturating_add(basis);
@@ -180,6 +185,7 @@ impl crate::world::World {
                         instance_id: id.clone(),
                     }
                 })?;
+                instance.preserve_origin_before_transfer();
                 instance.owner_id.clone_from(&partner.actor_id);
                 instance.escrow_order_id = None;
                 instance.acquired_at_ms = self.world_time_ms;
@@ -221,13 +227,28 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
-            self.apply_stack_plan(&profile_id, &line.sku, &takes)?;
-            self.mint_stack(
+            for take in &takes {
+                if let Some(stack) = self.inventory.stacks.get(&take.stack_id) {
+                    let source = stack.effective_origin_source().to_string();
+                    if !source.is_empty() && !sold_sources.contains(&source) {
+                        sold_sources.push(source);
+                    }
+                }
+            }
+            let lots = self.apply_stack_plan(&profile_id, &line.sku, &takes)?;
+            let origin = lots
+                .first()
+                .map(|lot| lot.origin_source.as_str())
+                .filter(|origin| !origin.is_empty())
+                .or_else(|| sold_sources.first().map(String::as_str))
+                .unwrap_or("exchange");
+            self.mint_stack_with_origin(
                 &partner.actor_id,
                 &line.sku,
                 line.qty,
                 value,
                 "exchange",
+                origin,
                 None,
                 None,
             )?;
@@ -266,6 +287,7 @@ impl crate::world::World {
                         instance_id: id.clone(),
                     }
                 })?;
+                instance.preserve_origin_before_transfer();
                 instance.owner_id.clone_from(&profile_id);
                 instance.escrow_order_id = None;
                 instance.acquired_at_ms = self.world_time_ms;
@@ -312,13 +334,19 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
-            self.apply_stack_plan(&partner.actor_id, &line.sku, &takes)?;
-            self.mint_stack(
+            let lots = self.apply_stack_plan(&partner.actor_id, &line.sku, &takes)?;
+            let origin = lots
+                .first()
+                .map(|lot| lot.origin_source.as_str())
+                .filter(|origin| !origin.is_empty())
+                .unwrap_or("exchange");
+            self.mint_stack_with_origin(
                 &profile_id,
                 &line.sku,
                 line.qty,
                 basis,
                 "exchange",
+                origin,
                 Some(unlock_at_ms),
                 Some(domain::enums::LockKind::Purchase),
             )?;
@@ -401,9 +429,13 @@ impl crate::world::World {
             volume.value_cents = gross;
             volume.at_ms = Some(now_ms);
             self.record_progress_event(&profile_id, volume);
+            if sold_sources.is_empty() {
+                sold_sources.push("exchange".to_string());
+            }
             let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
             profit.venue = Some("exchange".to_string());
-            profit.source = Some("exchange".to_string());
+            profit.source = sold_sources.first().cloned();
+            profit.sources.clone_from(&sold_sources);
             profit.realized_cents = realized_pnl_cents;
             profit.at_ms = Some(now_ms);
             self.record_progress_event(&profile_id, profit);

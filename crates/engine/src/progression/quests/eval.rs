@@ -211,18 +211,7 @@ pub fn apply_event_to_objective(
             }
         }
         _ => {
-            let added = if kind == ObjectiveKind::ApplySticker
-                && objective
-                    .filters
-                    .as_ref()
-                    .and_then(|filters| filters.min_sticker_count)
-                    .is_some()
-            {
-                u64::from(event.sticker_count.max(1))
-            } else {
-                event.quantity.max(1)
-            };
-            progress.count = progress.count.saturating_add(added);
+            progress.count = progress.count.saturating_add(event.quantity.max(1));
             progress.value_cents = progress
                 .value_cents
                 .saturating_add(event.value_cents.max(0));
@@ -273,20 +262,6 @@ pub fn effective_progress(
     }
     let (target_count, target_value) = scaled_targets(world, profile_id, objective);
     let mut progress = stored;
-    if kind == ObjectiveKind::HoldFloatPercent {
-        // Hold-float objectives are tracked from live state even when a stale
-        // progress snapshot exists.
-        return live_progress(world, profile_id, objective);
-    }
-    if kind == ObjectiveKind::AcquireItem {
-        return live_progress(world, profile_id, objective);
-    }
-    if matches!(
-        kind,
-        ObjectiveKind::NetWorth | ObjectiveKind::ContactTrust | ObjectiveKind::LeagueJoin
-    ) {
-        return live_progress(world, profile_id, objective);
-    }
     let done = progress_meets(progress, target_count, target_value);
     if done {
         progress.count = progress.count.max(target_count);
@@ -310,7 +285,7 @@ pub fn refresh_objectives(
             .optional_objectives
             .push(ObjectiveProgress::default());
     }
-    let mut required_done = !quest.objectives.is_empty() || quest.objectives.is_empty();
+    let mut required_done = true;
     for (index, objective) in quest.objectives.iter().enumerate() {
         let stored = record.objectives[index];
         let (progress, done) = effective_progress(world, profile_id, objective, stored);

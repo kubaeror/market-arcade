@@ -47,9 +47,19 @@ pub struct ProgressEvent {
     pub promo: bool,
     /// Mechanic/source label (`market`, `vault`, `quiet`, `container`,
     /// `armory`, `liquidation`, `trade_up`, `craft`, `wanted`, `lot`, …).
+    /// For `realized_profit` events this is the primary sold-item provenance
+    /// source, never the venue label.
     pub source: Option<String>,
+    /// All sold-item provenance sources when a realized-profit event covers
+    /// several items with different origins.
+    #[serde(default)]
+    pub sources: Vec<String>,
     /// World event kind for `witness_event` objectives.
     pub event_kind: Option<String>,
+    /// Snapshot of active world event kinds at the time the event was
+    /// recorded (used by non-witness `event_kinds` filters).
+    #[serde(default)]
+    pub active_event_kinds: Vec<String>,
     /// Container kind for `open_containers` filters.
     pub container_kind: Option<String>,
     /// Article channel for `read_article` filters.
@@ -93,7 +103,9 @@ impl ProgressEvent {
             contact: None,
             promo: false,
             source: None,
+            sources: Vec::new(),
             event_kind: None,
+            active_event_kinds: Vec::new(),
             container_kind: None,
             article_channel: None,
             quest_category: None,
@@ -159,7 +171,75 @@ impl ProgressEvent {
 }
 
 impl World {
+    /// Sets the current active world/flash/macro event kinds (Task 9 event
+    /// director hook). Replaces the previous set; `&[]` clears all. Kinds are
+    /// trimmed/deduplicated and sorted deterministically.
+    pub fn set_active_event_kinds(&mut self, kinds: &[String]) {
+        let mut next: Vec<String> = kinds
+            .iter()
+            .map(|kind| kind.trim().to_string())
+            .filter(|kind| !kind.is_empty())
+            .collect();
+        next.sort();
+        next.dedup();
+        if self.progression.active_event_kinds != next {
+            self.progression.active_event_kinds = next;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Activates one event kind while preserving other active kinds.
+    pub fn activate_event_kind(&mut self, kind: &str) {
+        let trimmed = kind.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if !self
+            .progression
+            .active_event_kinds
+            .iter()
+            .any(|active| active == trimmed)
+        {
+            self.progression
+                .active_event_kinds
+                .push(trimmed.to_string());
+            self.progression.active_event_kinds.sort();
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Deactivates one event kind.
+    pub fn deactivate_event_kind(&mut self, kind: &str) {
+        let trimmed = kind.trim();
+        let before = self.progression.active_event_kinds.len();
+        self.progression
+            .active_event_kinds
+            .retain(|active| active != trimmed);
+        if self.progression.active_event_kinds.len() != before {
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Clears all active event kinds.
+    pub fn clear_active_event_kinds(&mut self) {
+        if !self.progression.active_event_kinds.is_empty() {
+            self.progression.active_event_kinds.clear();
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Current active event kinds snapshot.
+    #[must_use]
+    pub fn active_event_kinds(&self) -> Vec<String> {
+        self.progression.active_event_kinds.clone()
+    }
+
     fn enrich_event(&self, event: &mut ProgressEvent) {
+        if event.active_event_kinds.is_empty() {
+            event
+                .active_event_kinds
+                .clone_from(&self.progression.active_event_kinds);
+        }
         if let Some(sku) = event.sku.clone()
             && let Some(meta) = self.catalog.sku(&sku)
         {

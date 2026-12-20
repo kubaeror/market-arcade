@@ -138,14 +138,14 @@ impl World {
 
     /// Offers for the current rotation enriched for `profile_id`.
     #[must_use]
-    pub fn armory_offer_views(&self, profile_id: &str) -> Vec<ArmoryOfferView> {
+    pub fn armory_offer_views(&self, actor_id: &str) -> Vec<ArmoryOfferView> {
         let rotation = current_rotation_index(self);
-        let state = self.player_progression(profile_id);
-        let credits = state.map_or(0, |state| state.armory.credits);
+        let state = self.armory_state_for(actor_id);
+        let credits = state.map_or(0, |state| state.credits);
         armory_offers(self, rotation)
             .into_iter()
             .map(|offer| {
-                let redeemed = state.map_or(0, |state| state.armory.redemptions_for(&offer.id));
+                let redeemed = state.map_or(0, |state| state.redemptions_for(&offer.id));
                 let remaining_limit = offer.profile_limit.saturating_sub(redeemed);
                 let affordable = credits >= i64::try_from(offer.cost_credits).unwrap_or(i64::MAX);
                 ArmoryOfferView {
@@ -164,11 +164,10 @@ impl World {
 
     /// Passes summary for `profile_id`.
     #[must_use]
-    pub fn armory_passes_view(&self, profile_id: &str) -> ArmoryPassesView {
-        let state = self.player_progression(profile_id);
-        let mut passes: Vec<ArmoryPass> = state
-            .map(|state| state.armory.passes.clone())
-            .unwrap_or_default();
+    pub fn armory_passes_view(&self, actor_id: &str) -> ArmoryPassesView {
+        let state = self.armory_state_for(actor_id);
+        let mut passes: Vec<ArmoryPass> =
+            state.map(|state| state.passes.clone()).unwrap_or_default();
         passes.reverse();
         let active_count = passes.iter().filter(|pass| !pass.completed).count();
         let max_active = self.rules.armory.max_active_passes;
@@ -186,19 +185,17 @@ impl World {
 
     /// Full Armory status payload for `profile_id`.
     #[must_use]
-    pub fn armory_status_view(&self, profile_id: &str) -> ArmoryStatusView {
+    pub fn armory_status_view(&self, actor_id: &str) -> ArmoryStatusView {
         let rotation = self.armory_rotation_view();
-        let passes = self.armory_passes_view(profile_id);
-        let offers = self.armory_offer_views(profile_id);
-        let credits = self
-            .player_progression(profile_id)
-            .map_or(0, |state| state.armory.credits);
+        let passes = self.armory_passes_view(actor_id);
+        let offers = self.armory_offer_views(actor_id);
+        let credits = self.armory_credits_for(actor_id);
         ArmoryStatusView {
             rotation,
             passes,
             credits,
             xp_event_caps_per_day: self.rules.armory.xp_event_caps_per_day.clone(),
-            preview_lead_days: super::super::perks::rotation_preview_lead_days(self, profile_id),
+            preview_lead_days: super::super::perks::rotation_preview_lead_days(self, actor_id),
             offer_count: offers.len(),
             offers,
         }
@@ -206,23 +203,53 @@ impl World {
 
     /// Armory history payload for `profile_id`.
     #[must_use]
-    pub fn armory_history_view(&self, profile_id: &str) -> ArmoryHistoryView {
-        let state = self.player_progression(profile_id);
+    pub fn armory_history_view(&self, actor_id: &str) -> ArmoryHistoryView {
+        let state = self.armory_state_for(actor_id);
         let mut redemptions = state
-            .map(|state| state.armory.redemptions.clone())
+            .map(|state| state.redemptions.clone())
             .unwrap_or_default();
         redemptions.reverse();
+        let is_profile = self.profile(actor_id).is_some();
+        let profile = self.player_progression(actor_id);
+        let (lifetime_credits_earned, lifetime_credits_spent, lifetime_redemptions) = if is_profile
+        {
+            (
+                profile
+                    .as_ref()
+                    .map_or(0, |state| state.stats.armory_credits_earned),
+                profile
+                    .as_ref()
+                    .map_or(0, |state| state.stats.armory_credits_spent),
+                profile
+                    .as_ref()
+                    .map_or(0, |state| state.stats.armory_redeem_count),
+            )
+        } else {
+            state.map_or((0, 0, 0), |state| {
+                (
+                    state
+                        .rotation_stats
+                        .values()
+                        .map(|stats| stats.credits_earned)
+                        .sum(),
+                    state
+                        .rotation_stats
+                        .values()
+                        .map(|stats| stats.credits_spent)
+                        .sum(),
+                    state
+                        .rotation_stats
+                        .values()
+                        .map(|stats| stats.redemptions)
+                        .sum(),
+                )
+            })
+        };
         ArmoryHistoryView {
-            credits: state.as_ref().map_or(0, |state| state.armory.credits),
-            lifetime_credits_earned: state
-                .as_ref()
-                .map_or(0, |state| state.stats.armory_credits_earned),
-            lifetime_credits_spent: state
-                .as_ref()
-                .map_or(0, |state| state.stats.armory_credits_spent),
-            lifetime_redemptions: state
-                .as_ref()
-                .map_or(0, |state| state.stats.armory_redeem_count),
+            credits: state.map_or(0, |state| state.credits),
+            lifetime_credits_earned,
+            lifetime_credits_spent,
+            lifetime_redemptions,
             redemptions,
             rotations: self.progression.armory.rotation_history.clone(),
         }

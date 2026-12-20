@@ -2640,7 +2640,27 @@ and league membership. Difficulty scaling multiplies `count` and
 `quest_cash_reward_multiplier_micro` (half-up) and are recorded as external
 inflows (`LedgerKind::QuestCashReward`). Claims mint loot deterministically
 with reward lock 6h × multiplier and cost basis = FVM at receipt; XP grants
-also progress active Armory passes.
+also progress active Armory passes. Quest claim and choice mutations are
+atomic transactional clones (failed reward/effect application leaves world
+state unchanged, and retries cannot duplicate rewards).
+
+Objective filter semantics:
+- `event_kinds[]` on `witness_event` objectives matches the witnessed
+  `event_kind`; on other objectives it matches the active world event kinds
+  snapshot captured on each `ProgressEvent` at action time (empty when no
+  world event is active). Task 9 drives the snapshot through
+  `World::set_active_event_kinds`, `activate_event_kind`,
+  `deactivate_event_kind`, `clear_active_event_kinds` and
+  `active_event_kinds`.
+- `source` matches the event `source` or any item origin in `ProgressEvent::
+  sources`; `realized_profit` evaluates the preserved provenance origin of the
+  sold items (not just the last venue/transfer label). Item provenance is
+  stored as `ItemInstance::origin_source` / `ItemStack::origin_source` and
+  preserved across Market/Vault/Quiet/Exchange/Lots/OTC/Wanted transfers;
+  Armory redemptions mint origin `armory`, liquidation lot settlements mark
+  origin `liquidation`, and legacy snapshots fall back to `source`.
+- `apply_sticker` matching `min_sticker_count` increments by the applied
+  sticker quantity (never by the item's cumulative sticker count).
 
 - `GET /api/quests?group=campaign|contact|weekly|daily|job|armory|legacy&status=active,completed&giver=&path=&chapter=&tracked=true`
   — auth; returns `{ items, total, groups: { category: [QuestView] },
@@ -2691,14 +2711,18 @@ buyback, trade count/volume, realized P&L, Mina service trust),
 container opening (open count, container kind/capsule, armory XP), trade-up
 (including knife/glove milestone), sticker craft (sticker count, 4× craft),
 Quiet Desk settlements (private—stays out of public tape/MIB; count, volume,
-leak flag, realized P&L), Exchange settlements (contact/desk filter, volume,
-realized P&L), Wanted post/fulfill (poster contact, volume, realized P&L),
+leak flag, realized P&L, trade XP + Cipher service trust), Exchange
+settlements (contact/desk filter, volume, realized P&L), OTC block trades
+(count, volume with venue `otc`, realized P&L for sells, trade XP and contact
+service trust), Wanted post/fulfill (poster contact, volume, realized P&L),
 Lot House purchases/auction wins (bundle/auction/liquidation source), resting
 Market orders (`place_orders`), locker moves (`place_locker`), Armory
 pass/credit/redemption events, and quest completion chains
 (`complete_quests`). Public hooks for later tasks: `World::record_article_read
 (profile, channel, is_rumor)`, `World::record_event_witness(profile, event_
-kind)`, `World::record_prediction_trade(profile, qty)`,
+kind)`, `World::set_active_event_kinds/activate_event_kind/
+deactivate_event_kind/clear_active_event_kinds` (world event window snapshot),
+`World::record_prediction_trade(profile, qty)`,
 `World::record_credit_repay(profile, qty)`, `World::record_league_join(
 profile)`, `World::award_title(profile, title_id, now)`. Titles/achievements
 are evaluated from milestones (`title_first_flip`, `title_ten_into_one`,
@@ -2718,7 +2742,21 @@ all active passes advance in parallel on every XP grant, 40th credit
 auto-retires the pass and frees a slot, credits/passes never expire, credits
 spent are non-refundable. XP grants are capped per game day per event type by
 `config.armory.xp_event_caps_per_day` (`trade` 1000, `quest` 5000, `contract`
-3000, `opening` 1000, `trade_up` 1000, `craft` 1000). Rotations last
+3000, `opening` 1000, `trade_up` 1000, `craft` 1000); quest XP maps
+`daily`/`job`/`legacy` categories (or `reset_group: daily`) to `contract` and
+all other categories to `quest`. Profiles and non-profile bot/venue actors
+follow the same pass, XP, credit and redemption rules: actor state lives in
+`ProgressionState::actor_armory`, the actor's Vault Balance funds passes via
+its venue account, and bot redemptions additionally respect
+`config.armory.bot_redemption_limit_per_offer` (10) and
+`config.armory.bot_redemption_limit_per_rotation` (40 units). Engine hooks
+for Task 11 bots: `World::armory_state_for`, `armory_credits_for`,
+`armory_state_snapshot`, `ensure_armory_state_mut`, `armory::buy_armory_pass`,
+`armory::earn_profile_xp` / `earn_armory_xp`,
+`armory::grant_armory_credits`, `armory::redeem_armory_offer` and the
+`armory_*_view(actor_id)` queries all accept profiles or bot actor ids; a
+profile whose progression entry is missing auto-initializes on first Armory
+action. Rotations last
 `config.armory.rotation_weeks` (4 weeks/28 game days); offers are generated
 deterministically from the catalog for each rotation (12 themed offers,
 credit cost 5–40, per-profile limit 5–20, ids `armory_<rotation>_<idx>`).
@@ -2754,7 +2792,8 @@ armory_offer_expired`.
   `{ revision, world_time_ms, offer, redemption, credits_after,
   cost_basis_cents }`. Errors: `404 armory_offer_not_found`,
   `410 armory_offer_expired`, `409 armory_insufficient_credits` (`required`,
-  `available`), `409 armory_redeem_limit` (`offer`, `max`).
+  `available`), `409 armory_redeem_limit` (`offer`, `max`; bot rotation
+  quota reports `offer: "rotation:<idx>"`).
 
 ### Progression tick hook contract (Task 8 → Task 11)
 

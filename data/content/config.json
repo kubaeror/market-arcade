@@ -374,7 +374,9 @@
       "quest": 5000,
       "trade": 1000,
       "trade_up": 1000
-    }
+    },
+    "bot_redemption_limit_per_offer": 10,
+    "bot_redemption_limit_per_rotation": 40
   },
   "credit": {
     "max_ltv_bps": 5000,

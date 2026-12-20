@@ -93,6 +93,9 @@ pub struct LotItem {
     /// Original stack cost basis (preserved on returns).
     #[serde(default)]
     pub cost_basis_cents: i64,
+    /// Preserved provenance origin source for stack positions.
+    #[serde(default)]
+    pub origin_source: String,
 }
 
 /// Bid lifecycle status.

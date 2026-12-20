@@ -85,18 +85,31 @@ pub fn filters_match(
     {
         return false;
     }
-    if let Some(kinds) = &filters.event_kinds
-        && !event
-            .event_kind
-            .as_deref()
-            .is_some_and(|kind| kinds.iter().any(|allowed| allowed == kind))
-    {
-        return false;
+    if let Some(kinds) = &filters.event_kinds {
+        let matched = if event.kind == domain::enums::ObjectiveKind::WitnessEvent {
+            event
+                .event_kind
+                .as_deref()
+                .is_some_and(|kind| kinds.iter().any(|allowed| allowed == kind))
+        } else {
+            event
+                .active_event_kinds
+                .iter()
+                .any(|active| kinds.iter().any(|allowed| allowed == active))
+        };
+        if !matched {
+            return false;
+        }
     }
-    if let Some(source) = &filters.source
-        && event.source.as_deref() != Some(source.as_str())
-    {
-        return false;
+    if let Some(source) = &filters.source {
+        let matched = event.source.as_deref() == Some(source.as_str())
+            || event
+                .sources
+                .iter()
+                .any(|item_source| item_source == source);
+        if !matched {
+            return false;
+        }
     }
     if let Some(quest_category) = &filters.quest_category
         && event.quest_category.as_deref() != Some(quest_category.as_str())

@@ -236,7 +236,7 @@ fn otc_liquidity_desk_buy_settles_market_wallet_and_prints_otc() {
             T0,
         )
         .expect_err("band");
-    assert!(matches!(err, WorldError::OtcPriceOutOfRange));
+    assert!(matches!(err, WorldError::OtcPriceOutOfRange), "err={err:?}");
 }
 
 #[test]
@@ -305,10 +305,15 @@ fn otc_whale_desk_sell_settles_vault_and_capitals_never_negative() {
             T0,
         )
         .expect_err("limit or ticket");
-    assert!(matches!(
-        err,
-        WorldError::OtcLimit(_) | WorldError::OtcMinTicket | WorldError::InsufficientFunds { .. }
-    ));
+    assert!(
+        matches!(
+            err,
+            WorldError::OtcLimit(_)
+                | WorldError::OtcMinTicket
+                | WorldError::InsufficientFunds { .. }
+        ),
+        "err={err:?}"
+    );
     assert!(world.profile(&alice).expect("alice").balances.vault_cents >= 0);
     let _ = resolve_partner(&world, "contact_viktor_orlov", Some(&alice));
     let _ = partner_inventory(

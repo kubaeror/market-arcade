@@ -112,6 +112,12 @@ pub struct ArmoryConfig {
     /// Daily XP caps per event type (`trade`, `quest`, `contract`, `opening`, `trade_up`, `craft`).
     #[serde(default = "default_armory_xp_caps")]
     pub xp_event_caps_per_day: BTreeMap<String, u64>,
+    /// Per-offer redemption limit for non-profile actors/bots per rotation.
+    #[serde(default = "default_bot_offer_limit")]
+    pub bot_redemption_limit_per_offer: u8,
+    /// Total redemption units per non-profile actor/bot per rotation.
+    #[serde(default = "default_bot_rotation_limit")]
+    pub bot_redemption_limit_per_rotation: u64,
 }
 
 const fn default_armory_pass_price() -> i64 {
@@ -138,6 +144,12 @@ fn default_armory_limit_range() -> Vec<u8> {
 const fn default_armory_redeem_lock() -> u64 {
     21_600_000
 }
+const fn default_bot_offer_limit() -> u8 {
+    10
+}
+const fn default_bot_rotation_limit() -> u64 {
+    40
+}
 fn default_armory_xp_caps() -> BTreeMap<String, u64> {
     BTreeMap::from([
         ("trade".to_string(), 1_000),
@@ -161,6 +173,8 @@ impl Default for ArmoryConfig {
             offer_profile_limit_range: default_armory_limit_range(),
             redeem_lock_ms: default_armory_redeem_lock(),
             xp_event_caps_per_day: default_armory_xp_caps(),
+            bot_redemption_limit_per_offer: default_bot_offer_limit(),
+            bot_redemption_limit_per_rotation: default_bot_rotation_limit(),
         }
     }
 }
@@ -652,6 +666,8 @@ impl GameConfig {
             || armory.offer_profile_limit_range.len() != 2
             || armory.offer_profile_limit_range[0] == 0
             || armory.offer_profile_limit_range[0] > armory.offer_profile_limit_range[1]
+            || armory.bot_redemption_limit_per_offer == 0
+            || armory.bot_redemption_limit_per_rotation == 0
         {
             return Err(DomainError::InvalidConfig(
                 "invalid armory configuration anchors".to_string(),

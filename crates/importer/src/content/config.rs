@@ -340,6 +340,10 @@ pub struct ArmoryRules {
     /// Daily XP caps per event type (Task 8 extension: XP earned after pass
     /// activation is credited in parallel with bounded daily caps).
     pub xp_event_caps_per_day: BTreeMap<String, u64>,
+    /// Per-offer redemption limit for non-profile actors/bots per rotation.
+    pub bot_redemption_limit_per_offer: u8,
+    /// Total redemption units per non-profile actor/bot per rotation.
+    pub bot_redemption_limit_per_rotation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -727,6 +731,8 @@ pub fn build() -> ContentEnvelope<Config> {
                     ("trade_up".to_owned(), 1_000),
                     ("craft".to_owned(), 1_000),
                 ]),
+                bot_redemption_limit_per_offer: 10,
+                bot_redemption_limit_per_rotation: 40,
             },
             credit: CreditRules {
                 max_ltv_bps: 5_000,

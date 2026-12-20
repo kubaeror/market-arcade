@@ -125,6 +125,7 @@ impl crate::world::World {
                     instance.unlock_at_ms = Some(lock_until_ms);
                     instance.lock_kind = Some(LockKind::Purchase);
                     instance.cost_basis_cents = line.unit_price_cents;
+                    instance.preserve_origin_before_transfer();
                     instance.source = "vault".to_string();
                     instance.locker_id = None;
                 }
@@ -185,13 +186,25 @@ impl crate::world::World {
                     .iter()
                     .map(|take| take.cost_basis_cents)
                     .fold(0i64, i64::saturating_add);
+                let stack_origin = takes
+                    .first()
+                    .and_then(|take| self.inventory.stacks.get(&take.stack_id))
+                    .map_or_else(String::new, |stack| {
+                        stack.effective_origin_source().to_string()
+                    });
                 self.apply_stack_plan(HOUSE_RETAIL_ACTOR, &sku, &takes)?;
-                let stack_id = self.mint_stack(
+                let origin = if stack_origin.is_empty() {
+                    "vault"
+                } else {
+                    stack_origin.as_str()
+                };
+                let stack_id = self.mint_stack_with_origin(
                     profile_id,
                     &sku,
                     qty,
                     line_total,
                     "vault",
+                    origin,
                     Some(lock_until_ms),
                     Some(LockKind::Purchase),
                 )?;

@@ -5,8 +5,9 @@
 //! credit per 100 XP; XP counts only after activation and progresses every
 //! active pass in parallel; completing 40 credits auto-retires the pass and
 //! frees a slot; passes and credits never expire; redemptions cost credits,
-//! respect per-profile limits, mint reward-locked items and never refund
-//! credits.
+//! respect per-profile/bot limits, mint reward-locked items and never refund
+//! credits. Profiles and non-profile bot/venue actors follow the same rules;
+//! actor state lives in `ProgressionState::actor_armory`.
 
 pub mod offers;
 mod passes;
@@ -16,6 +17,7 @@ pub mod views;
 
 use super::contacts;
 use super::events::ProgressEvent;
+use super::state::PlayerArmoryState;
 use super::time::{day_index, rotation_index, rotation_start_ms};
 use crate::mib::MibSignal;
 use crate::world::World;
@@ -28,10 +30,15 @@ pub use views::{
     ArmoryStatusView,
 };
 
+/// XP credited by common game actions (before daily caps).
 pub const XP_MARKET_FILL: u64 = 10;
+/// XP for a Vault/Quiet/Wanted/Exchange/OTC trade event.
 pub const XP_VAULT_TRADE: u64 = 10;
+/// XP per opened container.
 pub const XP_CONTAINER_OPEN: u64 = 20;
+/// XP for a trade-up contract.
 pub const XP_TRADE_UP: u64 = 50;
+/// XP for a sticker craft.
 pub const XP_STICKER_CRAFT: u64 = 25;
 
 /// Current Armory rotation index for the world time.
@@ -48,36 +55,142 @@ pub fn pass_xp_target(world: &World) -> u32 {
     credits.saturating_mul(xp_per_credit)
 }
 
-/// Grants profile XP (including quest/contract XP) and feeds active passes,
-/// bounded by the per-event-type daily cap from config.
+/// Grants actor XP (profile XP plus active Armory pass XP) for `actor_id`;
+/// non-profile bots only have Armory pass progress. Works for profiles and
+/// non-profile venue-account actors (Task 11 hook).
 pub fn earn_profile_xp(
     world: &mut World,
-    profile_id: &str,
+    actor_id: &str,
     event_type: &str,
     amount: u64,
     now_ms: i64,
 ) -> u64 {
-    if amount == 0 || world.profile(profile_id).is_none() {
+    if amount == 0 || actor_id.trim().is_empty() {
         return 0;
     }
-    if let Some(state) = world.player_progression_mut(profile_id) {
+    if world.profile(actor_id).is_some()
+        && let Ok(state) = world.ensure_progression_mut(actor_id)
+    {
         state.xp = state.xp.saturating_add(amount);
     }
-    earn_armory_xp(world, profile_id, event_type, amount, now_ms)
+    earn_armory_xp(world, actor_id, event_type, amount, now_ms)
 }
 
-/// Feeds `amount` XP of `event_type` into active Armory passes, respecting
-/// the configured per-game-day cap for that event type. Returns the XP
-/// actually applied toward passes.
+struct XpOutcome {
+    applied: u64,
+    credits_granted: u64,
+    completed_ids: Vec<String>,
+    completed_count: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_xp_to_state(
+    state: &mut PlayerArmoryState,
+    event_type: &str,
+    allowed: u64,
+    cap: u64,
+    day: u64,
+    xp_per_credit: u64,
+    target: u32,
+    credits_per_pass: u32,
+    rotation: u32,
+    world_time_ms: i64,
+) -> XpOutcome {
+    let already_today = state
+        .xp_earned_by_day
+        .get(&day)
+        .and_then(|map| map.get(event_type).copied())
+        .unwrap_or(0);
+    let allowed = if cap == 0 {
+        allowed
+    } else {
+        allowed.min(cap.saturating_sub(already_today))
+    };
+    if allowed == 0 {
+        return XpOutcome {
+            applied: 0,
+            credits_granted: 0,
+            completed_ids: Vec::new(),
+            completed_count: 0,
+        };
+    }
+    state.xp_earned_by_day.entry(day).or_default().insert(
+        event_type.to_string(),
+        already_today.saturating_add(allowed),
+    );
+    let cutoff = day.saturating_sub(7);
+    state
+        .xp_earned_by_day
+        .retain(|day_key, _| *day_key >= cutoff);
+    let mut credits_granted = 0u64;
+    let mut completed_ids = Vec::new();
+    let xp_per_credit_u32 = u32::try_from(xp_per_credit).unwrap_or(100).max(1);
+    for pass in &mut state.passes {
+        if pass.completed {
+            continue;
+        }
+        let old_progress = pass.xp_credit_progress;
+        let new_progress = old_progress
+            .saturating_add(u32::try_from(allowed).unwrap_or(u32::MAX))
+            .min(target);
+        pass.xp_credit_progress = new_progress;
+        let old_credits = old_progress / xp_per_credit_u32;
+        let new_credits = new_progress / xp_per_credit_u32;
+        let delta = new_credits
+            .saturating_sub(old_credits)
+            .min(credits_per_pass.saturating_sub(pass.credits_earned));
+        if delta > 0 {
+            pass.credits_earned = pass.credits_earned.saturating_add(delta);
+            state.credits = state.credits.saturating_add(i64::from(delta));
+            credits_granted = credits_granted.saturating_add(u64::from(delta));
+            state
+                .rotation_stats
+                .entry(rotation)
+                .or_default()
+                .credits_earned += u64::from(delta);
+        }
+        if pass.xp_credit_progress >= target {
+            pass.completed = true;
+            pass.completed_at_ms = Some(world_time_ms);
+            completed_ids.push(pass.id.clone());
+            state
+                .rotation_stats
+                .entry(pass.rotation_index)
+                .or_default()
+                .passes_completed += 1;
+        }
+    }
+    let completed_count = completed_ids.len() as u64;
+    XpOutcome {
+        applied: allowed,
+        credits_granted,
+        completed_ids,
+        completed_count,
+    }
+}
+
+/// Feeds `amount` XP of `event_type` into `actor_id`'s active Armory passes,
+/// respecting the configured per-game-day cap for that event type. Returns
+/// the XP actually applied toward passes. XP earned before activation is not
+/// banked; bots use the same call.
 #[allow(clippy::too_many_lines)]
 pub fn earn_armory_xp(
     world: &mut World,
-    profile_id: &str,
+    actor_id: &str,
     event_type: &str,
     amount: u64,
     now_ms: i64,
 ) -> u64 {
-    if amount == 0 || world.profile(profile_id).is_none() {
+    if amount == 0 || actor_id.trim().is_empty() {
+        return 0;
+    }
+    let Some(active_pass_count) = world
+        .armory_state_for(actor_id)
+        .map(PlayerArmoryState::active_pass_count)
+    else {
+        return 0;
+    };
+    if active_pass_count == 0 {
         return 0;
     }
     let cap = world
@@ -93,146 +206,91 @@ pub fn earn_armory_xp(
     let credits_per_pass = u32::from(world.rules.armory.credits_per_pass.max(1));
     let rotation = current_rotation_index(world);
     let world_time_ms = world.world_time_ms;
-    let mut credits_granted = 0u64;
-    let (active_pass_count, current_credits, profile_missing) = {
-        let Some(state) = world.player_progression(profile_id) else {
+    let is_profile = world.profile(actor_id).is_some();
+    let outcome = {
+        let Ok(state) = world.ensure_armory_state_mut(actor_id) else {
             return 0;
         };
-        (
-            state.armory.active_pass_count(),
-            state.armory.credits,
-            false,
+        apply_xp_to_state(
+            state,
+            event_type,
+            amount,
+            cap,
+            day,
+            xp_per_credit,
+            target,
+            credits_per_pass,
+            rotation,
+            world_time_ms,
         )
     };
-    let _ = (current_credits, profile_missing);
-    if active_pass_count == 0 {
-        // XP before activation is never banked for future passes.
-        return 0;
-    }
-    let Some(state) = world.player_progression_mut(profile_id) else {
-        return 0;
-    };
-    let already_today = state
-        .armory
-        .xp_earned_by_day
-        .get(&day)
-        .and_then(|map| map.get(event_type).copied())
-        .unwrap_or(0);
-    let allowed = if cap == 0 {
-        amount
-    } else {
-        amount.min(cap.saturating_sub(already_today))
-    };
-    if allowed == 0 {
-        return 0;
-    }
-    state
-        .armory
-        .xp_earned_by_day
-        .entry(day)
-        .or_default()
-        .insert(
-            event_type.to_string(),
-            already_today.saturating_add(allowed),
-        );
-    // Trim old day buckets to the last 8 game days.
-    let cutoff = day.saturating_sub(7);
-    state
-        .armory
-        .xp_earned_by_day
-        .retain(|day_key, _| *day_key >= cutoff);
-    let mut completed_ids = Vec::new();
-    for pass in &mut state.armory.passes {
-        if pass.completed {
-            continue;
-        }
-        let old_progress = pass.xp_credit_progress;
-        let new_progress = old_progress
-            .saturating_add(u32::try_from(allowed).unwrap_or(u32::MAX))
-            .min(target);
-        pass.xp_credit_progress = new_progress;
-        let old_credits = old_progress / u32::try_from(xp_per_credit).unwrap_or(100).max(1);
-        let new_credits = new_progress / u32::try_from(xp_per_credit).unwrap_or(100).max(1);
-        let delta = new_credits
-            .saturating_sub(old_credits)
-            .min(credits_per_pass.saturating_sub(pass.credits_earned));
-        if delta > 0 {
-            pass.credits_earned = pass.credits_earned.saturating_add(delta);
-            state.armory.credits = state.armory.credits.saturating_add(i64::from(delta));
-            credits_granted = credits_granted.saturating_add(u64::from(delta));
-            let rotation_key = rotation;
-            state
-                .armory
-                .rotation_stats
-                .entry(rotation_key)
-                .or_default()
-                .credits_earned += u64::from(delta);
-        }
-        if pass.xp_credit_progress >= target {
-            pass.completed = true;
-            pass.completed_at_ms = Some(world_time_ms);
-            completed_ids.push(pass.id.clone());
-            let rotation_key = pass.rotation_index;
-            let rotation_stats = state.armory.rotation_stats.entry(rotation_key).or_default();
-            rotation_stats.passes_completed += 1;
-            state.stats.armory_pass_completed_count =
-                state.stats.armory_pass_completed_count.saturating_add(1);
-        }
-    }
-    if !completed_ids.is_empty() {
+    if outcome.completed_count > 0 {
         world.progression.armory.total_passes_completed = world
             .progression
             .armory
             .total_passes_completed
-            .saturating_add(completed_ids.len() as u64);
+            .saturating_add(outcome.completed_count);
+        if is_profile && let Some(state) = world.player_progression_mut(actor_id) {
+            state.stats.armory_pass_completed_count = state
+                .stats
+                .armory_pass_completed_count
+                .saturating_add(outcome.completed_count);
+        }
     }
-    if credits_granted > 0 {
-        // Notify the profile and advance armory_credits objectives.
-        if let Some(profile) = world.profile_mut(profile_id) {
+    if outcome.credits_granted > 0 {
+        if is_profile && let Some(profile) = world.profile_mut(actor_id) {
             profile.push_notification(
                 now_ms,
                 world_time_ms,
                 "armory_credits",
                 "Armory credits earned",
-                &format!("+{credits_granted} Armory credits from {event_type} XP."),
-            );
-        }
-        let mut event =
-            ProgressEvent::new(domain::enums::ObjectiveKind::ArmoryCredits, credits_granted);
-        event.source = Some("armory".to_string());
-        event.at_ms = Some(now_ms);
-        world.record_progress_event(profile_id, event);
-    }
-    let credits_per_pass_value = world.rules.armory.credits_per_pass;
-    for pass_id in completed_ids {
-        if let Some(profile) = world.profile_mut(profile_id) {
-            profile.push_notification(
-                now_ms,
-                world_time_ms,
-                "armory_pass_completed",
-                "Armory Pass completed",
                 &format!(
-                    "{pass_id} reached {credits_per_pass_value} credits and retired; a pass slot was freed."
+                    "+{} Armory credits from {event_type} XP.",
+                    outcome.credits_granted
                 ),
             );
-            profile.push_journal(
-                now_ms,
-                world_time_ms,
-                "armory_pass_completed",
-                &format!("Armory Pass {pass_id} completed"),
-            );
         }
-        if let Some(state) = world.player_progression_mut(profile_id) {
-            state.push_story(
-                now_ms,
-                world_time_ms,
-                "armory",
-                None,
-                None,
-                None,
-                None,
-                "Armory Pass completed; 40 credits earned.",
-            );
+        let mut event = ProgressEvent::new(
+            domain::enums::ObjectiveKind::ArmoryCredits,
+            outcome.credits_granted,
+        );
+        event.source = Some("armory".to_string());
+        event.at_ms = Some(now_ms);
+        world.record_progress_event(actor_id, event);
+    }
+    let credits_per_pass_value = world.rules.armory.credits_per_pass;
+    for pass_id in outcome.completed_ids {
+        if is_profile {
+            if let Some(profile) = world.profile_mut(actor_id) {
+                profile.push_notification(
+                    now_ms,
+                    world_time_ms,
+                    "armory_pass_completed",
+                    "Armory Pass completed",
+                    &format!(
+                        "{pass_id} reached {credits_per_pass_value} credits and retired; a pass slot was freed."
+                    ),
+                );
+                profile.push_journal(
+                    now_ms,
+                    world_time_ms,
+                    "armory_pass_completed",
+                    &format!("Armory Pass {pass_id} completed"),
+                );
+            }
+            if let Some(state) = world.player_progression_mut(actor_id) {
+                state.push_story(
+                    now_ms,
+                    world_time_ms,
+                    "armory",
+                    None,
+                    None,
+                    None,
+                    None,
+                    "Armory Pass completed; 40 credits earned.",
+                );
+            }
+            contacts::evaluate_contact_unlocks(world, actor_id, now_ms);
         }
         crate::progression::emit_progression_signal(
             world,
@@ -240,44 +298,44 @@ pub fn earn_armory_xp(
                 sku: None,
                 score_bps: 2_500,
                 reason: "armory_pass_completed".to_string(),
-                related_id: Some(profile_id.to_string()),
+                related_id: Some(actor_id.to_string()),
             },
         );
-        contacts::evaluate_contact_unlocks(world, profile_id, now_ms);
     }
-    let _ = (xp_per_credit, credits_per_pass, rotation);
-    allowed
+    outcome.applied
 }
 
 /// Grants Armory credits directly (quest/challenge rewards), routing through
-/// rotation counters and the `armory_credits` objective event.
+/// rotation counters and the `armory_credits` objective event. Accepts
+/// profiles and non-profile actors.
 pub fn grant_armory_credits(
     world: &mut World,
-    profile_id: &str,
+    actor_id: &str,
     amount: u64,
     source: &str,
     now_ms: i64,
 ) {
-    if amount == 0 || world.profile(profile_id).is_none() {
+    if amount == 0 || actor_id.trim().is_empty() {
         return;
     }
     let rotation = current_rotation_index(world);
-    if let Some(state) = world.player_progression_mut(profile_id) {
-        state.armory.credits = state
-            .armory
+    let is_profile = world.profile(actor_id).is_some();
+    if let Ok(state) = world.ensure_armory_state_mut(actor_id) {
+        state.credits = state
             .credits
             .saturating_add(i64::try_from(amount).unwrap_or(i64::MAX));
         state
-            .armory
             .rotation_stats
             .entry(rotation)
             .or_default()
             .credits_earned += amount;
     }
-    let mut event = ProgressEvent::new(domain::enums::ObjectiveKind::ArmoryCredits, amount);
-    event.source = Some(source.to_string());
-    event.at_ms = Some(now_ms);
-    world.record_progress_event(profile_id, event);
+    if is_profile {
+        let mut event = ProgressEvent::new(domain::enums::ObjectiveKind::ArmoryCredits, amount);
+        event.source = Some(source.to_string());
+        event.at_ms = Some(now_ms);
+        world.record_progress_event(actor_id, event);
+    }
 }
 
 #[must_use]

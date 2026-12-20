@@ -9,6 +9,17 @@ use domain::enums::Wallet;
 use super::super::contacts;
 pub use super::loot::mint_loot;
 use super::loot::{cash_multiplier, fnv1a};
+
+/// Maps a quest category / reset group to the Armory XP event type used by
+/// `config.armory.xp_event_caps_per_day`.
+#[must_use]
+pub fn xp_event_type_for_category(category: &str, reset_group: Option<&str>) -> &'static str {
+    match category {
+        "daily" | "job" | "legacy" => "contract",
+        _ if reset_group == Some("daily") => "contract",
+        _ => "quest",
+    }
+}
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
@@ -88,6 +99,7 @@ pub fn apply_reward(
     source_id: &str,
     reward: &RewardDef,
     index: usize,
+    xp_event_type: &str,
     now_ms: i64,
     summary: &mut RewardSummary,
 ) -> Result<(), WorldError> {
@@ -148,14 +160,12 @@ pub fn apply_reward(
         "xp" => {
             let amount = reward.xp.unwrap_or(0);
             if amount > 0 {
-                let event_type = if source_id.contains("_daily_") || source_id.starts_with("daily_")
-                {
-                    "contract"
-                } else {
-                    "quest"
-                };
                 crate::progression::armory::earn_profile_xp(
-                    world, profile_id, event_type, amount, now_ms,
+                    world,
+                    profile_id,
+                    xp_event_type,
+                    amount,
+                    now_ms,
                 );
                 summary.xp = summary.xp.saturating_add(amount);
             }
@@ -213,10 +223,7 @@ pub fn apply_reward(
         "unlock_contact" => {
             if let Some(contact_raw) = reward.contact.as_deref() {
                 let contact = domain::enums::ContactId::parse(contact_raw)?;
-                let unlocked =
-                    contacts::unlock_contact(world, profile_id, contact, "quest_reward", now_ms)
-                        || world.contact_level(profile_id, contact).1;
-                if unlocked {
+                if contacts::unlock_contact(world, profile_id, contact, "quest_reward", now_ms) {
                     summary.unlocked_contacts.push(contact_raw.to_string());
                 }
             }
@@ -305,6 +312,7 @@ pub fn apply_rewards(
     profile_id: &str,
     quest_id: &str,
     rewards: &[RewardDef],
+    xp_event_type: &str,
     now_ms: i64,
 ) -> Result<RewardSummary, WorldError> {
     let mut summary = RewardSummary::default();
@@ -315,6 +323,7 @@ pub fn apply_rewards(
             quest_id,
             reward,
             index,
+            xp_event_type,
             now_ms,
             &mut summary,
         )?;

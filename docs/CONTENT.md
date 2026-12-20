@@ -160,7 +160,10 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   XP caps per event type `trade` 1000, `quest` 5000, `contract` 3000,
   `opening` 1000, `trade_up` 1000, `craft` 1000). XP earned after pass
   activation progresses every active pass in parallel and is capped per game
-  day by event type.
+  day by event type. It also carries `bot_redemption_limit_per_offer` (10)
+  and `bot_redemption_limit_per_rotation` (40 units) quotas for non-profile
+  actor/bot participation in the Armory (same pass/XP/credit rules, separate
+  actor wallet/state).
 - Credit: LTV ladder 50% / 65% (margin call) / 80% (liquidation), 6 h grace,
   100 bps origination fee, per-difficulty daily interest (50/80/120 bps),
   per-category collateral haircuts, 1500 bps liquidation discount.
@@ -288,9 +291,12 @@ implement them — see "Engine requirements").
 - `filters`: `venue[]` (market, vault_retail, vault_buyback, exchange, wanted,
   otc, quiet, bundle, auction, liquidation), `category`, `rarity`, `base_id`,
   `sku`, `wear`, `edition`, `promo`, `contact` (contact id or `trade_desk`),
-  `event_kinds[]`, `source` (quiet, container, armory, liquidation, trade_up,
-  craft, wanted, lot), `quest_category`, `min_sticker_count` (≤4),
-  `container_kind`, `article_channel`, `min_float_micro`/`max_float_micro`.
+  `event_kinds[]` (active world event kinds snapshot at action time, or the
+  witnessed kind for `witness_event`), `source` (quiet, container, armory,
+  liquidation, trade_up, craft, wanted, lot, exchange, market; matches event
+  source or preserved item provenance origin), `quest_category`,
+  `min_sticker_count` (≤4), `container_kind`, `article_channel`,
+  `min_float_micro`/`max_float_micro`.
 - `difficulty_scale_micro` optionally scales `count`/`min_value_cents` per
   difficulty (default 1.0).
 
@@ -556,18 +562,26 @@ and balances are simulated integers.
 
 ### Task 8 consumption note
 
-- `config.json` `armory` carries one Task 8 extension:
+- `config.json` `armory` carries Task 8 extensions:
   `xp_event_caps_per_day` (`trade` 1000, `quest` 5000, `contract` 3000,
-  `opening` 1000, `trade_up` 1000, `craft` 1000). The importer generator,
-  validator, domain config and `gen-content` output were updated together;
-  the committed files were regenerated deterministically.
+  `opening` 1000, `trade_up` 1000, `craft` 1000),
+  `bot_redemption_limit_per_offer` (10) and
+  `bot_redemption_limit_per_rotation` (40 units) for non-profile bot/venue
+  actors. The importer generator, validator, domain config and `gen-content`
+  output were updated together; the committed files were regenerated
+  deterministically. Quest XP maps `daily`/`job`/`legacy` categories (and
+  `reset_group: daily`) to the `contract` cap bucket and all other categories
+  to `quest`.
 - Quest objective evaluators implement all 29 kinds; live kinds (`net_worth`,
   `hold_float_percent`, `contact_trust`, `acquire_item`, `league_join`) are
   evaluated from current world state and event kinds accumulate typed
   progression events emitted by the engine settlement paths (see
   `docs/API.md` Task 8 section). `apply_sticker` objectives with a
-  `min_sticker_count` filter count the item's applied sticker count once it
-  meets the threshold (4× craft).
+  `min_sticker_count` filter match sticker-craft events once the item's
+  resulting sticker count meets the threshold and increment by that event's
+  applied sticker quantity (never the cumulative item count). Item provenance
+  origins are preserved across transfers (`origin_source`) so `source`
+  filters distinguish Armory or liquidation-sourced realized profit.
 - Contact unlock conditions and perks are consumed through
   `engine::progression::contacts` and `engine::progression::perks`; perk
   numeric parameters are read from `contacts.json` (Mina intake/buyback,

@@ -33,6 +33,14 @@ pub struct ProgressionState {
     /// World-level Armory state (rotation tracking / history).
     #[serde(default)]
     pub armory: ArmoryWorldState,
+    /// Currently active world/flash/macro event kinds (populated by Task 9
+    /// event director; empty by default). Used by quest `event_kinds` filters.
+    #[serde(default)]
+    pub active_event_kinds: Vec<String>,
+    /// Armory wallet/pass state for non-profile actors (bots/venues), keyed
+    /// by actor id. Profiles keep their state in `players[id].armory`.
+    #[serde(default)]
+    pub actor_armory: BTreeMap<String, PlayerArmoryState>,
     /// Last processed tick index (idempotency guard).
     #[serde(default)]
     pub last_tick_index: Option<u64>,
@@ -377,6 +385,59 @@ impl crate::world::World {
     #[must_use]
     pub fn player_progression_mut(&mut self, profile_id: &str) -> Option<&mut PlayerProgression> {
         self.progression.players.get_mut(profile_id)
+    }
+
+    /// Armory state for any actor: profiles resolve to
+    /// `PlayerProgression.armory`, non-profile bot/venue actors to
+    /// `ProgressionState.actor_armory`.
+    #[must_use]
+    pub fn armory_state_for(&self, actor_id: &str) -> Option<&PlayerArmoryState> {
+        if self.profile(actor_id).is_some() {
+            self.player_progression(actor_id).map(|state| &state.armory)
+        } else {
+            self.progression.actor_armory.get(actor_id)
+        }
+    }
+
+    /// Armory credits wallet for any actor (0 when unknown).
+    #[must_use]
+    pub fn armory_credits_for(&self, actor_id: &str) -> i64 {
+        self.armory_state_for(actor_id)
+            .map_or(0, |state| state.credits)
+    }
+
+    /// Cloned/default Armory state snapshot for any actor.
+    #[must_use]
+    pub fn armory_state_snapshot(&self, actor_id: &str) -> PlayerArmoryState {
+        self.armory_state_for(actor_id).cloned().unwrap_or_default()
+    }
+
+    /// Returns mutable Armory state for any actor, auto-initializing a
+    /// profile's missing progression entry or a non-profile actor's finite
+    /// venue account/state.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error for an empty actor id.
+    pub fn ensure_armory_state_mut(
+        &mut self,
+        actor_id: &str,
+    ) -> Result<&mut PlayerArmoryState, WorldError> {
+        if actor_id.trim().is_empty() {
+            return Err(WorldError::Domain(domain::DomainError::Validation(
+                "actor id must not be empty".to_string(),
+            )));
+        }
+        if self.profile(actor_id).is_some() {
+            Ok(&mut self.ensure_progression_mut(actor_id)?.armory)
+        } else {
+            self.ensure_venue_account(actor_id);
+            Ok(self
+                .progression
+                .actor_armory
+                .entry(actor_id.to_string())
+                .or_default())
+        }
     }
 
     /// Populates progression content from a content bundle when the world was

@@ -19,8 +19,21 @@ impl World {
     ///
     /// Returns [`WorldError::QuestNotFound`], [`WorldError::InvalidChoice`],
     /// or [`WorldError::QuestNotAvailable`].
-    #[allow(clippy::too_many_lines)]
     pub fn choose_quest(
+        &mut self,
+        profile_id: &str,
+        quest_id: &str,
+        choice_id: &str,
+        now_ms: i64,
+    ) -> Result<ChooseOutcome, WorldError> {
+        let mut trial = self.clone();
+        let outcome = trial.choose_quest_inner(profile_id, quest_id, choice_id, now_ms)?;
+        *self = trial;
+        Ok(outcome)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn choose_quest_inner(
         &mut self,
         profile_id: &str,
         quest_id: &str,
@@ -58,6 +71,8 @@ impl World {
         }
         let mut summary = RewardSummary::default();
         let world_time_ms = self.world_time_ms;
+        let xp_event_type =
+            rewards::xp_event_type_for_category(&quest.category, quest.reset_group.as_deref());
         for (index, effect) in choice.effects.iter().enumerate() {
             match effect.kind.as_str() {
                 "trust" => {
@@ -65,11 +80,9 @@ impl World {
                         (effect.contact.as_deref(), effect.delta)
                     {
                         let contact = ContactId::parse(contact_raw)?;
-                        let (old_level, new_level) = (
-                            self.contact_level(profile_id, contact).0,
-                            contacts::apply_choice_trust_delta(
-                                self, profile_id, contact, delta, now_ms,
-                            ),
+                        let old_level = self.contact_level(profile_id, contact).0;
+                        let new_level = contacts::apply_choice_trust_delta(
+                            self, profile_id, contact, delta, now_ms,
                         );
                         summary.trust.push(TrustGrant {
                             contact: contact_raw.to_string(),
@@ -112,6 +125,7 @@ impl World {
                             choice_id,
                             reward,
                             index,
+                            xp_event_type,
                             now_ms,
                             &mut summary,
                         )?;

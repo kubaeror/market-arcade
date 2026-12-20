@@ -1,4 +1,4 @@
-//! Armory offer redemption and reward minting.
+//! Armory offer redemption and reward minting (profiles and non-profile actors).
 
 use domain::enums::LockKind;
 use domain::rng::StreamRng;
@@ -25,7 +25,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// configured Armory reward lock, source `armory` and FVM-at-receipt basis.
 fn mint_offer_reward(
     world: &mut World,
-    profile_id: &str,
+    actor_id: &str,
     offer: &ArmoryOffer,
     redemption_serial: u64,
 ) -> Result<(Option<String>, Option<String>, i64, i64), WorldError> {
@@ -33,11 +33,12 @@ fn mint_offer_reward(
     let lock_ms =
         crate::valuation::mul_div_sat(base_lock, world.trade_lock_multiplier_bps(), 10_000);
     let unlock_at_ms = world.world_time_ms.saturating_add(lock_ms);
+    let is_profile = world.profile(actor_id).is_some();
     if offer.stackable {
         let unit_fvm = world.sku_fvm_cents(&offer.sku).max(1);
         let basis = unit_fvm.saturating_mul(i64::try_from(offer.qty).unwrap_or(i64::MAX));
         let stack_id = world.mint_stack(
-            profile_id,
+            actor_id,
             &offer.sku,
             offer.qty,
             basis,
@@ -45,7 +46,9 @@ fn mint_offer_reward(
             Some(unlock_at_ms),
             Some(LockKind::Armory),
         )?;
-        let _ = world.auto_file_stack(profile_id, &stack_id);
+        if is_profile {
+            let _ = world.auto_file_stack(actor_id, &stack_id);
+        }
         Ok((None, Some(stack_id), basis, unlock_at_ms))
     } else {
         let meta = world
@@ -53,7 +56,7 @@ fn mint_offer_reward(
             .sku(&offer.sku)
             .cloned()
             .ok_or_else(|| WorldError::InvalidSku(offer.sku.clone()))?;
-        let salt = fnv1a(format!("{profile_id}|{}|{redemption_serial}", offer.id).as_bytes());
+        let salt = fnv1a(format!("{actor_id}|{}|{redemption_serial}", offer.id).as_bytes());
         let mut rng = StreamRng::derive(world.seed, "armory_redeem", salt);
         let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
         let max_float = meta
@@ -64,7 +67,7 @@ fn mint_offer_reward(
             .range_i64(min_float, max_float.saturating_add(1))
             .clamp(0, 1_000_000);
         let instance_id = world.mint_instance(
-            profile_id,
+            actor_id,
             &offer.sku,
             float_micro,
             meta.wear.clone(),
@@ -84,32 +87,43 @@ fn mint_offer_reward(
         if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {
             instance.cost_basis_cents = basis;
         }
-        let _ = world.auto_file_instance(profile_id, &instance_id);
+        if is_profile {
+            let _ = world.auto_file_instance(actor_id, &instance_id);
+        }
         Ok((Some(instance_id), None, basis, unlock_at_ms))
     }
 }
 
-/// Redeems one Armory offer from the current rotation, spending credits and
-/// minting a reward-locked item. Credits spent never refund.
+/// Redeems one Armory offer from the current rotation for a profile or a
+/// non-profile bot/venue actor, spending credits and minting a reward-locked
+/// item. Credits spent never refund. Bot actors additionally obey
+/// `armory.bot_redemption_limit_per_offer` and
+/// `armory.bot_redemption_limit_per_rotation`.
 ///
 /// # Errors
 ///
 /// Returns [`WorldError::ArmoryOfferNotFound`],
 /// [`WorldError::ArmoryOfferExpired`],
 /// [`WorldError::ArmoryInsufficientCredits`],
-/// [`WorldError::ArmoryRedeemLimit`] or profile errors.
+/// [`WorldError::ArmoryRedeemLimit`] or actor/profile errors.
 #[allow(clippy::too_many_lines)]
 pub fn redeem_armory_offer(
     world: &mut World,
-    profile_id: &str,
+    actor_id: &str,
     offer_id: &str,
     now_ms: i64,
 ) -> Result<ArmoryRedeemResult, WorldError> {
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
+    if actor_id.trim().is_empty() {
+        return Err(WorldError::Domain(domain::DomainError::Validation(
+            "actor id must not be empty".to_string(),
+        )));
+    }
+    let is_profile = world.profile(actor_id).is_some();
+    if is_profile {
+        let profile = world.profile(actor_id).ok_or(WorldError::ProfileNotFound)?;
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
     }
     let rotation = current_rotation_index(world);
     let Some(offer) = armory_offer_by_id(world, rotation, offer_id) else {
@@ -120,20 +134,41 @@ pub fn redeem_armory_offer(
         }
         return Err(WorldError::ArmoryOfferNotFound(offer_id.to_string()));
     };
-    let (credits_available, redeemed) = {
-        let state = world
-            .player_progression(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        (
-            state.armory.credits,
-            state.armory.redemptions_for(&offer.id),
-        )
+    let (credits_available, redeemed, rotation_redeemed) =
+        world.armory_state_for(actor_id).map_or((0, 0, 0), |state| {
+            let rotation_redeemed: u64 = state
+                .redemptions
+                .iter()
+                .filter(|redemption| redemption.rotation_index == rotation)
+                .map(|redemption| redemption.qty.max(1))
+                .sum();
+            (
+                state.credits,
+                state.redemptions_for(&offer.id),
+                rotation_redeemed,
+            )
+        });
+    let offer_limit = if is_profile {
+        offer.profile_limit.max(1)
+    } else {
+        offer.profile_limit.max(1).min(u64::from(
+            world.rules.armory.bot_redemption_limit_per_offer.max(1),
+        ))
     };
-    if redeemed.saturating_add(offer.qty) > offer.profile_limit.max(1) {
+    if redeemed.saturating_add(offer.qty) > offer_limit {
         return Err(WorldError::ArmoryRedeemLimit {
             offer: offer.id.clone(),
-            max: offer.profile_limit.max(1),
+            max: offer_limit,
         });
+    }
+    if !is_profile {
+        let rotation_limit = world.rules.armory.bot_redemption_limit_per_rotation.max(1);
+        if rotation_redeemed.saturating_add(offer.qty) > rotation_limit {
+            return Err(WorldError::ArmoryRedeemLimit {
+                offer: format!("rotation:{rotation}"),
+                max: rotation_limit,
+            });
+        }
     }
     let cost = offer.cost_credits;
     if credits_available < i64::try_from(cost).unwrap_or(i64::MAX) {
@@ -143,19 +178,18 @@ pub fn redeem_armory_offer(
         });
     }
     let redemption_serial = world
-        .player_progression(profile_id)
-        .map_or(1, |state| state.armory.next_redemption_serial);
+        .armory_state_for(actor_id)
+        .map_or(1, |state| state.next_redemption_serial);
     let (instance_id, stack_id, cost_basis_cents, unlock_at_ms) =
-        mint_offer_reward(world, profile_id, &offer, redemption_serial)?;
+        mint_offer_reward(world, actor_id, &offer, redemption_serial)?;
     let world_time_ms = world.world_time_ms;
     let redemption = {
-        let state = world.ensure_progression_mut(profile_id)?;
-        state.armory.credits = state
-            .armory
+        let state = world.ensure_armory_state_mut(actor_id)?;
+        state.credits = state
             .credits
             .saturating_sub(i64::try_from(cost).unwrap_or(i64::MAX));
         let id = format!("ared_{redemption_serial:06}");
-        state.armory.next_redemption_serial = redemption_serial.saturating_add(1);
+        state.next_redemption_serial = redemption_serial.saturating_add(1);
         let redemption = ArmoryRedemption {
             id: id.clone(),
             offer_id: offer.id.clone(),
@@ -168,13 +202,13 @@ pub fn redeem_armory_offer(
             world_time_ms,
             unlock_at_ms,
         };
-        state.armory.redemptions.push(redemption.clone());
-        let rotation_stats = state.armory.rotation_stats.entry(rotation).or_default();
+        state.redemptions.push(redemption.clone());
+        let rotation_stats = state.rotation_stats.entry(rotation).or_default();
         rotation_stats.credits_spent = rotation_stats.credits_spent.saturating_add(cost);
         rotation_stats.redemptions = rotation_stats.redemptions.saturating_add(offer.qty.max(1));
-        if state.armory.redemptions.len() > 500 {
-            let overflow = state.armory.redemptions.len() - 500;
-            state.armory.redemptions.drain(0..overflow);
+        if state.redemptions.len() > 500 {
+            let overflow = state.redemptions.len() - 500;
+            state.redemptions.drain(0..overflow);
         }
         // Track lifetime spending in stats through the armory_redeem event.
         redemption
@@ -186,35 +220,37 @@ pub fn redeem_armory_offer(
         .armory
         .total_credits_spent
         .saturating_add(cost);
-    if let Some(profile) = world.profile_mut(profile_id) {
-        profile.push_notification(
-            now_ms,
-            world_time_ms,
-            "armory_redemption",
-            "Armory offer redeemed",
-            &format!(
-                "Redeemed {} x {} for {cost} credits (locked until {}).",
-                offer.qty, offer.sku, unlock_at_ms
-            ),
-        );
-        profile.push_journal(
-            now_ms,
-            world_time_ms,
-            "armory_redemption",
-            &format!("Redeemed Armory offer {} for {cost} credits", offer.id),
-        );
-    }
-    if let Some(state) = world.player_progression_mut(profile_id) {
-        state.push_story(
-            now_ms,
-            world_time_ms,
-            "armory",
-            None,
-            None,
-            None,
-            None,
-            &format!("Redeemed Armory offer {} ({} credits).", offer.id, cost),
-        );
+    if is_profile {
+        if let Some(profile) = world.profile_mut(actor_id) {
+            profile.push_notification(
+                now_ms,
+                world_time_ms,
+                "armory_redemption",
+                "Armory offer redeemed",
+                &format!(
+                    "Redeemed {} x {} for {cost} credits (locked until {}).",
+                    offer.qty, offer.sku, unlock_at_ms
+                ),
+            );
+            profile.push_journal(
+                now_ms,
+                world_time_ms,
+                "armory_redemption",
+                &format!("Redeemed Armory offer {} for {cost} credits", offer.id),
+            );
+        }
+        if let Some(state) = world.player_progression_mut(actor_id) {
+            state.push_story(
+                now_ms,
+                world_time_ms,
+                "armory",
+                None,
+                None,
+                None,
+                None,
+                &format!("Redeemed Armory offer {} ({} credits).", offer.id, cost),
+            );
+        }
     }
     crate::progression::emit_progression_signal(
         world,
@@ -248,15 +284,15 @@ pub fn redeem_armory_offer(
             related_id: Some(offer.id.clone()),
         },
     );
-    let mut event = ProgressEvent::new(domain::enums::ObjectiveKind::ArmoryRedeem, 1);
-    event.value_cents = i64::try_from(cost).unwrap_or(i64::MAX);
-    event.source = Some("armory".to_string());
-    event.sku = Some(offer.sku.clone());
-    event.at_ms = Some(now_ms);
-    world.record_progress_event(profile_id, event);
-    let credits_after = world
-        .player_progression(profile_id)
-        .map_or(0, |state| state.armory.credits);
+    if is_profile {
+        let mut event = ProgressEvent::new(domain::enums::ObjectiveKind::ArmoryRedeem, 1);
+        event.value_cents = i64::try_from(cost).unwrap_or(i64::MAX);
+        event.source = Some("armory".to_string());
+        event.sku = Some(offer.sku.clone());
+        event.at_ms = Some(now_ms);
+        world.record_progress_event(actor_id, event);
+    }
+    let credits_after = world.armory_credits_for(actor_id);
     world.revision = world.revision.saturating_add(1);
     Ok(ArmoryRedeemResult {
         offer,

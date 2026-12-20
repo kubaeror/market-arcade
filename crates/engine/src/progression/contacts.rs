@@ -307,7 +307,11 @@ pub fn grant_trust_xp(
             });
         entry.unlocked = true;
         entry.xp = entry.xp.saturating_add(amount);
-        entry.level = level_for_xp(&definition, entry.xp, multiplier).max(1);
+        // Trust level never decreases, even for legacy snapshots whose level
+        // was set without matching XP.
+        entry.level = level_for_xp(&definition, entry.xp, multiplier)
+            .max(entry.level)
+            .max(1);
         new_level = entry.level;
     }
     if new_level > old_level {

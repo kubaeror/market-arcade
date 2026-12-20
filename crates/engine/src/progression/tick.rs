@@ -8,8 +8,6 @@
 //! re-arms Armory challenges and refreshes auto-active pools, live-objective
 //! quests, contact unlocks and achievements for every profile.
 
-use super::contacts;
-use super::quests;
 use super::time::{
     RESET_GROUP_ARMORY, RESET_GROUP_DAILY, RESET_GROUP_WEEKLY, day_index, rotation_index,
     week_index,
@@ -71,7 +69,5 @@ impl World {
         for profile_id in &profile_ids {
             self.progression_periodic_profile_tick(profile_id, at_ms);
         }
-        let _ = contacts::protected_contact_ids();
-        let _ = quests::MAX_ACTIVE_DAILY;
     }
 }

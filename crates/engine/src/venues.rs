@@ -80,6 +80,9 @@ pub struct BasisStackLot {
     pub qty: u64,
     /// Total cost basis in cents.
     pub cost_basis_cents: i64,
+    /// Preserved provenance origin source.
+    #[serde(default)]
+    pub origin_source: String,
 }
 
 pub use crate::venues_alloc::allocate_proportional;

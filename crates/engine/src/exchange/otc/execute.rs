@@ -68,6 +68,7 @@ impl crate::world::World {
         let mut tape_ids = Vec::new();
         let mut received_instance_ids = Vec::new();
         let mut realized_pnl_cents = 0i64;
+        let mut sold_sources: Vec<String> = Vec::new();
         let gross = quote.gross_cents;
         let fee = quote.fee_cents;
 
@@ -109,13 +110,19 @@ impl crate::world::World {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
                 };
-                self.apply_stack_plan(&desk_actor, &request.sku, &takes)?;
-                self.mint_stack(
+                let lots = self.apply_stack_plan(&desk_actor, &request.sku, &takes)?;
+                let origin = lots
+                    .first()
+                    .map(|lot| lot.origin_source.as_str())
+                    .filter(|origin| !origin.is_empty())
+                    .unwrap_or("otc");
+                self.mint_stack_with_origin(
                     profile_id,
                     &request.sku,
                     request.qty,
                     gross.saturating_add(fee),
                     "otc",
+                    origin,
                     Some(unlock_at_ms),
                     Some(domain::enums::LockKind::Purchase),
                 )?;
@@ -143,6 +150,7 @@ impl crate::world::World {
                                 instance_id: id.clone(),
                             }
                         })?;
+                        instance.preserve_origin_before_transfer();
                         instance.owner_id = profile_id.to_string();
                         instance.escrow_order_id = None;
                         instance.acquired_at_ms = self.world_time_ms;
@@ -188,13 +196,28 @@ impl crate::world::World {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
                 };
-                self.apply_stack_plan(profile_id, &request.sku, &takes)?;
-                self.mint_stack(
+                for take in &takes {
+                    if let Some(stack) = self.inventory.stacks.get(&take.stack_id) {
+                        let source = stack.effective_origin_source().to_string();
+                        if !source.is_empty() && !sold_sources.contains(&source) {
+                            sold_sources.push(source);
+                        }
+                    }
+                }
+                let lots = self.apply_stack_plan(profile_id, &request.sku, &takes)?;
+                let origin = lots
+                    .first()
+                    .map(|lot| lot.origin_source.as_str())
+                    .filter(|origin| !origin.is_empty())
+                    .or_else(|| sold_sources.first().map(String::as_str))
+                    .unwrap_or("otc");
+                self.mint_stack_with_origin(
                     &desk_actor,
                     &request.sku,
                     request.qty,
                     gross,
                     "otc",
+                    origin,
                     None,
                     None,
                 )?;
@@ -215,6 +238,12 @@ impl crate::world::World {
                         .instances
                         .get(id)
                         .map_or(0, |instance| instance.cost_basis_cents);
+                    if let Some(instance) = self.inventory.instances.get(id) {
+                        let source = instance.effective_origin_source().to_string();
+                        if !source.is_empty() && !sold_sources.contains(&source) {
+                            sold_sources.push(source);
+                        }
+                    }
                     basis_given = basis_given.saturating_add(basis);
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
@@ -222,6 +251,7 @@ impl crate::world::World {
                                 instance_id: id.clone(),
                             }
                         })?;
+                        instance.preserve_origin_before_transfer();
                         instance.owner_id.clone_from(&desk_actor);
                         instance.escrow_order_id = None;
                         instance.acquired_at_ms = self.world_time_ms;
@@ -284,6 +314,58 @@ impl crate::world::World {
                 now_ms,
             )?;
             tape_ids.push(entry.id);
+        }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let contact_key = quote.desk.contact.clone();
+            let mut count = ProgressEvent::new(ObjectiveKind::TradeCount, 1);
+            count.sku = Some(request.sku.clone());
+            count.venue = Some("otc".to_string());
+            count.source = Some("otc".to_string());
+            count.contact = Some(contact_key.clone());
+            count.value_cents = gross;
+            count.at_ms = Some(now_ms);
+            self.record_progress_event(profile_id, count);
+            let mut volume = ProgressEvent::new(ObjectiveKind::TradeVolume, 1);
+            volume.sku = Some(request.sku.clone());
+            volume.venue = Some("otc".to_string());
+            volume.source = Some("otc".to_string());
+            volume.contact = Some(contact_key.clone());
+            volume.value_cents = gross;
+            volume.at_ms = Some(now_ms);
+            self.record_progress_event(profile_id, volume);
+            if side == "sell" {
+                if sold_sources.is_empty() {
+                    sold_sources.push("otc".to_string());
+                }
+                let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+                profit.sku = Some(request.sku.clone());
+                profit.venue = Some("otc".to_string());
+                profit.source = sold_sources.first().cloned();
+                profit.sources.clone_from(&sold_sources);
+                profit.contact = Some(contact_key);
+                profit.realized_cents = realized_pnl_cents;
+                profit.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, profit);
+            }
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                profile_id,
+                "trade",
+                crate::progression::armory::XP_VAULT_TRADE,
+                now_ms,
+            );
+            if let Ok(contact) = domain::enums::ContactId::parse(&quote.desk.contact) {
+                crate::progression::contacts::grant_service_trust(
+                    self,
+                    profile_id,
+                    contact,
+                    crate::progression::contacts::TRUST_XP_OTC_TRADE,
+                    "otc_trade",
+                    now_ms,
+                );
+            }
         }
         let balance_after = self.venue_balance(profile_id, wallet);
         let desk_after = self.venue_balance(&desk_actor, wallet);

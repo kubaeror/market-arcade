@@ -225,14 +225,17 @@ impl crate::world::World {
         let marker = format!("lot:{lot_id}");
         let mut items = Vec::new();
         for id in instances {
-            let sku = {
+            let (sku, origin_source) = {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
                         instance_id: id.clone(),
                     }
                 })?;
                 instance.escrow_order_id = Some(marker.clone());
-                instance.sku.clone()
+                (
+                    instance.sku.clone(),
+                    instance.effective_origin_source().to_string(),
+                )
             };
             items.push(LotItem {
                 kind: "instance".to_string(),
@@ -240,6 +243,7 @@ impl crate::world::World {
                 sku,
                 qty: 1,
                 cost_basis_cents: 0,
+                origin_source,
             });
         }
         for line in stacks {
@@ -249,6 +253,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
             let basis: i64 = takes.iter().map(|take| take.cost_basis_cents).sum();
+            let origin_source = takes
+                .first()
+                .and_then(|take| self.inventory.stacks.get(&take.stack_id))
+                .map_or_else(String::new, |stack| {
+                    stack.effective_origin_source().to_string()
+                });
             self.apply_stack_plan(owner_id, &line.sku, &takes)?;
             items.push(LotItem {
                 kind: "stack".to_string(),
@@ -256,6 +266,7 @@ impl crate::world::World {
                 sku: line.sku.clone(),
                 qty: line.qty,
                 cost_basis_cents: basis,
+                origin_source,
             });
         }
         Ok(items)
@@ -282,6 +293,7 @@ impl crate::world::World {
                     sku: item.sku.clone(),
                     qty: item.qty,
                     cost_basis_cents: item.cost_basis_cents,
+                    origin_source: item.origin_source.clone(),
                 });
             }
         }

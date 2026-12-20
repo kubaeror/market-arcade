@@ -255,6 +255,11 @@ fn check_lot_armory_credit_predictions(config: &Config, catalog: &Catalog) -> Re
             bail!("armory.xp_event_caps_per_day must define a positive `{key}` cap");
         }
     }
+    if config.armory.bot_redemption_limit_per_offer == 0
+        || config.armory.bot_redemption_limit_per_rotation == 0
+    {
+        bail!("armory bot redemption quotas must be positive");
+    }
     if config.credit.max_ltv_bps != 5_000
         || config.credit.margin_call_ltv_bps != 6_500
         || config.credit.liquidation_ltv_bps != 8_000

@@ -250,6 +250,13 @@ impl crate::world::World {
     ) -> Result<Vec<StackLot>, WorldError> {
         let mut lots = Vec::with_capacity(takes.len());
         for take in takes {
+            let origin_source = self
+                .inventory
+                .stacks
+                .get(&take.stack_id)
+                .map_or_else(String::new, |stack| {
+                    stack.effective_origin_source().to_string()
+                });
             let remaining = {
                 let Some(stack) = self.inventory.stacks.get_mut(&take.stack_id) else {
                     return Err(WorldError::InsufficientItems {
@@ -283,6 +290,7 @@ impl crate::world::World {
                 sku: sku.to_string(),
                 qty: take.qty,
                 cost_basis_cents: take.cost_basis_cents,
+                origin_source,
             });
         }
         Ok(lots)
@@ -322,6 +330,7 @@ impl crate::world::World {
                 })?
             };
             let sku = first.sku.clone();
+            let origin_source = first.origin_source.clone();
             first.qty -= take;
             first.cost_basis_cents -= basis;
             if first.qty == 0 {
@@ -331,6 +340,7 @@ impl crate::world::World {
                 sku,
                 qty: take,
                 cost_basis_cents: basis,
+                origin_source,
             });
             left -= take;
         }

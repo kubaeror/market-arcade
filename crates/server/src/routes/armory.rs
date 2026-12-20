@@ -86,9 +86,7 @@ async fn passes(State(state): State<AppState>, headers: HeaderMap) -> Json<serde
     let world = state.world.lock().await;
     let viewer = viewer_or_empty(&state, &headers, &world);
     let items = world.armory_passes_view(&viewer);
-    let credits = world
-        .player_progression(&viewer)
-        .map_or(0, |progression| progression.armory.credits);
+    let credits = world.armory_credits_for(&viewer);
     Json(json!({
         "passes": items,
         "credits": credits,
@@ -145,9 +143,7 @@ async fn buy_pass(
         let pass = engine::progression::armory::buy_armory_pass(&mut world, &owner, now)
             .map_err(ApiError::from)?;
         let passes = world.armory_passes_view(&owner);
-        let credits = world
-            .player_progression(&owner)
-            .map_or(0, |progression| progression.armory.credits);
+        let credits = world.armory_credits_for(&owner);
         (
             BuyPassResult {
                 pass,

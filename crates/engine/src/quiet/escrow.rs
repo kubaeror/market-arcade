@@ -87,6 +87,7 @@ impl crate::world::World {
                     sku: lot.sku,
                     qty: lot.qty,
                     cost_basis_cents: lot.cost_basis_cents,
+                    origin_source: lot.origin_source,
                 });
             }
         }
@@ -129,6 +130,7 @@ impl crate::world::World {
                     sku: lot.sku.clone(),
                     qty: lot.qty,
                     cost_basis_cents: lot.cost_basis_cents,
+                    origin_source: lot.origin_source.clone(),
                 })
                 .collect();
             self.return_stack_lots(&deal.profile_id, &lots, "quiet");

@@ -222,6 +222,7 @@ impl crate::world::World {
         }
         let give_allocs = allocate_proportional(give_value, &give_weights);
         let mut basis_given = 0i64;
+        let mut sold_sources: Vec<String> = Vec::new();
         let marker = format!("quiet:{}", deal.id);
         for (index, id) in deal.give_instances.iter().enumerate() {
             let alloc = give_allocs.get(index).copied().unwrap_or(0);
@@ -233,7 +234,12 @@ impl crate::world::World {
             if instance.escrow_order_id.as_deref() == Some(marker.as_str()) {
                 instance.escrow_order_id = None;
             }
+            let origin = instance.effective_origin_source().to_string();
+            if !origin.is_empty() && !sold_sources.contains(&origin) {
+                sold_sources.push(origin);
+            }
             basis_given = basis_given.saturating_add(instance.cost_basis_cents);
+            instance.preserve_origin_before_transfer();
             instance.owner_id.clone_from(&counterparty_actor);
             instance.acquired_at_ms = now_ms.max(self.world_time_ms);
             instance.unlock_at_ms = None;
@@ -249,13 +255,22 @@ impl crate::world::World {
                 .copied()
                 .unwrap_or(0);
             basis_given = basis_given.saturating_add(lot.cost_basis_cents);
+            let origin = if lot.origin_source.is_empty() {
+                "quiet"
+            } else {
+                lot.origin_source.as_str()
+            };
+            if !sold_sources.iter().any(|source| source == origin) {
+                sold_sources.push(origin.to_string());
+            }
             if lot.qty > 0 {
-                self.mint_stack(
+                self.mint_stack_with_origin(
                     &counterparty_actor,
                     &lot.sku,
                     lot.qty,
                     alloc,
                     "quiet",
+                    origin,
                     None,
                     None,
                 )?;
@@ -289,6 +304,7 @@ impl crate::world::World {
                     instance_id: id.clone(),
                 });
             };
+            instance.preserve_origin_before_transfer();
             instance.owner_id.clone_from(&profile_id);
             instance.escrow_order_id = None;
             instance.acquired_at_ms = self.world_time_ms;
@@ -311,13 +327,19 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
-            self.apply_stack_plan(&counterparty_actor, &line.sku, &takes)?;
-            self.mint_stack(
+            let lots = self.apply_stack_plan(&counterparty_actor, &line.sku, &takes)?;
+            let origin = lots
+                .first()
+                .map(|lot| lot.origin_source.as_str())
+                .filter(|origin| !origin.is_empty())
+                .unwrap_or("quiet");
+            self.mint_stack_with_origin(
                 &profile_id,
                 &line.sku,
                 line.qty,
                 alloc,
                 "quiet",
+                origin,
                 Some(unlock_at_ms),
                 Some(LockKind::Purchase),
             )?;
@@ -426,9 +448,13 @@ impl crate::world::World {
             quiet.value_cents = total_value;
             quiet.at_ms = Some(now_ms);
             self.record_progress_event(&profile_id, quiet);
+            if sold_sources.is_empty() {
+                sold_sources.push("quiet".to_string());
+            }
             let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
             profit.venue = Some("quiet".to_string());
-            profit.source = Some("quiet".to_string());
+            profit.source = sold_sources.first().cloned();
+            profit.sources.clone_from(&sold_sources);
             profit.realized_cents = realized_pnl_cents;
             profit.at_ms = Some(now_ms);
             self.record_progress_event(&profile_id, profit);

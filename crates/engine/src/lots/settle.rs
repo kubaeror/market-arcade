@@ -182,6 +182,31 @@ impl crate::world::World {
         let source = lot.kind.source_label().to_string();
         let mut tape_ids = Vec::new();
         let mut allocation_rows = Vec::new();
+        let mut lot_basis_cents = 0i64;
+        let mut lot_sources: Vec<String> = Vec::new();
+        for item in &lot.items {
+            if item.kind == "instance" {
+                if let Some(instance_id) = &item.instance_id
+                    && let Some(instance) = self.inventory.instances.get(instance_id)
+                {
+                    lot_basis_cents = lot_basis_cents.saturating_add(instance.cost_basis_cents);
+                    let origin = instance.effective_origin_source().to_string();
+                    if !origin.is_empty() && !lot_sources.contains(&origin) {
+                        lot_sources.push(origin);
+                    }
+                }
+            } else {
+                lot_basis_cents = lot_basis_cents.saturating_add(item.cost_basis_cents);
+                let origin = if item.origin_source.is_empty() {
+                    source.clone()
+                } else {
+                    item.origin_source.clone()
+                };
+                if !lot_sources.contains(&origin) {
+                    lot_sources.push(origin);
+                }
+            }
+        }
         for (index, item) in lot.items.iter().enumerate() {
             let price = allocations.get(index).copied().unwrap_or(0);
             if item.kind == "instance" {
@@ -196,6 +221,10 @@ impl crate::world::World {
                             .ok_or_else(|| WorldError::InstanceNotFound {
                                 instance_id: instance_id.clone(),
                             })?;
+                    instance.preserve_origin_before_transfer();
+                    if lot.kind == LotKind::Liquidation {
+                        instance.origin_source = "liquidation".to_string();
+                    }
                     instance.owner_id = buyer_id.to_string();
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
@@ -236,12 +265,20 @@ impl crate::world::World {
                     price_cents: price,
                 });
             } else {
-                self.mint_stack(
+                let origin = if lot.kind == LotKind::Liquidation {
+                    "liquidation"
+                } else if item.origin_source.is_empty() {
+                    source.as_str()
+                } else {
+                    item.origin_source.as_str()
+                };
+                self.mint_stack_with_origin(
                     buyer_id,
                     &item.sku,
                     item.qty,
                     price,
                     &source,
+                    origin,
                     Some(unlock_at_ms),
                     Some(LockKind::Purchase),
                 )?;
@@ -322,6 +359,31 @@ impl crate::world::World {
                 win.value_cents = hammer_cents;
                 win.at_ms = Some(now_ms);
                 self.record_progress_event(buyer_id, win);
+            }
+            if self.profile(&lot.owner_id).is_some() {
+                if lot_sources.is_empty() {
+                    lot_sources.push(source.to_string());
+                }
+                let seller_realized = seller_proceeds.saturating_sub(lot_basis_cents);
+                let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+                profit.venue = Some(venue_key.to_string());
+                profit.source = lot_sources.first().cloned();
+                profit.sources.clone_from(&lot_sources);
+                profit.realized_cents = seller_realized;
+                profit.at_ms = Some(now_ms);
+                self.record_progress_event(&lot.owner_id, profit);
+                let mut count = ProgressEvent::new(ObjectiveKind::TradeCount, 1);
+                count.venue = Some(venue_key.to_string());
+                count.source = Some(source.to_string());
+                count.value_cents = hammer_cents;
+                count.at_ms = Some(now_ms);
+                self.record_progress_event(&lot.owner_id, count);
+                let mut volume = ProgressEvent::new(ObjectiveKind::TradeVolume, 1);
+                volume.venue = Some(venue_key.to_string());
+                volume.source = Some(source.to_string());
+                volume.value_cents = hammer_cents;
+                volume.at_ms = Some(now_ms);
+                self.record_progress_event(&lot.owner_id, volume);
             }
         }
         self.revision = self.revision.saturating_add(1);

@@ -80,6 +80,7 @@ impl crate::world::World {
                     instance.unlock_at_ms = Some(unlock_at_ms);
                     instance.lock_kind = Some(LockKind::Purchase);
                     instance.cost_basis_cents = params.unit_price_cents;
+                    instance.preserve_origin_before_transfer();
                     instance.source = "market".to_string();
                 }
             }
@@ -92,12 +93,18 @@ impl crate::world::World {
                         available: total_lots,
                     });
                 }
-                self.mint_stack(
+                let origin = lots
+                    .first()
+                    .map(|lot| lot.origin_source.as_str())
+                    .filter(|origin| !origin.is_empty())
+                    .unwrap_or("market");
+                self.mint_stack_with_origin(
                     params.buyer_id,
                     params.sku,
                     params.qty,
                     params.gross_cents,
                     "market",
+                    origin,
                     Some(unlock_at_ms),
                     Some(LockKind::Purchase),
                 )?;
@@ -114,6 +121,7 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::InsufficientFunds`] or
     /// [`WorldError::InsufficientItems`] when a buyer/seller cannot settle.
+    #[allow(clippy::too_many_lines)]
     pub fn settle_fill(
         &mut self,
         params: &FillParams<'_>,
@@ -149,6 +157,34 @@ impl crate::world::World {
                 .map(|lot| lot.cost_basis_cents)
                 .fold(0i64, i64::saturating_add),
         };
+        let mut sold_sources: Vec<String> = Vec::new();
+        match &sold_units {
+            SoldUnits::Instances(ids) => {
+                for id in ids {
+                    if let Some(instance) = self.inventory.instances.get(id) {
+                        let source = instance.effective_origin_source().to_string();
+                        if !source.is_empty() && !sold_sources.contains(&source) {
+                            sold_sources.push(source);
+                        }
+                    }
+                }
+            }
+            SoldUnits::Lots(lots) => {
+                for lot in lots {
+                    let source = if lot.origin_source.is_empty() {
+                        "market".to_string()
+                    } else {
+                        lot.origin_source.clone()
+                    };
+                    if !sold_sources.contains(&source) {
+                        sold_sources.push(source);
+                    }
+                }
+            }
+        }
+        if sold_sources.is_empty() {
+            sold_sources.push("market".to_string());
+        }
         self.transfer_sold_units(params, sold_units, unlock_at_ms)?;
         let trade_id = self.market.next_trade_serial;
         self.market.next_trade_serial = self.market.next_trade_serial.saturating_add(1);
@@ -183,7 +219,7 @@ impl crate::world::World {
         })?;
         self.emit_fill_signals(&entry, params, fee_cents, trade_id);
         self.notify_fill_profiles(params, &entry, fee_cents, params.now_ms);
-        self.record_fill_progress(params, &entry, fee_cents, sold_basis_cents);
+        self.record_fill_progress(params, &entry, fee_cents, sold_basis_cents, &sold_sources);
         Ok(TradeView {
             tape_id: entry.id,
             trade_id,
@@ -210,6 +246,7 @@ impl crate::world::World {
         entry: &crate::tape::TapeEntry,
         fee_cents: i64,
         sold_basis_cents: i64,
+        sold_sources: &[String],
     ) {
         use crate::progression::events::ProgressEvent;
         use domain::enums::ObjectiveKind;
@@ -238,7 +275,8 @@ impl crate::world::World {
                 let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
                 profit.sku = Some(params.sku.to_string());
                 profit.venue = Some("market".to_string());
-                profit.source = Some("market".to_string());
+                profit.source = sold_sources.first().cloned();
+                profit.sources = sold_sources.to_vec();
                 profit.realized_cents = realized;
                 profit.at_ms = Some(params.now_ms);
                 self.record_progress_event(actor, profit);
