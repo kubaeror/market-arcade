@@ -1166,11 +1166,32 @@ Preview response (`LadderPreviewResponse`, flattened): `side`, `sku`,
 `total_escrow_required_cents`, `total_escrow_required_units` plus `revision`,
 `world_time_ms`.
 
-Creation is **atomic** (validates summed resources and rolls back on failure),
-returns **200 OK** with `revision`, `world_time_ms`, `ladder`, `orders[]`
-(child OrderViews in step order) and `trades[]` from any immediately crossing
-children. Buy ladders require available cash for the full sum
-`price × qty` across children.
+Ladder preview is **sequential**: each child is previewed against the book,
+cash and items state produced by simulating all earlier children on a cloned
+world, then that child is executed on the clone so later steps see consumed
+liquidity and remaining resting orders. Thus for crossing ladders
+`children[i].immediate_fill_qty`, `fee_cents` and `escrow_required_cents`
+reflect earlier fills (for example a later sell step no longer fills the same
+bid, and a buy step whose ask was consumed by an earlier child shows its
+resting escrow at its limit). `total_gross_cents` is the sum of step limit
+notionals `price × qty`; `total_fee_cents` is the sum of actual immediate
+seller fees; `total_escrow_required_cents` is the sum of actual sequential
+child cash requirements for buys — immediate crossing fills at resting prices
+(price improvement included) plus resting limit escrow for later children —
+and `0` for sells. Buy-ladder preview simulates with sufficient virtual cash
+so it still returns totals when the caller cannot afford the ladder.
+
+Creation computes the **same sequential simulation** to determine the actual
+cash requirement, then is **atomic** (rolls back all child orders/escrow on
+failure), returning **200 OK** with `revision`, `world_time_ms`, `ladder`,
+`orders[]` (child OrderViews in step order) and `trades[]` from any immediately
+crossing children. Buy ladders require available cash `>=`
+`total_escrow_required_cents` from the preview/simulation (not the coarse sum
+of `price × qty`), so a crossing ladder with price improvement can be
+affordable even when that coarse sum exceeds the balance; if short, creation
+fails with `400 insufficient_funds`, `required_cents =
+total_escrow_required_cents`. Non-crossing ladders behave as before (each
+child rests at its limit price).
 
 **Errors:** auth/session errors; `404 sku_not_found`; `400 invalid_ladder`,
 `invalid_distribution`, `invalid_price`, `invalid_qty`, `invalid_side`,

@@ -24,12 +24,90 @@ fn step_instance_ids(parsed: &ParsedLadder, qty: u64, cursor: &mut usize) -> Opt
 }
 
 impl crate::world::World {
-    /// Previews every ladder child against the current book and aggregates
-    /// total notional, fees and required escrow.
+    /// Simulates ladder creation sequentially on a cloned world: each child's
+    /// preview sees the book, cash, items and resting orders produced by the
+    /// earlier children, then executes that child on the clone so later
+    /// previews reflect remaining liquidity/price improvement. For buy
+    /// ladders the clone is funded so preview still reports totals even when
+    /// the caller lacks cash; creation separately validates the same total.
+    fn simulate_ladder_children(
+        &self,
+        owner_id: &str,
+        parsed: &ParsedLadder,
+    ) -> Result<LadderPreview, WorldError> {
+        let mut simulation = self.clone();
+        if parsed.side == OrderSide::Buy {
+            let total_notional = parsed.prices.iter().zip(parsed.quantities.iter()).fold(
+                0i64,
+                |acc, (price, qty)| {
+                    acc.saturating_add(
+                        price.saturating_mul(i64::try_from(*qty).unwrap_or(i64::MAX)),
+                    )
+                },
+            );
+            let target = total_notional.saturating_add(1_000_000);
+            if simulation.profile(owner_id).is_some() {
+                if let Some(profile) = simulation.profile_mut(owner_id) {
+                    profile.balances.market_cents = profile.balances.market_cents.max(target);
+                }
+            } else {
+                let current = simulation.actor_cash(owner_id);
+                if target > current {
+                    simulation.adjust_actor_cash(owner_id, target.saturating_sub(current));
+                }
+            }
+        }
+        let mut children = Vec::with_capacity(parsed.prices.len());
+        let mut total_gross_cents = 0i64;
+        let mut total_fee_cents = 0i64;
+        let mut total_escrow_required_cents = 0i64;
+        let mut cursor = 0usize;
+        for (index, price) in parsed.prices.iter().copied().enumerate() {
+            let qty = parsed.quantities[index];
+            let instance_ids = step_instance_ids(parsed, qty, &mut cursor);
+            let req = step_request(parsed, index, qty, instance_ids);
+            let preview = simulation.preview_order(owner_id, &req)?;
+            let gross = price.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+            total_gross_cents = total_gross_cents.saturating_add(gross);
+            total_fee_cents = total_fee_cents.saturating_add(preview.fee_cents);
+            total_escrow_required_cents =
+                total_escrow_required_cents.saturating_add(preview.escrow_required_cents);
+            children.push(LadderStepPreview {
+                index,
+                price_cents: price,
+                qty,
+                gross_cents: gross,
+                immediate_fill_qty: preview.immediate_fill_qty,
+                fee_cents: preview.fee_cents,
+                escrow_required_cents: preview.escrow_required_cents,
+            });
+            let _ = simulation.place_order(owner_id, &req, self.world_time_ms)?;
+        }
+        Ok(LadderPreview {
+            side: parsed.side,
+            sku: parsed.sku.clone(),
+            total_qty: parsed.total_qty,
+            steps: parsed.steps,
+            distribution: parsed.distribution,
+            children,
+            total_gross_cents,
+            total_fee_cents,
+            total_escrow_required_cents,
+            total_escrow_required_units: if parsed.side == OrderSide::Sell {
+                parsed.total_qty
+            } else {
+                0
+            },
+        })
+    }
+
+    /// Previews every ladder child sequentially against the evolving book and
+    /// aggregates total notional, actual per-child fees and required escrow.
     ///
     /// # Errors
     ///
-    /// Returns validation errors for bad ladder shape, SKU or sell items.
+    /// Returns validation errors for bad ladder shape, SKU, sell items, order
+    /// limits or child validation errors.
     pub fn preview_ladder(
         &self,
         owner_id: &str,
@@ -45,47 +123,7 @@ impl crate::world::World {
                 parsed.instance_ids.as_deref(),
             )?;
         }
-        let mut children = Vec::with_capacity(parsed.prices.len());
-        let mut total_gross_cents = 0i64;
-        let mut total_fee_cents = 0i64;
-        let mut total_escrow_required_cents = 0i64;
-        let mut cursor = 0usize;
-        for (index, price) in parsed.prices.iter().copied().enumerate() {
-            let qty = parsed.quantities[index];
-            let instance_ids = step_instance_ids(&parsed, qty, &mut cursor);
-            let req = step_request(&parsed, index, qty, instance_ids);
-            let preview = self.preview_order(owner_id, &req)?;
-            let gross = price.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
-            total_gross_cents = total_gross_cents.saturating_add(gross);
-            total_fee_cents = total_fee_cents.saturating_add(preview.fee_cents);
-            total_escrow_required_cents =
-                total_escrow_required_cents.saturating_add(preview.escrow_required_cents);
-            children.push(LadderStepPreview {
-                index,
-                price_cents: price,
-                qty,
-                gross_cents: gross,
-                immediate_fill_qty: preview.immediate_fill_qty,
-                fee_cents: preview.fee_cents,
-                escrow_required_cents: preview.escrow_required_cents,
-            });
-        }
-        Ok(LadderPreview {
-            side: parsed.side,
-            sku: parsed.sku,
-            total_qty: parsed.total_qty,
-            steps: parsed.steps,
-            distribution: parsed.distribution,
-            children,
-            total_gross_cents,
-            total_fee_cents,
-            total_escrow_required_cents,
-            total_escrow_required_units: if parsed.side == OrderSide::Sell {
-                parsed.total_qty
-            } else {
-                0
-            },
-        })
+        self.simulate_ladder_children(owner_id, &parsed)
     }
 
     fn validate_ladder_resources(
@@ -109,22 +147,6 @@ impl crate::world::World {
                 parsed.total_qty,
                 parsed.instance_ids.as_deref(),
             )?;
-        } else {
-            let total_notional = parsed.prices.iter().zip(parsed.quantities.iter()).fold(
-                0i64,
-                |acc, (price, qty)| {
-                    acc.saturating_add(
-                        price.saturating_mul(i64::try_from(*qty).unwrap_or(i64::MAX)),
-                    )
-                },
-            );
-            let available = self.owner_available_cash(owner_id);
-            if available < total_notional {
-                return Err(WorldError::InsufficientFunds {
-                    required_cents: total_notional,
-                    available_cents: available,
-                });
-            }
         }
         Ok(())
     }
@@ -164,6 +186,16 @@ impl crate::world::World {
         }
         let parsed = parse_ladder_request(self, request)?;
         self.validate_ladder_resources(owner_id, &parsed)?;
+        let preview = self.simulate_ladder_children(owner_id, &parsed)?;
+        if parsed.side == OrderSide::Buy {
+            let available = self.owner_available_cash(owner_id);
+            if available < preview.total_escrow_required_cents {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: preview.total_escrow_required_cents,
+                    available_cents: available,
+                });
+            }
+        }
         let ladder_id = self.allocate_ladder_id();
         let backup = self.clone();
         let mut child_order_ids = Vec::with_capacity(parsed.quantities.len());
