@@ -15,6 +15,7 @@
 pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
+pub mod credit;
 pub mod error;
 pub mod exchange;
 pub mod inventory;
@@ -23,6 +24,8 @@ pub mod ledger;
 pub mod lots;
 pub mod market;
 pub mod mib;
+pub mod office;
+pub mod predictions;
 pub mod profile;
 pub mod progression;
 pub mod quiet;

@@ -80,8 +80,11 @@ impl crate::world::World {
         request: &TradeUpRequest,
         now_ms: i64,
     ) -> Result<TradeUpResult, WorldError> {
-        self.profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
+        if let Some(profile) = self.profile(profile_id)
+            && profile.retired
+        {
+            return Err(WorldError::ProfileRetired);
+        }
         let plan = plan_trade_up(self, profile_id, &request.instance_ids)?;
         let serial = self.vault.next_tradeup_serial;
         let mut rng = StreamRng::derive(self.seed, "trade_up", serial);

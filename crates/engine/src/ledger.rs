@@ -43,6 +43,18 @@ pub enum LedgerKind {
     ArmoryPass,
     /// Fee charged by a platform.
     Fee,
+    /// Prediction market trade (buy/sell cash movement).
+    PredictionTrade,
+    /// Prediction market settlement payout to Vault Balance.
+    PredictionPayout,
+    /// Credit loan disbursement to Vault Balance (not external inflow).
+    CreditDisbursement,
+    /// Credit repayment from Vault Balance (not external inflow).
+    CreditRepayment,
+    /// Credit origination/liquidation fee.
+    CreditFee,
+    /// House Liquidation Desk proceeds credited before debt repayment.
+    LiquidationProceeds,
     /// Operator adjustment.
     Adjustment,
     /// Any other movement.

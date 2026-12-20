@@ -1,0 +1,327 @@
+//! Finite-capital bot ecosystem: named firms from `firms.json`, analyst
+//! personas, archetype parameters, memory/P&L and deterministic state.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::world::World;
+
+mod actions;
+mod archetypes;
+mod init;
+
+/// Maximum bot regime/index history points.
+pub const MAX_REGIME_HISTORY: usize = 600;
+/// Maximum whale alerts retained.
+pub const MAX_WHALE_ALERTS: usize = 200;
+/// Maximum stored public float estimates.
+pub const MAX_FLOAT_ESTIMATES: usize = 120;
+
+/// Reconnaissance/belief memory for one bot firm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BotMemory {
+    /// Persistent fair-value bias in bps (noisy private estimate anchor).
+    #[serde(default)]
+    pub bias_bps: i64,
+    /// Last game tick the bot acted.
+    #[serde(default)]
+    pub last_action_tick: Option<u64>,
+    /// Cumulative signals observed.
+    #[serde(default)]
+    pub observations: u64,
+    /// Last observed regime.
+    #[serde(default)]
+    pub last_regime: String,
+    /// Consecutive underwater checks (bankruptcy hysteresis).
+    #[serde(default)]
+    pub distress_ticks: u32,
+    /// Pending coupon/capital-war memory value.
+    #[serde(default)]
+    pub war_intensity: i64,
+}
+
+/// One named bot firm with finite capital and strategy parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BotFirm {
+    pub id: String,
+    pub actor_id: String,
+    pub name: String,
+    pub archetype: String,
+    #[serde(default)]
+    pub initials: String,
+    #[serde(default)]
+    pub avatar_color: String,
+    #[serde(default)]
+    pub home_categories: Vec<String>,
+    #[serde(default)]
+    pub risk_profile: String,
+    #[serde(default)]
+    pub capital_tier: u8,
+    /// `active`, `former`, `bankrupt`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub initial_capital_cents: i64,
+    #[serde(default)]
+    pub realized_pnl_cents: i64,
+    #[serde(default)]
+    pub fees_cents: i64,
+    #[serde(default)]
+    pub external_inflow_cents: i64,
+    #[serde(default)]
+    pub weekly_budget_cents: i64,
+    #[serde(default)]
+    pub weekly_spent_cents: i64,
+    #[serde(default)]
+    pub week_index: u64,
+    #[serde(default)]
+    pub focus_skus: Vec<String>,
+    #[serde(default)]
+    pub memory: BotMemory,
+    #[serde(default)]
+    pub reputation: i64,
+    #[serde(default)]
+    pub obituary_issued: bool,
+    #[serde(default)]
+    pub became_former_at_ms: Option<i64>,
+    #[serde(default)]
+    pub is_analyst: bool,
+    #[serde(default)]
+    pub last_supply_week: u64,
+    #[serde(default)]
+    pub week_start_net_worth_cents: i64,
+    #[serde(default)]
+    pub week_start_external_inflow_cents: i64,
+    #[serde(default)]
+    pub last_net_worth_cents: i64,
+    #[serde(default)]
+    pub last_unrealized_pnl_cents: i64,
+    #[serde(default)]
+    pub last_report_week: u64,
+}
+
+impl BotFirm {
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.status == "active"
+    }
+
+    #[must_use]
+    pub fn weekly_budget_remaining(&self) -> i64 {
+        self.weekly_budget_cents
+            .saturating_sub(self.weekly_spent_cents)
+            .max(0)
+    }
+}
+
+/// Smoothed regime probabilities and current regime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RegimeState {
+    #[serde(default)]
+    pub current: String,
+    #[serde(default)]
+    pub probabilities_bps: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub target_probabilities_bps: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub conviction_bps: i64,
+    #[serde(default)]
+    pub metrics: RegimeMetrics,
+    #[serde(default)]
+    pub last_change_ms: Option<i64>,
+    #[serde(default)]
+    pub last_update_tick: Option<u64>,
+    #[serde(default)]
+    pub changes: Vec<RegimeChange>,
+}
+
+/// Market inputs to the regime classifier (all integer).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RegimeMetrics {
+    #[serde(default)]
+    pub index_value_micros: i64,
+    #[serde(default)]
+    pub change_24h_bps: i64,
+    #[serde(default)]
+    pub change_7d_bps: i64,
+    #[serde(default)]
+    pub breadth_bps: i64,
+    #[serde(default)]
+    pub volume_gross_cents: i64,
+    #[serde(default)]
+    pub avg_spread_bps: i64,
+    #[serde(default)]
+    pub depth_score_bps: i64,
+    #[serde(default)]
+    pub volatility_bps: i64,
+    #[serde(default)]
+    pub sentiment_bullish_bps: i64,
+}
+
+/// One bounded regime/index history point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RegimePoint {
+    pub at_ms: i64,
+    pub index_value_micros: i64,
+    pub change_24h_bps: i64,
+    pub breadth_bps: i64,
+    pub volume_gross_cents: i64,
+    pub regime: String,
+}
+
+/// Regime transition record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RegimeChange {
+    pub at_ms: i64,
+    pub from: String,
+    pub to: String,
+    pub index_value_micros: i64,
+    pub change_24h_bps: i64,
+    pub conviction_bps: i64,
+}
+
+/// Public whale footprint detection alert (derived from public fills only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct WhaleAlert {
+    pub id: u64,
+    pub at_ms: i64,
+    pub actor_id: String,
+    pub sku: String,
+    pub net_buy_units: u64,
+    pub notional_cents: i64,
+    pub float_share_bps: i64,
+    pub note: String,
+}
+
+/// Public Supply/Float estimate per SKU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FloatEstimate {
+    pub sku: String,
+    pub estimated_float_units: u64,
+    pub vault_stock_units: u64,
+    pub recent_buy_units: u64,
+    pub recent_sell_units: u64,
+    pub volume_24h_cents: i64,
+    pub updated_at_ms: i64,
+}
+
+/// Bot ecosystem state persisted in the world snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotsState {
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub difficulty: String,
+    #[serde(default)]
+    pub bots: BTreeMap<String, BotFirm>,
+    #[serde(default)]
+    pub last_tick_index: Option<u64>,
+    #[serde(default)]
+    pub regime: RegimeState,
+    #[serde(default)]
+    pub index_history: Vec<RegimePoint>,
+    #[serde(default)]
+    pub whale_alerts: Vec<WhaleAlert>,
+    #[serde(default)]
+    pub seen_whale_keys: BTreeSet<String>,
+    #[serde(default = "one")]
+    pub next_whale_id: u64,
+    #[serde(default)]
+    pub float_estimates: BTreeMap<String, FloatEstimate>,
+    #[serde(default)]
+    pub next_entrant_serial: u64,
+    #[serde(default)]
+    pub total_actions: u64,
+    #[serde(default)]
+    pub total_bankruptcies: u64,
+    #[serde(default)]
+    pub last_whale_scan_tick: Option<u64>,
+    #[serde(default)]
+    pub last_bankruptcy_check_tick: Option<u64>,
+    #[serde(default)]
+    pub last_regime_news_ms: Option<i64>,
+    #[serde(default)]
+    pub hot_skus: Vec<String>,
+}
+
+const fn one() -> u64 {
+    1
+}
+
+impl BotsState {
+    /// Active bot count.
+    #[must_use]
+    pub fn active_count(&self) -> usize {
+        self.bots.values().filter(|bot| bot.is_active()).count()
+    }
+}
+
+/// Deterministic risk appetite multiplier in bps for a regime.
+#[must_use]
+pub const fn regime_risk_multiplier_bps(regime: &str) -> i64 {
+    match regime.as_bytes() {
+        b"bull" => 11_000,
+        b"euphoria" => 12_000,
+        b"fear" => 7_500,
+        b"crash" => 5_000,
+        b"recovery" => 9_000,
+        _ => 10_000,
+    }
+}
+
+/// Deterministic spread multiplier in bps for a regime.
+#[must_use]
+pub const fn regime_spread_multiplier_bps(regime: &str) -> i64 {
+    match regime.as_bytes() {
+        b"bull" => 9_000,
+        b"euphoria" => 8_000,
+        b"fear" => 14_000,
+        b"crash" => 20_000,
+        b"recovery" => 11_000,
+        _ => 10_000,
+    }
+}
+
+/// Deterministic archetype cadence in ticks between active decisions.
+#[must_use]
+pub const fn archetype_cadence(archetype: &str) -> u64 {
+    match archetype.as_bytes() {
+        b"market_maker" => 8,
+        b"flipper" => 12,
+        b"sniper" => 6,
+        b"whale" => 18,
+        b"casual_cohort" => 48,
+        b"unboxer_alchemist" => 20,
+        b"analyst" => 16,
+        _ => 24,
+    }
+}
+
+impl World {
+    /// Current regime label from bot state or fallback classifier.
+    #[must_use]
+    pub fn sim_regime_label(&self) -> String {
+        if self.bots.regime.current.is_empty() {
+            self.market_regime_label().to_string()
+        } else {
+            self.bots.regime.current.clone()
+        }
+    }
+
+    /// Bot actor id helper.
+    #[must_use]
+    pub fn bot_actor_id(firm_id: &str) -> String {
+        format!("bot_{firm_id}")
+    }
+}
+
+/// Local FNV helper for deterministic cadence offsets/salts.
+pub(crate) fn fnv1a_local(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}

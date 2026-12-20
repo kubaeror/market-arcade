@@ -88,6 +88,9 @@ pub struct ItemInstance {
     /// Order/iceberg group holding this instance in escrow, if any.
     #[serde(default)]
     pub escrow_order_id: Option<String>,
+    /// Credit collateral marker (`Some` while pledged to Lombard).
+    #[serde(default)]
+    pub collateral_id: Option<String>,
     /// Pattern label (Doppler phase, Fade %, Case Hardened tier, …).
     #[serde(default)]
     pub pattern_label: Option<String>,
@@ -130,10 +133,17 @@ impl ItemInstance {
         self.unlock_at_ms.is_some_and(|until| until > world_time_ms)
     }
 
-    /// Whether the instance is currently escrowed by an order.
+    /// Whether the instance is currently escrowed by an order or pledged as
+    /// credit collateral.
     #[must_use]
     pub fn is_escrowed(&self) -> bool {
-        self.escrow_order_id.is_some()
+        self.escrow_order_id.is_some() || self.collateral_id.is_some()
+    }
+
+    /// Whether the instance is pledged as credit collateral.
+    #[must_use]
+    pub fn is_collateral(&self) -> bool {
+        self.collateral_id.is_some()
     }
 }
 
@@ -169,6 +179,9 @@ pub struct ItemStack {
     /// Locker assignment (Task 6 extends lockers).
     #[serde(default)]
     pub locker_id: Option<String>,
+    /// Credit collateral marker (`Some` while pledged to Lombard).
+    #[serde(default)]
+    pub collateral_id: Option<String>,
 }
 
 impl ItemStack {
@@ -186,6 +199,12 @@ impl ItemStack {
     #[must_use]
     pub fn is_locked(&self, world_time_ms: i64) -> bool {
         self.unlock_at_ms.is_some_and(|until| until > world_time_ms)
+    }
+
+    /// Whether the stack is pledged as credit collateral.
+    #[must_use]
+    pub fn is_collateral(&self) -> bool {
+        self.collateral_id.is_some()
     }
 }
 
@@ -291,6 +310,7 @@ impl crate::world::World {
                 source: source.to_string(),
                 origin_source: source.to_string(),
                 escrow_order_id: None,
+                collateral_id: None,
                 pattern_label: None,
                 pattern_tier: None,
                 stickers: Vec::new(),
@@ -439,6 +459,7 @@ impl crate::world::World {
                 source: source.to_string(),
                 origin_source: origin_source.to_string(),
                 locker_id: None,
+                collateral_id: None,
             },
         );
         id
@@ -483,6 +504,7 @@ impl crate::world::World {
                         && stack.sku == sku
                         && stack.qty > 0
                         && !stack.is_locked(now)
+                        && !stack.is_collateral()
                 })
                 .map(|stack| stack.qty)
                 .fold(0u64, u64::saturating_add)

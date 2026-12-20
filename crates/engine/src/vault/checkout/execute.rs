@@ -55,9 +55,7 @@ impl crate::world::World {
                 "checkout total must be positive".to_string(),
             ));
         }
-        let balance_before = self
-            .profile(profile_id)
-            .map_or(0, |profile| profile.balances.vault_cents);
+        let balance_before = self.venue_balance(profile_id, domain::Wallet::Vault);
         if balance_before < preview.total_cents {
             return Err(WorldError::InsufficientFunds {
                 required_cents: preview.total_cents,
@@ -72,23 +70,21 @@ impl crate::world::World {
             }
         }
         let lock_until_ms = self.purchase_unlock_at_ms();
-        let balance_after = balance_before - preview.total_cents;
-        {
-            let profile = self
-                .profile_mut(profile_id)
-                .ok_or(WorldError::ProfileNotFound)?;
-            profile.balances.vault_cents = balance_after;
-        }
-        let ledger_entry_id = self.push_ledger(
+        self.debit_venue_wallet(
             profile_id,
             Wallet::Vault,
-            -preview.total_cents,
-            balance_after,
+            preview.total_cents,
             LedgerKind::VaultPurchase,
             Some("vault_checkout".to_string()),
             "VAULT730 checkout",
             now_ms,
-        );
+        )?;
+        let balance_after = self.venue_balance(profile_id, Wallet::Vault);
+        let ledger_entry_id = if self.profile(profile_id).is_some() {
+            self.next_ledger_id.saturating_sub(1)
+        } else {
+            0
+        };
         let mut purchased_instances = Vec::new();
         let mut purchased_stacks = Vec::new();
         let mut mutated_skus = std::collections::BTreeSet::new();

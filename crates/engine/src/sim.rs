@@ -20,26 +20,128 @@
 //! Both hooks are pure and idempotent per tick index, so repeated calls for
 //! the same tick boundary never double-apply state.
 
+pub mod bots;
+pub mod catchup;
+pub mod offline;
+pub mod regime;
+pub mod watchlist;
+
+use crate::progression::time::{day_index, week_index};
 use crate::world::World;
 
-/// Processes `ticks` consecutive game ticks on `world`.
-pub fn advance_ticks(world: &mut World, ticks: u64) {
+/// Optional orchestrator context (pure, no I/O or SSE).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SimContext {
+    /// Hint for future batch-specific behavior (kept for Task 11/12 API).
+    pub catch_up: bool,
+}
+
+/// Summary data returned by a tick batch (no network/SSE in the engine).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SimDelta {
+    /// Ticks processed.
+    pub ticks: u64,
+    /// Tape entries appended during the batch.
+    pub tape_prints: u64,
+    /// Prediction markets resolved during the batch.
+    pub predictions_resolved: u64,
+    /// Liquidation events recorded during the batch.
+    pub liquidations: u64,
+    /// Ticks processed counter after the batch.
+    pub ticks_processed: u64,
+    /// World revision after the batch.
+    pub revision: u64,
+}
+
+/// Runs schedule boundaries (week before day, matching Task 9 ordering)
+/// before bot/venue action and valuation steps.
+fn run_boundaries(world: &mut World, tick_end_ms: i64) {
+    let week = week_index(tick_end_ms);
+    if world.world_events.last_week_index != Some(week) {
+        world.on_week_boundary(tick_end_ms);
+    }
+    let day = day_index(tick_end_ms);
+    if world.world_events.last_day_index != Some(day) {
+        world.on_day_boundary(tick_end_ms);
+    }
+}
+
+/// Runs the full deterministic tick pipeline for one crossed tick boundary:
+/// 1. boundaries (week before day), 2. venues expiries/quiet/lots,
+/// 3. bot/rival/analyst actions, 4. vault intake/meta/promos/house,
+/// 5. credit interest/margin/liquidation, 6. market MIB collector/FVM,
+/// 7. world events director/news/rivals/analyst/league,
+/// 8. predictions ensure/observe/close/resolve, 9. regime/index/whale,
+/// 10. watchlist alerts, bot maintenance (bankruptcy/entrants), office
+///     cleanup, 11. progression/quests/achievements LAST.
+pub fn run_one_tick(world: &mut World, tick_index: u64) {
+    let tick_ms = world.rules.tick_ms.max(1);
+    let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
+        .unwrap_or(i64::MAX)
+        .saturating_mul(tick_ms);
+    run_boundaries(world, tick_end_ms);
+    world.on_venues_tick(tick_end_ms);
+    world.on_sim_bots_actions(tick_end_ms);
+    world.on_vault_tick(tick_end_ms);
+    world.on_credit_tick(tick_end_ms);
+    world.on_market_tick(tick_end_ms);
+    world.on_world_events_tick(tick_end_ms);
+    world.on_predictions_tick(tick_end_ms);
+    world.on_sim_regime_tick(tick_end_ms);
+    world.on_sim_watchlist_tick(tick_end_ms);
+    world.on_sim_bots_maintenance(tick_end_ms);
+    world.on_office_tick(tick_end_ms);
+    world.on_progression_tick(tick_end_ms);
+    world.ticks_processed = world.ticks_processed.saturating_add(1);
+}
+
+/// Advances `ticks` consecutive game ticks on `world` using `context`.
+///
+/// The batch end `world.world_time_ms` is set by the caller (Task 4 clock
+/// contract); inside each tick `world.world_time_ms` is temporarily set to
+/// the tick boundary timestamp so every hook/print observes exact tick time,
+/// then restored to the batch end after the loop.
+pub fn advance_ticks_with_context(
+    world: &mut World,
+    ticks: u64,
+    _context: &SimContext,
+) -> SimDelta {
     if ticks == 0 {
-        return;
+        return SimDelta::default();
     }
     let tick_ms = world.rules.tick_ms.max(1);
-    let end_tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+    let batch_end_ms = world.world_time_ms;
+    let end_tick = u64::try_from(batch_end_ms.div_euclid(tick_ms)).unwrap_or(0);
     let first_tick = end_tick.saturating_sub(ticks.saturating_sub(1));
+    let tape_start = world.tape.next_id;
+    let resolved_start = world.predictions.resolved_markets;
+    let liquidations_start = world.credit.total_liquidations;
     for index in 0..ticks {
         let tick_index = first_tick.saturating_add(index);
         let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
             .unwrap_or(i64::MAX)
             .saturating_mul(tick_ms);
-        world.on_venues_tick(tick_end_ms);
-        world.on_vault_tick(tick_end_ms);
-        world.on_market_tick(tick_end_ms);
-        world.on_world_events_tick(tick_end_ms);
-        world.on_progression_tick(tick_end_ms);
-        world.ticks_processed = world.ticks_processed.saturating_add(1);
+        world.world_time_ms = tick_end_ms;
+        run_one_tick(world, tick_index);
     }
+    world.world_time_ms = batch_end_ms;
+    SimDelta {
+        ticks,
+        tape_prints: world.tape.next_id.saturating_sub(tape_start),
+        predictions_resolved: world
+            .predictions
+            .resolved_markets
+            .saturating_sub(resolved_start),
+        liquidations: world
+            .credit
+            .total_liquidations
+            .saturating_sub(liquidations_start),
+        ticks_processed: world.ticks_processed,
+        revision: world.revision,
+    }
+}
+
+/// Processes `ticks` consecutive game ticks on `world`.
+pub fn advance_ticks(world: &mut World, ticks: u64) {
+    let _ = advance_ticks_with_context(world, ticks, &SimContext::default());
 }

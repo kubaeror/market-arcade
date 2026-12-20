@@ -46,6 +46,27 @@ pub struct SelectSessionRequest {
     pub replace: bool,
 }
 
+/// Compact summary of an Offline Report embedded in session select.
+#[derive(Debug, Clone, Serialize)]
+pub struct OfflineReportSummary {
+    pub profile_id: String,
+    pub generated_at_ms: i64,
+    pub elapsed_real_ms: i64,
+    pub elapsed_game_ms: i64,
+    pub ticks: u64,
+    pub net_worth_before_cents: i64,
+    pub net_worth_after_cents: i64,
+    pub balances_after: super::BalancesDto,
+    pub realized_pnl_delta_cents: i64,
+    pub unrealized_pnl_delta_cents: i64,
+    pub fills_count: usize,
+    pub headlines_count: usize,
+    pub watchlist_alert_count: usize,
+    pub liquidation_count: usize,
+    pub quiet_leak_count: usize,
+    pub acknowledged: bool,
+}
+
 /// Response for `POST /api/session/select`.
 #[derive(Debug, Serialize)]
 pub struct SelectSessionResponse {
@@ -59,6 +80,10 @@ pub struct SelectSessionResponse {
     pub offline: OfflineCatchupDto,
     /// World time after catch-up.
     pub world_time_ms: i64,
+    /// Compact Offline Report summary when catch-up completed synchronously.
+    pub offline_report: Option<OfflineReportSummary>,
+    /// Whether deferred catch-up still needs to run (poll status / offline-report).
+    pub offline_report_pending: bool,
 }
 
 /// Response for `POST /api/session/leave`.

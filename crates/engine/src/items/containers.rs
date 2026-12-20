@@ -31,7 +31,9 @@ fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
         .inventory
         .stacks
         .values()
-        .filter(|stack| stack.owner_id == owner && stack.sku == sku && stack.qty > 0)
+        .filter(|stack| {
+            stack.owner_id == owner && stack.sku == sku && stack.qty > 0 && !stack.is_collateral()
+        })
         .map(|stack| stack.qty)
         .fold(0u64, u64::saturating_add)
 }
@@ -46,7 +48,9 @@ fn consume_stack_units(
         .inventory
         .stacks
         .values()
-        .filter(|stack| stack.owner_id == owner && stack.sku == sku && stack.qty > 0)
+        .filter(|stack| {
+            stack.owner_id == owner && stack.sku == sku && stack.qty > 0 && !stack.is_collateral()
+        })
         .map(|stack| stack.id.clone())
         .collect();
     stack_ids.sort();

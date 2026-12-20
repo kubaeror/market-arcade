@@ -8,9 +8,9 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
-    ArmoryConfig, BotsConfig, CraftingConfig, DifficultyProfile, FeeTier, GameConfig,
-    LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig, PromoConfig, ProvenanceConfig,
-    QuietDeskConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
+    ArmoryConfig, BotsConfig, CraftingConfig, CreditConfig, DifficultyProfile, FeeTier, GameConfig,
+    LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig, PredictionsConfig, PromoConfig,
+    ProvenanceConfig, QuietDeskConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -111,6 +111,12 @@ pub struct WorldRules {
     /// Bot ecosystem capital tiers and counts.
     #[serde(default)]
     pub bots: BotsConfig,
+    /// Credit / Inventory Lombard anchors (Task 10).
+    #[serde(default)]
+    pub credit: CreditConfig,
+    /// Prediction market anchors (Task 10).
+    #[serde(default)]
+    pub predictions: PredictionsConfig,
 }
 
 const fn default_max_order_units() -> u64 {
@@ -345,6 +351,8 @@ pub fn initialize_new_world(
         armory: config.armory.clone(),
         leagues: config.leagues.clone(),
         bots: config.bots.clone(),
+        credit: config.credit.clone(),
+        predictions: config.predictions.clone(),
     };
     let contacts = build_contact_definitions(content)?;
     let catalog_index = CatalogIndex::from_catalog(catalog);
@@ -391,6 +399,8 @@ pub fn initialize_new_world(
         predictions: PredictionsState::default(),
         credit: CreditState::default(),
         office: OfficeState::default(),
+        offline_reports: BTreeMap::new(),
+        catchup_progress: None,
         catalog: catalog_index,
         suppress_progression_mib: false,
     };
@@ -454,6 +464,12 @@ impl World {
         }
         if self.rules.bots == BotsConfig::default() {
             self.rules.bots = config.bots.clone();
+        }
+        if self.rules.credit == CreditConfig::default() {
+            self.rules.credit = config.credit.clone();
+        }
+        if self.rules.predictions == PredictionsConfig::default() {
+            self.rules.predictions = config.predictions.clone();
         }
         if self.catalog.skus.is_empty() {
             self.catalog = CatalogIndex::from_catalog(catalog);

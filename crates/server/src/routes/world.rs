@@ -7,8 +7,8 @@ use domain::Difficulty;
 use serde_json::json;
 
 use crate::dto::{
-    BootstrapResponse, ClockInfo, DifficultyInfo, FeeTierInfo, MeResponse, SpeedRequest,
-    SpeedResponse, WorldStatusResponse,
+    BootstrapResponse, CatchupProgressDto, ClockInfo, DifficultyInfo, FeeTierInfo, MeResponse,
+    SpeedRequest, SpeedResponse, WorldStatusResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -96,6 +96,24 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
         active_events: world.active_event_instances(world.world_time_ms),
         macro_state: world.macro_state(),
         macro_modifiers: world.macro_modifiers(),
+        catchup_progress: world
+            .catchup_progress
+            .as_ref()
+            .map(|progress| CatchupProgressDto {
+                profile_id: progress.profile_id.clone(),
+                total_ticks: progress.total_ticks,
+                processed_ticks: progress.processed_ticks,
+                progress_bps: progress.progress_bps(),
+                world_time_ms: world.world_time_ms,
+                target_world_time_ms: progress.target_world_time_ms,
+                elapsed_real_ms: progress.elapsed_real_ms,
+                game_ms: progress.game_ms,
+                start_real_ms: progress.start_real_ms,
+                target_real_ms: progress.target_real_ms,
+            }),
+        regime: world.sim_regime_label(),
+        regime_probabilities_bps: world.bots.regime.probabilities_bps.clone(),
+        index_summary: world.market_index_summary(world.world_time_ms),
     })
 }
 
@@ -114,6 +132,17 @@ pub async fn set_speed(
     let (revision, speed, world_time_ms, session) = {
         let mut world = state.world.lock().await;
         verify_session(&world, &claims)?;
+        if world
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.catching_up)
+        {
+            return Err(ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "catching_up",
+                "Offline catch-up is still in progress; retry shortly",
+            ));
+        }
         world
             .set_speed(&claims.session_id, request.speed, now)
             .map_err(ApiError::from)?;

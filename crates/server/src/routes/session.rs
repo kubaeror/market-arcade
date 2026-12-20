@@ -18,7 +18,9 @@ use crate::session::{
     session_cookie_header, verify_session,
 };
 use crate::state::{AppState, now_ms};
-use crate::views::{active_profile_summary, profile_summary, session_info, value_or_null};
+use crate::views::{
+    active_profile_summary, offline_report_summary, profile_summary, session_info, value_or_null,
+};
 
 /// `POST /api/session/select` — starts the single active session, enforces
 /// `409 session_active` unless `replace: true`, applies offline x1 catch-up
@@ -33,13 +35,13 @@ pub async fn select_session(
     ApiJson(request): ApiJson<SelectSessionRequest>,
 ) -> Result<Response, ApiError> {
     let now = now_ms();
-    let (start, revision, world_time_ms) = {
+    let (start, report, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        match world.select_session(&request.profile_id, request.replace, now) {
-            Ok(start) => {
+        match world.select_session_deferred(&request.profile_id, request.replace, now) {
+            Ok((start, report)) => {
                 let revision = world.revision;
                 let world_time_ms = world.world_time_ms;
-                (start, revision, world_time_ms)
+                (start, report, revision, world_time_ms)
             }
             Err(WorldError::SessionActive { profile_name, .. }) => {
                 let extra = world
@@ -74,6 +76,7 @@ pub async fn select_session(
         catching_up: start.session.catching_up,
     };
     state.persist_world().await?;
+    let pending_catchup = session.catching_up;
     state.broadcast(json!({
         "type": "session",
         "revision": revision,
@@ -81,7 +84,16 @@ pub async fn select_session(
         "active": value_or_null(&session),
         "speed": session.speed,
         "world_time_ms": world_time_ms,
+        "catching_up": pending_catchup,
+        "offline_ticks": start.offline.ticks,
     }));
+    if pending_catchup {
+        let _catchup_task = crate::clock::spawn_catchup_task(state.clone());
+    }
+    let offline_report = report.as_ref().map(offline_report_summary);
+    let report_world_time = report
+        .as_ref()
+        .map_or(world_time_ms, |report| report.end_world_ms);
     let claims = SessionClaims {
         profile_id: session.profile_id.clone(),
         session_id: session.session_id.clone(),
@@ -106,7 +118,13 @@ pub async fn select_session(
             ticks: start.offline.ticks,
             world_time_ms: start.offline.world_time_ms,
         },
-        world_time_ms,
+        world_time_ms: if pending_catchup {
+            world_time_ms
+        } else {
+            report_world_time
+        },
+        offline_report,
+        offline_report_pending: pending_catchup,
     };
     let mut response = Json(body).into_response();
     response

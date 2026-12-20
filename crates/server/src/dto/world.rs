@@ -94,6 +94,21 @@ pub struct CatchupDto {
     pub world_time_ms: i64,
 }
 
+/// Chunked offline catch-up progress embedded in status.
+#[derive(Debug, Clone, Serialize)]
+pub struct CatchupProgressDto {
+    pub profile_id: String,
+    pub total_ticks: u64,
+    pub processed_ticks: u64,
+    pub progress_bps: i64,
+    pub world_time_ms: i64,
+    pub target_world_time_ms: i64,
+    pub elapsed_real_ms: i64,
+    pub game_ms: i64,
+    pub start_real_ms: i64,
+    pub target_real_ms: i64,
+}
+
 /// Response for `GET /api/world/status`.
 #[derive(Debug, Serialize)]
 pub struct WorldStatusResponse {
@@ -135,6 +150,14 @@ pub struct WorldStatusResponse {
     pub macro_state: engine::world_events::MacroState,
     /// Active macro modifiers as a flat numeric map.
     pub macro_modifiers: std::collections::BTreeMap<String, i64>,
+    /// Chunked catch-up progress while `catching_up` is true.
+    pub catchup_progress: Option<CatchupProgressDto>,
+    /// Current regime label.
+    pub regime: String,
+    /// Current regime probabilities in bps.
+    pub regime_probabilities_bps: std::collections::BTreeMap<String, i64>,
+    /// Current V730 index summary.
+    pub index_summary: engine::world_events::state::IndexSummary,
 }
 
 /// Wallet balances in cents.

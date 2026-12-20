@@ -374,6 +374,7 @@ impl crate::world::World {
             if stack.owner_id == profile_id
                 && stack.qty > 0
                 && !stack.is_locked(now)
+                && !stack.is_collateral()
                 && sku_matches_criteria(self, &stack.sku, &ad.criteria)
             {
                 *stack_totals.entry(stack.sku.clone()).or_insert(0) += stack.qty;

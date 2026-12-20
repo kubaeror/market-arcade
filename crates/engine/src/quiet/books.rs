@@ -259,6 +259,7 @@ impl crate::world::World {
                 if stack.owner_id == counterparty.actor_id
                     && stack.qty > 0
                     && !stack.is_locked(now_ms)
+                    && !stack.is_collateral()
                 {
                     *held_stackables.entry(stack.sku.clone()).or_insert(0) += stack.qty;
                 }
@@ -379,7 +380,7 @@ impl crate::world::World {
         };
         let mut holdings = BTreeMap::new();
         for stack in self.inventory.stacks.values() {
-            if stack.owner_id == counterparty.actor_id && stack.qty > 0 {
+            if stack.owner_id == counterparty.actor_id && stack.qty > 0 && !stack.is_collateral() {
                 *holdings.entry(stack.sku.clone()).or_insert(0) += stack.qty;
             }
         }

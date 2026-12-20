@@ -361,7 +361,11 @@ pub fn partner_inventory(
     }
     let mut stacks = std::collections::BTreeMap::<String, u64>::new();
     for stack in world.inventory.stacks.values() {
-        if stack.owner_id == partner.actor_id && stack.qty > 0 && !stack.is_locked(now) {
+        if stack.owner_id == partner.actor_id
+            && stack.qty > 0
+            && !stack.is_locked(now)
+            && !stack.is_collateral()
+        {
             *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;
         }
     }

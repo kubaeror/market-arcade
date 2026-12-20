@@ -44,7 +44,11 @@ pub async fn tick_once(state: &AppState) {
     let now = now_ms();
     let outcome = {
         let mut world = state.world.lock().await;
-        if world.active_session.is_none() {
+        if world
+            .active_session
+            .as_ref()
+            .is_none_or(|session| session.catching_up)
+        {
             None
         } else {
             let summary = world.advance_online_to(now);
@@ -103,6 +107,84 @@ pub async fn idle_check_once(state: &AppState) {
         "ended_session_id": ended.session_id,
         "ended_profile_id": ended.profile_id,
     }));
+}
+
+/// Spawns the chunked offline catch-up worker task for the active deferred
+/// session. Keeps the API responsive by releasing the world lock between
+/// small chunks, broadcasts throttled progress (<= 4 Hz), persists periodic
+/// checkpoints and finishes with the Offline Report.
+#[must_use]
+pub fn spawn_catchup_task(state: AppState) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut last_progress_ms = 0i64;
+        loop {
+            let (step, progress) = {
+                let mut world = state.world.lock().await;
+                let step = world.advance_catchup_step(10);
+                let progress = world.catchup_progress.clone();
+                (step, progress)
+            };
+            let now = now_ms();
+            if step.done {
+                let (report, session, revision, world_time_ms) = {
+                    let mut world = state.world.lock().await;
+                    let report = world.finish_deferred_catchup(now);
+                    let session = session_info(&world);
+                    (report, session, world.revision, world.world_time_ms)
+                };
+                if let Err(err) = state.persist_world().await {
+                    warn!(?err, "catch-up snapshot persist failed");
+                }
+                let speed = session.as_ref().map_or(1, |info| info.speed);
+                state.broadcast(json!({
+                    "type": "session",
+                    "revision": revision,
+                    "reason": "catchup_completed",
+                    "active": session,
+                    "speed": speed,
+                    "world_time_ms": world_time_ms,
+                    "catching_up": false,
+                    "offline_report_ready": report.is_some(),
+                }));
+                state.broadcast(json!({
+                    "type": "offline_report",
+                    "revision": revision,
+                    "world_time_ms": world_time_ms,
+                    "ready": report.is_some(),
+                    "profile_id": report.as_ref().map(|r| r.profile_id.clone()),
+                }));
+                break;
+            }
+            if now.saturating_sub(last_progress_ms) >= 250 {
+                last_progress_ms = now;
+                let revision = {
+                    let world = state.world.lock().await;
+                    world.revision
+                };
+                state.broadcast(json!({
+                    "type": "catchup_progress",
+                    "revision": revision,
+                    "processed_ticks": step.processed_ticks,
+                    "total_ticks": step.total_ticks,
+                    "progress_bps": step
+                        .processed_ticks
+                        .saturating_mul(10_000)
+                        .checked_div(step.total_ticks)
+                        .and_then(|value| i64::try_from(value).ok())
+                        .unwrap_or(10_000),
+                    "world_time_ms": step.world_time_ms,
+                    "target_world_time_ms": step.target_world_time_ms,
+                }));
+            }
+            if progress.is_some()
+                && step.processed_ticks.is_multiple_of(200)
+                && let Err(err) = state.persist_world().await
+            {
+                warn!(?err, "catch-up checkpoint persist failed");
+            }
+            tokio::task::yield_now().await;
+        }
+    })
 }
 
 #[cfg(test)]

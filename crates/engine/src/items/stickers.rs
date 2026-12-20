@@ -167,6 +167,11 @@ fn validate_instance(
             "stickers can only be applied to unique skin instances".to_string(),
         ));
     }
+    if instance.is_collateral() {
+        return Err(WorldError::CollateralLocked {
+            item_id: instance.id.clone(),
+        });
+    }
     if instance.is_escrowed() {
         return Err(WorldError::InvalidStickerCraft(
             "instance is escrowed in an order".to_string(),

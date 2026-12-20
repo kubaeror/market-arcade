@@ -71,7 +71,7 @@ impl World {
         Ok(SessionStart { session, offline })
     }
 
-    pub(super) fn end_active_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
+    pub(crate) fn end_active_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
         let active = self.active_session.take()?;
         self.speed = 1;
         self.session_ended_at_ms = Some(now_ms);
@@ -131,6 +131,9 @@ impl World {
     /// configured inactivity window. Returns the ended session if it fired.
     pub fn end_idle_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
         let active = self.active_session.as_ref()?;
+        if active.catching_up {
+            return None;
+        }
         let timeout_ms = i64::try_from(self.rules.inactive_end_seconds)
             .unwrap_or(30)
             .saturating_mul(1_000);

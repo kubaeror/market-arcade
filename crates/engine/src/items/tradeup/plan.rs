@@ -210,6 +210,11 @@ pub(super) fn plan_trade_up(
                 instance_id: id.clone(),
             });
         }
+        if instance.is_collateral() {
+            return Err(WorldError::CollateralLocked {
+                item_id: id.clone(),
+            });
+        }
         if instance.is_escrowed() {
             return Err(WorldError::InvalidTradeUp(format!(
                 "instance `{id}` is escrowed in an order"

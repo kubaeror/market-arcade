@@ -5,11 +5,7 @@
 //! them empty on purpose: the world skeleton, clock, profiles, sessions,
 //! codes and operator flows are the only state owned here.
 
-use serde::{Deserialize, Serialize};
-
-/// Bot ecosystem state (Task 11).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BotsState {}
+pub use crate::sim::bots::BotsState;
 
 pub use crate::vault::state::VaultState;
 
@@ -17,14 +13,8 @@ pub use crate::progression::state::ProgressionState;
 
 pub use crate::world_events::state::{LeaguesState, WorldEventsState};
 
-/// Prediction markets (Task 10).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PredictionsState {}
+pub use crate::predictions::PredictionsState;
 
-/// Credit / Lombard state (Task 10).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CreditState {}
+pub use crate::credit::CreditState;
 
-/// Cosmetic office state (Task 10).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OfficeState {}
+pub use crate::office::OfficeState;

@@ -108,6 +108,11 @@ impl crate::world::World {
                     instance_id: id.clone(),
                 });
             }
+            if instance.is_collateral() {
+                return Err(WorldError::CollateralLocked {
+                    item_id: id.clone(),
+                });
+            }
         }
         let mut seen_stacks = BTreeSet::new();
         for move_req in &request.stacks {
@@ -129,6 +134,11 @@ impl crate::world::World {
                     sku: stack.sku.clone(),
                     requested: move_req.qty.unwrap_or(1),
                     available: 0,
+                });
+            }
+            if stack.is_collateral() {
+                return Err(WorldError::CollateralLocked {
+                    item_id: stack.id.clone(),
                 });
             }
             let qty = move_req.qty.unwrap_or(stack.qty);

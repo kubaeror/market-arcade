@@ -470,6 +470,83 @@ pub enum WorldError {
     /// Profile is not in the trader league.
     #[error("profile is not in the league")]
     NotInLeague,
+    /// Prediction market was not found.
+    #[error("prediction market `{0}` not found")]
+    PredictionMarketNotFound(String),
+    /// Prediction market trading is closed (past `close_at` or resolved).
+    #[error("prediction market is closed for trading")]
+    MarketClosed,
+    /// Actor does not hold enough outcome shares to sell.
+    #[error("insufficient outcome shares: requested {requested}, available {available}")]
+    InsufficientShares {
+        /// Requested shares in micro-units.
+        requested: u64,
+        /// Available shares in micro-units.
+        available: u64,
+    },
+    /// Prediction exposure cap (per-profile or per-market payout) exceeded.
+    #[error("prediction cap exceeded: {0}")]
+    PredictionCapExceeded(String),
+    /// Invalid prediction trade request.
+    #[error("invalid prediction request: {0}")]
+    InvalidPrediction(String),
+    /// Credit account has no active loan.
+    #[error("no active credit loan")]
+    CreditNoLoan,
+    /// Actor already has an active credit loan.
+    #[error("an active credit loan already exists")]
+    CreditLoanExists,
+    /// Requested loan exceeds the allowed LTV or house credit budget.
+    #[error("ltv exceeded: ltv {ltv_bps} bps, maximum {max_ltv_bps} bps")]
+    LtvExceeded {
+        /// Resulting or requested LTV in bps.
+        ltv_bps: i64,
+        /// Maximum allowed LTV in bps.
+        max_ltv_bps: i64,
+    },
+    /// Global House credit budget does not cover the requested loan.
+    #[error(
+        "house credit budget exceeded: requested {requested_cents} cents, available {available_cents} cents"
+    )]
+    HouseCreditBudgetExceeded {
+        /// Requested principal in cents.
+        requested_cents: i64,
+        /// Remaining house credit budget in cents.
+        available_cents: i64,
+    },
+    /// Item is pledged as credit collateral and cannot be used elsewhere.
+    #[error("item `{item_id}` is locked as credit collateral")]
+    CollateralLocked {
+        /// Collateral instance/stack id or SKU.
+        item_id: String,
+    },
+    /// Collateral selection is empty or invalid.
+    #[error("invalid collateral: {0}")]
+    InvalidCollateral(String),
+    /// A margin call grace period is currently active.
+    #[error("margin call grace period active until {deadline_ms}")]
+    MarginGraceActive {
+        /// Grace deadline in game milliseconds.
+        deadline_ms: i64,
+    },
+    /// Invalid credit request amount.
+    #[error("invalid credit amount: {0}")]
+    InvalidCreditAmount(String),
+    /// Office catalog item is not unlocked for this profile.
+    #[error("office item `{item_id}` is locked")]
+    OfficeItemLocked {
+        /// Office catalog item id.
+        item_id: String,
+    },
+    /// Office layout references an item that does not exist or wrong slot.
+    #[error("invalid office layout: {0}")]
+    InvalidOfficeLayout(String),
+    /// Office layout references an inventory item not owned by the profile.
+    #[error("office display item `{item_id}` is not owned")]
+    OfficeItemNotOwned {
+        /// Displayed inventory id.
+        item_id: String,
+    },
     /// Underlying domain error.
     #[error(transparent)]
     Domain(#[from] DomainError),
@@ -591,6 +668,22 @@ impl WorldError {
             Self::AlreadyInLeague => "already_in_league",
             Self::NotInLeague => "not_in_league",
             Self::InvalidLot(_) => "invalid_lot",
+            Self::PredictionMarketNotFound(_) => "prediction_market_not_found",
+            Self::MarketClosed => "market_closed",
+            Self::InsufficientShares { .. } => "insufficient_shares",
+            Self::PredictionCapExceeded(_) => "prediction_cap_exceeded",
+            Self::InvalidPrediction(_) => "invalid_prediction",
+            Self::CreditNoLoan => "credit_no_loan",
+            Self::CreditLoanExists => "credit_loan_exists",
+            Self::LtvExceeded { .. } => "ltv_exceeded",
+            Self::HouseCreditBudgetExceeded { .. } => "house_credit_budget_exceeded",
+            Self::CollateralLocked { .. } => "collateral_locked",
+            Self::InvalidCollateral(_) => "invalid_collateral",
+            Self::MarginGraceActive { .. } => "margin_grace_active",
+            Self::InvalidCreditAmount(_) => "invalid_credit_amount",
+            Self::OfficeItemLocked { .. } => "office_item_locked",
+            Self::InvalidOfficeLayout(_) => "invalid_office_layout",
+            Self::OfficeItemNotOwned { .. } => "office_item_not_owned",
             Self::Domain(domain_err) => match domain_err {
                 DomainError::InvalidName(_) => "invalid_name",
                 DomainError::InvalidAvatar(_) => "invalid_avatar",

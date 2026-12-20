@@ -1,0 +1,124 @@
+//! Watchlist price and promo target alerts generated on live ticks and
+//! offline catch-up (bounded notifications, private to the profile).
+
+use std::collections::BTreeMap;
+
+use crate::world::World;
+
+impl World {
+    /// Checks profile watchlists and creates price/promo alerts. Runs on
+    /// ticks and catch-up; deterministic and bounded.
+    #[allow(clippy::too_many_lines)]
+    pub fn on_sim_watchlist_tick(&mut self, tick_end_ms: i64) {
+        let profile_ids: Vec<String> = self
+            .profiles
+            .iter()
+            .filter(|profile| !profile.retired && !profile.watchlist.is_empty())
+            .map(|profile| profile.id.clone())
+            .collect();
+        if profile_ids.is_empty() {
+            return;
+        }
+        let promos = self.vault_active_promos();
+        let mut price_cache: BTreeMap<String, (i64, Option<String>)> = BTreeMap::new();
+        let mut changed = false;
+        for profile_id in profile_ids {
+            let (watchlist, last_prices, seen_promos) = {
+                let Some(profile) = self.profile(&profile_id) else {
+                    continue;
+                };
+                (
+                    profile.watchlist.clone(),
+                    profile.watchlist_last_price_cents.clone(),
+                    profile.watchlist_seen_promos.clone(),
+                )
+            };
+            let mut new_prices = last_prices.clone();
+            let mut new_seen = seen_promos.clone();
+            let mut alerts: Vec<(String, String, String)> = Vec::new();
+            for sku in watchlist.iter().take(60) {
+                let (price, promo_id) = if let Some(cached) = price_cache.get(sku) {
+                    cached.clone()
+                } else {
+                    let price = self.quote(sku, None).map_or_else(
+                        |_| self.sku_fvm_cents(sku).max(1),
+                        |quote| {
+                            quote
+                                .mid_cents
+                                .or(quote.last_price_cents)
+                                .unwrap_or(quote.fvm_cents)
+                                .max(1)
+                        },
+                    );
+                    let promo = self.vault_active_promo(sku).map(|promo| promo.id);
+                    let pair = (price, promo);
+                    price_cache.insert(sku.clone(), pair.clone());
+                    pair
+                };
+                if let Some(previous) = last_prices.get(sku).copied()
+                    && previous > 0
+                {
+                    let change_bps = crate::valuation::mul_div_sat(
+                        price.saturating_sub(previous),
+                        10_000,
+                        previous,
+                    );
+                    if change_bps.abs() >= 500 {
+                        let direction = if change_bps > 0 { "up" } else { "down" };
+                        alerts.push((
+                            "watchlist_price_alert".to_string(),
+                            format!("Price alert: {}", self.item_display_name(sku)),
+                            format!(
+                                "{} moved {} bps ({direction}) to {} cents since your last alert.",
+                                self.item_display_name(sku),
+                                change_bps.abs(),
+                                price
+                            ),
+                        ));
+                        new_prices.insert(sku.clone(), price);
+                    }
+                } else {
+                    new_prices.insert(sku.clone(), price);
+                }
+                if let Some(promo_id) = promo_id
+                    && !seen_promos.contains(&promo_id)
+                {
+                    new_seen.insert(promo_id.clone());
+                    let promo = promos
+                        .iter()
+                        .find(|promo| promo.id == promo_id)
+                        .map_or(0, |promo| promo.discount_bps);
+                    alerts.push((
+                        "watchlist_promo_alert".to_string(),
+                        format!("Promo on watched item: {}", self.item_display_name(sku)),
+                        format!(
+                            "{} is on promo ({} bps off reference) limited to {} units.",
+                            self.item_display_name(sku),
+                            promo,
+                            self.vault_active_promo(sku)
+                                .map_or(0, |promo| promo.remaining())
+                        ),
+                    ));
+                }
+            }
+            if alerts.is_empty() && new_prices == last_prices && new_seen == seen_promos {
+                continue;
+            }
+            let world_time_ms = self.world_time_ms;
+            if let Some(profile) = self.profile_mut(&profile_id) {
+                for (kind, title, message) in alerts {
+                    profile.push_notification(tick_end_ms, world_time_ms, &kind, &title, &message);
+                }
+                profile.watchlist_last_price_cents = new_prices;
+                profile.watchlist_seen_promos = new_seen;
+                profile
+                    .watchlist_seen_promos
+                    .retain(|id| promos.iter().any(|promo| promo.id == *id) || id.len() < 200);
+            }
+            changed = true;
+        }
+        if changed {
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+}

@@ -610,3 +610,19 @@ hook (R10) and QuietLeak records feed newsroom rumors/Whale Watch/Exposé via
 the Task 7 leak hook (R9). See `docs/API.md` Task 9 section for the endpoint,
 tick-ordering and hook contracts. `gen-content`/`validate-content` remain
 unchanged and deterministic.
+
+
+### Task 10 + Task 11 consumption note
+
+No Task 3 content schema, generated JSON or catalog changes were required for
+Tasks 10–11. `domain::content::config::GameConfig` now types the already
+committed `credit` and `predictions` config sections (with serde defaults
+matching the JSON) so the engine reads Lombard LTV/interest/haircuts/budget
+and prediction fee/ranges/caps without code constants. Prediction market
+templates (`events.json` `predictions`, 9 templates, orders 1–7) are parsed at
+runtime into `PredictionsState::templates` and instantiated deterministically
+by the tick hook; `office.json` (themes/furniture/decor/unlock rules/guestbook
+templates/default office) is parsed into `OfficeState::catalog`; `firms.json`
+firms/analysts drive the finite-capital bot ecosystem and archetype focus
+lists. All existing `validate-content` / deterministic `gen-content` checks
+remain unchanged and passing.

@@ -134,11 +134,7 @@ impl crate::world::World {
         let plan = plan_buyback(self, profile_id, request)?;
         let reserve = self.vault_reserve_cents();
         let quota_reset_at_ms = plan.quota_before.reset_at_ms;
-        let balance_cents = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let balance_cents = self.venue_balance(profile_id, domain::Wallet::Vault);
         let lines = plan
             .lines
             .iter()
@@ -189,23 +185,21 @@ impl crate::world::World {
         if total > reserve_before {
             return Err(WorldError::VaultReserveLow);
         }
-        let balance_after = {
-            let profile = self
-                .profile_mut(profile_id)
-                .ok_or(WorldError::ProfileNotFound)?;
-            profile.balances.vault_cents = profile.balances.vault_cents.saturating_add(total);
-            profile.balances.vault_cents
-        };
-        let ledger_entry_id = self.push_ledger(
+        self.credit_venue_wallet(
             profile_id,
             Wallet::Vault,
             total,
-            balance_after,
             LedgerKind::VaultBuyback,
             Some("vault_buyback".to_string()),
             "VAULT730 buyback",
             now_ms,
         );
+        let balance_after = self.venue_balance(profile_id, Wallet::Vault);
+        let ledger_entry_id = if self.profile(profile_id).is_some() {
+            self.next_ledger_id.saturating_sub(1)
+        } else {
+            0
+        };
         self.house_record_buyback(total, plan.item_count);
         self.emit_mib(MibSignal::CapitalFlow {
             profile_id: Some(profile_id.to_string()),

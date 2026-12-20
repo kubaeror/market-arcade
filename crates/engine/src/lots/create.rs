@@ -170,6 +170,11 @@ impl crate::world::World {
                 });
             };
             if instance.owner_id != owner_id || instance.is_escrowed() {
+                if instance.owner_id == owner_id && instance.is_collateral() {
+                    return Err(WorldError::CollateralLocked {
+                        item_id: id.clone(),
+                    });
+                }
                 return Err(WorldError::InsufficientItems {
                     sku: instance.sku.clone(),
                     requested: 1,

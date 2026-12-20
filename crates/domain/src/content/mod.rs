@@ -11,6 +11,7 @@ pub mod contacts;
 pub mod crafting_config;
 pub mod provenance_config;
 pub mod quests;
+pub mod special_config;
 pub mod vault_config;
 pub mod venue_config;
 
@@ -37,6 +38,7 @@ pub use quests::{
     ObjectiveDef, ObjectiveFilters, PathDef, Prerequisites, QuestDef, QuestsDoc, RewardDef,
     TrustPrerequisite,
 };
+pub use special_config::{CreditConfig, PredictionsConfig};
 pub use vault_config::{
     BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
     IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,

@@ -95,7 +95,12 @@ impl crate::world::World {
             .inventory
             .stacks
             .values()
-            .filter(|stack| stack.owner_id == owner_id && stack.sku == sku && stack.qty > 0)
+            .filter(|stack| {
+                stack.owner_id == owner_id
+                    && stack.sku == sku
+                    && stack.qty > 0
+                    && !stack.is_collateral()
+            })
             .collect();
         stacks.sort_by(|a, b| {
             a.acquired_at_ms
@@ -108,6 +113,23 @@ impl crate::world::World {
             .map(|stack| stack.qty)
             .fold(0u64, u64::saturating_add);
         if unlocked < qty {
+            let collateral_total: u64 = self
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| {
+                    stack.owner_id == owner_id
+                        && stack.sku == sku
+                        && stack.qty > 0
+                        && stack.is_collateral()
+                })
+                .map(|stack| stack.qty)
+                .fold(0u64, u64::saturating_add);
+            if collateral_total >= qty {
+                return Err(WorldError::CollateralLocked {
+                    item_id: sku.to_string(),
+                });
+            }
             let locked = stacks.iter().find(|stack| stack.is_locked(now));
             let total = stacks
                 .iter()
@@ -175,7 +197,15 @@ impl crate::world::World {
             let Some(instance) = self.inventory.instances.get(id) else {
                 return Err(unavailable);
             };
-            if instance.owner_id != owner_id || instance.sku != sku || instance.is_escrowed() {
+            if instance.owner_id != owner_id || instance.sku != sku {
+                return Err(unavailable);
+            }
+            if instance.is_collateral() {
+                return Err(WorldError::CollateralLocked {
+                    item_id: instance.id.clone(),
+                });
+            }
+            if instance.escrow_order_id.is_some() {
                 return Err(unavailable);
             }
             if let Some(unlock_at_ms) = instance.unlock_at_ms
@@ -214,6 +244,14 @@ impl crate::world::World {
             .collect();
         let unlocked_count = u64::try_from(unlocked.len()).unwrap_or(u64::MAX);
         if unlocked_count < qty {
+            let collateral_available = self.inventory.instances.values().any(|instance| {
+                instance.owner_id == owner_id && instance.sku == sku && instance.is_collateral()
+            });
+            if collateral_available {
+                return Err(WorldError::CollateralLocked {
+                    item_id: sku.to_string(),
+                });
+            }
             let total = u64::try_from(available.len()).unwrap_or(u64::MAX);
             if let Some(locked) = available.iter().find(|instance| instance.is_locked(now))
                 && total >= qty

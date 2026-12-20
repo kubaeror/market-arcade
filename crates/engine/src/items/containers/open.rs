@@ -95,8 +95,11 @@ impl crate::world::World {
         request: &ContainerOpenRequest,
         now_ms: i64,
     ) -> Result<ContainerOpenResult, WorldError> {
-        self.profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
+        if let Some(profile) = self.profile(profile_id)
+            && profile.retired
+        {
+            return Err(WorldError::ProfileRetired);
+        }
         let container = resolve_container(self, &request.sku)?.clone();
         let container_qty = stack_qty(self, profile_id, &container.sku);
         let key_qty = container

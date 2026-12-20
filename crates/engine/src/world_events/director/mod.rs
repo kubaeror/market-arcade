@@ -48,6 +48,8 @@ impl World {
         {
             self.leagues.content = super::content::parse_firms_content(value);
         }
+        self.hydrate_predictions_content(content);
+        self.hydrate_office_content(content);
         self.ensure_world_events_initialized();
         self.ensure_leagues_initialized();
     }

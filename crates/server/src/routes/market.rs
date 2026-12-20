@@ -86,6 +86,17 @@ pub(crate) fn verified_owner(
     claims: &crate::session::SessionClaims,
 ) -> Result<String, ApiError> {
     let profile = verify_session(world, claims)?;
+    if world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.catching_up)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "catching_up",
+            "Offline catch-up is still in progress; retry shortly",
+        ));
+    }
     Ok(profile.id.clone())
 }
 

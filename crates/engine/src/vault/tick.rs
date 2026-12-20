@@ -19,8 +19,14 @@ impl crate::world::World {
         }
         self.vault.last_tick_index = Some(tick_index);
         self.ensure_vault_meta_initialized();
-        self.update_vault_meta_tick(tick_index);
-        let _ = self.refresh_vault_intake_states(tick_end_ms);
+        // Heavy meta/intake sweeps are bounded to once every 4 ticks (20 game
+        // minutes); hot SKU quotes/stock/promos still update every tick. This
+        // keeps long catch-up runs practical while state transitions remain
+        // deterministic and bounded in latency.
+        if tick_index % 4 == 0 {
+            self.update_vault_meta_tick(tick_index);
+            let _ = self.refresh_vault_intake_states(tick_end_ms);
+        }
         let _ = self.refresh_vault_promos_tick();
         let _ = self.update_vault_house_tick(tick_end_ms);
         let _ = self

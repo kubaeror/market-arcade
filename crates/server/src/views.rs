@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::dto::{
     ActiveProfileSummary, AvatarDto, BalancesDto, CatchupDto, ContactTrustDto, JournalDto,
-    LockRulesDto, LockerDto, MeResponse, NotificationDto, OperatorCodeView, OperatorProfileView,
-    ProfileSummary, SessionInfo,
+    LockRulesDto, LockerDto, MeResponse, NotificationDto, OfflineReportSummary, OperatorCodeView,
+    OperatorProfileView, ProfileSummary, SessionInfo,
 };
 
 /// Maps an engine avatar into its DTO.
@@ -231,4 +231,32 @@ pub fn operator_code_view(code: &Code, now_ms: i64) -> OperatorCodeView {
 #[must_use]
 pub fn value_or_null<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// Builds a compact Offline Report summary for session select.
+#[must_use]
+pub fn offline_report_summary(
+    report: &engine::sim::offline::OfflineReport,
+) -> OfflineReportSummary {
+    OfflineReportSummary {
+        profile_id: report.profile_id.clone(),
+        generated_at_ms: report.generated_at_ms,
+        elapsed_real_ms: report.elapsed_real_ms,
+        elapsed_game_ms: report.elapsed_game_ms,
+        ticks: report.ticks,
+        net_worth_before_cents: report.net_worth_before_cents,
+        net_worth_after_cents: report.net_worth_after_cents,
+        balances_after: BalancesDto {
+            market_cents: report.balances_after.market_cents,
+            vault_cents: report.balances_after.vault_cents,
+        },
+        realized_pnl_delta_cents: report.realized_pnl_delta_cents,
+        unrealized_pnl_delta_cents: report.unrealized_pnl_delta_cents,
+        fills_count: report.fills.len(),
+        headlines_count: report.headlines.len(),
+        watchlist_alert_count: report.watchlist_alerts.len(),
+        liquidation_count: report.liquidation_events.len(),
+        quiet_leak_count: report.quiet_leaks.len(),
+        acknowledged: report.acknowledged,
+    }
 }

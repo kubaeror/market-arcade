@@ -101,6 +101,11 @@ impl crate::world::World {
                     instance_id: id.clone(),
                 });
             };
+            if instance.owner_id == seller_id && instance.is_collateral() {
+                return Err(WorldError::CollateralLocked {
+                    item_id: id.clone(),
+                });
+            }
             if instance.owner_id != seller_id || instance.is_escrowed() {
                 return Err(WorldError::WantedCriteriaMismatch(format!(
                     "instance `{id}` is not available from the seller"

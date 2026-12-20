@@ -78,7 +78,12 @@ pub(super) fn plan_buyback(
                     instance_id: instance_id.clone(),
                 });
             }
-            if instance.is_escrowed() {
+            if instance.is_collateral() {
+                return Err(WorldError::CollateralLocked {
+                    item_id: instance_id.clone(),
+                });
+            }
+            if instance.escrow_order_id.is_some() {
                 return Err(WorldError::InvalidQty(format!(
                     "instance `{instance_id}` is escrowed in an order"
                 )));

@@ -168,9 +168,9 @@ impl crate::world::World {
         profile_id: &str,
         request: &CheckoutRequest,
     ) -> Result<CheckoutPreview, WorldError> {
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
+        if profile_id.trim().is_empty() {
+            return Err(WorldError::ProfileNotFound);
+        }
         let lines = price_lines(self, profile_id, request)?;
         let total_cents = lines
             .iter()
@@ -245,7 +245,7 @@ impl crate::world::World {
             });
         }
         let all_available = lines.iter().all(|line| line.valid);
-        let balance_cents = profile.balances.vault_cents.max(0);
+        let balance_cents = self.venue_balance(profile_id, domain::Wallet::Vault).max(0);
         let sufficient = balance_cents >= total_cents;
         let shortfall_cents = total_cents.saturating_sub(balance_cents).max(0);
         Ok(CheckoutPreview {

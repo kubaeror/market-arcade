@@ -157,6 +157,12 @@ pub struct World {
     /// Office placeholder.
     #[serde(default)]
     pub office: OfficeState,
+    /// Most recent Offline Report per profile (bounded, Task 11).
+    #[serde(default)]
+    pub offline_reports: BTreeMap<String, crate::sim::offline::OfflineReport>,
+    /// Chunked offline catch-up progress while catching up (Task 11).
+    #[serde(default)]
+    pub catchup_progress: Option<crate::sim::catchup::CatchupProgress>,
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
     #[serde(default)]
     pub catalog: CatalogIndex,

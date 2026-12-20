@@ -442,6 +442,65 @@ impl From<WorldError> for ApiError {
                 Self::new(StatusCode::CONFLICT, "already_in_league", message)
             }
             WorldError::NotInLeague => Self::new(StatusCode::CONFLICT, "not_in_league", message),
+            WorldError::PredictionMarketNotFound(_) => Self::new(
+                StatusCode::NOT_FOUND,
+                "prediction_market_not_found",
+                message,
+            ),
+            WorldError::MarketClosed => Self::new(StatusCode::CONFLICT, "market_closed", message),
+            WorldError::InsufficientShares {
+                requested,
+                available,
+            } => Self::bad_request("insufficient_shares", message)
+                .with_extra("requested", serde_json::json!(requested))
+                .with_extra("available", serde_json::json!(available)),
+            WorldError::PredictionCapExceeded(_) => {
+                Self::new(StatusCode::CONFLICT, "prediction_cap_exceeded", message)
+            }
+            WorldError::InvalidPrediction(_) => Self::bad_request("invalid_prediction", message),
+            WorldError::CreditNoLoan => Self::new(StatusCode::CONFLICT, "credit_no_loan", message),
+            WorldError::CreditLoanExists => {
+                Self::new(StatusCode::CONFLICT, "credit_loan_exists", message)
+            }
+            WorldError::LtvExceeded {
+                ltv_bps,
+                max_ltv_bps,
+            } => Self::new(StatusCode::CONFLICT, "ltv_exceeded", message)
+                .with_extra("ltv_bps", serde_json::json!(ltv_bps))
+                .with_extra("max_ltv_bps", serde_json::json!(max_ltv_bps)),
+            WorldError::HouseCreditBudgetExceeded {
+                requested_cents,
+                available_cents,
+            } => Self::new(
+                StatusCode::CONFLICT,
+                "house_credit_budget_exceeded",
+                message,
+            )
+            .with_extra("requested_cents", serde_json::json!(requested_cents))
+            .with_extra("available_cents", serde_json::json!(available_cents)),
+            WorldError::CollateralLocked { item_id } => {
+                Self::new(StatusCode::CONFLICT, "collateral_locked", message)
+                    .with_extra("item_id", serde_json::json!(item_id))
+            }
+            WorldError::InvalidCollateral(_) => Self::bad_request("invalid_collateral", message),
+            WorldError::MarginGraceActive { deadline_ms } => {
+                Self::new(StatusCode::CONFLICT, "margin_grace_active", message)
+                    .with_extra("deadline_ms", serde_json::json!(deadline_ms))
+            }
+            WorldError::InvalidCreditAmount(_) => {
+                Self::bad_request("invalid_credit_amount", message)
+            }
+            WorldError::OfficeItemLocked { item_id } => {
+                Self::new(StatusCode::CONFLICT, "office_item_locked", message)
+                    .with_extra("item_id", serde_json::json!(item_id))
+            }
+            WorldError::InvalidOfficeLayout(_) => {
+                Self::bad_request("invalid_office_layout", message)
+            }
+            WorldError::OfficeItemNotOwned { item_id } => {
+                Self::bad_request("office_item_not_owned", message)
+                    .with_extra("item_id", serde_json::json!(item_id))
+            }
             WorldError::Domain(domain_err) => Self::from(domain_err),
         }
     }

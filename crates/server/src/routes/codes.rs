@@ -30,6 +30,17 @@ pub async fn redeem_code(
         let mut world = state.world.lock().await;
         {
             let _ = verify_session(&world, &claims)?;
+            if world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.catching_up)
+            {
+                return Err(ApiError::new(
+                    axum::http::StatusCode::CONFLICT,
+                    "catching_up",
+                    "Offline catch-up is still in progress; retry shortly",
+                ));
+            }
         }
         let profile_id = claims.profile_id.clone();
         let outcome = world

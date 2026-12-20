@@ -496,7 +496,10 @@ fn escrow_conservation_and_ledger_on_fill() {
     let fee_entries: Vec<_> = world
         .ledger
         .iter()
-        .filter(|entry| entry.kind == engine::LedgerKind::Fee)
+        .filter(|entry| {
+            entry.kind == engine::LedgerKind::Fee
+                && (entry.profile_id == alice || entry.profile_id == bob)
+        })
         .collect();
     assert_eq!(fee_entries.len(), 1);
     assert_eq!(fee_entries[0].amount_cents, -38);
@@ -504,7 +507,12 @@ fn escrow_conservation_and_ledger_on_fill() {
     world.advance_ticks(6);
     assert_eq!(world.available_units(&bob, STACK, true), 3);
     assert_eq!(
-        world.tape_query(&engine::tape::TapeFilter::default()).total,
+        world
+            .tape_query(&engine::tape::TapeFilter {
+                actor_id: Some(alice.clone()),
+                ..Default::default()
+            })
+            .total,
         1
     );
 }

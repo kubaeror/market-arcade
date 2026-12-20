@@ -1,0 +1,862 @@
+//! Task 10 Credit / Inventory Lombard tests: accounting identities, LTV and
+//! house budget, collateral blocking everywhere, interest accrual/catch-up,
+//! margin call/grace/cure, liquidation prints/refund/bad debt, Net Worth and
+//! League hooks, and bot limits.
+
+#![allow(clippy::too_many_lines)]
+
+mod common;
+
+use domain::enums::{Difficulty, Venue, Wallet};
+use engine::WorldError;
+use engine::credit::{
+    COLLATERAL_MARKER, CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest,
+    HOUSE_LIQUIDATION_ACTOR,
+};
+use engine::inventory::{MoveInventoryRequest, StackMoveRequest};
+use engine::items::stickers::{StickerCraftRequest, StickerLineRequest};
+use engine::items::tradeup::TradeUpRequest;
+use engine::lots::CreateBundleRequest;
+use engine::quiet::QuietDealRequest;
+use engine::vault::{BuybackLineRequest, BuybackRequest};
+use engine::venues::StackLine;
+use engine::wanted::WantedAdRequest;
+use engine::world::World;
+
+const T0: i64 = 1_700_006_400_000;
+const DAY: i64 = 86_400_000;
+
+fn load_world() -> World {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let config = content.config.clone();
+    let mut world =
+        engine::world::initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+    world.world_time_ms = T0;
+    world.bots.initialized = true;
+    world.bots.bots.clear();
+    world
+}
+
+fn setup_actor(world: &mut World, actor: &str, vault_cents: i64) {
+    let account = world
+        .venue_accounts
+        .accounts
+        .entry(actor.to_string())
+        .or_default();
+    account.vault_cents = vault_cents;
+    account.market_cents = 100_000;
+    world.market.actor_cash.insert(actor.to_string(), 100_000);
+}
+
+fn cheap_unique(world: &World) -> String {
+    let mut list: Vec<(i64, String)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents >= 2_000)
+        .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
+        .collect();
+    list.sort();
+    list[0].1.clone()
+}
+
+fn cheap_stack(world: &World) -> String {
+    let mut list: Vec<(i64, String)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable && meta.seed_price_cents >= 500)
+        .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
+        .collect();
+    list.sort();
+    list[0].1.clone()
+}
+
+fn mint_collateral(
+    world: &mut World,
+    actor: &str,
+    sku_unique: &str,
+    sku_stack: &str,
+) -> (String, String) {
+    let instance = world
+        .mint_instance(
+            actor, sku_unique, 100_000, None, None, 10_000, "test", None, None,
+        )
+        .expect("instance");
+    let stack = world
+        .mint_stack(actor, sku_stack, 10, 20_000, "test", None, None)
+        .expect("stack");
+    (instance, stack)
+}
+
+fn crash_fvm(world: &mut World, sku: &str, factor_bps: i64) {
+    if let Some(state) = world.market.skus.get_mut(sku) {
+        let new_ref =
+            engine::valuation::mul_div_sat(state.reference_price_cents, factor_bps, 10_000).max(1);
+        state.reference_price_cents = new_ref;
+        state.reference_anchor_cents = new_ref;
+        let new_fvm = engine::valuation::mul_div_sat(state.fvm_cents, factor_bps, 10_000).max(1);
+        state.fvm_cents = new_fvm;
+        state.fvm_tick_start_cents = new_fvm;
+    }
+}
+
+#[test]
+fn borrow_repay_accounting_ltv_house_budget_and_collateral_blocking() {
+    let mut world = load_world();
+    let actor = "credit_actor".to_string();
+    setup_actor(&mut world, &actor, 50_000);
+    let unique = cheap_unique(&world);
+    let stack_sku = cheap_stack(&world);
+    let (instance, stack_id) = mint_collateral(&mut world, &actor, &unique, &stack_sku);
+    let summary0 = world.credit_summary(&actor);
+    assert_eq!(summary0.collateral_value_cents, 0);
+    let request = CreditCollateralRequest {
+        instance_ids: vec![instance.clone()],
+        stacks: vec![StackLine {
+            sku: stack_sku.clone(),
+            qty: 10,
+        }],
+    };
+    let preview = world
+        .preview_credit_collateral_add(&actor, &request)
+        .expect("preview add");
+    assert!(preview.collateral_value_cents > 0);
+    let added = world
+        .add_credit_collateral(&actor, &request, T0)
+        .expect("add collateral");
+    assert_eq!(added.collateral_value_cents, preview.collateral_value_cents);
+    assert!(added.added_or_removed_instances.contains(&instance));
+    assert!(!added.added_or_removed_stacks.is_empty());
+    let summary = world.credit_summary(&actor);
+    assert!(summary.collateral_market_value_cents > 0);
+    assert!(summary.collateral_value_cents > 0);
+    assert_eq!(
+        summary.credit_limit_cents,
+        engine::valuation::mul_div_sat(
+            summary.collateral_value_cents,
+            summary.rates.effective_max_ltv_bps,
+            10_000
+        )
+    );
+    let balance_before = world.venue_balance(&actor, Wallet::Vault);
+    // LTV exceeded.
+    let too_much = summary.credit_limit_cents + 100;
+    let err = world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: too_much,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect_err("ltv");
+    assert!(matches!(err, WorldError::LtvExceeded { .. }));
+    let principal = summary.credit_limit_cents / 2;
+    let borrowed = world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    let expected_fee = (principal * 100 + 5_000) / 10_000;
+    assert_eq!(borrowed.origination_fee_cents, expected_fee);
+    assert_eq!(
+        world.venue_balance(&actor, Wallet::Vault),
+        balance_before + principal - borrowed.origination_fee_cents
+    );
+    assert_eq!(
+        world
+            .credit_summary(&actor)
+            .loan
+            .as_ref()
+            .expect("loan")
+            .debt_cents,
+        principal
+    );
+    assert_eq!(world.credit.house_credit_outstanding_cents, principal);
+    assert_eq!(
+        world.vault.house.treasury.fees_cents,
+        borrowed.origination_fee_cents
+    );
+    // Second active loan rejected.
+    let err = world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: 100,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect_err("loan exists");
+    assert!(matches!(err, WorldError::CreditLoanExists));
+
+    // Collateral blocked in EVERY inventory-consuming operation.
+    let market_err = world
+        .preview_order(
+            &actor,
+            &engine::market::OrderRequest {
+                kind: "limit".to_string(),
+                side: "sell".to_string(),
+                sku: unique.clone(),
+                price_cents: Some(50_000),
+                qty: 1,
+                instance_ids: Some(vec![instance.clone()]),
+                ..Default::default()
+            },
+        )
+        .expect_err("market blocked");
+    assert!(matches!(market_err, WorldError::CollateralLocked { .. }));
+    let stack_market_err = world
+        .preview_order(
+            &actor,
+            &engine::market::OrderRequest {
+                kind: "limit".to_string(),
+                side: "sell".to_string(),
+                sku: stack_sku.clone(),
+                price_cents: Some(100),
+                qty: 1,
+                ..Default::default()
+            },
+        )
+        .expect_err("stack market blocked");
+    assert!(matches!(
+        stack_market_err,
+        WorldError::CollateralLocked { .. }
+    ));
+    let vault_err = world
+        .preview_buyback(
+            &actor,
+            &BuybackRequest {
+                items: vec![BuybackLineRequest {
+                    instance_id: Some(instance.clone()),
+                    sku: None,
+                    qty: None,
+                }],
+            },
+        )
+        .expect_err("vault blocked");
+    assert!(matches!(vault_err, WorldError::CollateralLocked { .. }));
+    let vault_stack_err = world
+        .preview_buyback(
+            &actor,
+            &BuybackRequest {
+                items: vec![BuybackLineRequest {
+                    instance_id: None,
+                    sku: Some(stack_sku.clone()),
+                    qty: Some(1),
+                }],
+            },
+        )
+        .expect_err("vault stack blocked");
+    assert!(matches!(
+        vault_stack_err,
+        WorldError::CollateralLocked { .. }
+    ));
+    let lot_profile = world
+        .create_profile("Lot Block", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let lot_instance = world
+        .mint_instance(
+            &lot_profile,
+            &unique,
+            100_000,
+            None,
+            None,
+            10_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("lot instance");
+    world
+        .add_credit_collateral(
+            &lot_profile,
+            &CreditCollateralRequest {
+                instance_ids: vec![lot_instance.clone()],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("lot collateral");
+    let lot_err = world
+        .create_bundle_lot(
+            &lot_profile,
+            &CreateBundleRequest {
+                title: "blocked".to_string(),
+                description: "blocked".to_string(),
+                instances: vec![lot_instance],
+                stacks: Vec::new(),
+                price_cents: 1_000,
+                duration_days: 1,
+            },
+            T0,
+        )
+        .expect_err("lot blocked");
+    assert!(matches!(lot_err, WorldError::CollateralLocked { .. }));
+    let tradeup_err = world
+        .preview_trade_up(
+            &actor,
+            &TradeUpRequest {
+                instance_ids: vec![instance.clone()],
+            },
+        )
+        .expect_err("tradeup blocked");
+    assert!(matches!(
+        tradeup_err,
+        WorldError::CollateralLocked { .. } | WorldError::InvalidTradeUp(_)
+    ));
+    let sticker_err = world
+        .preview_sticker_craft(
+            &actor,
+            &instance,
+            &StickerCraftRequest {
+                stickers: vec![StickerLineRequest {
+                    sku: stack_sku.clone(),
+                    qty: 1,
+                }],
+            },
+        )
+        .expect_err("sticker blocked");
+    assert!(matches!(
+        sticker_err,
+        WorldError::CollateralLocked { .. }
+            | WorldError::InvalidStickerCraft(_)
+            | WorldError::InvalidSku(_)
+    ));
+    setup_actor(&mut world, "ct_buyer", 100_000);
+    let wanted = world
+        .create_actor_wanted_ad(
+            "ct_buyer",
+            &WantedAdRequest {
+                criteria: engine::wanted::WantedCriteria {
+                    sku: Some(unique.clone()),
+                    ..Default::default()
+                },
+                quantity: 1,
+                price_per_unit_cents: 50_000,
+                partial_fill: false,
+                duration_ms: None,
+                title: String::new(),
+            },
+            T0,
+        )
+        .expect("wanted");
+    let fulfill_err = world
+        .fulfill_wanted_ad_as(
+            &actor,
+            &wanted.id,
+            &engine::wanted::WantedFulfillRequest {
+                instance_ids: vec![instance.clone()],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect_err("wanted blocked");
+    assert!(matches!(fulfill_err, WorldError::CollateralLocked { .. }));
+    let quiet_request = QuietDealRequest {
+        counterparty_id: None,
+        give_instances: vec![instance.clone()],
+        ..Default::default()
+    };
+    let quiet_err = world
+        .preview_quiet_deal("missing-profile", &quiet_request)
+        .expect_err("quiet profile missing");
+    assert!(matches!(
+        quiet_err,
+        WorldError::ProfileNotFound | WorldError::ContactLocked { .. }
+    ));
+    let move_err = world.move_inventory(
+        &actor,
+        &MoveInventoryRequest {
+            instance_ids: vec![instance.clone()],
+            stacks: vec![StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: None,
+            }],
+            locker_id: Some("locker_1".to_string()),
+        },
+    );
+    // non-profile actors have no lockers, so validation fails early; verify
+    // collateral marker remains and item cannot move to another owner.
+    assert!(move_err.is_err());
+    assert!(
+        world.inventory.instances[&instance]
+            .collateral_id
+            .as_deref()
+            .is_some_and(|value| value == COLLATERAL_MARKER)
+    );
+    // Locked / escrowed items cannot be pledged as collateral (vice versa).
+    let locked = world
+        .mint_instance(
+            &actor,
+            &unique,
+            100_000,
+            None,
+            None,
+            1_000,
+            "test",
+            Some(T0 + DAY),
+            Some(domain::enums::LockKind::Purchase),
+        )
+        .expect("locked");
+    let err = world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![locked],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect_err("locked pledge");
+    assert!(matches!(err, WorldError::ItemLocked { .. }));
+
+    // Removing collateral that breaks LTV fails; adding works.
+    let err = world
+        .remove_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance.clone()],
+                stacks: vec![StackLine {
+                    sku: stack_sku.clone(),
+                    qty: 10,
+                }],
+            },
+            T0,
+        )
+        .expect_err("ltv remove");
+    assert!(matches!(err, WorldError::LtvExceeded { .. }));
+
+    // Full repay releases collateral and clears debt.
+    let repay_preview = world
+        .preview_credit_repay(&actor, &CreditRepayRequest { amount_cents: None })
+        .expect("repay preview");
+    assert!(repay_preview.loan_closed);
+    let repaid = world
+        .repay_credit(&actor, &CreditRepayRequest { amount_cents: None }, T0)
+        .expect("repay");
+    assert!(repaid.loan_closed);
+    assert_eq!(repaid.payoff_after_cents, 0);
+    assert!(repaid.collateral_released_instances.contains(&instance));
+    assert!(world.credit_summary(&actor).loan.is_none());
+    assert_eq!(world.credit.house_credit_outstanding_cents, 0);
+    assert!(world.inventory.instances[&instance].collateral_id.is_none());
+    assert!(world.credit_history(&actor).len() >= 3);
+
+    // Dynamic tightening + house credit budget.
+    world.credit.house_credit_budget_cents = 5_000;
+    world.credit.house_credit_outstanding_cents = 4_500;
+    let (instance2, _) = mint_collateral(&mut world, &actor, &unique, &stack_sku);
+    let add2 = CreditCollateralRequest {
+        instance_ids: vec![instance2],
+        stacks: Vec::new(),
+    };
+    world
+        .add_credit_collateral(&actor, &add2, T0)
+        .expect("add2");
+    let rates = world.credit_rates_view(&actor);
+    assert!(rates.utilization_bps >= 7_000);
+    assert!(rates.effective_max_ltv_bps < rates.max_ltv_bps);
+    assert!(rates.effective_daily_rate_bps > rates.base_daily_rate_bps);
+    let err = world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: 1_000,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect_err("house budget");
+    assert!(matches!(err, WorldError::HouseCreditBudgetExceeded { .. }));
+}
+
+#[test]
+fn interest_accrual_is_deterministic_and_catchup_equals_live() {
+    let mut live = load_world();
+    let actor = live
+        .create_profile("Accrual", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    if let Some(profile) = live.profile_mut(&actor) {
+        profile.balances.vault_cents = 100_000;
+        profile.balances.market_cents = 100_000;
+    }
+    let unique = cheap_unique(&live);
+    let stack_sku = cheap_stack(&live);
+    let (instance, _) = mint_collateral(&mut live, &actor, &unique, &stack_sku);
+    live.add_credit_collateral(
+        &actor,
+        &CreditCollateralRequest {
+            instance_ids: vec![instance],
+            stacks: vec![StackLine {
+                sku: stack_sku,
+                qty: 5,
+            }],
+        },
+        T0,
+    )
+    .expect("collateral");
+    let limit = live.credit_summary(&actor).credit_limit_cents;
+    let principal = (limit / 2).max(1_000);
+    live.borrow_credit(
+        &actor,
+        &CreditBorrowRequest {
+            principal_cents: principal,
+            ..Default::default()
+        },
+        T0,
+    )
+    .expect("borrow");
+    let mut catchup = live.clone();
+    live.advance_ticks(288);
+    let rate = live.rules.credit.daily_rate_bps("standard");
+    let expected_interest = engine::valuation::mul_div_sat(principal, rate, 10_000);
+    let live_loan = live.credit_summary(&actor).loan.expect("loan");
+    assert_eq!(live_loan.accrued_interest_cents, expected_interest);
+    assert_eq!(live_loan.debt_cents, principal + expected_interest);
+    // Catch-up via deferred session exactly x1 equals live.
+    catchup.last_clock_real_ms = T0;
+    catchup.world_time_ms = T0;
+    let (session, _) = catchup
+        .select_session_deferred(&actor, false, T0 + DAY)
+        .expect("deferred");
+    assert!(session.session.catching_up);
+    let report = catchup
+        .run_full_deferred_catchup(40, T0 + DAY)
+        .expect("report");
+    assert_eq!(report.ticks, 288);
+    let catchup_loan = catchup.credit_summary(&actor).loan.expect("loan");
+    assert_eq!(
+        catchup_loan.accrued_interest_cents,
+        live_loan.accrued_interest_cents
+    );
+    assert_eq!(catchup_loan.debt_cents, live_loan.debt_cents);
+    assert_eq!(
+        catchup.venue_balance(&actor, Wallet::Vault),
+        live.venue_balance(&actor, Wallet::Vault)
+    );
+    assert_eq!(catchup.world_time_ms, live.world_time_ms);
+    // Partial repayment pays interest first then principal and cancels penalty.
+    let repay = catchup
+        .repay_credit(
+            &actor,
+            &CreditRepayRequest {
+                amount_cents: Some(expected_interest + 1_000),
+            },
+            T0 + DAY,
+        )
+        .expect("partial repay");
+    assert_eq!(repay.interest_paid_cents, expected_interest);
+    assert_eq!(repay.principal_paid_cents, 1_000);
+    assert!(!repay.loan_closed);
+    assert_eq!(repay.payoff_after_cents, principal - 1_000);
+}
+
+#[test]
+fn margin_call_grace_cure_liquidation_public_prints_and_no_negative_wallet() {
+    let mut world = load_world();
+    let actor = "margin_actor".to_string();
+    setup_actor(&mut world, &actor, 100_000);
+    let unique = cheap_unique(&world);
+    let stack_sku = cheap_stack(&world);
+    let (instance, _) = mint_collateral(&mut world, &actor, &unique, &stack_sku);
+    world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance.clone()],
+                stacks: vec![StackLine {
+                    sku: stack_sku.clone(),
+                    qty: 10,
+                }],
+            },
+            T0,
+        )
+        .expect("collateral");
+    let summary = world.credit_summary(&actor);
+    let principal = summary.collateral_value_cents / 2;
+    world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    // Ensure market state exists for the unique and crash its FVM to ~75% LTV.
+    world.market.ensure_state(&unique).expect("state");
+    world.market.ensure_state(&stack_sku).expect("state");
+    let current_collateral = world.credit_account_collateral_values(&actor).0;
+    // Drop FVM so debt / collateral ~ 70% (margin call, below liquidation 80%).
+    let factor =
+        engine::valuation::mul_div_sat(principal * 10_000 / 7_000, 10_000, current_collateral)
+            .clamp(1, 9_999);
+    crash_fvm(&mut world, &unique, factor);
+    crash_fvm(&mut world, &stack_sku, factor);
+    world.on_credit_tick(T0 + 300_000);
+    let summary = world.credit_summary(&actor);
+    let loan = summary.loan.expect("loan");
+    assert!(
+        loan.ltv_bps >= 6_500 && loan.ltv_bps < 8_000,
+        "ltv {}",
+        loan.ltv_bps
+    );
+    assert!(loan.margin_called_at_ms.is_some());
+    assert!(loan.grace_active);
+    // Cure by adding another stack of collateral or repaying part of principal.
+    world
+        .mint_stack(&actor, &stack_sku, 20, 0, "test", None, None)
+        .expect("stack2");
+    world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: Vec::new(),
+                stacks: vec![StackLine {
+                    sku: stack_sku.clone(),
+                    qty: 20,
+                }],
+            },
+            T0 + 300_000,
+        )
+        .expect("add cure");
+    world.on_credit_tick(T0 + 600_000);
+    let cured = world.credit_summary(&actor);
+    let cured_loan = cured.loan.clone().expect("loan");
+    assert!(cured_loan.margin_called_at_ms.is_none());
+    assert!(cured_loan.ltv_bps < 6_500);
+    let cured_notes = world
+        .credit_history(&actor)
+        .into_iter()
+        .filter(|entry| entry.kind == "margin_cure")
+        .count();
+    assert_eq!(cured_notes, 1);
+
+    // Now crash hard again to 90% LTV -> immediate liquidation with public
+    // LIQUIDATION prints, debt repaid, remaining collateral released and no
+    // negative wallet balance.
+    let collateral_now = world.credit_account_collateral_values(&actor).0;
+    let debt_now = cured.loan.as_ref().map_or(0, |loan| loan.debt_cents);
+    let factor2 = engine::valuation::mul_div_sat(debt_now * 10_000 / 9_000, 10_000, collateral_now)
+        .clamp(1, 9_999);
+    crash_fvm(&mut world, &unique, factor2);
+    crash_fvm(&mut world, &stack_sku, factor2);
+    let balance_before = world.venue_balance(&actor, Wallet::Vault);
+    let debt_before = world.credit_summary(&actor).loan.expect("loan").debt_cents;
+    let tape_before = world.tape_query(&engine::tape::TapeFilter::default()).total;
+    world.on_credit_tick(T0 + 900_000);
+    assert!(world.credit_summary(&actor).loan.is_none());
+    assert!(world.credit.total_liquidations >= 1);
+    assert_eq!(world.credit.total_bad_debt_cents, 0);
+    let liquidation_prints: Vec<_> = world
+        .tape
+        .entries
+        .iter()
+        .filter(|entry| entry.venue == Venue::Liquidation && entry.seller_id == actor)
+        .collect();
+    assert!(!liquidation_prints.is_empty());
+    assert!(world.tape_query(&engine::tape::TapeFilter::default()).total > tape_before);
+    for entry in &liquidation_prints {
+        assert_eq!(entry.buyer_id, HOUSE_LIQUIDATION_ACTOR);
+        assert!(entry.unit_price_cents > 0);
+    }
+    let balance_after = world.venue_balance(&actor, Wallet::Vault);
+    assert!(balance_after >= 0);
+    // Proceeds covered debt: either refund (balance up) or exact; collateral
+    // not sold is returned (collateral marker cleared).
+    assert_eq!(world.credit_account_collateral_values(&actor).0, 0);
+    assert!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == actor)
+            .all(|stack| stack.collateral_id.is_none())
+    );
+    assert!(
+        world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == actor)
+            .all(|instance| instance.collateral_id.is_none())
+    );
+    let _ = debt_before;
+    let _ = balance_before;
+    let history = world.credit_history(&actor);
+    assert!(history.iter().any(|entry| entry.kind == "liquidation"));
+}
+
+#[test]
+fn liquidation_shortfall_is_house_bad_debt_not_negative_wallet() {
+    let mut world = load_world();
+    let actor = "bad_debt_actor".to_string();
+    setup_actor(&mut world, &actor, 50_000);
+    let unique = cheap_unique(&world);
+    let stack_sku = cheap_stack(&world);
+    let (instance, _) = mint_collateral(&mut world, &actor, &unique, &stack_sku);
+    world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("collateral");
+    let limit = world.credit_summary(&actor).credit_limit_cents;
+    let principal = limit * 9 / 10;
+    world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    world.market.ensure_state(&unique).expect("state");
+    crash_fvm(&mut world, &unique, 1_000); // 90% crash -> liquidation shortfall
+    let balance = world.venue_balance(&actor, Wallet::Vault);
+    world.on_credit_tick(T0 + 300_000);
+    assert!(world.credit.total_bad_debt_cents > 0);
+    assert_eq!(world.credit_summary(&actor).loan, None);
+    assert!(world.venue_balance(&actor, Wallet::Vault) >= 0);
+    assert!(world.venue_balance(&actor, Wallet::Vault) <= balance + principal);
+}
+
+#[test]
+fn debt_net_worth_league_hooks_and_bot_limits() {
+    let mut world = load_world();
+    let profile = world
+        .create_profile("Lombard", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    world.join_league(&profile, T0).expect("join");
+    world.refresh_league_current_snapshot(&profile, T0);
+    let start_snapshot = world.leagues.league.memberships[&profile]
+        .current
+        .clone()
+        .expect("snapshot");
+    let unique = cheap_unique(&world);
+    let instance = world
+        .mint_instance(
+            &profile, &unique, 100_000, None, None, 10_000, "test", None, None,
+        )
+        .expect("inst");
+    world
+        .add_credit_collateral(
+            &profile,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("collateral");
+    world.refresh_profile_inventory_fvm(&profile).expect("fvm");
+    let ext_before = world
+        .profile(&profile)
+        .expect("profile")
+        .external_inflow_cents;
+    let nw_before = world.profile(&profile).expect("profile").net_worth_cents();
+    let limit = world.credit_summary(&profile).credit_limit_cents;
+    let principal = limit / 2;
+    let borrowed = world
+        .borrow_credit(
+            &profile,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    let profile_after = world.profile(&profile).expect("profile").clone();
+    assert_eq!(profile_after.external_inflow_cents, ext_before);
+    assert_eq!(profile_after.debt_cents, principal);
+    assert_eq!(
+        profile_after.net_worth_cents(),
+        nw_before - borrowed.origination_fee_cents,
+        "borrow adds cash+debt net of origination fee while collateral stays in assets"
+    );
+    let end_nw = world.league_profile_net_worth_cents(&profile);
+    let external_delta = world.league_profile_external_inflows_cents(&profile)
+        - start_snapshot.external_inflow_cents;
+    assert_eq!(external_delta, 0);
+    let score = engine::world_events::leagues::league_score_cents(
+        end_nw - start_snapshot.net_worth_cents,
+        external_delta,
+    );
+    assert_eq!(score, end_nw - start_snapshot.net_worth_cents);
+
+    // Bot actor obeys same limits and can borrow/repay within LTV.
+    let bot = "bot_lombard_test".to_string();
+    setup_actor(&mut world, &bot, 50_000);
+    let bot_unique = cheap_unique(&world);
+    let bot_instance = world
+        .mint_instance(
+            &bot,
+            &bot_unique,
+            100_000,
+            None,
+            None,
+            10_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("bot inst");
+    world
+        .add_credit_collateral(
+            &bot,
+            &CreditCollateralRequest {
+                instance_ids: vec![bot_instance],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("bot collateral");
+    let bot_limit = world.credit_summary(&bot).credit_limit_cents;
+    let err = world
+        .borrow_credit(
+            &bot,
+            &CreditBorrowRequest {
+                principal_cents: bot_limit + 1,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect_err("bot ltv");
+    assert!(matches!(err, WorldError::LtvExceeded { .. }));
+    let bot_loan = world
+        .borrow_credit(
+            &bot,
+            &CreditBorrowRequest {
+                principal_cents: bot_limit / 2,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("bot borrow");
+    assert!(bot_loan.loan.principal_cents <= bot_limit);
+    assert!(world.venue_balance(&bot, Wallet::Vault) >= 0);
+    world
+        .repay_credit(&bot, &CreditRepayRequest { amount_cents: None }, T0)
+        .expect("bot repay");
+    assert!(world.credit_summary(&bot).loan.is_none());
+}

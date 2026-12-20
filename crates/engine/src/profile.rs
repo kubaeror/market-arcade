@@ -208,6 +208,15 @@ pub struct Profile {
     /// Outstanding credit principal plus accrued interest (Task 10).
     #[serde(default)]
     pub debt_cents: i64,
+    /// Mark-to-market value of open prediction positions (Task 10).
+    #[serde(default)]
+    pub prediction_value_cents: i64,
+    /// Last observed price per watched SKU for price alerts (Task 11).
+    #[serde(default)]
+    pub watchlist_last_price_cents: BTreeMap<String, i64>,
+    /// Promo ids already alerted for watched SKUs (Task 11).
+    #[serde(default)]
+    pub watchlist_seen_promos: BTreeSet<String>,
     /// Cumulative external inflows (starting balances, codes, cash rewards).
     #[serde(default)]
     pub external_inflow_cents: i64,
@@ -301,6 +310,7 @@ impl Profile {
             self.escrow.market_cents,
             self.escrow.vault_cents,
             self.inventory_fvm_cents,
+            self.prediction_value_cents,
             self.debt_cents.saturating_neg(),
         ];
         parts.into_iter().fold(0i64, i64::saturating_add)

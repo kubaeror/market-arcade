@@ -15,6 +15,7 @@ use crate::enums::{Difficulty, Wallet};
 use crate::error::DomainError;
 use crate::money::{Bps, Micro, Money};
 
+pub use super::special_config::{CreditConfig, PredictionsConfig};
 pub use super::vault_config::{CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig};
 pub use super::venue_config::{
     LotHouseConfig, QuietDepthConfig, QuietDeskConfig, QuietExposureConfig, QuietLeakConfig,
@@ -86,6 +87,12 @@ pub struct GameConfig {
     /// Bot ecosystem capital tiers and counts (Task 9/11).
     #[serde(default)]
     pub bots: BotsConfig,
+    /// Credit / Inventory Lombard anchors (Task 10).
+    #[serde(default)]
+    pub credit: CreditConfig,
+    /// Prediction market anchors (Task 10).
+    #[serde(default)]
+    pub predictions: PredictionsConfig,
 }
 
 /// `leagues` section (Task 9).

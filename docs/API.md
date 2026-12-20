@@ -214,8 +214,12 @@ catch-up. No auth.
 ```
 
 `speed` is the active session speed or `1` while idle. `last_catchup` is
-`null` until an offline catch-up has run. `catching_up` is a Task 4
-placeholder (always `false`; Task 11 fills real catch-up).
+`null` until an offline catch-up has run. `catching_up` is `true` while
+deferred catch-up is running; `catchup_progress` carries
+`{profile_id, total_ticks, processed_ticks, progress_bps, world_time_ms,
+target_world_time_ms, elapsed_real_ms, game_ms, start_real_ms,
+target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
+`regime_probabilities_bps` and `index_summary`.
 
 ## Profiles
 
@@ -325,9 +329,17 @@ SameSite=Lax; Max-Age=86400[; Secure]`)
     "ticks": 0,
     "world_time_ms": 1766210120000
   },
-  "world_time_ms": 1766210120000
+  "world_time_ms": 1766210120000,
+  "offline_report": null,
+  "offline_report_pending": false
 }
 ```
+
+Task 11 adds `offline_report` (compact summary when catch-up completed
+synchronously) and `offline_report_pending` (`true` when deferred catch-up is
+running and the full report will be available from `GET /api/offline-report`
+after `catching_up` becomes `false`). While `catching_up` is true, session
+mutations return `409 catching_up`.
 
 **Errors:** `404 profile_not_found`; `409 session_active` (+
 `active_profile`), `409 profile_retired`; `500 persistence_failed`.
@@ -3222,3 +3234,265 @@ Endpoints:
 `already_in_league`, `not_in_league`, plus route-local `news_not_found`,
 `gazette_not_found`, `invalid_issue`, `invalid_channel` and existing
 `unauthorized`, `sku_not_found`, `invalid_request`.
+
+
+## Vault Predictions (Task 10)
+
+Engine modules: `crates/engine/src/predictions/{mod,state,cpmm,resolve,trade,tick}.rs`;
+routes: `crates/server/src/routes/predictions.rs`. All values are integer cents /
+micro-shares (1 share = 1 000 000 micro-shares, pays 100¢ if it wins). Markets
+are created lazily by the tick hook from `events.json` `predictions` templates
+(3–6 active, 1–7 game days, deterministic parameters chosen from the world
+seed). CPMM uses constant-product reserves with integer `isqrt` quadratic
+solves; displayed YES/NO prices are bounded 1–99¢, fee = `predictions.fee_bps`
+(1%) to House Treasury, costs/trade go to Vault Balance and positions carry
+average cost basis. Profit/loss on sells and settlement is recorded as
+`RealizedProfit` (source `prediction`) and counted in Net Worth via
+`Profile.prediction_value_cents`; payouts are **not** external inflows, so
+League Score includes them. Predictions never append to Global Tape or change
+Steam Price/FVM directly (they emit an `AttentionSignal` only).
+
+- Resolution is deterministic at `resolve_at_ms` from real world state:
+  `category_intake_state` (FULL observed during window), `reference_price_above`,
+  `market_mid_above`, `event_resolved`, `league_rank_top`,
+  `armory_rotation_contains`, `intake_reopen_before`, `profile_upper_half`,
+  `regime_equals`. Unknown/undeterminable resolvers resolve `void` paying 50¢
+  per share. Settlement runs exactly once and pays winning shares 100¢ (losers
+  0). Per-profile cost cap = `predictions.max_profile_position_cents`;
+  self-referential `profile_upper_half` markets use
+  `profile_self_market_cap_bps`; market payout is capped by
+  `max_market_payout_cents` and House bankroll.
+
+### Routes
+
+- `GET /api/predictions` — public; query `status=open|closed|resolved|void|active|all`
+  (invalid → `400 invalid_request`). Returns `{revision, world_time_ms, items,
+  total, prediction_tape, config}` where each item contains flattened market
+  fields (`market_id`, `question`, `status`, `category`, `price_yes_cents`,
+  `price_no_cents`, `close_at_ms`, `resolve_at_ms`, `total_volume_cents`,
+  `yes_reserve_micro`, `no_reserve_micro`, `price_history`, `resolved_outcome`,
+  …), `my_position` when a valid session cookie is presented, and
+  `my_position_value_cents`.
+- `GET /api/predictions/{id}` — public detail (same shape + `revision`,
+  `world_time_ms`); missing → `404 prediction_market_not_found`.
+- `GET /api/predictions/{id}/history` — public `{revision, world_time_ms,
+  market_id, price_history, tape}` (bounded price points and Prediction Tape
+  entries for that market).
+- `GET /api/predictions/positions` — requires session; returns
+  `{revision, world_time_ms, items: [PredictionPositionView], total,
+  total_value_cents}`. Each view has `market_id, question, category, status,
+  side, shares_micro, cost_basis_cents, value_cents, unrealized_pnl_cents,
+  price_cents, close_at_ms, resolve_at_ms, resolved_outcome`.
+- `POST /api/predictions/trade/preview` — requires session; body
+  `{market_id, side: "yes"|"no", action: "buy"|"sell", amount_cents?,
+  shares_micro?, sell_all?}`. Buy spends `amount_cents` into the pool plus fee;
+  sell uses `shares_micro` or `sell_all: true`. Returns `{revision,
+  world_time_ms, preview}` with `shares_micro, avg_price_cents, fee_cents,
+  total_debit_cents/net_credit_cents, new_price_yes_cents, max_payout_cents,
+  balance_after_cents, position_cost_after_cents, cap_cents`.
+- `POST /api/predictions/trade` — requires session; executes atomically and
+  returns `{revision, world_time_ms, result: {preview, tape, realized_pnl_cents,
+  position, balance_cents, market}}`.
+
+**Errors:** `404 prediction_market_not_found`, `409 market_closed` (past
+`close_at_ms` or resolved/void), `400 insufficient_shares` (+ extra
+`requested`, `available`), `409 prediction_cap_exceeded`, `400
+invalid_prediction`, `400 insufficient_funds`, `401 unauthorized`.
+
+## Credit / Inventory Lombard (Task 10)
+
+Engine modules: `crates/engine/src/credit/{mod,state,views,operations,liquidation,tick}.rs`;
+routes: `crates/server/src/routes/credit.rs`. One active loan per profile or
+bot actor. Collateral instances/stacks are marked `collateral_id = "credit"`
+(escrowed centrally: blocked in Market, VAULT730 buyback/checkout, Exchange,
+Quiet Desk, Wanted, Lot House, trade-up, sticker craft, containers, lockers
+moves and all inventory transfers) while still owned and counted at FVM in Net
+Worth. Collateral value = `Σ FVM × (1 − category haircut_bps)`. Borrowing
+credits Vault Balance and charges `credit.origination_fee_bps` (1%) to House
+Treasury; `Profile.debt_cents` tracks `principal + accrued_interest` (Net Worth
+subtracts it). Loan disbursement/repayment use non-external ledger kinds, so
+they are **not** external inflows for League Score (R4). Interest accrues in
+integer micro-cents with residual carry over elapsed game ticks/days
+(`daily_interest_bps` by difficulty, partial days prorated exactly; catch-up
+equals live x1). Dynamic hooks tighten effective max LTV (−500 bps) and raise
+daily rate (+25%) when house utilization ≥ `utilization_tighten_threshold_bps`.
+Margin call starts at `margin_call_ltv_bps` (65%) with a `grace_period_ms` (6h)
+deadline; curing below the threshold clears it; `liquidation_ltv_bps` (80%) or
+grace expiry triggers the House Liquidation Desk, which sells collateral at
+`min(current Vault buyback, FVM × (1 − liquidation_discount_bps))` even when
+VAULT730 intake is FULL, emits public `LIQUIDATION` tape prints/MIB, repays
+interest then principal, refunds excess proceeds, releases remaining
+collateral and records uncovered shortfall as `credit.total_bad_debt_cents`
+(never a negative wallet). Margin/liquidation events create notifications,
+history rows and Offline Report entries.
+
+### Routes (all require active session except `/api/credit/rates`)
+
+- `GET /api/credit` — `{revision, world_time_ms, summary}` (`CreditSummaryView`:
+  loan view with live LTV/grace, collateral item views with market value,
+  haircut, collateral value, `ltv_bps`, `credit_limit_cents`,
+  `available_credit_cents`, `balance_vault_cents`, `rates`).
+- `GET /api/credit/limit` — limit/available/collateral/LTV/house budget fields.
+- `GET /api/credit/loan` — `{revision, world_time_ms, loan: CreditLoanView|null,
+  ltv_bps, debt_cents}`.
+- `GET /api/credit/rates` — public (viewer difficulty when cookie present);
+  `CreditRatesView` with base/effective daily rate, utilization, max/effective
+  LTV, thresholds, grace, fee, liquidation discount, house budget/outstanding/
+  available.
+- `GET /api/credit/collateral` — `{revision, world_time_ms, collateral,
+  collateral_value_cents, collateral_market_value_cents, ltv_bps}`.
+- `GET /api/credit/history` — `{revision, world_time_ms, items, total}` (bounded
+  `CreditHistoryEntry` rows: `borrow`, `repay`, `collateral_add`,
+  `collateral_remove`, `margin_call`, `margin_cure`, `liquidation`).
+- `POST /api/credit/preview` — body `{action: "borrow"|"repay"|"collateral_add"|
+  "collateral_remove", principal_cents?, amount_cents?, instance_ids?,
+  stacks?: [{sku, qty}]}`; returns `{revision, world_time_ms, action, preview}`.
+- `POST /api/credit/borrow` — body `{principal_cents, instance_ids?,
+  stacks?}` (optional inline collateral); returns `borrowed` result with loan,
+  fee, net disbursement, balance and summary.
+- `POST /api/credit/repay` — body `{amount_cents?}` (`null`/omitted = full
+  payoff); pays interest first then principal; early repay has no penalty;
+  full repay releases collateral and closes the loan; returns `repaid`.
+- `POST /api/credit/collateral/add` / `POST /api/credit/collateral/remove` —
+  body `{instance_ids, stacks}`; validated atomically; removal enforces
+  remaining LTV ≤ effective max LTV and blocks during active margin grace.
+- Every mutation persists and returns `revision` + `world_time_ms`.
+
+**Errors:** `409 credit_loan_exists`, `409 credit_no_loan`, `409 ltv_exceeded`
+(+ `ltv_bps`, `max_ltv_bps`), `409 house_credit_budget_exceeded` (+
+`requested_cents`, `available_cents`), `409 collateral_locked` (+ `item_id`),
+`400 invalid_collateral`, `409 margin_grace_active` (+ `deadline_ms`), `400
+invalid_credit_amount`, `400 insufficient_funds`, `400 item_locked`, `401
+unauthorized`.
+
+## Office / HQ (Task 10, cosmetic)
+
+Engine modules: `crates/engine/src/office/{mod,state,ops,views}.rs`; routes:
+`crates/server/src/routes/office.rs`. Cosmetic-only state parsed from
+`office.json` (7 themes, 14 furniture, 14 decor/trophies, slot schema,
+guestbook templates). Layouts persist in the world snapshot; unlock rules
+(`default`, `path`, `achievement`/`title`, `contact_trust`, `campaign_chapter`,
+`division`) are evaluated server-side. Up to 12 display slots reference owned
+inventory instances/stacks; displaying never locks items or affects valuation,
+ownership or locks, and slots are hidden from views immediately and cleared by
+the tick hook when an item leaves inventory. Office actions emit **zero**
+ledger/tape/MIB/league/valuation side effects (only world revision changes).
+
+- `GET /api/office` — requires session; `{revision, world_time_ms, office:
+  OfficeView}` (layout, resolved `display_items`, guestbook, visits, catalog
+  with `unlocked` flags).
+- `PUT /api/office/layout` — requires session; body `{theme, furniture:
+  {slot: itemId}, wall: [string|null] x4, floor: [string|null] x4,
+  trophies: [string|null] x12, display: [{kind: "instance"|"stack", id,
+  sku?}|null] x12}`. Returns `{revision, world_time_ms, layout, office}`.
+- `GET /api/office/public/{profileId}` — public; `OfficePublicView` (name,
+  avatar, theme, furniture/decor/trophies, displayed item names/skus, guestbook
+  notes, visits). Never exposes balances, inventory beyond displayed items,
+  quiet data or ledger/private fields. Missing → `404 profile_not_found`.
+- `POST /api/office/refresh-guestbook` — requires session; generates bounded
+  deterministic notes from unlocked contacts/rival firms based on public office
+  contents; returns `new_notes` and `office`.
+- `POST /api/office/visit` — requires session; body `{profile_id}`; increments
+  the cosmetic visits counter and returns the public office view.
+
+**Errors:** `409 office_item_locked` (+ `item_id`), `400
+invalid_office_layout`, `400 office_item_not_owned` (+ `item_id`), `404
+profile_not_found`, `401 unauthorized`.
+
+## Simulation, bots, regimes, catch-up and Offline Report (Task 11)
+
+Engine modules: `crates/engine/src/sim.rs` + `sim/{catchup,offline,regime,
+watchlist,bots/{mod,init,actions,archetypes}}.rs`; server hooks:
+`crates/server/src/clock.rs`, `routes/session.rs`, `routes/world.rs`,
+`routes/sim.rs`.
+
+### Tick pipeline and ordering contract
+
+`sim::advance_ticks_with_context(world, ticks, &SimContext) -> SimDelta`
+(and `sim::advance_ticks`) is pure, deterministic and free of I/O/SSE. For each
+crossed tick boundary (with `world.world_time_ms` temporarily set to the tick
+boundary `tick_end_ms`, restored to the batch end after the loop):
+1. schedule boundaries via `on_week_boundary` before `on_day_boundary`
+   (idempotent watermarks), 2. `on_venues_tick` (expiries, Quiet Desk, lots),
+  3. `on_sim_bots_actions` (observations/actions for market makers, flippers,
+   snipers, collectors, whales, casual cohorts, unboxers/alchemists, analysts
+   and rival capital-war responses, all through real engine operations),
+  4. `on_vault_tick` (heavy meta/intake sweep bounded to every 4th tick;
+   promos/house/provenance/quota each tick), 5. `on_credit_tick` (interest
+   accrual, margin calls/cures, liquidation), 6. `on_market_tick` (MIB collector,
+   reference/FVM), 7. `on_world_events_tick` (director/news/rivals/analyst/
+   league, active event kinds R10), 8. `on_predictions_tick` (ensure/observe/
+   close/resolve), 9. `on_sim_regime_tick` (index, smoothed regime
+   probabilities, whale footprint detection from public fills, float
+   estimates), 10. `on_sim_watchlist_tick` (price/promo alerts), 11.
+   `on_sim_bots_maintenance` (periodic bankruptcy/entrant handling, league bot
+   snapshots/firm reports), 12. `on_office_tick` (display cleanup), 13.
+   `on_progression_tick` **LAST**. All hooks are idempotent per tick index.
+
+Bots start lazily on the first tick when a non-retired profile exists, seeded
+from `firms.json` + config counts/capital tiers for that difficulty (analyst
+personas added; 20–40 bots): finite Market/Vault balances in
+`venue_accounts` (synced with `market.actor_cash`), seeded inventory with basis,
+weekly budgets (`weekly_spent_cents <= weekly_budget_cents` invariant), focus
+SKUs, deterministic memory/bias, P&L, status (`active`/`former`), Armory
+passes/redemptions via Task 8 actor hooks and credit via the same Lombard
+rules/limits. Initial market-maker quotes and collector wanted ads are seeded
+deterministically. Ordinary bot bankruptcy cancels orders, liquidates through
+VAULT730/liquidation lots, triggers the Task 9 obituary/wire and marks the
+firm former; a funded replacement entrant appears after 7 game days.
+
+Regime states are `calm`, `bull`, `euphoria`, `fear`, `crash`, `recovery` with
+smoothed integer probabilities summing to 10 000 bps, bounded index history,
+public whale alerts (from public fills/24h net accumulation only), and bounded
+public Supply/Float estimates.
+
+### Routes and status extensions
+
+- `GET /api/world/status` additionally returns `catchup_progress`, `regime`,
+  `regime_probabilities_bps`, `index_summary` (see Bootstrap section).
+- `POST /api/session/select` uses deferred chunked catch-up when offline real
+  time maps to ≥1 game tick: response returns immediately with
+  `session.catching_up = true`, `offline_report_pending = true` and planned
+  `offline.{elapsed_real_ms, game_ms, ticks, world_time_ms}`; a background task
+  advances chunks (~10 ticks), yields between chunks so APIs stay responsive,
+  broadcasts throttled `catchup_progress` (≤4 Hz), persists periodic
+  checkpoints, then `session` (`reason: "catchup_completed"`) and
+  `offline_report` (`ready: true`, no private payload) and stores the Offline
+  Report. While `catching_up`, session mutations return `409 catching_up` and
+  the clock ticker skips online advancement; the idle watchdog does not end a
+  catching-up session. Zero-tick/sub-tick catch-up completes synchronously and
+  embeds `offline_report` summary in the select response. Exact x1 catch-up
+  uses the same `advance_ticks` pipeline and is snapshot-equivalent to live x1
+  (same seed/commands) apart from session/catch-up metadata.
+- `GET /api/offline-report` — requires session; returns `{revision,
+  world_time_ms, report: OfflineReport|null}`. The bounded latest report per
+  profile includes elapsed real/game time, ticks, balances/escrow/net worth/
+  inventory/prediction/debt before/after, external inflow delta, realized/
+  unrealized P&L delta, fees paid, fills (tape prints involving the profile
+  with venue/price/qty/role), ledger summary by kind, expired exchange offers,
+  expired wanted ads, ended lots, watchlist alerts + watched promos, regime/
+  index history and regime changes, headlines (bounded 20), new Gazette issue
+  numbers, armory pass/redemption/rotation events, margin call/cure and
+  liquidation events, public quiet leak headlines, locker/auto-file journal
+  events, bounded notifications, and `acknowledged`.
+- `POST /api/offline-report/ack` — requires session; marks the latest report
+  acknowledged; returns updated report.
+- `GET /api/regime` — public; `{revision, world_time_ms, regime, index_history,
+  whale_alerts, bots: {initialized, difficulty, active_count, total_actions,
+  total_bankruptcies}}`.
+- `GET /api/float/{sku}` — public; `{revision, world_time_ms, float:
+  FloatEstimate}` (`estimated_float_units`, `vault_stock_units`,
+  `recent_buy_units`, `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`);
+  unknown SKU → `404 sku_not_found`.
+- SSE `/api/events` carries at most ~4 updates/second (`tick`, `session`,
+  `revision`, `catchup_progress`, `offline_report` ready flag); it never
+  contains Quiet Ledger details, private top-ups, balances or Offline Report
+  payloads. Quiet settlements still produce no public tape prints/newsroom
+  data until a deterministic leak record is consumed (R9).
+
+### Task 11 error additions
+
+`404 prediction_market_not_found` is shared with Task 10; server catch-up gate
+adds `409 catching_up` for mutations while `catching_up` is true. No new
+content/config data files are required; `domain::content::config` now parses
+the existing `credit` and `predictions` sections with serde defaults.
