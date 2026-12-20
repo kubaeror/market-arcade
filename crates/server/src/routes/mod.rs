@@ -3,6 +3,7 @@
 
 pub mod codes;
 pub mod health;
+pub mod market;
 pub mod operator;
 pub mod profiles;
 pub mod session;

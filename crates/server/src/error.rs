@@ -182,6 +182,49 @@ impl From<WorldError> for ApiError {
             WorldError::Snapshot(_) => {
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "snapshot_error", message)
             }
+            WorldError::InvalidSku(_) => Self::new(StatusCode::NOT_FOUND, "sku_not_found", message),
+            WorldError::InvalidPrice(_) => Self::bad_request("invalid_price", message),
+            WorldError::InvalidQty(_) => Self::bad_request("invalid_qty", message),
+            WorldError::InvalidOrderKind(_) => Self::bad_request("invalid_order_kind", message),
+            WorldError::InvalidSide(_) => Self::bad_request("invalid_side", message),
+            WorldError::InvalidIceberg(_) => Self::bad_request("invalid_iceberg", message),
+            WorldError::InvalidLadder(_) => Self::bad_request("invalid_ladder", message),
+            WorldError::InvalidBasket(_) => Self::bad_request("invalid_basket", message),
+            WorldError::InvalidDistribution(_) => {
+                Self::bad_request("invalid_distribution", message)
+            }
+            WorldError::InsufficientFunds {
+                required_cents,
+                available_cents,
+            } => Self::bad_request("insufficient_funds", message)
+                .with_extra("required_cents", serde_json::json!(required_cents))
+                .with_extra("available_cents", serde_json::json!(available_cents)),
+            WorldError::InsufficientItems {
+                sku,
+                requested,
+                available,
+            } => Self::bad_request("insufficient_items", message)
+                .with_extra("sku", serde_json::json!(sku))
+                .with_extra("requested", serde_json::json!(requested))
+                .with_extra("available", serde_json::json!(available)),
+            WorldError::ItemLocked {
+                item_id,
+                unlock_at_ms,
+            } => Self::bad_request("item_locked", message)
+                .with_extra("item_id", serde_json::json!(item_id))
+                .with_extra("unlock_at_ms", serde_json::json!(unlock_at_ms)),
+            WorldError::SelfMatch => Self::bad_request("self_match", message),
+            WorldError::NoLiquidity => Self::bad_request("no_liquidity", message),
+            WorldError::OrderNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "order_not_found", message)
+            }
+            WorldError::OrderNotOpen => Self::new(StatusCode::CONFLICT, "order_not_open", message),
+            WorldError::LadderNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "ladder_not_found", message)
+            }
+            WorldError::OrderLimit { .. } => {
+                Self::new(StatusCode::CONFLICT, "order_limit", message)
+            }
             WorldError::Domain(domain_err) => Self::from(domain_err),
         }
     }

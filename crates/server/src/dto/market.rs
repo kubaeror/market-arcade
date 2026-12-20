@@ -1,0 +1,345 @@
+//! Market, tape, candle and advanced-order response DTOs.
+
+use engine::market::{
+    BasketExecuteResult, BasketPreview, CancelLadderOutcome, CancelOrderOutcome, Candle,
+    IcebergView, LadderPreview, LadderView, MarketQuote, OrderBookView, OrderPreview, OrderView,
+    PlaceLadderOutcome, PlaceOrderOutcome,
+};
+use engine::tape::TapeEntry;
+use engine::tape::TapePage;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One SKU summary card returned by `GET /api/market/items`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketItemSummary {
+    /// SKU id.
+    pub sku: String,
+    /// Base item id.
+    pub base_id: String,
+    /// Full display name.
+    pub name: String,
+    /// Base item name without variant suffix.
+    pub base_name: String,
+    /// Category id.
+    pub category: String,
+    /// Category display name.
+    pub category_name: String,
+    /// Rarity id.
+    pub rarity: String,
+    /// Rarity display name.
+    pub rarity_name: String,
+    /// Rarity color (`#rrggbb`).
+    pub rarity_color: String,
+    /// Collection id.
+    pub collection: Option<String>,
+    /// Collection display name.
+    pub collection_name: Option<String>,
+    /// Wear code for unique skins.
+    pub wear: Option<String>,
+    /// Wear display name for unique skins.
+    pub wear_name: Option<String>,
+    /// Edition for unique skins.
+    pub edition: Option<String>,
+    /// SKU kind (`unique_skin_variant` or `stackable`).
+    pub kind: String,
+    /// Whether quantity-based.
+    pub stackable: bool,
+    /// Image filename under `/images/`.
+    pub image: String,
+    /// Liquidity tier (`high`, `medium`, `low`).
+    pub liquidity_tier: String,
+    /// Catalog tags.
+    pub tags: Vec<String>,
+    /// Provenance bucket.
+    pub provenance_class: String,
+    /// Provenance eligibility flag.
+    pub provenance_eligible: bool,
+    /// Variant minimum float in micro-units.
+    pub min_float_micro: Option<i64>,
+    /// Variant maximum float in micro-units.
+    pub max_float_micro: Option<i64>,
+    /// Catalog seed price in cents.
+    pub seed_price_cents: i64,
+    /// Simulated Steam reference price in cents.
+    pub reference_price_cents: i64,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// FVM confidence in bps.
+    pub confidence_bps: i64,
+    /// Last trade price in cents.
+    pub last_price_cents: Option<i64>,
+    /// Best bid in cents.
+    pub best_bid_cents: Option<i64>,
+    /// Best ask in cents.
+    pub best_ask_cents: Option<i64>,
+    /// Mid price in cents.
+    pub mid_cents: Option<i64>,
+    /// Spread in bps of mid.
+    pub spread_bps: Option<i64>,
+    /// 24h price change in bps.
+    pub change_24h_bps: Option<i64>,
+    /// 7d price change in bps.
+    pub change_7d_bps: Option<i64>,
+    /// 24h volume in units.
+    pub volume_24h_qty: u64,
+    /// 24h gross volume in cents.
+    pub volume_24h_gross_cents: i64,
+    /// Sparkline closes (oldest to newest).
+    pub sparkline: Vec<i64>,
+    /// Best ask discount versus reference in bps (positive = cheaper).
+    pub discount_vs_reference_bps: Option<i64>,
+    /// Demand meta placeholder (Task 6 fills this; currently `null`).
+    pub demand: Value,
+}
+
+/// Response for `GET /api/market/items`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketItemsResponse {
+    /// Page of SKU summaries.
+    pub items: Vec<MarketItemSummary>,
+    /// Total matching SKUs before pagination.
+    pub total: usize,
+    /// 1-based page number.
+    pub page: usize,
+    /// Page size.
+    pub per_page: usize,
+    /// Total pages.
+    pub total_pages: usize,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Lightweight variant row on the item detail page.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketVariantSummary {
+    /// Variant SKU id.
+    pub sku: String,
+    /// Display name.
+    pub name: String,
+    /// Wear code.
+    pub wear: Option<String>,
+    /// Edition.
+    pub edition: Option<String>,
+    /// Image filename.
+    pub image: String,
+    /// Catalog seed price.
+    pub seed_price_cents: i64,
+    /// Reference price.
+    pub reference_price_cents: i64,
+    /// FVM.
+    pub fvm_cents: i64,
+    /// Last trade price.
+    pub last_price_cents: Option<i64>,
+    /// Best bid.
+    pub best_bid_cents: Option<i64>,
+    /// Best ask.
+    pub best_ask_cents: Option<i64>,
+    /// Provenance eligibility.
+    pub provenance_eligible: bool,
+}
+
+/// Response for `GET /api/market/items/{sku}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketItemDetail {
+    /// Summary card fields.
+    #[serde(flatten)]
+    pub item: MarketItemSummary,
+    /// Base item description.
+    pub description: Option<String>,
+    /// All variants sharing the base item.
+    pub variants: Vec<MarketVariantSummary>,
+    /// Recent public prints for this SKU (newest first).
+    pub recent_trades: Vec<TapeEntry>,
+    /// Full quote/statistics block.
+    pub stats: MarketQuote,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/market/items/{sku}/book`.
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderBookResponse {
+    /// Book view fields.
+    #[serde(flatten)]
+    pub book: OrderBookView,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/market/items/{sku}/candles`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CandlesResponse {
+    /// SKU id.
+    pub sku: String,
+    /// Interval key (`5m`, `1h`, `1d`).
+    pub interval: String,
+    /// Tick length in game milliseconds.
+    pub tick_ms: i64,
+    /// Candles oldest-first.
+    pub items: Vec<Candle>,
+    /// Current reference price in cents.
+    pub reference_price_cents: i64,
+    /// Current FVM in cents.
+    pub fvm_cents: i64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/tape`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TapeResponse {
+    /// Print entries newest first.
+    pub items: Vec<TapeEntry>,
+    /// Total matching prints.
+    pub total: usize,
+    /// Cursor for the next older page.
+    pub next_cursor: Option<u64>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+impl From<TapePage> for TapeResponse {
+    fn from(page: TapePage) -> Self {
+        Self {
+            items: page.items,
+            total: page.total,
+            next_cursor: page.next_cursor,
+            revision: 0,
+            world_time_ms: 0,
+        }
+    }
+}
+
+/// Flattened preview response envelope.
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderPreviewResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Preview fields flattened at top level.
+    #[serde(flatten)]
+    pub preview: OrderPreview,
+}
+
+/// Flattened order placement response envelope.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaceOrderResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Order, iceberg and trades flattened at top level.
+    #[serde(flatten)]
+    pub outcome: PlaceOrderOutcome,
+}
+
+/// Flattened order cancellation response.
+#[derive(Debug, Clone, Serialize)]
+pub struct CancelOrderResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Cancellation fields flattened.
+    #[serde(flatten)]
+    pub outcome: CancelOrderOutcome,
+}
+
+/// Flattened ladder preview response.
+#[derive(Debug, Clone, Serialize)]
+pub struct LadderPreviewResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Ladder preview fields flattened.
+    #[serde(flatten)]
+    pub preview: LadderPreview,
+}
+
+/// Flattened ladder creation response.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaceLadderResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Ladder outcome fields flattened.
+    #[serde(flatten)]
+    pub outcome: PlaceLadderOutcome,
+}
+
+/// Flattened ladder cancellation response.
+#[derive(Debug, Clone, Serialize)]
+pub struct CancelLadderResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Ladder cancellation fields flattened.
+    #[serde(flatten)]
+    pub outcome: CancelLadderOutcome,
+}
+
+/// Flattened basket preview response.
+#[derive(Debug, Clone, Serialize)]
+pub struct BasketPreviewResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Basket preview fields flattened.
+    #[serde(flatten)]
+    pub preview: BasketPreview,
+}
+
+/// Flattened basket execution response.
+#[derive(Debug, Clone, Serialize)]
+pub struct BasketExecuteResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Basket execution fields flattened.
+    #[serde(flatten)]
+    pub result: BasketExecuteResult,
+}
+
+/// Response for `GET /api/market/orders`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MyOrdersResponse {
+    /// Orders matching the status filter (newest first).
+    pub items: Vec<OrderView>,
+    /// Number of returned orders.
+    pub total: usize,
+    /// Owner's ladders (newest first).
+    pub ladders: Vec<LadderView>,
+    /// Owner's iceberg groups (newest first).
+    pub icebergs: Vec<IcebergView>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Query parameters parsed for `GET /api/market/orders`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderFilterQuery {
+    /// Open orders only.
+    Open,
+    /// Terminal order history.
+    History,
+    /// All orders.
+    All,
+}

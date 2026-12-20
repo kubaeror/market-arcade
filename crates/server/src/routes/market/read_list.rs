@@ -1,0 +1,377 @@
+//! Market item list helpers: catalog indexing, summary cards, filtering,
+//! sorting and the `GET /api/market/items` handler.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use domain::catalog::{BaseItem, Catalog, Category, Collection, Rarity, Sku};
+use engine::valuation::mul_div_sat;
+use engine::world::World;
+use serde_json::Value;
+
+use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
+use crate::error::ApiError;
+use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
+use crate::state::AppState;
+
+pub(super) struct CatalogIndex<'a> {
+    pub(super) bases: BTreeMap<&'a str, &'a BaseItem>,
+    rarities: BTreeMap<&'a str, &'a Rarity>,
+    collections: BTreeMap<&'a str, &'a Collection>,
+    categories: BTreeMap<&'a str, &'a Category>,
+}
+
+impl<'a> CatalogIndex<'a> {
+    pub(super) fn new(catalog: &'a Catalog) -> Self {
+        Self {
+            bases: catalog
+                .base_items
+                .iter()
+                .map(|b| (b.id.as_str(), b))
+                .collect(),
+            rarities: catalog
+                .rarities
+                .iter()
+                .map(|r| (r.id.as_str(), r))
+                .collect(),
+            collections: catalog
+                .collections
+                .iter()
+                .map(|c| (c.id.as_str(), c))
+                .collect(),
+            categories: catalog
+                .categories
+                .iter()
+                .map(|c| (c.id.as_str(), c))
+                .collect(),
+        }
+    }
+}
+
+pub(super) fn summary_for(
+    index: &CatalogIndex<'_>,
+    world: &World,
+    sku: &Sku,
+    viewer: Option<&str>,
+) -> Result<MarketItemSummary, ApiError> {
+    let quote = world.quote(&sku.id, viewer).map_err(ApiError::from)?;
+    let base = index.bases.get(sku.base_id.as_str());
+    let rarity = index.rarities.get(sku.rarity.as_str());
+    let category = index.categories.get(sku.category.as_str());
+    let collection_id = base.and_then(|item| item.collection.clone());
+    let collection_name = collection_id
+        .as_deref()
+        .and_then(|id| index.collections.get(id))
+        .map(|collection| collection.name.clone());
+    let discount_vs_reference_bps = quote.best_ask_cents.and_then(|ask| {
+        if quote.reference_price_cents > 0 {
+            Some(mul_div_sat(
+                quote.reference_price_cents.saturating_sub(ask),
+                10_000,
+                quote.reference_price_cents,
+            ))
+        } else {
+            None
+        }
+    });
+    Ok(MarketItemSummary {
+        sku: sku.id.clone(),
+        base_id: sku.base_id.clone(),
+        name: sku.display_name.clone(),
+        base_name: base.map_or_else(|| sku.base_id.clone(), |item| item.name.clone()),
+        category: sku.category.clone(),
+        category_name: category.map_or_else(|| sku.category.clone(), |c| c.name.clone()),
+        rarity: sku.rarity.clone(),
+        rarity_name: rarity.map_or_else(|| sku.rarity.clone(), |r| r.name.clone()),
+        rarity_color: rarity.map_or_else(|| "#8b8b8b".to_string(), |r| r.color.clone()),
+        collection: collection_id,
+        collection_name,
+        wear: sku.wear.clone(),
+        wear_name: sku.wear_name.clone(),
+        edition: sku.edition.clone(),
+        kind: sku.kind.clone(),
+        stackable: sku.stackable,
+        image: sku.image.clone(),
+        liquidity_tier: quote.liquidity_tier.clone(),
+        tags: sku.tags.clone(),
+        provenance_class: sku.provenance_class.clone(),
+        provenance_eligible: sku.provenance_eligible,
+        min_float_micro: sku.min_float_micro,
+        max_float_micro: sku.max_float_micro,
+        seed_price_cents: quote.seed_price_cents,
+        reference_price_cents: quote.reference_price_cents,
+        fvm_cents: quote.fvm_cents,
+        confidence_bps: quote.confidence_bps,
+        last_price_cents: quote.last_price_cents,
+        best_bid_cents: quote.best_bid_cents,
+        best_ask_cents: quote.best_ask_cents,
+        mid_cents: quote.mid_cents,
+        spread_bps: quote.spread_bps,
+        change_24h_bps: quote.change_24h_bps,
+        change_7d_bps: quote.change_7d_bps,
+        volume_24h_qty: quote.volume_24h_qty,
+        volume_24h_gross_cents: quote.volume_24h_gross_cents,
+        sparkline: quote.sparkline,
+        discount_vs_reference_bps,
+        demand: Value::Null,
+    })
+}
+
+struct MarketListFilters {
+    search: Option<String>,
+    category: Option<String>,
+    rarity: Option<String>,
+    collection: Option<String>,
+    wear: Option<String>,
+    edition: Option<String>,
+    min_price: Option<i64>,
+    max_price: Option<i64>,
+    float_min: Option<i64>,
+    float_max: Option<i64>,
+    only_discounted: bool,
+    only_with_orders: bool,
+    sort: String,
+    page: usize,
+    per_page: usize,
+}
+
+fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilters, ApiError> {
+    let sort = query
+        .get("sort")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "best_price".to_string());
+    let allowed_sort = matches!(
+        sort.as_str(),
+        "best_price"
+            | "price_asc"
+            | "price_desc"
+            | "biggest_discount"
+            | "biggest_spread"
+            | "newly_listed"
+            | "top_volume"
+    );
+    if !allowed_sort {
+        return Err(ApiError::bad_request(
+            "invalid_sort",
+            format!("unknown sort `{sort}`"),
+        ));
+    }
+    Ok(MarketListFilters {
+        search: query
+            .get("search")
+            .map(|value| value.trim().to_lowercase())
+            .filter(|value| !value.is_empty()),
+        category: query.get("category").map(|value| value.trim().to_string()),
+        rarity: query.get("rarity").map(|value| value.trim().to_string()),
+        collection: query
+            .get("collection")
+            .map(|value| value.trim().to_string()),
+        wear: query.get("wear").map(|value| value.trim().to_string()),
+        edition: query.get("edition").map(|value| value.trim().to_string()),
+        min_price: query_i64(query, "price_min_cents")?,
+        max_price: query_i64(query, "price_max_cents")?,
+        float_min: query_i64(query, "float_min_micro")?,
+        float_max: query_i64(query, "float_max_micro")?,
+        only_discounted: query_bool(query, "only_discounted")?,
+        only_with_orders: query_bool(query, "only_with_orders")?,
+        sort,
+        page: usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1),
+        per_page: usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100))
+            .unwrap_or(24),
+    })
+}
+
+fn static_filters_match(index: &CatalogIndex<'_>, sku: &Sku, filters: &MarketListFilters) -> bool {
+    if filters
+        .category
+        .as_ref()
+        .is_some_and(|value| sku.category != *value)
+    {
+        return false;
+    }
+    if filters
+        .rarity
+        .as_ref()
+        .is_some_and(|value| sku.rarity != *value)
+    {
+        return false;
+    }
+    if filters
+        .wear
+        .as_ref()
+        .is_some_and(|value| sku.wear.as_deref() != Some(value.as_str()))
+    {
+        return false;
+    }
+    if filters
+        .edition
+        .as_ref()
+        .is_some_and(|value| sku.edition.as_deref() != Some(value.as_str()))
+    {
+        return false;
+    }
+    if let Some(collection) = &filters.collection {
+        let sku_collection = index
+            .bases
+            .get(sku.base_id.as_str())
+            .and_then(|base| base.collection.as_deref());
+        if sku_collection != Some(collection.as_str()) {
+            return false;
+        }
+    }
+    if let Some(search_term) = &filters.search {
+        let base_name = index
+            .bases
+            .get(sku.base_id.as_str())
+            .map(|base| base.name.to_lowercase())
+            .unwrap_or_default();
+        let haystack = format!(
+            "{} {} {} {}",
+            sku.id.to_lowercase(),
+            sku.display_name.to_lowercase(),
+            sku.base_id.to_lowercase(),
+            base_name
+        );
+        if !haystack.contains(search_term.as_str()) {
+            return false;
+        }
+    }
+    if filters.float_min.is_some() || filters.float_max.is_some() {
+        let Some(sku_min) = sku.min_float_micro else {
+            return false;
+        };
+        let sku_max = sku.max_float_micro.unwrap_or(sku_min);
+        if filters.float_min.is_some_and(|min| sku_max < min) {
+            return false;
+        }
+        if filters.float_max.is_some_and(|max| sku_min > max) {
+            return false;
+        }
+    }
+    true
+}
+
+fn summary_filters_match(summary: &MarketItemSummary, filters: &MarketListFilters) -> bool {
+    let effective_price = summary
+        .best_ask_cents
+        .unwrap_or(summary.reference_price_cents);
+    if filters.min_price.is_some_and(|min| effective_price < min)
+        || filters.max_price.is_some_and(|max| effective_price > max)
+    {
+        return false;
+    }
+    if filters.only_discounted
+        && summary
+            .discount_vs_reference_bps
+            .is_none_or(|discount| discount <= 0)
+    {
+        return false;
+    }
+    if filters.only_with_orders
+        && summary.best_bid_cents.is_none()
+        && summary.best_ask_cents.is_none()
+    {
+        return false;
+    }
+    true
+}
+
+fn sort_market_rows(rows: &mut [(MarketItemSummary, i64)], sort: &str) {
+    rows.sort_by(|(a, a_listed), (b, b_listed)| {
+        let ordering = match sort {
+            "best_price" | "price_asc" => a
+                .best_ask_cents
+                .unwrap_or(a.reference_price_cents)
+                .cmp(&b.best_ask_cents.unwrap_or(b.reference_price_cents)),
+            "price_desc" => b
+                .best_ask_cents
+                .unwrap_or(b.reference_price_cents)
+                .cmp(&a.best_ask_cents.unwrap_or(a.reference_price_cents)),
+            "biggest_discount" => b
+                .discount_vs_reference_bps
+                .unwrap_or(i64::MIN)
+                .cmp(&a.discount_vs_reference_bps.unwrap_or(i64::MIN)),
+            "biggest_spread" => b
+                .spread_bps
+                .unwrap_or(i64::MIN)
+                .cmp(&a.spread_bps.unwrap_or(i64::MIN)),
+            "newly_listed" => b_listed.cmp(a_listed),
+            "top_volume" => b
+                .volume_24h_gross_cents
+                .cmp(&a.volume_24h_gross_cents)
+                .then_with(|| b.volume_24h_qty.cmp(&a.volume_24h_qty)),
+            _ => std::cmp::Ordering::Equal,
+        };
+        ordering.then_with(|| a.sku.cmp(&b.sku))
+    });
+}
+
+fn newest_listed_by_sku(world: &World) -> BTreeMap<&str, i64> {
+    let mut map: BTreeMap<&str, i64> = BTreeMap::new();
+    for order in world.market.orders.values() {
+        if !order.status.is_open() || order.kind != engine::market::OrderKind::Limit {
+            continue;
+        }
+        let entry = map.entry(order.sku.as_str()).or_insert(i64::MIN);
+        *entry = (*entry).max(order.created_at_ms);
+    }
+    map
+}
+
+/// `GET /api/market/items` — public, server-side search/filter/sort/paginate.
+///
+/// # Errors
+///
+/// Returns structured `400 invalid_request` / `invalid_sort` for bad query
+/// parameters.
+pub(super) async fn list_items(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<MarketItemsResponse>, ApiError> {
+    let filters = parse_list_filters(&query)?;
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    let index = CatalogIndex::new(&state.catalog);
+    let newest_listed = newest_listed_by_sku(&world);
+    let mut rows: Vec<(MarketItemSummary, i64)> = Vec::new();
+    for sku in &state.catalog.skus {
+        if !static_filters_match(&index, sku, &filters) {
+            continue;
+        }
+        let summary = summary_for(&index, &world, sku, viewer.as_deref())?;
+        if !summary_filters_match(&summary, &filters) {
+            continue;
+        }
+        let listed = newest_listed
+            .get(sku.id.as_str())
+            .copied()
+            .unwrap_or(i64::MIN);
+        rows.push((summary, listed));
+    }
+    sort_market_rows(&mut rows, &filters.sort);
+    let total = rows.len();
+    let start = filters
+        .page
+        .saturating_sub(1)
+        .saturating_mul(filters.per_page);
+    let items: Vec<MarketItemSummary> = rows
+        .into_iter()
+        .skip(start)
+        .take(filters.per_page)
+        .map(|(summary, _)| summary)
+        .collect();
+    let total_pages = total.div_ceil(filters.per_page).max(1);
+    Ok(Json(MarketItemsResponse {
+        items,
+        total,
+        page: filters.page,
+        per_page: filters.per_page,
+        total_pages,
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+    }))
+}

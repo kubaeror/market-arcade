@@ -1,0 +1,154 @@
+//! Task 5 Market routes: catalog/items reads, order-book/candles/trades,
+//! orders, ladders, baskets and the public Global Tape.
+
+mod advanced;
+mod orders;
+mod read;
+mod read_list;
+mod tape;
+
+use std::collections::BTreeMap;
+
+use axum::Router;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{delete, get, post};
+use engine::world::World;
+use serde_json::json;
+
+use crate::error::ApiError;
+use crate::session::{decode_cookie, read_cookie, require_claims, verify_session};
+use crate::state::AppState;
+
+/// Public Market sub-router (paths relative to `/api`).
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/market/items", get(read_list::list_items))
+        .route("/market/items/{sku}", get(read::item_detail))
+        .route("/market/items/{sku}/book", get(read::item_book))
+        .route("/market/items/{sku}/trades", get(read::item_trades))
+        .route("/market/items/{sku}/candles", get(read::item_candles))
+        .route("/market/orders/preview", post(orders::preview_order))
+        .route(
+            "/market/orders",
+            get(orders::my_orders).post(orders::place_order),
+        )
+        .route("/market/orders/{id}", delete(orders::cancel_order))
+        .route("/market/ladders/preview", post(advanced::preview_ladder))
+        .route("/market/ladders", post(advanced::create_ladder))
+        .route("/market/ladders/{id}", delete(advanced::cancel_ladder))
+        .route("/market/baskets/preview", post(advanced::preview_basket))
+        .route("/market/baskets/execute", post(advanced::execute_basket))
+        .route("/tape", get(tape::tape))
+}
+
+/// Resolves an optional active-session profile id from the cookie for public
+/// reads (own-order markers / own-quote-excluded FVM). Invalid, stale or
+/// missing cookies are treated as anonymous.
+pub(crate) fn optional_viewer(
+    state: &AppState,
+    headers: &HeaderMap,
+    world: &World,
+) -> Option<String> {
+    let raw = read_cookie(headers, crate::session::COOKIE_NAME)?;
+    let claims = decode_cookie(&state.session_secret, &raw)?;
+    let active = world.active_session.as_ref()?;
+    if active.id != claims.session_id || active.profile_id != claims.profile_id {
+        return None;
+    }
+    let profile = world.profile(&claims.profile_id)?;
+    if profile.retired {
+        return None;
+    }
+    Some(claims.profile_id)
+}
+
+/// Parses and verifies the active-session claims for a mutation handler.
+///
+/// # Errors
+///
+/// Returns the standard `401 unauthorized` when the cookie is missing or
+/// tampered; the caller verifies the claims against the locked world.
+pub(crate) fn mutation_claims(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<crate::session::SessionClaims, ApiError> {
+    require_claims(state, headers)
+}
+
+/// Verifies claims against the world and returns the acting profile id.
+///
+/// # Errors
+///
+/// Returns structured `no_active_session`, `session_mismatch`,
+/// `profile_retired` or `unauthorized` errors.
+pub(crate) fn verified_owner(
+    world: &World,
+    claims: &crate::session::SessionClaims,
+) -> Result<String, ApiError> {
+    let profile = verify_session(world, claims)?;
+    Ok(profile.id.clone())
+}
+
+/// Parses an optional integer query parameter.
+pub(crate) fn query_i64(
+    query: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<i64>, ApiError> {
+    match query.get(key).map(|value| value.trim()) {
+        None | Some("") => Ok(None),
+        Some(raw) => raw
+            .parse::<i64>()
+            .map(Some)
+            .map_err(|_| ApiError::bad_request("invalid_request", format!("invalid `{key}`"))),
+    }
+}
+
+/// Parses an optional unsigned integer query parameter.
+pub(crate) fn query_u64(
+    query: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<u64>, ApiError> {
+    match query.get(key).map(|value| value.trim()) {
+        None | Some("") => Ok(None),
+        Some(raw) => raw
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| ApiError::bad_request("invalid_request", format!("invalid `{key}`"))),
+    }
+}
+
+/// Parses an optional boolean query parameter (`true/false/1/0`).
+pub(crate) fn query_bool(query: &BTreeMap<String, String>, key: &str) -> Result<bool, ApiError> {
+    match query
+        .get(key)
+        .map(|value| value.trim().to_ascii_lowercase())
+    {
+        None => Ok(false),
+        Some(value) if value.is_empty() => Ok(false),
+        Some(value) if value == "true" || value == "1" => Ok(true),
+        Some(value) if value == "false" || value == "0" => Ok(false),
+        Some(_) => Err(ApiError::bad_request(
+            "invalid_request",
+            format!("invalid boolean `{key}`"),
+        )),
+    }
+}
+
+/// Broadcasts a public revision event after a committed market mutation.
+pub(crate) fn broadcast_market_revision(state: &AppState, world: &World, reason: &str) {
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+        "reason": reason,
+    }));
+}
+
+/// Standard 404 for unknown SKUs on read routes.
+pub(crate) fn sku_not_found(sku: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "sku_not_found",
+        format!("Unknown SKU `{sku}`"),
+    )
+}
