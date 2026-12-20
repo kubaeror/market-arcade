@@ -276,6 +276,15 @@ impl World {
         }
     }
 
+    /// Ensures the world revision is strictly greater than `previous` when
+    /// volatile state changed without a revision bump (sub-tick game time,
+    /// session heartbeat). Persistence calls this before saving so the
+    /// store's optimistic revision check sees a strictly newer snapshot.
+    pub fn bump_revision_for_persistence(&mut self, previous: u64) -> u64 {
+        self.revision = self.revision.max(previous.saturating_add(1));
+        self.revision
+    }
+
     /// Index of the current world tick (`world_time_ms / tick_ms`).
     #[must_use]
     pub fn current_tick(&self) -> u64 {

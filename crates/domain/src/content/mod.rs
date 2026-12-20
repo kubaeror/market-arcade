@@ -1,16 +1,15 @@
 //! Runtime view of the content data pack under `data/content/`.
 //!
-//! The loader reads the six JSON files once at startup. Typed models exist
-//! for the parts Task 4 consumes (config anchors, contacts, titles); the full
-//! documents stay available as raw [`serde_json::Value`] in
-//! [`ContentBundle::raw`] so later tasks can add typed sections without
-//! re-reading files.
+//! Parsers decode the six JSON documents supplied by the caller (never
+//! touching the filesystem). Typed models exist for the parts Task 4 consumes
+//! (config anchors, contacts, titles); the full documents stay available as
+//! raw [`serde_json::Value`] in [`ContentBundle::raw`] so later tasks can add
+//! typed sections without re-reading files.
 
 pub mod config;
 pub mod contacts;
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -105,58 +104,74 @@ impl ContentBundle {
     }
 }
 
-/// Loads all six content documents from `dir` (`data/content/`).
+/// Parses all six content documents from raw JSON text keyed by file stem
+/// (`config`, `contacts`, `quests`, `events`, `office`, `firms`), without
+/// performing any I/O.
 ///
 /// # Errors
 ///
-/// Returns [`DomainError::Load`] when a file is missing or malformed, or when
-/// a typed section does not match its schema.
-pub fn load_content(dir: &Path) -> Result<ContentBundle, DomainError> {
+/// Returns [`DomainError::Validation`] when a document is missing, malformed
+/// or does not match its schema.
+pub fn parse_content(
+    json_by_stem: &BTreeMap<String, String>,
+) -> Result<ContentBundle, DomainError> {
     let mut raw = BTreeMap::new();
     for stem in CONTENT_FILES {
-        let path = dir.join(format!("{stem}.json"));
-        let value = read_json(&path)?;
+        let text = json_by_stem.get(stem).ok_or_else(|| {
+            DomainError::Validation(format!("missing content document `{stem}.json`"))
+        })?;
+        let value: Value = serde_json::from_str(text).map_err(|source| {
+            DomainError::Validation(format!("invalid `{stem}.json`: {source}"))
+        })?;
         raw.insert(stem.to_string(), value);
     }
+    content_from_raw(raw)
+}
 
+/// Parses all six content documents from decoded JSON values keyed by file
+/// stem (`config`, `contacts`, `quests`, `events`, `office`, `firms`), without
+/// performing any I/O.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when a document is missing or does not
+/// match its schema.
+pub fn parse_content_values(
+    values: &BTreeMap<String, Value>,
+) -> Result<ContentBundle, DomainError> {
+    let mut raw = BTreeMap::new();
+    for stem in CONTENT_FILES {
+        let value = values.get(stem).cloned().ok_or_else(|| {
+            DomainError::Validation(format!("missing content document `{stem}.json`"))
+        })?;
+        raw.insert(stem.to_string(), value);
+    }
+    content_from_raw(raw)
+}
+
+fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, DomainError> {
     let config_value = raw
         .get("config")
         .cloned()
-        .ok_or_else(|| DomainError::Load {
-            path: dir.join("config.json").display().to_string(),
-            message: "missing config document".to_string(),
-        })?;
-    let config: GameConfig =
-        serde_json::from_value(config_value).map_err(|source| DomainError::Load {
-            path: dir.join("config.json").display().to_string(),
-            message: source.to_string(),
-        })?;
+        .ok_or_else(|| DomainError::Validation("missing content document `config.json`".into()))?;
+    let config: GameConfig = serde_json::from_value(config_value)
+        .map_err(|source| DomainError::Validation(format!("invalid `config.json`: {source}")))?;
     config.validate()?;
 
-    let contacts_value = raw
-        .get("contacts")
-        .cloned()
-        .ok_or_else(|| DomainError::Load {
-            path: dir.join("contacts.json").display().to_string(),
-            message: "missing contacts document".to_string(),
-        })?;
-    let contacts_doc: ContactsDoc =
-        serde_json::from_value(contacts_value).map_err(|source| DomainError::Load {
-            path: dir.join("contacts.json").display().to_string(),
-            message: source.to_string(),
-        })?;
+    let contacts_value = raw.get("contacts").cloned().ok_or_else(|| {
+        DomainError::Validation("missing content document `contacts.json`".into())
+    })?;
+    let contacts_doc: ContactsDoc = serde_json::from_value(contacts_value)
+        .map_err(|source| DomainError::Validation(format!("invalid `contacts.json`: {source}")))?;
     for contact in &contacts_doc.contacts {
         contact.contact_id()?;
     }
 
     let events = raw.get("events");
     let titles: Vec<Title> = match events.and_then(|doc| doc.get("titles")) {
-        Some(value) => {
-            serde_json::from_value(value.clone()).map_err(|source| DomainError::Load {
-                path: dir.join("events.json").display().to_string(),
-                message: source.to_string(),
-            })?
-        }
+        Some(value) => serde_json::from_value(value.clone()).map_err(|source| {
+            DomainError::Validation(format!("invalid `events.json` titles: {source}"))
+        })?,
         None => Vec::new(),
     };
 
@@ -182,17 +197,6 @@ pub fn load_content(dir: &Path) -> Result<ContentBundle, DomainError> {
         content_version: contacts_doc.content_version,
         counts,
         raw,
-    })
-}
-
-fn read_json(path: &Path) -> Result<Value, DomainError> {
-    let text = std::fs::read_to_string(path).map_err(|source| DomainError::Load {
-        path: path.display().to_string(),
-        message: source.to_string(),
-    })?;
-    serde_json::from_str(&text).map_err(|source| DomainError::Load {
-        path: path.display().to_string(),
-        message: source.to_string(),
     })
 }
 

@@ -6,6 +6,7 @@
 //! and floats are integer micro-units (`1_000_000` = `1.0`).
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Version of the JSON schema described by this module.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -266,20 +267,28 @@ pub struct DropEntry {
     pub stat_trak_sku: Option<String>,
 }
 
-/// Loads `data/catalog.json` from `path`.
+/// Parses `catalog.json` text into a [`Catalog`] without performing any I/O.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::DomainError::Load`] when the file cannot be read or
-/// does not decode into a [`Catalog`].
-pub fn load_catalog(path: &std::path::Path) -> Result<Catalog, crate::error::DomainError> {
-    let text = std::fs::read_to_string(path).map_err(|source| crate::error::DomainError::Load {
-        path: path.display().to_string(),
-        message: source.to_string(),
+/// Returns [`crate::error::DomainError::Validation`] when the JSON is
+/// malformed or does not match the catalog schema.
+pub fn parse_catalog(json: &str) -> Result<Catalog, crate::error::DomainError> {
+    let value: Value = serde_json::from_str(json).map_err(|source| {
+        crate::error::DomainError::Validation(format!("invalid catalog JSON: {source}"))
     })?;
-    serde_json::from_str(&text).map_err(|source| crate::error::DomainError::Load {
-        path: path.display().to_string(),
-        message: source.to_string(),
+    parse_catalog_value(value)
+}
+
+/// Parses a decoded JSON value into a [`Catalog`] without performing any I/O.
+///
+/// # Errors
+///
+/// Returns [`crate::error::DomainError::Validation`] when the value does not
+/// match the catalog schema.
+pub fn parse_catalog_value(value: Value) -> Result<Catalog, crate::error::DomainError> {
+    serde_json::from_value(value).map_err(|source| {
+        crate::error::DomainError::Validation(format!("invalid catalog JSON: {source}"))
     })
 }
 

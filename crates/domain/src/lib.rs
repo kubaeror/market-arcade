@@ -2,9 +2,10 @@
 //!
 //! This crate owns pure types, integer money math, deterministic randomness,
 //! shared vocabulary enums, and the JSON schemas for the catalog, content and
-//! configuration. It performs no async, no HTTP and no database access; file
-//! loading only reads paths the caller passes explicitly, so every rule built
-//! on top of it stays deterministic and trivially testable.
+//! configuration. It performs zero I/O (no filesystem, async, HTTP or
+//! database access): callers read data files and pass JSON text or decoded
+//! values to the parse functions, so every rule built on top of it stays
+//! deterministic and trivially testable.
 
 pub mod catalog;
 pub mod config;

@@ -75,7 +75,7 @@ Tasks 8–10 must implement.
 - **REST + SSE:** `POST`-style mutations plus `/api/events` (SSE) carrying
   revision/notification/session events; the client refreshes through TanStack
   Query and polls `/api/world/status` while catching up.
-- **Rust workspace:** `domain` (pure types/config), `engine` (pure
+- **Rust workspace:** `domain` (pure types/config/schemas, zero I/O), `engine` (pure
   deterministic game systems), `persistence` (Postgres snapshot store and
   migrations), `server` (Axum REST + SSE, sessions, operator endpoints),
   `importer` (catalog/content tooling). The frontend is `web/` (React 19 +
@@ -139,7 +139,7 @@ production values (secrets) live in Coolify, never in git.
 ## Repository layout
 
 ```
-crates/domain        Pure types, config loading (zero I/O)
+crates/domain        Pure types, JSON parsing, catalog/content schemas (zero I/O)
 crates/engine        Deterministic game systems (no HTTP/DB)
 crates/persistence   Postgres snapshot store, migrations
 crates/server        Axum REST + SSE transport, sessions

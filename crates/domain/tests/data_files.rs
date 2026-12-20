@@ -1,18 +1,44 @@
-//! Loads the committed catalog and content data with the runtime schemas.
+//! Parses the committed catalog and content data files (the test reads the
+//! files; the domain crate itself performs no filesystem I/O).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use domain::catalog::load_catalog;
-use domain::content::load_content;
+use domain::catalog::{Catalog, parse_catalog, parse_catalog_value};
+use domain::content::{CONTENT_FILES, ContentBundle, parse_content, parse_content_values};
 use domain::enums::{ContactId, Difficulty, Wallet};
 
 fn data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
 }
 
+fn catalog_text() -> String {
+    std::fs::read_to_string(data_dir().join("catalog.json")).expect("catalog file")
+}
+
+fn content_texts() -> BTreeMap<String, String> {
+    let dir = data_dir().join("content");
+    CONTENT_FILES
+        .into_iter()
+        .map(|stem| {
+            let text = std::fs::read_to_string(dir.join(format!("{stem}.json")))
+                .unwrap_or_else(|err| panic!("read {stem}.json: {err}"));
+            (stem.to_string(), text)
+        })
+        .collect()
+}
+
+fn load_catalog() -> Catalog {
+    parse_catalog(&catalog_text()).expect("catalog parses")
+}
+
+fn load_content() -> ContentBundle {
+    parse_content(&content_texts()).expect("content parses")
+}
+
 #[test]
-fn catalog_loads_with_documented_counts() {
-    let catalog = load_catalog(&data_dir().join("catalog.json")).expect("catalog loads");
+fn catalog_parses_with_documented_counts() {
+    let catalog = load_catalog();
     assert_eq!(catalog.schema_version, 1);
     assert_eq!(catalog.catalog_version, "1.0.0");
     let counts = catalog.counts();
@@ -29,8 +55,20 @@ fn catalog_loads_with_documented_counts() {
 }
 
 #[test]
-fn content_bundle_loads_and_validates_config() {
-    let bundle = load_content(&data_dir().join("content")).expect("content loads");
+fn catalog_value_parser_matches_text_parser_and_rejects_bad_input() {
+    let from_text = load_catalog();
+    let value: serde_json::Value =
+        serde_json::from_str(&catalog_text()).expect("catalog JSON value");
+    let from_value = parse_catalog_value(value).expect("catalog value parses");
+    assert_eq!(from_value, from_text);
+    assert!(parse_catalog("{").is_err());
+    assert!(parse_catalog(r"[1, 2, 3]").is_err());
+    assert!(parse_catalog_value(serde_json::json!({})).is_err());
+}
+
+#[test]
+fn content_parses_and_validates_config() {
+    let bundle = load_content();
     assert_eq!(bundle.schema_version, 1);
     assert_eq!(bundle.content_version, "1.0.0");
     assert_eq!(bundle.contacts.len(), 12);
@@ -77,8 +115,45 @@ fn content_bundle_loads_and_validates_config() {
 }
 
 #[test]
+fn content_value_parser_matches_text_parser() {
+    let from_text = load_content();
+    let values: BTreeMap<String, serde_json::Value> = content_texts()
+        .into_iter()
+        .map(|(stem, text)| {
+            (
+                stem,
+                serde_json::from_str(&text).expect("content document JSON value"),
+            )
+        })
+        .collect();
+    let from_values = parse_content_values(&values).expect("content values parse");
+    assert_eq!(from_values.config, from_text.config);
+    assert_eq!(from_values.contacts, from_text.contacts);
+    assert_eq!(from_values.titles, from_text.titles);
+    assert_eq!(from_values.counts, from_text.counts);
+    assert_eq!(from_values.content_version, from_text.content_version);
+}
+
+#[test]
+fn content_parser_reports_missing_and_malformed_documents() {
+    let mut docs = content_texts();
+    docs.remove("firms");
+    let err = parse_content(&docs).expect_err("missing firms is rejected");
+    assert!(err.to_string().contains("firms.json"));
+
+    let mut broken = content_texts();
+    broken.insert("config".to_string(), "{".to_string());
+    assert!(parse_content(&broken).is_err());
+
+    assert!(parse_content(&BTreeMap::new()).is_err());
+    let mut invalid = BTreeMap::new();
+    invalid.insert("config".to_string(), serde_json::json!({}));
+    assert!(parse_content_values(&invalid).is_err());
+}
+
+#[test]
 fn contacts_expose_trust_levels_and_starting_unlock() {
-    let bundle = load_content(&data_dir().join("content")).unwrap();
+    let bundle = load_content();
     let mara = bundle.contact("mara_voss").unwrap();
     assert_eq!(mara.name, "Mara Voss");
     assert!(mara.starts_unlocked());

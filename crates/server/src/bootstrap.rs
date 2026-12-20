@@ -1,14 +1,14 @@
 //! Server bootstrap: load data files, connect/migrate Postgres, load or
 //! initialize the persistent world and build [`AppState`].
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use domain::DomainError;
-use domain::catalog::load_catalog;
-use domain::content::load_content;
+use domain::catalog::Catalog;
+use domain::content::ContentBundle;
 use engine::WorldError;
 use engine::world::{World, initialize_new_world};
 use persistence::{MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore};
@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
-use crate::state::{AppState, now_ms};
+use crate::state::{AppState, now_ms, snapshot_fingerprint};
 
 /// Environment/CLI configuration needed to boot the API server.
 #[derive(Debug, Clone)]
@@ -55,6 +55,9 @@ pub enum BootstrapError {
         /// Revision embedded in the JSON snapshot.
         snapshot: u64,
     },
+    /// Snapshot fingerprinting failed.
+    #[error("snapshot error: {0}")]
+    Snapshot(String),
 }
 
 /// Generates a fresh seed for a brand-new world (used when `WORLD_SEED` is
@@ -68,6 +71,34 @@ pub fn random_world_seed() -> u64 {
             u64::try_from(duration.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
         });
     domain::rng::splitmix64(nanos ^ u64::from(std::process::id()))
+}
+
+fn read_data_file(path: &Path) -> Result<String, DomainError> {
+    std::fs::read_to_string(path).map_err(|source| DomainError::Load {
+        path: path.display().to_string(),
+        message: source.to_string(),
+    })
+}
+
+fn load_catalog_data(data_dir: &Path) -> Result<Catalog, DomainError> {
+    let path = data_dir.join("catalog.json");
+    let text = read_data_file(&path)?;
+    domain::catalog::parse_catalog(&text).map_err(|err| DomainError::Load {
+        path: path.display().to_string(),
+        message: err.to_string(),
+    })
+}
+
+fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainError> {
+    let mut documents = BTreeMap::new();
+    for stem in domain::content::CONTENT_FILES {
+        let path = content_dir.join(format!("{stem}.json"));
+        documents.insert(stem.to_string(), read_data_file(&path)?);
+    }
+    domain::content::parse_content(&documents).map_err(|err| DomainError::Load {
+        path: content_dir.display().to_string(),
+        message: err.to_string(),
+    })
 }
 
 fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, BootstrapError> {
@@ -130,8 +161,8 @@ async fn bootstrap_inner(
     store: Arc<dyn WorldStore>,
     db: Option<PgPool>,
 ) -> Result<AppState, BootstrapError> {
-    let catalog = load_catalog(&config.data_dir.join("catalog.json"))?;
-    let content = load_content(&config.data_dir.join("content"))?;
+    let catalog = load_catalog_data(&config.data_dir)?;
+    let content = load_content_data(&config.data_dir.join("content"))?;
     let game_config = content.config.clone();
     let allowed_images: Arc<BTreeSet<String>> = Arc::new(
         catalog
@@ -187,6 +218,9 @@ async fn bootstrap_inner(
         content_version = %content.content_version,
         "loaded catalog and content"
     );
+    let fingerprint_value = world.to_snapshot_value()?;
+    let fingerprint = snapshot_fingerprint(&fingerprint_value)
+        .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
     let (events, _) = broadcast::channel(256);
     Ok(AppState {
         store,
@@ -203,6 +237,7 @@ async fn bootstrap_inner(
         version: config.version,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
+        last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
     })
 }
 

@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use domain::catalog::load_catalog;
-use domain::content::load_content;
+mod common;
+
 use domain::enums::{ContactId, Difficulty};
 use engine::WorldError;
 use engine::codes::NewCode;
@@ -21,9 +21,7 @@ fn data_dir() -> PathBuf {
 }
 
 fn new_world_at(now_ms: i64) -> World {
-    let dir = data_dir();
-    let catalog = load_catalog(&dir.join("catalog.json")).expect("catalog");
-    let content = load_content(&dir.join("content")).expect("content");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
     let config = content.config.clone();
     initialize_new_world(&catalog, &content, &config, 730, now_ms).expect("world")
 }

@@ -1,10 +1,10 @@
 //! Pure engine tests for operator voucher codes: validation, redemption,
 //! limits, per-profile-once, real-UTC expiry and revocation.
 
+mod common;
+
 use std::path::PathBuf;
 
-use domain::catalog::load_catalog;
-use domain::content::load_content;
 use domain::enums::{Difficulty, Wallet};
 use engine::WorldError;
 use engine::codes::NewCode;
@@ -14,8 +14,7 @@ const T0: i64 = 1_000_000_000_000;
 
 fn new_world() -> World {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let catalog = load_catalog(&dir.join("catalog.json")).expect("catalog");
-    let content = load_content(&dir.join("content")).expect("content");
+    let (catalog, content) = common::load_catalog_and_content(&dir);
     let config = content.config.clone();
     initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
 }

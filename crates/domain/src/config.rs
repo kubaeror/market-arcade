@@ -1,100 +1,41 @@
-//! Environment-free JSON configuration loading.
+//! Environment-free, pure JSON configuration parsing.
 //!
-//! Later tasks ship catalog and content as JSON files under `data/`
-//! (`catalog.json`, `content/config.json`, `content/quests.json`, …). Callers
-//! pass explicit paths (typically rooted at the `DATA_DIR` the server was
-//! given), never environment variables, so loading stays pure and testable.
-
-use std::path::Path;
+//! The domain crate never touches the filesystem. Callers read config text
+//! (for example from `DATA_DIR`) and pass it to [`parse_json`] or
+//! [`parse_json_value`], keeping every rule deterministic and testable.
 
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-/// Errors produced while locating or decoding a JSON configuration file.
+/// Error produced while decoding JSON configuration text.
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The file could not be read (permissions, missing file, …).
-    #[error("failed to read config file `{path}`: {source}")]
-    Io {
-        /// Path the caller asked to load.
-        path: String,
-        /// Underlying I/O error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// The file was read but is not valid JSON for the requested type.
-    #[error("failed to parse config file `{path}`: {source}")]
-    Parse {
-        /// Path the caller asked to load.
-        path: String,
-        /// Underlying serde error, including line/column context.
-        #[source]
-        source: serde_json::Error,
-    },
-}
+#[error("failed to parse config JSON: {0}")]
+pub struct Error(#[source] serde_json::Error);
 
-impl Error {
-    /// Wraps an I/O error with the offending path.
-    #[must_use]
-    fn io(path: &Path, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.display().to_string(),
-            source,
-        }
-    }
-
-    /// Wraps a JSON decoding error with the offending path.
-    #[must_use]
-    fn parse(path: &Path, source: serde_json::Error) -> Self {
-        Self::Parse {
-            path: path.display().to_string(),
-            source,
-        }
-    }
-}
-
-/// Loads a JSON file and decodes it into `T`.
+/// Parses JSON text and decodes it into `T`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Io`] when the file cannot be read and [`Error::Parse`]
-/// when its contents do not decode into `T`.
-pub fn load_json<T: DeserializeOwned>(path: impl AsRef<Path>) -> Result<T, Error> {
-    let path = path.as_ref();
-    let raw = std::fs::read_to_string(path).map_err(|source| Error::io(path, source))?;
-    serde_json::from_str(&raw).map_err(|source| Error::parse(path, source))
+/// Returns [`Error`] when the text is not valid JSON or does not decode into
+/// `T`.
+pub fn parse_json<T: DeserializeOwned>(raw: &str) -> Result<T, Error> {
+    serde_json::from_str(raw).map_err(Error)
 }
 
-/// Loads a JSON file when it exists, returning `None` for a missing file.
-///
-/// Used for optional config sections. Any other I/O error or an invalid file
-/// still fails loudly.
+/// Decodes an already-parsed JSON value into `T`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Io`] for non-`NotFound` read errors and [`Error::Parse`]
-/// when the file does not decode into `T`.
-pub fn load_json_if_exists<T: DeserializeOwned>(
-    path: impl AsRef<Path>,
-) -> Result<Option<T>, Error> {
-    let path = path.as_ref();
-    let raw = match std::fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(Error::io(path, source)),
-    };
-    serde_json::from_str(&raw)
-        .map(Some)
-        .map_err(|source| Error::parse(path, source))
+/// Returns [`Error`] when the value does not decode into `T`.
+pub fn parse_json_value<T: DeserializeOwned>(value: Value) -> Result<T, Error> {
+    serde_json::from_value(value).map_err(Error)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use serde::Deserialize;
-    use tempfile::tempdir;
 
-    use super::{load_json, load_json_if_exists};
+    use super::{parse_json, parse_json_value};
 
     #[derive(Debug, Deserialize, PartialEq)]
     struct Sample {
@@ -104,12 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn loads_and_decodes_valid_json() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("config.json");
-        fs::write(&path, r#"{"name": "world", "tickMs": 300000}"#).unwrap();
-
-        let parsed = load_json::<Sample>(&path).unwrap();
+    fn parses_valid_json_text() {
+        let parsed = parse_json::<Sample>(r#"{"name": "world", "tickMs": 300000}"#).unwrap();
         assert_eq!(
             parsed,
             Sample {
@@ -120,36 +57,17 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_is_an_io_error() {
-        let dir = tempdir().unwrap();
-        let err = load_json::<Sample>(dir.path().join("nope.json")).unwrap_err();
-        assert!(matches!(err, super::Error::Io { .. }));
+    fn rejects_malformed_json_text() {
+        let err = parse_json::<Sample>(r#"{"name": "world", "tickMs": "soon"}"#).unwrap_err();
+        assert!(err.to_string().contains("parse config JSON"));
+        assert!(parse_json::<Sample>("{").is_err());
     }
 
     #[test]
-    fn malformed_json_is_a_parse_error() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("broken.json");
-        fs::write(&path, r#"{"name": "world", "tickMs": "soon"}"#).unwrap();
-
-        let err = load_json::<Sample>(&path).unwrap_err();
-        assert!(matches!(err, super::Error::Parse { .. }));
-    }
-
-    #[test]
-    fn optional_load_returns_none_for_missing_file() {
-        let dir = tempdir().unwrap();
-        let loaded = load_json_if_exists::<Sample>(dir.path().join("absent.json")).unwrap();
-        assert_eq!(loaded, None);
-    }
-
-    #[test]
-    fn optional_load_decodes_when_present() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("present.json");
-        fs::write(&path, r#"{"name": "world", "tickMs": 300000}"#).unwrap();
-
-        let loaded = load_json_if_exists::<Sample>(&path).unwrap();
-        assert!(loaded.is_some());
+    fn parses_decoded_json_value() {
+        let value = serde_json::json!({ "name": "world", "tickMs": 300_000 });
+        let parsed = parse_json_value::<Sample>(value).unwrap();
+        assert_eq!(parsed.name, "world");
+        assert_eq!(parsed.tick_ms, 300_000);
     }
 }
