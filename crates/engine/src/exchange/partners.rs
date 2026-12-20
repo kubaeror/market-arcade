@@ -307,7 +307,7 @@ pub fn list_partners(world: &crate::world::World, viewer: Option<&str>) -> Vec<P
     for contact in ContactId::ALL {
         ids.push(contact_actor(contact));
     }
-    for bot in ["bot_collector", "bot_flipper", "bot_whale"] {
+    for bot in ["bot_collector", "bot_flipper", "bot_whale", "bot_sniper"] {
         ids.push(bot.to_string());
     }
     for profile in &world.profiles {

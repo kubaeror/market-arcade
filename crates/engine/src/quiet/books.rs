@@ -8,7 +8,6 @@ use domain::rng::StreamRng;
 
 use super::state::{QuietArchetype, QuietCounterparty, QuietIndication, QuietIndicationSide};
 use crate::error::WorldError;
-use crate::venues::contact_actor;
 
 /// Cipher contact id gating the Quiet Desk.
 pub const QUIET_CONTACT: ContactId = ContactId::CipherNowak;
@@ -75,7 +74,7 @@ impl crate::world::World {
 
     /// Seeds deterministic private counterparty books and inventories once.
     #[allow(clippy::too_many_lines)]
-    pub(super) fn ensure_quiet_books(&mut self) {
+    pub(crate) fn ensure_quiet_books(&mut self) {
         if self.quiet.books_seeded {
             return;
         }
@@ -120,7 +119,7 @@ impl crate::world::World {
             let id = format!("qc_{serial}");
             let label = labels[index].to_string();
             let actor_id = format!("quiet_{id}");
-            let _ = self.ensure_venue_account(&actor_id);
+            self.ensure_venue_account(&actor_id);
             let capital_cents = self.venue_balance(&actor_id, domain::enums::Wallet::Vault);
             let mut rng = StreamRng::derive(self.seed, "quiet_books", fnv1a(id.as_bytes()));
             if !stackables.is_empty() {
@@ -192,15 +191,13 @@ impl crate::world::World {
     /// Ensures active indications exist, generating a new deterministic round
     /// when none remain.
     #[allow(clippy::too_many_lines)]
-    pub(super) fn ensure_quiet_indications(&mut self) {
+    pub(crate) fn ensure_quiet_indications(&mut self) {
         self.ensure_quiet_books();
         let now = self.world_time_ms;
-        let active = self
-            .quiet
+        self.quiet
             .indications
-            .values()
-            .any(|indication| indication.qty_remaining > 0 && indication.expires_at_ms > now);
-        if active {
+            .retain(|_, indication| indication.qty_remaining > 0 && indication.expires_at_ms > now);
+        if !self.quiet.indications.is_empty() {
             return;
         }
         self.quiet.indication_round = self.quiet.indication_round.saturating_add(1);
@@ -353,12 +350,8 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns structured contact gate errors.
-    pub fn quiet_indications(
-        &mut self,
-        profile_id: &str,
-    ) -> Result<Vec<QuietIndication>, WorldError> {
+    pub fn quiet_indications(&self, profile_id: &str) -> Result<Vec<QuietIndication>, WorldError> {
         self.require_quiet_access(profile_id)?;
-        self.ensure_quiet_indications();
         let now = self.world_time_ms;
         let mut items: Vec<QuietIndication> = self
             .quiet
@@ -396,11 +389,5 @@ impl crate::world::World {
             }
         }
         holdings
-    }
-
-    /// Helper linking the Cipher contact actor name for diagnostics/tests.
-    #[must_use]
-    pub fn quiet_contact_actor() -> String {
-        contact_actor(QUIET_CONTACT)
     }
 }

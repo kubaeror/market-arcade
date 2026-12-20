@@ -77,9 +77,27 @@ impl crate::world::World {
         }
     }
 
-    /// Settles a live lot sale atomically.
-    #[allow(clippy::too_many_lines)]
+    /// Settles a live lot sale atomically via a transactional clone.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured lot/funds/item errors.
     pub(super) fn settle_lot_internal(
+        &mut self,
+        lot_id: &str,
+        buyer_id: &str,
+        hammer_cents: i64,
+        payment: LotPayment,
+        now_ms: i64,
+    ) -> Result<Lot, WorldError> {
+        let mut trial = self.clone();
+        let result = trial.settle_lot_inner(lot_id, buyer_id, hammer_cents, payment, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn settle_lot_inner(
         &mut self,
         lot_id: &str,
         buyer_id: &str,

@@ -336,7 +336,7 @@ impl crate::world::World {
         &mut self,
         profile_id: &str,
         request: &ExchangeOfferRequest,
-        now_ms: i64,
+        _now_ms: i64,
     ) -> Result<ExchangeOffer, WorldError> {
         let validated = validate_and_quote(self, profile_id, request)?;
         let preview = validated.preview;
@@ -376,7 +376,6 @@ impl crate::world::World {
         };
         self.exchange.offers.insert(id, offer.clone());
         self.revision = self.revision.saturating_add(1);
-        let _ = now_ms;
         Ok(offer)
     }
 

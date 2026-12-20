@@ -49,6 +49,21 @@ async fn exchange_partners_offer_flow_and_auth_envelopes() {
             .any(|p| p["id"] == "trade_desk" && p["model"] == "trade_desk")
     );
     assert!(items.iter().any(|p| p["id"] == "contact_mara_voss"));
+    let sniper = items
+        .iter()
+        .find(|p| p["id"] == "bot_sniper")
+        .expect("bot_sniper listed");
+    assert_eq!(sniper["model"], "sniper");
+    assert!(
+        sniper["inventory_positions"]
+            .as_u64()
+            .is_some_and(|positions| positions > 0)
+    );
+    assert!(
+        sniper["vault_balance_cents"]
+            .as_i64()
+            .is_some_and(|balance| balance > 0)
+    );
     let detail = get(&app, "/api/exchange/partners/trade_desk", None).await;
     assert_eq!(detail.status, StatusCode::OK);
     assert!(

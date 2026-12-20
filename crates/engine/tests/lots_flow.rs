@@ -592,3 +592,237 @@ fn liquidation_lots_elias_gating_prints_operator_cancel_and_watchers() {
     assert_eq!(world.profile(&bob).expect("bob").escrow.vault_cents, 0);
     let _ = alice;
 }
+
+#[test]
+fn lots_atomic_failures_buy_now_leader_rollback_and_liquidation_preview_privacy() {
+    let (mut world, alice) = setup("Alice");
+    let bob = world
+        .create_profile("Bob", Difficulty::Casual, None, T0)
+        .expect("bob")
+        .id;
+    let carol = world
+        .create_profile("Carol", Difficulty::Casual, None, T0)
+        .expect("carol")
+        .id;
+    let (stack_sku, unique_sku) = skus(&world);
+    unlock(&mut world, &alice, ContactId::IrisChen, 3);
+    world
+        .mint_stack(&alice, &stack_sku, 10, 1_000, "test", None, None)
+        .expect("mint");
+    // Invalid auction listing (locked item) must not charge the listing fee
+    // or leave escrow behind.
+    let locked_instance = world
+        .mint_instance(
+            &alice,
+            &unique_sku,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            Some(T0 + 3_600_000),
+            Some(LockKind::Purchase),
+        )
+        .expect("mint locked");
+    let alice_balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let lots_before = world.lots.lots.len();
+    let err = world
+        .create_auction_lot(
+            &alice,
+            &CreateAuctionRequest {
+                title: "Locked item auction".to_string(),
+                instances: vec![locked_instance.clone()],
+                start_price_cents: 1_000,
+                duration_ms: SIX_HOURS_MS,
+                ..CreateAuctionRequest::default()
+            },
+            T0,
+        )
+        .expect_err("locked item");
+    assert!(matches!(err, WorldError::ItemLocked { .. }));
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        alice_balance_before
+    );
+    assert_eq!(world.lots.lots.len(), lots_before);
+    assert!(
+        !world
+            .instance(&locked_instance)
+            .expect("inst")
+            .is_escrowed()
+    );
+
+    // Bundle and auction with a market seed that will be removed before
+    // settlement to inject a late print failure.
+    let bundle = world
+        .create_bundle_lot(
+            &alice,
+            &CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: stack_sku.clone(),
+                    qty: 1,
+                }],
+                price_cents: 1_000,
+                duration_days: 1,
+                title: "Atomic bundle".to_string(),
+                ..CreateBundleRequest::default()
+            },
+            T0,
+        )
+        .expect("bundle");
+    let auction = world
+        .create_auction_lot(
+            &alice,
+            &CreateAuctionRequest {
+                title: "Atomic auction".to_string(),
+                stacks: vec![StackLine {
+                    sku: stack_sku.clone(),
+                    qty: 1,
+                }],
+                start_price_cents: 1_000,
+                buy_now_cents: Some(3_000),
+                duration_ms: SIX_HOURS_MS,
+                ..CreateAuctionRequest::default()
+            },
+            T0,
+        )
+        .expect("auction");
+    world
+        .place_lot_bid(&bob, &auction.id, 1_000, T0)
+        .expect("bid");
+    world.market.seeds.remove(&stack_sku);
+    let tape_before = world.tape.entries.len();
+    let bob_balance_after_bid = world.profile(&bob).expect("bob").balances.vault_cents;
+    let bob_escrow = world.profile(&bob).expect("bob").escrow.vault_cents;
+    let carol_before = world.profile(&carol).expect("carol").balances.vault_cents;
+    let alice_stacks_before: Vec<_> = world
+        .owned_stacks(&alice)
+        .iter()
+        .map(|stack| (stack.id.clone(), stack.sku.clone(), stack.qty))
+        .collect();
+    let err = world
+        .buy_lot_now(&bob, &bundle.id, T0)
+        .expect_err("late bundle failure");
+    assert!(matches!(err, WorldError::InvalidSku(_)));
+    assert_eq!(
+        world.lot_snapshot(&bundle.id).expect("lot").status,
+        LotStatus::Live
+    );
+    assert_eq!(
+        world.profile(&bob).expect("bob").balances.vault_cents,
+        bob_balance_after_bid
+    );
+    assert_eq!(
+        world
+            .owned_stacks(&alice)
+            .iter()
+            .map(|stack| (stack.id.clone(), stack.sku.clone(), stack.qty))
+            .collect::<Vec<_>>(),
+        alice_stacks_before
+    );
+    assert_eq!(world.tape.entries.len(), tape_before);
+
+    // Buy-now on the auction refunds the leader inside the settlement; the
+    // injected failure must roll that refund back too.
+    let err = world
+        .buy_lot_now(&carol, &auction.id, T0)
+        .expect_err("late auction buy-now failure");
+    assert!(matches!(err, WorldError::InvalidSku(_)));
+    assert_eq!(
+        world.profile(&bob).expect("bob").balances.vault_cents,
+        bob_balance_after_bid
+    );
+    assert_eq!(
+        world.profile(&bob).expect("bob").escrow.vault_cents,
+        bob_escrow
+    );
+    assert_eq!(
+        world.profile(&carol).expect("carol").balances.vault_cents,
+        carol_before
+    );
+    let after = world.lot_snapshot(&auction.id).expect("auction");
+    assert_eq!(after.status, LotStatus::Live);
+    assert_eq!(after.highest_bidder_id.as_deref(), Some(bob.as_str()));
+    assert_eq!(
+        after
+            .bids
+            .iter()
+            .find(|bid| bid.bidder_id == bob)
+            .expect("bob bid")
+            .status,
+        engine::lots::LotBidStatus::Active
+    );
+    assert_eq!(world.tape.entries.len(), tape_before);
+
+    // Liquidation preview privacy: search must not leak hidden contents, and
+    // locked viewers must not receive settlement allocations.
+    let (mut world2, alice2) = setup("Alice");
+    let bob2 = world2
+        .create_profile("Bob", Difficulty::Casual, None, T0)
+        .expect("bob2")
+        .id;
+    let (liq_sku, _) = skus(&world2);
+    let firm = "firm_privacy";
+    world2
+        .mint_stack(firm, &liq_sku, 5, 100, "firm", None, None)
+        .expect("mint firm");
+    let liq = world2
+        .create_liquidation_lot(
+            firm,
+            &CreateLiquidationRequest {
+                title: "Hidden liquidation".to_string(),
+                description: "Contents require preview access".to_string(),
+                stacks: vec![StackLine {
+                    sku: liq_sku.clone(),
+                    qty: 1,
+                }],
+                start_price_cents: 500,
+                buy_now_cents: Some(1_000),
+                duration_ms: SIX_HOURS_MS,
+                source: "liquidation:firm_privacy".to_string(),
+                ..CreateLiquidationRequest::default()
+            },
+            T0,
+        )
+        .expect("liquidation");
+    let search = LotFilter {
+        kind: Some("liquidation".to_string()),
+        search: Some(liq_sku.to_lowercase()),
+        ..LotFilter::default()
+    };
+    assert!(
+        world2
+            .list_lots(None, &search)
+            .expect("list anonymous")
+            .is_empty()
+    );
+    unlock(&mut world2, &bob2, ContactId::EliasWard, 2);
+    assert_eq!(
+        world2
+            .list_lots(Some(&bob2), &search)
+            .expect("list viewer")
+            .len(),
+        1
+    );
+    world2
+        .buy_lot_now(&bob2, &liq.id, T0)
+        .expect("buy liquidation");
+    let public_view = world2.lot_detail(None, &liq.id).expect("public view");
+    assert!(public_view.preview_locked);
+    assert!(public_view.items.is_empty());
+    assert!(public_view.settlement.is_none());
+    assert!(
+        world2
+            .list_lots(None, &search)
+            .expect("list anonymous after")
+            .is_empty()
+    );
+    let viewer_view = world2
+        .lot_detail(Some(&bob2), &liq.id)
+        .expect("viewer view");
+    assert!(!viewer_view.preview_locked);
+    let settlement = viewer_view.settlement.expect("viewer settlement");
+    assert_eq!(settlement.allocations.len(), 1);
+    assert_eq!(settlement.allocations[0].sku, liq_sku);
+    let _ = alice2;
+}

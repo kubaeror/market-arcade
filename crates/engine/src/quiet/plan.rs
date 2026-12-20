@@ -3,7 +3,6 @@
 
 use domain::enums::Wallet;
 
-use super::books::QUIET_CONTACT;
 pub(super) use super::plan_helpers::{
     check_limits, counter_config, estimate_exposure_after, leak_chance_bps, line_fvm_totals,
     trust_slot, validate_items,
@@ -139,7 +138,6 @@ impl crate::world::World {
             self,
             profile_id,
             &counterparty,
-            trust_level,
             give_fvm,
             receive_fvm,
             give_pct,
@@ -474,7 +472,6 @@ impl crate::world::World {
             preview,
             indication_id: Some(indication.id.clone()),
         };
-        let _ = QUIET_CONTACT;
         Ok((plan, indication))
     }
 }

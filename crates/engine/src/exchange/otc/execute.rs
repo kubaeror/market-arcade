@@ -1,7 +1,6 @@
 //! OTC execution, history and tape printing.
 
 use domain::enums::Venue;
-use domain::money::mul_div_half_up;
 
 use super::{OtcExecution, OtcQuoteRequest, OtcTradeRecord, available_instances};
 use crate::error::WorldError;
@@ -10,13 +9,26 @@ use crate::market::OrderSide;
 use crate::venues::allocate_proportional;
 
 impl crate::world::World {
-    /// Executes an OTC block trade atomically; emits public `OTC` tape prints.
+    /// Executes an OTC block trade atomically via a transactional clone;
+    /// emits public `OTC` tape prints. Any failure leaves state unchanged.
     ///
     /// # Errors
     ///
     /// Returns structured contact/limit/funds/items errors.
-    #[allow(clippy::too_many_lines)]
     pub fn execute_otc(
+        &mut self,
+        profile_id: &str,
+        request: &OtcQuoteRequest,
+        now_ms: i64,
+    ) -> Result<OtcExecution, WorldError> {
+        let mut trial = self.clone();
+        let result = trial.execute_otc_inner(profile_id, request, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn execute_otc_inner(
         &mut self,
         profile_id: &str,
         request: &OtcQuoteRequest,
@@ -41,7 +53,6 @@ impl crate::world::World {
             }
             return Err(WorldError::OtcLimit(reason.clone()));
         }
-        let _ = resolved;
         let meta = self
             .catalog
             .sku(&request.sku)
@@ -50,7 +61,6 @@ impl crate::world::World {
         let wallet = resolved.wallet;
         let desk_actor = resolved.info.actor_id.clone();
         let side = quote.side.clone();
-        let start_ledger = self.next_ledger_id;
         let trade_serial = self.otc.next_trade_serial;
         self.otc.next_trade_serial = trade_serial.saturating_add(1);
         let trade_id = format!("otc_{trade_serial:06}");
@@ -275,7 +285,6 @@ impl crate::world::World {
             )?;
             tape_ids.push(entry.id);
         }
-        let _ = start_ledger;
         let balance_after = self.venue_balance(profile_id, wallet);
         let desk_after = self.venue_balance(&desk_actor, wallet);
         let record = OtcTradeRecord {
@@ -301,7 +310,6 @@ impl crate::world::World {
         }
         let _ = self.refresh_profile_inventory_fvm(profile_id);
         self.revision = self.revision.saturating_add(1);
-        let _ = mul_div_half_up(0, 0, 1);
         Ok(OtcExecution {
             trade: record,
             realized_pnl_cents,

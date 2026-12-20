@@ -7,7 +7,6 @@ use super::state::{
     QuietLedgerEntry,
 };
 use crate::error::WorldError;
-use crate::venues::StackLine;
 
 mod create;
 
@@ -115,7 +114,20 @@ impl crate::world::World {
             });
         }
         match deal.status {
-            QuietDealStatus::Countered => self.settle_quiet_deal_internal(deal_id, now_ms),
+            QuietDealStatus::Countered => {
+                let trust_level = self.require_quiet_access(profile_id)?;
+                let _ = check_limits(
+                    self,
+                    profile_id,
+                    &deal.counterparty_id,
+                    trust_level,
+                    &deal.give_instances,
+                    &deal.give_stacks,
+                    &deal.receive_instances,
+                    &deal.receive_stacks,
+                )?;
+                self.settle_quiet_deal_internal(deal_id, now_ms)
+            }
             QuietDealStatus::PendingProfile => {
                 if deal.initiator != "counterparty" {
                     return Err(WorldError::QuietDealNotPending);
@@ -235,7 +247,7 @@ impl crate::world::World {
         now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
         self.require_quiet_access(profile_id)?;
-        let mut old = self.find_own_deal(profile_id, deal_id)?;
+        let old = self.find_own_deal(profile_id, deal_id)?;
         if !old.status.is_open() {
             return Err(WorldError::QuietDealNotPending);
         }
@@ -244,19 +256,22 @@ impl crate::world::World {
                 "cannot counter your own outgoing Quiet offer".to_string(),
             ));
         }
-        self.release_quiet_escrow(&mut old, now_ms);
-        old.status = QuietDealStatus::Declined;
-        old.decline_reason = Some("countered by profile".to_string());
-        self.quiet.deals.insert(deal_id.to_string(), old);
+        // Run the whole counter on a transactional clone so an invalid
+        // replacement leaves the old deal and its escrow untouched.
+        let mut trial = self.clone();
+        let mut old_trial = trial.find_own_deal(profile_id, deal_id)?;
+        let fallback_counterparty = old_trial.counterparty_id.clone();
+        trial.release_quiet_escrow(&mut old_trial, now_ms);
+        old_trial.status = QuietDealStatus::Declined;
+        old_trial.decline_reason = Some("countered by profile".to_string());
+        trial.quiet.deals.insert(deal_id.to_string(), old_trial);
         let mut new_request = request.clone();
         if new_request.counterparty_id.is_none() {
-            new_request.counterparty_id = Some(
-                self.find_own_deal(profile_id, deal_id)
-                    .map(|deal| deal.counterparty_id)
-                    .unwrap_or_default(),
-            );
+            new_request.counterparty_id = Some(fallback_counterparty);
         }
-        self.create_quiet_deal(profile_id, &new_request, now_ms)
+        let new_deal = trial.create_quiet_deal(profile_id, &new_request, now_ms)?;
+        *self = trial;
+        Ok(new_deal)
     }
 
     /// Private exposure view for the owning profile only.
@@ -363,10 +378,4 @@ impl QuietDeal {
             QuietDealStatus::Expired => "expired",
         }
     }
-}
-
-/// Helper: converts stack lines to basis lots (tests/tooling).
-#[must_use]
-pub fn lines_total_units(lines: &[StackLine]) -> u64 {
-    lines.iter().map(|line| line.qty).sum()
 }

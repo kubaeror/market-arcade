@@ -377,7 +377,6 @@ impl crate::world::World {
             .ok_or_else(|| WorldError::InvalidAmount("OTC notional overflow".to_string()))?;
         let fee_bps = resolved.info.commission_bps;
         let fee_cents = crate::valuation::mul_div_sat(gross, fee_bps, 10_000).max(0);
-        let wallet_name = resolved.info.wallet.clone();
         let wallet = resolved.wallet;
         let wallet_balance = self.venue_balance(profile_id, wallet);
         let desk_available =
@@ -434,7 +433,6 @@ impl crate::world::World {
             executable: reason.is_none(),
             reason,
         };
-        let _ = wallet_name;
         Ok((resolved, quote))
     }
 

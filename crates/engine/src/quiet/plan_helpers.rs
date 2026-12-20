@@ -229,7 +229,6 @@ pub(super) fn counter_config(
     world: &crate::world::World,
     profile_id: &str,
     counterparty: &QuietCounterparty,
-    trust_level: u8,
     give_fvm: i64,
     receive_fvm: i64,
     give_pct: i64,
@@ -245,7 +244,6 @@ pub(super) fn counter_config(
     let gives = receive_value.saturating_add(counterparty_topup);
     let receives = give_value.saturating_add(profile_topup);
     let required = crate::valuation::mul_div_sat(gives, 10_000 + margin, 10_000);
-    let _ = trust_level;
     if receives >= required {
         return (QuietDecision::Accept, None, None);
     }

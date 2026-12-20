@@ -491,3 +491,66 @@ fn wanted_actor_ads_bot_fulfill_hook_and_provenance_criteria() {
         .expect_err("uncertified");
     assert!(matches!(err, WorldError::WantedCriteriaMismatch(_)));
 }
+
+#[test]
+fn wanted_fulfillment_is_atomic_on_late_print_failure() {
+    let (mut world, alice) = setup("Alice");
+    let bob = world
+        .create_profile("Bob", Difficulty::Standard, None, T0)
+        .expect("bob")
+        .id;
+    let (stack_sku, _, _) = first_skus(&world);
+    let ad = world
+        .create_wanted_ad(
+            &alice,
+            &WantedAdRequest {
+                criteria: WantedCriteria {
+                    sku: Some(stack_sku.clone()),
+                    ..WantedCriteria::default()
+                },
+                quantity: 1,
+                price_per_unit_cents: 100,
+                partial_fill: false,
+                duration_ms: Some(86_400_000),
+                title: String::new(),
+            },
+            T0,
+        )
+        .expect("ad");
+    world
+        .mint_stack(&bob, &stack_sku, 1, 10, "test", None, None)
+        .expect("mint");
+    world.market.seeds.remove(&stack_sku);
+    let alice_before = world.profile(&alice).expect("alice").balances;
+    let alice_escrow_before = world.profile(&alice).expect("alice").escrow;
+    let bob_before = world.profile(&bob).expect("bob").balances;
+    let bob_stack_before = world.available_units(&bob, &stack_sku, true);
+    let tape_before = world.tape.entries.len();
+    let err = world
+        .fulfill_wanted_ad(
+            &bob,
+            &ad.id,
+            &WantedFulfillRequest {
+                instance_ids: Vec::new(),
+                stacks: vec![stack_line(&stack_sku, 1)],
+            },
+            T0,
+        )
+        .expect_err("late print failure");
+    assert!(matches!(err, WorldError::InvalidSku(_)));
+    assert_eq!(world.profile(&alice).expect("alice").balances, alice_before);
+    assert_eq!(
+        world.profile(&alice).expect("alice").escrow,
+        alice_escrow_before
+    );
+    assert_eq!(world.profile(&bob).expect("bob").balances, bob_before);
+    assert_eq!(
+        world.available_units(&bob, &stack_sku, true),
+        bob_stack_before
+    );
+    let ad_view = world.wanted_ad(Some(&alice), &ad.id).expect("view");
+    assert_eq!(ad_view.ad.status, WantedStatus::Open);
+    assert_eq!(ad_view.ad.remaining, 1);
+    assert_eq!(ad_view.ad.escrow_remaining_cents, 100);
+    assert_eq!(world.tape.entries.len(), tape_before);
+}

@@ -380,9 +380,9 @@ impl crate::world::World {
         &mut self,
         profile_id: &str,
         request: &CreateBundleRequest,
-        now_ms: i64,
+        _now_ms: i64,
     ) -> Result<Lot, WorldError> {
-        let _ = self.preview_bundle_lot(request)?;
+        self.preview_bundle_lot(request)?;
         if request.price_cents <= 0 {
             return Err(WorldError::InvalidPrice(
                 "bundle price must be positive".to_string(),
@@ -441,7 +441,6 @@ impl crate::world::World {
         };
         self.lots.lots.insert(id, lot.clone());
         self.revision = self.revision.saturating_add(1);
-        let _ = now_ms;
         Ok(lot)
     }
 

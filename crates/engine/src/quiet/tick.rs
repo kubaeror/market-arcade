@@ -98,6 +98,16 @@ impl crate::world::World {
             ),
         };
         let drift_bps = ((pct_bps - 10_000) / 4).clamp(-500, 500);
+        if let Some(stored) = self
+            .quiet
+            .ledger
+            .iter_mut()
+            .find(|stored_entry| stored_entry.id == entry.id)
+        {
+            stored.leaked = true;
+            stored.leak_tier = Some(tier.as_str().to_string());
+            stored.leaked_at_ms = Some(self.world_time_ms);
+        }
         let serial = self.quiet.next_leak_serial;
         self.quiet.next_leak_serial = serial.saturating_add(1);
         let leak = QuietLeak {
@@ -186,6 +196,15 @@ impl crate::world::World {
                 changed = true;
             }
         }
+        let has_active_indications = self
+            .quiet
+            .indications
+            .values()
+            .any(|indication| indication.qty_remaining > 0 && indication.expires_at_ms > now);
+        if !has_active_indications {
+            self.ensure_quiet_indications();
+            changed = true;
+        }
         // Daily exposure decay and cooling-off recovery.
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let previous_day =
@@ -245,7 +264,7 @@ impl crate::world::World {
                     .ledger
                     .iter()
                     .rev()
-                    .find(|entry| entry.profile_id == profile_id)
+                    .find(|entry| entry.profile_id == profile_id && !entry.leaked)
                     .cloned();
                 if let Some(entry) = last_entry {
                     let tier = Self::tier_for_exposure(exposure);

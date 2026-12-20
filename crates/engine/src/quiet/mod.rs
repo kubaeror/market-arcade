@@ -15,7 +15,6 @@ mod state_requests;
 mod tick;
 
 pub use books::{QUIET_CONTACT, QUIET_PERK};
-pub use deals::lines_total_units;
 pub use state::{
     QuietArchetype, QuietCounterparty, QuietDeal, QuietDealEscrow, QuietDealRequest,
     QuietDealSettlement, QuietDealStatus, QuietDecision, QuietExposureState, QuietExposureView,

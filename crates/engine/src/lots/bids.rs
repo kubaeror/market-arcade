@@ -146,17 +146,29 @@ impl crate::world::World {
         }
         self.lots.lots.insert(lot_id.to_string(), stored.clone());
         self.revision = self.revision.saturating_add(1);
-        let _ = now_ms;
         Ok(stored)
     }
 
     /// Buys a Bundle lot or exercises an auction/liquidation `Buy now`
-    /// immediately, refunding any standing highest bidder.
+    /// immediately, refunding any standing highest bidder. Transactional:
+    /// leader refunds, payment and transfers roll back together on failure.
     ///
     /// # Errors
     ///
     /// Returns structured lot/access/funds errors.
     pub fn buy_lot_now(
+        &mut self,
+        profile_id: &str,
+        lot_id: &str,
+        now_ms: i64,
+    ) -> Result<Lot, WorldError> {
+        let mut trial = self.clone();
+        let result = trial.buy_lot_now_inner(profile_id, lot_id, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    fn buy_lot_now_inner(
         &mut self,
         profile_id: &str,
         lot_id: &str,

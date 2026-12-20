@@ -9,7 +9,7 @@ mod common;
 use domain::enums::{Difficulty, Venue, Wallet};
 use engine::WorldError;
 use engine::exchange::{
-    ExchangeOfferRequest, PartnerItemSide, PartnerModel, PartnerRef, StackLine,
+    ExchangeOfferRequest, PartnerDecision, PartnerItemSide, PartnerModel, PartnerRef, StackLine,
     partner_line_value_cents, resolve_partner,
 };
 use engine::tape::TapeFilter;
@@ -327,4 +327,251 @@ fn offer_counter_accept_cancel_decline_expiry_and_no_negative_balances() {
             >= 0
     );
     assert!(world.profile(&alice).expect("profile").balances.vault_cents >= 0);
+}
+
+#[test]
+fn exchange_topup_only_declined_partner_topup_valued_and_net_affordability() {
+    let (mut world, alice) = setup("Alice");
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let desk_cash_before = world.venue_balance("vault_trade_desk", Wallet::Vault);
+    // Top-up-only offers (one side or both sides) are declined; no cash moves.
+    for (profile_topup, partner_topup) in [(0, 1_000), (2_000, 1_000)] {
+        let request = ExchangeOfferRequest {
+            partner_id: "trade_desk".to_string(),
+            profile_topup_cents: profile_topup,
+            partner_topup_cents: partner_topup,
+            ..ExchangeOfferRequest::default()
+        };
+        let preview = world
+            .preview_exchange_offer(&alice, &request)
+            .expect("preview");
+        assert_eq!(preview.decision, PartnerDecision::Decline);
+        let offer = world
+            .create_exchange_offer(&alice, &request, T0)
+            .expect("declined offer");
+        assert_eq!(offer.status, engine::exchange::OfferStatus::Declined);
+        assert!(offer.settlement.is_none());
+    }
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before
+    );
+    assert_eq!(
+        world.venue_balance("vault_trade_desk", Wallet::Vault),
+        desk_cash_before
+    );
+
+    // Find a stackable SKU Alice can give, and value it with the desk model.
+    let give_sku = world
+        .catalog
+        .skus
+        .keys()
+        .find(|sku| world.catalog.sku(sku).is_some_and(|meta| meta.stackable))
+        .expect("stackable sku")
+        .clone();
+    world
+        .mint_stack(&alice, &give_sku, 3, 300, "test", None, None)
+        .expect("mint");
+    let give_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        &give_sku,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    // Partner top-up is part of partner's outflow: paying 2x the item value
+    // must decline instead of being accepted as free cash.
+    let too_high = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        give_stacks: vec![StackLine {
+            sku: give_sku.clone(),
+            qty: 1,
+        }],
+        partner_topup_cents: give_value * 2,
+        ..ExchangeOfferRequest::default()
+    };
+    let preview = world
+        .preview_exchange_offer(&alice, &too_high)
+        .expect("preview high");
+    assert_eq!(preview.decision, PartnerDecision::Decline);
+    // Paying 90% of item value leaves the desk a margin: accepted.
+    let partner_topup = give_value * 90 / 100;
+    let fair = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        give_stacks: vec![StackLine {
+            sku: give_sku.clone(),
+            qty: 1,
+        }],
+        partner_topup_cents: partner_topup,
+        ..ExchangeOfferRequest::default()
+    };
+    let preview = world
+        .preview_exchange_offer(&alice, &fair)
+        .expect("preview fair");
+    assert_eq!(preview.decision, PartnerDecision::Accept);
+    let profile_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let partner_before = world.venue_balance("vault_trade_desk", Wallet::Vault);
+    let offer = world
+        .create_exchange_offer(&alice, &fair, T0)
+        .expect("fair offer");
+    assert_eq!(offer.status, engine::exchange::OfferStatus::Accepted);
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        profile_before + partner_topup
+    );
+    assert_eq!(
+        world.venue_balance("vault_trade_desk", Wallet::Vault),
+        partner_before - partner_topup
+    );
+
+    // Net affordability: incoming partner top-up is credited before profile
+    // debits, so a profile with zero Vault Balance can still accept a valid
+    // items + top-up exchange where the incoming top-up covers top-up + fee.
+    let (desk_sku, _) = desk_stack(&world, &trade_desk(&world, &alice));
+    let receive_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        &desk_sku,
+        None,
+        1,
+        PartnerItemSide::PartnerGives,
+    );
+    let commission = engine::valuation::mul_div_sat(receive_value, 300, 10_000);
+    let profile_topup = 1_000i64;
+    let incoming_topup = profile_topup + commission + 100;
+    let margin_required =
+        engine::valuation::mul_div_sat(receive_value + incoming_topup, 10_100, 10_000);
+    let mut qty = 1u64;
+    let give_unit_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        &give_sku,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    while give_unit_value.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)) + profile_topup
+        < margin_required
+    {
+        qty += 1;
+        assert!(qty < 10_000, "could not construct affordable trade");
+    }
+    world
+        .mint_stack(&alice, &give_sku, qty, 100, "test", None, None)
+        .expect("mint give");
+    // Drain Alice's Vault Balance to zero (no external help needed).
+    world
+        .profile_mut(&alice)
+        .expect("alice")
+        .balances
+        .vault_cents = 0;
+    let net_request = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        give_stacks: vec![StackLine {
+            sku: give_sku.clone(),
+            qty,
+        }],
+        receive_stacks: vec![StackLine {
+            sku: desk_sku.clone(),
+            qty: 1,
+        }],
+        profile_topup_cents: profile_topup,
+        partner_topup_cents: incoming_topup,
+        ..ExchangeOfferRequest::default()
+    };
+    let preview = world
+        .preview_exchange_offer(&alice, &net_request)
+        .expect("net preview");
+    assert_eq!(preview.decision, PartnerDecision::Accept);
+    assert_eq!(preview.profile_required_vault_cents, 0);
+    assert!(preview.profile_can_afford);
+    let settled = world
+        .create_exchange_offer(&alice, &net_request, T0)
+        .expect("net settle");
+    assert_eq!(settled.status, engine::exchange::OfferStatus::Accepted);
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        100
+    );
+    assert_eq!(
+        settled.settlement.expect("settlement").commission_cents,
+        commission
+    );
+}
+
+#[test]
+fn exchange_settlement_is_atomic_on_late_print_failure() {
+    let (mut world, alice) = setup("Alice");
+    let partner = trade_desk(&world, &alice);
+    let (sku, _) = desk_stack(&world, &partner);
+    let unit_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        &sku,
+        None,
+        1,
+        PartnerItemSide::PartnerGives,
+    );
+    let topup = engine::valuation::mul_div_sat(unit_value, 10_100, 10_000);
+    let request = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        receive_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        profile_topup_cents: topup,
+        ..ExchangeOfferRequest::default()
+    };
+    // Corrupt market seeds so the final tape print fails after cash/item
+    // mutations would otherwise have happened.
+    world.market.seeds.remove(&sku);
+    let profile_before = world.profile(&alice).expect("alice").balances;
+    let desk_before = world.venue_balance("vault_trade_desk", Wallet::Vault);
+    let alice_stacks_before = world
+        .owned_stacks(&alice)
+        .iter()
+        .map(|stack| (stack.id.clone(), stack.sku.clone(), stack.qty))
+        .collect::<Vec<_>>();
+    let desk_stack_units_before = world.available_units("vault_trade_desk", &sku, true);
+    let tape_before = world.tape.entries.len();
+    let err = world
+        .create_exchange_offer(&alice, &request, T0)
+        .expect_err("late failure");
+    assert!(matches!(err, WorldError::InvalidSku(_)));
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances,
+        profile_before
+    );
+    assert_eq!(
+        world.venue_balance("vault_trade_desk", Wallet::Vault),
+        desk_before
+    );
+    assert_eq!(
+        world
+            .owned_stacks(&alice)
+            .iter()
+            .map(|stack| (stack.id.clone(), stack.sku.clone(), stack.qty))
+            .collect::<Vec<_>>(),
+        alice_stacks_before
+    );
+    assert_eq!(
+        world.available_units("vault_trade_desk", &sku, true),
+        desk_stack_units_before
+    );
+    assert_eq!(world.tape.entries.len(), tape_before);
+    assert!(world.exchange.offers.is_empty());
+}
+
+#[test]
+fn partner_listing_seeds_bot_sniper_consistently() {
+    let (world, alice) = setup("Alice");
+    let partners = engine::exchange::list_partners(&world, Some(&alice));
+    let sniper = partners
+        .iter()
+        .find(|partner| partner.partner.id == "bot_sniper")
+        .expect("bot_sniper listed");
+    assert_eq!(sniper.partner.model, PartnerModel::Sniper);
+    assert!(sniper.inventory_positions > 0);
+    assert!(sniper.vault_balance_cents > 0);
 }

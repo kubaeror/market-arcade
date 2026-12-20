@@ -20,9 +20,26 @@ fn stack_basis_from_plan(_world: &crate::world::World, plan: &crate::inventory::
 }
 
 impl crate::world::World {
-    /// Settles an open Exchange offer atomically.
-    #[allow(clippy::too_many_lines)]
+    /// Settles an open Exchange offer atomically via a transactional clone;
+    /// any failure leaves the world unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation/funds/items errors.
     pub(super) fn settle_exchange_offer_internal(
+        &mut self,
+        offer_id: &str,
+        acting_profile: &str,
+        now_ms: i64,
+    ) -> Result<super::state::ExchangeOffer, WorldError> {
+        let mut trial = self.clone();
+        let result = trial.settle_exchange_offer_inner(offer_id, acting_profile, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn settle_exchange_offer_inner(
         &mut self,
         offer_id: &str,
         _acting_profile: &str,
@@ -50,7 +67,12 @@ impl crate::world::World {
         let partner = preview.partner.clone();
         let profile_id = offer.profile_id.clone();
         let commission = preview.commission_cents;
-        let profile_required = effective_topup.saturating_add(commission);
+        // Incoming partner top-up is credited first, so the profile only needs
+        // to cover the net of its own top-up + commission minus that inflow.
+        let profile_required = effective_topup
+            .saturating_add(commission)
+            .saturating_sub(offer.partner_topup_cents)
+            .max(0);
         if preview.profile_vault_balance_cents < profile_required {
             return Err(WorldError::InsufficientFunds {
                 required_cents: profile_required,
@@ -81,27 +103,8 @@ impl crate::world::World {
         let start_ledger = self.next_ledger_id;
         let settlement_ref = Some(offer.id.clone());
 
-        // Cash movements: top-ups and commission.
-        if effective_topup > 0 {
-            self.debit_venue_wallet(
-                &profile_id,
-                Wallet::Vault,
-                effective_topup,
-                LedgerKind::ExchangeSettlement,
-                settlement_ref.clone(),
-                "Exchange top-up paid",
-                now_ms,
-            )?;
-            self.credit_venue_wallet(
-                &partner.actor_id,
-                Wallet::Vault,
-                effective_topup,
-                LedgerKind::ExchangeSettlement,
-                settlement_ref.clone(),
-                "Exchange top-up received",
-                now_ms,
-            );
-        }
+        // Cash movements: incoming partner top-up first (validated above),
+        // then profile top-up and commission, never negative.
         if offer.partner_topup_cents > 0 {
             self.debit_venue_wallet(
                 &partner.actor_id,
@@ -116,6 +119,26 @@ impl crate::world::World {
                 &profile_id,
                 Wallet::Vault,
                 offer.partner_topup_cents,
+                LedgerKind::ExchangeSettlement,
+                settlement_ref.clone(),
+                "Exchange top-up received",
+                now_ms,
+            );
+        }
+        if effective_topup > 0 {
+            self.debit_venue_wallet(
+                &profile_id,
+                Wallet::Vault,
+                effective_topup,
+                LedgerKind::ExchangeSettlement,
+                settlement_ref.clone(),
+                "Exchange top-up paid",
+                now_ms,
+            )?;
+            self.credit_venue_wallet(
+                &partner.actor_id,
+                Wallet::Vault,
+                effective_topup,
                 LedgerKind::ExchangeSettlement,
                 settlement_ref.clone(),
                 "Exchange top-up received",

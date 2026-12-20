@@ -77,12 +77,26 @@ impl crate::world::World {
     }
 
     /// Creates a Collector Auction lot (Iris L3 or Mira L4 consignment, $2
-    /// non-refundable listing fee from Vault Balance).
+    /// non-refundable listing fee from Vault Balance). Transactional: listing
+    /// fee and item escrow commit together or roll back together.
     ///
     /// # Errors
     ///
     /// Returns structured gate/fee/validation/limit errors.
     pub fn create_auction_lot(
+        &mut self,
+        profile_id: &str,
+        request: &CreateAuctionRequest,
+        now_ms: i64,
+    ) -> Result<Lot, WorldError> {
+        let mut trial = self.clone();
+        let result = trial.create_auction_lot_inner(profile_id, request, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn create_auction_lot_inner(
         &mut self,
         profile_id: &str,
         request: &CreateAuctionRequest,
@@ -139,16 +153,7 @@ impl crate::world::World {
             )?;
             self.house_record_fee(fee);
         }
-        let items =
-            match self.escrow_lot_items(profile_id, &id, &request.instances, &request.stacks) {
-                Ok(items) => items,
-                Err(err) => {
-                    // Refund listing fee? Requirement: fee is non-refundable, but
-                    // an invalid escrow should not charge; pre-validation should
-                    // prevent this path.
-                    return Err(err);
-                }
-            };
+        let items = self.escrow_lot_items(profile_id, &id, &request.instances, &request.stacks)?;
         let increment = self.lot_min_increment(request.start_price_cents);
         let lot = Lot {
             id: id.clone(),
@@ -194,7 +199,7 @@ impl crate::world::World {
         &mut self,
         owner_id: &str,
         request: &CreateLiquidationRequest,
-        now_ms: i64,
+        _now_ms: i64,
     ) -> Result<Lot, WorldError> {
         let title = if request.title.trim().is_empty() {
             "Liquidation Lot".to_string()
@@ -254,7 +259,6 @@ impl crate::world::World {
         };
         self.lots.lots.insert(id, lot.clone());
         self.revision = self.revision.saturating_add(1);
-        let _ = now_ms;
         Ok(lot)
     }
 }

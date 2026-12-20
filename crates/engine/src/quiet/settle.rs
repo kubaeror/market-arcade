@@ -394,6 +394,11 @@ impl crate::world::World {
             exposure_after,
             leaked: leak_id.is_some(),
             leak_tier: leak_tier_key,
+            leaked_at_ms: if leak_id.is_some() {
+                Some(self.world_time_ms)
+            } else {
+                None
+            },
             at_ms: self.world_time_ms,
         });
         if self.quiet.ledger.len() > 1_000 {

@@ -376,6 +376,8 @@ pub fn initialize_new_world(
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
+    world.ensure_quiet_books();
+    world.ensure_quiet_indications();
     Ok(world)
 }
 
@@ -460,5 +462,7 @@ impl World {
             let _ = crate::vault::seed::seed_initial_vault(self, catalog);
         }
         let _ = crate::exchange::seed_secondary_venues(self);
+        self.ensure_quiet_books();
+        self.ensure_quiet_indications();
     }
 }

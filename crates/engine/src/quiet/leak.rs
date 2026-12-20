@@ -37,7 +37,7 @@ impl crate::world::World {
         let increment =
             crate::valuation::mul_div_sat(raw, 10_000 - reduction.clamp(0, 9_000), 10_000).max(1);
         let exposure_before = self.quiet_exposure_state(profile_id).exposure;
-        let exposure_after_value = {
+        {
             let state = self.ensure_exposure_entry(profile_id);
             state.exposure = state
                 .exposure
@@ -46,9 +46,7 @@ impl crate::world::World {
             if state.exposure >= config.cooling_off_threshold {
                 state.cooling_off = true;
             }
-            state.exposure
-        };
-        let _ = exposure_after_value;
+        }
         let leak_chance = leak_chance_bps(
             self,
             exposure_before.saturating_add(increment).min(config.max),

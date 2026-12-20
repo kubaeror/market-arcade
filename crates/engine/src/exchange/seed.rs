@@ -63,7 +63,7 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
             actors.push((actor, 3, 2, 12, false));
         }
     }
-    for bot in ["bot_collector", "bot_flipper", "bot_whale"] {
+    for bot in ["bot_collector", "bot_flipper", "bot_whale", "bot_sniper"] {
         let actor = bot_actor(bot.trim_start_matches("bot_"));
         world.ensure_venue_account(&actor);
         actors.push((actor, 4, 3, 20, false));

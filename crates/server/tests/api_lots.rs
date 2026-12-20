@@ -303,6 +303,22 @@ async fn lot_house_http_bundle_auction_watchers_operator_cancel_and_liquidation_
     .await;
     assert_eq!(visible.json["preview_locked"], false);
     assert_eq!(visible.json["items"].as_array().map(Vec::len), Some(1));
+    let hidden_search = get(
+        &app,
+        &format!("/api/lots?kind=liquidation&search={STACK}"),
+        None,
+    )
+    .await;
+    assert_eq!(hidden_search.status, StatusCode::OK);
+    assert_eq!(hidden_search.json["total"], 0);
+    let visible_search = get(
+        &app,
+        &format!("/api/lots?kind=liquidation&search={STACK}"),
+        Some(&bob_cookie),
+    )
+    .await;
+    assert_eq!(visible_search.status, StatusCode::OK);
+    assert_eq!(visible_search.json["total"], 1);
     let bid = post(
         &app,
         &format!("/api/lots/{liquidation_id}/bids"),
@@ -312,6 +328,37 @@ async fn lot_house_http_bundle_auction_watchers_operator_cancel_and_liquidation_
     .await;
     assert_eq!(bid.status, StatusCode::OK);
     assert_eq!(bid.json["highest_bid_cents"], 800);
+    let bought_liq = post(
+        &app,
+        &format!("/api/lots/{liquidation_id}/buy-now"),
+        Some(&bob_cookie),
+        json!({}),
+    )
+    .await;
+    assert_eq!(bought_liq.status, StatusCode::OK);
+    assert_eq!(bought_liq.json["status"], "settled");
+    let public_settled = get(&app, &format!("/api/lots/{liquidation_id}"), None).await;
+    assert_eq!(public_settled.status, StatusCode::OK);
+    assert_eq!(public_settled.json["preview_locked"], true);
+    assert!(
+        public_settled.json["items"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert!(public_settled.json["settlement"].is_null());
+    let viewer_settled = get(
+        &app,
+        &format!("/api/lots/{liquidation_id}"),
+        Some(&bob_cookie),
+    )
+    .await;
+    assert_eq!(viewer_settled.status, StatusCode::OK);
+    assert_eq!(viewer_settled.json["preview_locked"], false);
+    assert!(
+        viewer_settled.json["settlement"]["allocations"]
+            .as_array()
+            .is_some_and(|allocations| allocations.len() == 1)
+    );
     let filtered = get(&app, "/api/lots?kind=liquidation&status=live", None).await;
     assert_eq!(filtered.status, StatusCode::OK);
 }

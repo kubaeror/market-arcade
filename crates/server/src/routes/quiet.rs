@@ -82,7 +82,7 @@ async fn indications(
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let items = world.quiet_indications(&owner).map_err(ApiError::from)?;
@@ -177,7 +177,7 @@ async fn quote(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietQuotePreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let action = parse_indication_or_deal(&body)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_owner(&world, &claims)?;
     let preview = match action {
         QuietAction::Indication(request) => world

@@ -316,3 +316,55 @@ fn otc_whale_desk_sell_settles_vault_and_capitals_never_negative() {
         &resolve_partner(&world, "contact_viktor_orlov", Some(&alice)).expect("partner"),
     );
 }
+
+#[test]
+fn otc_execution_is_atomic_on_late_print_failure() {
+    let (mut world, alice) = setup("Alice");
+    unlock(&mut world, &alice, ContactId::MaraVoss, 3);
+    let (sku, available) = desk_sku(&world, "contact_mara_voss");
+    world
+        .market
+        .skus
+        .insert(sku.clone(), engine::market::SkuMarketState::seeded(500));
+    world.market.seeds.remove(&sku);
+    let (qty, quote) =
+        find_executable_quantity(&world, &alice, "liquidity", "buy", &sku, available);
+    assert!(quote.executable);
+    let profile_before = world.profile(&alice).expect("alice").balances;
+    let desk_before = world.venue_balance("contact_mara_voss", Wallet::Market);
+    let desk_units_before = world.available_units("contact_mara_voss", &sku, true);
+    let profile_units_before = world.available_units(&alice, &sku, true);
+    let tape_before = world.tape.entries.len();
+    let err = world
+        .execute_otc(
+            &alice,
+            &OtcQuoteRequest {
+                desk: "liquidity".to_string(),
+                side: "buy".to_string(),
+                sku: sku.clone(),
+                qty,
+                unit_price_cents: Some(quote.quote_price_cents),
+            },
+            T0,
+        )
+        .expect_err("late print failure");
+    assert!(matches!(err, WorldError::InvalidSku(_)));
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances,
+        profile_before
+    );
+    assert_eq!(
+        world.venue_balance("contact_mara_voss", Wallet::Market),
+        desk_before
+    );
+    assert_eq!(
+        world.available_units("contact_mara_voss", &sku, true),
+        desk_units_before
+    );
+    assert_eq!(
+        world.available_units(&alice, &sku, true),
+        profile_units_before
+    );
+    assert_eq!(world.tape.entries.len(), tape_before);
+    assert!(world.otc_history(&alice).is_empty());
+}

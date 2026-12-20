@@ -25,12 +25,11 @@ impl crate::world::World {
     ///
     /// Returns structured gate/cooling/limit errors.
     pub fn preview_quiet_indication(
-        &mut self,
+        &self,
         profile_id: &str,
         request: &QuietIndicationRequest,
     ) -> Result<QuietQuotePreview, WorldError> {
         self.require_quiet_access(profile_id)?;
-        self.ensure_quiet_indications();
         let (plan, _) = self.plan_quiet_indication(profile_id, request)?;
         Ok(plan.preview)
     }
@@ -198,7 +197,7 @@ impl crate::world::World {
         &mut self,
         profile_id: &str,
         request: &QuietDealRequest,
-        now_ms: i64,
+        _now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
         self.require_quiet_access(profile_id)?;
         self.ensure_quiet_books();
@@ -220,7 +219,6 @@ impl crate::world::World {
         deal.counterparty_topup_cents = request.counterparty_topup_cents;
         self.quiet.deals.insert(id, deal.clone());
         self.revision = self.revision.saturating_add(1);
-        let _ = now_ms;
         Ok(deal)
     }
 }

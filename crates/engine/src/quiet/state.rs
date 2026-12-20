@@ -242,6 +242,9 @@ pub struct QuietLedgerEntry {
     /// Leak tier when leaked.
     #[serde(default)]
     pub leak_tier: Option<String>,
+    /// Game time when the leak was recorded.
+    #[serde(default)]
+    pub leaked_at_ms: Option<i64>,
     /// Settlement game time.
     pub at_ms: i64,
 }

@@ -2139,7 +2139,14 @@ with spread), `collector` (rarity/pattern/sticker/certificate/craft bonuses),
 `flipper`, `sniper`, `whale`, `fair_value` (Mara), `generic`, `profile` (FVM
 reference, manual). Auto-decision uses per-model margin bps and counteroffer
 tolerance (shortfall outside tolerance declines with a reason; within tolerance
-creates a `countered` offer requesting an adjusted profile top-up).
+creates a `countered` offer requesting an adjusted profile top-up). Partner
+valuation counts **both** sides' full outflow: partner receives item value +
+`profile_topup_cents`, partner gives item value + `partner_topup_cents`
+(margin and counter math use that total). Offers with no items (top-up-only)
+or zero value on either side are declined with a reason; local-profile offers
+must also carry positive value on both sides. All partner/desk inventory and
+finite accounts — including `bot_sniper` — are seeded at world initialization
+and listed by the partners endpoint.
 
 - `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
   revision, world_time_ms }`; `PartnerInfo` includes `id`, `actor_id`, `kind`,
@@ -2187,9 +2194,13 @@ Realized P&L = `Vg − cost basis of given items`. Received items cost pool =
 `Vg + profile_topup + commission − partner_topup` (clamped at 0; excess is
 `cash_income_cents`), allocated across received lines proportionally to
 partner valuation. Commission = `exchange_commission_bps × received-side
-item gross`, debited from profile Vault Balance to house fees. Top-ups settle
-in Vault Balance both directions with ledger entries (`ExchangeSettlement`,
-`Fee`). Received unique instances/stacks get a 30m purchase lock; public
+item gross`, debited from profile Vault Balance to house fees. Settlement
+credits the partner's incoming top-up to the profile first, then debits the
+profile top-up and commission (all validated upfront); top-ups settle in
+Vault Balance both directions with ledger entries (`ExchangeSettlement`,
+`Fee`). Settlement runs transactionally on a world clone and commits only
+when every cash, item and tape step succeeds (late failures leave state
+unchanged). Received unique instances/stacks get a 30m purchase lock; public
 Exchange pedigree is recorded for unique instances. **Tape prints:** exactly
 one `venue: "exchange"` print per item leg (given and received lines) at
 partner valuation, gross = partner line value, qty = line units, related id =
@@ -2296,7 +2307,9 @@ round and expire with `offer_expiry_ms`; asks are profile-buy quotes in
 `buy_premium_range_bps`, bids are profile-sell quotes in
 `sell_discount_range_bps`. Deal value = `FVM × pct_bps / 10 000`; cut =
 `cut_tiers_bps[trust-1] × (give_fvm + receive_fvm)` paid by the profile
-initiator from Vault Balance; cost basis follows §5.6: given items are sold
+initiator from Vault Balance (profile for profile-initiated/countered deals;
+the counterparty's finite Vault account for counterparty-initiated offers);
+cost basis follows §5.6: given items are sold
 at give value (realized P&L = give value − given basis), received cost pool =
 `give value + profile_topup + cut − counterparty_topup` allocated by FVM
 (negative pool becomes `cash_income_cents`); received items get a 30m lock;
@@ -2317,7 +2330,8 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
 - `GET /api/quiet/history` — auth; own private ledger newest first
   (`items: QuietLedgerEntry[]`) with deal, counterparty label/archetype,
   items, FVM/values, cut, top-ups, realized P&L, allocated basis, exposure
-  before/after, `leaked`, `leak_tier?`. Never returns other profiles.
+  before/after, `leaked`, `leak_tier?`, `leaked_at_ms?`. Never returns other
+  profiles.
 - `GET /api/quiet/deals?status=` — auth; own deals `{ items: QuietDeal[],
   total, revision, world_time_ms }`.
 - `GET /api/quiet/deals/{id}` — auth; own deal only (`QuietDeal` includes
@@ -2334,7 +2348,12 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   `counter_profile_topup_cents?`, `exposure_before/after`,
   `leak_chance_bps`, `cooling_off`, `penalty_bps`, depth/ticket limits,
   `expires_at_ms`, `reason?`. Cooling-off returns `409 quiet_cooling_off`
-  with `exposure` and `resume_below`.
+  with `exposure` and `resume_below`. Quiet books and the first deterministic
+  indication round are seeded at world initialization (and hydrated for legacy
+  snapshots), so previews work on a fresh world without calling any GET first.
+  All Quiet GET endpoints (and quote/preview POSTs) are read-only: they never
+  mutate world state or bump `revision`; expired indication rounds are
+  regenerated deterministically inside the mutating tick hook.
 - `POST /api/quiet/execute` — auth; same polymorphic body: indication body
   executes a firm private indication immediately; builder body creates an
   offer (escrows profile items/cash, auto-accepts and settles, counters, or
@@ -2343,12 +2362,15 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   create endpoint (equivalent to builder `/execute`).
 - `POST /api/quiet/deals/{id}/accept` — auth; accepts a countered or
   counterparty-initiated offer (escrows at acceptance if needed) and settles.
+  Countered acceptance revalidates cooling-off, expiry, escrow and daily
+  depth/ticket limits via `check_limits` before settling.
 - `POST /api/quiet/deals/{id}/decline` — auth body `{ "reason"?: string }`;
   releases escrow and marks `declined`.
 - `POST /api/quiet/deals/{id}/cancel` — auth; withdraws profile-initiated
   open/countered offer, releasing escrow (`cancelled`).
 - `POST /api/quiet/deals/{id}/counter` — auth body `QuietDealRequest`;
-  rejects the incoming/countered deal and sends new terms.
+  validates and creates the replacement transactionally before committing:
+  an invalid replacement leaves the old deal and its escrow untouched.
 - Operator aggregate audit: `GET /api/operator/quiet/summary` (Bearer
   `OPERATOR_KEY`) returns totals only (`total_trades`, `total_cut_cents`,
   `total_fvm_cents`, `leak_count`, exposure/cooling counters) — no per-profile
@@ -2364,13 +2386,18 @@ Leak chance bps = `(base_chance_bps + max(0, exposure − 50) ×
 chance_per_exposure_point_bps) × (1 − trust_chance_reduction_bps[trust-1])`,
 drawn deterministically from `StreamRng::derive(seed, "quiet_leak",
 deal_serial)`. Tiers: `rumor` (<35 exposure), `whale_watch` (35–69),
-`expose` (≥70). A leak appends a `QuietLeak` newsroom object (headline/body
-built from actual trade data; profile named only for `expose`; lower tiers
-keep `profile_id: null`), emits MIB `LeakSignal`, `RumorSignal`,
+`expose` (≥70). A leak appends a `QuietLeak` record (headline/body built from
+actual trade data; profile named only for `expose`; lower tiers keep
+`profile_id: null`) and emits MIB `LeakSignal`, `RumorSignal`,
 `AttentionSignal` and `ExternalFlow{sku, delta_bps = (pct − 10000)/4 clamped
 ±500}` (consumed by the next market tick as partial reference drift), adds a
 `penalty_bps` margin penalty to the profile (terms worsen, decays 100 bps/day)
-and never creates a tape print.
+and never creates a tape print. **Task 9 newsroom rendering is pending (R9):**
+the `QuietLeak` records + `LeakSignal`/`RumorSignal` hooks are stored/emitted
+now, but no public newsroom article endpoint/object is produced yet; Task 9
+will render them. Tick leaks select only the latest **un-leaked** private
+ledger entry and mark that entry `leaked=true`, `leak_tier`, `leaked_at_ms`,
+so the same entry can never leak twice.
 
 ### Lot House (`lots/`)
 
@@ -2388,7 +2415,10 @@ seller commission 5%, auction listing fee $2 non-refundable.
   viewer cookie adds `watching`. `LotView` includes `preview_locked`,
   `can_preview`, `preview_requires_trust?`, `bid_requires_trust?`, item views
   (empty when locked), `min_next_bid_cents?`, watcher count, bids (detail
-  only).
+  only). For locked liquidation lots `search` only matches public
+  title/description (never hidden item SKUs), and `settlement` (including
+  `allocations`) is omitted/null in every view until the viewer has Elias
+  preview access.
 - `GET /api/lots/{id}` — public; `RevisionEnvelope<LotView>` including bid
   history. Liquidation content preview requires Elias `Lot Previews` L2;
   bundles/auctions are always public.
@@ -2404,7 +2434,8 @@ seller commission 5%, auction listing fee $2 non-refundable.
   body `{ title, description, instances[], stacks[], start_price_cents,
   reserve_price_cents?, buy_now_cents?, duration_ms }` with one of 6h/24h/3d/7d
   game time, ≤10 positions, plain text (no HTML, title ≤80/description ≤400).
-  Debits $2 listing fee from Vault Balance (non-refundable), escrows items.
+  Debits $2 listing fee from Vault Balance (non-refundable) and escrows items
+  transactionally (fee + escrow commit together or roll back together).
 - `POST /api/lots/{id}/bids` — auth body `{ amount_cents }`; auction or
   liquidation only. Bid must be ≥ start price (first) or ≥ current +
   `max(50¢, 2%)`. Full amount escrowed from Vault Balance; outbid bidder is
@@ -2415,7 +2446,9 @@ seller commission 5%, auction listing fee $2 non-refundable.
   `Liquidation Auctions` L3). Returns updated `LotView`.
 - `POST /api/lots/{id}/buy-now` — auth; buys a bundle at its price or an
   auction/liquidation with `buy_now_cents`; refunds any standing leader and
-  settles immediately (`settled`); self-buy returns `lot_self_bid`.
+  settles immediately (`settled`) in one transaction (a settlement failure
+  rolls back the leader refund and all payments/transfers); self-buy returns
+  `lot_self_bid`.
 - `POST /api/lots/{id}/cancel` — auth seller; bundles anytime, auctions only
   with no bids (`409 lot_has_bids`); returns escrowed items, keeps listing
   fee, no prints.
@@ -2462,11 +2495,13 @@ end of the batch; expiry checks use `max(world_time_ms, tick_end_ms)`). Task
    `min_operating_cents`, never below floor).
 2. **Wanted:** expire open ads past `expires_at_ms`, refund remaining escrow
    (profile escrow or finite actor account).
-3. **Quiet:** expire open deals and release escrow; daily exposure decay +
+3. **Quiet:** expire open deals and release escrow; deterministically
+   regenerate the indication round when none is active; daily exposure decay +
    cooling-off recovery; on game-day boundaries high-exposure profiles get a
-   deterministic tick leak check using their latest private trade data
-   (`LeakSignal`/attention/`ExternalFlow` drift signals are buffered for the
-   following market tick).
+   deterministic tick leak check using their latest **un-leaked** private trade
+   data, marking that ledger entry leaked (`leaked=true`, `leak_tier`,
+   `leaked_at_ms`) so it can never leak again (`LeakSignal`/attention/
+   `ExternalFlow` drift signals are buffered for the following market tick).
 4. **Lots:** expire bundle lots (return items, `unsold`); settle auctions and
    liquidation lots at/after `end_at_ms` (winner if reserve met: consume bid
    escrow, pay seller −5%, transfer items, print per position; otherwise

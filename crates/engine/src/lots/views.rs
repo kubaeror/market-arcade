@@ -45,10 +45,11 @@ impl crate::world::World {
                 filter.search.as_deref().is_none_or(|query| {
                     lot.title.to_lowercase().contains(query)
                         || lot.description.to_lowercase().contains(query)
-                        || lot
-                            .items
-                            .iter()
-                            .any(|item| item.sku.to_lowercase().contains(query))
+                        || (self.can_preview_liquidation(viewer, lot)
+                            && lot
+                                .items
+                                .iter()
+                                .any(|item| item.sku.to_lowercase().contains(query)))
                 })
             })
             .cloned()
@@ -167,7 +168,11 @@ impl crate::world::World {
             listing_fee_cents: lot.listing_fee_cents,
             source: lot.source.clone(),
             reason: lot.reason.clone(),
-            settlement: lot.settlement.clone(),
+            settlement: if can_preview {
+                lot.settlement.clone()
+            } else {
+                None
+            },
             closed_at_ms: lot.closed_at_ms,
         }
     }

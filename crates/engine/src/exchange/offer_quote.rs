@@ -90,15 +90,31 @@ fn check_instance_availability(
 
 fn partner_decision(
     model: super::state::PartnerModel,
+    has_items: bool,
     partner_receives_cents: i64,
     partner_gives_cents: i64,
     profile_topup_cents: i64,
+    partner_topup_cents: i64,
 ) -> (PartnerDecision, Option<i64>, Option<String>) {
+    if !has_items {
+        return (
+            PartnerDecision::Decline,
+            None,
+            Some("Partner declines: top-up-only offers are not accepted".to_string()),
+        );
+    }
+    let receives = partner_receives_cents.saturating_add(profile_topup_cents);
+    let gives = partner_gives_cents.saturating_add(partner_topup_cents);
+    if receives <= 0 || gives <= 0 {
+        return (
+            PartnerDecision::Decline,
+            None,
+            Some("Partner declines: both sides must have positive value".to_string()),
+        );
+    }
     if model == super::state::PartnerModel::Profile {
         return (PartnerDecision::Manual, None, None);
     }
-    let receives = partner_receives_cents.saturating_add(profile_topup_cents);
-    let gives = partner_gives_cents;
     let margin = model.margin_bps().max(0);
     let required = crate::valuation::mul_div_sat(gives, 10_000 + margin, 10_000);
     if receives >= required {
@@ -286,13 +302,23 @@ pub(super) fn validate_and_quote(
     let commission_bps = i64::try_from(world.rules.fees.exchange_commission_bps).unwrap_or(300);
     let commission_cents =
         crate::valuation::mul_div_sat(partner_gives_value_cents, commission_bps, 10_000).max(0);
+    let has_items = !request.give_instances.is_empty()
+        || !request.give_stacks.is_empty()
+        || !request.receive_instances.is_empty()
+        || !request.receive_stacks.is_empty();
     let (decision, counter_profile_topup_cents, reason) = partner_decision(
         partner.model,
+        has_items,
         profile_gives_value_cents,
         partner_gives_value_cents,
         request.profile_topup_cents,
+        request.partner_topup_cents,
     );
-    let profile_required = request.profile_topup_cents.saturating_add(commission_cents);
+    let profile_required = request
+        .profile_topup_cents
+        .saturating_add(commission_cents)
+        .saturating_sub(request.partner_topup_cents)
+        .max(0);
     let profile_balance = profile.balances.vault_cents;
     let partner_balance = world.venue_balance(&partner.actor_id, Wallet::Vault);
     let expires_at_ms = world

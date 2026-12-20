@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use domain::enums::{LockKind, Venue, Wallet};
 
 use super::ads::{instance_matches_criteria, sku_matches_criteria};
-use super::state::{WantedAd, WantedFill, WantedFulfillRequest, WantedFulfillResult, WantedStatus};
+use super::state::{WantedFill, WantedFulfillRequest, WantedFulfillResult, WantedStatus};
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::market::OrderSide;
@@ -36,12 +36,33 @@ impl crate::world::World {
     }
 
     /// Fulfills a Wanted ad from any actor's inventory (Task 11 bot hook).
+    /// Runs transactionally on a clone; any failure leaves state unchanged.
     ///
     /// # Errors
     ///
     /// Returns structured ad/criteria/lock/funds errors.
-    #[allow(clippy::too_many_lines)]
     pub fn fulfill_wanted_ad_as(
+        &mut self,
+        seller_id: &str,
+        ad_id: &str,
+        request: &WantedFulfillRequest,
+        now_ms: i64,
+    ) -> Result<WantedFulfillResult, WorldError> {
+        if let Some(ad) = self.wanted.ads.get(ad_id)
+            && ad.status == WantedStatus::Open
+            && ad.expires_at_ms <= self.world_time_ms
+        {
+            self.expire_one_ad(ad_id, self.world_time_ms);
+            return Err(WorldError::WantedAdClosed);
+        }
+        let mut trial = self.clone();
+        let result = trial.fulfill_wanted_ad_as_inner(seller_id, ad_id, request, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn fulfill_wanted_ad_as_inner(
         &mut self,
         seller_id: &str,
         ad_id: &str,
@@ -146,10 +167,9 @@ impl crate::world::World {
         let buyer_id = ad.poster_id.clone();
         let mut tape_ids = Vec::new();
         let mut basis_given = 0i64;
-        let mut fill_serial = self.wanted.next_fill_serial;
+        let fill_serial = self.wanted.next_fill_serial;
         self.wanted.next_fill_serial = fill_serial.saturating_add(1);
         let fill_id = format!("wfill_{fill_serial:06}");
-        let _ = &mut fill_serial;
 
         // Pay the seller from the ad's escrow.
         if let Some(poster_profile) = &ad.poster_profile_id
@@ -416,10 +436,4 @@ impl crate::world::World {
             stored.status = WantedStatus::Expired;
         }
     }
-}
-
-/// Helper for tests: assert an ad exists (reverse lookup).
-#[must_use]
-pub fn ad_title(ad: &WantedAd) -> &str {
-    &ad.title
 }

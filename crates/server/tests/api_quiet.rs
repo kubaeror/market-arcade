@@ -53,8 +53,43 @@ async fn quiet_http_flow_privacy_no_tape_or_sse_and_structured_errors() {
     assert_eq!(locked.json["error"]["code"], "contact_locked");
     assert_eq!(locked.json["error"]["contact"], "cipher_nowak");
     unlock_cipher(&state, &alice, 1).await;
+    let (before_snapshot, before_revision) = {
+        let world = state.world.lock().await;
+        (world.to_snapshot_value().expect("snapshot"), world.revision)
+    };
+    let qc1_stack = {
+        let world = state.world.lock().await;
+        world
+            .quiet_counterparty_holdings("qc_1")
+            .into_iter()
+            .find(|(sku, qty)| sku.ends_with("_stack") && *qty > 0)
+            .map(|(sku, _)| sku)
+            .expect("seeded qc_1 stack")
+    };
+    let fresh_quote = post(
+        &app,
+        "/api/quiet/quote",
+        Some(&alice_cookie),
+        json!({
+            "counterparty_id": "qc_1",
+            "receive_stacks": [{ "sku": qc1_stack, "qty": 1 }]
+        }),
+    )
+    .await;
+    assert_eq!(fresh_quote.status, StatusCode::OK);
+    assert_eq!(fresh_quote.json["revision"], before_revision);
+    assert_eq!(fresh_quote.json["cut_bps"], 400);
     let indications = get(&app, "/api/quiet/indications", Some(&alice_cookie)).await;
     assert_eq!(indications.status, StatusCode::OK);
+    assert_eq!(indications.json["revision"], before_revision);
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.revision, before_revision);
+        assert_eq!(
+            world.to_snapshot_value().expect("snapshot"),
+            before_snapshot
+        );
+    }
     let items = indications.json["items"].as_array().expect("indications");
     assert!(items.len() >= 2);
     let ask = items
