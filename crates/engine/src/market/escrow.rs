@@ -46,12 +46,14 @@ impl crate::world::World {
         let Some(tiers) = tiers else {
             return Bps::from_bps(300);
         };
+        let cut = self.market_fee_cut_bps().max(0);
         for tier in tiers {
             if tier
                 .below_gross_cents
                 .is_none_or(|bound| gross_cents < bound)
             {
-                return Bps::from_bps(i64::try_from(tier.rate_bps).unwrap_or(10_000));
+                let base = i64::try_from(tier.rate_bps).unwrap_or(10_000);
+                return Bps::from_bps(base.saturating_sub(cut).max(0));
             }
         }
         Bps::ZERO

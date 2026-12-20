@@ -8,9 +8,9 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
-    ArmoryConfig, CraftingConfig, DifficultyProfile, FeeTier, GameConfig, LockerRules,
-    LotHouseConfig, MarketConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig, ValuationConfig,
-    VaultConfig, VenueFeesConfig,
+    ArmoryConfig, BotsConfig, CraftingConfig, DifficultyProfile, FeeTier, GameConfig,
+    LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig, PromoConfig, ProvenanceConfig,
+    QuietDeskConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -105,6 +105,12 @@ pub struct WorldRules {
     /// Armory Pass, credit and rotation anchors.
     #[serde(default)]
     pub armory: ArmoryConfig,
+    /// Trader league rules.
+    #[serde(default)]
+    pub leagues: LeaguesConfig,
+    /// Bot ecosystem capital tiers and counts.
+    #[serde(default)]
+    pub bots: BotsConfig,
 }
 
 const fn default_max_order_units() -> u64 {
@@ -143,6 +149,9 @@ pub struct DifficultyAnchors {
     /// Intake capacity multiplier in micro-units.
     #[serde(default = "default_one_micro")]
     pub intake_capacity_multiplier_micro: i64,
+    /// Event frequency multiplier in micro-units.
+    #[serde(default = "default_one_micro")]
+    pub event_frequency_multiplier_micro: i64,
 }
 
 const fn default_vault_markup() -> i64 {
@@ -178,6 +187,10 @@ impl DifficultyAnchors {
                 .unwrap_or(1_000_000),
             intake_capacity_multiplier_micro: i64::try_from(
                 profile.intake_capacity_multiplier_micro,
+            )
+            .unwrap_or(1_000_000),
+            event_frequency_multiplier_micro: i64::try_from(
+                profile.event_frequency_multiplier_micro,
             )
             .unwrap_or(1_000_000),
         }
@@ -330,6 +343,8 @@ pub fn initialize_new_world(
         quiet_desk: config.quiet_desk.clone(),
         lot_house: config.lot_house.clone(),
         armory: config.armory.clone(),
+        leagues: config.leagues.clone(),
+        bots: config.bots.clone(),
     };
     let contacts = build_contact_definitions(content)?;
     let catalog_index = CatalogIndex::from_catalog(catalog);
@@ -384,6 +399,7 @@ pub fn initialize_new_world(
     world.ensure_quiet_books();
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
+    world.hydrate_world_content(content);
     Ok(world)
 }
 
@@ -433,6 +449,12 @@ impl World {
         if self.rules.armory == ArmoryConfig::default() {
             self.rules.armory = config.armory.clone();
         }
+        if self.rules.leagues == LeaguesConfig::default() {
+            self.rules.leagues = config.leagues.clone();
+        }
+        if self.rules.bots == BotsConfig::default() {
+            self.rules.bots = config.bots.clone();
+        }
         if self.catalog.skus.is_empty() {
             self.catalog = CatalogIndex::from_catalog(catalog);
         }
@@ -463,6 +485,11 @@ impl World {
                 if anchors.intake_capacity_multiplier_micro == 0 {
                     anchors.intake_capacity_multiplier_micro =
                         i64::try_from(profile.intake_capacity_multiplier_micro)
+                            .unwrap_or(1_000_000);
+                }
+                if anchors.event_frequency_multiplier_micro == 0 {
+                    anchors.event_frequency_multiplier_micro =
+                        i64::try_from(profile.event_frequency_multiplier_micro)
                             .unwrap_or(1_000_000);
                 }
             }

@@ -19,6 +19,7 @@ pub const MAX_ACTIVE_DAILY: u8 = 3;
 pub const MAX_ACTIVE_JOBS: u8 = 3;
 
 pub use eval::ObjectiveView;
+pub use filters::filters_match;
 pub use lifecycle::{apply_progress_event, ensure_auto_quests, refresh_live_quests};
 pub use loot::mint_loot;
 pub use rewards::{CashGrant, LootGrant, RewardSummary, TrustGrant};

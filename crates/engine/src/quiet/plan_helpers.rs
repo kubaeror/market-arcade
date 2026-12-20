@@ -195,7 +195,8 @@ pub(super) fn leak_chance_bps(world: &crate::world::World, exposure: i64, trust_
     let raw = base.saturating_add(over.saturating_mul(config.chance_per_exposure_point_bps.max(0)));
     let reduction = trust_slot(&config.trust_chance_reduction_bps, trust_level, 0);
     let reduced = crate::valuation::mul_div_sat(raw, 10_000 - reduction.clamp(0, 9_500), 10_000);
-    reduced.clamp(0, 10_000)
+    let macro_multiplier = world.quiet_leak_chance_multiplier_bps();
+    crate::valuation::mul_div_sat(reduced, macro_multiplier.max(0), 10_000).clamp(0, 10_000)
 }
 
 pub(super) fn estimate_exposure_after(

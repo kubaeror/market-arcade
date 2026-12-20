@@ -1,0 +1,421 @@
+//! Analyst Desk: deterministic per-SKU consensus from bot analyst models with
+//! bounded noise and lag, daily sentiment poll and Gazette Analyst Desk
+//! summaries. Only public/past market data is read; no future, quiet or
+//! private profile data can influence estimates.
+
+use std::collections::BTreeMap;
+
+use domain::rng::splitmix64;
+
+use super::state::{
+    AnalystEstimate, AnalystState, ConsensusSnapshot, GazetteAnalystDesk, SentimentPoll,
+};
+use crate::progression::time::day_index;
+use crate::world::World;
+
+/// Maximum analyst noise in bps.
+pub const ANALYST_NOISE_BPS: i64 = 550;
+/// Maximum expected 7-day return in bps.
+pub const ANALYST_TARGET_BOUND_BPS: i64 = 2_000;
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+fn signed_noise(seed: u64, label: &str, salt: u64, bound: i64) -> i64 {
+    if bound <= 0 {
+        return 0;
+    }
+    let mixed = splitmix64(seed ^ fnv1a(label.as_bytes()) ^ splitmix64(salt));
+    let span = u64::try_from(bound.saturating_mul(2).saturating_add(1)).unwrap_or(1);
+    i64::try_from(mixed % span).unwrap_or(0) - bound
+}
+
+impl World {
+    fn analyst_expected_bps(
+        &self,
+        sku: &str,
+        day: u64,
+        analyst: &super::content::AnalystPersona,
+    ) -> i64 {
+        let Some(meta) = self.catalog.sku(sku) else {
+            return 0;
+        };
+        let state = self.market.skus.get(sku);
+        let reference = state.map_or_else(
+            || self.sku_fvm_cents(sku),
+            |s| s.reference_price_cents.max(1),
+        );
+        let seed_price = state.map_or(reference, |s| s.seed_price_cents.max(1));
+        let recent_close = state
+            .and_then(|s| s.daily_candles.last())
+            .map_or(reference, |candle| candle.close_cents.max(1));
+        let older_close = state
+            .and_then(|s| {
+                let len = s.daily_candles.len();
+                if len >= 3 {
+                    Some(s.daily_candles[len - 3].close_cents.max(1))
+                } else {
+                    s.daily_candles.first().map(|c| c.close_cents.max(1))
+                }
+            })
+            .unwrap_or(recent_close);
+        let momentum_bps = crate::valuation::mul_div_sat(
+            recent_close.saturating_sub(older_close),
+            10_000,
+            older_close.max(1),
+        )
+        .clamp(-1_500, 1_500);
+        let lagged_momentum = momentum_bps / 2;
+        let reversion_bps = crate::valuation::mul_div_sat(
+            seed_price.saturating_sub(reference),
+            10_000,
+            reference.max(1),
+        )
+        .clamp(-1_500, 1_500);
+        let home = analyst.home_categories.iter().any(|c| c == &meta.category);
+        let home_bias = if home { 90 } else { 0 };
+        let style_bias = match analyst.style.as_str() {
+            "bullish" => 230 + lagged_momentum / 4 + home_bias,
+            "bearish" => -230 + lagged_momentum / 6 - home_bias,
+            "value" => reversion_bps / 2 - lagged_momentum / 8,
+            "momentum" => lagged_momentum / 2 + home_bias,
+            _ => lagged_momentum / 12 + reversion_bps / 8,
+        };
+        let salt = splitmix64(
+            day.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ fnv1a(analyst.id.as_bytes())
+                ^ fnv1a(sku.as_bytes()).rotate_left(17),
+        );
+        let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
+        // Lag: models keep a small fraction of yesterday's view.
+        let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
+        (style_bias + noise / 2 + lag_anchor)
+            .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS)
+    }
+
+    /// Computes one SKU consensus purely from current/past public data.
+    #[must_use]
+    pub fn compute_analyst_consensus(
+        &self,
+        sku: &str,
+        day: u64,
+        updated_at_ms: i64,
+    ) -> Option<ConsensusSnapshot> {
+        let _ = self.catalog.sku(sku)?;
+        let reference = self.market.skus.get(sku).map_or_else(
+            || self.sku_fvm_cents(sku),
+            |state| state.reference_price_cents.max(1),
+        );
+        let analysts = &self.leagues.content.analysts;
+        if analysts.is_empty() {
+            return None;
+        }
+        let mut estimates = Vec::with_capacity(analysts.len());
+        let mut targets = Vec::with_capacity(analysts.len());
+        let mut bullish = 0usize;
+        let mut bearish = 0usize;
+        for analyst in analysts {
+            let expected = self.analyst_expected_bps(sku, day, analyst);
+            let target = crate::valuation::mul_div_sat(reference, 10_000 + expected, 10_000).max(1);
+            targets.push(target);
+            let rel =
+                crate::valuation::mul_div_sat(target.saturating_sub(reference), 10_000, reference);
+            if rel >= 50 {
+                bullish += 1;
+            } else if rel <= -50 {
+                bearish += 1;
+            }
+            estimates.push(AnalystEstimate {
+                analyst_id: analyst.id.clone(),
+                analyst_name: analyst.name.clone(),
+                style: analyst.style.clone(),
+                target_cents: target,
+            });
+        }
+        let count = targets.len();
+        let mut sorted = targets.clone();
+        sorted.sort_unstable();
+        let median = sorted[count / 2];
+        let low = *sorted.first().unwrap_or(&median);
+        let high = *sorted.last().unwrap_or(&median);
+        let expected_change_bps = crate::valuation::mul_div_sat(
+            median.saturating_sub(reference),
+            10_000,
+            reference.max(1),
+        );
+        let bullish_bps = i64::try_from(bullish * 10_000 / count.max(1)).unwrap_or(0);
+        let bearish_bps = i64::try_from(bearish * 10_000 / count.max(1)).unwrap_or(0);
+        let neutral_bps = (10_000 - bullish_bps - bearish_bps).max(0);
+        let liquidity_tier = self
+            .catalog
+            .sku(sku)
+            .map_or("medium", |meta| meta.liquidity_tier.as_str());
+        let base_conf = self
+            .rules
+            .valuation
+            .fvm
+            .liquidity_confidence_bps
+            .get(liquidity_tier)
+            .copied()
+            .unwrap_or(5_000);
+        let dispersion_bps =
+            crate::valuation::mul_div_sat(high.saturating_sub(low), 10_000, reference.max(1));
+        let confidence_bps = (base_conf - dispersion_bps / 2).clamp(1_000, 9_500);
+        Some(ConsensusSnapshot {
+            sku: sku.to_string(),
+            day,
+            current_price_cents: reference,
+            median_target_cents: median,
+            low_target_cents: low,
+            high_target_cents: high,
+            expected_change_bps,
+            bullish_bps,
+            bearish_bps,
+            neutral_bps,
+            confidence_bps,
+            analyst_count: count,
+            estimates,
+            updated_at_ms,
+        })
+    }
+
+    fn compute_sentiment_poll(
+        &self,
+        day: u64,
+        consensus: &BTreeMap<String, ConsensusSnapshot>,
+        now_ms: i64,
+    ) -> SentimentPoll {
+        let firms = &self.leagues.content.firms;
+        if firms.is_empty() {
+            return SentimentPoll {
+                day,
+                bullish_bps: 3_333,
+                bearish_bps: 3_333,
+                neutral_bps: 3_334,
+                sample_size: 0,
+                updated_at_ms: now_ms,
+            };
+        }
+        let mut bullish = 0u32;
+        let mut bearish = 0u32;
+        for firm in firms {
+            let mut sum = 0i64;
+            let mut count = 0i64;
+            for (sku, snapshot) in consensus {
+                if let Some(meta) = self.catalog.sku(sku)
+                    && (firm.home_categories.is_empty()
+                        || firm.home_categories.iter().any(|c| c == &meta.category))
+                {
+                    sum = sum.saturating_add(snapshot.expected_change_bps);
+                    count += 1;
+                }
+            }
+            let base = if count > 0 { sum / count } else { 0 };
+            let noise = signed_noise(
+                self.seed,
+                "sentiment_poll",
+                day.wrapping_mul(131)
+                    .wrapping_add(fnv1a(firm.id.as_bytes())),
+                70,
+            );
+            let view = base + noise;
+            if view >= 40 {
+                bullish += 1;
+            } else if view <= -40 {
+                bearish += 1;
+            }
+        }
+        let total = u32::try_from(firms.len().max(1)).unwrap_or(u32::MAX);
+        let to_bps = |part: u32| i64::from(part) * 10_000 / i64::from(total);
+        let bullish_bps = to_bps(bullish);
+        let bearish_bps = to_bps(bearish);
+        let neutral_bps = (10_000 - bullish_bps - bearish_bps).max(0);
+        SentimentPoll {
+            day,
+            bullish_bps,
+            bearish_bps,
+            neutral_bps,
+            sample_size: u32::try_from(firms.len()).unwrap_or(u32::MAX),
+            updated_at_ms: now_ms,
+        }
+    }
+
+    /// Day boundary analyst computation: refreshes consensus for every catalog
+    /// SKU, emits bounded consensus attention signals and updates sentiment.
+    pub fn on_analyst_day_boundary(&mut self, now_ms: i64) {
+        let day = day_index(now_ms);
+        if self.leagues.analyst.consensus_day == day
+            && self
+                .leagues
+                .analyst
+                .sentiment
+                .as_ref()
+                .is_some_and(|poll| poll.day == day)
+        {
+            return;
+        }
+        let mut sku_ids: Vec<String> = self.catalog.skus.keys().cloned().collect();
+        sku_ids.sort();
+        let mut consensus = BTreeMap::new();
+        let mut movers: Vec<(i64, String)> = Vec::new();
+        for sku in &sku_ids {
+            if let Some(snapshot) = self.compute_analyst_consensus(sku, day, now_ms) {
+                let previous = self
+                    .leagues
+                    .analyst
+                    .consensus
+                    .get(sku)
+                    .map(|old| old.median_target_cents);
+                let changed = previous.is_none_or(|old| {
+                    let old_bps = crate::valuation::mul_div_sat(
+                        snapshot.median_target_cents.saturating_sub(old),
+                        10_000,
+                        old.max(1),
+                    );
+                    old_bps.abs() >= 150
+                });
+                if changed {
+                    movers.push((snapshot.expected_change_bps.abs(), sku.clone()));
+                }
+                consensus.insert(sku.clone(), snapshot);
+            }
+        }
+        movers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut signals = Vec::new();
+        for (_, sku) in movers.into_iter().take(5) {
+            if let Some(snapshot) = consensus.get(&sku) {
+                signals.push((sku, snapshot.expected_change_bps));
+            }
+        }
+        let sentiment = self.compute_sentiment_poll(day, &consensus, now_ms);
+        self.leagues.analyst = AnalystState {
+            consensus_day: day,
+            consensus,
+            sentiment: Some(sentiment),
+        };
+        for (sku, expected_bps) in signals {
+            self.emit_mib(crate::mib::MibSignal::AttentionSignal {
+                sku: Some(sku),
+                score_bps: expected_bps.clamp(-5_000, 5_000),
+                reason: "analyst_consensus".to_string(),
+                related_id: Some(format!("day:{day}")),
+            });
+        }
+        let _ = now_ms;
+    }
+
+    /// Tick hook keeps analyst state aligned with the current day lazily.
+    pub fn analyst_tick(&mut self, now_ms: i64) {
+        let day = day_index(now_ms);
+        if self.leagues.analyst.consensus_day != day {
+            self.on_analyst_day_boundary(now_ms);
+        }
+    }
+
+    /// Consensus for one SKU (stored current-day snapshot or pure computation).
+    #[must_use]
+    pub fn analyst_consensus_for_sku(&self, sku: &str, now_ms: i64) -> Option<ConsensusSnapshot> {
+        let day = day_index(now_ms);
+        if let Some(stored) = self.leagues.analyst.consensus.get(sku)
+            && stored.day == day
+        {
+            return Some(stored.clone());
+        }
+        self.compute_analyst_consensus(sku, day, now_ms)
+    }
+
+    /// Consensus for every catalog SKU at `now_ms` (bounded stored state or
+    /// pure computation for the requested day).
+    #[must_use]
+    pub fn analyst_consensus_list(&self, now_ms: i64) -> Vec<ConsensusSnapshot> {
+        let day = day_index(now_ms);
+        if self.leagues.analyst.consensus_day == day {
+            return self.leagues.analyst.consensus.values().cloned().collect();
+        }
+        let mut skus: Vec<String> = self.catalog.skus.keys().cloned().collect();
+        skus.sort();
+        skus.iter()
+            .filter_map(|sku| self.compute_analyst_consensus(sku, day, now_ms))
+            .collect()
+    }
+
+    /// Latest daily sentiment poll (stored or computed purely for the day).
+    #[must_use]
+    pub fn analyst_sentiment_poll(&self, now_ms: i64) -> SentimentPoll {
+        let day = day_index(now_ms);
+        if let Some(poll) = &self.leagues.analyst.sentiment
+            && poll.day == day
+        {
+            return poll.clone();
+        }
+        let consensus: BTreeMap<String, ConsensusSnapshot> = self
+            .analyst_consensus_list(now_ms)
+            .into_iter()
+            .map(|snapshot| (snapshot.sku.clone(), snapshot))
+            .collect();
+        self.compute_sentiment_poll(day, &consensus, now_ms)
+    }
+
+    /// Gazette Analyst Desk summary from real consensus values.
+    #[must_use]
+    pub fn analyst_gazette_desk(&self, now_ms: i64) -> GazetteAnalystDesk {
+        let day = day_index(now_ms);
+        let consensus_map: BTreeMap<String, ConsensusSnapshot> =
+            if self.leagues.analyst.consensus_day == day
+                && !self.leagues.analyst.consensus.is_empty()
+            {
+                self.leagues.analyst.consensus.clone()
+            } else {
+                self.analyst_consensus_list(now_ms)
+                    .into_iter()
+                    .map(|snapshot| (snapshot.sku.clone(), snapshot))
+                    .collect()
+            };
+        if consensus_map.is_empty() {
+            return GazetteAnalystDesk::default();
+        }
+        let mut total = 0i64;
+        let mut ranked: Vec<(i64, String)> = Vec::new();
+        for snapshot in consensus_map.values() {
+            total = total.saturating_add(snapshot.expected_change_bps);
+            ranked.push((snapshot.expected_change_bps, snapshot.sku.clone()));
+        }
+        let median_change_bps = total / i64::try_from(consensus_map.len().max(1)).unwrap_or(1);
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let bullish_symbols: Vec<String> = ranked
+            .iter()
+            .take(5)
+            .filter(|(change, _)| *change > 0)
+            .map(|(_, sku)| sku.clone())
+            .collect();
+        let bearish_symbols: Vec<String> = ranked
+            .iter()
+            .rev()
+            .take(5)
+            .filter(|(change, _)| *change < 0)
+            .map(|(_, sku)| sku.clone())
+            .collect();
+        let poll = self.analyst_sentiment_poll(now_ms);
+        GazetteAnalystDesk {
+            sample_size: consensus_map.len(),
+            median_change_bps,
+            bullish_symbols,
+            bearish_symbols,
+            summary: format!(
+                "Across {} covered SKUs the median 7-day analyst target is {} versus current reference. Bot sentiment: {} bullish, {} bearish, {} neutral ({} firms polled). No target is guaranteed; models carry noise and lag.",
+                consensus_map.len(),
+                super::news::format_pct_bps(median_change_bps),
+                super::news::format_pct_bps(poll.bullish_bps),
+                super::news::format_pct_bps(poll.bearish_bps),
+                super::news::format_pct_bps(poll.neutral_bps),
+                poll.sample_size
+            ),
+        }
+    }
+}

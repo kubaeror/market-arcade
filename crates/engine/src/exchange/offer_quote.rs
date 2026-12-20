@@ -299,7 +299,7 @@ pub(super) fn validate_and_quote(
         .iter()
         .chain(receive_stack_values.iter())
         .fold(0i64, |acc, value| acc.saturating_add(*value));
-    let commission_bps = i64::try_from(world.rules.fees.exchange_commission_bps).unwrap_or(300);
+    let commission_bps = world.exchange_commission_bps();
     let commission_cents =
         crate::valuation::mul_div_sat(partner_gives_value_cents, commission_bps, 10_000).max(0);
     let has_items = !request.give_instances.is_empty()

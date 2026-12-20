@@ -15,13 +15,7 @@ pub use crate::vault::state::VaultState;
 
 pub use crate::progression::state::ProgressionState;
 
-/// World calendar, flash/macro events, newsroom and Gazette (Task 9).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorldEventsState {}
-
-/// Rivals, analyst desk and leagues (Task 9).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LeaguesState {}
+pub use crate::world_events::state::{LeaguesState, WorldEventsState};
 
 /// Prediction markets (Task 10).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

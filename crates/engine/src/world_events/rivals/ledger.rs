@@ -1,0 +1,287 @@
+//! Public-only Rivalry Ledger and rival profile views.
+
+use std::collections::BTreeSet;
+
+use super::super::content::FirmProfile;
+use super::rival_actor_aliases;
+use super::types::{
+    ChallengeProgressView, PublicTapeStats, RivalMessageView, RivalProfileView, RivalView,
+    RivalryLedgerEntry,
+};
+use crate::world::World;
+
+impl World {
+    pub(super) fn public_tape_stats(&self, actor_id: &str) -> PublicTapeStats {
+        let mut stats = PublicTapeStats::default();
+        let mut sku_set = BTreeSet::new();
+        for entry in &self.tape.entries {
+            let buyer = entry.buyer_id == actor_id;
+            let seller = entry.seller_id == actor_id;
+            if !buyer && !seller {
+                continue;
+            }
+            stats.prints = stats.prints.saturating_add(1);
+            stats.volume_cents = stats.volume_cents.saturating_add(entry.gross_cents);
+            if buyer {
+                stats.buy_cents = stats.buy_cents.saturating_add(entry.gross_cents);
+            }
+            if seller {
+                stats.sell_cents = stats.sell_cents.saturating_add(entry.gross_cents);
+            }
+            sku_set.insert(entry.sku.clone());
+            stats.first_print_ms = Some(
+                stats
+                    .first_print_ms
+                    .map_or(entry.world_time_ms, |old| old.min(entry.world_time_ms)),
+            );
+        }
+        stats.skus = sku_set.into_iter().collect();
+        stats
+    }
+
+    pub(super) fn rival_public_tape_stats(&self, firm_id: &str) -> PublicTapeStats {
+        let mut combined = PublicTapeStats::default();
+        let mut sku_set = BTreeSet::new();
+        for alias in rival_actor_aliases(firm_id) {
+            let stats = self.public_tape_stats(&alias);
+            combined.prints = combined.prints.saturating_add(stats.prints);
+            combined.volume_cents = combined.volume_cents.saturating_add(stats.volume_cents);
+            combined.buy_cents = combined.buy_cents.saturating_add(stats.buy_cents);
+            combined.sell_cents = combined.sell_cents.saturating_add(stats.sell_cents);
+            if let Some(first) = stats.first_print_ms {
+                combined.first_print_ms =
+                    Some(combined.first_print_ms.map_or(first, |old| old.min(first)));
+            }
+            sku_set.extend(stats.skus);
+        }
+        combined.skus = sku_set.into_iter().collect();
+        combined
+    }
+
+    fn public_auction_wins(&self, actor_aliases: &[String]) -> u32 {
+        self.lots
+            .lots
+            .values()
+            .filter(|lot| {
+                lot.kind == crate::lots::LotKind::CollectorAuction
+                    && lot.settlement.as_ref().is_some_and(|settlement| {
+                        actor_aliases
+                            .iter()
+                            .any(|alias| alias == &settlement.buyer_id)
+                    })
+            })
+            .count()
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
+
+    fn public_wanted_posts(&self, actor_aliases: &[String]) -> u32 {
+        self.wanted
+            .ads
+            .values()
+            .filter(|ad| {
+                ad.poster_profile_id
+                    .as_ref()
+                    .is_some_and(|id| actor_aliases.iter().any(|alias| alias == id))
+                    || actor_aliases.iter().any(|alias| alias == &ad.poster_id)
+            })
+            .count()
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
+
+    fn challenge_counts(&self, profile_id: &str, rival_id: &str) -> (u32, u32) {
+        let mut played = 0;
+        let mut won = 0;
+        for challenge in &self.leagues.rival_challenges {
+            if challenge.profile_id == profile_id && challenge.rival_id == rival_id {
+                if matches!(
+                    challenge.status.as_str(),
+                    "active" | "completed" | "claimed" | "expired" | "lost"
+                ) {
+                    played += 1;
+                }
+                if challenge.status == "claimed" {
+                    won += 1;
+                }
+            }
+        }
+        (played, won)
+    }
+
+    /// Computes a Rivalry Ledger row from public data for one profile/rival.
+    #[must_use]
+    pub fn compute_rivalry_ledger(&self, profile_id: &str, firm_id: &str) -> RivalryLedgerEntry {
+        let profile_stats = self.public_tape_stats(profile_id);
+        let rival_stats = self.rival_public_tape_stats(firm_id);
+        let profile_skus: BTreeSet<String> = profile_stats.skus.iter().cloned().collect();
+        let rival_skus: BTreeSet<String> = rival_stats.skus.iter().cloned().collect();
+        let shared_skus: Vec<String> = profile_skus.intersection(&rival_skus).cloned().collect();
+        let shared_set: BTreeSet<&str> = shared_skus.iter().map(String::as_str).collect();
+        let shared_flow = |aliases: &[String]| -> (i64, i64) {
+            let mut volume = 0i64;
+            let mut sale_total = 0i64;
+            let mut buy = 0i64;
+            for entry in &self.tape.entries {
+                if !shared_set.contains(entry.sku.as_str()) {
+                    continue;
+                }
+                let is_buyer = aliases.iter().any(|alias| alias == &entry.buyer_id);
+                let is_seller = aliases.iter().any(|alias| alias == &entry.seller_id);
+                if is_buyer {
+                    buy = buy.saturating_add(entry.gross_cents);
+                }
+                if is_seller {
+                    sale_total = sale_total.saturating_add(entry.gross_cents);
+                }
+                if is_buyer || is_seller {
+                    volume = volume.saturating_add(entry.gross_cents);
+                }
+            }
+            (volume, sale_total.saturating_sub(buy))
+        };
+        let (profile_shared_volume, profile_shared_pnl) = shared_flow(&[profile_id.to_string()]);
+        let rival_aliases = rival_actor_aliases(firm_id);
+        let (rival_shared_volume, rival_shared_pnl) = shared_flow(&rival_aliases);
+        let profile_auctions = self.public_auction_wins(&[profile_id.to_string()]);
+        let rival_auctions = self.public_auction_wins(&rival_aliases);
+        let profile_wanted = self.public_wanted_posts(&[profile_id.to_string()]);
+        let rival_wanted = self.public_wanted_posts(&rival_aliases);
+        let first_shared_move = if shared_skus.is_empty() {
+            "none".to_string()
+        } else {
+            let profile_first = self
+                .tape
+                .entries
+                .iter()
+                .find(|entry| entry.buyer_id == profile_id || entry.seller_id == profile_id)
+                .map_or(i64::MAX, |entry| entry.world_time_ms);
+            let rival_first = self
+                .tape
+                .entries
+                .iter()
+                .find(|entry| {
+                    rival_aliases
+                        .iter()
+                        .any(|alias| alias == &entry.buyer_id || alias == &entry.seller_id)
+                })
+                .map_or(i64::MAX, |entry| entry.world_time_ms);
+            if profile_first <= rival_first {
+                "profile".to_string()
+            } else {
+                "rival".to_string()
+            }
+        };
+        let (challenges_played, challenges_won) = self.challenge_counts(profile_id, firm_id);
+        let mut score: i64 = profile_shared_volume.saturating_sub(rival_shared_volume) / 1_000i64;
+        score = score.saturating_add((profile_shared_pnl - rival_shared_pnl) / 500i64);
+        score =
+            score.saturating_add(i64::from(profile_auctions) * 5 - i64::from(rival_auctions) * 5);
+        score = score.saturating_add(i64::from(challenges_won) * 10);
+        let label = if score >= 20 {
+            "Fierce".to_string()
+        } else if score >= 5 {
+            "Rivalry".to_string()
+        } else if score >= -5 {
+            "Even".to_string()
+        } else {
+            "Grudging respect".to_string()
+        };
+        RivalryLedgerEntry {
+            rival_id: firm_id.to_string(),
+            shared_skus,
+            profile_volume_cents: profile_shared_volume,
+            rival_volume_cents: rival_shared_volume,
+            profile_public_pnl_cents: profile_shared_pnl,
+            rival_public_pnl_cents: rival_shared_pnl,
+            profile_auction_wins: profile_auctions,
+            rival_auction_wins: rival_auctions,
+            profile_wanted_posts: profile_wanted,
+            rival_wanted_posts: rival_wanted,
+            first_shared_move,
+            rivalry_score: score,
+            rivalry_label: label,
+            challenges_played,
+            challenges_won,
+        }
+    }
+
+    /// Public rival profile view for any firm (no private profile data).
+    #[must_use]
+    pub fn rival_profile_view(&self, firm_id: &str, now_ms: i64) -> Option<RivalProfileView> {
+        let firm = self.leagues.content.firm(firm_id)?.clone();
+        let stats = self.rival_public_tape_stats(firm_id);
+        let aliases = rival_actor_aliases(firm_id);
+        let mut recent_public_prints: Vec<crate::tape::TapeEntry> = self
+            .tape
+            .entries
+            .iter()
+            .filter(|entry| {
+                aliases
+                    .iter()
+                    .any(|alias| alias == &entry.buyer_id || alias == &entry.seller_id)
+            })
+            .rev()
+            .take(15)
+            .cloned()
+            .collect();
+        recent_public_prints.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+        let mut ledger_with_profiles = Vec::new();
+        for profile in &self.profiles {
+            if profile.retired {
+                continue;
+            }
+            ledger_with_profiles.push(self.compute_rivalry_ledger(&profile.id, firm_id));
+        }
+        let view = self.rival_view(&firm, &stats, now_ms, Vec::new(), Vec::new());
+        Some(RivalProfileView {
+            firm: view,
+            recent_public_prints,
+            ledger_with_profiles,
+        })
+    }
+
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+    pub(super) fn rival_view(
+        &self,
+        firm: &FirmProfile,
+        stats: &PublicTapeStats,
+        now_ms: i64,
+        challenges: Vec<ChallengeProgressView>,
+        messages: Vec<RivalMessageView>,
+    ) -> RivalView {
+        let archetype_label = self
+            .leagues
+            .content
+            .archetype_name(&firm.archetype)
+            .unwrap_or(&firm.archetype)
+            .to_string();
+        let ledger = RivalryLedgerEntry {
+            rival_id: firm.id.clone(),
+            ..RivalryLedgerEntry::default()
+        };
+        let _ = now_ms;
+        RivalView {
+            firm_id: firm.id.clone(),
+            name: firm.name.clone(),
+            spokesperson: firm.name.clone(),
+            archetype: firm.archetype.clone(),
+            archetype_label,
+            initials: firm.initials.clone(),
+            avatar_color: firm.avatar_color.clone(),
+            tagline: firm.tagline.clone(),
+            bio: firm.bio.clone(),
+            home_categories: firm.home_categories.clone(),
+            risk_profile: firm.risk_profile.clone(),
+            capital_tier: firm.capital_tier,
+            capital_condition: self.rival_capital_condition(&firm.id).to_string(),
+            public_volume_cents: stats.volume_cents,
+            public_prints: stats.prints,
+            assigned_at_ms: 0,
+            path: String::new(),
+            ledger,
+            challenges,
+            messages,
+        }
+    }
+}

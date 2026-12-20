@@ -23,3 +23,12 @@ pub use state::{
 };
 
 pub use crate::venues::StackLine;
+
+impl crate::world::World {
+    /// Public preview of the Quiet Desk leak chance in bps including active
+    /// macro/exposé modifiers (used by tests and read previews).
+    #[must_use]
+    pub fn quiet_leak_preview_chance_bps(&self, exposure: i64, trust_level: u8) -> i64 {
+        plan_helpers::leak_chance_bps(self, exposure, trust_level)
+    }
+}

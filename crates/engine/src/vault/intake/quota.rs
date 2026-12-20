@@ -46,24 +46,39 @@ impl crate::world::World {
                 i64::try_from(bonuses.get(index).copied().unwrap_or(0)).unwrap_or(0)
             })
         };
+        let macro_quota = self
+            .vault_intake_quota_multiplier_bps()
+            .clamp(2_500, 10_000);
         let base_units = i64::try_from(quota.base_units_per_window).unwrap_or(100);
         let scaled_units = mul_div_sat(base_units, capacity, 1_000_000);
-        let boosted_units = mul_div_sat(scaled_units, 10_000 + mina_bonus_bps, 10_000);
+        let boosted_units = mul_div_sat(
+            mul_div_sat(scaled_units, 10_000 + mina_bonus_bps, 10_000),
+            macro_quota,
+            10_000,
+        );
         let limit_units = u64::try_from(boosted_units.max(1)).unwrap_or(1);
         let limit_value_cents = mul_div_sat(
             mul_div_sat(
-                quota.base_value_cents_per_window.max(1),
-                capacity,
-                1_000_000,
+                mul_div_sat(
+                    quota.base_value_cents_per_window.max(1),
+                    capacity,
+                    1_000_000,
+                ),
+                10_000 + mina_bonus_bps,
+                10_000,
             ),
-            10_000 + mina_bonus_bps,
+            macro_quota,
             10_000,
         )
         .max(1);
         let per_sku = mul_div_sat(
-            i64::try_from(quota.per_sku_units_per_window).unwrap_or(40),
-            capacity,
-            1_000_000,
+            mul_div_sat(
+                i64::try_from(quota.per_sku_units_per_window).unwrap_or(40),
+                capacity,
+                1_000_000,
+            ),
+            macro_quota,
+            10_000,
         )
         .max(1);
         let now = self.world_time_ms;

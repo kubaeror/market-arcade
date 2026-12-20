@@ -386,6 +386,18 @@ impl crate::world::World {
             );
         }
         let _ = self.refresh_profile_inventory_fvm(profile_id);
+        let best_item_sku = results
+            .iter()
+            .max_by_key(|outcome| outcome.estimated_value_cents)
+            .map(|outcome| outcome.sku.clone());
+        self.record_unboxing_wire_event(
+            profile_id,
+            &container.sku,
+            opened_qty,
+            best_item_sku.as_deref(),
+            best_value,
+            big_pulls > 0,
+        );
         self.revision = self.revision.saturating_add(1);
         Ok(ContainerOpenResult {
             sku: container.sku,

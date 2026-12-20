@@ -36,6 +36,7 @@ pub mod venues;
 pub mod venues_alloc;
 pub mod wanted;
 pub mod world;
+pub mod world_events;
 
 pub use codes::{Code, CodeRedeemOutcome, NewCode};
 pub use error::{EngineErrorInfo, WorldError};

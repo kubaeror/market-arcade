@@ -80,6 +80,126 @@ pub struct GameConfig {
     /// Armory Pass, credit and rotation anchors (Task 8).
     #[serde(default)]
     pub armory: ArmoryConfig,
+    /// Trader league rules (Task 9).
+    #[serde(default)]
+    pub leagues: LeaguesConfig,
+    /// Bot ecosystem capital tiers and counts (Task 9/11).
+    #[serde(default)]
+    pub bots: BotsConfig,
+}
+
+/// `leagues` section (Task 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeaguesConfig {
+    /// Weeks in one season (8).
+    #[serde(default = "default_season_weeks")]
+    pub season_weeks: u8,
+    /// Inclusive cohort size range (20..=30).
+    #[serde(default = "default_cohort_range")]
+    pub cohort_size_range: Vec<u16>,
+    /// Fraction promoted each week in bps (2500 = top 25%).
+    #[serde(default = "default_promote_ratio")]
+    pub promote_ratio_bps: u32,
+    /// Fraction demoted each week in bps (2000 = bottom 20%).
+    #[serde(default = "default_demote_ratio")]
+    pub demote_ratio_bps: u32,
+    /// Minimum actions during a week to count as Active (1).
+    #[serde(default = "default_inactivity_threshold")]
+    pub inactivity_action_threshold: u32,
+    /// Tiebreak order keys.
+    #[serde(default = "default_tiebreak_order")]
+    pub tiebreak_order: Vec<String>,
+    /// Ordered divisions.
+    #[serde(default = "default_league_divisions")]
+    pub divisions: Vec<LeagueDivisionConfig>,
+}
+
+/// One league division entry from config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeagueDivisionConfig {
+    /// Division id.
+    pub id: String,
+    /// Ascending display/skill order (1 = lowest).
+    pub order: u32,
+}
+
+const fn default_season_weeks() -> u8 {
+    8
+}
+fn default_cohort_range() -> Vec<u16> {
+    vec![20, 30]
+}
+const fn default_promote_ratio() -> u32 {
+    2_500
+}
+const fn default_demote_ratio() -> u32 {
+    2_000
+}
+const fn default_inactivity_threshold() -> u32 {
+    1
+}
+fn default_tiebreak_order() -> Vec<String> {
+    vec![
+        "liquidation_value".to_string(),
+        "lower_drawdown".to_string(),
+        "achieved_earlier".to_string(),
+    ]
+}
+fn default_league_divisions() -> Vec<LeagueDivisionConfig> {
+    [
+        "bronze",
+        "silver",
+        "gold",
+        "platinum",
+        "diamond",
+        "vault_elite",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, id)| LeagueDivisionConfig {
+        id: id.to_string(),
+        order: u32::try_from(index + 1).unwrap_or(1),
+    })
+    .collect()
+}
+
+impl Default for LeaguesConfig {
+    fn default() -> Self {
+        Self {
+            season_weeks: default_season_weeks(),
+            cohort_size_range: default_cohort_range(),
+            promote_ratio_bps: default_promote_ratio(),
+            demote_ratio_bps: default_demote_ratio(),
+            inactivity_action_threshold: default_inactivity_threshold(),
+            tiebreak_order: default_tiebreak_order(),
+            divisions: default_league_divisions(),
+        }
+    }
+}
+
+/// `bots` section: named ecosphere counts and finite capital tiers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BotsConfig {
+    /// Active counts keyed by difficulty then archetype.
+    #[serde(default)]
+    pub counts: BTreeMap<String, BTreeMap<String, u8>>,
+    /// Capital tiers (tier, min/max cents, difficulty multiplier micro).
+    #[serde(default)]
+    pub capital_tiers: Vec<CapitalTierConfig>,
+}
+
+/// One bot capital tier entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapitalTierConfig {
+    /// Tier number (1–4).
+    pub tier: u8,
+    /// Inclusive minimum net worth in cents.
+    pub min_cents: i64,
+    /// Inclusive maximum net worth in cents.
+    pub max_cents: i64,
+    /// Difficulty multiplier in micro-units.
+    #[serde(default)]
+    pub difficulty_multiplier_micro: BTreeMap<String, u64>,
 }
 
 /// `armory` section: pass price, credit math, rotation and XP caps.

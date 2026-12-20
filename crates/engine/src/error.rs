@@ -445,6 +445,31 @@ pub enum WorldError {
     /// Lot request is malformed.
     #[error("invalid lot: {0}")]
     InvalidLot(String),
+
+    /// Unknown world event template or kind.
+    #[error("world event `{0}` not found")]
+    EventNotFound(String),
+    /// Unknown rival firm id.
+    #[error("rival `{0}` not found")]
+    RivalNotFound(String),
+    /// Unknown rival challenge or template id.
+    #[error("rival challenge `{0}` not found")]
+    ChallengeNotFound(String),
+    /// Challenge is not in the required state.
+    #[error("rival challenge is not available ({0})")]
+    ChallengeNotAvailable(String),
+    /// Challenge limit/cooldown reached.
+    #[error("rival challenge limit reached (maximum {max})")]
+    ChallengeLimit {
+        /// Maximum allowed count.
+        max: u32,
+    },
+    /// Profile is already in the trader league.
+    #[error("profile is already in the league")]
+    AlreadyInLeague,
+    /// Profile is not in the trader league.
+    #[error("profile is not in the league")]
+    NotInLeague,
     /// Underlying domain error.
     #[error(transparent)]
     Domain(#[from] DomainError),
@@ -557,6 +582,14 @@ impl WorldError {
             Self::LotSelfBid => "lot_self_bid",
             Self::LotHasBids => "lot_has_bids",
             Self::LotLimit { .. } => "lot_limit",
+
+            Self::EventNotFound(_) => "event_not_found",
+            Self::RivalNotFound(_) => "rival_not_found",
+            Self::ChallengeNotFound(_) => "challenge_not_found",
+            Self::ChallengeNotAvailable(_) => "challenge_not_available",
+            Self::ChallengeLimit { .. } => "challenge_limit",
+            Self::AlreadyInLeague => "already_in_league",
+            Self::NotInLeague => "not_in_league",
             Self::InvalidLot(_) => "invalid_lot",
             Self::Domain(domain_err) => match domain_err {
                 DomainError::InvalidName(_) => "invalid_name",
