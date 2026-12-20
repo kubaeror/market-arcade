@@ -1,0 +1,474 @@
+//! Shared secondary-venue infrastructure: finite actor accounts, Vault
+//! escrow helpers, FVM value helpers and proportional allocation.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use domain::enums::{ContactId, Wallet};
+
+use crate::error::WorldError;
+use crate::ledger::LedgerKind;
+use crate::vault::state::HOUSE_TRADE_DESK_ACTOR;
+use crate::vault::{instance_value_cents, stack_unit_value_cents};
+
+/// Partner id of the VAULT730 Trade Desk.
+pub const TRADE_DESK_PARTNER_ID: &str = "trade_desk";
+/// Partner id prefix for contact partners.
+pub const CONTACT_PREFIX: &str = "contact_";
+/// Partner id prefix for bot partners.
+pub const BOT_PREFIX: &str = "bot_";
+/// Partner id prefix for other local profiles.
+pub const PROFILE_PREFIX: &str = "profile_";
+
+/// Deterministic actor id for a contact (inventory owner, partner, desk).
+#[must_use]
+pub fn contact_actor(id: ContactId) -> String {
+    format!("{CONTACT_PREFIX}{}", id.as_str())
+}
+
+/// Deterministic actor id for a bot partner.
+#[must_use]
+pub fn bot_actor(name: &str) -> String {
+    format!("{BOT_PREFIX}{name}")
+}
+
+/// Stable actor id of the Exchange Trade Desk.
+#[must_use]
+pub const fn trade_desk_actor() -> &'static str {
+    HOUSE_TRADE_DESK_ACTOR
+}
+
+/// Non-profile finite Vault/Market account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ActorVenueAccount {
+    /// Market Balance in cents.
+    #[serde(default)]
+    pub market_cents: i64,
+    /// Vault Balance in cents.
+    #[serde(default)]
+    pub vault_cents: i64,
+}
+
+/// Finite non-profile actor accounts (contacts, bot partners, quiet
+/// counterparties, desks). Profiles keep their balances in [`crate::profile`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct VenueAccountsState {
+    /// Actor accounts keyed by actor id.
+    #[serde(default)]
+    pub accounts: BTreeMap<String, ActorVenueAccount>,
+    /// Whether deterministic partner/desk inventory and accounts were seeded.
+    #[serde(default)]
+    pub secondary_seeded: bool,
+}
+
+/// One line of stackable items drawn from a wallet inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackLine {
+    /// Stackable SKU id.
+    pub sku: String,
+    /// Units requested.
+    pub qty: u64,
+}
+
+/// One detached stack lot with its SKU and cost basis.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BasisStackLot {
+    /// SKU id.
+    pub sku: String,
+    /// Units.
+    pub qty: u64,
+    /// Total cost basis in cents.
+    pub cost_basis_cents: i64,
+}
+
+pub use crate::venues_alloc::allocate_proportional;
+
+impl crate::world::World {
+    /// Trust level of `contact` for `profile_id` (0 when unknown/locked).
+    #[must_use]
+    pub fn contact_level(&self, profile_id: &str, contact: ContactId) -> (u8, bool) {
+        self.profile(profile_id)
+            .and_then(|profile| profile.contacts.get(&contact).copied())
+            .map_or((0, false), |state| (state.level, state.unlocked))
+    }
+
+    /// Requires `profile_id` to have `contact` unlocked and at the service
+    /// perk level declared in `contacts.json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured `contact_locked` or `trust_too_low` errors.
+    pub fn require_contact_service(
+        &self,
+        profile_id: &str,
+        contact: ContactId,
+        perk_name: &str,
+    ) -> Result<u8, WorldError> {
+        let (level, unlocked) = self.contact_level(profile_id, contact);
+        if !unlocked {
+            return Err(WorldError::ContactLocked {
+                contact: contact.as_str().to_string(),
+            });
+        }
+        let required = self
+            .contacts
+            .get(&contact)
+            .and_then(|definition| definition.service_level(perk_name))
+            .unwrap_or(1);
+        if level < required {
+            return Err(WorldError::TrustTooLow {
+                contact: contact.as_str().to_string(),
+                required,
+                current: level,
+            });
+        }
+        Ok(level)
+    }
+
+    /// Best numeric perk parameter unlocked at or below `trust_level`.
+    /// When several perks declare the same parameter the highest level wins.
+    #[must_use]
+    pub fn contact_perk_param(
+        &self,
+        contact: ContactId,
+        trust_level: u8,
+        param: &str,
+    ) -> Option<i64> {
+        let definition = self.contacts.get(&contact)?;
+        let mut best: Option<(u8, i64)> = None;
+        for (name, level) in &definition.perk_levels {
+            if *level > trust_level {
+                continue;
+            }
+            let Some(value) = definition
+                .perk_params
+                .get(name)
+                .and_then(|params| params.get(param).copied())
+            else {
+                continue;
+            };
+            if best.is_none_or(|(best_level, _)| *level >= best_level) {
+                best = Some((*level, value));
+            }
+        }
+        best.map(|(_, value)| value)
+    }
+
+    /// Service perk unlock level declared in `contacts.json` (fallback 1).
+    #[must_use]
+    pub fn contact_service_requirement(&self, contact: ContactId, perk_name: &str) -> u8 {
+        self.contacts
+            .get(&contact)
+            .and_then(|definition| definition.service_level(perk_name))
+            .unwrap_or(1)
+    }
+
+    /// Ensures a non-profile actor has a seeded finite account.
+    pub fn ensure_venue_account(&mut self, actor_id: &str) -> ActorVenueAccount {
+        if let Some(account) = self.venue_accounts.accounts.get(actor_id) {
+            return *account;
+        }
+        let (market_cents, vault_cents) = if actor_id.starts_with("quiet_") {
+            (0, 750_000)
+        } else if actor_id.starts_with(CONTACT_PREFIX) {
+            (5_000_000, 3_000_000)
+        } else if actor_id.starts_with(BOT_PREFIX) {
+            (1_000_000, 1_000_000)
+        } else {
+            (500_000, 500_000)
+        };
+        let account = ActorVenueAccount {
+            market_cents,
+            vault_cents,
+        };
+        self.venue_accounts
+            .accounts
+            .insert(actor_id.to_string(), account);
+        account
+    }
+
+    /// Balance of `actor_id` in `wallet` (profiles, Trade Desk sub-wallet or
+    /// finite non-profile account).
+    #[must_use]
+    pub fn venue_balance(&self, actor_id: &str, wallet: Wallet) -> i64 {
+        if let Some(profile) = self.profile(actor_id) {
+            return profile.balance(wallet);
+        }
+        if actor_id == HOUSE_TRADE_DESK_ACTOR && wallet == Wallet::Vault {
+            return self.vault.house.trade_desk.cash_cents;
+        }
+        self.venue_accounts
+            .accounts
+            .get(actor_id)
+            .map_or(0, |account| match wallet {
+                Wallet::Market => account.market_cents,
+                Wallet::Vault => account.vault_cents,
+            })
+    }
+
+    fn mutate_venue_balance(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        delta: i64,
+    ) -> Result<i64, WorldError> {
+        if let Some(profile) = self.profile_mut(actor_id) {
+            let slot = profile.balances.get_mut(wallet);
+            let next = slot.saturating_add(delta);
+            if next < 0 {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: delta.saturating_abs(),
+                    available_cents: *slot,
+                });
+            }
+            *slot = next;
+            return Ok(next);
+        }
+        if actor_id == HOUSE_TRADE_DESK_ACTOR && wallet == Wallet::Vault {
+            let cash = self.vault.house.trade_desk.cash_cents;
+            let next = cash.saturating_add(delta);
+            if next < 0 {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: delta.saturating_abs(),
+                    available_cents: cash,
+                });
+            }
+            self.vault.house.trade_desk.cash_cents = next;
+            return Ok(next);
+        }
+        let account = self
+            .venue_accounts
+            .accounts
+            .entry(actor_id.to_string())
+            .or_default();
+        let slot = match wallet {
+            Wallet::Market => &mut account.market_cents,
+            Wallet::Vault => &mut account.vault_cents,
+        };
+        let next = slot.saturating_add(delta);
+        if next < 0 {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: delta.saturating_abs(),
+                available_cents: *slot,
+            });
+        }
+        *slot = next;
+        Ok(next)
+    }
+
+    /// Debits a profile or finite actor account, never going negative.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InsufficientFunds`] when the balance is short.
+    #[allow(clippy::too_many_arguments)]
+    pub fn debit_venue_wallet(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> Result<i64, WorldError> {
+        if amount_cents <= 0 {
+            return Ok(self.venue_balance(actor_id, wallet));
+        }
+        let after = self.mutate_venue_balance(actor_id, wallet, -amount_cents)?;
+        if self.profile(actor_id).is_some() {
+            self.push_ledger(
+                actor_id,
+                wallet,
+                -amount_cents,
+                after,
+                kind,
+                reference,
+                note,
+                now_ms,
+            );
+        }
+        Ok(after)
+    }
+
+    /// Credits a profile or finite actor account.
+    #[allow(clippy::too_many_arguments)]
+    pub fn credit_venue_wallet(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> i64 {
+        if amount_cents <= 0 {
+            return self.venue_balance(actor_id, wallet);
+        }
+        let Ok(after) = self.mutate_venue_balance(actor_id, wallet, amount_cents) else {
+            return self.venue_balance(actor_id, wallet);
+        };
+        if self.profile(actor_id).is_some() {
+            self.push_ledger(
+                actor_id,
+                wallet,
+                amount_cents,
+                after,
+                kind,
+                reference,
+                note,
+                now_ms,
+            );
+        }
+        after
+    }
+
+    /// Locks profile Vault Balance into `profile.escrow.vault_cents`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InsufficientFunds`] when the profile is short.
+    pub fn lock_profile_vault_escrow(
+        &mut self,
+        profile_id: &str,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> Result<(), WorldError> {
+        if amount_cents <= 0 {
+            return Ok(());
+        }
+        let available = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .balances
+            .vault_cents;
+        if available < amount_cents {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: amount_cents,
+                available_cents: available,
+            });
+        }
+        let after = {
+            let profile = self
+                .profile_mut(profile_id)
+                .ok_or(WorldError::ProfileNotFound)?;
+            profile.balances.vault_cents -= amount_cents;
+            profile.escrow.vault_cents = profile.escrow.vault_cents.saturating_add(amount_cents);
+            profile.balances.vault_cents
+        };
+        self.push_ledger(
+            profile_id,
+            Wallet::Vault,
+            -amount_cents,
+            after,
+            kind,
+            reference,
+            note,
+            now_ms,
+        );
+        Ok(())
+    }
+
+    /// Releases locked profile Vault escrow back to available balance.
+    pub fn release_profile_vault_escrow(
+        &mut self,
+        profile_id: &str,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) {
+        if amount_cents <= 0 {
+            return;
+        }
+        let profile = self.profile_mut(profile_id);
+        let Some(profile) = profile else {
+            return;
+        };
+        let release = amount_cents.min(profile.escrow.vault_cents);
+        if release <= 0 {
+            return;
+        }
+        profile.escrow.vault_cents -= release;
+        profile.balances.vault_cents = profile.balances.vault_cents.saturating_add(release);
+        let after = profile.balances.vault_cents;
+        self.push_ledger(
+            profile_id,
+            Wallet::Vault,
+            release,
+            after,
+            kind,
+            reference,
+            note,
+            now_ms,
+        );
+    }
+
+    /// Consumes locked profile Vault escrow (payout to a seller/counterparty).
+    /// Returns the amount actually consumed.
+    pub fn consume_profile_vault_escrow(&mut self, profile_id: &str, amount_cents: i64) -> i64 {
+        if amount_cents <= 0 {
+            return 0;
+        }
+        let Some(profile) = self.profile_mut(profile_id) else {
+            return 0;
+        };
+        let consumed = amount_cents.min(profile.escrow.vault_cents);
+        profile.escrow.vault_cents -= consumed;
+        consumed
+    }
+
+    /// Fair value of one unique instance or one unit of `sku`.
+    #[must_use]
+    pub fn venue_unit_fvm_cents(&self, sku: &str, instance_id: Option<&str>) -> i64 {
+        if let Some(id) = instance_id
+            && let Some(instance) = self.inventory.instances.get(id)
+        {
+            return instance_value_cents(self, instance).max(1);
+        }
+        stack_unit_value_cents(self, sku).max(1)
+    }
+
+    /// Sums FVM for a list of instances plus stack lines belonging to
+    /// `owner_id`, validating ownership/locks are checked by callers.
+    #[must_use]
+    pub fn venue_fvm_for_lines(&self, instance_ids: &[String], stacks: &[StackLine]) -> i64 {
+        let mut total = 0i64;
+        for id in instance_ids {
+            if let Some(instance) = self.inventory.instances.get(id) {
+                total = total.saturating_add(instance_value_cents(self, instance).max(1));
+            }
+        }
+        for line in stacks {
+            let unit = stack_unit_value_cents(self, &line.sku).max(1);
+            total = total
+                .saturating_add(unit.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)));
+        }
+        total
+    }
+}
+
+impl crate::world::World {
+    /// Deterministic secondary-venue tick hook. Task 11 calls this from the
+    /// fixed tick pipeline before vault/market ticks (and `sim::advance_ticks`
+    /// already wires it that way):
+    /// - Exchange offer expiry + Trade Desk recap from House Treasury;
+    /// - Wanted ad expiry with escrow refunds;
+    /// - Quiet Desk deal expiry, exposure decay/cooling-off recovery and
+    ///   deterministic high-exposure leak checks (leak MIB signals are
+    ///   consumed by the following market tick);
+    /// - Lot House bundle expiry, auction/liquidation settlement and
+    ///   anti-snipe end times (extended when bids arrive).
+    pub fn on_venues_tick(&mut self, tick_end_ms: i64) {
+        self.expire_exchange_offers(tick_end_ms);
+        self.expire_wanted_ads(tick_end_ms);
+        self.tick_quiet(tick_end_ms);
+        self.tick_lots(tick_end_ms);
+    }
+}

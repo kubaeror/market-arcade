@@ -1,0 +1,413 @@
+//! Quiet Desk escrow, atomic private settlement, cost basis §5.6, exposure
+//! updates, deterministic leaks and private ledger recording. Never emits a
+//! public `TapePrint`, pedigree entry or price-impacting MIB signal on
+//! settlement; leaks are the only exception.
+
+use std::collections::BTreeMap;
+
+use domain::enums::{LockKind, Wallet};
+
+use super::state::{QuietDeal, QuietDealSettlement, QuietDealStatus, QuietLedgerEntry};
+use crate::error::WorldError;
+use crate::ledger::LedgerKind;
+use crate::venues::allocate_proportional;
+
+impl crate::world::World {
+    /// Settles an accepted Quiet deal privately.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn settle_quiet_deal_internal(
+        &mut self,
+        deal_id: &str,
+        now_ms: i64,
+    ) -> Result<QuietDeal, WorldError> {
+        let mut deal = self
+            .quiet
+            .deals
+            .get(deal_id)
+            .cloned()
+            .ok_or(WorldError::QuietDealNotFound)?;
+        let profile_id = deal.profile_id.clone();
+        let counterparty = self
+            .quiet
+            .counterparties
+            .get(&deal.counterparty_id)
+            .cloned()
+            .ok_or_else(|| WorldError::InvalidQuietDeal("counterparty missing".to_string()))?;
+        let counterparty_actor = counterparty.actor_id.clone();
+        let escrow = deal.escrow.clone().ok_or_else(|| {
+            WorldError::InvalidQuietDeal("deal has no escrow to settle".to_string())
+        })?;
+        let effective_topup = deal.effective_profile_topup_cents();
+        let original_topup = deal.profile_topup_cents;
+        let extra_topup = effective_topup.saturating_sub(original_topup).max(0);
+        let profile_balance = self
+            .profile(&profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .balances
+            .vault_cents;
+        if profile_balance < extra_topup {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: extra_topup,
+                available_cents: profile_balance,
+            });
+        }
+        let cut_paid_by_profile = deal.initiator != "counterparty";
+        let counterparty_required =
+            deal.counterparty_topup_cents
+                .saturating_add(if cut_paid_by_profile {
+                    0
+                } else {
+                    deal.cut_cents
+                });
+        let counterparty_balance = self.venue_balance(&counterparty_actor, Wallet::Vault);
+        if counterparty_balance < counterparty_required {
+            return Err(WorldError::QuietLimit(
+                "counterparty liquidity is insufficient".to_string(),
+            ));
+        }
+        // Validate received items from counterparty before mutation.
+        for id in &deal.receive_instances {
+            let instance =
+                self.inventory
+                    .instances
+                    .get(id)
+                    .ok_or_else(|| WorldError::InstanceNotFound {
+                        instance_id: id.clone(),
+                    })?;
+            if instance.owner_id != counterparty_actor
+                || instance.is_escrowed()
+                || instance.is_locked(self.world_time_ms)
+            {
+                return Err(WorldError::QuietLimit(format!(
+                    "counterparty item `{id}` is unavailable"
+                )));
+            }
+        }
+        let mut receive_stack_totals = BTreeMap::<String, u64>::new();
+        for line in &deal.receive_stacks {
+            *receive_stack_totals.entry(line.sku.clone()).or_insert(0) += line.qty;
+        }
+        for (sku, qty) in &receive_stack_totals {
+            let _ = self.plan_sell(&counterparty_actor, sku, true, *qty, None)?;
+        }
+        let escrow_required = original_topup.saturating_add(if cut_paid_by_profile {
+            deal.cut_cents
+        } else {
+            0
+        });
+        if escrow.locked_cash_cents < escrow_required {
+            return Err(WorldError::InvalidQuietDeal(
+                "escrowed cash does not cover the deal".to_string(),
+            ));
+        }
+        let mut sku_units = Self::quiet_sku_units(&deal);
+        for id in deal
+            .give_instances
+            .iter()
+            .chain(deal.receive_instances.iter())
+        {
+            if let Some(instance) = self.inventory.instances.get(id) {
+                *sku_units.entry(instance.sku.clone()).or_insert(0) += 1;
+            }
+        }
+
+        // --- Cash ---------------------------------------------------------
+        let consume_amount = escrow_required;
+        let consumed = self.consume_profile_vault_escrow(&profile_id, consume_amount);
+        if consumed != consume_amount {
+            return Err(WorldError::InvalidQuietDeal(
+                "escrow cash mismatch".to_string(),
+            ));
+        }
+        if original_topup > 0 {
+            self.credit_venue_wallet(
+                &counterparty_actor,
+                Wallet::Vault,
+                original_topup,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal top-up received",
+                now_ms,
+            );
+        }
+        if extra_topup > 0 {
+            self.debit_venue_wallet(
+                &profile_id,
+                Wallet::Vault,
+                extra_topup,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal counter top-up",
+                now_ms,
+            )?;
+            self.credit_venue_wallet(
+                &counterparty_actor,
+                Wallet::Vault,
+                extra_topup,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal counter top-up received",
+                now_ms,
+            );
+        }
+        if deal.cut_cents > 0 {
+            if cut_paid_by_profile {
+                self.house_record_fee(deal.cut_cents);
+            } else {
+                self.debit_venue_wallet(
+                    &counterparty_actor,
+                    Wallet::Vault,
+                    deal.cut_cents,
+                    LedgerKind::Fee,
+                    Some(deal.id.clone()),
+                    "Quiet Desk cut",
+                    now_ms,
+                )?;
+                self.house_record_fee(deal.cut_cents);
+            }
+        }
+        if deal.counterparty_topup_cents > 0 {
+            self.debit_venue_wallet(
+                &counterparty_actor,
+                Wallet::Vault,
+                deal.counterparty_topup_cents,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal top-up paid",
+                now_ms,
+            )?;
+            self.credit_venue_wallet(
+                &profile_id,
+                Wallet::Vault,
+                deal.counterparty_topup_cents,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal top-up received",
+                now_ms,
+            );
+        }
+
+        // --- Cost basis pools --------------------------------------------
+        let give_value = deal.give_value_cents;
+        let profile_cut = if cut_paid_by_profile {
+            deal.cut_cents
+        } else {
+            0
+        };
+        let cost_pool = give_value
+            .saturating_add(effective_topup)
+            .saturating_add(profile_cut)
+            .saturating_sub(deal.counterparty_topup_cents);
+        let (basis_pool, cash_income_cents) = if cost_pool < 0 {
+            (0, -cost_pool)
+        } else {
+            (cost_pool, 0)
+        };
+
+        // --- Transfer profile-given items to counterparty ----------------
+        let mut give_weights = Vec::new();
+        for id in &deal.give_instances {
+            let sku = self
+                .inventory
+                .instances
+                .get(id)
+                .map_or_else(String::new, |instance| instance.sku.clone());
+            give_weights.push(self.venue_unit_fvm_cents(&sku, Some(id)));
+        }
+        for line in &deal.give_stacks {
+            give_weights.push(
+                self.venue_unit_fvm_cents(&line.sku, None)
+                    .saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)),
+            );
+        }
+        let give_allocs = allocate_proportional(give_value, &give_weights);
+        let mut basis_given = 0i64;
+        let marker = format!("quiet:{}", deal.id);
+        for (index, id) in deal.give_instances.iter().enumerate() {
+            let alloc = give_allocs.get(index).copied().unwrap_or(0);
+            let Some(instance) = self.inventory.instances.get_mut(id) else {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: id.clone(),
+                });
+            };
+            if instance.escrow_order_id.as_deref() == Some(marker.as_str()) {
+                instance.escrow_order_id = None;
+            }
+            basis_given = basis_given.saturating_add(instance.cost_basis_cents);
+            instance.owner_id.clone_from(&counterparty_actor);
+            instance.acquired_at_ms = now_ms.max(self.world_time_ms);
+            instance.unlock_at_ms = None;
+            instance.lock_kind = None;
+            instance.cost_basis_cents = alloc;
+            instance.source = "quiet".to_string();
+            instance.locker_id = None;
+        }
+        let instance_count = deal.give_instances.len();
+        for (index, lot) in escrow.stack_lots.iter().enumerate() {
+            let alloc = give_allocs
+                .get(instance_count + index)
+                .copied()
+                .unwrap_or(0);
+            basis_given = basis_given.saturating_add(lot.cost_basis_cents);
+            if lot.qty > 0 {
+                self.mint_stack(
+                    &counterparty_actor,
+                    &lot.sku,
+                    lot.qty,
+                    alloc,
+                    "quiet",
+                    None,
+                    None,
+                )?;
+            }
+        }
+
+        // --- Transfer counterparty-given items to profile ----------------
+        let mut receive_weights = Vec::new();
+        for id in &deal.receive_instances {
+            let sku = self
+                .inventory
+                .instances
+                .get(id)
+                .map_or_else(String::new, |instance| instance.sku.clone());
+            receive_weights.push(self.venue_unit_fvm_cents(&sku, Some(id)));
+        }
+        for line in &deal.receive_stacks {
+            receive_weights.push(
+                self.venue_unit_fvm_cents(&line.sku, None)
+                    .saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)),
+            );
+        }
+        let receive_allocs = allocate_proportional(basis_pool, &receive_weights);
+        let unlock_at_ms = self.purchase_unlock_at_ms();
+        let mut allocated_basis_total = 0i64;
+        for (index, id) in deal.receive_instances.iter().enumerate() {
+            let alloc = receive_allocs.get(index).copied().unwrap_or(0);
+            allocated_basis_total = allocated_basis_total.saturating_add(alloc);
+            let Some(instance) = self.inventory.instances.get_mut(id) else {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: id.clone(),
+                });
+            };
+            instance.owner_id.clone_from(&profile_id);
+            instance.escrow_order_id = None;
+            instance.acquired_at_ms = self.world_time_ms;
+            instance.unlock_at_ms = Some(unlock_at_ms);
+            instance.lock_kind = Some(LockKind::Purchase);
+            instance.cost_basis_cents = alloc;
+            instance.source = "quiet".to_string();
+            instance.locker_id = None;
+            let _ = self.auto_file_instance(&profile_id, id);
+        }
+        let receive_instance_count = deal.receive_instances.len();
+        for (index, line) in deal.receive_stacks.iter().enumerate() {
+            let alloc = receive_allocs
+                .get(receive_instance_count + index)
+                .copied()
+                .unwrap_or(0);
+            allocated_basis_total = allocated_basis_total.saturating_add(alloc);
+            let plan = self.plan_sell(&counterparty_actor, &line.sku, true, line.qty, None)?;
+            let takes = match plan {
+                crate::inventory::SellPlan::Stacks(takes) => takes,
+                crate::inventory::SellPlan::Instances(_) => Vec::new(),
+            };
+            self.apply_stack_plan(&counterparty_actor, &line.sku, &takes)?;
+            self.mint_stack(
+                &profile_id,
+                &line.sku,
+                line.qty,
+                alloc,
+                "quiet",
+                Some(unlock_at_ms),
+                Some(LockKind::Purchase),
+            )?;
+        }
+        let realized_pnl_cents = give_value.saturating_sub(basis_given);
+
+        // --- Depth usage --------------------------------------------------
+        let day = u64::try_from(self.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
+        for (sku, qty) in &sku_units {
+            let key = format!("{}|{}|{sku}|{day}", deal.profile_id, deal.counterparty_id);
+            let entry = self.quiet.depth_usage.entry(key).or_insert(0);
+            *entry = entry.saturating_add(*qty);
+        }
+        // --- Indication depth --------------------------------------------
+        if let Some(ind_id) = &deal.indication_id {
+            let receive_qty = u64::try_from(deal.receive_instances.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(deal.receive_stacks.iter().map(|line| line.qty).sum::<u64>());
+            let give_qty = u64::try_from(deal.give_instances.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(deal.give_stacks.iter().map(|line| line.qty).sum::<u64>());
+            let qty = receive_qty.max(give_qty);
+            if let Some(indication) = self.quiet.indications.get_mut(ind_id) {
+                indication.qty_remaining = indication.qty_remaining.saturating_sub(qty);
+            }
+        }
+
+        let (exposure_before, exposure_after, leak_id, leak_tier_key) =
+            self.resolve_quiet_leak(&profile_id, &counterparty, &deal);
+        let settlement = QuietDealSettlement {
+            deal_id: deal.id.clone(),
+            give_fvm_cents: deal.give_fvm_cents,
+            receive_fvm_cents: deal.receive_fvm_cents,
+            give_value_cents: give_value,
+            receive_value_cents: deal.receive_value_cents,
+            cut_cents: deal.cut_cents,
+            profile_topup_cents: effective_topup,
+            counterparty_topup_cents: deal.counterparty_topup_cents,
+            realized_pnl_cents,
+            cash_income_cents,
+            received_cost_basis_cents: allocated_basis_total,
+            exposure_after,
+            leak_id: leak_id.clone(),
+            settled_at_ms: self.world_time_ms,
+        };
+        let ledger_serial = self.quiet.next_ledger_serial;
+        self.quiet.next_ledger_serial = ledger_serial.saturating_add(1);
+        self.quiet.ledger.push(QuietLedgerEntry {
+            id: format!("qled_{ledger_serial:06}"),
+            deal_id: deal.id.clone(),
+            profile_id: profile_id.clone(),
+            counterparty_id: deal.counterparty_id.clone(),
+            label: deal.label.clone(),
+            archetype: deal.archetype,
+            initiator: deal.initiator.clone(),
+            give_instances: deal.give_instances.clone(),
+            give_stacks: deal.give_stacks.clone(),
+            receive_instances: deal.receive_instances.clone(),
+            receive_stacks: deal.receive_stacks.clone(),
+            give_fvm_cents: deal.give_fvm_cents,
+            receive_fvm_cents: deal.receive_fvm_cents,
+            give_value_cents: deal.give_value_cents,
+            receive_value_cents: deal.receive_value_cents,
+            give_pct_bps: deal.give_pct_bps,
+            receive_pct_bps: deal.receive_pct_bps,
+            cut_bps: deal.cut_bps,
+            cut_cents: deal.cut_cents,
+            profile_topup_cents: effective_topup,
+            counterparty_topup_cents: deal.counterparty_topup_cents,
+            realized_pnl_cents,
+            cash_income_cents,
+            received_cost_basis_cents: allocated_basis_total,
+            exposure_before,
+            exposure_after,
+            leaked: leak_id.is_some(),
+            leak_tier: leak_tier_key,
+            at_ms: self.world_time_ms,
+        });
+        if self.quiet.ledger.len() > 1_000 {
+            let overflow = self.quiet.ledger.len() - 1_000;
+            self.quiet.ledger.drain(0..overflow);
+        }
+        deal.status = QuietDealStatus::Settled;
+        deal.escrow = None;
+        deal.counter_profile_topup_cents = None;
+        deal.decline_reason = None;
+        deal.settlement = Some(settlement);
+        self.quiet.deals.insert(deal.id.clone(), deal.clone());
+        let _ = self.refresh_profile_inventory_fvm(&profile_id);
+        self.revision = self.revision.saturating_add(1);
+        Ok(deal)
+    }
+}

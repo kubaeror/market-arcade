@@ -286,6 +286,92 @@ pub enum WorldError {
         /// Instance id.
         instance_id: String,
     },
+    /// Exchange partner id is unknown or unavailable.
+    #[error("partner `{0}` not found")]
+    PartnerNotFound(String),
+    /// Exchange offer id unknown or not visible to this profile.
+    #[error("offer not found")]
+    OfferNotFound,
+    /// Exchange or Quiet offer is no longer open.
+    #[error("offer is not pending")]
+    OfferNotPending,
+    /// Exchange offer shape or transition is invalid.
+    #[error("invalid offer: {0}")]
+    InvalidOffer(String),
+    /// Wanted ad id unknown or not visible.
+    #[error("wanted ad not found")]
+    WantedAdNotFound,
+    /// Wanted ad is closed, filled or expired.
+    #[error("wanted ad is not open")]
+    WantedAdClosed,
+    /// Seller has no matching inventory for a Wanted ad.
+    #[error("no matching inventory for the wanted ad")]
+    WantedNoMatch,
+    /// Delivered item does not satisfy the Wanted ad criteria.
+    #[error("wanted criteria mismatch: {0}")]
+    WantedCriteriaMismatch(String),
+    /// Wanted ad request is malformed.
+    #[error("invalid wanted ad: {0}")]
+    InvalidWantedAd(String),
+    /// OTC desk key is unknown.
+    #[error("otc desk `{0}` not found")]
+    OtcDeskNotFound(String),
+    /// Negotiated OTC price is outside the allowed desk band.
+    #[error("negotiated OTC price is outside the allowed band")]
+    OtcPriceOutOfRange,
+    /// OTC ticket violates desk minimum or maximum size.
+    #[error("OTC ticket violates desk size limits")]
+    OtcMinTicket,
+    /// OTC desk/quantity/availability limit was exceeded.
+    #[error("OTC limit: {0}")]
+    OtcLimit(String),
+    /// Quiet deal id unknown or not owned by this profile.
+    #[error("quiet deal not found")]
+    QuietDealNotFound,
+    /// Quiet deal is not open.
+    #[error("quiet deal is not pending")]
+    QuietDealNotPending,
+    /// Quiet Desk cooling-off blocks new deals.
+    #[error("quiet desk cooling-off active at exposure {exposure}; resume below {resume_below}")]
+    QuietCoolingOff {
+        /// Current exposure.
+        exposure: i64,
+        /// Threshold to clear cooling-off.
+        resume_below: i64,
+    },
+    /// Quiet Desk depth/ticket/counterparty limit exceeded.
+    #[error("quiet desk limit: {0}")]
+    QuietLimit(String),
+    /// Quiet deal request is malformed.
+    #[error("invalid quiet deal: {0}")]
+    InvalidQuietDeal(String),
+    /// Lot id unknown.
+    #[error("lot not found")]
+    LotNotFound,
+    /// Lot is not live or cannot accept the action.
+    #[error("lot is not open")]
+    LotNotOpen,
+    /// Bid is below the current minimum next bid.
+    #[error("bid too low: minimum is {minimum_cents} cents")]
+    LotBidTooLow {
+        /// Minimum acceptable bid in cents.
+        minimum_cents: i64,
+    },
+    /// Seller/owner cannot bid on or buy their own lot.
+    #[error("cannot bid on or buy your own lot")]
+    LotSelfBid,
+    /// Auction/liquidation with bids cannot be cancelled by the seller.
+    #[error("lot has bids and cannot be cancelled")]
+    LotHasBids,
+    /// Active lot cap reached.
+    #[error("active lot limit reached (maximum {max})")]
+    LotLimit {
+        /// Maximum active lots.
+        max: u8,
+    },
+    /// Lot request is malformed.
+    #[error("invalid lot: {0}")]
+    InvalidLot(String),
     /// Underlying domain error.
     #[error(transparent)]
     Domain(#[from] DomainError),
@@ -294,6 +380,7 @@ pub enum WorldError {
 impl WorldError {
     /// Stable `snake_case` error code matching the API error envelope.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub const fn code(&self) -> &'static str {
         match self {
             Self::InvalidName(_) => "invalid_name",
@@ -357,6 +444,31 @@ impl WorldError {
             Self::InvalidAutoFileRule(_) => "invalid_auto_file_rule",
             Self::RuleNotFound => "rule_not_found",
             Self::InstanceNotFound { .. } => "instance_not_found",
+            Self::PartnerNotFound(_) => "partner_not_found",
+            Self::OfferNotFound => "offer_not_found",
+            Self::OfferNotPending => "offer_not_pending",
+            Self::InvalidOffer(_) => "invalid_offer",
+            Self::WantedAdNotFound => "wanted_ad_not_found",
+            Self::WantedAdClosed => "wanted_ad_closed",
+            Self::WantedNoMatch => "wanted_no_match",
+            Self::WantedCriteriaMismatch(_) => "wanted_criteria_mismatch",
+            Self::InvalidWantedAd(_) => "invalid_wanted_ad",
+            Self::OtcDeskNotFound(_) => "otc_desk_not_found",
+            Self::OtcPriceOutOfRange => "otc_price_out_of_range",
+            Self::OtcMinTicket => "otc_min_ticket",
+            Self::OtcLimit(_) => "otc_limit",
+            Self::QuietDealNotFound => "quiet_deal_not_found",
+            Self::QuietDealNotPending => "quiet_deal_not_pending",
+            Self::QuietCoolingOff { .. } => "quiet_cooling_off",
+            Self::QuietLimit(_) => "quiet_limit",
+            Self::InvalidQuietDeal(_) => "invalid_quiet_deal",
+            Self::LotNotFound => "lot_not_found",
+            Self::LotNotOpen => "lot_not_open",
+            Self::LotBidTooLow { .. } => "lot_bid_too_low",
+            Self::LotSelfBid => "lot_self_bid",
+            Self::LotHasBids => "lot_has_bids",
+            Self::LotLimit { .. } => "lot_limit",
+            Self::InvalidLot(_) => "invalid_lot",
             Self::Domain(domain_err) => match domain_err {
                 DomainError::InvalidName(_) => "invalid_name",
                 DomainError::InvalidAvatar(_) => "invalid_avatar",

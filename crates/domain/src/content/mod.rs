@@ -11,6 +11,7 @@ pub mod contacts;
 pub mod crafting_config;
 pub mod provenance_config;
 pub mod vault_config;
+pub mod venue_config;
 
 use std::collections::BTreeMap;
 
@@ -33,6 +34,10 @@ pub use vault_config::{
     BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
     IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,
     VaultPricingConfig,
+};
+pub use venue_config::{
+    LotHouseConfig, QuietDepthConfig, QuietDeskConfig, QuietExposureConfig, QuietLeakConfig,
+    VenueFeesConfig,
 };
 
 /// File stems of the six content documents.

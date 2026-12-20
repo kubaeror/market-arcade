@@ -16,6 +16,10 @@ use crate::error::DomainError;
 use crate::money::{Bps, Micro, Money};
 
 pub use super::vault_config::{CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig};
+pub use super::venue_config::{
+    LotHouseConfig, QuietDepthConfig, QuietDeskConfig, QuietExposureConfig, QuietLeakConfig,
+    VenueFeesConfig,
+};
 
 /// Top-level `config.json` document (envelope plus Task 4 sections).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +47,8 @@ pub struct GameConfig {
     /// Default locker definitions and limits.
     pub lockers: LockerRules,
     /// Commission rates.
-    pub fees: FeeRules,
+    #[serde(default)]
+    pub fees: VenueFeesConfig,
     /// Market order-book anchors (Task 5).
     #[serde(default)]
     pub market: MarketConfig,
@@ -66,6 +71,12 @@ pub struct GameConfig {
     /// (Task 6).
     #[serde(default)]
     pub crafting: CraftingConfig,
+    /// Quiet Desk anchors (Task 7).
+    #[serde(default)]
+    pub quiet_desk: QuietDeskConfig,
+    /// Lot House anchors (Task 7).
+    #[serde(default)]
+    pub lot_house: LotHouseConfig,
 }
 
 /// `risk_caps` section (market order/basket limits and position guards).

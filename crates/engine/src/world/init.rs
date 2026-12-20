@@ -8,8 +8,9 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
-    CraftingConfig, DifficultyProfile, FeeTier, GameConfig, LockerRules, MarketConfig, PromoConfig,
-    ProvenanceConfig, ValuationConfig, VaultConfig,
+    CraftingConfig, DifficultyProfile, FeeTier, GameConfig, LockerRules, LotHouseConfig,
+    MarketConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig, ValuationConfig, VaultConfig,
+    VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -17,14 +18,19 @@ use domain::rng::RngState;
 use crate::catalog_index::CatalogIndex;
 use crate::contacts::build_contact_definitions;
 use crate::error::WorldError;
+use crate::exchange::{ExchangeState, OtcState};
 use crate::inventory::InventoryState;
+use crate::lots::LotsState;
 use crate::market::MarketState;
 use crate::mib::MibState;
+use crate::quiet::QuietState;
 use crate::subsystems::{
-    BotsState, CreditState, LeaguesState, LotsState, OfficeState, PredictionsState,
-    ProgressionState, QuietState, VaultState, WorldEventsState,
+    BotsState, CreditState, LeaguesState, OfficeState, PredictionsState, ProgressionState,
+    VaultState, WorldEventsState,
 };
 use crate::tape::TapeState;
+use crate::venues::VenueAccountsState;
+use crate::wanted::WantedState;
 
 use super::{DEFAULT_MAX_PROFILES, WORLD_SCHEMA_VERSION, World};
 
@@ -87,6 +93,15 @@ pub struct WorldRules {
     /// Container/trade-up/sticker/unique-pricing config.
     #[serde(default)]
     pub crafting: CraftingConfig,
+    /// Secondary-venue fees (Exchange/Wanted/OTC).
+    #[serde(default)]
+    pub fees: VenueFeesConfig,
+    /// Quiet Desk anchors.
+    #[serde(default)]
+    pub quiet_desk: QuietDeskConfig,
+    /// Lot House anchors.
+    #[serde(default)]
+    pub lot_house: LotHouseConfig,
 }
 
 const fn default_max_order_units() -> u64 {
@@ -249,6 +264,7 @@ pub struct SessionEnded {
 ///
 /// Returns [`WorldError`] when the config is invalid or the content pack is
 /// missing one of the twelve contacts.
+#[allow(clippy::too_many_lines)]
 pub fn initialize_new_world(
     catalog: &Catalog,
     content: &ContentBundle,
@@ -307,6 +323,9 @@ pub fn initialize_new_world(
         promos: config.promos.clone(),
         provenance: config.provenance.clone(),
         crafting: config.crafting.clone(),
+        fees: config.fees.clone(),
+        quiet_desk: config.quiet_desk.clone(),
+        lot_house: config.lot_house.clone(),
     };
     let contacts = build_contact_definitions(content)?;
     let catalog_index = CatalogIndex::from_catalog(catalog);
@@ -341,8 +360,12 @@ pub fn initialize_new_world(
         inventory: InventoryState::default(),
         mib: MibState::default(),
         active_trade_lock_multiplier_bps: None,
+        exchange: ExchangeState::default(),
+        otc: OtcState::default(),
+        wanted: WantedState::default(),
         quiet: QuietState::default(),
         lots: LotsState::default(),
+        venue_accounts: VenueAccountsState::default(),
         progression: ProgressionState::default(),
         world_events: WorldEventsState::default(),
         leagues: LeaguesState::default(),
@@ -352,6 +375,7 @@ pub fn initialize_new_world(
         catalog: catalog_index,
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
+    crate::exchange::seed_secondary_venues(&mut world)?;
     Ok(world)
 }
 
@@ -388,6 +412,15 @@ impl World {
         }
         if self.rules.crafting == CraftingConfig::default() {
             self.rules.crafting = config.crafting.clone();
+        }
+        if self.rules.fees == VenueFeesConfig::default() {
+            self.rules.fees = config.fees.clone();
+        }
+        if self.rules.quiet_desk == QuietDeskConfig::default() {
+            self.rules.quiet_desk = config.quiet_desk.clone();
+        }
+        if self.rules.lot_house == LotHouseConfig::default() {
+            self.rules.lot_house = config.lot_house.clone();
         }
         if self.catalog.skus.is_empty() {
             self.catalog = CatalogIndex::from_catalog(catalog);
@@ -426,5 +459,6 @@ impl World {
         if !self.vault.seeded {
             let _ = crate::vault::seed::seed_initial_vault(self, catalog);
         }
+        let _ = crate::exchange::seed_secondary_venues(self);
     }
 }

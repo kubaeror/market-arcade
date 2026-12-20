@@ -1,0 +1,138 @@
+//! Wanted Board queries: public detail with viewer match metadata and filters.
+
+use super::state::WantedAdView;
+use super::state::WantedStatus;
+use crate::error::WorldError;
+use crate::venues::StackLine;
+
+impl crate::world::World {
+    ///
+    /// # Errors
+    ///
+    /// Returns `wanted_ad_not_found` for unknown ids.
+    pub fn wanted_ad(&self, viewer: Option<&str>, ad_id: &str) -> Result<WantedAdView, WorldError> {
+        let ad = self
+            .wanted
+            .ads
+            .get(ad_id)
+            .ok_or(WorldError::WantedAdNotFound)?;
+        let match_units = viewer.map_or(0, |profile_id| {
+            self.wanted_matches_for_profile(profile_id, ad)
+                .into_iter()
+                .map(|item| item.qty)
+                .sum()
+        });
+        let for_you = match_units > 0
+            && ad.status == WantedStatus::Open
+            && ad.poster_profile_id.as_deref() != viewer;
+        Ok(WantedAdView {
+            ad: ad.clone(),
+            match_units,
+            for_you,
+        })
+    }
+
+    /// Lists Wanted ads with filters and viewer match counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured errors for invalid status filters.
+    pub fn wanted_ads(
+        &self,
+        viewer: Option<&str>,
+        filter: &WantedFilter,
+    ) -> Result<Vec<WantedAdView>, WorldError> {
+        if let Some(status) = &filter.status
+            && !matches!(
+                status.as_str(),
+                "open" | "filled" | "cancelled" | "expired" | "all"
+            )
+        {
+            return Err(WorldError::InvalidWantedAd(format!(
+                "unknown status filter `{status}`"
+            )));
+        }
+        let mut views = Vec::new();
+        for ad in self.wanted.ads.values() {
+            if let Some(status) = &filter.status
+                && status != "all"
+                && ad.status.as_str() != status
+            {
+                continue;
+            }
+            if let Some(sku) = &filter.sku
+                && ad.criteria.sku.as_deref() != Some(sku.as_str())
+            {
+                continue;
+            }
+            if let Some(base) = &filter.base_id
+                && ad.criteria.base_id.as_deref() != Some(base.as_str())
+            {
+                continue;
+            }
+            if let Some(poster) = &filter.poster
+                && ad.poster_kind != *poster
+                && ad.poster_id != *poster
+            {
+                continue;
+            }
+            if filter.mine {
+                let Some(viewer) = viewer else {
+                    return Ok(Vec::new());
+                };
+                if ad.poster_profile_id.as_deref() != Some(viewer) {
+                    continue;
+                }
+            }
+            let match_units = viewer.map_or(0, |profile_id| {
+                self.wanted_matches_for_profile(profile_id, ad)
+                    .into_iter()
+                    .map(|item| item.qty)
+                    .sum()
+            });
+            let for_you = match_units > 0
+                && ad.status == WantedStatus::Open
+                && ad.poster_profile_id.as_deref() != viewer;
+            if filter.for_you && !for_you {
+                continue;
+            }
+            views.push(WantedAdView {
+                ad: ad.clone(),
+                match_units,
+                for_you,
+            });
+        }
+        views.sort_by(|a, b| {
+            b.ad.created_at_ms
+                .cmp(&a.ad.created_at_ms)
+                .then_with(|| b.ad.id.cmp(&a.ad.id))
+        });
+        Ok(views)
+    }
+}
+
+/// Filters for Wanted Board queries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WantedFilter {
+    /// Status key (`open`, `filled`, `cancelled`, `expired`, `all`).
+    pub status: Option<String>,
+    /// Exact wanted SKU.
+    pub sku: Option<String>,
+    /// Wanted base item id.
+    pub base_id: Option<String>,
+    /// Poster kind or exact poster id.
+    pub poster: Option<String>,
+    /// Only ads the viewer can fulfill.
+    pub for_you: bool,
+    /// Only the viewer's own ads.
+    pub mine: bool,
+}
+
+/// Helper used by bots and tests to build a stack line.
+#[must_use]
+pub fn stack_line(sku: &str, qty: u64) -> StackLine {
+    StackLine {
+        sku: sku.to_string(),
+        qty,
+    }
+}

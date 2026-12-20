@@ -30,6 +30,7 @@ pub fn advance_ticks(world: &mut World, ticks: u64) {
         let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
             .unwrap_or(i64::MAX)
             .saturating_mul(tick_ms);
+        world.on_venues_tick(tick_end_ms);
         world.on_vault_tick(tick_end_ms);
         world.on_market_tick(tick_end_ms);
         world.ticks_processed = world.ticks_processed.saturating_add(1);

@@ -13,14 +13,6 @@ pub struct BotsState {}
 
 pub use crate::vault::state::VaultState;
 
-/// Quiet Desk state (Task 7).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QuietState {}
-
-/// Lot House bundles, auctions and liquidations (Task 7).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LotsState {}
-
 /// Quest, campaign, path and Armory progression (Task 8).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgressionState {}

@@ -14,16 +14,21 @@ use crate::catalog_index::CatalogIndex;
 use crate::codes::Code;
 use crate::contacts::ContactDefinition;
 use crate::error::WorldError;
+use crate::exchange::{ExchangeState, OtcState};
 use crate::inventory::InventoryState;
 use crate::ledger::LedgerEntry;
+use crate::lots::LotsState;
 use crate::market::MarketState;
 use crate::mib::MibState;
 use crate::profile::Profile;
+use crate::quiet::QuietState;
 use crate::subsystems::{
-    BotsState, CreditState, LeaguesState, LotsState, OfficeState, PredictionsState,
-    ProgressionState, QuietState, VaultState, WorldEventsState,
+    BotsState, CreditState, LeaguesState, OfficeState, PredictionsState, ProgressionState,
+    VaultState, WorldEventsState,
 };
 use crate::tape::TapeState;
+use crate::venues::VenueAccountsState;
+use crate::wanted::WantedState;
 
 mod codes;
 mod init;
@@ -116,12 +121,24 @@ pub struct World {
     /// the world rules default (10 000 bps = 1.0x).
     #[serde(default)]
     pub active_trade_lock_multiplier_bps: Option<u64>,
-    /// Quiet Desk placeholder.
+    /// Exchange offers and partner state.
+    #[serde(default)]
+    pub exchange: ExchangeState,
+    /// OTC block trade history.
+    #[serde(default)]
+    pub otc: OtcState,
+    /// Wanted Board ads and fills.
+    #[serde(default)]
+    pub wanted: WantedState,
+    /// Quiet Desk state.
     #[serde(default)]
     pub quiet: QuietState,
-    /// Lot House placeholder.
+    /// Lot House lots.
     #[serde(default)]
     pub lots: LotsState,
+    /// Finite non-profile actor accounts for secondary venues.
+    #[serde(default)]
+    pub venue_accounts: VenueAccountsState,
     /// Progression placeholder.
     #[serde(default)]
     pub progression: ProgressionState,

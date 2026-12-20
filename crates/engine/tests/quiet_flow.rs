@@ -1,0 +1,653 @@
+//! Task 7 Quiet Desk engine tests: Cipher gating, private indications,
+//! private settlement privacy (no tape/FVM/public signals), cut tiers,
+//! cost basis, limits, exposure/cooling-off, deterministic leaks, privacy
+//! access control and counterparty capital limits.
+
+#![allow(clippy::too_many_lines, clippy::similar_names)]
+
+mod common;
+
+use domain::enums::{ContactId, Difficulty, Wallet};
+use engine::WorldError;
+use engine::quiet::{
+    QuietDealRequest, QuietDealStatus, QuietHistoryFilter, QuietIndicationRequest,
+    QuietIndicationSide, QuietLeakTier,
+};
+use engine::venues::StackLine;
+use engine::world::World;
+
+const T0: i64 = 1_700_006_400_000;
+
+fn setup(name: &str) -> (World, String) {
+    let (mut world, _) = common::market_world(T0);
+    let id = world
+        .create_profile(name, Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, id)
+}
+
+fn unlock_cipher(world: &mut World, profile: &str, level: u8) {
+    let state = world
+        .profile_mut(profile)
+        .expect("profile")
+        .contacts
+        .get_mut(&ContactId::CipherNowak)
+        .expect("cipher");
+    state.unlocked = true;
+    state.level = level;
+}
+
+fn cheapest_stack(world: &World) -> String {
+    let mut skus: Vec<(String, i64)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable)
+        .map(|(id, meta)| (id.clone(), meta.seed_price_cents))
+        .collect();
+    skus.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    skus.first().expect("stackable sku").0.clone()
+}
+
+#[test]
+fn quiet_gate_indications_cut_basis_and_no_public_prints() {
+    let (mut world, alice) = setup("Alice");
+    let err = world.quiet_indications(&alice).expect_err("cipher locked");
+    assert!(matches!(err, WorldError::ContactLocked { .. }));
+    unlock_cipher(&mut world, &alice, 1);
+    let indications = world.quiet_indications(&alice).expect("indications");
+    assert!(indications.len() >= 5);
+    assert!(
+        indications
+            .iter()
+            .any(|indication| indication.side == QuietIndicationSide::Ask)
+    );
+    assert!(
+        indications
+            .iter()
+            .any(|indication| indication.side == QuietIndicationSide::Bid)
+    );
+    // Pick a quantity-1 ask indication (profile buys from counterparty).
+    let ask = indications
+        .iter()
+        .find(|indication| indication.side == QuietIndicationSide::Ask)
+        .expect("ask")
+        .clone();
+    let request = QuietIndicationRequest {
+        indication_id: ask.id.clone(),
+        qty: 1,
+        give_instances: Vec::new(),
+        give_stacks: Vec::new(),
+    };
+    let preview = world
+        .preview_quiet_indication(&alice, &request)
+        .expect("preview");
+    assert_eq!(preview.cut_bps, 400);
+    let expected_cut = engine::valuation::mul_div_sat(preview.receive_fvm_cents, 400, 10_000);
+    assert_eq!(preview.cut_cents, expected_cut);
+    assert_eq!(preview.profile_topup_cents, preview.receive_value_cents);
+    assert_eq!(
+        preview.profile_required_vault_cents,
+        preview.receive_value_cents + preview.cut_cents
+    );
+    let tape_before = world.tape.entries.clone();
+    let market_before = world.market.skus.get(&ask.sku).cloned();
+    let pending_before = world.mib.pending.clone();
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let cp_before = world.venue_balance(&format!("quiet_{}", ask.counterparty_id), Wallet::Vault);
+    let deal = world
+        .execute_quiet_indication(&alice, &request, T0)
+        .expect("execute indication");
+    assert_eq!(deal.status, QuietDealStatus::Settled);
+    let settlement = deal.settlement.clone().expect("settlement");
+    assert_eq!(settlement.cut_cents, preview.cut_cents);
+    assert_eq!(settlement.profile_topup_cents, preview.receive_value_cents);
+    // No public tape prints, no market state change and no MIB signals.
+    assert_eq!(world.tape.entries, tape_before);
+    assert_eq!(world.market.skus.get(&ask.sku).cloned(), market_before);
+    assert_eq!(world.mib.pending, pending_before);
+    // Vault balance and counterparty capital moved as expected.
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before - preview.receive_value_cents - preview.cut_cents
+    );
+    assert_eq!(
+        world.venue_balance(&format!("quiet_{}", ask.counterparty_id), Wallet::Vault),
+        cp_before + preview.receive_value_cents
+    );
+    // Received items carry 30m lock and cost basis = topup + cut.
+    let expected_basis = preview.receive_value_cents + preview.cut_cents;
+    if ask.stackable {
+        let stack = world
+            .owned_stacks(&alice)
+            .into_iter()
+            .find(|stack| stack.sku == ask.sku)
+            .expect("received stack");
+        assert_eq!(stack.qty, 1);
+        assert_eq!(stack.cost_basis_total_cents, expected_basis);
+        assert!(stack.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
+    } else {
+        let instance = world
+            .inventory
+            .instances
+            .values()
+            .find(|instance| instance.owner_id == alice && instance.sku == ask.sku)
+            .expect("received instance");
+        assert_eq!(instance.cost_basis_cents, expected_basis);
+        assert!(instance.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
+    }
+    // Private ledger/history own only.
+    let history = world.quiet_history(&alice).expect("history");
+    assert_eq!(history.len(), 1);
+    assert!(!history[0].leaked);
+    assert_eq!(history[0].cut_bps, 400);
+    let exposure = world.quiet_exposure(&alice).expect("exposure");
+    assert!(exposure.exposure > 0);
+    // Another profile cannot read the deal or history (privacy).
+    let bob = world
+        .create_profile("Bob", Difficulty::Casual, None, T0)
+        .expect("bob")
+        .id;
+    let err = world.quiet_history(&bob).expect_err("bob locked");
+    assert!(matches!(err, WorldError::ContactLocked { .. }));
+    unlock_cipher(&mut world, &bob, 1);
+    assert!(world.quiet_history(&bob).expect("bob history").is_empty());
+    let err = world.quiet_deal(&bob, &deal.id).expect_err("foreign deal");
+    assert!(matches!(err, WorldError::QuietDealNotFound));
+    let bob_deals = world
+        .quiet_deals(&bob, &QuietHistoryFilter::default())
+        .expect("bob deals");
+    assert!(bob_deals.is_empty());
+}
+
+#[test]
+fn quiet_bid_indication_sell_and_cut_tiers_by_trust() {
+    let (mut world, alice) = setup("Alice");
+    unlock_cipher(&mut world, &alice, 3);
+    let indications = world.quiet_indications(&alice).expect("indications");
+    let bid = indications
+        .iter()
+        .find(|indication| indication.side == QuietIndicationSide::Bid)
+        .expect("bid")
+        .clone();
+    let qty = bid.qty_remaining.min(2);
+    world
+        .mint_stack(&alice, &bid.sku, qty + 2, 100, "test", None, None)
+        .expect("mint");
+    let request = QuietIndicationRequest {
+        indication_id: bid.id.clone(),
+        qty,
+        give_instances: Vec::new(),
+        give_stacks: vec![StackLine {
+            sku: bid.sku.clone(),
+            qty,
+        }],
+    };
+    let preview = world
+        .preview_quiet_indication(&alice, &request)
+        .expect("preview");
+    // Trust 3 cut is 300 bps.
+    assert_eq!(preview.cut_bps, 300);
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let deal = world
+        .execute_quiet_indication(&alice, &request, T0)
+        .expect("execute");
+    assert_eq!(deal.status, QuietDealStatus::Settled);
+    let settlement = deal.settlement.expect("settlement");
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before + preview.give_value_cents - preview.cut_cents
+    );
+    let basis_removed = domain::money::mul_div_half_up(
+        100,
+        i64::try_from(qty).unwrap_or(1),
+        i64::try_from(qty + 2).unwrap_or(1),
+    )
+    .unwrap_or(0);
+    assert_eq!(
+        settlement.realized_pnl_cents,
+        preview.give_value_cents - basis_removed
+    );
+    assert!(world.tape.entries.is_empty());
+    // Trust 5 cut preview is 200 bps.
+    unlock_cipher(&mut world, &alice, 5);
+    let indications = world.quiet_indications(&alice).expect("indications 5");
+    let bid = indications
+        .iter()
+        .find(|indication| indication.side == QuietIndicationSide::Bid)
+        .expect("bid 5");
+    world
+        .mint_stack(&alice, &bid.sku, 1, 0, "test", None, None)
+        .expect("mint");
+    let preview = world
+        .preview_quiet_indication(
+            &alice,
+            &QuietIndicationRequest {
+                indication_id: bid.id.clone(),
+                qty: 1,
+                give_instances: Vec::new(),
+                give_stacks: vec![StackLine {
+                    sku: bid.sku.clone(),
+                    qty: 1,
+                }],
+            },
+        )
+        .expect("preview 5");
+    assert_eq!(preview.cut_bps, 200);
+}
+
+#[test]
+fn quiet_builder_counter_accept_cancel_limits_and_cooling_off() {
+    let (mut world, alice) = setup("Alice");
+    unlock_cipher(&mut world, &alice, 1);
+    let _ = world.quiet_indications(&alice).expect("seed books");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("counterparty")
+        .clone();
+    let holdings = world.quiet_counterparty_holdings(&cp.id);
+    let (sku, _qty) = holdings
+        .iter()
+        .find(|(sku, qty)| **qty >= 2 && sku.ends_with("_stack"))
+        .map(|(sku, qty)| (sku.clone(), *qty))
+        .expect("counterparty stack");
+    let receive_fvm = world.venue_unit_fvm_cents(&sku, None);
+    let archetype = cp.archetype;
+    let receive_pct = archetype.default_receive_pct_bps();
+    let receive_value = engine::valuation::mul_div_sat(receive_fvm, receive_pct, 10_000);
+    let margin = archetype.margin_bps();
+    let required = engine::valuation::mul_div_sat(receive_value, 10_000 + margin, 10_000);
+    // Offer 80% of required: within the 25% counter window.
+    let low_topup = required * 80 / 100;
+    let request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        receive_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        profile_topup_cents: low_topup,
+        ..QuietDealRequest::default()
+    };
+    let preview = world.preview_quiet_deal(&alice, &request).expect("preview");
+    assert_eq!(preview.decision, engine::quiet::QuietDecision::Counter);
+    assert!(preview.counter_profile_topup_cents.unwrap_or(0) > low_topup);
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let countered = world
+        .create_quiet_deal(&alice, &request, T0)
+        .expect("countered");
+    assert_eq!(countered.status, QuietDealStatus::Countered);
+    assert!(countered.escrow.is_some());
+    // Escrow locked topup + cut out of available balance.
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before - low_topup - preview.cut_cents
+    );
+    // Cancel releases escrow fully.
+    let cancelled = world
+        .cancel_quiet_deal(&alice, &countered.id, T0)
+        .expect("cancel");
+    assert_eq!(cancelled.status, QuietDealStatus::Cancelled);
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before
+    );
+    // Accept the counteroffer: extra top-up is debited at settlement.
+    let countered2 = world
+        .create_quiet_deal(&alice, &request, T0)
+        .expect("countered2");
+    let counter_topup = countered2
+        .counter_profile_topup_cents
+        .expect("counter topup");
+    let accepted = world
+        .accept_quiet_deal(&alice, &countered2.id, T0)
+        .expect("accept counter");
+    assert_eq!(accepted.status, QuietDealStatus::Settled);
+    let settlement = accepted.settlement.expect("settlement");
+    assert_eq!(settlement.profile_topup_cents, counter_topup);
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before - counter_topup - preview.cut_cents
+    );
+    let stack = world
+        .owned_stacks(&alice)
+        .into_iter()
+        .find(|stack| stack.sku == sku)
+        .expect("received stack");
+    assert_eq!(
+        stack.cost_basis_total_cents,
+        counter_topup + preview.cut_cents
+    );
+    // Counterparty capital is finite: drain it and ensure an oversized deal fails.
+    let actor = cp.actor_id.clone();
+    if let Some(account) = world.venue_accounts.accounts.get_mut(&actor) {
+        account.vault_cents = 0;
+    }
+    let drain_request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        receive_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        profile_topup_cents: required,
+        counterparty_topup_cents: 100,
+        ..QuietDealRequest::default()
+    };
+    let err = world
+        .create_quiet_deal(&alice, &drain_request, T0)
+        .expect_err("counterparty capital");
+    assert!(matches!(err, WorldError::QuietLimit(_)));
+    // Limits: depth per SKU/counterparty/day rejects quantity 25 at trust 1.
+    let depth_request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        receive_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 25,
+        }],
+        profile_topup_cents: required * 25,
+        ..QuietDealRequest::default()
+    };
+    let err = world
+        .preview_quiet_deal(&alice, &depth_request)
+        .expect_err("depth limit");
+    assert!(matches!(err, WorldError::QuietLimit(_)));
+    // Cooling-off blocks new deals until decay below resume threshold.
+    {
+        let day = u64::try_from(world.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
+        let state = world
+            .quiet
+            .exposures
+            .get_mut(&alice)
+            .expect("exposure entry");
+        state.exposure = 86;
+        state.cooling_off = true;
+        state.last_decay_day = day;
+    }
+    let err = world
+        .preview_quiet_deal(&alice, &request)
+        .expect_err("cooling off");
+    assert!(matches!(err, WorldError::QuietCoolingOff { .. }));
+    // 5 game days of decay at 4/day brings 86 down to 66 (< 70 resume).
+    world.advance_ticks(288 * 5 + 1);
+    let exposure = world.quiet_exposure(&alice).expect("exposure");
+    assert!(exposure.exposure < 70);
+    assert!(!exposure.cooling_off);
+    let _ = world.preview_quiet_deal(&alice, &request).expect("resumed");
+}
+
+fn fake_indication_trade(
+    world: &mut World,
+    profile: &str,
+    counterparty_id: &str,
+    sku: &str,
+) -> engine::quiet::QuietDeal {
+    world.quiet.depth_usage.clear();
+    let request = QuietDealRequest {
+        counterparty_id: Some(counterparty_id.to_string()),
+        give_stacks: vec![StackLine {
+            sku: sku.to_string(),
+            qty: 1,
+        }],
+        give_pct_bps: Some(9_000),
+        ..QuietDealRequest::default()
+    };
+    world
+        .create_quiet_deal(profile, &request, T0)
+        .expect("fake quiet trade")
+}
+
+fn force_leak_at_exposure(
+    world: &mut World,
+    profile: &str,
+    counterparty_id: &str,
+    sku: &str,
+    exposure_before: i64,
+    max_trades: usize,
+) -> (engine::quiet::QuietDeal, engine::quiet::QuietLeak) {
+    world
+        .mint_stack(profile, sku, max_trades as u64 + 4, 1, "test", None, None)
+        .expect("mint");
+    let day = u64::try_from(world.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
+    for _ in 0..max_trades {
+        {
+            let state = world
+                .quiet
+                .exposures
+                .entry(profile.to_string())
+                .or_default();
+            state.exposure = exposure_before;
+            state.cooling_off = false;
+            state.last_decay_day = day;
+        }
+        let deal = fake_indication_trade(world, profile, counterparty_id, sku);
+        if let Some(settlement) = &deal.settlement
+            && let Some(leak_id) = &settlement.leak_id
+        {
+            let leak = world
+                .quiet
+                .leaks
+                .iter()
+                .find(|leak| &leak.id == leak_id)
+                .expect("leak record")
+                .clone();
+            return (deal, leak);
+        }
+    }
+    panic!("expected a deterministic leak within {max_trades} trades");
+}
+
+#[test]
+fn quiet_exposure_leak_tiers_deterministic_rng_privacy_and_terms_worsen() {
+    let (mut world, alice) = setup("Alice");
+    unlock_cipher(&mut world, &alice, 1);
+    let _ = world.quiet_indications(&alice).expect("seed books");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("counterparty")
+        .clone();
+    let sku = cheapest_stack(&world);
+    world
+        .mint_stack(&alice, &sku, 1, 1, "test", None, None)
+        .expect("mint preview stack");
+    // Leak chance formula visible in preview: base 500 + 100 per point over 50.
+    {
+        let day = u64::try_from(world.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
+        let state = world.quiet.exposures.entry(alice.clone()).or_default();
+        state.exposure = 75;
+        state.cooling_off = false;
+        state.last_decay_day = day;
+    }
+    let request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        give_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        give_pct_bps: Some(9_000),
+        ..QuietDealRequest::default()
+    };
+    let preview = world.preview_quiet_deal(&alice, &request).expect("preview");
+    assert!(preview.exposure_after > 75);
+    let expected_chance = 500 + (preview.exposure_after - 50).max(0) * 100;
+    assert_eq!(preview.leak_chance_bps, expected_chance.min(10_000));
+
+    // Rumor tier at low exposure (<35 after).
+    let (_deal_r, leak_r) = force_leak_at_exposure(&mut world, &alice, &cp.id, &sku, 20, 400);
+    assert_eq!(leak_r.tier, QuietLeakTier::Rumor);
+    assert!(leak_r.profile_id.is_none());
+    assert!(leak_r.body.contains(&sku));
+    assert!(leak_r.body.contains("quietly"));
+    // Whale Watch tier at medium exposure.
+    let (_deal_w, leak_w) = force_leak_at_exposure(&mut world, &alice, &cp.id, &sku, 50, 400);
+    assert_eq!(leak_w.tier, QuietLeakTier::WhaleWatch);
+    assert!(leak_w.profile_id.is_none());
+    // Exposé tier at high exposure; names profile, emits leak/rumor/attention
+    // and a partial reference drift hook without a tape print.
+    let tape_before = world.tape.entries.clone();
+    let reference_before = world.sku_fvm_cents(&sku);
+    let (_deal_e, leak_e) = force_leak_at_exposure(&mut world, &alice, &cp.id, &sku, 80, 400);
+    assert_eq!(leak_e.tier, QuietLeakTier::Expose);
+    assert_eq!(leak_e.profile_id.as_deref(), Some(alice.as_str()));
+    assert!(leak_e.headline.contains("Exposé"));
+    assert!(leak_e.reference_drift_bps != 0);
+    assert_eq!(world.tape.entries, tape_before);
+    assert!(
+        world
+            .mib
+            .pending
+            .iter()
+            .any(|signal| matches!(signal, engine::mib::MibSignal::LeakSignal { .. }))
+    );
+    assert!(
+        world
+            .mib
+            .pending
+            .iter()
+            .any(|signal| matches!(signal, engine::mib::MibSignal::RumorSignal { .. }))
+    );
+    assert!(
+        world
+            .mib
+            .pending
+            .iter()
+            .any(|signal| matches!(signal, engine::mib::MibSignal::AttentionSignal { .. }))
+    );
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        engine::mib::MibSignal::ExternalFlow { delta_bps, .. } if *delta_bps != 0
+    )));
+    // Terms worsen after leaks (penalty accrued).
+    let exposure = world.quiet_exposure(&alice).expect("exposure");
+    assert!(exposure.penalty_bps > 0);
+    assert!(exposure.leak_count >= 3);
+    // Applying the drift via market tick moves the reference without prints.
+    world.advance_ticks(1);
+    let reference_after = world.sku_fvm_cents(&sku);
+    assert_ne!(reference_before, reference_after);
+    assert_eq!(world.tape.entries, tape_before);
+
+    // Determinism: identical fresh world + same sequence yields the same leak.
+    let (mut world2, alice2) = setup("Alice");
+    unlock_cipher(&mut world2, &alice2, 1);
+    let _ = world2.quiet_indications(&alice2).expect("seed books");
+    let cp2 = world2
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("counterparty")
+        .clone();
+    let sku2 = cheapest_stack(&world2);
+    let (_deal_e2, leak_e2) = force_leak_at_exposure(&mut world2, &alice2, &cp2.id, &sku2, 80, 400);
+    // Re-run world1's first leak at exposure 20 deterministically: check same
+    // tier/trade data in both worlds for the high exposure setup.
+    assert_eq!(leak_e2.tier, QuietLeakTier::Expose);
+    assert_eq!(leak_e2.sku, leak_e.sku);
+    assert_eq!(leak_e2.qty, leak_e.qty);
+    assert_eq!(leak_e2.pct_bps, leak_e.pct_bps);
+    assert_eq!(leak_e2.reference_drift_bps, leak_e.reference_drift_bps);
+}
+
+#[test]
+fn quiet_counterparty_initiated_offer_cut_paid_by_counterparty_and_ticket_cap() {
+    let (mut world, alice) = setup("Alice");
+    unlock_cipher(&mut world, &alice, 1);
+    let _ = world.quiet_indications(&alice).expect("seed books");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("counterparty")
+        .clone();
+    let sku = cheapest_stack(&world);
+    world
+        .mint_stack(&alice, &sku, 1, 50, "test", None, None)
+        .expect("mint");
+    let request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        give_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        give_pct_bps: Some(9_000),
+        ..QuietDealRequest::default()
+    };
+    let incoming = world
+        .create_incoming_quiet_offer(&alice, &request, T0)
+        .expect("incoming quiet offer");
+    assert_eq!(incoming.status, QuietDealStatus::PendingProfile);
+    assert_eq!(incoming.initiator, "counterparty");
+    let profile_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let cp_before = world.venue_balance(&cp.actor_id, Wallet::Vault);
+    let cut = engine::valuation::mul_div_sat(incoming.give_fvm_cents, 400, 10_000);
+    let accepted = world
+        .accept_quiet_deal(&alice, &incoming.id, T0)
+        .expect("accept incoming quiet");
+    assert_eq!(accepted.status, QuietDealStatus::Settled);
+    let settlement = accepted.settlement.expect("settlement");
+    // Counterparty initiated the deal so it pays the Cipher cut; profile
+    // cost basis for received nothing is 0, and Vault Balance is unaffected.
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        profile_before
+    );
+    assert_eq!(
+        world.venue_balance(&cp.actor_id, Wallet::Vault),
+        cp_before - cut
+    );
+    assert_eq!(
+        settlement.realized_pnl_cents,
+        settlement.give_value_cents - 50
+    );
+    assert!(world.tape.entries.is_empty());
+
+    // Ticket cap by trust for unique items: trust 1 allows 20% of estimated
+    // float (25 units) = 5 units per SKU ticket, even though depth is 20.
+    let unique_sku = world
+        .quiet_counterparty_holdings(&cp.id)
+        .keys()
+        .find(|sku| !sku.ends_with("_stack"))
+        .cloned()
+        .expect("counterparty unique");
+    let mut ids: Vec<String> = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == cp.actor_id && instance.sku == unique_sku)
+        .map(|instance| instance.id.clone())
+        .collect();
+    while ids.len() < 6 {
+        let id = world
+            .mint_instance(
+                &cp.actor_id,
+                &unique_sku,
+                100_000,
+                None,
+                None,
+                100,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint extra unique");
+        ids.push(id);
+    }
+    ids.truncate(6);
+    let ticket_request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        receive_instances: ids,
+        profile_topup_cents: 10_000_000,
+        ..QuietDealRequest::default()
+    };
+    let err = world
+        .preview_quiet_deal(&alice, &ticket_request)
+        .expect_err("ticket cap");
+    assert!(matches!(err, WorldError::QuietLimit(_)));
+}

@@ -1,0 +1,293 @@
+//! Lot House bids, anti-snipe, buy-now, watchers and expiry tick hook.
+
+use super::settle::LotPayment;
+use super::state::{Lot, LotBid, LotBidStatus, LotKind, LotStatus, LotView};
+use crate::error::WorldError;
+use crate::ledger::LedgerKind;
+
+impl crate::world::World {
+    /// Places a bid on a Collector Auction or Liquidation lot, escrowing the
+    /// full amount in Vault Balance. Outbid bidders are refunded immediately.
+    /// Bids in the final 5 game minutes extend the lot by 5 minutes (max 6).
+    ///
+    /// # Errors
+    ///
+    /// Returns structured lot/bid/access/funds errors.
+    #[allow(clippy::too_many_lines)]
+    pub fn place_lot_bid(
+        &mut self,
+        profile_id: &str,
+        lot_id: &str,
+        amount_cents: i64,
+        now_ms: i64,
+    ) -> Result<Lot, WorldError> {
+        let profile = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
+        let lot = self
+            .lots
+            .lots
+            .get(lot_id)
+            .cloned()
+            .ok_or(WorldError::LotNotFound)?;
+        if !lot.is_live() {
+            return Err(WorldError::LotNotOpen);
+        }
+        if self.world_time_ms >= lot.end_at_ms {
+            let _ = self.settle_due_lot(lot_id, self.world_time_ms);
+            return Err(WorldError::LotNotOpen);
+        }
+        if lot.kind == LotKind::BundleBuyNow {
+            return Err(WorldError::InvalidLot(
+                "bundle lots are buy-now only".to_string(),
+            ));
+        }
+        self.require_lot_access(profile_id, &lot)?;
+        if lot.owner_id == profile_id || lot.owner_profile_id.as_deref() == Some(profile_id) {
+            return Err(WorldError::LotSelfBid);
+        }
+        let minimum = self.lot_min_next_bid(&lot);
+        if amount_cents < minimum {
+            return Err(WorldError::LotBidTooLow {
+                minimum_cents: minimum,
+            });
+        }
+        let previous = lot
+            .highest_bid_id
+            .as_deref()
+            .and_then(|id| lot.bids.iter().find(|bid| bid.id == id).cloned());
+        let same_bidder = previous
+            .as_ref()
+            .is_some_and(|bid| bid.bidder_id == profile_id && bid.status == LotBidStatus::Active);
+        let balance = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .balances
+            .vault_cents;
+        if same_bidder {
+            let prev_amount = previous.as_ref().map_or(0, |bid| bid.amount_cents);
+            if balance.saturating_add(prev_amount) < amount_cents {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: amount_cents,
+                    available_cents: balance.saturating_add(prev_amount),
+                });
+            }
+            if let Some(prev) = &previous {
+                self.refund_lot_bidder(profile_id, prev.amount_cents, lot_id, now_ms);
+            }
+            self.lock_profile_vault_escrow(
+                profile_id,
+                amount_cents,
+                LedgerKind::LotSettlement,
+                Some(lot.id.clone()),
+                "Lot bid escrow",
+                now_ms,
+            )?;
+        } else {
+            if balance < amount_cents {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: amount_cents,
+                    available_cents: balance,
+                });
+            }
+            self.lock_profile_vault_escrow(
+                profile_id,
+                amount_cents,
+                LedgerKind::LotSettlement,
+                Some(lot.id.clone()),
+                "Lot bid escrow",
+                now_ms,
+            )?;
+            if let Some(prev) = &previous
+                && prev.status == LotBidStatus::Active
+            {
+                self.refund_lot_bidder(&prev.bidder_id, prev.amount_cents, lot_id, now_ms);
+            }
+        }
+        let bid_serial = self.lots.next_bid_serial;
+        self.lots.next_bid_serial = bid_serial.saturating_add(1);
+        let bid = LotBid {
+            id: format!("bid_{bid_serial:06}"),
+            bidder_id: profile_id.to_string(),
+            amount_cents,
+            at_ms: self.world_time_ms,
+            status: LotBidStatus::Active,
+        };
+        let mut stored = self
+            .lots
+            .lots
+            .get(lot_id)
+            .cloned()
+            .ok_or(WorldError::LotNotFound)?;
+        if let Some(prev_id) = stored.highest_bid_id.clone()
+            && let Some(prev) = stored.bids.iter_mut().find(|b| b.id == prev_id)
+        {
+            prev.status = LotBidStatus::Outbid;
+        }
+        stored.bids.push(bid.clone());
+        stored.highest_bid_id = Some(bid.id.clone());
+        stored.highest_bidder_id = Some(profile_id.to_string());
+        stored.highest_bid_cents = Some(amount_cents);
+        stored.current_price_cents = amount_cents;
+        stored.min_increment_cents = self.lot_min_increment(amount_cents);
+        let config = self.rules.lot_house.clone();
+        let remaining_ms = stored.end_at_ms.saturating_sub(self.world_time_ms);
+        if remaining_ms > 0
+            && remaining_ms <= i64::try_from(config.anti_snipe_window_ms).unwrap_or(300_000)
+            && stored.extensions < config.anti_snipe_max_extensions
+        {
+            stored.end_at_ms = stored
+                .end_at_ms
+                .saturating_add(i64::try_from(config.anti_snipe_window_ms).unwrap_or(300_000));
+            stored.extensions = stored.extensions.saturating_add(1);
+        }
+        self.lots.lots.insert(lot_id.to_string(), stored.clone());
+        self.revision = self.revision.saturating_add(1);
+        let _ = now_ms;
+        Ok(stored)
+    }
+
+    /// Buys a Bundle lot or exercises an auction/liquidation `Buy now`
+    /// immediately, refunding any standing highest bidder.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured lot/access/funds errors.
+    pub fn buy_lot_now(
+        &mut self,
+        profile_id: &str,
+        lot_id: &str,
+        now_ms: i64,
+    ) -> Result<Lot, WorldError> {
+        let profile = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
+        let lot = self
+            .lots
+            .lots
+            .get(lot_id)
+            .cloned()
+            .ok_or(WorldError::LotNotFound)?;
+        if !lot.is_live() {
+            return Err(WorldError::LotNotOpen);
+        }
+        if self.world_time_ms >= lot.end_at_ms {
+            let _ = self.settle_due_lot(lot_id, self.world_time_ms);
+            return Err(WorldError::LotNotOpen);
+        }
+        if lot.owner_id == profile_id || lot.owner_profile_id.as_deref() == Some(profile_id) {
+            return Err(WorldError::LotSelfBid);
+        }
+        let (price_cents, refund_leader) = match lot.kind {
+            LotKind::BundleBuyNow => (lot.price_cents.unwrap_or(lot.start_price_cents), false),
+            LotKind::CollectorAuction => {
+                let Some(price) = lot.buy_now_cents else {
+                    return Err(WorldError::InvalidLot(
+                        "this auction has no buy-now price".to_string(),
+                    ));
+                };
+                (price, true)
+            }
+            LotKind::Liquidation => {
+                self.require_lot_access(profile_id, &lot)?;
+                let Some(price) = lot.buy_now_cents else {
+                    return Err(WorldError::InvalidLot(
+                        "this liquidation lot has no buy-now price".to_string(),
+                    ));
+                };
+                (price, true)
+            }
+        };
+        let balance = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .balances
+            .vault_cents;
+        if balance < price_cents {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: price_cents,
+                available_cents: balance,
+            });
+        }
+        if refund_leader {
+            self.refund_highest_bid(lot_id, now_ms);
+        }
+        self.settle_lot_internal(
+            lot_id,
+            profile_id,
+            price_cents,
+            LotPayment::DirectDebit,
+            now_ms,
+        )
+    }
+
+    /// Adds or removes a lot watcher for a profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured profile/lot errors.
+    pub fn set_lot_watch(
+        &mut self,
+        profile_id: &str,
+        lot_id: &str,
+        watching: bool,
+    ) -> Result<LotView, WorldError> {
+        if self.profile(profile_id).is_none() {
+            return Err(WorldError::ProfileNotFound);
+        }
+        let exists = self.lots.lots.contains_key(lot_id);
+        if !exists {
+            return Err(WorldError::LotNotFound);
+        }
+        let changed = {
+            let lot = self
+                .lots
+                .lots
+                .get_mut(lot_id)
+                .ok_or(WorldError::LotNotFound)?;
+            if watching {
+                lot.watchers.insert(profile_id.to_string())
+            } else {
+                lot.watchers.remove(profile_id)
+            }
+        };
+        if changed {
+            self.revision = self.revision.saturating_add(1);
+        }
+        self.lot_detail(Some(profile_id), lot_id)
+    }
+
+    /// Tick hook: deterministic lot expiry and auction/liquidation settlement.
+    pub(crate) fn tick_lots(&mut self, tick_end_ms: i64) {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        if self.lots.last_tick_index == Some(tick_index) {
+            return;
+        }
+        self.lots.last_tick_index = Some(tick_index);
+        let now = self.world_time_ms.max(tick_end_ms);
+        let mut due: Vec<String> = self
+            .lots
+            .lots
+            .values()
+            .filter(|lot| lot.status == LotStatus::Live && lot.end_at_ms <= now)
+            .map(|lot| lot.id.clone())
+            .collect();
+        due.sort();
+        for lot_id in due {
+            let _ = self.settle_due_lot(&lot_id, now);
+        }
+    }
+
+    /// Convenience helper to list active lots for a profile (used by tests).
+    #[must_use]
+    pub fn lot_snapshot(&self, lot_id: &str) -> Option<Lot> {
+        self.lots.lots.get(lot_id).cloned()
+    }
+}

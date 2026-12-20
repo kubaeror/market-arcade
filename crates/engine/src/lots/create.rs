@@ -1,0 +1,468 @@
+//! Lot House creation: bundle lots, consignment auctions, liquidation hook,
+//! listing fees, item escrow, cancellation and helper calculations.
+
+use std::collections::BTreeSet;
+
+use domain::enums::ContactId;
+
+use super::state::{BundlePreview, CreateBundleRequest, Lot, LotItem, LotKind, LotStatus};
+use crate::error::WorldError;
+use crate::venues::StackLine;
+
+/// Iris contact for Collector Auctions consignment.
+pub const CONSIGNMENT_CONTACT_IRIS: ContactId = ContactId::IrisChen;
+/// Iris perk name.
+pub const CONSIGNMENT_PERK_IRIS: &str = "Collector Circle";
+/// Mira contact for Collector Auctions consignment.
+pub const CONSIGNMENT_CONTACT_MIRA: ContactId = ContactId::MiraOkafor;
+/// Mira perk name.
+pub const CONSIGNMENT_PERK_MIRA: &str = "Showcase Brokerage";
+/// Elias contact for liquidation lots.
+pub const LIQUIDATION_CONTACT: ContactId = ContactId::EliasWard;
+/// Elias preview perk.
+pub const LIQUIDATION_PREVIEW_PERK: &str = "Lot Previews";
+/// Elias large-lot perk.
+pub const LIQUIDATION_BID_PERK: &str = "Liquidation Auctions";
+/// Max small liquidation lot positions accessible with Lot Previews only.
+pub const SMALL_LIQUIDATION_POSITIONS: usize = 3;
+
+pub(super) fn validate_text(field: &str, value: &str, max_chars: usize) -> Result<(), WorldError> {
+    if value.chars().count() > max_chars {
+        return Err(WorldError::InvalidLot(format!(
+            "{field} is too long (max {max_chars} characters)"
+        )));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(WorldError::InvalidLot(format!(
+            "{field} must not contain control characters"
+        )));
+    }
+    if value.contains('<') || value.contains('>') {
+        return Err(WorldError::InvalidLot(format!(
+            "{field} must be plain text without HTML"
+        )));
+    }
+    Ok(())
+}
+
+impl crate::world::World {
+    /// Checks Iris L3 OR Mira L4 consignment access from `contacts.json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured `contact_locked` or `trust_too_low` errors.
+    pub fn require_consignment_access(&self, profile_id: &str) -> Result<(), WorldError> {
+        let iris = self.require_contact_service(
+            profile_id,
+            CONSIGNMENT_CONTACT_IRIS,
+            CONSIGNMENT_PERK_IRIS,
+        );
+        if iris.is_ok() {
+            return Ok(());
+        }
+        let mira = self.require_contact_service(
+            profile_id,
+            CONSIGNMENT_CONTACT_MIRA,
+            CONSIGNMENT_PERK_MIRA,
+        );
+        if mira.is_ok() {
+            return Ok(());
+        }
+        let iris_err = iris.err();
+        let mira_err = mira.err();
+        let is_unlocked_err = |err: &WorldError| matches!(err, WorldError::TrustTooLow { .. });
+        if let Some(err) = iris_err.as_ref()
+            && is_unlocked_err(err)
+        {
+            return Err(err.clone());
+        }
+        if let Some(err) = mira_err.as_ref()
+            && is_unlocked_err(err)
+        {
+            return Err(err.clone());
+        }
+        Err(iris_err.unwrap_or(WorldError::ContactLocked {
+            contact: CONSIGNMENT_CONTACT_IRIS.as_str().to_string(),
+        }))
+    }
+
+    /// Required Elias trust level to preview a liquidation lot's contents.
+    #[must_use]
+    pub fn liquidation_preview_requirement(&self) -> u8 {
+        self.contact_service_requirement(LIQUIDATION_CONTACT, LIQUIDATION_PREVIEW_PERK)
+    }
+
+    /// Required Elias trust level to bid/buy a liquidation lot (small lots use
+    /// preview access; larger lots require Liquidation Auctions).
+    #[must_use]
+    pub fn liquidation_bid_requirement(&self, lot: &Lot) -> u8 {
+        if lot.position_count() <= SMALL_LIQUIDATION_POSITIONS {
+            self.contact_service_requirement(LIQUIDATION_CONTACT, LIQUIDATION_PREVIEW_PERK)
+        } else {
+            self.contact_service_requirement(LIQUIDATION_CONTACT, LIQUIDATION_BID_PERK)
+        }
+    }
+
+    /// Whether a viewer can preview liquidation contents.
+    #[must_use]
+    pub fn can_preview_liquidation(&self, viewer: Option<&str>, lot: &Lot) -> bool {
+        if lot.kind != LotKind::Liquidation {
+            return true;
+        }
+        let Some(viewer) = viewer else {
+            return false;
+        };
+        let (level, unlocked) = self.contact_level(viewer, LIQUIDATION_CONTACT);
+        unlocked && level >= self.liquidation_preview_requirement()
+    }
+
+    /// Validates bidding/buying access to a lot (public for bundles/auctions,
+    /// Elias-gated for liquidations).
+    ///
+    /// # Errors
+    ///
+    /// Returns structured `contact_locked`/`trust_too_low` errors.
+    pub fn require_lot_access(&self, profile_id: &str, lot: &Lot) -> Result<(), WorldError> {
+        if lot.kind != LotKind::Liquidation {
+            return Ok(());
+        }
+        if lot.position_count() <= SMALL_LIQUIDATION_POSITIONS {
+            self.require_contact_service(profile_id, LIQUIDATION_CONTACT, LIQUIDATION_PREVIEW_PERK)
+                .map(|_| ())
+        } else {
+            self.require_contact_service(profile_id, LIQUIDATION_CONTACT, LIQUIDATION_BID_PERK)
+                .map(|_| ())
+        }
+    }
+
+    pub(super) fn active_lot_count(&self, profile_id: &str) -> usize {
+        self.lots
+            .lots
+            .values()
+            .filter(|lot| {
+                lot.status == LotStatus::Live && lot.owner_profile_id.as_deref() == Some(profile_id)
+            })
+            .count()
+    }
+
+    pub(super) fn validate_lot_item_inputs(
+        &self,
+        owner_id: &str,
+        instances: &[String],
+        stacks: &[StackLine],
+    ) -> Result<(), WorldError> {
+        if instances.is_empty() && stacks.is_empty() {
+            return Err(WorldError::InvalidLot(
+                "lot must contain at least one item".to_string(),
+            ));
+        }
+        let now = self.world_time_ms;
+        let mut seen = BTreeSet::new();
+        for id in instances {
+            if !seen.insert(id.as_str()) {
+                return Err(WorldError::InvalidLot(format!(
+                    "duplicate instance id `{id}`"
+                )));
+            }
+            let Some(instance) = self.inventory.instances.get(id) else {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: id.clone(),
+                });
+            };
+            if instance.owner_id != owner_id || instance.is_escrowed() {
+                return Err(WorldError::InsufficientItems {
+                    sku: instance.sku.clone(),
+                    requested: 1,
+                    available: 0,
+                });
+            }
+            if instance.is_locked(now) {
+                return Err(WorldError::ItemLocked {
+                    item_id: id.clone(),
+                    unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                });
+            }
+        }
+        let mut stack_totals = std::collections::BTreeMap::<String, u64>::new();
+        for line in stacks {
+            if line.qty == 0 {
+                return Err(WorldError::InvalidQty(
+                    "stack line quantity must be positive".to_string(),
+                ));
+            }
+            let Some(meta) = self.catalog.sku(&line.sku) else {
+                return Err(WorldError::InvalidSku(line.sku.clone()));
+            };
+            if !meta.stackable {
+                return Err(WorldError::InvalidLot(format!(
+                    "`{}` is not stackable",
+                    line.sku
+                )));
+            }
+            *stack_totals.entry(line.sku.clone()).or_insert(0) += line.qty;
+        }
+        for (sku, qty) in stack_totals {
+            let plan = self.plan_sell(owner_id, &sku, true, qty, None)?;
+            if plan.qty() != qty {
+                return Err(WorldError::InsufficientItems {
+                    sku,
+                    requested: qty,
+                    available: 0,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Escrows item inputs into lot positions.
+    pub(super) fn escrow_lot_items(
+        &mut self,
+        owner_id: &str,
+        lot_id: &str,
+        instances: &[String],
+        stacks: &[StackLine],
+    ) -> Result<Vec<LotItem>, WorldError> {
+        let marker = format!("lot:{lot_id}");
+        let mut items = Vec::new();
+        for id in instances {
+            let sku = {
+                let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
+                    WorldError::InstanceNotFound {
+                        instance_id: id.clone(),
+                    }
+                })?;
+                instance.escrow_order_id = Some(marker.clone());
+                instance.sku.clone()
+            };
+            items.push(LotItem {
+                kind: "instance".to_string(),
+                instance_id: Some(id.clone()),
+                sku,
+                qty: 1,
+                cost_basis_cents: 0,
+            });
+        }
+        for line in stacks {
+            let plan = self.plan_sell(owner_id, &line.sku, true, line.qty, None)?;
+            let takes = match plan {
+                crate::inventory::SellPlan::Stacks(takes) => takes,
+                crate::inventory::SellPlan::Instances(_) => Vec::new(),
+            };
+            let basis: i64 = takes.iter().map(|take| take.cost_basis_cents).sum();
+            self.apply_stack_plan(owner_id, &line.sku, &takes)?;
+            items.push(LotItem {
+                kind: "stack".to_string(),
+                instance_id: None,
+                sku: line.sku.clone(),
+                qty: line.qty,
+                cost_basis_cents: basis,
+            });
+        }
+        Ok(items)
+    }
+
+    /// Returns escrowed items to the lot owner (cancel/unsold).
+    pub(super) fn return_lot_items(&mut self, lot: &Lot, now_ms: i64) {
+        let marker = format!("lot:{}", lot.id);
+        let mut stack_lots = Vec::new();
+        for item in &lot.items {
+            if item.kind == "instance" {
+                if let Some(id) = &item.instance_id
+                    && let Some(instance) = self.inventory.instances.get_mut(id)
+                {
+                    if instance.escrow_order_id.as_deref() == Some(marker.as_str()) {
+                        instance.escrow_order_id = None;
+                    }
+                    if instance.owner_id == lot.owner_id {
+                        instance.acquired_at_ms = now_ms.max(self.world_time_ms);
+                    }
+                }
+            } else {
+                stack_lots.push(crate::inventory::StackLot {
+                    sku: item.sku.clone(),
+                    qty: item.qty,
+                    cost_basis_cents: item.cost_basis_cents,
+                });
+            }
+        }
+        if !stack_lots.is_empty() {
+            self.return_stack_lots(&lot.owner_id, &stack_lots, "lot_return");
+        }
+        if self.profile(&lot.owner_id).is_some() {
+            let _ = self.refresh_profile_inventory_fvm(&lot.owner_id);
+        }
+    }
+
+    /// Computes FVM total for bundle input lines.
+    #[must_use]
+    pub fn bundle_fvm_total(&self, instances: &[String], stacks: &[StackLine]) -> i64 {
+        self.venue_fvm_for_lines(instances, stacks)
+    }
+
+    /// Previews suggested bundle price, FVM sum and duration.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation errors for malformed input.
+    pub fn preview_bundle_lot(
+        &self,
+        request: &CreateBundleRequest,
+    ) -> Result<BundlePreview, WorldError> {
+        let config = &self.rules.lot_house;
+        let min_days = config
+            .bundle_duration_days
+            .first()
+            .copied()
+            .unwrap_or(1)
+            .max(1);
+        let max_days = config
+            .bundle_duration_days
+            .last()
+            .copied()
+            .unwrap_or(14)
+            .max(min_days);
+        if request.duration_days < min_days || request.duration_days > max_days {
+            return Err(WorldError::InvalidLot(format!(
+                "bundle duration must be {min_days}..={max_days} game days"
+            )));
+        }
+        if request.instances.is_empty() && request.stacks.is_empty() {
+            return Err(WorldError::InvalidLot(
+                "bundle must contain at least one item".to_string(),
+            ));
+        }
+        let fvm = self.bundle_fvm_total(&request.instances, &request.stacks);
+        let discount_bps = {
+            let range = &config.bundle_suggested_discount_range_bps;
+            let lo = range.first().copied().unwrap_or(8_500);
+            let hi = range.last().copied().unwrap_or(9_500);
+            u64::midpoint(lo, hi)
+        };
+        let suggested = crate::valuation::mul_div_sat(
+            fvm,
+            i64::try_from(discount_bps).unwrap_or(9_000),
+            10_000,
+        );
+        let unit_count = u64::try_from(request.instances.len())
+            .unwrap_or(0)
+            .saturating_add(request.stacks.iter().map(|line| line.qty).sum::<u64>());
+        let warning = if request.price_cents > 0 && fvm > 0 {
+            let ratio = crate::valuation::mul_div_sat(request.price_cents, 10_000, fvm);
+            if ratio > 14_000 {
+                Some("price is far above the FVM sum".to_string())
+            } else if ratio < 5_000 {
+                Some("price is far below the FVM sum".to_string())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        Ok(BundlePreview {
+            fvm_total_cents: fvm,
+            suggested_price_cents: suggested.max(1),
+            suggested_discount_bps: i64::try_from(discount_bps).unwrap_or(9_000),
+            item_count: request.instances.len() + request.stacks.len(),
+            unit_count,
+            duration_ms: i64::try_from(request.duration_days)
+                .unwrap_or(1)
+                .saturating_mul(86_400_000),
+            price_warning: warning,
+        })
+    }
+
+    /// Creates a Bundle Buy-Now lot (escrows items, no listing fee).
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation/ownership/lock/limit errors.
+    pub fn create_bundle_lot(
+        &mut self,
+        profile_id: &str,
+        request: &CreateBundleRequest,
+        now_ms: i64,
+    ) -> Result<Lot, WorldError> {
+        let _ = self.preview_bundle_lot(request)?;
+        if request.price_cents <= 0 {
+            return Err(WorldError::InvalidPrice(
+                "bundle price must be positive".to_string(),
+            ));
+        }
+        validate_text("title", &request.title, 80)?;
+        validate_text("description", &request.description, 400)?;
+        let profile = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
+        let max_active = usize::from(self.rules.lot_house.max_active_lots_per_profile);
+        if self.active_lot_count(profile_id) >= max_active {
+            return Err(WorldError::LotLimit {
+                max: self.rules.lot_house.max_active_lots_per_profile,
+            });
+        }
+        self.validate_lot_item_inputs(profile_id, &request.instances, &request.stacks)?;
+        let serial = self.lots.next_lot_serial;
+        self.lots.next_lot_serial = serial.saturating_add(1);
+        let id = format!("lot_{serial:06}");
+        let items = self.escrow_lot_items(profile_id, &id, &request.instances, &request.stacks)?;
+        let duration_ms = i64::try_from(request.duration_days)
+            .unwrap_or(1)
+            .saturating_mul(86_400_000);
+        let lot = Lot {
+            id: id.clone(),
+            kind: LotKind::BundleBuyNow,
+            status: LotStatus::Live,
+            owner_id: profile_id.to_string(),
+            owner_profile_id: Some(profile_id.to_string()),
+            title: request.title.trim().to_string(),
+            description: request.description.trim().to_string(),
+            items,
+            price_cents: Some(request.price_cents),
+            start_price_cents: request.price_cents,
+            reserve_price_cents: None,
+            buy_now_cents: Some(request.price_cents),
+            current_price_cents: request.price_cents,
+            min_increment_cents: 0,
+            highest_bid_id: None,
+            highest_bidder_id: None,
+            highest_bid_cents: None,
+            created_at_ms: self.world_time_ms,
+            end_at_ms: self.world_time_ms.saturating_add(duration_ms),
+            extensions: 0,
+            bids: Vec::new(),
+            watchers: BTreeSet::new(),
+            listing_fee_cents: 0,
+            source: "bundle".to_string(),
+            reason: None,
+            settlement: None,
+            closed_at_ms: None,
+        };
+        self.lots.lots.insert(id, lot.clone());
+        self.revision = self.revision.saturating_add(1);
+        let _ = now_ms;
+        Ok(lot)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn lot_min_increment(&self, price_cents: i64) -> i64 {
+        let config = &self.rules.lot_house;
+        let pct = crate::valuation::mul_div_sat(
+            price_cents.max(0),
+            i64::try_from(config.min_bid_increment_percent_bps).unwrap_or(200),
+            10_000,
+        );
+        config.min_bid_increment_base_cents.max(1).max(pct)
+    }
+
+    /// Minimum next bid for auction/liquidation lots.
+    #[must_use]
+    pub fn lot_min_next_bid(&self, lot: &Lot) -> i64 {
+        match lot.highest_bid_cents {
+            Some(highest) => highest.saturating_add(self.lot_min_increment(highest)),
+            None => lot.start_price_cents,
+        }
+    }
+}
