@@ -1,7 +1,5 @@
 //! League views and combined leaderboard.
 
-use std::collections::BTreeMap;
-
 use super::super::content::FirmProfile;
 use super::{LEAGUE_WEEK_MS, league_score_cents};
 use super::{
@@ -176,14 +174,6 @@ impl World {
         if participant_type != Some("profiles") {
             let mut firms: Vec<&FirmProfile> = self.leagues.content.firms.iter().collect();
             firms.sort_by(|a, b| a.id.cmp(&b.id));
-            let mut current_week_profiles_by_division: BTreeMap<String, Vec<String>> =
-                BTreeMap::new();
-            for membership in self.leagues.league.memberships.values() {
-                current_week_profiles_by_division
-                    .entry(membership.division_id.clone())
-                    .or_default()
-                    .push(membership.profile_id.clone());
-            }
             for firm in firms {
                 if self.leagues.bankrupt_firms.contains(&firm.id) {
                     continue;
@@ -248,7 +238,6 @@ impl World {
                     week_score_cents: week_score,
                     external_inflow_cents: 0,
                 });
-                let _ = &current_week_profiles_by_division;
             }
         }
         items.sort_by(|a, b| {

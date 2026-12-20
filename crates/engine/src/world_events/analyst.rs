@@ -99,6 +99,25 @@ impl World {
             .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS)
     }
 
+    /// Deterministic analyst expected 7-day return in bps for one analyst, SKU
+    /// and day (public/past data only; used by tests and research hooks).
+    #[must_use]
+    pub fn analyst_expected_return_bps(
+        &self,
+        sku: &str,
+        day: u64,
+        analyst_id: &str,
+    ) -> Option<i64> {
+        self.catalog.sku(sku)?;
+        let analyst = self
+            .leagues
+            .content
+            .analysts
+            .iter()
+            .find(|analyst| analyst.id == analyst_id)?;
+        Some(self.analyst_expected_bps(sku, day, analyst))
+    }
+
     /// Computes one SKU consensus purely from current/past public data.
     #[must_use]
     pub fn compute_analyst_consensus(
@@ -107,7 +126,7 @@ impl World {
         day: u64,
         updated_at_ms: i64,
     ) -> Option<ConsensusSnapshot> {
-        let _ = self.catalog.sku(sku)?;
+        self.catalog.sku(sku)?;
         let reference = self.market.skus.get(sku).map_or_else(
             || self.sku_fvm_cents(sku),
             |state| state.reference_price_cents.max(1),
@@ -307,7 +326,6 @@ impl World {
                 related_id: Some(format!("day:{day}")),
             });
         }
-        let _ = now_ms;
     }
 
     /// Tick hook keeps analyst state aligned with the current day lazily.
@@ -380,13 +398,17 @@ impl World {
         if consensus_map.is_empty() {
             return GazetteAnalystDesk::default();
         }
-        let mut total = 0i64;
+        let mut expected_changes: Vec<i64> = Vec::with_capacity(consensus_map.len());
         let mut ranked: Vec<(i64, String)> = Vec::new();
         for snapshot in consensus_map.values() {
-            total = total.saturating_add(snapshot.expected_change_bps);
+            expected_changes.push(snapshot.expected_change_bps);
             ranked.push((snapshot.expected_change_bps, snapshot.sku.clone()));
         }
-        let median_change_bps = total / i64::try_from(consensus_map.len().max(1)).unwrap_or(1);
+        expected_changes.sort_unstable();
+        let median_change_bps = expected_changes
+            .get(expected_changes.len() / 2)
+            .copied()
+            .unwrap_or(0);
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         let bullish_symbols: Vec<String> = ranked
             .iter()
@@ -408,7 +430,7 @@ impl World {
             bullish_symbols,
             bearish_symbols,
             summary: format!(
-                "Across {} covered SKUs the median 7-day analyst target is {} versus current reference. Bot sentiment: {} bullish, {} bearish, {} neutral ({} firms polled). No target is guaranteed; models carry noise and lag.",
+                "Across {} covered SKUs the median 7-day expected change is {} versus current reference. Bot sentiment: {} bullish, {} bearish, {} neutral ({} firms polled). No target is guaranteed; models carry noise and lag.",
                 consensus_map.len(),
                 super::news::format_pct_bps(median_change_bps),
                 super::news::format_pct_bps(poll.bullish_bps),

@@ -156,7 +156,7 @@ impl World {
         let cover_headline = cover_article.map_or_else(
             || {
                 format!(
-                    "The Vault Gazette issue #{issue_number}: V730 at {:.2} ({})",
+                    "The Vault Gazette issue #{issue_number}: V730 at {} ({})",
                     format_index_micros(index_summary.index_value_micros),
                     format_pct_bps(index_summary.change_7d_bps)
                 )
@@ -166,7 +166,7 @@ impl World {
         let cover_lead = cover_article.map_or_else(
             || {
                 format!(
-                    "Weekly edition covering week {issue_number}: V730 index at {:.2}, 24h volume {}.",
+                    "Weekly edition covering week {issue_number}: V730 index at {}, 24h volume {}.",
                     format_index_micros(index_summary.index_value_micros),
                     format_usd(index_summary.volume_gross_cents)
                 )
@@ -175,7 +175,7 @@ impl World {
         );
         let biggest_print = top_prints.first();
         let cover_body = format!(
-            "{} Week {issue_number} closed with the V730 index at {:.2} ({}) on 24h public volume of {}. Top headline: {}. Largest print: {}. League tables, armory review, rival watch and firm reports inside.",
+            "{} Week {issue_number} closed with the V730 index at {} ({}) on 24h public volume of {}. Top headline: {}. Largest print: {}. League tables, armory review, rival watch and firm reports inside.",
             cover_lead,
             format_index_micros(index_summary.index_value_micros),
             format_pct_bps(index_summary.change_7d_bps),

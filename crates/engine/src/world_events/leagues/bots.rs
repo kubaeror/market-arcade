@@ -231,10 +231,10 @@ impl World {
         &self,
         membership: &LeagueMembership,
         snapshot: &WeekSnapshot,
-        reported_week: u64,
+        _reported_week: u64,
         net_worth_override: Option<i64>,
         external_override: Option<i64>,
-        now_ms: i64,
+        _now_ms: i64,
     ) -> (LeagueRow, bool) {
         let profile = self.profile(&membership.profile_id);
         let name = profile.map_or_else(|| membership.profile_id.clone(), |p| p.name.clone());
@@ -293,7 +293,6 @@ impl World {
             end_net_worth_cents: end_net_worth,
             rival: false,
         };
-        let _ = (reported_week, now_ms);
         (row, active)
     }
 

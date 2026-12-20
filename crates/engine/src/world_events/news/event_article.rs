@@ -86,17 +86,16 @@ impl World {
                 event.effects.market_fee_cut_bps, event.effects.exchange_fee_cut_bps
             ));
         }
-        if event.effects.trade_lock_multiplier_bps != 10_000 {
+        let trade_lock_bps = event.effects.effective_trade_lock_multiplier_bps();
+        if trade_lock_bps != 10_000 {
             body_parts.push(format!(
-                "Trade lock multiplier is now {} bps ({}x).",
-                event.effects.trade_lock_multiplier_bps,
-                self.trade_lock_multiplier_bps()
+                "Trade lock multiplier is now {trade_lock_bps} bps."
             ));
         }
-        if event.effects.leak_chance_multiplier_bps > 10_000 {
+        let leak_multiplier_bps = event.effects.effective_leak_chance_multiplier_bps();
+        if leak_multiplier_bps > 10_000 {
             body_parts.push(format!(
-                "Quiet Desk leak chances are multiplied by {} bps during the investigation.",
-                event.effects.leak_chance_multiplier_bps
+                "Quiet Desk leak chances are multiplied by {leak_multiplier_bps} bps during the investigation."
             ));
         }
         body_parts.push(format!(

@@ -178,7 +178,12 @@ async fn calendar_news_gazette_wires_route_flow_and_get_reads_are_read_only() {
     let bad_channel = get(&app, "/api/wires?channel=nope").await;
     assert_eq!(bad_channel.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad_channel.json["error"]["code"], "invalid_channel");
-    let _ = get_cookie(&app, "/api/news?category=rumours", &cookie).await;
+    assert_eq!(
+        get_cookie(&app, "/api/news?category=rumours", &cookie)
+            .await
+            .status,
+        StatusCode::OK
+    );
     let filtered = get(
         &app,
         "/api/news?channel=newsroom_headlines&page=1&per_page=5",
@@ -408,7 +413,7 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
 
 #[tokio::test]
 async fn league_join_leave_leaderboard_and_auth() {
-    let (app, state) = test_app(93).await;
+    let (app, _state) = test_app(93).await;
     let alice = create_profile(&app, "Alice", "standard").await;
     let (cookie, _) = select_profile(&app, &alice, false).await;
     let before_view = get(&app, "/api/league").await;
@@ -462,5 +467,4 @@ async fn league_join_leave_leaderboard_and_auth() {
     let leave_again = post(&app, "/api/league/leave", Some(&cookie), json!({})).await;
     assert_eq!(leave_again.status, StatusCode::CONFLICT);
     assert_eq!(leave_again.json["error"]["code"], "not_in_league");
-    let _ = state;
 }

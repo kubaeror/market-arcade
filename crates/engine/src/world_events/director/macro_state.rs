@@ -96,7 +96,6 @@ impl World {
             .collect();
         let mut state = MacroState::default();
         let mut lock_acc = 10_000i64;
-        let mut leak_acc = 10_000i64;
         let mut market_cut = 0i64;
         let mut exchange_cut = 0i64;
         let mut external_uplift = 0i64;
@@ -116,21 +115,10 @@ impl World {
                 external_uplift =
                     external_uplift.saturating_add(effect.external_demand_multiplier_bps - 10_000);
             }
-            if effect.trade_lock_multiplier_bps > 0 {
-                lock_acc = crate::valuation::mul_div_sat(
-                    lock_acc,
-                    effect.trade_lock_multiplier_bps,
-                    10_000,
-                )
-                .clamp(1_000, 100_000);
-            }
-            if effect.leak_chance_multiplier_bps > 0 {
-                leak_acc = crate::valuation::mul_div_sat(
-                    leak_acc,
-                    effect.leak_chance_multiplier_bps,
-                    10_000,
-                )
-                .clamp(10_000, 50_000);
+            let trade_lock_bps = effect.effective_trade_lock_multiplier_bps();
+            if trade_lock_bps != 10_000 {
+                lock_acc = crate::valuation::mul_div_sat(lock_acc, trade_lock_bps, 10_000)
+                    .clamp(1_000, 100_000);
             }
             market_cut = market_cut.saturating_add(effect.market_fee_cut_bps);
             exchange_cut = exchange_cut.saturating_add(effect.exchange_fee_cut_bps);

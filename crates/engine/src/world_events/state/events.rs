@@ -186,7 +186,7 @@ impl WorldEvent {
 }
 
 /// Concrete channels applied by an event instance.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventEffects {
     #[serde(default)]
     pub attention_bps: i64,
@@ -218,6 +218,49 @@ pub struct EventEffects {
 
 const fn ten_thousand() -> i64 {
     10_000
+}
+
+impl Default for EventEffects {
+    fn default() -> Self {
+        Self {
+            attention_bps: 0,
+            demand_bps: 0,
+            reference_shock_bps: 0,
+            external_demand_multiplier_bps: 0,
+            trade_lock_multiplier_bps: 10_000,
+            market_fee_cut_bps: 0,
+            exchange_fee_cut_bps: 0,
+            leak_chance_multiplier_bps: 10_000,
+            supply_injected_qty: 0,
+            liquidity_condition: None,
+            promo_ids: Vec::new(),
+            flags: Vec::new(),
+            extra_ints: BTreeMap::new(),
+        }
+    }
+}
+
+impl EventEffects {
+    /// Effective trade-lock multiplier in bps; `0` from legacy snapshots is
+    /// treated as the neutral `10_000` (1.0x).
+    #[must_use]
+    pub const fn effective_trade_lock_multiplier_bps(&self) -> i64 {
+        if self.trade_lock_multiplier_bps > 0 {
+            self.trade_lock_multiplier_bps
+        } else {
+            10_000
+        }
+    }
+
+    /// Effective Quiet leak-chance multiplier in bps; `0` is neutral `10_000`.
+    #[must_use]
+    pub const fn effective_leak_chance_multiplier_bps(&self) -> i64 {
+        if self.leak_chance_multiplier_bps > 0 {
+            self.leak_chance_multiplier_bps
+        } else {
+            10_000
+        }
+    }
 }
 
 /// Aggregate macro modifiers readable by engine/server and Task 11 bots.

@@ -154,6 +154,9 @@ impl World {
         self.push_event(event.clone());
         if announce {
             self.apply_event_instance(&event.id);
+            if let Some(updated) = self.world_events.active_event(&event.id).cloned() {
+                let _ = self.publish_event_article(&updated, now_ms);
+            }
         }
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);

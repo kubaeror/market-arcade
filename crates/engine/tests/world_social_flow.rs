@@ -8,8 +8,9 @@ mod common;
 use std::collections::BTreeMap;
 
 use domain::enums::{Difficulty, ObjectiveKind};
+use engine::market::requests::OrderRequest;
 use engine::progression::events::ProgressEvent;
-use engine::progression::time::{DAY_MS, week_index};
+use engine::progression::time::{DAY_MS, day_index, week_index};
 use engine::tape::TapePrintInput;
 use engine::world::{World, initialize_new_world};
 use engine::world_events::analyst::{ANALYST_NOISE_BPS, ANALYST_TARGET_BOUND_BPS};
@@ -127,15 +128,28 @@ fn rivals_assign_deterministically_from_public_data_only() {
             .iter()
             .any(|action| action.kind == "outbid")
     );
-    // Bankrupt rival frees slot and writes obituary.
+    // Bankrupt rival frees slot and writes exactly one obituary/wire even if
+    // the hook is repeated.
     a.record_firm_bankruptcy(&ids_a[0], 2, T0);
     assert!(a.leagues.bankrupt_firms.contains(&ids_a[0]));
-    assert!(
+    let obituary_count = a
+        .world_events
+        .obituaries
+        .iter()
+        .filter(|obituary| obituary.firm_id == ids_a[0])
+        .count();
+    let wire_count = a.world_events.wires.len();
+    assert_eq!(obituary_count, 1);
+    a.record_firm_bankruptcy(&ids_a[0], 2, T0 + 100);
+    assert_eq!(
         a.world_events
             .obituaries
             .iter()
-            .any(|obituary| obituary.firm_id == ids_a[0])
+            .filter(|obituary| obituary.firm_id == ids_a[0])
+            .count(),
+        1
     );
+    assert_eq!(a.world_events.wires.len(), wire_count);
     let reassigned = a.ensure_rivals_for_profile(&alice_a, T0);
     assert!(
         reassigned
@@ -306,7 +320,8 @@ fn analyst_consensus_is_deterministic_bounded_and_ignores_private_or_future_data
     let again = world.analyst_consensus_list(now);
     assert_eq!(items, again);
     let mut other = new_world(); // fresh world with same seed, same time
-    let _ = profile(&mut other, "Alice");
+    let other_alice = profile(&mut other, "Alice");
+    assert_eq!(other_alice, alice);
     let other_items = other.analyst_consensus_list(now);
     assert_eq!(items, other_items);
     for item in &items {
@@ -331,11 +346,29 @@ fn analyst_consensus_is_deterministic_bounded_and_ignores_private_or_future_data
             let diff_bps = (estimate.target_cents - item.current_price_cents) * 10_000
                 / item.current_price_cents.max(1);
             assert!(diff_bps.abs() <= ANALYST_TARGET_BOUND_BPS + 1);
-            let _ = ANALYST_NOISE_BPS;
         }
     }
     // Private profile data / future scheduled events cannot influence consensus.
     let sample_sku = items[0].sku.clone();
+    // Deterministic analyst noise is bounded by ANALYST_NOISE_BPS / 2 plus lag
+    // across seeds (market state is identical before any tick).
+    let other_seed = new_world_at(T0, 731);
+    let day = day_index(now);
+    for analyst in &world.leagues.content.analysts {
+        let a = world
+            .analyst_expected_return_bps(&sample_sku, day, &analyst.id)
+            .expect("expected return");
+        let b = other_seed
+            .analyst_expected_return_bps(&sample_sku, day, &analyst.id)
+            .expect("expected return other seed");
+        let max_seed_difference = 2 * (ANALYST_NOISE_BPS / 2 + 120) + 2;
+        assert!(
+            (a - b).abs() <= max_seed_difference,
+            "analyst {} diff {a} vs {b} exceeds noise bound {max_seed_difference}",
+            analyst.id
+        );
+        assert!(a.abs() <= ANALYST_TARGET_BOUND_BPS);
+    }
     let before = world
         .analyst_consensus_for_sku(&sample_sku, now)
         .expect("snapshot");
@@ -365,7 +398,16 @@ fn analyst_consensus_is_deterministic_bounded_and_ignores_private_or_future_data
     let desk = world.analyst_gazette_desk(day_now);
     assert!(desk.sample_size > 0);
     assert!(!desk.summary.is_empty());
-    let _ = alice;
+    let mut expected_changes: Vec<i64> = world
+        .analyst_consensus_list(day_now)
+        .iter()
+        .map(|snapshot| snapshot.expected_change_bps)
+        .collect();
+    expected_changes.sort_unstable();
+    assert_eq!(
+        desk.median_change_bps,
+        expected_changes[expected_changes.len() / 2]
+    );
 }
 
 #[test]
@@ -785,4 +827,205 @@ fn league_season_awards_once_leaderboard_join_leave_and_gazette_table() {
             .map_or(0, Vec::len),
         trophies_before
     );
+}
+
+#[test]
+fn league_tick_path_settles_real_trade_net_worth_change_active_and_promotes() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Alice");
+    let bob = profile(&mut world, "Bob");
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents <= 5_000)
+        .min_by_key(|(_, meta)| meta.seed_price_cents)
+        .map(|(id, _)| id.clone())
+        .expect("cheap unique sku");
+    let meta = world.catalog.sku(&sku).expect("meta").clone();
+    let instance = world
+        .mint_instance(
+            &alice,
+            &sku,
+            meta.min_float_micro.unwrap_or(0),
+            meta.wear.clone(),
+            meta.edition.clone(),
+            1_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint instance");
+    world
+        .refresh_profile_inventory_fvm(&alice)
+        .expect("refresh alice fvm");
+    let joined = world.join_league(&alice, T0).expect("join");
+    assert_eq!(joined.division_id, "bronze");
+    let start_snapshot = joined.current.clone().expect("snapshot");
+    // Bob is a non-league counterparty funded as test setup; Alice sells her
+    // item to him through the real Market fill engine during the week.
+    world.profile_mut(&bob).expect("bob").balances.market_cents = 5_000_000;
+    let price = 2_000_000i64;
+    let sell = world
+        .place_order(
+            &alice,
+            &OrderRequest {
+                kind: "limit".into(),
+                side: "sell".into(),
+                sku: sku.clone(),
+                price_cents: Some(price),
+                qty: 1,
+                instance_ids: Some(vec![instance.clone()]),
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("sell rests");
+    assert!(sell.trades.is_empty());
+    let buy = world
+        .place_order(
+            &bob,
+            &OrderRequest {
+                kind: "limit".into(),
+                side: "buy".into(),
+                sku: sku.clone(),
+                price_cents: Some(price),
+                qty: 1,
+                ..OrderRequest::default()
+            },
+            T0 + 1_000,
+        )
+        .expect("buy fills");
+    assert!(!buy.trades.is_empty());
+    world
+        .refresh_profile_inventory_fvm(&alice)
+        .expect("refresh alice fvm after fill");
+    let end_net_worth = world.league_profile_net_worth_cents(&alice);
+    assert!(
+        end_net_worth > start_snapshot.net_worth_cents,
+        "real trade must change net worth during the week"
+    );
+    assert_eq!(
+        start_snapshot.external_inflow_cents,
+        world.league_profile_external_inflows_cents(&alice)
+    );
+    // Cross the week boundary through the real tick path.
+    let boundary = T0 + 7 * DAY_MS;
+    world.world_time_ms = boundary - TICK;
+    world.advance_ticks(1);
+    let record = world
+        .leagues
+        .league
+        .weeks
+        .get(&week_index(T0))
+        .expect("week settled through on_world_events_tick");
+    let bronze = record.divisions.get("bronze").expect("bronze result");
+    let row = bronze
+        .rows
+        .iter()
+        .find(|row| row.participant_id == alice)
+        .expect("alice row");
+    assert_eq!(
+        row.status, "active",
+        "profile with a real trade must be active"
+    );
+    assert!(row.delta_net_worth_cents > 0);
+    assert_eq!(
+        row.delta_net_worth_cents,
+        end_net_worth - start_snapshot.net_worth_cents
+    );
+    assert_eq!(row.score_cents, row.delta_net_worth_cents);
+    assert!(
+        bronze.promotions.contains(&alice),
+        "top-25% profile promoted"
+    );
+    assert!(bronze.top_reward_ids.contains(&alice));
+    let membership = world
+        .leagues
+        .league
+        .memberships
+        .get(&alice)
+        .expect("membership");
+    assert_eq!(membership.division_id, "silver");
+    assert_eq!(
+        membership.current.as_ref().expect("snapshot").week_index,
+        week_index(T0) + 1
+    );
+    // Repeating the same tick is idempotent (no duplicate settlement).
+    let weeks_len = world.leagues.league.weeks.len();
+    let revision = world.revision;
+    world.on_world_events_tick(boundary + TICK);
+    assert_eq!(world.leagues.league.weeks.len(), weeks_len);
+    assert_eq!(world.revision, revision);
+    // Catching up multiple week boundaries directly settles each missed week
+    // once and advances the snapshot/membership consistently.
+    let current_week = week_index(world.world_time_ms);
+    let target = i64::try_from(current_week + 2).expect("target week") * LEAGUE_WEEK_MS;
+    world.world_time_ms = target;
+    world.on_week_boundary(target);
+    assert!(world.leagues.league.weeks.contains_key(&(current_week)));
+    assert!(world.leagues.league.weeks.contains_key(&(current_week + 1)));
+    assert_eq!(
+        world
+            .leagues
+            .league
+            .memberships
+            .get(&alice)
+            .and_then(|membership| membership.current.as_ref())
+            .map(|snapshot| snapshot.week_index),
+        Some(current_week + 2)
+    );
+    let settled = world.leagues.league.weeks.len();
+    world.on_week_boundary(target);
+    assert_eq!(world.leagues.league.weeks.len(), settled);
+}
+
+#[test]
+fn league_day_boundary_before_week_settlement_preserves_ended_snapshot() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Alice");
+    let joined = world.join_league(&alice, T0).expect("join");
+    let start_nw = joined.current.expect("snapshot").net_worth_cents;
+    world
+        .profile_mut(&alice)
+        .expect("profile")
+        .balances
+        .market_cents += 25_000;
+    world.note_league_activity(&alice, 1);
+    let boundary = T0 + 7 * DAY_MS;
+    world.world_time_ms = boundary;
+    // Simulate a direct caller invoking day boundary before week boundary.
+    world.on_day_boundary(boundary);
+    assert_eq!(
+        world
+            .leagues
+            .league
+            .memberships
+            .get(&alice)
+            .and_then(|membership| membership.current.as_ref())
+            .map(|snapshot| snapshot.week_index),
+        Some(week_index(T0)),
+        "day boundary must not overwrite the ended week snapshot"
+    );
+    world.on_week_boundary(boundary);
+    let record = world
+        .leagues
+        .league
+        .weeks
+        .get(&week_index(T0))
+        .expect("settled week");
+    let row = record
+        .divisions
+        .get("bronze")
+        .expect("bronze")
+        .rows
+        .iter()
+        .find(|row| row.participant_id == alice)
+        .expect("row");
+    assert_eq!(row.status, "active");
+    assert_eq!(
+        row.delta_net_worth_cents,
+        world.league_profile_net_worth_cents(&alice) - start_nw
+    );
+    assert!(row.score_cents > 0);
 }

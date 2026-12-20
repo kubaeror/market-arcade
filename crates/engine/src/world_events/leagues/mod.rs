@@ -321,7 +321,9 @@ impl World {
             .map(|(id, _)| id)
     }
 
-    /// Updates current-week peak/low watermarks and ensures snapshots exist.
+    /// Updates current-week peak/low watermarks and initializes missing
+    /// snapshots. Never overwrites an ended week's snapshot before settlement;
+    /// week rollover is owned by `league_settle_week`.
     pub fn league_on_day_boundary(&mut self, now_ms: i64) {
         let week = week_index(now_ms);
         let season_weeks = u64::from(self.season_weeks());
@@ -333,15 +335,17 @@ impl World {
                 .memberships
                 .get(&profile_id)
                 .and_then(|membership| membership.current.clone());
-            let needs_init = snapshot
-                .as_ref()
-                .is_none_or(|snapshot| snapshot.week_index < week);
-            if needs_init {
+            let Some(snapshot) = snapshot else {
                 let fresh = self.league_snapshot(&profile_id, week, now_ms);
                 if let Some(membership) = self.leagues.league.memberships.get_mut(&profile_id) {
                     membership.current = Some(fresh);
                     membership.season_index = week / season_weeks;
                 }
+                continue;
+            };
+            if snapshot.week_index != week {
+                // Preserve ended/future snapshots for settlement; do not
+                // replace them with a same-now baseline.
                 continue;
             }
             let net_worth = self.league_profile_net_worth_cents(&profile_id);
@@ -354,21 +358,20 @@ impl World {
         }
     }
 
-    /// Lightweight league tick: initializes missing current-week snapshots and
-    /// updates watermarks when the week changed.
+    /// Lightweight league tick: initializes missing snapshots only. Existing
+    /// week snapshots are rolled over by weekly settlement, never overwritten.
     pub fn league_tick(&mut self, now_ms: i64) {
         let week = week_index(now_ms);
         let season_weeks = u64::from(self.season_weeks());
         let profile_ids: Vec<String> = self.leagues.league.memberships.keys().cloned().collect();
         for profile_id in profile_ids {
-            let stale = self
+            let missing = self
                 .leagues
                 .league
                 .memberships
                 .get(&profile_id)
-                .and_then(|membership| membership.current.as_ref())
-                .is_none_or(|snapshot| snapshot.week_index != week);
-            if stale {
+                .is_none_or(|membership| membership.current.is_none());
+            if missing {
                 let fresh = self.league_snapshot(&profile_id, week, now_ms);
                 if let Some(membership) = self.leagues.league.memberships.get_mut(&profile_id) {
                     membership.current = Some(fresh);

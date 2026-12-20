@@ -52,10 +52,14 @@ impl World {
                         participant_id: row.participant_id,
                         participant_type: row.participant_type,
                         name: row.name,
-                        status: row.status,
+                        status: row.status.clone(),
                         score_cents: row.score_cents,
                         delta_net_worth_cents: row.delta_net_worth_cents,
-                        status_note: "Active".to_string(),
+                        status_note: if row.status == "inactive" {
+                            "Inactive".to_string()
+                        } else {
+                            "Active".to_string()
+                        },
                     })
                     .collect(),
             });
@@ -198,7 +202,6 @@ impl World {
             }
             let bots =
                 self.bot_cohort_rows(division_id, *order, reported_week, &member_ids, now_ms);
-            let bot_count = bots.len();
             rows.extend(bots.into_iter().map(|bot| bot.row));
             Self::sort_rows(&mut rows);
             let active_total = rows.iter().filter(|row| row.status == "active").count();
@@ -261,7 +264,6 @@ impl World {
                     top_reward_ids,
                 },
             );
-            let _ = bot_count;
         }
         let record = LeagueWeekRecord {
             week_index: reported_week,

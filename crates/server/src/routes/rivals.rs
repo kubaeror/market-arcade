@@ -138,13 +138,32 @@ async fn accept_challenge(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let progress = {
+    let outcome = {
         let mut world = state.world.lock().await;
         let owner = verified_owner(&world, &claims)?;
-        let challenge = world
-            .accept_rival_challenge(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        world.challenge_progress_view(&challenge, now)
+        let before = world.revision;
+        let result = world.accept_rival_challenge(&owner, &id, now);
+        let progress = result
+            .as_ref()
+            .ok()
+            .map(|challenge| world.challenge_progress_view(challenge, now));
+        let mutated = world.revision != before;
+        (result, progress, mutated)
+    };
+    let progress = match outcome.0 {
+        Ok(_) => outcome.1.ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "challenge progress unavailable",
+            )
+        })?,
+        Err(err) => {
+            if outcome.2 {
+                let _ = persist_and_broadcast(&state, "rival_challenge_expired").await?;
+            }
+            return Err(ApiError::from(err));
+        }
     };
     let (revision, world_time_ms) =
         persist_and_broadcast(&state, "rival_challenge_accepted").await?;
@@ -186,19 +205,38 @@ async fn claim_challenge(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (progress, titles) = {
+    let outcome = {
         let mut world = state.world.lock().await;
         let owner = verified_owner(&world, &claims)?;
-        let challenge = world
-            .claim_rival_challenge(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        let progress = world.challenge_progress_view(&challenge, now);
+        let before = world.revision;
+        let result = world.claim_rival_challenge(&owner, &id, now);
+        let progress = result
+            .as_ref()
+            .ok()
+            .map(|challenge| world.challenge_progress_view(challenge, now));
         let titles = world
             .profile(&owner)
             .map(|profile| profile.titles.clone())
             .unwrap_or_default();
-        (progress, titles)
+        let mutated = world.revision != before;
+        (result, progress, titles, mutated)
     };
+    let progress = match outcome.0 {
+        Ok(_) => outcome.1.ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "challenge progress unavailable",
+            )
+        })?,
+        Err(err) => {
+            if outcome.3 {
+                let _ = persist_and_broadcast(&state, "rival_challenge_expired").await?;
+            }
+            return Err(ApiError::from(err));
+        }
+    };
+    let titles = outcome.2;
     let (revision, world_time_ms) =
         persist_and_broadcast(&state, "rival_challenge_claimed").await?;
     Ok(Json(json!({

@@ -2856,16 +2856,22 @@ Pure/idempotent hooks exposed for Task 11:
   processes calendar/schedule boundaries and one deterministic director slot
   per crossed 12h slot, updates active event kinds, runs newsroom/wire/QuietLeak
   sync, rivals tick, analyst day check and league tick, and recomputes macro
-  state.
+  state. On a shared week/day boundary it calls `on_week_boundary` BEFORE
+  `on_day_boundary` so league settlement consumes the ended week's snapshot
+  before the day-boundary watermark refresh.
 - `World::on_day_boundary(now_ms)` (`world_events::on_day_boundary`): idempotent
   per game day; refreshes analyst consensus + sentiment poll, newsroom market
   pulse/movers/calendar/promo/rumor mill, rival offers/messages and league
-  peak/low watermarks.
+  peak/low watermarks. League day-boundary/tick hooks only initialize missing
+  snapshots and never overwrite an ended week's snapshot; weekly settlement
+  owns rollover, so calling day boundary before week boundary directly is safe.
 - `World::on_week_boundary(now_ms)` (`world_events::on_week_boundary`):
-  idempotent per game week; settles the completed league week exactly once,
-  generates/persists The Vault Gazette issue for the reported week, applies
+  idempotent per game week; settles each completed league week exactly once
+  (to then-current net worth vs the preserved week-start snapshot), generates
+  and persists The Vault Gazette issue for each reported week, applies
   Featured provenance hooks, runs weekly rival updates and archives league
-  seasons/trophies.
+  seasons/trophies. Multiple missed week boundaries are looped idempotently;
+  already-settled weeks return `None` and are never awarded twice.
 - Hook helpers Task 11 bots/credit/predictions call: `drain_bot_triggers()`
   (bankruptcy_wave / whale_liquidation triggers), `ensure_rivals_for_profile`,
   `record_rival_outbid`, `record_rival_activity`,

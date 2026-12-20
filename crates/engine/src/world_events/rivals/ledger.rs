@@ -246,7 +246,7 @@ impl World {
         &self,
         firm: &FirmProfile,
         stats: &PublicTapeStats,
-        now_ms: i64,
+        _now_ms: i64,
         challenges: Vec<ChallengeProgressView>,
         messages: Vec<RivalMessageView>,
     ) -> RivalView {
@@ -260,7 +260,6 @@ impl World {
             rival_id: firm.id.clone(),
             ..RivalryLedgerEntry::default()
         };
-        let _ = now_ms;
         RivalView {
             firm_id: firm.id.clone(),
             name: firm.name.clone(),

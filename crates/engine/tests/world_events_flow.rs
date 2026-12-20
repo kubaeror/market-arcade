@@ -11,15 +11,15 @@ use std::collections::BTreeMap;
 use domain::content::ObjectiveFilters;
 use domain::enums::Venue;
 use domain::enums::{Difficulty, LockKind, ObjectiveKind};
-use domain::rng::StreamRng;
 use engine::progression::events::ProgressEvent;
 use engine::progression::quests::filters_match;
 use engine::progression::time::{DAY_MS, week_index};
 use engine::quiet::{QuietLeak, QuietLeakTier};
 use engine::tape::TapePrintInput;
 use engine::world::{World, initialize_new_world};
+use engine::world_events::EventEffects;
 use engine::world_events::calendar::DIRECTOR_SLOT_MS;
-use engine::world_events::news::format_usd;
+use engine::world_events::news::{format_index_micros, format_usd};
 
 const TICK: i64 = 300_000;
 /// Aligned to a week/rotation boundary (1000 weeks = 250 rotations).
@@ -81,9 +81,10 @@ fn event_channels_apply_real_effects() {
     assert_eq!(world.exchange_commission_bps(), base_exchange - 100);
     // Stack several fee holidays; the cut is capped and fees never negative.
     for _ in 0..5 {
-        let _ = world
+        let stacked = world
             .trigger_event_template("macro_fee_holiday", "test", T0)
             .expect("stacked fee holiday");
+        assert_eq!(stacked.kind, "fee_holiday");
     }
     assert!(world.market_fee_cut_bps() <= engine::world_events::MAX_FEE_CUT_BPS);
     assert!(world.seller_fee_bps(&alice, 10_000).bps() >= 0);
@@ -185,7 +186,6 @@ fn event_lifecycle_active_kinds_quest_filter_and_schedule() {
     );
     // Progression event snapshot now lacks streamer_hype after clearing.
     world.record_progress_event(&alice, ProgressEvent::new(ObjectiveKind::TradeCount, 1));
-    let _ = alice;
 }
 
 #[test]
@@ -193,24 +193,75 @@ fn director_is_deterministic_and_respects_cooldowns() {
     type SimEvent = (String, String, i64, i64);
     fn simulate(seed: u64) -> (Vec<SimEvent>, Vec<(String, i64)>) {
         let mut world = new_world_at(T0, seed);
-        let mut events = Vec::new();
-        for slot in 1..=180i64 {
+        for slot in 1..=320i64 {
             let now = T0 + slot * DIRECTOR_SLOT_MS;
             world.world_time_ms = now;
             world.on_world_events_tick(now);
-            for event in &world.world_events.events {
-                if event.source == "director" {
-                    let key = (
-                        event.template_id.clone(),
-                        event.kind.clone(),
-                        event.start_at_ms,
-                        event.end_at_ms,
-                    );
-                    if !events.iter().any(|existing| existing == &key) {
-                        events.push(key);
-                    }
+        }
+        let mut events: Vec<SimEvent> = Vec::new();
+        for event in &world.world_events.events {
+            if event.source == "director" {
+                let key = (
+                    event.template_id.clone(),
+                    event.kind.clone(),
+                    event.start_at_ms,
+                    event.end_at_ms,
+                );
+                if !events.iter().any(|existing| existing == &key) {
+                    events.push(key);
                 }
             }
+        }
+        events.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+        let cooldown_for = |template_id: &str| -> i64 {
+            world
+                .world_events
+                .content
+                .flash(template_id)
+                .map(|template| template.cooldown_ms)
+                .or_else(|| {
+                    world
+                        .world_events
+                        .content
+                        .macro_event(template_id)
+                        .map(|_| 14 * DAY_MS)
+                })
+                .unwrap_or(0)
+        };
+        let mut last_start: BTreeMap<String, i64> = BTreeMap::new();
+        let mut repeated_templates = 0usize;
+        for (template, kind, start, end) in &events {
+            assert!(end >= start);
+            if let Some(previous_start) = last_start.insert(template.clone(), *start) {
+                let cooldown_ms = cooldown_for(template);
+                assert!(
+                    cooldown_ms > 0,
+                    "director template {template} ({kind}) has no cooldown"
+                );
+                assert!(
+                    start.saturating_sub(previous_start) >= cooldown_ms,
+                    "template {template} ({kind}) repeated after {}ms inside cooldown {cooldown_ms}ms",
+                    start - previous_start
+                );
+                repeated_templates += 1;
+            }
+        }
+        assert!(
+            repeated_templates > 0,
+            "long simulation must select at least one repeated template to exercise cooldown checks"
+        );
+        for (template, last) in &last_start {
+            let cooldown_ms = cooldown_for(template);
+            let until = world
+                .world_events
+                .cooldowns
+                .get(template)
+                .copied()
+                .unwrap_or(0);
+            assert!(
+                until >= last.saturating_add(cooldown_ms),
+                "cooldown map for {template} must cover its last start + cooldown"
+            );
         }
         let cooldowns: Vec<(String, i64)> = world
             .world_events
@@ -228,27 +279,104 @@ fn director_is_deterministic_and_respects_cooldowns() {
         !a.0.is_empty(),
         "director should fire at least one event over many slots"
     );
-    // No template starts again inside its cooldown window.
-    let mut by_template: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-    for (template, _, start, _) in &a.0 {
-        by_template
-            .entry(template.clone())
-            .or_default()
-            .push(*start);
-    }
-    for (template, starts) in &by_template {
-        if starts.len() > 1 {
-            let template_def =
-                a.0.iter()
-                    .find(|(id, _, _, _)| id == template)
-                    .map(|(_, kind, _, _)| kind.clone())
-                    .unwrap_or_default();
-            let _ = template_def;
-        }
-    }
     // A different seed produces a different director sequence.
     let c = simulate(9999);
     assert_ne!(a.0, c.0);
+}
+
+#[test]
+fn manual_world_event_emits_article_and_effects() {
+    let mut world = new_world();
+    let before = world.world_events.articles.len();
+    let event = world
+        .trigger_event_template("evt_major", "manual", T0)
+        .expect("manual world event");
+    assert_eq!(event.tier, "world");
+    assert_eq!(event.kind, "major");
+    assert!(event.effects.attention_bps > 0);
+    let article = world
+        .world_events
+        .articles
+        .iter()
+        .find(|article| article.event_id.as_deref() == Some(event.id.as_str()))
+        .expect("manual world event article");
+    assert_eq!(article.headline, article.headline.trim());
+    assert!(
+        world.world_events.articles.len() > before,
+        "manual world event must emit a newsroom article"
+    );
+    let stored = world
+        .world_events
+        .events
+        .iter()
+        .find(|stored| stored.id == event.id)
+        .expect("stored event");
+    assert_eq!(stored.news_id.as_deref(), Some(article.id.as_str()));
+    assert!(world.trigger_event_kind("major", T0).is_ok());
+}
+
+#[test]
+fn event_articles_report_only_real_macro_multipliers() {
+    let neutral = EventEffects::default();
+    assert_eq!(neutral.trade_lock_multiplier_bps, 10_000);
+    assert_eq!(neutral.leak_chance_multiplier_bps, 10_000);
+    assert_eq!(neutral.effective_trade_lock_multiplier_bps(), 10_000);
+    assert_eq!(neutral.effective_leak_chance_multiplier_bps(), 10_000);
+    let legacy_zero = EventEffects {
+        trade_lock_multiplier_bps: 0,
+        leak_chance_multiplier_bps: 0,
+        ..EventEffects::default()
+    };
+    assert_eq!(legacy_zero.effective_trade_lock_multiplier_bps(), 10_000);
+    assert_eq!(legacy_zero.effective_leak_chance_multiplier_bps(), 10_000);
+
+    let mut ordinary = new_world();
+    let event = ordinary
+        .trigger_event_template("evt_streamer_hype", "test", T0)
+        .expect("streamer hype");
+    let article = ordinary
+        .world_events
+        .articles
+        .iter()
+        .find(|article| article.event_id.as_deref() == Some(event.id.as_str()))
+        .expect("ordinary event article");
+    let text = format!("{} {} {}", article.headline, article.lead, article.body);
+    assert!(!text.contains("Trade lock multiplier"), "{text}");
+    assert!(!text.contains("Quiet Desk leak chances"), "{text}");
+    assert!(!text.contains("0 bps"), "{text}");
+
+    let mut hold = new_world();
+    let event = hold
+        .trigger_event_template("macro_hold_reform_fast", "test", T0)
+        .expect("trade hold reform");
+    let article = hold
+        .world_events
+        .articles
+        .iter()
+        .find(|article| article.event_id.as_deref() == Some(event.id.as_str()))
+        .expect("trade hold article");
+    let text = format!("{} {} {}", article.headline, article.lead, article.body);
+    assert!(
+        text.contains("Trade lock multiplier is now 5000 bps."),
+        "{text}"
+    );
+    assert!(!text.contains("10000x"), "{text}");
+
+    let mut expose = new_world();
+    let event = expose
+        .trigger_event_template("evt_quiet_expose", "test", T0)
+        .expect("quiet expose");
+    let article = expose
+        .world_events
+        .articles
+        .iter()
+        .find(|article| article.event_id.as_deref() == Some(event.id.as_str()))
+        .expect("quiet expose article");
+    let text = format!("{} {} {}", article.headline, article.lead, article.body);
+    assert!(
+        text.contains("Quiet Desk leak chances are multiplied by 12000 bps"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -365,7 +493,7 @@ fn newsroom_wires_rumors_and_quiet_leak_consumption() {
 
     // Big print -> Market Wire with real numbers.
     let data = world.market.seeds.keys().next().cloned().expect("sku");
-    let _ = world.record_tape_print(TapePrintInput {
+    let print = world.record_tape_print(TapePrintInput {
         sku: data.clone(),
         qty: 10,
         unit_price_cents: 50_000,
@@ -380,6 +508,7 @@ fn newsroom_wires_rumors_and_quiet_leak_consumption() {
         related_ids: Vec::new(),
         fee_cents: 0,
     });
+    assert!(print.big_print);
     let t = next_tick + TICK;
     world.world_time_ms = t;
     world.on_world_events_tick(t);
@@ -421,7 +550,7 @@ fn gazette_generation_archive_and_featured_provenance() {
         )
         .expect("instance");
     let profile_name = world.profile(&alice).expect("profile").name.clone();
-    let _ = world.record_tape_print(TapePrintInput {
+    let record_print = world.record_tape_print(TapePrintInput {
         sku: eligible_sku.clone(),
         qty: 1,
         unit_price_cents: 50_000,
@@ -436,6 +565,7 @@ fn gazette_generation_archive_and_featured_provenance() {
         related_ids: Vec::new(),
         fee_cents: 0,
     });
+    assert!(record_print.big_print);
     // Trigger event, submit a Task 11 firm report hook and reach the week boundary.
     world
         .trigger_event_template("evt_streamer_hype", "test", T0)
@@ -469,6 +599,13 @@ fn gazette_generation_archive_and_featured_provenance() {
     assert!(!issue.sections.is_empty());
     assert!(!issue.top_prints.is_empty());
     assert_eq!(issue.top_prints[0].buyer, profile_name);
+    let expected_index = format_index_micros(issue.index_summary.index_value_micros);
+    assert!(
+        issue.cover_body.contains(&expected_index),
+        "cover body must contain formatted index {expected_index}: {}",
+        issue.cover_body
+    );
+    assert!(!issue.cover_body.contains("V730 index at 10 "));
     assert!(!issue.analyst_desk.summary.is_empty());
     assert!(!issue.firm_reports.is_empty());
     assert!(
@@ -509,17 +646,47 @@ fn gazette_generation_archive_and_featured_provenance() {
 }
 
 #[test]
+fn gazette_empty_week_formats_full_index_value() {
+    let world = new_world();
+    let issue = world.build_gazette_issue(week_index(T0), T0);
+    let expected = format_index_micros(issue.index_summary.index_value_micros);
+    assert!(
+        expected.contains('.'),
+        "index must have two decimals: {expected}"
+    );
+    assert!(
+        issue.cover_headline.contains(&expected),
+        "headline {} missing index {expected}",
+        issue.cover_headline
+    );
+    assert!(
+        issue.cover_lead.contains(&expected),
+        "lead {} missing index {expected}",
+        issue.cover_lead
+    );
+    assert!(
+        issue.cover_body.contains(&expected),
+        "body {} missing index {expected}",
+        issue.cover_body
+    );
+}
+
+#[test]
 fn whisper_placeholder_formatting_is_plain_and_usd_correct() {
-    assert_eq!(format_usd(12_3456), "$1,234.56");
+    assert_eq!(format_usd(123_456), "$1,234.56");
     assert_eq!(format_usd(-5), "-$0.05");
     let mut world = new_world();
-    let _ = world
+    let event = world
         .trigger_event_template("evt_whale_liquidation", "test", T0)
         .expect("event");
-    let article = world.world_events.articles.last().expect("article");
+    let article = world
+        .world_events
+        .articles
+        .iter()
+        .find(|article| article.event_id.as_deref() == Some(event.id.as_str()))
+        .expect("article");
     assert!(
         article.body.contains('$') || article.lead.contains('$') || article.headline.contains('$')
     );
     assert!(!article.headline.contains('{') && !article.body.contains('{'));
-    let _ = StreamRng::derive(1, "unused", 1);
 }

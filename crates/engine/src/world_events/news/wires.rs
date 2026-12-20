@@ -40,18 +40,11 @@ impl World {
                 .and_then(|sku| self.catalog.sku(sku))
                 .map_or_else(|| "rare".to_string(), |meta| meta.rarity.clone()),
         );
-        let (trigger, fallback) = if opened_qty > 1 && !big_pull {
-            (
-                "container_open_batch",
-                "{handle} opened {count} {container}s; best pull {item}.",
-            )
+        let trigger = if opened_qty > 1 && !big_pull {
+            "container_open_batch"
         } else {
-            (
-                "container_open",
-                "{handle} unboxed {item} from {container} — valued at {value}.",
-            )
+            "container_open"
         };
-        let _ = self.render_wire_by_channel("unboxing_wire", trigger, fallback, &context);
         let pending = PendingWireEvent {
             trigger: trigger.to_string(),
             channel: "unboxing_wire".to_string(),

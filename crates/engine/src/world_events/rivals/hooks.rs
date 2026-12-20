@@ -67,6 +67,9 @@ impl World {
     /// (next `ensure_rivals_for_profile` call replaces it) and emits a
     /// Liquidation Wire captured event.
     pub fn record_firm_bankruptcy(&mut self, firm_id: &str, lots_pending: u64, now_ms: i64) {
+        if self.leagues.bankrupt_firms.contains(firm_id) {
+            return;
+        }
         let Some(firm) = self.leagues.content.firm(firm_id).cloned() else {
             return;
         };
@@ -217,8 +220,7 @@ impl World {
     }
 
     /// Weekly rival hook: posts rival watch comments for profiles with rivals.
-    pub fn rivals_on_week_boundary(&mut self, reported_week: u64, now_ms: i64) {
-        let _ = reported_week;
+    pub fn rivals_on_week_boundary(&mut self, _reported_week: u64, now_ms: i64) {
         let profiles: Vec<String> = self
             .profiles
             .iter()
@@ -273,8 +275,7 @@ impl World {
 
     /// Gazette Rival Watch rows computed from public ledgers.
     #[must_use]
-    pub fn rivals_gazette_rows(&self, now_ms: i64) -> Vec<super::super::state::GazetteRivalRow> {
-        let _ = now_ms;
+    pub fn rivals_gazette_rows(&self, _now_ms: i64) -> Vec<super::super::state::GazetteRivalRow> {
         let mut rows = Vec::new();
         for (profile_id, assignments) in &self.leagues.rival_assignments {
             if self.profile(profile_id).is_none() {

@@ -92,11 +92,6 @@ impl World {
         {
             stored.description.clone_from(&desc);
         }
-        let rival_name = self
-            .leagues
-            .content
-            .firm(rival_id)
-            .map_or_else(|| rival_id.to_string(), |firm| firm.name.clone());
         let body = format!(
             "I'm putting up a 7-day {name}: {desc} No entry fee. Sponsor: {sponsor}. Accept if you're in.",
             name = template.name,
@@ -119,7 +114,6 @@ impl World {
             now_ms,
         );
         self.revision = self.revision.saturating_add(1);
-        let _ = rival_name;
         Ok(self
             .leagues
             .rival_challenges
@@ -132,7 +126,7 @@ impl World {
     fn render_challenge_description(
         &self,
         template_desc: &str,
-        profile_id: &str,
+        _profile_id: &str,
         rival_id: &str,
     ) -> String {
         let category = self
@@ -145,7 +139,6 @@ impl World {
         let mut ctx = BTreeMap::new();
         ctx.insert("category".to_string(), category);
         ctx.insert("rival".to_string(), rival_id.to_string());
-        let _ = profile_id;
         Self::render_placeholders(template_desc, &ctx)
     }
 
@@ -224,6 +217,7 @@ impl World {
             {
                 stored.status = "expired".to_string();
             }
+            self.revision = self.revision.saturating_add(1);
             return Err(WorldError::ChallengeNotAvailable("expired".to_string()));
         }
         let baseline = self.challenge_baseline(profile_id);

@@ -122,11 +122,13 @@ impl World {
         let now = tick_end_ms;
         let day = day_index(now);
         let week = week_index(now);
-        if self.world_events.last_day_index != Some(day) {
-            self.on_day_boundary(now);
-        }
+        // Settle the completed week BEFORE the day-boundary watermark refresh,
+        // so league_on_day_boundary cannot overwrite the ended week's snapshot.
         if self.world_events.last_week_index != Some(week) {
             self.on_week_boundary(now);
+        }
+        if self.world_events.last_day_index != Some(day) {
+            self.on_day_boundary(now);
         }
         self.finalize_ended_events(now);
         self.process_event_schedule(now);
@@ -171,18 +173,14 @@ impl World {
         if previous == week {
             return;
         }
-        let mut settled_any = false;
         for reported_week in previous..week {
-            if self.league_settle_week(reported_week, now_ms).is_some() {
-                settled_any = true;
-            }
+            let _ = self.league_settle_week(reported_week, now_ms);
             let _ = self.generate_gazette_for_week(reported_week, now_ms);
             self.rivals_on_week_boundary(reported_week, now_ms);
             self.league_on_week_boundary_after_settle(reported_week, now_ms);
         }
         self.world_events.last_week_index = Some(week);
         self.leagues.last_week_index = Some(week);
-        let _ = settled_any;
         self.news_on_week_boundary(now_ms);
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
