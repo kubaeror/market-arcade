@@ -293,3 +293,28 @@ pub fn initialize_new_world(
         office: OfficeState::default(),
     })
 }
+
+impl World {
+    /// Hydrates market/valuation anchors missing from a legacy snapshot
+    /// (for example a Task 4 snapshot whose `market` and `tape` fields were
+    /// empty placeholders) using the catalog and current config. Existing
+    /// state is never overwritten.
+    pub fn hydrate_legacy_market(&mut self, catalog: &Catalog, config: &GameConfig) {
+        if self.market.seeds.is_empty() {
+            self.market.seeds = MarketState::from_catalog(catalog).seeds;
+        }
+        if self.rules.seller_fee_tiers.is_empty() {
+            self.rules.seller_fee_tiers = config
+                .difficulty
+                .iter()
+                .map(|(key, profile)| (key.clone(), profile.seller_fee_tiers.clone()))
+                .collect();
+        }
+        if self.rules.market == MarketConfig::default() {
+            self.rules.market = config.market.clone();
+        }
+        if self.rules.valuation == ValuationConfig::default() {
+            self.rules.valuation = config.valuation.clone();
+        }
+    }
+}
