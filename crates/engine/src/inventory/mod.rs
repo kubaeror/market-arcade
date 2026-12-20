@@ -5,7 +5,10 @@
 //! provenance and tooling. Keeping the base types here lets the market escrow
 //! and transfer items without depending on the vault storefront.
 
+pub mod lockers;
+pub mod queries;
 mod sell;
+pub mod watchlist;
 
 use std::collections::BTreeMap;
 
@@ -14,8 +17,32 @@ use serde::{Deserialize, Serialize};
 use domain::enums::LockKind;
 
 use crate::error::WorldError;
+use crate::items::provenance::InstanceProvenance;
 
+pub use lockers::{
+    ApplyAutoFileResult, AutoFileConditions, AutoFileMove, AutoFileRule, AutoFileRuleInput,
+    AutoFileRuleUpdate, DeleteLockerResult, MoveInventoryRequest, MoveInventoryResult,
+    StackMoveRequest,
+};
+pub use queries::{
+    InventoryInstanceView, InventorySnapshot, InventoryStackView, LockerSummaryView,
+};
 pub use sell::{SellPlan, StackTake};
+pub use watchlist::WatchlistToggleResult;
+
+/// One sticker applied to a unique instance slot (no removal/scraping).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedSticker {
+    /// Slot index (`0..=3`, empty slots are absent entries).
+    pub slot: u8,
+    /// Sticker SKU applied.
+    pub sticker_sku: String,
+    /// Game-time application timestamp.
+    pub applied_at_ms: i64,
+    /// Cost basis contribution of this sticker in cents.
+    #[serde(default)]
+    pub cost_basis_cents: i64,
+}
 
 /// One unique item instance (a specific skin variant copy).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +83,21 @@ pub struct ItemInstance {
     /// Order/iceberg group holding this instance in escrow, if any.
     #[serde(default)]
     pub escrow_order_id: Option<String>,
+    /// Pattern label (Doppler phase, Fade %, Case Hardened tier, …).
+    #[serde(default)]
+    pub pattern_label: Option<String>,
+    /// Pattern tier key (`ruby`, `sapphire`, `blue_gem`, `fade`, …).
+    #[serde(default)]
+    pub pattern_tier: Option<String>,
+    /// Applied stickers (slots are immutable once filled).
+    #[serde(default)]
+    pub stickers: Vec<AppliedSticker>,
+    /// Locker assignment (`None` is the Main Shelf).
+    #[serde(default)]
+    pub locker_id: Option<String>,
+    /// Provenance/pedigree state (rare & expensive items only).
+    #[serde(default)]
+    pub provenance: InstanceProvenance,
 }
 
 impl ItemInstance {
@@ -209,6 +251,11 @@ impl crate::world::World {
                 cost_basis_cents,
                 source: source.to_string(),
                 escrow_order_id: None,
+                pattern_label: None,
+                pattern_tier: None,
+                stickers: Vec::new(),
+                locker_id: None,
+                provenance: InstanceProvenance::default(),
             },
         );
         Ok(id)

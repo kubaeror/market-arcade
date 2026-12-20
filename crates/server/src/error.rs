@@ -133,6 +133,7 @@ impl From<DomainError> for ApiError {
 }
 
 impl From<WorldError> for ApiError {
+    #[allow(clippy::too_many_lines)]
     fn from(err: WorldError) -> Self {
         let message = err.to_string();
         match err {
@@ -224,6 +225,96 @@ impl From<WorldError> for ApiError {
             }
             WorldError::OrderLimit { .. } => {
                 Self::new(StatusCode::CONFLICT, "order_limit", message)
+            }
+            WorldError::VaultIntakeFull { sku } => {
+                Self::new(StatusCode::CONFLICT, "vault_intake_full", message)
+                    .with_extra("sku", serde_json::json!(sku))
+            }
+            WorldError::VaultQuotaExceeded { scope, remaining } => {
+                Self::new(StatusCode::CONFLICT, "vault_quota_exceeded", message)
+                    .with_extra("scope", serde_json::json!(scope))
+                    .with_extra("remaining", serde_json::json!(remaining))
+            }
+            WorldError::VaultReserveLow => {
+                Self::new(StatusCode::CONFLICT, "vault_reserve_low", message)
+            }
+            WorldError::VaultBuybackSuspended { sku } => {
+                Self::new(StatusCode::CONFLICT, "vault_buyback_suspended", message)
+                    .with_extra("sku", serde_json::json!(sku))
+            }
+            WorldError::VaultOutOfStock {
+                sku,
+                requested,
+                available,
+            } => Self::new(StatusCode::CONFLICT, "vault_out_of_stock", message)
+                .with_extra("sku", serde_json::json!(sku))
+                .with_extra("requested", serde_json::json!(requested))
+                .with_extra("available", serde_json::json!(available)),
+            WorldError::VaultCheckoutConflict {
+                changed_lines,
+                new_total_cents,
+            } => Self::new(StatusCode::CONFLICT, "vault_checkout_conflict", message)
+                .with_extra(
+                    "changed_lines",
+                    serde_json::to_value(&changed_lines).unwrap_or(Value::Null),
+                )
+                .with_extra("new_total_cents", serde_json::json!(new_total_cents)),
+            WorldError::MissingKeys {
+                container_sku,
+                key_sku,
+                required,
+                available,
+            } => Self::bad_request("missing_keys", message)
+                .with_extra("container_sku", serde_json::json!(container_sku))
+                .with_extra("key_sku", serde_json::json!(key_sku))
+                .with_extra("required", serde_json::json!(required))
+                .with_extra("available", serde_json::json!(available)),
+            WorldError::ContainerNotOpenable(_) => {
+                Self::new(StatusCode::NOT_FOUND, "container_not_openable", message)
+            }
+            WorldError::InvalidTradeUp(_) => Self::bad_request("invalid_trade_up", message),
+            WorldError::InvalidStickerCraft(_) => {
+                Self::bad_request("invalid_sticker_craft", message)
+            }
+            WorldError::ProvenanceIneligible { sku } => {
+                Self::bad_request("provenance_ineligible", message)
+                    .with_extra("sku", serde_json::json!(sku))
+            }
+            WorldError::ContactLocked { contact } => {
+                Self::new(StatusCode::FORBIDDEN, "contact_locked", message)
+                    .with_extra("contact", serde_json::json!(contact))
+            }
+            WorldError::TrustTooLow {
+                contact,
+                required,
+                current,
+            } => Self::new(StatusCode::FORBIDDEN, "trust_too_low", message)
+                .with_extra("contact", serde_json::json!(contact))
+                .with_extra("required", serde_json::json!(required))
+                .with_extra("current", serde_json::json!(current)),
+            WorldError::AlreadyCertified { instance_id } => {
+                Self::new(StatusCode::CONFLICT, "already_certified", message)
+                    .with_extra("instance_id", serde_json::json!(instance_id))
+            }
+            WorldError::CertificationLimit { max } => {
+                Self::new(StatusCode::CONFLICT, "certification_limit", message)
+                    .with_extra("max", serde_json::json!(max))
+            }
+            WorldError::LockerNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "locker_not_found", message)
+            }
+            WorldError::LockerLimit { max } => {
+                Self::new(StatusCode::CONFLICT, "locker_limit", message)
+                    .with_extra("max", serde_json::json!(max))
+            }
+            WorldError::InvalidLocker(_) => Self::bad_request("invalid_locker", message),
+            WorldError::InvalidAutoFileRule(_) => {
+                Self::bad_request("invalid_auto_file_rule", message)
+            }
+            WorldError::RuleNotFound => Self::new(StatusCode::NOT_FOUND, "rule_not_found", message),
+            WorldError::InstanceNotFound { instance_id } => {
+                Self::new(StatusCode::NOT_FOUND, "instance_not_found", message)
+                    .with_extra("instance_id", serde_json::json!(instance_id))
             }
             WorldError::Domain(domain_err) => Self::from(domain_err),
         }

@@ -1,0 +1,374 @@
+//! VAULT730 buyback (Instant Sell): typed availability/quota/reserve checks,
+//! preview/execute, Vault Balance credit, item transfer into the Retail Book,
+//! ledger, tape print and MIB signals.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::market::OrderSide;
+use domain::enums::{Venue, Wallet};
+
+use crate::error::WorldError;
+use crate::ledger::LedgerKind;
+use crate::mib::MibSignal;
+use crate::vault::intake::QuotaSummary;
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState};
+
+/// One buyback line: unique instance id or stackable SKU + qty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackLineRequest {
+    /// Unique instance id.
+    #[serde(default)]
+    pub instance_id: Option<String>,
+    /// Stackable SKU id.
+    #[serde(default)]
+    pub sku: Option<String>,
+    /// Stackable quantity (defaults to 1 when omitted).
+    #[serde(default)]
+    pub qty: Option<u64>,
+}
+
+/// Buyback preview/execute request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackRequest {
+    /// Items to sell to VAULT730.
+    pub items: Vec<BuybackLineRequest>,
+}
+
+/// One quoted buyback line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackLineQuote {
+    /// Zero-based request line index.
+    pub index: usize,
+    /// `instance` or `stack`.
+    pub kind: String,
+    /// Unique instance id when applicable.
+    pub instance_id: Option<String>,
+    /// SKU id.
+    pub sku: String,
+    /// Units sold.
+    pub qty: u64,
+    /// Unit buyback quote in cents.
+    pub unit_price_cents: i64,
+    /// Line buyback payout in cents.
+    pub line_total_cents: i64,
+    /// Reference retail sale price (for comparison) in cents.
+    pub retail_sale_cents: i64,
+    /// SKU intake state.
+    pub intake_state: IntakeState,
+    /// Category intake state.
+    pub category_state: IntakeState,
+}
+
+/// Buyback preview response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackPreview {
+    /// Quoted lines.
+    pub lines: Vec<BuybackLineQuote>,
+    /// Total payout in cents.
+    pub total_cents: i64,
+    /// Total units sold.
+    pub item_count: u64,
+    /// Current profile quota summary.
+    pub quota: QuotaSummary,
+    /// House reserve before payout in cents.
+    pub reserve_cents: i64,
+    /// House reserve after payout in cents.
+    pub reserve_after_cents: i64,
+    /// User Vault Balance before payout.
+    pub balance_cents: i64,
+    /// Quota reset timestamp after this sale, if any.
+    pub quota_reset_at_ms: Option<i64>,
+}
+
+/// One sold stack line result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackStackSold {
+    /// SKU id.
+    pub sku: String,
+    /// Units sold.
+    pub qty: u64,
+    /// Unit buyback price in cents.
+    pub unit_price_cents: i64,
+    /// Line total in cents.
+    pub total_cents: i64,
+}
+
+/// Executed buyback result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackResult {
+    /// Unique instances sold into the Retail Book.
+    pub sold_instances: Vec<String>,
+    /// Stack quantities sold.
+    pub sold_stacks: Vec<BuybackStackSold>,
+    /// Total credited to Vault Balance in cents.
+    pub total_cents: i64,
+    /// Vault Balance after payout.
+    pub balance_after_cents: i64,
+    /// House reserve after payout.
+    pub reserve_after_cents: i64,
+    /// Ledger entry id.
+    pub ledger_entry_id: u64,
+    /// Quota summary after this sale.
+    pub quota: QuotaSummary,
+    /// Human-readable English message.
+    pub message: String,
+}
+
+mod plan;
+use plan::plan_buyback;
+
+impl crate::world::World {
+    /// Previews a buyback with current quotes and typed availability checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns `vault_intake_full`, `vault_quota_exceeded`,
+    /// `vault_reserve_low`, `vault_buyback_suspended`, lock/ownership errors.
+    pub fn preview_buyback(
+        &self,
+        profile_id: &str,
+        request: &BuybackRequest,
+    ) -> Result<BuybackPreview, WorldError> {
+        let plan = plan_buyback(self, profile_id, request)?;
+        let reserve = self.vault_reserve_cents();
+        let quota_reset_at_ms = plan.quota_before.reset_at_ms;
+        let balance_cents = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .balances
+            .vault_cents;
+        let lines = plan
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| BuybackLineQuote {
+                index,
+                kind: line.kind.clone(),
+                instance_id: line.instance_id.clone(),
+                sku: line.sku.clone(),
+                qty: line.qty,
+                unit_price_cents: line.unit_price_cents,
+                line_total_cents: line.line_total_cents,
+                retail_sale_cents: line.retail_sale_cents,
+                intake_state: line.intake_state,
+                category_state: line.category_state,
+            })
+            .collect();
+        Ok(BuybackPreview {
+            lines,
+            total_cents: plan.total_cents,
+            item_count: plan.item_count,
+            quota: plan.quota_before.clone(),
+            reserve_cents: reserve,
+            reserve_after_cents: reserve.saturating_sub(plan.total_cents),
+            balance_cents,
+            quota_reset_at_ms,
+        })
+    }
+
+    /// Executes a buyback atomically: credits Vault Balance, transfers items
+    /// into the Retail Book, updates stock/quota/reserve, records ledger,
+    /// public tape print, pedigree and MIB signals.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured availability/quota/reserve/lock/ownership errors;
+    /// state is unchanged on failure.
+    #[allow(clippy::too_many_lines)]
+    pub fn execute_buyback(
+        &mut self,
+        profile_id: &str,
+        request: &BuybackRequest,
+        now_ms: i64,
+    ) -> Result<BuybackResult, WorldError> {
+        let plan = plan_buyback(self, profile_id, request)?;
+        let total = plan.total_cents;
+        let reserve_before = self.vault_reserve_cents();
+        if total > reserve_before {
+            return Err(WorldError::VaultReserveLow);
+        }
+        let balance_after = {
+            let profile = self
+                .profile_mut(profile_id)
+                .ok_or(WorldError::ProfileNotFound)?;
+            profile.balances.vault_cents = profile.balances.vault_cents.saturating_add(total);
+            profile.balances.vault_cents
+        };
+        let ledger_entry_id = self.push_ledger(
+            profile_id,
+            Wallet::Vault,
+            total,
+            balance_after,
+            LedgerKind::VaultBuyback,
+            Some("vault_buyback".to_string()),
+            "VAULT730 buyback",
+            now_ms,
+        );
+        self.house_record_buyback(total, plan.item_count);
+        self.emit_mib(MibSignal::CapitalFlow {
+            profile_id: Some(profile_id.to_string()),
+            wallet: Wallet::Vault,
+            amount_cents: total,
+            direction: "inflow".to_string(),
+            source: "vault_buyback".to_string(),
+        });
+        let mut sold_instances = Vec::new();
+        let mut sold_stacks = Vec::new();
+        let mut mutated_skus = BTreeSet::new();
+        for line in &plan.lines {
+            let sku = line.sku.clone();
+            mutated_skus.insert(sku.clone());
+            if line.kind == "instance" {
+                let instance_id = line
+                    .instance_id
+                    .clone()
+                    .ok_or_else(|| WorldError::InvalidQty("missing instance id".to_string()))?;
+                {
+                    let instance =
+                        self.inventory
+                            .instances
+                            .get_mut(&instance_id)
+                            .ok_or_else(|| WorldError::InstanceNotFound {
+                                instance_id: instance_id.clone(),
+                            })?;
+                    instance.owner_id = HOUSE_RETAIL_ACTOR.to_string();
+                    instance.escrow_order_id = None;
+                    instance.acquired_at_ms = self.world_time_ms;
+                    instance.unlock_at_ms = None;
+                    instance.lock_kind = None;
+                    instance.cost_basis_cents = line.unit_price_cents;
+                    instance.source = "vault_buyback".to_string();
+                    instance.locker_id = None;
+                }
+                let _ = self.record_public_trade_pedigree(
+                    &instance_id,
+                    Venue::VaultBuyback,
+                    line.unit_price_cents,
+                    HOUSE_RETAIL_ACTOR,
+                    profile_id,
+                );
+                self.vault_adjust_stock(&sku, 1);
+                let _ = self.record_venue_print(
+                    &sku,
+                    1,
+                    line.unit_price_cents,
+                    line.line_total_cents,
+                    Venue::VaultBuyback,
+                    HOUSE_RETAIL_ACTOR,
+                    profile_id,
+                    OrderSide::Sell,
+                    Vec::new(),
+                    0,
+                    now_ms,
+                )?;
+                self.emit_mib(MibSignal::SupplyChange {
+                    sku: sku.clone(),
+                    delta_qty: 1,
+                    source: "vault_buyback".to_string(),
+                    related_id: Some(instance_id.clone()),
+                });
+                self.record_vault_price_history(
+                    &sku,
+                    line.retail_sale_cents,
+                    Some(line.unit_price_cents),
+                    None,
+                );
+                sold_instances.push(instance_id);
+            } else {
+                let takes = match self.plan_sell(profile_id, &sku, true, line.qty, None)? {
+                    crate::inventory::SellPlan::Stacks(takes) => takes,
+                    crate::inventory::SellPlan::Instances(_) => Vec::new(),
+                };
+                self.apply_stack_plan(profile_id, &sku, &takes)?;
+                let _ = self.mint_stack(
+                    HOUSE_RETAIL_ACTOR,
+                    &sku,
+                    line.qty,
+                    line.line_total_cents,
+                    "vault_buyback",
+                    None,
+                    None,
+                )?;
+                self.vault_adjust_stock(&sku, i64::try_from(line.qty).unwrap_or(i64::MAX));
+                let _ = self.record_venue_print(
+                    &sku,
+                    line.qty,
+                    line.unit_price_cents,
+                    line.line_total_cents,
+                    Venue::VaultBuyback,
+                    HOUSE_RETAIL_ACTOR,
+                    profile_id,
+                    OrderSide::Sell,
+                    Vec::new(),
+                    0,
+                    now_ms,
+                )?;
+                self.emit_mib(MibSignal::SupplyChange {
+                    sku: sku.clone(),
+                    delta_qty: i64::try_from(line.qty).unwrap_or(i64::MAX),
+                    source: "vault_buyback".to_string(),
+                    related_id: None,
+                });
+                self.record_vault_price_history(
+                    &sku,
+                    line.retail_sale_cents,
+                    Some(line.unit_price_cents),
+                    None,
+                );
+                sold_stacks.push(BuybackStackSold {
+                    sku: sku.clone(),
+                    qty: line.qty,
+                    unit_price_cents: line.unit_price_cents,
+                    total_cents: line.line_total_cents,
+                });
+            }
+            self.record_vault_quota(profile_id, &sku, line.qty, line.line_total_cents);
+        }
+        let mut mutated_categories = std::collections::BTreeSet::new();
+        for sku in mutated_skus {
+            self.refresh_vault_intake_sku(&sku, self.world_time_ms);
+            if let Some(meta) = self.catalog.sku(&sku) {
+                mutated_categories.insert(meta.category.clone());
+            }
+        }
+        for category in mutated_categories {
+            let _ = self.refresh_vault_category_state(&category);
+        }
+        let _ = self.refresh_profile_inventory_fvm(profile_id);
+        {
+            let world_time_ms = self.world_time_ms;
+            if let Some(profile) = self.profile_mut(profile_id) {
+                profile.push_notification(
+                    now_ms,
+                    world_time_ms,
+                    "vault_buyback",
+                    "VAULT730 buyback complete",
+                    &format!(
+                        "Sold {} item(s) for {} cents; Vault Balance {} cents.",
+                        plan.item_count, total, balance_after
+                    ),
+                );
+                profile.push_journal(
+                    now_ms,
+                    world_time_ms,
+                    "vault_buyback",
+                    &format!("VAULT730 buyback: +{total} cents"),
+                );
+            }
+        }
+        let quota = self.vault_quota_limits(profile_id);
+        self.revision = self.revision.saturating_add(1);
+        Ok(BuybackResult {
+            sold_instances,
+            sold_stacks,
+            total_cents: total,
+            balance_after_cents: balance_after,
+            reserve_after_cents: self.vault_reserve_cents(),
+            ledger_entry_id,
+            quota,
+            message: format!("Sold {} item(s)", plan.item_count),
+        })
+    }
+}

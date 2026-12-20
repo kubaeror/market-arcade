@@ -2,13 +2,18 @@
 //!
 //! Task 4 advances virtual time and records how many tick boundaries were
 //! crossed; Task 5 processes the deterministic market tick hooks for each
-//! crossed boundary (valuation drift/mean reversion, MIB collection). Task 11
-//! replaces [`advance_ticks`] with the full pipeline (events, bots, matching,
-//! MIB subscribers, newsroom, progression) and calls [`World::on_market_tick`]
-//! in its fixed order.
+//! crossed boundary (valuation drift/mean reversion, MIB collection). Task 6
+//! wires `World::on_vault_tick` before `on_market_tick`: it updates meta
+//! popularity/demand, intake states, promos, house recap and quota pruning,
+//! reading pending MIB without draining it; `on_market_tick` then drains the
+//! buffer and applies price shocks. Task 11 replaces [`advance_ticks`] with
+//! the full pipeline (events, bots, matching, MIB subscribers, newsroom,
+//! progression) and keeps both hooks in this fixed order.
 //!
 //! The stub contract from Task 4 is preserved: `world.world_time_ms` has
 //! already been advanced to the end of the batch when this function runs.
+//! Both hooks are pure and idempotent per tick index, so repeated calls for
+//! the same tick boundary never double-apply state.
 
 use crate::world::World;
 
@@ -25,6 +30,7 @@ pub fn advance_ticks(world: &mut World, ticks: u64) {
         let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
             .unwrap_or(i64::MAX)
             .saturating_mul(tick_ms);
+        world.on_vault_tick(tick_end_ms);
         world.on_market_tick(tick_end_ms);
         world.ticks_processed = world.ticks_processed.saturating_add(1);
     }

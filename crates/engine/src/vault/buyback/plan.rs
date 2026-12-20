@@ -1,0 +1,300 @@
+//! Buyback validation and planning with typed intake, quota, reserve, lock
+//! and ownership checks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::BuybackRequest;
+use crate::error::WorldError;
+use crate::vault::intake::QuotaSummary;
+use crate::vault::pricing::{instance_quote, sku_quote};
+use crate::vault::state::IntakeState;
+
+pub(super) struct PlannedBuybackLine {
+    pub(super) kind: String,
+    pub(super) instance_id: Option<String>,
+    pub(super) sku: String,
+    pub(super) qty: u64,
+    pub(super) unit_price_cents: i64,
+    pub(super) line_total_cents: i64,
+    pub(super) retail_sale_cents: i64,
+    pub(super) intake_state: IntakeState,
+    pub(super) category_state: IntakeState,
+}
+
+pub(super) struct BuybackPlan {
+    pub(super) lines: Vec<PlannedBuybackLine>,
+    pub(super) total_cents: i64,
+    pub(super) item_count: u64,
+    pub(super) quota_before: QuotaSummary,
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) fn plan_buyback(
+    world: &crate::world::World,
+    profile_id: &str,
+    request: &BuybackRequest,
+) -> Result<BuybackPlan, WorldError> {
+    if request.items.is_empty() {
+        return Err(WorldError::InvalidQty(
+            "no items selected for buyback".to_string(),
+        ));
+    }
+    let min_operating = world.rules.vault.house.reserve_min_operating_cents.max(0);
+    let reserve = world.vault_reserve_cents();
+    if reserve < min_operating {
+        return Err(WorldError::VaultReserveLow);
+    }
+    let mut seen_instances = BTreeSet::new();
+    let mut seen_stack_skus = BTreeSet::new();
+    let mut lines = Vec::new();
+    let now = world.world_time_ms;
+    for (index, item) in request.items.iter().enumerate() {
+        let has_instance = item.instance_id.is_some();
+        let has_sku = item.sku.is_some();
+        if has_instance == has_sku {
+            return Err(WorldError::InvalidQty(
+                "each buyback line needs exactly one of instance_id or sku".to_string(),
+            ));
+        }
+        if let Some(instance_id) = &item.instance_id {
+            if !seen_instances.insert(instance_id.clone()) {
+                return Err(WorldError::InvalidQty(format!(
+                    "duplicate instance id `{instance_id}`"
+                )));
+            }
+            let qty = item.qty.unwrap_or(1);
+            if qty != 1 {
+                return Err(WorldError::InvalidQty(
+                    "unique instance line quantity must be 1".to_string(),
+                ));
+            }
+            let instance = world.inventory.instances.get(instance_id).ok_or_else(|| {
+                WorldError::InstanceNotFound {
+                    instance_id: instance_id.clone(),
+                }
+            })?;
+            if instance.owner_id != profile_id {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: instance_id.clone(),
+                });
+            }
+            if instance.is_escrowed() {
+                return Err(WorldError::InvalidQty(format!(
+                    "instance `{instance_id}` is escrowed in an order"
+                )));
+            }
+            if let Some(unlock) = instance.unlock_at_ms
+                && unlock > now
+            {
+                return Err(WorldError::ItemLocked {
+                    item_id: instance_id.clone(),
+                    unlock_at_ms: unlock,
+                });
+            }
+            let meta = world
+                .catalog
+                .sku(&instance.sku)
+                .ok_or_else(|| WorldError::InvalidSku(instance.sku.clone()))?;
+            if meta.stackable {
+                return Err(WorldError::InvalidQty(format!(
+                    "`{}` is stackable; use sku + qty",
+                    instance.sku
+                )));
+            }
+            let quote = instance_quote(world, instance, Some(profile_id))?;
+            let availability = world.vault_buyback_availability(profile_id, &instance.sku);
+            if !availability.category_state.accepts_buyback() {
+                return Err(WorldError::VaultIntakeFull {
+                    sku: instance.sku.clone(),
+                });
+            }
+            if !availability.intake_state.accepts_buyback() {
+                return Err(WorldError::VaultIntakeFull {
+                    sku: instance.sku.clone(),
+                });
+            }
+            let Some(unit_price) = quote.buyback_cents else {
+                if world.vault_reserve_cents()
+                    < world.rules.vault.house.reserve_min_operating_cents.max(0)
+                {
+                    return Err(WorldError::VaultReserveLow);
+                }
+                return Err(WorldError::VaultBuybackSuspended {
+                    sku: instance.sku.clone(),
+                });
+            };
+            let stock = world.vault_stock_units(&instance.sku);
+            if stock.saturating_add(1) > world.vault_hard_cap_units(&instance.sku) {
+                return Err(WorldError::VaultIntakeFull {
+                    sku: instance.sku.clone(),
+                });
+            }
+            lines.push((
+                index,
+                PlannedBuybackLine {
+                    kind: "instance".to_string(),
+                    instance_id: item.instance_id.clone(),
+                    sku: instance.sku.clone(),
+                    qty: 1,
+                    unit_price_cents: unit_price,
+                    line_total_cents: unit_price,
+                    retail_sale_cents: quote.sale_cents,
+                    intake_state: availability.intake_state,
+                    category_state: availability.category_state,
+                },
+            ));
+        } else {
+            let sku = item
+                .sku
+                .clone()
+                .ok_or_else(|| WorldError::InvalidSku(String::new()))?;
+            if !seen_stack_skus.insert(sku.clone()) {
+                return Err(WorldError::InvalidQty(format!(
+                    "combine `{sku}` stack lines into one quantity"
+                )));
+            }
+            let meta = world
+                .catalog
+                .sku(&sku)
+                .ok_or_else(|| WorldError::InvalidSku(sku.clone()))?;
+            if !meta.stackable {
+                return Err(WorldError::InvalidQty(format!(
+                    "`{sku}` is a unique variant; use instance_id"
+                )));
+            }
+            let qty = item.qty.unwrap_or(1);
+            if qty == 0 {
+                return Err(WorldError::InvalidQty(
+                    "buyback quantity must be positive".to_string(),
+                ));
+            }
+            // Validates ownership, unlocks and availability of stack units.
+            let _ = world.plan_sell(profile_id, &sku, true, qty, None)?;
+            let quote = sku_quote(world, &sku, Some(profile_id))?;
+            let availability = world.vault_buyback_availability(profile_id, &sku);
+            if !availability.category_state.accepts_buyback()
+                || !availability.intake_state.accepts_buyback()
+            {
+                return Err(WorldError::VaultIntakeFull { sku: sku.clone() });
+            }
+            let Some(unit_price) = quote.buyback_cents else {
+                if quote.buyback_suspended {
+                    return Err(WorldError::VaultBuybackSuspended { sku });
+                }
+                if world.vault_reserve_cents()
+                    < world.rules.vault.house.reserve_min_operating_cents.max(0)
+                {
+                    return Err(WorldError::VaultReserveLow);
+                }
+                return Err(WorldError::VaultBuybackSuspended { sku });
+            };
+            let stock = world.vault_stock_units(&sku);
+            if stock.saturating_add(qty) > world.vault_hard_cap_units(&sku) {
+                return Err(WorldError::VaultIntakeFull { sku });
+            }
+            lines.push((
+                index,
+                PlannedBuybackLine {
+                    kind: "stack".to_string(),
+                    instance_id: None,
+                    sku: sku.clone(),
+                    qty,
+                    unit_price_cents: unit_price,
+                    line_total_cents: unit_price
+                        .saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)),
+                    retail_sale_cents: quote.sale_cents,
+                    intake_state: availability.intake_state,
+                    category_state: availability.category_state,
+                },
+            ));
+        }
+    }
+    lines.sort_by_key(|(index, _)| *index);
+    let planned: Vec<PlannedBuybackLine> = lines.into_iter().map(|(_, line)| line).collect();
+    // Category unit/value caps (explicit, including near-cap requests).
+    let mut category_add: BTreeMap<String, (u64, i64)> = BTreeMap::new();
+    for line in &planned {
+        let category = world
+            .catalog
+            .sku(&line.sku)
+            .map_or_else(String::new, |meta| meta.category.clone());
+        let unit_fvm = world.sku_fvm_cents(&line.sku).max(1);
+        let entry = category_add.entry(category).or_insert((0, 0));
+        entry.0 = entry.0.saturating_add(line.qty);
+        entry.1 = entry.1.saturating_add(
+            i64::try_from(line.qty)
+                .unwrap_or(0)
+                .saturating_mul(unit_fvm),
+        );
+    }
+    for (category, (add_units, add_fvm)) in category_add {
+        let status = world.vault_category_cap_status(&category);
+        if status.units.saturating_add(add_units) > status.max_units.max(1)
+            || status.fvm_cents.saturating_add(add_fvm) > status.max_fvm_cents.max(1)
+        {
+            let sku = planned
+                .iter()
+                .find(|line| {
+                    world
+                        .catalog
+                        .sku(&line.sku)
+                        .is_some_and(|meta| meta.category == category)
+                })
+                .map_or_else(String::new, |line| line.sku.clone());
+            return Err(WorldError::VaultIntakeFull { sku });
+        }
+    }
+    let total_cents = planned
+        .iter()
+        .map(|line| line.line_total_cents)
+        .fold(0i64, i64::saturating_add);
+    let item_count = planned
+        .iter()
+        .map(|line| line.qty)
+        .fold(0u64, u64::saturating_add);
+    if total_cents > reserve {
+        return Err(WorldError::VaultReserveLow);
+    }
+    // Aggregated rolling quota checks.
+    let quota_before = world.vault_quota_limits(profile_id);
+    let remaining_units = quota_before
+        .limit_units
+        .saturating_sub(quota_before.used_units);
+    if item_count > remaining_units {
+        return Err(WorldError::VaultQuotaExceeded {
+            scope: "units".to_string(),
+            remaining: remaining_units,
+        });
+    }
+    let remaining_value = quota_before
+        .limit_value_cents
+        .saturating_sub(quota_before.used_value_cents)
+        .max(0);
+    if total_cents > remaining_value {
+        return Err(WorldError::VaultQuotaExceeded {
+            scope: "value".to_string(),
+            remaining: u64::try_from(remaining_value).unwrap_or(0),
+        });
+    }
+    let mut sku_units: BTreeMap<String, u64> = BTreeMap::new();
+    for line in &planned {
+        *sku_units.entry(line.sku.clone()).or_insert(0) += line.qty;
+    }
+    for (sku, units) in sku_units {
+        let limit = world.vault_sku_quota_limit(&quota_before, &sku);
+        let used = quota_before.used_sku_units.get(&sku).copied().unwrap_or(0);
+        let remaining = limit.saturating_sub(used);
+        if units > remaining {
+            return Err(WorldError::VaultQuotaExceeded {
+                scope: "sku_units".to_string(),
+                remaining,
+            });
+        }
+    }
+    Ok(BuybackPlan {
+        lines: planned,
+        total_cents,
+        item_count,
+        quota_before,
+    })
+}

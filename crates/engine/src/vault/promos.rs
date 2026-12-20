@@ -1,0 +1,314 @@
+//! Promotions: scheduled/config promos, dynamic clearance selection from
+//! overstock, active promo queries and deterministic tick maintenance.
+
+use serde::{Deserialize, Serialize};
+
+use domain::rng::splitmix64;
+
+use crate::error::WorldError;
+use crate::mib::MibSignal;
+use crate::vault::state::Promo;
+
+/// Maximum promo records retained (active + bounded recent history).
+pub const MAX_PROMO_RECORDS: usize = 128;
+
+/// Public promo view returned by Vault read endpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromoView {
+    /// Promo id.
+    pub id: String,
+    /// Kind (`clearance`, `scheduled`, `config`).
+    pub kind: String,
+    /// Target SKU.
+    pub sku: String,
+    /// Discount relative to reference in bps.
+    pub discount_bps: u64,
+    /// Total units available under the promo.
+    pub qty_limit: u64,
+    /// Units already sold.
+    pub qty_sold: u64,
+    /// Remaining promo units.
+    pub remaining_qty: u64,
+    /// Start game time in ms.
+    pub start_at_ms: i64,
+    /// End game time in ms.
+    pub end_at_ms: i64,
+    /// Whether the promo is active at the current world time.
+    pub active: bool,
+}
+
+impl PromoView {
+    /// Builds a view using the current world time.
+    #[must_use]
+    pub fn from_promo(promo: &Promo) -> Self {
+        Self {
+            id: promo.id.clone(),
+            kind: promo.kind.clone(),
+            sku: promo.sku.clone(),
+            discount_bps: promo.discount_bps,
+            qty_limit: promo.qty_limit,
+            qty_sold: promo.qty_sold,
+            remaining_qty: promo.remaining(),
+            start_at_ms: promo.start_at_ms,
+            end_at_ms: promo.end_at_ms,
+            active: promo.is_active(promo.start_at_ms),
+        }
+    }
+
+    /// Builds a view evaluated at `now_ms`.
+    #[must_use]
+    pub fn at(promo: &Promo, now_ms: i64) -> Self {
+        let mut view = Self::from_promo(promo);
+        view.active = promo.is_active(now_ms);
+        view
+    }
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+impl crate::world::World {
+    /// Returns the active promo for a SKU, if any (first by start/id).
+    #[must_use]
+    pub fn vault_active_promo(&self, sku: &str) -> Option<Promo> {
+        let now = self.world_time_ms;
+        self.vault
+            .promos
+            .iter()
+            .filter(|promo| promo.sku == sku && promo.is_active(now))
+            .min_by(|a, b| {
+                a.start_at_ms
+                    .cmp(&b.start_at_ms)
+                    .then_with(|| a.id.cmp(&b.id))
+            })
+            .cloned()
+    }
+
+    /// Returns all active promos at the current world time (sorted by id).
+    #[must_use]
+    pub fn vault_active_promos(&self) -> Vec<Promo> {
+        let now = self.world_time_ms;
+        let mut promos: Vec<Promo> = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now))
+            .cloned()
+            .collect();
+        promos.sort_by(|a, b| a.sku.cmp(&b.sku).then_with(|| a.id.cmp(&b.id)));
+        promos
+    }
+
+    /// Returns active promo views for the read API.
+    #[must_use]
+    pub fn vault_active_promo_views(&self) -> Vec<PromoView> {
+        let now = self.world_time_ms;
+        self.vault_active_promos()
+            .iter()
+            .map(|promo| PromoView::at(promo, now))
+            .collect()
+    }
+
+    /// Returns all promo records (active and recent) as views.
+    #[must_use]
+    pub fn vault_all_promo_views(&self) -> Vec<PromoView> {
+        let now = self.world_time_ms;
+        let mut promos = self.vault.promos.clone();
+        promos.sort_by(|a, b| {
+            b.start_at_ms
+                .cmp(&a.start_at_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        promos
+            .iter()
+            .map(|promo| PromoView::at(promo, now))
+            .collect()
+    }
+
+    /// Creates a promo (scheduled/config/clearance) after validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs or
+    /// [`WorldError::InvalidAmount`] for invalid discount/qty/time ranges.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_vault_promo(
+        &mut self,
+        sku: &str,
+        kind: &str,
+        discount_bps: u64,
+        qty_limit: u64,
+        start_at_ms: i64,
+        end_at_ms: i64,
+    ) -> Result<Promo, WorldError> {
+        if self.catalog.sku(sku).is_none() {
+            return Err(WorldError::InvalidSku(sku.to_string()));
+        }
+        if discount_bps == 0 || discount_bps >= 10_000 {
+            return Err(WorldError::InvalidAmount(
+                "promo discount must be 1..9999 bps".to_string(),
+            ));
+        }
+        if qty_limit == 0 || end_at_ms <= start_at_ms {
+            return Err(WorldError::InvalidAmount(
+                "promo quantity and time window must be positive".to_string(),
+            ));
+        }
+        let serial = self.vault.next_promo_serial;
+        let promo = Promo {
+            id: format!("promo_{serial:08}"),
+            kind: kind.to_string(),
+            sku: sku.to_string(),
+            discount_bps,
+            qty_limit,
+            qty_sold: 0,
+            start_at_ms,
+            end_at_ms,
+            created_at_ms: self.world_time_ms,
+        };
+        self.vault.next_promo_serial = serial.saturating_add(1);
+        self.vault.promos.push(promo.clone());
+        if self.vault.promos.len() > MAX_PROMO_RECORDS {
+            let overflow = self.vault.promos.len() - MAX_PROMO_RECORDS;
+            self.vault.promos.drain(0..overflow);
+        }
+        let now = self.world_time_ms;
+        if promo.is_active(now) {
+            self.emit_mib(MibSignal::DemandSignal {
+                sku: Some(sku.to_string()),
+                qty: 0,
+                gross_cents: 0,
+                side: None,
+                source: format!("vault_promo_{kind}"),
+                strength_bps: i64::try_from(discount_bps / 5).unwrap_or(0).min(2_000),
+            });
+            self.emit_mib(MibSignal::AttentionSignal {
+                sku: Some(sku.to_string()),
+                score_bps: 4_000,
+                reason: "vault_promo".to_string(),
+                related_id: Some(promo.id.clone()),
+            });
+        }
+        self.revision = self.revision.saturating_add(1);
+        Ok(promo)
+    }
+
+    /// Records promo units sold; called by checkout after applying promo price.
+    pub fn consume_vault_promo(&mut self, promo_id: &str, qty: u64) {
+        if let Some(promo) = self.vault.promos.iter_mut().find(|p| p.id == promo_id) {
+            promo.qty_sold = promo.qty_sold.saturating_add(qty).min(promo.qty_limit);
+        }
+    }
+
+    /// Deterministic tick maintenance: creates at most one clearance promo
+    /// from the best overstock/flood candidate when below `max_concurrent`.
+    /// Returns the created promo, if any.
+    #[allow(clippy::too_many_lines)]
+    pub fn refresh_vault_promos_tick(&mut self) -> Option<Promo> {
+        let now = self.world_time_ms;
+        let active_count = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now))
+            .count();
+        let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
+        if active_count >= max_concurrent {
+            return None;
+        }
+        let candidates = self.vault_clearance_candidates();
+        if candidates.is_empty() {
+            return None;
+        }
+        let duration = &self.rules.promos.duration_range_ms;
+        let min_duration = i64::try_from(duration.first().copied().unwrap_or(3_600_000))
+            .unwrap_or(3_600_000)
+            .max(1);
+        let max_duration = i64::try_from(duration.get(1).copied().unwrap_or(259_200_000))
+            .unwrap_or(259_200_000)
+            .max(min_duration);
+        let stock_range = &self.rules.promos.stock_limit_range;
+        let min_qty = stock_range.first().copied().unwrap_or(5).max(1);
+        let max_qty = stock_range.get(1).copied().unwrap_or(200).max(min_qty);
+        let candidate = candidates.iter().find(|candidate| {
+            self.vault
+                .skus
+                .get(&candidate.sku)
+                .and_then(|state| state.last_promo_at_ms)
+                .is_none_or(|last| now.saturating_sub(last) >= min_duration)
+        })?;
+        let serial = self.vault.next_promo_serial;
+        let hash = splitmix64(
+            self.seed
+                ^ fnv1a(candidate.sku.as_bytes())
+                ^ splitmix64(serial.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+        );
+        let span = u64::try_from(max_duration - min_duration)
+            .unwrap_or(0)
+            .saturating_add(1);
+        let duration_ms =
+            min_duration.saturating_add(i64::try_from(hash % span.max(1)).unwrap_or(0));
+        let qty_floor = (candidate.stock_units / 4).max(1);
+        let mut qty_limit = qty_floor.clamp(min_qty, max_qty);
+        let standard_multiplier = self
+            .rules
+            .difficulties
+            .get("standard")
+            .map_or(1_000_000, |anchors| {
+                anchors.promo_stock_multiplier_micro.max(100_000)
+            });
+        qty_limit = u64::try_from(crate::valuation::mul_div_sat(
+            i64::try_from(qty_limit).unwrap_or(1),
+            standard_multiplier,
+            1_000_000,
+        ))
+        .unwrap_or(qty_limit)
+        .clamp(min_qty, max_qty);
+        let promo = Promo {
+            id: format!("promo_{serial:08}"),
+            kind: "clearance".to_string(),
+            sku: candidate.sku.clone(),
+            discount_bps: candidate
+                .suggested_discount_bps
+                .max(self.rules.promos.min_discount_bps)
+                .min(9_000),
+            qty_limit,
+            qty_sold: 0,
+            start_at_ms: now,
+            end_at_ms: now.saturating_add(duration_ms),
+            created_at_ms: now,
+        };
+        self.vault.next_promo_serial = serial.saturating_add(1);
+        self.vault.promos.push(promo.clone());
+        if let Some(state) = self.vault.skus.get_mut(&candidate.sku) {
+            state.last_promo_at_ms = Some(now);
+        }
+        if self.vault.promos.len() > MAX_PROMO_RECORDS {
+            let overflow = self.vault.promos.len() - MAX_PROMO_RECORDS;
+            self.vault.promos.drain(0..overflow);
+        }
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(promo.sku.clone()),
+            qty: 0,
+            gross_cents: 0,
+            side: None,
+            source: "vault_clearance_promo".to_string(),
+            strength_bps: i64::try_from(promo.discount_bps / 5)
+                .unwrap_or(0)
+                .min(2_000),
+        });
+        self.emit_mib(MibSignal::AttentionSignal {
+            sku: Some(promo.sku.clone()),
+            score_bps: 5_000,
+            reason: "vault_clearance".to_string(),
+            related_id: Some(promo.id.clone()),
+        });
+        Some(promo)
+    }
+}

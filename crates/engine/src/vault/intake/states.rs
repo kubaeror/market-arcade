@@ -1,0 +1,327 @@
+//! Intake state machine with hysteresis, category state aggregation, target
+//! stock smoothing and bounded sale/price history recording.
+
+use std::collections::BTreeMap;
+
+use super::{CategoryCapStatus, DAY_MS, IntakeState, IntakeTransition};
+use crate::mib::MibSignal;
+use crate::valuation::mul_div_sat;
+
+impl crate::world::World {
+    /// Recomputes the smoothed target stock from base target × demand score.
+    pub fn refresh_vault_target(&mut self, sku: &str, desired_units_micro: i64) -> i64 {
+        let state = if let Some(state) = self.vault.skus.get_mut(sku) {
+            state
+        } else {
+            self.vault.skus.entry(sku.to_string()).or_default()
+        };
+        let current = state.target_units_micro.max(1_000_000);
+        let desired = desired_units_micro.max(1_000_000);
+        let diff = desired.saturating_sub(current);
+        let step = match diff.cmp(&0) {
+            std::cmp::Ordering::Greater => (diff / 64).max(1),
+            std::cmp::Ordering::Less => (diff / 64).min(-1),
+            std::cmp::Ordering::Equal => 0,
+        };
+        let next = current.saturating_add(step);
+        state.target_units_micro = next.max(1_000_000);
+        state.target_units_micro
+    }
+
+    /// Desired target stock in micro-units for a SKU from base target and
+    /// current demand score (before smoothing).
+    #[must_use]
+    pub fn desired_vault_target_micro(&self, sku: &str) -> i64 {
+        let base = self
+            .catalog
+            .sku(sku)
+            .and_then(|meta| {
+                self.rules
+                    .vault
+                    .intake
+                    .base_target_units
+                    .get(&meta.liquidity_tier)
+                    .copied()
+            })
+            .unwrap_or(6);
+        let base_micro = i64::try_from(base)
+            .unwrap_or(6)
+            .max(1)
+            .saturating_mul(1_000_000);
+        let demand = self
+            .vault
+            .skus
+            .get(sku)
+            .map_or(10_000, |state| state.demand_bps.clamp(2_000, 30_000));
+        mul_div_sat(base_micro, demand, 10_000).max(1_000_000)
+    }
+
+    /// Applies one intake state transition and emits MIB signals.
+    fn apply_intake_transition(&mut self, sku: &str, new_state: IntakeState, now_ms: i64) {
+        let Some(old) = self.vault.skus.get(sku).map(|state| state.intake_state) else {
+            return;
+        };
+        if old == new_state {
+            return;
+        }
+        if let Some(state) = self.vault.skus.get_mut(sku) {
+            state.intake_state = new_state;
+            state.state_since_ms = now_ms;
+        }
+        let strength = match new_state {
+            IntakeState::Open => 2_500,
+            IntakeState::Limited => 5_000,
+            IntakeState::Full => 8_000,
+            IntakeState::Reopening => 3_500,
+        };
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(sku.to_string()),
+            qty: 0,
+            gross_cents: 0,
+            side: None,
+            source: format!("vault_intake_{}", new_state.as_str()),
+            strength_bps: strength,
+        });
+        if new_state == IntakeState::Full {
+            self.emit_mib(MibSignal::AttentionSignal {
+                sku: Some(sku.to_string()),
+                score_bps: 8_000,
+                reason: "vault_overflow".to_string(),
+                related_id: Some(format!("{}->{}", old.as_str(), new_state.as_str())),
+            });
+        }
+    }
+
+    /// Evaluates and applies the intake state machine for one SKU at game time
+    /// `now_ms`. Restrictive transitions are immediate; relaxing transitions
+    /// respect `state_min_duration_ms` hysteresis.
+    pub fn refresh_vault_intake_sku(&mut self, sku: &str, now_ms: i64) -> Option<IntakeTransition> {
+        let category = self.catalog.sku(sku)?.category.clone();
+        let category_status = self.vault_category_cap_status(&category);
+        self.refresh_vault_intake_sku_cached(sku, now_ms, &category_status)
+    }
+
+    /// Recomputes and stores the aggregate state for one category.
+    pub fn refresh_vault_category_state(&mut self, category: &str) -> IntakeState {
+        let state = self.vault_category_state(category);
+        self.vault
+            .category_states
+            .insert(category.to_string(), state);
+        state
+    }
+
+    fn refresh_vault_intake_sku_cached(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+        category_status: &CategoryCapStatus,
+    ) -> Option<IntakeTransition> {
+        let current = self
+            .vault
+            .skus
+            .get(sku)
+            .map_or(IntakeState::Open, |state| state.intake_state);
+        let since = self
+            .vault
+            .skus
+            .get(sku)
+            .map_or(now_ms, |state| state.state_since_ms);
+        let stock = self.vault_stock_units(sku);
+        let soft = self.vault_soft_cap_units(sku);
+        let hard = self.vault_hard_cap_units(sku).max(soft.saturating_add(1));
+        let min_duration = i64::try_from(self.rules.vault.intake.states.state_min_duration_ms)
+            .unwrap_or(3_600_000)
+            .max(0);
+        let elapsed = now_ms.saturating_sub(since);
+        let reserve_ratio = mul_div_sat(
+            self.vault_reserve_cents().max(0),
+            10_000,
+            self.vault.house.treasury.target_cents.max(1),
+        );
+        let warning =
+            i64::try_from(self.rules.vault.intake.step_down.warning_threshold_bps).unwrap_or(5_000);
+        let resume_threshold = mul_div_sat(
+            i64::try_from(soft).unwrap_or(1),
+            i64::try_from(self.rules.vault.intake.states.resume_threshold_bps).unwrap_or(8_000),
+            10_000,
+        )
+        .max(0);
+        let next = match current {
+            IntakeState::Open => {
+                if stock >= hard || category_status.at_cap {
+                    IntakeState::Full
+                } else if stock >= soft || category_status.near_cap || reserve_ratio < warning {
+                    IntakeState::Limited
+                } else {
+                    IntakeState::Open
+                }
+            }
+            IntakeState::Limited => {
+                if stock >= hard || category_status.at_cap {
+                    IntakeState::Full
+                } else if stock < soft && !category_status.near_cap && elapsed >= min_duration {
+                    IntakeState::Open
+                } else {
+                    IntakeState::Limited
+                }
+            }
+            IntakeState::Full => {
+                if stock >= hard || category_status.at_cap {
+                    IntakeState::Full
+                } else if i64::try_from(stock).unwrap_or(i64::MAX) <= resume_threshold
+                    && elapsed >= min_duration
+                {
+                    IntakeState::Reopening
+                } else {
+                    IntakeState::Full
+                }
+            }
+            IntakeState::Reopening => {
+                if stock >= hard || category_status.at_cap {
+                    IntakeState::Full
+                } else if stock <= soft && elapsed >= min_duration {
+                    IntakeState::Open
+                } else {
+                    IntakeState::Reopening
+                }
+            }
+        };
+        if next == current {
+            None
+        } else {
+            self.apply_intake_transition(sku, next, now_ms);
+            Some(IntakeTransition {
+                sku: sku.to_string(),
+                from: current,
+                to: next,
+            })
+        }
+    }
+
+    /// Refreshes all intake states and aggregated category states at `now_ms`.
+    /// Returns the transitions applied (for tests and MIB inspection).
+    pub fn refresh_vault_intake_states(&mut self, now_ms: i64) -> Vec<IntakeTransition> {
+        let statuses = self.vault_all_category_statuses();
+        let skus: Vec<(String, String)> = self
+            .vault
+            .skus
+            .keys()
+            .filter_map(|sku| {
+                let category = self.catalog.sku(sku)?.category.clone();
+                Some((sku.clone(), category))
+            })
+            .collect();
+        let mut transitions = Vec::new();
+        for (sku, category) in skus {
+            let Some(status) = statuses.get(&category) else {
+                continue;
+            };
+            if let Some(transition) = self.refresh_vault_intake_sku_cached(&sku, now_ms, status) {
+                transitions.push(transition);
+            }
+        }
+        // Derive category states in one pass over SKU states.
+        let mut flags: BTreeMap<String, (bool, bool, bool, bool)> = BTreeMap::new();
+        for (sku, state) in &self.vault.skus {
+            let Some(meta) = self.catalog.sku(sku) else {
+                continue;
+            };
+            let entry = flags
+                .entry(meta.category.clone())
+                .or_insert((true, false, false, false));
+            match state.intake_state {
+                IntakeState::Limited => {
+                    entry.1 = true;
+                    entry.0 = false;
+                }
+                IntakeState::Reopening => {
+                    entry.2 = true;
+                    entry.0 = false;
+                }
+                IntakeState::Full => {}
+                IntakeState::Open => entry.0 = false,
+            }
+        }
+        let previous: BTreeMap<String, IntakeState> = self.vault.category_states.clone();
+        for (category, status) in statuses {
+            let (any_sku, all_full, any_limited, any_reopening) = flags
+                .get(&category)
+                .copied()
+                .unwrap_or((true, false, false, false));
+            let new_state = if status.at_cap || (any_sku && all_full) {
+                IntakeState::Full
+            } else if any_limited || status.near_cap {
+                IntakeState::Limited
+            } else if any_reopening {
+                IntakeState::Reopening
+            } else {
+                IntakeState::Open
+            };
+            self.vault
+                .category_states
+                .insert(category.clone(), new_state);
+            if previous.get(&category).is_some_and(|old| *old != new_state) {
+                let strength = match new_state {
+                    IntakeState::Open => 2_000,
+                    IntakeState::Limited => 4_500,
+                    IntakeState::Full => 7_500,
+                    IntakeState::Reopening => 3_000,
+                };
+                self.emit_mib(MibSignal::DemandSignal {
+                    sku: None,
+                    qty: 0,
+                    gross_cents: 0,
+                    side: None,
+                    source: format!("vault_category_{}_{}", category, new_state.as_str()),
+                    strength_bps: strength,
+                });
+            }
+        }
+        transitions
+    }
+
+    /// Records a retail sale sample for velocity/days-of-supply accounting.
+    pub fn record_vault_sale_sample(&mut self, sku: &str, qty: u64) {
+        let now = self.world_time_ms;
+        let state = self.vault.skus.entry(sku.to_string()).or_default();
+        state
+            .recent_sales
+            .push(crate::vault::state::SaleSample { at_ms: now, qty });
+        let cutoff = now.saturating_sub(DAY_MS * 7);
+        state.recent_sales.retain(|sample| sample.at_ms > cutoff);
+        if state.recent_sales.len() > 256 {
+            let overflow = state.recent_sales.len() - 256;
+            state.recent_sales.drain(0..overflow);
+        }
+    }
+
+    /// Records a quote point in bounded price history for a SKU.
+    pub fn record_vault_price_history(
+        &mut self,
+        sku: &str,
+        sale_cents: i64,
+        buyback_cents: Option<i64>,
+        promo_id: Option<String>,
+    ) {
+        let fvm = self.sku_fvm_cents(sku);
+        let now = self.world_time_ms;
+        let state = self.vault.skus.entry(sku.to_string()).or_default();
+        state.last_sale_cents = Some(sale_cents);
+        if buyback_cents.is_some() {
+            state.last_buyback_cents = buyback_cents;
+        }
+        state
+            .price_history
+            .push(crate::vault::state::VaultPricePoint {
+                at_ms: now,
+                sale_cents,
+                buyback_cents,
+                fvm_cents: fvm,
+                promo_id,
+            });
+        if state.price_history.len() > 64 {
+            let overflow = state.price_history.len() - 64;
+            state.price_history.drain(0..overflow);
+        }
+    }
+}

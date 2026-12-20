@@ -1,0 +1,281 @@
+//! Inventory list/grouping DTOs (Task 6).
+
+use engine::inventory::{
+    AppliedSticker, AutoFileMove, AutoFileRule, DeleteLockerResult, InventorySnapshot,
+    LockerSummaryView, MoveInventoryResult, WatchlistToggleResult,
+};
+use engine::items::provenance::Certificate;
+use serde::Serialize;
+
+/// Unified inventory entry (unique instance or stack) for server-side
+/// filtering, sorting and grouping.
+#[derive(Debug, Clone, Serialize)]
+pub struct InventoryEntryDto {
+    /// `instance` or `stack`.
+    pub kind: String,
+    /// Instance id or stack id.
+    pub id: String,
+    /// Unique instance id when applicable.
+    pub instance_id: Option<String>,
+    /// Stack id when applicable.
+    pub stack_id: Option<String>,
+    /// SKU id.
+    pub sku: String,
+    /// Base item id.
+    pub base_id: String,
+    /// Display name.
+    pub name: String,
+    /// Base item name.
+    pub base_name: String,
+    /// Image filename.
+    pub image: String,
+    /// Category id.
+    pub category: String,
+    /// Category display name.
+    pub category_name: String,
+    /// Rarity id.
+    pub rarity: String,
+    /// Rarity display name.
+    pub rarity_name: String,
+    /// Rarity color.
+    pub rarity_color: String,
+    /// Collection id.
+    pub collection: Option<String>,
+    /// Collection display name.
+    pub collection_name: Option<String>,
+    /// Units represented (1 for an instance, stack quantity for stacks).
+    pub qty: u64,
+    /// Float in micro-units for unique instances.
+    pub float_micro: Option<i64>,
+    /// Wear code.
+    pub wear: Option<String>,
+    /// Wear display name.
+    pub wear_name: Option<String>,
+    /// Edition code.
+    pub edition: Option<String>,
+    /// Pattern label.
+    pub pattern_label: Option<String>,
+    /// Pattern tier.
+    pub pattern_tier: Option<String>,
+    /// Applied stickers (instances only).
+    pub stickers: Vec<AppliedSticker>,
+    /// Whether the entry is locked now.
+    pub locked: bool,
+    /// Lock kind.
+    pub lock_kind: Option<String>,
+    /// Unlock timestamp in game ms.
+    pub unlock_at_ms: Option<i64>,
+    /// Escrow order id when listed.
+    pub escrow_order_id: Option<String>,
+    /// Derived status (`available`, `locked`, `listed`).
+    pub status: String,
+    /// Cost basis of this entry in cents.
+    pub cost_basis_cents: i64,
+    /// Average unit cost in cents.
+    pub unit_cost_cents: i64,
+    /// Total FVM value of this entry in cents.
+    pub value_cents: i64,
+    /// Unit FVM value in cents.
+    pub unit_value_cents: i64,
+    /// Unrealized P&L in cents.
+    pub pnl_cents: i64,
+    /// Acquisition game time.
+    pub acquired_at_ms: i64,
+    /// Source label.
+    pub source: String,
+    /// Locker assignment (`None` = Main Shelf).
+    pub locker_id: Option<String>,
+    /// Effective locker id for grouping (Main Shelf id resolved).
+    pub effective_locker_id: Option<String>,
+    /// Catalog tags.
+    pub tags: Vec<String>,
+    /// Catalog provenance eligibility flag.
+    pub provenance_eligible: bool,
+    /// Certificate when certified.
+    pub certificate: Option<Certificate>,
+    /// Provenance premium in bps.
+    pub provenance_premium_bps: i64,
+    /// Base item type.
+    pub item_type: String,
+    /// Container kind when applicable.
+    pub container_type: Option<String>,
+    /// Whether this is an openable container.
+    pub is_container: bool,
+    /// Matching key SKU for key-required containers.
+    pub container_key_sku: Option<String>,
+    /// Matching keys currently owned (containers only).
+    pub container_keys_owned: Option<u64>,
+    /// Opens available right now for containers.
+    pub container_opens_available: Option<u64>,
+    /// Estimated container opening value in cents.
+    pub container_ev_per_open_cents: Option<i64>,
+}
+
+/// One grouped bucket of inventory entries.
+#[derive(Debug, Clone, Serialize)]
+pub struct InventoryGroupDto {
+    /// Stable group key.
+    pub key: String,
+    /// Display label.
+    pub label: String,
+    /// Entries in sorted order.
+    pub items: Vec<InventoryEntryDto>,
+    /// Total units across entries.
+    pub total_units: u64,
+    /// Total FVM value across entries.
+    pub total_value_cents: i64,
+    /// Total unrealized P&L across entries.
+    pub total_pnl_cents: i64,
+}
+
+/// Response for `GET /api/inventory` and `GET /api/inventory/groups`.
+#[derive(Debug, Serialize)]
+pub struct InventoryResponse {
+    /// Flat filtered/sorted entries.
+    pub items: Vec<InventoryEntryDto>,
+    /// Grouped buckets for the requested `group_by`.
+    pub groups: Vec<InventoryGroupDto>,
+    /// Total flat entries.
+    pub total: usize,
+    /// Unique instance count in the flat result.
+    pub instance_count: usize,
+    /// Stack count in the flat result.
+    pub stack_count: usize,
+    /// Total units in the flat result.
+    pub total_units: u64,
+    /// Total FVM value in cents.
+    pub total_value_cents: i64,
+    /// Total cost basis in cents.
+    pub total_cost_basis_cents: i64,
+    /// Total unrealized P&L in cents.
+    pub total_pnl_cents: i64,
+    /// All lockers with counters and FVM (Main Shelf first).
+    pub lockers: Vec<LockerSummaryView>,
+    /// Main Shelf locker id.
+    pub main_locker_id: Option<String>,
+    /// Echoed `group_by` key.
+    pub group_by: String,
+    /// Echoed `sort` key.
+    pub sort: String,
+    /// Echoed `sort_dir` direction.
+    pub sort_dir: String,
+    /// Auto-file rules in priority order.
+    pub auto_file_rules: Vec<AutoFileRule>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Snapshot-derived totals used by the /api/me helper.
+#[derive(Debug, Clone, Serialize)]
+pub struct InventoryTotalsDto {
+    /// Total FVM value in cents.
+    pub total_value_cents: i64,
+    /// Total cost basis in cents.
+    pub total_cost_basis_cents: i64,
+    /// Total unrealized P&L in cents.
+    pub total_pnl_cents: i64,
+}
+
+impl From<&InventorySnapshot> for InventoryTotalsDto {
+    fn from(snapshot: &InventorySnapshot) -> Self {
+        Self {
+            total_value_cents: snapshot.total_value_cents,
+            total_cost_basis_cents: snapshot.total_cost_basis_cents,
+            total_pnl_cents: snapshot.total_pnl_cents,
+        }
+    }
+}
+
+/// Response for locker create/update.
+#[derive(Debug, Serialize)]
+pub struct LockerMutationResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Created/updated locker.
+    pub locker: crate::dto::LockerDto,
+    /// All profile lockers after the change.
+    pub lockers: Vec<crate::dto::LockerDto>,
+    /// Auto-file rules after the change.
+    pub auto_file_rules: Vec<AutoFileRule>,
+}
+
+/// Response for locker delete.
+#[derive(Debug, Serialize)]
+pub struct LockerDeleteResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Deletion result.
+    #[serde(flatten)]
+    pub result: DeleteLockerResult,
+    /// Remaining lockers.
+    pub lockers: Vec<crate::dto::LockerDto>,
+    /// Rules after disabling deleted targets.
+    pub auto_file_rules: Vec<AutoFileRule>,
+}
+
+/// Response for moving items between lockers.
+#[derive(Debug, Serialize)]
+pub struct MoveInventoryResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Move result.
+    #[serde(flatten)]
+    pub result: MoveInventoryResult,
+}
+
+/// Response for auto-file rules list/mutations.
+#[derive(Debug, Serialize)]
+pub struct RulesResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Rule list in priority order.
+    pub rules: Vec<AutoFileRule>,
+    /// Total rule count.
+    pub total: usize,
+    /// Single rule returned by create/update/delete when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<AutoFileRule>,
+}
+
+/// Response for `apply_rules_now` preview/execute.
+#[derive(Debug, Serialize)]
+pub struct ApplyRulesResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Whether this was a dry-run preview.
+    pub dry_run: bool,
+    /// Planned/applied moves.
+    pub moves: Vec<AutoFileMove>,
+    /// Instances moved/applied.
+    pub moved_instances: usize,
+    /// Stacks moved/applied.
+    pub moved_stacks: usize,
+}
+
+/// Response for watchlist reads/toggles.
+#[derive(Debug, Serialize)]
+pub struct WatchlistResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Watched SKUs (sorted).
+    pub items: Vec<String>,
+    /// Total watched SKUs.
+    pub total: usize,
+    /// Toggle result when triggered by a mutation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toggle: Option<WatchlistToggleResult>,
+}

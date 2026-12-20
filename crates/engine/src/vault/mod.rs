@@ -1,0 +1,35 @@
+//! VAULT730 storefront subsystem (Task 6): retail/trade-desk/house books,
+//! dynamic pricing, intake/flood/meta, promos, checkout, buyback and tick
+//! hooks.
+
+pub mod buyback;
+pub mod checkout;
+pub mod house;
+pub mod intake;
+pub mod meta;
+pub mod pricing;
+pub mod promos;
+pub mod seed;
+pub mod state;
+pub mod tick;
+pub mod unique;
+
+pub use buyback::{
+    BuybackLineQuote, BuybackLineRequest, BuybackPreview, BuybackRequest, BuybackResult,
+    BuybackStackSold,
+};
+pub use checkout::{
+    CheckoutLineRequest, CheckoutLineView, CheckoutPreview, CheckoutRequest, CheckoutResult,
+    CheckoutStackResult,
+};
+pub use intake::{BuybackAvailability, CategoryCapStatus, IntakeTransition, QuotaSummary};
+pub use meta::ClearanceCandidate;
+pub use pricing::{
+    UniquePremiums, VaultDifficulty, VaultInstanceQuote, VaultSkuQuote, buyback_guard_cap,
+    difficulty_for, instance_quote, instance_value_cents, sku_quote, stack_unit_value_cents,
+};
+pub use promos::PromoView;
+pub use state::{
+    CheckoutChange, HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR, HouseState,
+    IntakeState, Promo, QuotaUsage, SkuVaultState, TreasuryAccount, VaultPricePoint, VaultState,
+};

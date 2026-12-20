@@ -1,0 +1,269 @@
+//! Container Bay preview, EV, key requirements, bulk/all-possible openings,
+//! atomicity, determinism, locks, cost basis and MIB signals.
+
+#![allow(clippy::too_many_lines)]
+
+mod common;
+
+use domain::enums::{Difficulty, LockKind};
+use engine::items::{ContainerOpenRequest, ContainerPreview};
+use engine::mib::MibSignal;
+use engine::world::World;
+
+const T0: i64 = 1_700_006_400_000;
+const CASE_SKU: &str = "crate-4669_stack";
+const KEY_SKU: &str = "key-1385_stack";
+const KEYLESS_SKU: &str = "crate-4090_stack";
+
+fn setup(name: &str) -> (World, String) {
+    let (mut world, _) = common::market_world(T0);
+    let id = world
+        .create_profile(name, Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, id)
+}
+
+fn request(sku: &str, qty: Option<u64>, all_possible: bool) -> ContainerOpenRequest {
+    ContainerOpenRequest {
+        sku: sku.to_string(),
+        qty,
+        all_possible: if all_possible { Some(true) } else { None },
+    }
+}
+
+#[test]
+fn preview_reports_odds_ev_keys_and_missing_key_errors() {
+    let (mut world, profile) = setup("Preview");
+    world
+        .mint_stack(&profile, CASE_SKU, 5, 500, "test", None, None)
+        .expect("cases");
+    world
+        .mint_stack(&profile, KEY_SKU, 3, 300, "test", None, None)
+        .expect("keys");
+    let preview: ContainerPreview = world
+        .preview_container_open(&profile, &request(CASE_SKU, Some(2), false))
+        .expect("preview");
+    assert!(preview.requires_key);
+    assert_eq!(preview.key_sku.as_deref(), Some(KEY_SKU));
+    assert_eq!(preview.container_qty, 5);
+    assert_eq!(preview.key_qty, 3);
+    assert_eq!(preview.max_opens, 3);
+    assert!(preview.can_open);
+    let odds_sum: i64 = preview.odds.iter().map(|entry| entry.probability_bps).sum();
+    assert_eq!(odds_sum, 10_000);
+    assert!(preview.ev_per_open_cents > 0);
+    assert_eq!(preview.ev_total_cents, preview.ev_per_open_cents * 2);
+    assert_eq!(preview.requested_qty, 2);
+    assert!(preview.lock_ms > 0);
+    // Requesting more than owned keys fails preview with missing_keys reason.
+    let blocked = world
+        .preview_container_open(&profile, &request(CASE_SKU, Some(4), false))
+        .expect("blocked preview");
+    assert!(!blocked.can_open);
+    assert_eq!(blocked.reason.as_deref(), Some("missing_keys"));
+    let err = world
+        .open_containers(&profile, &request(CASE_SKU, Some(4), false), T0)
+        .expect_err("missing keys");
+    match err {
+        engine::WorldError::MissingKeys {
+            container_sku,
+            key_sku,
+            required,
+            available,
+        } => {
+            assert_eq!(container_sku, CASE_SKU);
+            assert_eq!(key_sku, KEY_SKU);
+            assert_eq!(required, 4);
+            assert_eq!(available, 3);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    // State is untouched after the failed open.
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|s| s.owner_id == profile && s.sku == CASE_SKU)
+            .map(|s| s.qty)
+            .sum::<u64>(),
+        5
+    );
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|s| s.owner_id == profile && s.sku == KEY_SKU)
+            .map(|s| s.qty)
+            .sum::<u64>(),
+        3
+    );
+    // Keyless containers do not need keys.
+    world
+        .mint_stack(&profile, KEYLESS_SKU, 2, 100, "test", None, None)
+        .expect("capsule");
+    let keyless = world
+        .preview_container_open(&profile, &request(KEYLESS_SKU, None, false))
+        .expect("keyless preview");
+    assert!(!keyless.requires_key);
+    assert_eq!(keyless.key_qty, 0);
+    assert!(keyless.can_open);
+    assert_eq!(keyless.requested_qty, 1);
+}
+
+#[test]
+fn open_consumes_inputs_inherits_basis_locks_and_emits_signals() {
+    let (mut world, profile) = setup("Open");
+    world
+        .mint_stack(&profile, CASE_SKU, 2, 200, "test", None, None)
+        .expect("cases");
+    world
+        .mint_stack(&profile, KEY_SKU, 2, 300, "test", None, None)
+        .expect("keys");
+    world.mib.pending.clear();
+    let before = world.world_time_ms;
+    let result = world
+        .open_containers(&profile, &request(CASE_SKU, Some(1), false), T0)
+        .expect("open");
+    assert_eq!(result.opened_qty, 1);
+    assert_eq!(result.consumed_containers, 1);
+    assert_eq!(result.consumed_keys, 1);
+    assert_eq!(result.results.len(), 1);
+    assert!(result.lock_until_ms > before);
+    let outcome = &result.results[0];
+    assert_eq!(outcome.cost_basis_cents, 100 + 150);
+    assert!(outcome.estimated_value_cents > 0);
+    assert_eq!(
+        result.total_estimated_value_cents,
+        outcome.estimated_value_cents
+    );
+    assert_eq!(result.best_value_cents, outcome.estimated_value_cents);
+    assert!(outcome.instance_id.is_some() || outcome.stack_id.is_some());
+    if let Some(instance_id) = &outcome.instance_id {
+        let instance = world
+            .inventory
+            .instances
+            .get(instance_id)
+            .expect("instance");
+        assert_eq!(instance.owner_id, profile);
+        assert_eq!(instance.source, "container");
+        assert_eq!(instance.lock_kind, Some(LockKind::Container));
+        assert!(!instance.is_escrowed());
+        assert_eq!(instance.unlock_at_ms, Some(result.lock_until_ms));
+        assert!(instance.is_locked(world.world_time_ms));
+        let meta = world.catalog.sku(&instance.sku).expect("meta");
+        assert!(instance.float_micro >= meta.min_float_micro.unwrap_or(0));
+        assert!(instance.float_micro <= meta.max_float_micro.unwrap_or(1_000_000));
+        assert_eq!(
+            instance.wear.as_deref(),
+            Some(engine::vault::pricing::wear_from_float(
+                instance.float_micro
+            ))
+        );
+    } else if let Some(stack_id) = &outcome.stack_id {
+        let stack = world.inventory.stacks.get(stack_id).expect("stack");
+        assert_eq!(stack.owner_id, profile);
+        assert_eq!(stack.source, "container");
+        assert_eq!(stack.lock_kind, Some(LockKind::Container));
+        assert_eq!(stack.unlock_at_ms, Some(result.lock_until_ms));
+    }
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|s| s.owner_id == profile && s.sku == CASE_SKU)
+            .map(|s| s.qty)
+            .sum::<u64>(),
+        1
+    );
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|s| s.owner_id == profile && s.sku == KEY_SKU)
+            .map(|s| s.qty)
+            .sum::<u64>(),
+        1
+    );
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::SupplyChange { source, .. } if source == "container_open"
+    )));
+    // Locked containers are still openable (only the output gets locked), and
+    // keyless capsules work without keys.
+    world
+        .mint_stack(
+            &profile,
+            KEYLESS_SKU,
+            2,
+            80,
+            "test",
+            Some(T0 + 10_000_000),
+            Some(LockKind::Purchase),
+        )
+        .expect("locked capsule");
+    let keyless = world
+        .open_containers(&profile, &request(KEYLESS_SKU, Some(2), false), T0)
+        .expect("open keyless");
+    assert_eq!(keyless.opened_qty, 2);
+    assert_eq!(keyless.consumed_keys, 0);
+    assert_eq!(keyless.results.len(), 2);
+}
+
+#[test]
+fn bulk_limits_all_possible_and_deterministic_rng() {
+    let (mut world, profile) = setup("Bulk");
+    let max_bulk = world.rules.crafting.containers.max_bulk_open;
+    world
+        .mint_stack(&profile, KEYLESS_SKU, max_bulk + 5, 550, "test", None, None)
+        .expect("capsules");
+    let err = world
+        .open_containers(
+            &profile,
+            &request(KEYLESS_SKU, Some(max_bulk + 1), false),
+            T0,
+        )
+        .expect_err("bulk limit");
+    assert_eq!(err.code(), "invalid_qty");
+    // all_possible is capped by the bulk limit.
+    let result = world
+        .open_containers(&profile, &request(KEYLESS_SKU, None, true), T0)
+        .expect("all possible");
+    assert_eq!(result.opened_qty, max_bulk);
+    let total_basis: i64 = result.results.iter().map(|r| r.cost_basis_cents).sum();
+    assert_eq!(total_basis, 500);
+    for outcome in &result.results {
+        assert_eq!(
+            outcome.cost_basis_cents,
+            500 / i64::try_from(max_bulk).expect("qty")
+        );
+    }
+    // Determinism: same seed and same operations yield identical results.
+    let run = |seed_name: &str| -> Vec<String> {
+        let (mut w, p) = setup(seed_name);
+        w.mint_stack(&p, CASE_SKU, 3, 300, "test", None, None)
+            .expect("cases");
+        w.mint_stack(&p, KEY_SKU, 62, 620, "test", None, None)
+            .expect("keys");
+        let result = w
+            .open_containers(&p, &request(CASE_SKU, Some(3), false), T0)
+            .expect("open");
+        result
+            .results
+            .into_iter()
+            .map(|outcome| {
+                format!(
+                    "{}|{:?}|{:?}|{}",
+                    outcome.sku, outcome.float_micro, outcome.instance_id, outcome.cost_basis_cents
+                )
+            })
+            .collect()
+    };
+    let first = run("A");
+    let second = run("B");
+    assert_eq!(first, second);
+}

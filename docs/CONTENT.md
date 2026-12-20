@@ -48,7 +48,7 @@ timestamp the output is byte-for-byte reproducible (asserted by a test).
 Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
 `market`, `difficulty`, `vault`, `promos`, `quiet_desk`, `lot_house`, `armory`,
 `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`, `fees`,
-`risk_caps`, `valuation`, `comments`.
+`risk_caps`, `valuation`, `crafting`, `comments`.
 
 ### `market` / `valuation` (Task 5)
 
@@ -122,7 +122,11 @@ default 10000 bps that macro events temporarily change.
 - `pricing`: pressure-term caps and $0.01 floors.
 - `intake`: `k_soft_bps` 13000 / `k_hard_bps` 20000 (soft/hard cap multipliers
   of the target stock), `base_target_units` per liquidity tier, per-category
-  `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`),
+  `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`; the
+  committed unit caps are calibrated to the curated catalog variant counts so
+  seeded initial stock starts open rather than immediately FULL: knives 320,
+  gloves 190, rifles 2200, pistols 1000, smgs 1100, heavy 650, stickers 1100,
+  cases_capsules 750, keys 450, collectibles 400),
   per-profile rolling 24 h `quota` (units, value, per-SKU, Mina Park bonus
   bps), intake `states` (`limited_tier_multipliers_bps` [9500, 8800, 8000],
   `resume_threshold_bps` 8000 hysteresis, `state_min_duration_ms`,
@@ -174,6 +178,32 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 - Fees: Exchange 300 bps, Wanted 0, OTC 100–500 bps.
 - Risk caps: 90% max position share of float, 1000 max order units, 10 basket
   legs, 200 pending orders, bankruptcy hysteresis.
+
+
+### `crafting` / `vault` Task 6 extensions
+
+- `crafting.containers`: `max_bulk_open` 50 (maximum containers per open
+  request; `all_possible` is capped by it) and `big_pull_threshold_cents`
+  50000 ($500 estimated outcome value flags BIG PULL and emits Attention).
+- `crafting.trade_up`: `standard_inputs` 10 (Consumer..Classified) and
+  `covert_inputs` 5 (Covert knife/glove contracts).
+- `crafting.stickers`: `max_slots` 4, `apply_rate_bps` 3000 (fraction of
+  current sticker reference value added as collector uplift), `combo_bonus_bps`
+  1000 (four identical stickers bonus), `uplift_cap_bps` 5000 (hard cap
+  relative to base skin reference).
+- `crafting.unique_pricing`: `float_premium_max_bps` 1000,
+  `pattern_premium_max_bps` 2000, `total_premium_cap_bps` 8000; provenance
+  premiums add on top using the `provenance` caps (total 1500 bps and
+  valuation attribute premium cap).
+- `vault`: `min_buyback_margin_bps` 300 hard guard, pricing pressure caps,
+  intake target/caps/quota/states/step-down/initial stock anchors and house
+  reserve/recap cadence are consumed by the Task 6 engine. The category cap
+  unit values above are the committed calibrated values.
+- `provenance`: eligibility rarities/classes + `min_fvm_cents` 5000, premium
+  caps, certification flat/percent/min fee and 3/day cap. Curator certificate
+  fee is `max(flat, max(round(FVM × percent), min))`.
+- `lockers`: four default lockers (Main Shelf first), `max_lockers` 12,
+  `max_auto_file_rules` 20; auto-file rules are profile state, not content.
 
 ## `contacts.json`
 

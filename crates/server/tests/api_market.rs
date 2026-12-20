@@ -61,7 +61,8 @@ async fn public_market_catalog_reads_filters_and_errors() {
     assert!(first["reference_price_cents"].as_i64().unwrap_or(0) > 0);
     assert!(first["fvm_cents"].as_i64().unwrap_or(0) > 0);
     assert!(first["sparkline"].is_array());
-    assert!(first["demand"].is_null());
+    assert!(first["demand"]["score_bps"].as_i64().is_some());
+    assert!(first["demand"]["label"].is_string());
     assert!(first["provenance_eligible"].is_boolean());
     assert!(first["rarity_color"].is_string());
 

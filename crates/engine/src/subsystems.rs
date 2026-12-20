@@ -11,9 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotsState {}
 
-/// VAULT730 storefront, stock, promos and intake state (Task 6).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VaultState {}
+pub use crate::vault::state::VaultState;
 
 /// Quiet Desk state (Task 7).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

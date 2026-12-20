@@ -9,7 +9,6 @@ use axum::http::HeaderMap;
 use domain::catalog::{BaseItem, Catalog, Category, Collection, Rarity, Sku};
 use engine::valuation::mul_div_sat;
 use engine::world::World;
-use serde_json::Value;
 
 use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
@@ -115,7 +114,17 @@ pub(super) fn summary_for(
         volume_24h_gross_cents: quote.volume_24h_gross_cents,
         sparkline: quote.sparkline,
         discount_vs_reference_bps,
-        demand: Value::Null,
+        demand: {
+            let demand_bps = world
+                .vault
+                .skus
+                .get(&sku.id)
+                .map_or(10_000, |state| state.demand_bps);
+            serde_json::json!({
+                "score_bps": demand_bps,
+                "label": World::demand_label(demand_bps),
+            })
+        },
     })
 }
 

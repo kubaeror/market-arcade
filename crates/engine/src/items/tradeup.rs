@@ -1,0 +1,237 @@
+//! Trade-Up contracts: preview/execute endpoints over the deterministic plan.
+
+mod plan;
+mod types;
+
+pub use types::{CollectionShare, PossibleOutput, TradeUpPreview, TradeUpRequest, TradeUpResult};
+
+use crate::error::WorldError;
+use crate::items::containers::reward_lock_until_ms;
+use crate::mib::MibSignal;
+use crate::valuation::mul_div_sat;
+use crate::vault::pricing::pattern_for;
+use domain::enums::LockKind;
+use domain::rng::StreamRng;
+use plan::{PlannedOutput, plan_trade_up};
+
+impl crate::world::World {
+    /// Previews a trade-up contract: validates constraints, computes exact
+    /// collection shares, float mapping and possible outcomes with EV.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured trade-up validation, lock and instance errors.
+    pub fn preview_trade_up(
+        &self,
+        profile_id: &str,
+        request: &TradeUpRequest,
+    ) -> Result<TradeUpPreview, WorldError> {
+        let plan = plan_trade_up(self, profile_id, &request.instance_ids)?;
+        let possible_outputs = plan
+            .outputs
+            .iter()
+            .map(|output| PossibleOutput {
+                base_id: output.base.id.clone(),
+                name: output.base.name.clone(),
+                sku: output.sku.clone(),
+                rarity: output.base.rarity.clone(),
+                wear: output.wear.clone(),
+                edition: plan.edition.clone(),
+                float_micro: output.float_micro,
+                probability_bps: output.probability_bps,
+                estimated_value_cents: output.estimated_value_cents,
+            })
+            .collect::<Vec<_>>();
+        let ev_cents = possible_outputs
+            .iter()
+            .map(|output| mul_div_sat(output.estimated_value_cents, output.probability_bps, 10_000))
+            .fold(0i64, i64::saturating_add);
+        Ok(TradeUpPreview {
+            instance_ids: request.instance_ids.clone(),
+            input_skus: plan.inputs.iter().map(|input| input.sku.clone()).collect(),
+            rarity: plan.rarity.clone(),
+            contract_kind: if plan.is_covert { "covert" } else { "standard" }.to_string(),
+            output_rarity: plan.output_rarity.clone(),
+            edition: plan.edition.clone(),
+            stat_trak: plan.stat_trak,
+            required_inputs: plan.required_inputs,
+            input_cost_basis_cents: plan.input_cost_basis_cents,
+            normalized_float_avg_micro: plan.normalized_avg_micro,
+            lock_ms: reward_lock_until_ms(self).saturating_sub(self.world_time_ms),
+            collections: plan.collections.clone(),
+            possible_outputs,
+            ev_cents,
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    /// Executes a trade-up contract atomically: consumes inputs, rolls a
+    /// deterministic output, mints a locked instance with summed cost basis,
+    /// records provenance and reindexes auto-file/targeting state.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation, lock and instance errors; state is
+    /// unchanged on failure.
+    #[allow(clippy::too_many_lines)]
+    pub fn execute_trade_up(
+        &mut self,
+        profile_id: &str,
+        request: &TradeUpRequest,
+        now_ms: i64,
+    ) -> Result<TradeUpResult, WorldError> {
+        self.profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        let plan = plan_trade_up(self, profile_id, &request.instance_ids)?;
+        let serial = self.vault.next_tradeup_serial;
+        let mut rng = StreamRng::derive(self.seed, "trade_up", serial);
+        let roll = i64::try_from(rng.below(10_000)).unwrap_or(0);
+        let mut accumulator = 0i64;
+        let mut chosen_row_index = plan.collections.len().saturating_sub(1);
+        let mut chosen_collection = plan
+            .collections
+            .last()
+            .and_then(|row| row.collection.clone());
+        for (row_index, row) in plan.collections.iter().enumerate() {
+            accumulator += row.probability_bps;
+            if roll < accumulator {
+                chosen_row_index = row_index;
+                chosen_collection.clone_from(&row.collection);
+                break;
+            }
+        }
+        let candidates: Vec<&PlannedOutput> = plan
+            .outputs
+            .iter()
+            .filter(|output| output.row_index == chosen_row_index)
+            .collect();
+        let pool: Vec<&PlannedOutput> = if candidates.is_empty() {
+            plan.outputs.iter().collect()
+        } else {
+            candidates
+        };
+        let pick = rng.pick_index(pool.len()).unwrap_or(0);
+        let output = pool
+            .get(pick)
+            .copied()
+            .or_else(|| plan.outputs.first())
+            .ok_or_else(|| WorldError::InvalidTradeUp("no eligible output".to_string()))?;
+        let output_base = output.base.clone();
+        let output_sku = output.sku.clone();
+        let float_micro = output.float_micro;
+        let wear = output.wear.clone();
+        let edition = plan.edition.clone();
+        let pattern_seed = rng.next_u32();
+        let lock_until_ms = reward_lock_until_ms(self);
+        let cost_basis_cents = plan.input_cost_basis_cents;
+        // Consume inputs and mint output.
+        for input in &plan.inputs {
+            self.inventory.instances.remove(&input.instance_id);
+        }
+        let instance_id = self.mint_instance(
+            profile_id,
+            &output_sku,
+            float_micro,
+            Some(wear.clone()),
+            Some(edition.clone()),
+            cost_basis_cents,
+            "trade_up",
+            Some(lock_until_ms),
+            Some(LockKind::TradeUp),
+        )?;
+        let (tier, label) = pattern_for(self, &output_sku, pattern_seed);
+        if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
+            instance.pattern_seed = Some(pattern_seed);
+            instance.pattern_tier = tier;
+            instance.pattern_label.clone_from(&label);
+        }
+        let owner_handle = crate::items::provenance::actor_handle(self, profile_id);
+        let _ = self.record_creation_provenance(
+            &instance_id,
+            "forged",
+            None,
+            false,
+            &format!(
+                "Forged by {} in a trade-up ({} inputs)",
+                owner_handle,
+                plan.inputs.len()
+            ),
+            profile_id,
+        );
+        self.auto_file_instance(profile_id, &instance_id);
+        let input_skus: Vec<String> = plan.inputs.iter().map(|input| input.sku.clone()).collect();
+        let _ = input_skus;
+        for input in &plan.inputs {
+            self.emit_mib(MibSignal::SupplyChange {
+                sku: input.sku.clone(),
+                delta_qty: -1,
+                source: "trade_up_consume".to_string(),
+                related_id: Some(instance_id.clone()),
+            });
+        }
+        self.emit_mib(MibSignal::SupplyChange {
+            sku: output_sku.clone(),
+            delta_qty: 1,
+            source: "trade_up".to_string(),
+            related_id: Some(instance_id.clone()),
+        });
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(output_sku.clone()),
+            qty: 1,
+            gross_cents: cost_basis_cents,
+            side: None,
+            source: "trade_up".to_string(),
+            strength_bps: 2_500,
+        });
+        self.vault.next_tradeup_serial = serial.saturating_add(1);
+        let value_cents = self
+            .inventory
+            .instances
+            .get(&instance_id)
+            .map_or(1, |instance| {
+                crate::vault::pricing::instance_value_cents(self, instance)
+            });
+        {
+            let world_time_ms = self.world_time_ms;
+            if let Some(profile) = self.profile_mut(profile_id) {
+                profile.push_notification(
+                    now_ms,
+                    world_time_ms,
+                    "trade_up",
+                    "Trade-Up complete",
+                    &format!("Received {output_sku} from the contract."),
+                );
+                profile.push_journal(
+                    now_ms,
+                    world_time_ms,
+                    "trade_up",
+                    &format!("Forged {output_sku} via trade-up"),
+                );
+            }
+        }
+        let _ = self.refresh_profile_inventory_fvm(profile_id);
+        self.revision = self.revision.saturating_add(1);
+        Ok(TradeUpResult {
+            consumed_instance_ids: plan
+                .inputs
+                .iter()
+                .map(|input| input.instance_id.clone())
+                .collect(),
+            collection: chosen_collection,
+            output_instance_id: instance_id,
+            output_sku: output_sku.clone(),
+            output_base_id: output_base.id,
+            output_rarity: output_base.rarity,
+            float_micro,
+            wear,
+            edition,
+            pattern_seed,
+            pattern_label: label,
+            cost_basis_cents,
+            estimated_value_cents: value_cents,
+            lock_until_ms,
+            normalized_float_avg_micro: plan.normalized_avg_micro,
+            message: format!("Received {output_sku}"),
+        })
+    }
+}

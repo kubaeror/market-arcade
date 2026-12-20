@@ -3,8 +3,11 @@
 
 pub mod codes;
 pub mod health;
+pub mod inventory;
+pub mod items;
 pub mod market;
 pub mod operator;
 pub mod profiles;
 pub mod session;
+pub mod vault;
 pub mod world;

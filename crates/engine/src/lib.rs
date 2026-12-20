@@ -12,10 +12,12 @@
 //! and placeholder subsystem structs that later tasks extend with serde
 //! defaults.
 
+pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
 pub mod error;
 pub mod inventory;
+pub mod items;
 pub mod ledger;
 pub mod market;
 pub mod mib;
@@ -25,6 +27,7 @@ pub mod subsystems;
 pub mod tape;
 pub mod valuation;
 mod valuation_fvm;
+pub mod vault;
 pub mod world;
 
 pub use codes::{Code, CodeRedeemOutcome, NewCode};

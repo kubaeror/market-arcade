@@ -10,6 +10,7 @@ use domain::DomainError;
 use domain::enums::ContactId;
 use domain::rng::RngState;
 
+use crate::catalog_index::CatalogIndex;
 use crate::codes::Code;
 use crate::contacts::ContactDefinition;
 use crate::error::WorldError;
@@ -139,6 +140,9 @@ pub struct World {
     /// Office placeholder.
     #[serde(default)]
     pub office: OfficeState,
+    /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
+    #[serde(default)]
+    pub catalog: CatalogIndex,
 }
 
 const fn speed_one() -> u64 {

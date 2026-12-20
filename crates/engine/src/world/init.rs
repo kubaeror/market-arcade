@@ -8,11 +8,13 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
-    DifficultyProfile, FeeTier, GameConfig, LockerRules, MarketConfig, ValuationConfig,
+    CraftingConfig, DifficultyProfile, FeeTier, GameConfig, LockerRules, MarketConfig, PromoConfig,
+    ProvenanceConfig, ValuationConfig, VaultConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
 
+use crate::catalog_index::CatalogIndex;
 use crate::contacts::build_contact_definitions;
 use crate::error::WorldError;
 use crate::inventory::InventoryState;
@@ -73,6 +75,18 @@ pub struct WorldRules {
     /// Maximum pending open orders per owner.
     #[serde(default = "default_max_pending_orders")]
     pub max_pending_orders: u64,
+    /// VAULT730 pricing/intake/house anchors.
+    #[serde(default)]
+    pub vault: VaultConfig,
+    /// Promo defaults.
+    #[serde(default)]
+    pub promos: PromoConfig,
+    /// Provenance eligibility and certification rules.
+    #[serde(default)]
+    pub provenance: ProvenanceConfig,
+    /// Container/trade-up/sticker/unique-pricing config.
+    #[serde(default)]
+    pub crafting: CraftingConfig,
 }
 
 const fn default_max_order_units() -> u64 {
@@ -96,6 +110,31 @@ pub struct DifficultyAnchors {
     pub trust_multiplier_micro: i64,
     /// Quest cash reward multiplier in micro-units.
     pub quest_cash_reward_multiplier_micro: i64,
+    /// VAULT730 listing markup over Steam reference in bps.
+    #[serde(default = "default_vault_markup")]
+    pub vault_base_markup_bps: i64,
+    /// VAULT730 buyback margin in bps.
+    #[serde(default = "default_vault_margin")]
+    pub vault_base_buyback_margin_bps: i64,
+    /// Inclusive promo discount range in bps.
+    #[serde(default)]
+    pub promo_discount_range_bps: Vec<i64>,
+    /// Promo stock multiplier in micro-units.
+    #[serde(default = "default_one_micro")]
+    pub promo_stock_multiplier_micro: i64,
+    /// Intake capacity multiplier in micro-units.
+    #[serde(default = "default_one_micro")]
+    pub intake_capacity_multiplier_micro: i64,
+}
+
+const fn default_vault_markup() -> i64 {
+    0
+}
+const fn default_vault_margin() -> i64 {
+    0
+}
+const fn default_one_micro() -> i64 {
+    1_000_000
 }
 
 impl DifficultyAnchors {
@@ -107,6 +146,20 @@ impl DifficultyAnchors {
                 .unwrap_or(1_000_000),
             quest_cash_reward_multiplier_micro: i64::try_from(
                 profile.quest_cash_reward_multiplier_micro,
+            )
+            .unwrap_or(1_000_000),
+            vault_base_markup_bps: i64::try_from(profile.vault_base_markup_bps).unwrap_or(1_600),
+            vault_base_buyback_margin_bps: i64::try_from(profile.vault_base_buyback_margin_bps)
+                .unwrap_or(1_800),
+            promo_discount_range_bps: profile
+                .promo_discount_range_bps
+                .iter()
+                .map(|value| i64::try_from(*value).unwrap_or(1_000))
+                .collect(),
+            promo_stock_multiplier_micro: i64::try_from(profile.promo_stock_multiplier_micro)
+                .unwrap_or(1_000_000),
+            intake_capacity_multiplier_micro: i64::try_from(
+                profile.intake_capacity_multiplier_micro,
             )
             .unwrap_or(1_000_000),
         }
@@ -250,9 +303,14 @@ pub fn initialize_new_world(
         max_order_units: config.risk_caps.max_order_units.max(1),
         max_basket_legs: config.risk_caps.max_basket_legs.max(1),
         max_pending_orders: config.risk_caps.max_pending_orders.max(1),
+        vault: config.vault.clone(),
+        promos: config.promos.clone(),
+        provenance: config.provenance.clone(),
+        crafting: config.crafting.clone(),
     };
     let contacts = build_contact_definitions(content)?;
-    Ok(World {
+    let catalog_index = CatalogIndex::from_catalog(catalog);
+    let mut world = World {
         schema_version: WORLD_SCHEMA_VERSION,
         revision: 1,
         seed,
@@ -291,7 +349,10 @@ pub fn initialize_new_world(
         predictions: PredictionsState::default(),
         credit: CreditState::default(),
         office: OfficeState::default(),
-    })
+        catalog: catalog_index,
+    };
+    crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
+    Ok(world)
 }
 
 impl World {
@@ -315,6 +376,55 @@ impl World {
         }
         if self.rules.valuation == ValuationConfig::default() {
             self.rules.valuation = config.valuation.clone();
+        }
+        if self.rules.vault == VaultConfig::default() {
+            self.rules.vault = config.vault.clone();
+        }
+        if self.rules.promos == PromoConfig::default() {
+            self.rules.promos = config.promos.clone();
+        }
+        if self.rules.provenance == ProvenanceConfig::default() {
+            self.rules.provenance = config.provenance.clone();
+        }
+        if self.rules.crafting == CraftingConfig::default() {
+            self.rules.crafting = config.crafting.clone();
+        }
+        if self.catalog.skus.is_empty() {
+            self.catalog = CatalogIndex::from_catalog(catalog);
+        }
+        for difficulty in Difficulty::ALL {
+            if let (Some(anchors), Ok(profile)) = (
+                self.rules.difficulties.get_mut(difficulty.as_str()),
+                config.difficulty_profile(difficulty),
+            ) {
+                if anchors.vault_base_markup_bps == 0 {
+                    anchors.vault_base_markup_bps =
+                        i64::try_from(profile.vault_base_markup_bps).unwrap_or(1_600);
+                }
+                if anchors.vault_base_buyback_margin_bps == 0 {
+                    anchors.vault_base_buyback_margin_bps =
+                        i64::try_from(profile.vault_base_buyback_margin_bps).unwrap_or(1_800);
+                }
+                if anchors.promo_discount_range_bps.is_empty() {
+                    anchors.promo_discount_range_bps = profile
+                        .promo_discount_range_bps
+                        .iter()
+                        .map(|value| i64::try_from(*value).unwrap_or(1_000))
+                        .collect();
+                }
+                if anchors.promo_stock_multiplier_micro == 0 {
+                    anchors.promo_stock_multiplier_micro =
+                        i64::try_from(profile.promo_stock_multiplier_micro).unwrap_or(1_000_000);
+                }
+                if anchors.intake_capacity_multiplier_micro == 0 {
+                    anchors.intake_capacity_multiplier_micro =
+                        i64::try_from(profile.intake_capacity_multiplier_micro)
+                            .unwrap_or(1_000_000);
+                }
+            }
+        }
+        if !self.vault.seeded {
+            let _ = crate::vault::seed::seed_initial_vault(self, catalog);
         }
     }
 }

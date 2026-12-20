@@ -1,0 +1,269 @@
+//! VAULT730 read/preview/mutation response DTOs.
+
+use engine::inventory::AppliedSticker;
+use engine::items::provenance::InstanceProvenance;
+use engine::tape::TapeEntry;
+use engine::vault::{CategoryCapStatus, PromoView, QuotaSummary, VaultPricePoint, VaultSkuQuote};
+use serde::Serialize;
+
+/// Generic response envelope adding `revision` and `world_time_ms` to a
+/// flattened payload.
+#[derive(Debug, Clone, Serialize)]
+pub struct RevisionEnvelope<T: Serialize> {
+    /// World revision.
+    pub revision: u64,
+    /// World game time in milliseconds.
+    pub world_time_ms: i64,
+    /// Flattened payload fields.
+    #[serde(flatten)]
+    pub data: T,
+}
+
+/// One Vault item card returned by `GET /api/vault/items`.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultItemSummary {
+    /// SKU id.
+    pub sku: String,
+    /// Base item id.
+    pub base_id: String,
+    /// Full display name.
+    pub name: String,
+    /// Base item name without variant suffix.
+    pub base_name: String,
+    /// Category id.
+    pub category: String,
+    /// Category display name.
+    pub category_name: String,
+    /// Rarity id.
+    pub rarity: String,
+    /// Rarity display name.
+    pub rarity_name: String,
+    /// Rarity color.
+    pub rarity_color: String,
+    /// Collection id.
+    pub collection: Option<String>,
+    /// Collection display name.
+    pub collection_name: Option<String>,
+    /// Wear code.
+    pub wear: Option<String>,
+    /// Wear display name.
+    pub wear_name: Option<String>,
+    /// Edition code.
+    pub edition: Option<String>,
+    /// SKU kind.
+    pub kind: String,
+    /// Whether quantity-based.
+    pub stackable: bool,
+    /// Image filename.
+    pub image: String,
+    /// Liquidity tier.
+    pub liquidity_tier: String,
+    /// Catalog tags.
+    pub tags: Vec<String>,
+    /// Provenance bucket.
+    pub provenance_class: String,
+    /// Catalog provenance eligibility flag.
+    pub provenance_eligible: bool,
+    /// Simulated Steam reference price in cents.
+    pub reference_price_cents: i64,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// Retail sale price in cents (promo included).
+    pub sale_cents: i64,
+    /// Buyback quote in cents (`None` when unavailable).
+    pub buyback_cents: Option<i64>,
+    /// Whether buyback is currently available.
+    pub buyback_available: bool,
+    /// Retail stock units.
+    pub stock_units: u64,
+    /// Soft intake cap in units.
+    pub soft_cap_units: u64,
+    /// Hard intake cap in units.
+    pub hard_cap_units: u64,
+    /// Smoothed target stock in micro-units.
+    pub target_units_micro: i64,
+    /// Stock health in bps.
+    pub stock_health_bps: i64,
+    /// Estimated days of supply.
+    pub days_of_supply: u64,
+    /// SKU intake state.
+    pub intake_state: String,
+    /// Aggregated category intake state.
+    pub category_state: String,
+    /// Demand score in bps.
+    pub demand_score_bps: i64,
+    /// Demand label (`heating`, `steady`, `cooling`).
+    pub demand_label: String,
+    /// Active promo, if any.
+    pub promo: Option<PromoView>,
+    /// Sale discount versus reference in bps (positive = cheaper).
+    pub discount_vs_reference_bps: i64,
+}
+
+/// Response for `GET /api/vault/items`.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultItemsResponse {
+    /// Matching items page.
+    pub items: Vec<VaultItemSummary>,
+    /// Total matching SKUs.
+    pub total: usize,
+    /// 1-based page.
+    pub page: usize,
+    /// Page size.
+    pub per_page: usize,
+    /// Total pages.
+    pub total_pages: usize,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// One available unique instance in the Vault detail.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultInstanceSummary {
+    /// Instance id.
+    pub id: String,
+    /// Float in micro-units.
+    pub float_micro: i64,
+    /// Wear code.
+    pub wear: Option<String>,
+    /// Edition.
+    pub edition: Option<String>,
+    /// Pattern seed.
+    pub pattern_seed: Option<u32>,
+    /// Pattern label.
+    pub pattern_label: Option<String>,
+    /// Pattern tier.
+    pub pattern_tier: Option<String>,
+    /// Applied stickers.
+    pub stickers: Vec<AppliedSticker>,
+    /// Provenance state.
+    pub provenance: InstanceProvenance,
+    /// Effective sale price in cents.
+    pub sale_cents: i64,
+    /// Buyback quote in cents.
+    pub buyback_cents: Option<i64>,
+    /// Active promo id.
+    pub promo_id: Option<String>,
+}
+
+/// Sibling variant row in Vault item detail.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultVariantSummary {
+    /// SKU id.
+    pub sku: String,
+    /// Display name.
+    pub name: String,
+    /// Wear code.
+    pub wear: Option<String>,
+    /// Edition.
+    pub edition: Option<String>,
+    /// Image filename.
+    pub image: String,
+    /// Retail sale price in cents.
+    pub sale_cents: i64,
+    /// Buyback quote in cents.
+    pub buyback_cents: Option<i64>,
+    /// Retail stock units.
+    pub stock_units: u64,
+    /// Intake state.
+    pub intake_state: String,
+}
+
+/// Response for `GET /api/vault/items/{sku}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultItemDetail {
+    /// Summary card fields.
+    #[serde(flatten)]
+    pub item: VaultItemSummary,
+    /// Base item description.
+    pub description: Option<String>,
+    /// All variants of the base item.
+    pub variants: Vec<VaultVariantSummary>,
+    /// Available unique instances for this SKU.
+    pub instances: Vec<VaultInstanceSummary>,
+    /// Full SKU quote.
+    pub quote: VaultSkuQuote,
+    /// Viewer quota summary when a session cookie is present.
+    pub quota: Option<QuotaSummary>,
+    /// Bounded price history (oldest first).
+    pub history: Vec<VaultPricePoint>,
+    /// Recent public prints for this SKU.
+    pub recent_trades: Vec<TapeEntry>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Category status row with display name.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultCategorySummary {
+    /// Category display name.
+    pub name: String,
+    /// Cap usage snapshot.
+    #[serde(flatten)]
+    pub status: CategoryCapStatus,
+}
+
+/// One SKU summary row in `GET /api/vault/intake`.
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultIntakeSkuSummary {
+    /// SKU id.
+    pub sku: String,
+    /// Category id.
+    pub category: String,
+    /// Stock units.
+    pub stock_units: u64,
+    /// Target stock in micro-units.
+    pub target_units_micro: i64,
+    /// Soft cap units.
+    pub soft_cap_units: u64,
+    /// Hard cap units.
+    pub hard_cap_units: u64,
+    /// SKU intake state.
+    pub intake_state: String,
+    /// Category intake state.
+    pub category_state: String,
+    /// Demand score in bps.
+    pub demand_score_bps: i64,
+    /// Demand label.
+    pub demand_label: String,
+    /// Estimated days of supply.
+    pub days_of_supply: u64,
+}
+
+/// Response for `GET /api/vault/intake`.
+#[derive(Debug, Serialize)]
+pub struct VaultIntakeResponse {
+    /// Category statuses.
+    pub categories: Vec<VaultCategorySummary>,
+    /// SKU summaries.
+    pub items: Vec<VaultIntakeSkuSummary>,
+    /// Total SKU summaries.
+    pub total: usize,
+    /// Viewer quota summary when authenticated.
+    pub user_quota: Option<QuotaSummary>,
+    /// Viewer quota reset timestamp in game ms, when authenticated.
+    pub quota_reset_at_ms: Option<i64>,
+    /// Rolling quota window length in game ms.
+    pub window_ms: i64,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/vault/promos`.
+#[derive(Debug, Serialize)]
+pub struct VaultPromosResponse {
+    /// Promo views.
+    pub items: Vec<PromoView>,
+    /// Number of promos returned.
+    pub total: usize,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}

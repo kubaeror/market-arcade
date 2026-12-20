@@ -164,6 +164,128 @@ pub enum WorldError {
         /// Maximum pending orders.
         max: u64,
     },
+    /// VAULT730 intake is FULL or otherwise not buying this SKU.
+    #[error("VAULT730 is not buying `{sku}` right now")]
+    VaultIntakeFull {
+        /// SKU rejected by intake.
+        sku: String,
+    },
+    /// Per-profile rolling intake quota would be exceeded.
+    #[error("intake quota exceeded ({scope}); {remaining} units remaining")]
+    VaultQuotaExceeded {
+        /// `units`, `sku_units` or `value`.
+        scope: String,
+        /// Remaining allowance before this request.
+        remaining: u64,
+    },
+    /// House liquidity reserve is too low to pay for another buyback.
+    #[error("VAULT730 buyback reserve is below its operating floor")]
+    VaultReserveLow,
+    /// Buyback is suspended because a sale-price rounding guard cannot hold.
+    #[error("VAULT730 buyback for `{sku}` is temporarily suspended")]
+    VaultBuybackSuspended {
+        /// SKU suspended.
+        sku: String,
+    },
+    /// Storefront stock cannot cover the requested quantity.
+    #[error(
+        "VAULT730 stock for `{sku}` is insufficient: {requested} requested, {available} available"
+    )]
+    VaultOutOfStock {
+        /// SKU requested.
+        sku: String,
+        /// Requested units.
+        requested: u64,
+        /// Available stock units.
+        available: u64,
+    },
+    /// Checkout totals or prices changed since the preview.
+    #[error("checkout needs revalidation: prices or stock changed")]
+    VaultCheckoutConflict {
+        /// Changed lines returned to the client.
+        changed_lines: Vec<crate::vault::state::CheckoutChange>,
+        /// New total in cents at current prices.
+        new_total_cents: i64,
+    },
+    /// A key-required container lacks enough matching keys.
+    #[error("not enough keys for container `{container_sku}`: need {required}, have {available}")]
+    MissingKeys {
+        /// Container SKU being opened.
+        container_sku: String,
+        /// Required key SKU.
+        key_sku: String,
+        /// Keys required.
+        required: u64,
+        /// Keys available.
+        available: u64,
+    },
+    /// Unknown or non-openable container.
+    #[error("container is not openable: {0}")]
+    ContainerNotOpenable(String),
+    /// Invalid trade-up contract inputs or constraints.
+    #[error("invalid trade-up contract: {0}")]
+    InvalidTradeUp(String),
+    /// Invalid sticker craft request.
+    #[error("invalid sticker craft: {0}")]
+    InvalidStickerCraft(String),
+    /// Item is not eligible for provenance/certification.
+    #[error("item `{sku}` is not provenance eligible")]
+    ProvenanceIneligible {
+        /// SKU of the rejected item.
+        sku: String,
+    },
+    /// Required contact is locked.
+    #[error("contact `{contact}` is locked")]
+    ContactLocked {
+        /// Contact id.
+        contact: String,
+    },
+    /// Contact trust level is below the required threshold.
+    #[error("contact `{contact}` trust level {current} is below required level {required}")]
+    TrustTooLow {
+        /// Contact id.
+        contact: String,
+        /// Required trust level.
+        required: u8,
+        /// Current trust level.
+        current: u8,
+    },
+    /// This instance already carries a curator certificate.
+    #[error("instance `{instance_id}` is already certified")]
+    AlreadyCertified {
+        /// Certified instance id.
+        instance_id: String,
+    },
+    /// Per-profile daily certification cap reached.
+    #[error("certification limit reached (maximum {max} per game day)")]
+    CertificationLimit {
+        /// Maximum certifications per day.
+        max: u8,
+    },
+    /// Locker id not found on this profile.
+    #[error("locker not found")]
+    LockerNotFound,
+    /// Locker cap reached.
+    #[error("locker limit reached (maximum {max})")]
+    LockerLimit {
+        /// Maximum lockers.
+        max: u32,
+    },
+    /// Locker fields failed validation.
+    #[error("invalid locker: {0}")]
+    InvalidLocker(String),
+    /// Auto-file rule fields failed validation.
+    #[error("invalid auto-file rule: {0}")]
+    InvalidAutoFileRule(String),
+    /// Auto-file rule id not found.
+    #[error("auto-file rule not found")]
+    RuleNotFound,
+    /// Unique instance id unknown or not owned by the actor.
+    #[error("item instance not found")]
+    InstanceNotFound {
+        /// Instance id.
+        instance_id: String,
+    },
     /// Underlying domain error.
     #[error(transparent)]
     Domain(#[from] DomainError),
@@ -214,6 +336,27 @@ impl WorldError {
             Self::OrderNotOpen => "order_not_open",
             Self::LadderNotFound => "ladder_not_found",
             Self::OrderLimit { .. } => "order_limit",
+            Self::VaultIntakeFull { .. } => "vault_intake_full",
+            Self::VaultQuotaExceeded { .. } => "vault_quota_exceeded",
+            Self::VaultReserveLow => "vault_reserve_low",
+            Self::VaultBuybackSuspended { .. } => "vault_buyback_suspended",
+            Self::VaultOutOfStock { .. } => "vault_out_of_stock",
+            Self::VaultCheckoutConflict { .. } => "vault_checkout_conflict",
+            Self::MissingKeys { .. } => "missing_keys",
+            Self::ContainerNotOpenable(_) => "container_not_openable",
+            Self::InvalidTradeUp(_) => "invalid_trade_up",
+            Self::InvalidStickerCraft(_) => "invalid_sticker_craft",
+            Self::ProvenanceIneligible { .. } => "provenance_ineligible",
+            Self::ContactLocked { .. } => "contact_locked",
+            Self::TrustTooLow { .. } => "trust_too_low",
+            Self::AlreadyCertified { .. } => "already_certified",
+            Self::CertificationLimit { .. } => "certification_limit",
+            Self::LockerNotFound => "locker_not_found",
+            Self::LockerLimit { .. } => "locker_limit",
+            Self::InvalidLocker(_) => "invalid_locker",
+            Self::InvalidAutoFileRule(_) => "invalid_auto_file_rule",
+            Self::RuleNotFound => "rule_not_found",
+            Self::InstanceNotFound { .. } => "instance_not_found",
             Self::Domain(domain_err) => match domain_err {
                 DomainError::InvalidName(_) => "invalid_name",
                 DomainError::InvalidAvatar(_) => "invalid_avatar",

@@ -235,9 +235,18 @@ pub struct Profile {
     /// Owned lockers (defaults created at profile creation).
     #[serde(default)]
     pub lockers: Vec<Locker>,
-    /// Auto-file rules (Task 6).
+    /// Ordered auto-file rules (Task 6).
     #[serde(default)]
-    pub auto_file_rules: Vec<Value>,
+    pub auto_file_rules: Vec<crate::inventory::AutoFileRule>,
+    /// Watched SKUs (Task 6 R8; alerts arrive in Task 11).
+    #[serde(default)]
+    pub watchlist: BTreeSet<String>,
+    /// Game day of the certification counter.
+    #[serde(default)]
+    pub certification_day: u64,
+    /// Certifications requested during `certification_day`.
+    #[serde(default)]
+    pub certifications_today: u32,
     /// Per-profile journal/notification id counter.
     #[serde(default = "one")]
     pub next_entry_id: u64,

@@ -1,0 +1,183 @@
+//! Item systems: Container Bay shared request/helpers and submodules for
+//! preview/EV and atomic opening.
+
+mod open;
+mod preview;
+
+pub use open::{ContainerOpenResult, ContainerOutcome};
+pub use preview::{ContainerOddsEntry, ContainerPreview};
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog_index::ContainerMeta;
+use crate::error::WorldError;
+use crate::valuation::mul_div_sat;
+
+/// Request body for container preview/open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerOpenRequest {
+    /// Container SKU or container id.
+    pub sku: String,
+    /// Number of containers to open (defaults to 1).
+    #[serde(default)]
+    pub qty: Option<u64>,
+    /// Open as many as possible (bounded by containers, keys and bulk cap).
+    #[serde(default)]
+    pub all_possible: Option<bool>,
+}
+
+fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
+    world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == owner && stack.sku == sku && stack.qty > 0)
+        .map(|stack| stack.qty)
+        .fold(0u64, u64::saturating_add)
+}
+
+fn consume_stack_units(
+    world: &mut crate::world::World,
+    owner: &str,
+    sku: &str,
+    qty: u64,
+) -> Result<i64, WorldError> {
+    let mut stack_ids: Vec<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == owner && stack.sku == sku && stack.qty > 0)
+        .map(|stack| stack.id.clone())
+        .collect();
+    stack_ids.sort();
+    let available = stack_qty(world, owner, sku);
+    if available < qty {
+        return Err(WorldError::InsufficientItems {
+            sku: sku.to_string(),
+            requested: qty,
+            available,
+        });
+    }
+    let mut left = qty;
+    let mut consumed_basis = 0i64;
+    for id in stack_ids {
+        if left == 0 {
+            break;
+        }
+        let Some(stack) = world.inventory.stacks.get(&id) else {
+            continue;
+        };
+        let take = left.min(stack.qty);
+        let basis = if take == stack.qty {
+            stack.cost_basis_total_cents
+        } else {
+            mul_div_sat(
+                stack.cost_basis_total_cents,
+                i64::try_from(take).unwrap_or(1),
+                i64::try_from(stack.qty).unwrap_or(1),
+            )
+        };
+        let remove = take == stack.qty;
+        if let Some(stack) = world.inventory.stacks.get_mut(&id) {
+            stack.qty -= take;
+            stack.cost_basis_total_cents =
+                stack.cost_basis_total_cents.saturating_sub(basis).max(0);
+        }
+        if remove {
+            world.inventory.stacks.remove(&id);
+        }
+        consumed_basis = consumed_basis.saturating_add(basis);
+        left -= take;
+    }
+    Ok(consumed_basis)
+}
+
+fn resolve_container<'a>(
+    world: &'a crate::world::World,
+    key: &str,
+) -> Result<&'a ContainerMeta, WorldError> {
+    world
+        .catalog
+        .container_by_sku(key)
+        .or_else(|| world.catalog.container_by_id(key))
+        .ok_or_else(|| WorldError::ContainerNotOpenable(key.to_string()))
+}
+
+/// Resolves the requested open quantity, validating bounds and availability.
+fn resolve_qty(
+    request: &ContainerOpenRequest,
+    container_qty: u64,
+    key_qty: u64,
+    requires_key: bool,
+    max_bulk: u64,
+) -> Result<(u64, u64, bool, Option<String>), WorldError> {
+    let possible_without_cap = if requires_key {
+        container_qty.min(key_qty)
+    } else {
+        container_qty
+    };
+    let max_opens = possible_without_cap.min(max_bulk);
+    if request.all_possible.unwrap_or(false) {
+        if max_opens == 0 {
+            let reason = if container_qty == 0 {
+                "no_containers".to_string()
+            } else {
+                "missing_keys".to_string()
+            };
+            return Err(if reason == "missing_keys" {
+                WorldError::MissingKeys {
+                    container_sku: request.sku.clone(),
+                    key_sku: String::new(),
+                    required: 1,
+                    available: key_qty,
+                }
+            } else {
+                WorldError::InsufficientItems {
+                    sku: request.sku.clone(),
+                    requested: 1,
+                    available: 0,
+                }
+            });
+        }
+        return Ok((max_opens, possible_without_cap, true, None));
+    }
+    let qty = request.qty.unwrap_or(1);
+    if qty == 0 {
+        return Err(WorldError::InvalidQty(
+            "container opening quantity must be positive".to_string(),
+        ));
+    }
+    if qty > max_bulk {
+        return Err(WorldError::InvalidQty(format!(
+            "at most {max_bulk} containers can be opened per request"
+        )));
+    }
+    if container_qty < qty {
+        return Err(WorldError::InsufficientItems {
+            sku: request.sku.clone(),
+            requested: qty,
+            available: container_qty,
+        });
+    }
+    if requires_key && key_qty < qty {
+        return Err(WorldError::MissingKeys {
+            container_sku: request.sku.clone(),
+            key_sku: String::new(),
+            required: qty,
+            available: key_qty,
+        });
+    }
+    let possible = if qty <= possible_without_cap {
+        possible_without_cap
+    } else {
+        qty
+    };
+    Ok((qty, possible, true, None))
+}
+
+pub(crate) fn reward_lock_until_ms(world: &crate::world::World) -> i64 {
+    let base = i64::try_from(world.rules.reward_lock_ms).unwrap_or(21_600_000);
+    world
+        .world_time_ms
+        .saturating_add(mul_div_sat(base, world.trade_lock_multiplier_bps(), 10_000))
+}

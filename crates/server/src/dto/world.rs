@@ -245,7 +245,7 @@ pub struct MeResponse {
     /// Owned lockers (lock summary).
     pub lockers: Vec<LockerDto>,
     /// Auto-file rules (placeholder for Task 6).
-    pub auto_file_rules: Vec<Value>,
+    pub auto_file_rules: Vec<engine::inventory::AutoFileRule>,
     /// Active lock rules.
     pub lock_rules: LockRulesDto,
     /// Contact trust state keyed by contact id.

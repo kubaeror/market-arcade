@@ -1,0 +1,187 @@
+//! Shared unique-instance attribute premiums and deterministic float, wear,
+//! pattern and sticker valuation helpers (used by pricing, inventory, container
+//! EV, trade-up previews, provenance and sticker craft).
+
+use domain::content::config::CraftingConfig;
+use serde::{Deserialize, Serialize};
+
+use crate::inventory::ItemInstance;
+use crate::items::stickers::sticker_uplift_cents;
+use crate::valuation::mul_div_sat;
+use crate::vault::pricing::round_bps;
+
+/// Attribute premium breakdown for one unique instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UniquePremiums {
+    /// Low-float premium in bps.
+    pub float_bps: i64,
+    /// Pattern tier premium in bps.
+    pub pattern_bps: i64,
+    /// Sticker craft uplift in bps of the base price.
+    pub sticker_bps: i64,
+    /// Bounded provenance/pedigree premium in bps.
+    pub provenance_bps: i64,
+    /// Sum of all premiums after caps.
+    pub total_bps: i64,
+}
+
+/// Deterministic float premium in bps (lower float = higher premium).
+#[must_use]
+pub fn float_premium_bps(float_micro: i64, cfg: &CraftingConfig) -> i64 {
+    let cap = i64::try_from(cfg.unique_pricing.float_premium_max_bps).unwrap_or(1_000);
+    let clamped = float_micro.clamp(0, 500_000);
+    if cap <= 0 || clamped >= 500_000 {
+        return 0;
+    }
+    mul_div_sat(cap, 500_000 - clamped, 500_000)
+}
+
+/// Derives the catalog wear code from a float micro value.
+#[must_use]
+pub fn wear_from_float(float_micro: i64) -> &'static str {
+    if float_micro < 70_000 {
+        "fn"
+    } else if float_micro < 150_000 {
+        "mw"
+    } else if float_micro < 380_000 {
+        "ft"
+    } else if float_micro < 450_000 {
+        "ww"
+    } else {
+        "bs"
+    }
+}
+
+/// Wear band `(min, max)` for a wear code, intersected with a SKU range.
+#[must_use]
+pub fn wear_band(wear: Option<&str>) -> (i64, i64) {
+    match wear {
+        Some("fn") => (0, 70_000),
+        Some("mw") => (70_000, 150_000),
+        Some("ft") => (150_000, 380_000),
+        Some("ww") => (380_000, 450_000),
+        Some("bs") => (450_000, 1_000_000),
+        _ => (0, 1_000_000),
+    }
+}
+
+/// Deterministic pattern family classification for a SKU base and seed.
+#[must_use]
+pub fn pattern_for(
+    world: &crate::world::World,
+    sku: &str,
+    seed: u32,
+) -> (Option<String>, Option<String>) {
+    let Some(meta) = world.catalog.sku(sku) else {
+        return (None, None);
+    };
+    let Some(base) = world.catalog.base(&meta.base_id) else {
+        return (None, None);
+    };
+    let name = base.name.as_str();
+    if name.contains("Doppler") {
+        let roll = seed % 1_000;
+        return match roll {
+            0..=9 => (Some("ruby".into()), Some("Ruby".into())),
+            10..=19 => (Some("sapphire".into()), Some("Sapphire".into())),
+            20..=29 => (Some("black_pearl".into()), Some("Black Pearl".into())),
+            30..=39 => (Some("emerald".into()), Some("Emerald".into())),
+            other => {
+                let phase = 1 + (other % 4);
+                (None, Some(format!("Phase {phase}")))
+            }
+        };
+    }
+    if name.contains("Fade") {
+        let pct = 70 + i64::from(seed % 31);
+        let tier = if pct >= 90 { Some("fade".into()) } else { None };
+        return (tier, Some(format!("Fade {pct}%")));
+    }
+    if name.contains("Case Hardened") {
+        let roll = seed % 1_000;
+        if roll < 20 {
+            return (Some("blue_gem".into()), Some("Blue Gem".into()));
+        }
+        if roll < 120 {
+            return (Some("gold".into()), Some("Case Hardened Gold".into()));
+        }
+        let tier = 1 + (roll % 5);
+        return (None, Some(format!("Case Hardened Tier {tier}")));
+    }
+    if name.contains("Crimson Web") {
+        let spiders = 1 + (seed % 5);
+        let tier = if spiders >= 4 {
+            Some("crimson_web".into())
+        } else {
+            None
+        };
+        return (tier, Some(format!("Crimson Web {spiders} webs")));
+    }
+    (None, None)
+}
+
+/// Pattern tier premium in bps.
+#[must_use]
+pub fn pattern_premium_bps(tier: Option<&str>, cfg: &CraftingConfig) -> i64 {
+    let max = i64::try_from(cfg.unique_pricing.pattern_premium_max_bps).unwrap_or(2_000);
+    match tier {
+        Some("ruby" | "sapphire" | "black_pearl" | "emerald" | "blue_gem") => max,
+        Some("fade" | "crimson_web") => max / 2,
+        Some("gold") => max / 4,
+        _ => 0,
+    }
+}
+
+/// Full premium breakdown for a unique instance and a base price.
+#[must_use]
+pub fn unique_premiums(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+    base_reference_cents: i64,
+) -> UniquePremiums {
+    let crafting = &world.rules.crafting;
+    let float_bps = float_premium_bps(instance.float_micro, crafting);
+    let pattern_bps = pattern_premium_bps(instance.pattern_tier.as_deref(), crafting);
+    let sticker_cents = sticker_uplift_cents(world, instance, base_reference_cents);
+    let sticker_bps = if base_reference_cents > 0 {
+        mul_div_sat(sticker_cents, 10_000, base_reference_cents)
+    } else {
+        0
+    };
+    let attr_cap = i64::try_from(crafting.unique_pricing.total_premium_cap_bps).unwrap_or(8_000);
+    let attr_total = float_bps
+        .saturating_add(pattern_bps)
+        .saturating_add(sticker_bps)
+        .clamp(0, attr_cap);
+    let provenance_bps = world.provenance_premium_bps(&instance.id);
+    UniquePremiums {
+        float_bps,
+        pattern_bps,
+        sticker_bps,
+        provenance_bps,
+        total_bps: attr_total.saturating_add(provenance_bps),
+    }
+}
+
+/// Applies a bps premium to a base price (round half-up, min 1).
+#[must_use]
+pub fn apply_premium(base_cents: i64, premium_bps: i64) -> i64 {
+    let scale = 10_000i64.saturating_add(premium_bps.max(-10_000));
+    round_bps(base_cents.max(1), scale).max(1)
+}
+
+/// Fair market value of one instance (float/pattern/sticker premiums applied
+/// to the canonical FVM; provenance is reflected through the SKU FVM hook).
+#[must_use]
+pub fn instance_value_cents(world: &crate::world::World, instance: &ItemInstance) -> i64 {
+    let base = world.sku_fvm_cents(&instance.sku).max(1);
+    let premiums = unique_premiums(world, instance, base);
+    let attr = premiums.total_bps.saturating_sub(premiums.provenance_bps);
+    apply_premium(base, attr)
+}
+
+/// Unsigned unit fair value for a stack SKU.
+#[must_use]
+pub fn stack_unit_value_cents(world: &crate::world::World, sku: &str) -> i64 {
+    world.sku_fvm_cents(sku).max(1)
+}

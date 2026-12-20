@@ -8,6 +8,9 @@
 
 pub mod config;
 pub mod contacts;
+pub mod crafting_config;
+pub mod provenance_config;
+pub mod vault_config;
 
 use std::collections::BTreeMap;
 
@@ -22,6 +25,15 @@ pub use config::{
     TapeImpactValuation, ValuationConfig,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
+pub use crafting_config::{
+    ContainerCraftConfig, CraftingConfig, StickerCraftConfig, TradeUpConfig, UniquePricingConfig,
+};
+pub use provenance_config::ProvenanceConfig;
+pub use vault_config::{
+    BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
+    IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,
+    VaultPricingConfig,
+};
 
 /// File stems of the six content documents.
 pub const CONTENT_FILES: [&str; 6] = ["config", "contacts", "quests", "events", "office", "firms"];

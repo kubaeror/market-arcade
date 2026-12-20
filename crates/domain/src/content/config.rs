@@ -15,6 +15,8 @@ use crate::enums::{Difficulty, Wallet};
 use crate::error::DomainError;
 use crate::money::{Bps, Micro, Money};
 
+pub use super::vault_config::{CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig};
+
 /// Top-level `config.json` document (envelope plus Task 4 sections).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
@@ -51,6 +53,19 @@ pub struct GameConfig {
     /// Risk/limit caps.
     #[serde(default)]
     pub risk_caps: RiskCapsConfig,
+    /// VAULT730 pricing, intake and house anchors (Task 6).
+    #[serde(default)]
+    pub vault: VaultConfig,
+    /// Promo defaults (Task 6).
+    #[serde(default)]
+    pub promos: PromoConfig,
+    /// Provenance eligibility, premium caps and certification (Task 6).
+    #[serde(default)]
+    pub provenance: ProvenanceConfig,
+    /// Container, trade-up, sticker craft and unique pricing config
+    /// (Task 6).
+    #[serde(default)]
+    pub crafting: CraftingConfig,
 }
 
 /// `risk_caps` section (market order/basket limits and position guards).
@@ -521,6 +536,36 @@ impl GameConfig {
                     "difficulty `{difficulty}` seller fee tiers must end with an unbounded tier"
                 )));
             }
+        }
+        self.validate_vault_and_crafting()
+    }
+
+    fn validate_vault_and_crafting(&self) -> Result<(), DomainError> {
+        if self.vault.intake.k_soft_bps >= self.vault.intake.k_hard_bps {
+            return Err(DomainError::InvalidConfig(
+                "vault intake k_soft_bps must be below k_hard_bps".to_string(),
+            ));
+        }
+        if self.vault.min_buyback_margin_bps >= 10_000 {
+            return Err(DomainError::InvalidConfig(
+                "vault min_buyback_margin_bps must be below 10000".to_string(),
+            ));
+        }
+        if self.vault.intake.states.resume_threshold_bps >= 10_000 {
+            return Err(DomainError::InvalidConfig(
+                "vault resume_threshold_bps must be below 10000".to_string(),
+            ));
+        }
+        if self.provenance.min_fvm_cents <= 0
+            || self.crafting.containers.max_bulk_open == 0
+            || self.crafting.trade_up.standard_inputs == 0
+            || self.crafting.trade_up.covert_inputs == 0
+            || self.crafting.stickers.max_slots == 0
+            || self.crafting.stickers.apply_rate_bps >= 10_000
+        {
+            return Err(DomainError::InvalidConfig(
+                "invalid Task 6 provenance/crafting anchors".to_string(),
+            ));
         }
         Ok(())
     }

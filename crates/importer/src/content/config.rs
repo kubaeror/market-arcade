@@ -38,6 +38,7 @@ pub struct Config {
     pub fees: FeeRules,
     pub risk_caps: RiskCaps,
     pub valuation: ValuationRules,
+    pub crafting: CraftingRules,
     pub comments: BTreeMap<String, String>,
 }
 
@@ -454,6 +455,47 @@ pub struct RiskCaps {
     pub liquidation_net_worth_hysteresis_bps: u64,
 }
 
+/// Crafting and unique pricing anchors (Task 6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftingRules {
+    pub containers: ContainerCraftRules,
+    pub trade_up: TradeUpRules,
+    pub stickers: StickerCraftRules,
+    pub unique_pricing: UniquePricingRules,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerCraftRules {
+    pub max_bulk_open: u64,
+    pub big_pull_threshold_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TradeUpRules {
+    pub standard_inputs: u64,
+    pub covert_inputs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StickerCraftRules {
+    pub max_slots: u8,
+    pub apply_rate_bps: u64,
+    pub combo_bonus_bps: u64,
+    pub uplift_cap_bps: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UniquePricingRules {
+    pub float_premium_max_bps: u64,
+    pub pattern_premium_max_bps: u64,
+    pub total_premium_cap_bps: u64,
+}
+
 /// Builds the committed config content envelope.
 #[must_use]
 // Authored data table: many lines of content literals, not logic.
@@ -572,16 +614,16 @@ pub fn build() -> ContentEnvelope<Config> {
                         ("low".to_owned(), 6),
                     ]),
                     category_caps: BTreeMap::from([
-                        ("knives".to_owned(), CategoryCap { max_units: 40, max_fvm_cents: 20_000_000, max_share_house_bps: 4_000 }),
-                        ("gloves".to_owned(), CategoryCap { max_units: 30, max_fvm_cents: 15_000_000, max_share_house_bps: 3_000 }),
-                        ("rifles".to_owned(), CategoryCap { max_units: 120, max_fvm_cents: 12_000_000, max_share_house_bps: 2_500 }),
-                        ("pistols".to_owned(), CategoryCap { max_units: 120, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
-                        ("smgs".to_owned(), CategoryCap { max_units: 120, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
-                        ("heavy".to_owned(), CategoryCap { max_units: 120, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
-                        ("stickers".to_owned(), CategoryCap { max_units: 400, max_fvm_cents: 3_000_000, max_share_house_bps: 600 }),
-                        ("cases_capsules".to_owned(), CategoryCap { max_units: 400, max_fvm_cents: 4_000_000, max_share_house_bps: 800 }),
-                        ("keys".to_owned(), CategoryCap { max_units: 200, max_fvm_cents: 5_000_000, max_share_house_bps: 1_000 }),
-                        ("collectibles".to_owned(), CategoryCap { max_units: 60, max_fvm_cents: 6_000_000, max_share_house_bps: 1_200 }),
+                        ("knives".to_owned(), CategoryCap { max_units: 320, max_fvm_cents: 20_000_000, max_share_house_bps: 4_000 }),
+                        ("gloves".to_owned(), CategoryCap { max_units: 190, max_fvm_cents: 15_000_000, max_share_house_bps: 3_000 }),
+                        ("rifles".to_owned(), CategoryCap { max_units: 2_200, max_fvm_cents: 12_000_000, max_share_house_bps: 2_500 }),
+                        ("pistols".to_owned(), CategoryCap { max_units: 1_000, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
+                        ("smgs".to_owned(), CategoryCap { max_units: 1_100, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
+                        ("heavy".to_owned(), CategoryCap { max_units: 650, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
+                        ("stickers".to_owned(), CategoryCap { max_units: 1_100, max_fvm_cents: 3_000_000, max_share_house_bps: 600 }),
+                        ("cases_capsules".to_owned(), CategoryCap { max_units: 750, max_fvm_cents: 4_000_000, max_share_house_bps: 800 }),
+                        ("keys".to_owned(), CategoryCap { max_units: 450, max_fvm_cents: 5_000_000, max_share_house_bps: 1_000 }),
+                        ("collectibles".to_owned(), CategoryCap { max_units: 400, max_fvm_cents: 6_000_000, max_share_house_bps: 1_200 }),
                     ]),
                     quota: IntakeQuota {
                         window_ms: 86_400_000,
@@ -815,6 +857,27 @@ pub fn build() -> ContentEnvelope<Config> {
                 max_pending_orders: 200,
                 liquidation_net_worth_hysteresis_bps: 8_000,
             },
+            crafting: CraftingRules {
+                containers: ContainerCraftRules {
+                    max_bulk_open: 50,
+                    big_pull_threshold_cents: 50_000,
+                },
+                trade_up: TradeUpRules {
+                    standard_inputs: 10,
+                    covert_inputs: 5,
+                },
+                stickers: StickerCraftRules {
+                    max_slots: 4,
+                    apply_rate_bps: 3_000,
+                    combo_bonus_bps: 1_000,
+                    uplift_cap_bps: 5_000,
+                },
+                unique_pricing: UniquePricingRules {
+                    float_premium_max_bps: 1_000,
+                    pattern_premium_max_bps: 2_000,
+                    total_premium_cap_bps: 8_000,
+                },
+            },
             comments: BTreeMap::from([
 
                 ("units".to_owned(), "money in integer USD cents, rates in basis points (1% = 100 bps), floats in micro-units (1.0 = 1 000 000), durations in game milliseconds, weights in bps.".to_owned()),
@@ -830,6 +893,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("predictions".to_owned(), "CPMM fee, market size windows, void payout and per-profile exposure caps per design §22.1.".to_owned()),
                 ("leagues".to_owned(), "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.".to_owned()),
                 ("provenance".to_owned(), "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.".to_owned()),
+                ("crafting".to_owned(), "Container bulk-open limits and BIG PULL threshold, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.".to_owned()),
                 ("lockers".to_owned(), "Default lockers are created with each profile; auto-file rules are player-defined and capped.".to_owned()),
                 ("bots".to_owned(), "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).".to_owned()),
                 ("market".to_owned(), "Order-book anchors: big-print threshold, bounded candle/trade/tape history, ladder step bounds and iceberg tip defaults.".to_owned()),

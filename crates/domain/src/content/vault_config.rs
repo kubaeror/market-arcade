@@ -1,0 +1,449 @@
+//! Task 6 configuration sections: VAULT730 pricing/intake/house, promos,
+//! provenance and item crafting (containers, trade-up, sticker craft and
+//! unique attribute pricing). Every field has a serde default matching the
+//! committed `data/content/config.json` so legacy snapshots and fixtures keep
+//! working.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub use super::crafting_config::{
+    ContainerCraftConfig, CraftingConfig, StickerCraftConfig, TradeUpConfig, UniquePricingConfig,
+};
+pub use super::provenance_config::ProvenanceConfig;
+
+/// `vault` section (design §7.1–7.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct VaultConfig {
+    /// Hard guard: buyback ≤ sale × (1 − margin), in bps.
+    #[serde(default = "default_min_buyback_margin")]
+    pub min_buyback_margin_bps: u64,
+    /// Pricing pressure caps and floors.
+    #[serde(default)]
+    pub pricing: VaultPricingConfig,
+    /// Dynamic intake caps, quota, state hysteresis and initial stock.
+    #[serde(default)]
+    pub intake: VaultIntakeConfig,
+    /// House treasury reserve and recapitalization anchors.
+    #[serde(default)]
+    pub house: HouseTreasuryConfig,
+}
+
+const fn default_min_buyback_margin() -> u64 {
+    300
+}
+
+/// `vault.pricing` anchors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultPricingConfig {
+    /// Maximum upward price pressure when stock is scarce (bps).
+    #[serde(default = "default_3000")]
+    pub supply_pressure_max_bps: u64,
+    /// Maximum downward pressure from excess demand (bps).
+    #[serde(default = "default_4000")]
+    pub demand_pressure_max_bps: u64,
+    /// Purely deterministic volatility premium cap (bps).
+    #[serde(default = "default_2500")]
+    pub volatility_premium_max_bps: u64,
+    /// Minimum storefront price in cents.
+    #[serde(default = "default_one_i64")]
+    pub min_sale_cents: i64,
+    /// Minimum buyback quote in cents.
+    #[serde(default = "default_one_i64")]
+    pub min_buyback_cents: i64,
+}
+
+const fn default_3000() -> u64 {
+    3_000
+}
+const fn default_4000() -> u64 {
+    4_000
+}
+const fn default_2500() -> u64 {
+    2_500
+}
+const fn default_one_i64() -> i64 {
+    1
+}
+
+impl Default for VaultPricingConfig {
+    fn default() -> Self {
+        Self {
+            supply_pressure_max_bps: default_3000(),
+            demand_pressure_max_bps: default_4000(),
+            volatility_premium_max_bps: default_2500(),
+            min_sale_cents: 1,
+            min_buyback_cents: 1,
+        }
+    }
+}
+
+/// `vault.intake` anchors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct VaultIntakeConfig {
+    /// `soft_cap = S* × k_soft`, in bps.
+    #[serde(default = "default_13000")]
+    pub k_soft_bps: u64,
+    /// `hard_cap = S* × k_hard`, in bps.
+    #[serde(default = "default_20000")]
+    pub k_hard_bps: u64,
+    /// Base target stock units by liquidity tier.
+    #[serde(default = "default_target_units")]
+    pub base_target_units: BTreeMap<String, u64>,
+    /// Category stock caps keyed by catalog category id.
+    #[serde(default = "default_category_caps")]
+    pub category_caps: BTreeMap<String, CategoryCapConfig>,
+    /// Rolling per-profile quota parameters.
+    #[serde(default)]
+    pub quota: IntakeQuotaConfig,
+    /// Intake state hysteresis / cooldown parameters.
+    #[serde(default)]
+    pub states: IntakeStatesConfig,
+    /// Buyback quote step-down when the house reserve depletes.
+    #[serde(default)]
+    pub step_down: BuybackStepDownConfig,
+    /// Deterministic initial stock and flood/clearance anchors.
+    #[serde(default)]
+    pub initial: InitialStockConfig,
+}
+
+const fn default_13000() -> u64 {
+    13_000
+}
+const fn default_20000() -> u64 {
+    20_000
+}
+
+fn default_target_units() -> BTreeMap<String, u64> {
+    BTreeMap::from([
+        ("high".to_string(), 24),
+        ("medium".to_string(), 14),
+        ("low".to_string(), 6),
+    ])
+}
+
+fn default_category_caps() -> BTreeMap<String, CategoryCapConfig> {
+    let mut caps = BTreeMap::new();
+    for (id, max_units, max_fvm, share) in [
+        ("knives", 320, 20_000_000, 4_000),
+        ("gloves", 190, 15_000_000, 3_000),
+        ("rifles", 2_200, 12_000_000, 2_500),
+        ("pistols", 1_000, 8_000_000, 1_500),
+        ("smgs", 1_100, 8_000_000, 1_500),
+        ("heavy", 650, 8_000_000, 1_500),
+        ("stickers", 1_100, 3_000_000, 600),
+        ("cases_capsules", 750, 4_000_000, 800),
+        ("keys", 450, 5_000_000, 1_000),
+        ("collectibles", 400, 6_000_000, 1_200),
+    ] {
+        caps.insert(
+            id.to_string(),
+            CategoryCapConfig {
+                max_units,
+                max_fvm_cents: max_fvm,
+                max_share_house_bps: share,
+            },
+        );
+    }
+    caps
+}
+
+/// Per-category stock cap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryCapConfig {
+    /// Maximum total units held in the category.
+    #[serde(default = "default_120")]
+    pub max_units: u64,
+    /// Maximum FVM value held in the category (cents).
+    #[serde(default = "default_8000000")]
+    pub max_fvm_cents: i64,
+    /// Maximum share of house capital in bps.
+    #[serde(default = "default_1500")]
+    pub max_share_house_bps: u64,
+}
+
+impl Default for CategoryCapConfig {
+    fn default() -> Self {
+        Self {
+            max_units: default_120(),
+            max_fvm_cents: default_8000000(),
+            max_share_house_bps: default_1500(),
+        }
+    }
+}
+
+const fn default_120() -> u64 {
+    120
+}
+const fn default_8000000() -> i64 {
+    8_000_000
+}
+const fn default_1500() -> u64 {
+    1_500
+}
+
+/// Per-profile rolling intake quota.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeQuotaConfig {
+    /// Rolling window length in game milliseconds (24 game hours).
+    #[serde(default = "default_day_ms_u64")]
+    pub window_ms: u64,
+    /// Base total units per window.
+    #[serde(default = "default_100")]
+    pub base_units_per_window: u64,
+    /// Base total FVM value per window (cents).
+    #[serde(default = "default_500000")]
+    pub base_value_cents_per_window: i64,
+    /// Per-SKU units per window.
+    #[serde(default = "default_40")]
+    pub per_sku_units_per_window: u64,
+    /// Mina Park `Intake Priority` bonus bps: [trust 2, trust 4].
+    #[serde(default = "default_mina_priority")]
+    pub mina_priority_bps: Vec<u64>,
+}
+
+const fn default_day_ms_u64() -> u64 {
+    86_400_000
+}
+const fn default_100() -> u64 {
+    100
+}
+const fn default_500000() -> i64 {
+    500_000
+}
+const fn default_40() -> u64 {
+    40
+}
+fn default_mina_priority() -> Vec<u64> {
+    vec![2_500, 5_000]
+}
+
+impl Default for IntakeQuotaConfig {
+    fn default() -> Self {
+        Self {
+            window_ms: default_day_ms_u64(),
+            base_units_per_window: default_100(),
+            base_value_cents_per_window: default_500000(),
+            per_sku_units_per_window: default_40(),
+            mina_priority_bps: default_mina_priority(),
+        }
+    }
+}
+
+/// Intake state thresholds and durations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeStatesConfig {
+    /// Buyback multipliers tiered while `LIMITED`, in bps.
+    #[serde(default = "default_limited_multipliers")]
+    pub limited_tier_multipliers_bps: Vec<u64>,
+    /// `REOPENING` resumes when stock ≤ this share of soft cap (bps).
+    #[serde(default = "default_8000")]
+    pub resume_threshold_bps: u64,
+    /// Minimum state duration before relaxing back to `OPEN` (game ms).
+    #[serde(default = "default_hour_ms")]
+    pub state_min_duration_ms: u64,
+    /// Quota share available while `REOPENING` (bps).
+    #[serde(default = "default_3500")]
+    pub reopen_quota_bps: u64,
+}
+
+fn default_limited_multipliers() -> Vec<u64> {
+    vec![9_500, 8_800, 8_000]
+}
+const fn default_8000() -> u64 {
+    8_000
+}
+const fn default_hour_ms() -> u64 {
+    3_600_000
+}
+const fn default_3500() -> u64 {
+    3_500
+}
+
+impl Default for IntakeStatesConfig {
+    fn default() -> Self {
+        Self {
+            limited_tier_multipliers_bps: default_limited_multipliers(),
+            resume_threshold_bps: default_8000(),
+            state_min_duration_ms: default_hour_ms(),
+            reopen_quota_bps: default_3500(),
+        }
+    }
+}
+
+/// Reserve-dependent buyback step-down.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuybackStepDownConfig {
+    /// Quote multipliers applied as the reserve depletes, in bps.
+    #[serde(default = "default_reserve_multipliers")]
+    pub reserve_low_multipliers_bps: Vec<u64>,
+    /// Reserve share of target below which step-down begins (bps).
+    #[serde(default = "default_5000")]
+    pub warning_threshold_bps: u64,
+    /// Reserve share of target below which buyback halts (bps).
+    #[serde(default = "default_2000")]
+    pub halt_threshold_bps: u64,
+}
+
+fn default_reserve_multipliers() -> Vec<u64> {
+    vec![10_000, 9_700, 9_400, 9_000]
+}
+const fn default_5000() -> u64 {
+    5_000
+}
+const fn default_2000() -> u64 {
+    2_000
+}
+
+impl Default for BuybackStepDownConfig {
+    fn default() -> Self {
+        Self {
+            reserve_low_multipliers_bps: default_reserve_multipliers(),
+            warning_threshold_bps: default_5000(),
+            halt_threshold_bps: default_2000(),
+        }
+    }
+}
+
+/// Deterministic stock seeding and flood thresholds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitialStockConfig {
+    /// Initial wholesale supply stamps.
+    #[serde(default = "default_3")]
+    pub wholesale_stamps: u64,
+    /// Cadence of wholesale supply (game ms).
+    #[serde(default = "default_day_ms_u64")]
+    pub wholesale_interval_ms: u64,
+    /// Inclusive unique stock range per skin variant.
+    #[serde(default = "default_unique_range")]
+    pub unique_skin_stock_range: Vec<u64>,
+    /// Inclusive stack stock range per stackable SKU.
+    #[serde(default = "default_stack_range")]
+    pub stackable_stock_range: Vec<u64>,
+    /// Days of supply considered a flood.
+    #[serde(default = "default_30")]
+    pub flood_days_of_supply_threshold: u64,
+    /// Days of supply that make a SKU a clearance candidate.
+    #[serde(default = "default_14")]
+    pub clearance_candidate_days_of_supply: u64,
+}
+
+const fn default_3() -> u64 {
+    3
+}
+fn default_unique_range() -> Vec<u64> {
+    vec![1, 6]
+}
+fn default_stack_range() -> Vec<u64> {
+    vec![10, 60]
+}
+const fn default_30() -> u64 {
+    30
+}
+const fn default_14() -> u64 {
+    14
+}
+
+impl Default for InitialStockConfig {
+    fn default() -> Self {
+        Self {
+            wholesale_stamps: default_3(),
+            wholesale_interval_ms: default_day_ms_u64(),
+            unique_skin_stock_range: default_unique_range(),
+            stackable_stock_range: default_stack_range(),
+            flood_days_of_supply_threshold: default_30(),
+            clearance_candidate_days_of_supply: default_14(),
+        }
+    }
+}
+
+/// `vault.house` anchors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HouseTreasuryConfig {
+    /// Target house liquidity reserve in cents.
+    #[serde(default = "default_reserve_target")]
+    pub reserve_target_cents: i64,
+    /// Minimum operating reserve in cents.
+    #[serde(default = "default_reserve_min")]
+    pub reserve_min_operating_cents: i64,
+    /// Recapitalization cadence per difficulty key (game ms).
+    #[serde(default = "default_recap_interval")]
+    pub recap_interval_ms: BTreeMap<String, u64>,
+    /// Share of the target restored by one recap (bps).
+    #[serde(default = "default_10000")]
+    pub recap_target_share_bps: u64,
+}
+
+const fn default_reserve_target() -> i64 {
+    20_000_000
+}
+const fn default_reserve_min() -> i64 {
+    4_000_000
+}
+fn default_recap_interval() -> BTreeMap<String, u64> {
+    BTreeMap::from([
+        ("casual".to_string(), 21_600_000),
+        ("standard".to_string(), 43_200_000),
+        ("hardcore".to_string(), 86_400_000),
+    ])
+}
+const fn default_10000() -> u64 {
+    10_000
+}
+
+impl Default for HouseTreasuryConfig {
+    fn default() -> Self {
+        Self {
+            reserve_target_cents: default_reserve_target(),
+            reserve_min_operating_cents: default_reserve_min(),
+            recap_interval_ms: default_recap_interval(),
+            recap_target_share_bps: default_10000(),
+        }
+    }
+}
+
+/// `promos` section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromoConfig {
+    /// Maximum concurrent active promos.
+    #[serde(default = "default_6_u8")]
+    pub max_concurrent: u8,
+    /// Promo duration range in game ms `[min, max]`.
+    #[serde(default = "default_duration_range")]
+    pub duration_range_ms: Vec<u64>,
+    /// Promo stock limit range `[min, max]`.
+    #[serde(default = "default_stock_limit_range")]
+    pub stock_limit_range: Vec<u64>,
+    /// Minimum promo discount in bps.
+    #[serde(default = "default_1000")]
+    pub min_discount_bps: u64,
+    /// Default clearance promo discount in bps.
+    #[serde(default = "default_2500")]
+    pub clearance_discount_bps: u64,
+}
+
+const fn default_6_u8() -> u8 {
+    6
+}
+fn default_duration_range() -> Vec<u64> {
+    vec![3_600_000, 259_200_000]
+}
+fn default_stock_limit_range() -> Vec<u64> {
+    vec![5, 200]
+}
+const fn default_1000() -> u64 {
+    1_000
+}
+
+impl Default for PromoConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent: default_6_u8(),
+            duration_range_ms: default_duration_range(),
+            stock_limit_range: default_stock_limit_range(),
+            min_discount_bps: default_1000(),
+            clearance_discount_bps: default_2500(),
+        }
+    }
+}

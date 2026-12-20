@@ -1,0 +1,373 @@
+//! Trade-Up contract constraints, collection shares, float mapping,
+//! StatTrak/Souvenir handling, Covert knife/glove ruling and execution.
+
+#![allow(clippy::too_many_lines)]
+
+mod common;
+
+use domain::enums::{Difficulty, LockKind};
+use engine::items::{TradeUpPreview, TradeUpRequest};
+use engine::vault::pricing::wear_from_float;
+use engine::world::World;
+
+const T0: i64 = 1_700_006_400_000;
+const CONSUMER_VERTIGO: &str = "skin-93c8e6d94f2a_fn_normal";
+const CONSUMER_INFERNO: &str = "skin-02ab67711447_fn_normal";
+const CONSUMER_SOUVENIR: &str = "skin-93c8e6d94f2a_fn_souvenir";
+const MILSPEC_ST: &str = "skin-5f1459fc89ae_fn_stattrak";
+const MILSPEC_NORMAL: &str = "skin-5f1459fc89ae_fn_normal";
+const UNCOMMON: &str = "skin-7f6fd04e5efe_fn_normal";
+const COVERT_NORMAL: &str = "skin-82dc98e09ba6_fn_normal";
+const COVERT_ST: &str = "skin-82dc98e09ba6_fn_stattrak";
+
+fn setup() -> (World, String) {
+    let (mut world, _) = common::market_world(T0);
+    let id = world
+        .create_profile("Alchemy", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, id)
+}
+
+fn mint(world: &mut World, profile: &str, sku: &str, float: i64, index: usize) -> String {
+    world
+        .mint_instance(profile, sku, float, None, None, 100, "test", None, None)
+        .unwrap_or_else(|err| panic!("mint {sku} #{index}: {err}"))
+}
+
+fn mint_many(world: &mut World, profile: &str, sku: &str, count: usize, float: i64) -> Vec<String> {
+    (0..count)
+        .map(|index| mint(world, profile, sku, float, index))
+        .collect()
+}
+
+fn normalized(world: &World, sku: &str, float: i64) -> i64 {
+    let meta = world.catalog.sku(sku).expect("meta");
+    let min = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
+    let max = meta
+        .max_float_micro
+        .unwrap_or(1_000_000)
+        .clamp(min, 1_000_000);
+    let span = (max - min).max(1);
+    engine::valuation::mul_div_sat((float - min).clamp(0, span), 1_000_000, span)
+}
+
+#[test]
+fn preview_collection_shares_probabilities_and_float_mapping() {
+    let (mut world, profile) = setup();
+    let mut ids = Vec::new();
+    for _ in 0..6 {
+        ids.push(mint(&mut world, &profile, CONSUMER_VERTIGO, 0, ids.len()));
+    }
+    for _ in 0..4 {
+        ids.push(mint(
+            &mut world,
+            &profile,
+            CONSUMER_INFERNO,
+            1_000_000,
+            ids.len(),
+        ));
+    }
+    let preview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+        )
+        .expect("preview");
+    assert_eq!(preview.required_inputs, 10);
+    assert_eq!(preview.contract_kind, "standard");
+    assert!(!preview.stat_trak);
+    assert_eq!(preview.edition, "normal");
+    let share_sum: i64 = preview
+        .collections
+        .iter()
+        .map(|row| row.probability_bps)
+        .sum();
+    assert_eq!(share_sum, 10_000);
+    let vertigo = preview
+        .collections
+        .iter()
+        .find(|row| row.collection.as_deref() == Some("collection-set-vertigo"))
+        .expect("vertigo row");
+    let inferno = preview
+        .collections
+        .iter()
+        .find(|row| row.collection.as_deref() == Some("collection-set-inferno"))
+        .expect("inferno row");
+    assert_eq!(vertigo.inputs, 6);
+    assert_eq!(vertigo.probability_bps, 6_000);
+    assert_eq!(inferno.inputs, 4);
+    assert_eq!(inferno.probability_bps, 4_000);
+    assert!(vertigo.eligible_outputs >= 1 && inferno.eligible_outputs >= 1);
+    let prob_sum: i64 = preview
+        .possible_outputs
+        .iter()
+        .map(|out| out.probability_bps)
+        .sum();
+    assert_eq!(prob_sum, 10_000);
+    assert!(preview.ev_cents > 0);
+    let cost_basis_sum: i64 = ids.iter().map(|_| 100).sum();
+    assert_eq!(preview.input_cost_basis_cents, cost_basis_sum);
+    let expected_average = (6 * normalized(&world, CONSUMER_VERTIGO, 0)
+        + 4 * normalized(&world, CONSUMER_INFERNO, 1_000_000))
+        / 10;
+    assert_eq!(preview.normalized_float_avg_micro, expected_average);
+    // Every possible outcome has the mapped float and derived wear.
+    for out in &preview.possible_outputs {
+        let base = world.catalog.base(&out.base_id).expect("base");
+        let min = base.min_float_micro.unwrap_or(0);
+        let max = base.max_float_micro.unwrap_or(1_000_000).max(min);
+        let expected = min + engine::valuation::mul_div_sat(expected_average, max - min, 1_000_000);
+        assert_eq!(out.float_micro, expected);
+        assert_eq!(out.wear, wear_from_float(expected));
+        assert_eq!(out.edition, "normal");
+        assert!(out.probability_bps > 0);
+    }
+}
+
+#[test]
+fn execute_consumes_inputs_mints_locked_output_and_is_deterministic() {
+    let (mut world, profile) = setup();
+    let ids = mint_many(&mut world, &profile, CONSUMER_VERTIGO, 10, 500_000);
+    let preview: TradeUpPreview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+        )
+        .expect("preview");
+    let result = world
+        .execute_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+            T0,
+        )
+        .expect("execute");
+    assert_eq!(result.consumed_instance_ids.len(), 10);
+    for id in &ids {
+        assert!(!world.inventory.instances.contains_key(id));
+    }
+    let output = world
+        .inventory
+        .instances
+        .get(&result.output_instance_id)
+        .expect("output");
+    assert_eq!(output.owner_id, profile);
+    assert_eq!(output.source, "trade_up");
+    assert_eq!(output.cost_basis_cents, 1_000);
+    assert_eq!(output.lock_kind, Some(LockKind::TradeUp));
+    assert_eq!(output.unlock_at_ms, Some(result.lock_until_ms));
+    assert!(output.is_locked(world.world_time_ms));
+    assert_eq!(result.cost_basis_cents, 1_000);
+    assert_eq!(result.edition, "normal");
+    let base = world
+        .catalog
+        .base(&result.output_base_id)
+        .expect("output base");
+    let min = base.min_float_micro.unwrap_or(0);
+    let max = base.max_float_micro.unwrap_or(1_000_000).max(min);
+    let expected_float = min
+        + engine::valuation::mul_div_sat(preview.normalized_float_avg_micro, max - min, 1_000_000);
+    assert_eq!(result.float_micro, expected_float);
+    assert_eq!(result.wear, wear_from_float(expected_float));
+    assert!(result.output_sku.starts_with(&result.output_base_id));
+    // Deterministic across identical worlds/seeds.
+    let run = || {
+        let (mut w, p) = setup();
+        let ids = mint_many(&mut w, &p, CONSUMER_VERTIGO, 10, 500_000);
+        let r = w
+            .execute_trade_up(&p, &TradeUpRequest { instance_ids: ids }, T0)
+            .expect("execute");
+        (
+            r.output_sku,
+            r.float_micro,
+            r.wear,
+            r.pattern_seed,
+            r.collection,
+        )
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn stattrak_contract_yields_stattrak_outputs() {
+    let (mut world, profile) = setup();
+    let ids = mint_many(&mut world, &profile, MILSPEC_ST, 10, 200_000);
+    let preview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+        )
+        .expect("preview");
+    assert!(preview.stat_trak);
+    assert_eq!(preview.edition, "stattrak");
+    assert!(
+        preview
+            .possible_outputs
+            .iter()
+            .all(|out| out.edition == "stattrak" && out.sku.ends_with("_stattrak"))
+    );
+    let result = world
+        .execute_trade_up(&profile, &TradeUpRequest { instance_ids: ids }, T0)
+        .expect("execute");
+    assert_eq!(result.edition, "stattrak");
+    let output = world
+        .inventory
+        .instances
+        .get(&result.output_instance_id)
+        .expect("output");
+    assert_eq!(output.edition.as_deref(), Some("stattrak"));
+}
+
+#[test]
+fn invalid_inputs_souvenir_mixed_editions_rarity_locks_escrow_and_count() {
+    let (mut world, profile) = setup();
+    // Souvenir rejected.
+    let souvenir = mint_many(&mut world, &profile, CONSUMER_SOUVENIR, 10, 100_000);
+    let err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: souvenir,
+            },
+        )
+        .expect_err("souvenir");
+    assert_eq!(err.code(), "invalid_trade_up");
+    // Mixed normal + StatTrak rejected.
+    let mut mixed = mint_many(&mut world, &profile, MILSPEC_NORMAL, 9, 100_000);
+    mixed.push(mint(&mut world, &profile, MILSPEC_ST, 100_000, 9));
+    let err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: mixed,
+            },
+        )
+        .expect_err("mixed edition");
+    assert_eq!(err.code(), "invalid_trade_up");
+    // Mixed rarities rejected.
+    let mut rarities = mint_many(&mut world, &profile, CONSUMER_VERTIGO, 9, 100_000);
+    rarities.push(mint(&mut world, &profile, UNCOMMON, 100_000, 9));
+    let err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: rarities,
+            },
+        )
+        .expect_err("mixed rarity");
+    assert_eq!(err.code(), "invalid_trade_up");
+    // Wrong count rejected.
+    let nine = mint_many(&mut world, &profile, CONSUMER_VERTIGO, 9, 100_000);
+    let err = world
+        .preview_trade_up(&profile, &TradeUpRequest { instance_ids: nine })
+        .expect_err("count");
+    assert_eq!(err.code(), "invalid_trade_up");
+    // Locked and escrowed inputs rejected.
+    let mut locked_ids = mint_many(&mut world, &profile, CONSUMER_VERTIGO, 9, 100_000);
+    let locked_id = world
+        .mint_instance(
+            &profile,
+            CONSUMER_VERTIGO,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            Some(T0 + 1_000_000),
+            Some(LockKind::Purchase),
+        )
+        .expect("locked");
+    locked_ids.push(locked_id);
+    let err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: locked_ids,
+            },
+        )
+        .expect_err("locked");
+    assert_eq!(err.code(), "item_locked");
+    let mut escrowed = mint_many(&mut world, &profile, CONSUMER_VERTIGO, 10, 100_000);
+    world.set_instances_escrow(&[escrowed[0].clone()], Some("order_1"));
+    let err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: std::mem::take(&mut escrowed),
+            },
+        )
+        .expect_err("escrowed");
+    assert_eq!(err.code(), "invalid_trade_up");
+}
+
+#[test]
+fn covert_contracts_use_knife_glove_pool_and_restrict_st_to_knives() {
+    let (mut world, profile) = setup();
+    // Normal Covert: 5 inputs -> knife or glove.
+    let ids = mint_many(&mut world, &profile, COVERT_NORMAL, 5, 250_000);
+    let preview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+        )
+        .expect("covert preview");
+    assert_eq!(preview.contract_kind, "covert");
+    assert_eq!(preview.required_inputs, 5);
+    assert_eq!(preview.output_rarity, "rarity_ancient_weapon");
+    assert!(!preview.stat_trak);
+    assert!(!preview.possible_outputs.is_empty());
+    for out in &preview.possible_outputs {
+        let base = world.catalog.base(&out.base_id).expect("base");
+        assert!(base.category == "knives" || base.category == "gloves");
+    }
+    let preview_prob: i64 = preview
+        .possible_outputs
+        .iter()
+        .map(|out| out.probability_bps)
+        .sum();
+    assert_eq!(preview_prob, 10_000);
+    let result = world
+        .execute_trade_up(&profile, &TradeUpRequest { instance_ids: ids }, T0)
+        .expect("covert execute");
+    let output_base = world
+        .catalog
+        .base(&result.output_base_id)
+        .expect("output base");
+    assert!(output_base.category == "knives" || output_base.category == "gloves");
+    assert_eq!(result.edition, "normal");
+    // StatTrak Covert: knives only.
+    let ids = mint_many(&mut world, &profile, COVERT_ST, 5, 250_000);
+    let preview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+        )
+        .expect("covert ST preview");
+    assert!(preview.stat_trak);
+    for out in &preview.possible_outputs {
+        let base = world.catalog.base(&out.base_id).expect("base");
+        assert_eq!(base.category, "knives");
+        assert_eq!(out.edition, "stattrak");
+    }
+    let result = world
+        .execute_trade_up(&profile, &TradeUpRequest { instance_ids: ids }, T0)
+        .expect("covert ST execute");
+    let output_base = world
+        .catalog
+        .base(&result.output_base_id)
+        .expect("output base");
+    assert_eq!(output_base.category, "knives");
+    assert_eq!(result.edition, "stattrak");
+}

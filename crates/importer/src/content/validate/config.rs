@@ -35,6 +35,7 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_provenance_lockers(config, catalog)?;
     check_bots_and_risk(config)?;
     check_valuation(config)?;
+    check_crafting(config)?;
     for key in config.comments.keys() {
         if !is_safe_id(key) {
             bail!("config comment key `{key}` is not a safe id");
@@ -388,6 +389,34 @@ fn validate_fee_tiers(difficulty: &str, tiers: &[FeeTier]) -> Result<()> {
 fn check_catalog_category(catalog: &Catalog, category: &str) -> Result<()> {
     if !catalog.categories.iter().any(|c| c.id == *category) {
         bail!("config references missing catalog category `{category}`");
+    }
+    Ok(())
+}
+
+fn check_crafting(config: &Config) -> Result<()> {
+    let crafting = &config.crafting;
+    if crafting.containers.max_bulk_open == 0 || crafting.containers.big_pull_threshold_cents <= 0 {
+        bail!("crafting.containers anchors must be positive");
+    }
+    if crafting.trade_up.standard_inputs != 10 || crafting.trade_up.covert_inputs != 5 {
+        bail!("trade-up inputs must be 10 standard and 5 covert");
+    }
+    if crafting.stickers.max_slots != 4
+        || crafting.stickers.apply_rate_bps == 0
+        || crafting.stickers.apply_rate_bps >= 10_000
+        || crafting.stickers.uplift_cap_bps >= 10_000
+    {
+        bail!(
+            "sticker craft config must use 4 slots, apply_rate < 10000 and uplift cap < 10000 bps"
+        );
+    }
+    if crafting.unique_pricing.total_premium_cap_bps >= 10_000
+        || crafting.unique_pricing.float_premium_max_bps
+            > crafting.unique_pricing.total_premium_cap_bps
+        || crafting.unique_pricing.pattern_premium_max_bps
+            > crafting.unique_pricing.total_premium_cap_bps
+    {
+        bail!("unique pricing premium caps are invalid");
     }
     Ok(())
 }

@@ -86,6 +86,9 @@ impl World {
             contacts,
             lockers,
             auto_file_rules: Vec::new(),
+            watchlist: BTreeSet::default(),
+            certification_day: 0,
+            certifications_today: 0,
             next_entry_id: 1,
         };
         let world_time_ms = self.world_time_ms;

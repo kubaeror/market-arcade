@@ -793,7 +793,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "volume_24h_gross_cents": 0,
       "sparkline": [],
       "discount_vs_reference_bps": null,
-      "demand": null
+      "demand": { "score_bps": 10000, "label": "steady" }
     }
   ],
   "total": 1233,
@@ -805,8 +805,9 @@ Public paginated SKU catalog + live market summary. Query parameters:
 }
 ```
 
-`min_float_micro`/`max_float_micro` come from the SKU variant range. `demand` is
-a documented placeholder (`null` until Task 6 meta data exists).
+`min_float_micro`/`max_float_micro` come from the SKU variant range. `demand`
+is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
+`heating`/`steady`/`cooling`) filled by the Task 6 meta tick.
 `discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
 (oldest to newest).
@@ -1341,6 +1342,659 @@ print.
   escrow before marking it retired. `sim::advance_ticks` now calls the market
   tick hook per crossed tick (Task 11 replaces the pipeline while preserving
   the advanced-world-time contract).
+
+
+## VAULT730, inventory and item systems (Task 6)
+
+Task 6 adds the VAULT730 storefront, dynamic intake/meta and promos, client
+cart checkout validation, inventory tools (lockers, moves, auto-file rules,
+grouping/sorting), Container Bay, Trade-Up contracts, sticker craft, public
+pedigree, curator certification and profile watchlist. All amounts are integer
+cents and all rates are integer bps/micro units. All mutations require the
+active `vault_session` cookie, bump the world `revision`, persist a snapshot
+and broadcast a revision event; public Vault reads are open and accept an
+optional session cookie to select the viewer's difficulty pricing/quota and to
+include viewer-scoped fields.
+
+### Shared VAULT730 pricing and state contracts
+
+- **Books:** `vault_retail` owns the Retail Book inventory, `vault_trade_desk`
+  owns the Exchange Trade Desk starter assortment, and `vault_treasury`
+  accounts for the shared house reserve. Seeded initial stock is deterministic
+  from the world seed: 1–6 unique instances per skin variant and 10–60 units per
+  stackable SKU, plus a small deterministic Trade Desk starter stock. The
+  initial category caps in `config.json` are calibrated to the curated catalog
+  variant counts so the storefront starts open rather than immediately FULL.
+- **Difficulty pricing:** anonymous reads and unknown actors use Standard
+  difficulty anchors; an authenticated viewer's profile difficulty selects
+  `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
+  `promo_stock_multiplier_micro` and intake capacity. Quotes are integer math
+  with half-up rounding and $0.01 floors where configured.
+- **Sale:** `sale = reference × (1 + markup + supply/demand/volatility terms)`.
+  When an active promo targets the SKU, the promo base price is
+  `reference × (1 − discount_bps)` instead of markup/pressure. Unique skin
+  instances add shared float/pattern/sticker premiums (computed from the
+  instance and current sticker reference values) plus the bounded provenance
+  premium, capped by `crafting.unique_pricing.total_premium_cap_bps` and
+  provenance `total_cap`.
+- **Buyback:** `normal = reference × (1 − base_margin − overstock)`, then
+  multiplied by the `LIMITED` tiered multiplier and the house-reserve step-down
+  multiplier. The hard guard is always enforced with a floor:
+  `buyback ≤ floor(sale_effective × (1 − min_buyback_margin_bps / 10 000))`,
+  including promo prices. If the guarded cap is below the minimum buyback
+  cent, buyback is suspended for that SKU (`vault_buyback_suspended`).
+- **Intake states:** per-SKU and aggregated categories use
+  `open`, `limited`, `full`, `reopening`. Restrictive transitions
+  (`open → limited/full`, `limited → full`) are immediate; relaxing
+  transitions (`limited → open`, `full → reopening`, `reopening → open`) wait
+  for `state_min_duration_ms` hysteresis and the resume/category thresholds.
+  State changes emit MIB `DemandSignal`/`SupplyChange`-style descriptions and
+  `AttentionSignal` `vault_overflow` on FULL. Buyback availability errors are
+  typed: `409 vault_intake_full`, `409 vault_quota_exceeded`,
+  `409 vault_reserve_low`, `409 vault_buyback_suspended`.
+- **Target stock `S*`:** base target by liquidity tier × smoothed
+  `demand_score_bps`, exposed as `target_units_micro`; `soft_cap_units` and
+  `hard_cap_units` derive from `k_soft_bps`/`k_hard_bps`. The meta tick
+  mean-reverts popularity maps (`category_bps`, `collection_bps`,
+  `family_bps`, `weapon_bps`), folds pending MIB attention/demand signals and
+  smooths per-SKU demand. Category caps include unit, FVM and house-capital
+  share limits.
+- **Quota:** rolling `quota.window_ms` (24 game hours) per profile with total
+  units, total value and per-SKU limits; `REOPENING` scales the per-SKU
+  allowance by `reopen_quota_bps`. Mina Park's `Intake Priority` hook adds
+  +2500 bps at trust 2 and +5000 bps at trust 4 when unlocked. The headline
+  response includes `user_quota` and `quota_reset_at_ms`.
+- **House treasury:** buybacks debit `reserve_cents`, sales credit it; sales
+  and fees update books/P&L. When the reserve is below target and the Standard
+  `recap_interval_ms` elapses, the tick recapitalizes back toward the target as
+  an explicit `ExternalFlow`/`CapitalFlow` MIB signal. Retail sales and
+  buybacks append `vault_retail` / `vault_buyback` Global Tape prints through
+  the shared valuation path and emit MIB signals.
+- **Promos:** promos have `id`, `kind` (`clearance`/`scheduled`/`config`),
+  `sku`, `discount_bps` vs reference, `qty_limit`, `qty_sold`, `remaining_qty`,
+  `start_at_ms`, `end_at_ms`, `active`. Expired or exhausted promos are
+  inactive. Tick maintenance creates at most one clearance promo from
+  overstock/flood candidates per tick while below `promos.max_concurrent`.
+- **Tick hook:** `World::on_vault_tick(tick_end_ms)` runs before
+  `World::on_market_tick` in `sim::advance_ticks`. It is pure and idempotent
+  per tick index (`VaultState::last_tick_index`), reads pending MIB signals
+  without draining them (the Market tick collector drains after), updates
+  meta, intake states/categories, promos, house recap and quota pruning.
+  Task 11 keeps this order and passes already-advanced `world_time_ms`.
+
+### `GET /api/vault/items`
+
+Public storefront card list. No auth; optional session cookie selects viewer
+difficulty prices. Query parameters: `search`, `category`, `rarity`,
+`collection`, `wear`, `edition`, `min_price_cents`, `max_price_cents`,
+`min_discount_bps`, `only_sale` (`true/1`), `in_stock` (`true/1`),
+`intake_state` (`open|limited|full|reopening`), `sort` (`name`, `price_asc`,
+`price_desc`, `discount`, `demand`, `stock`, `buyback`), `page` (default 1),
+`per_page` (default 24, max 100).
+
+**200 OK**
+
+```json
+{
+  "items": [{
+    "sku": "sticker-34_stack",
+    "base_id": "sticker-34",
+    "name": "Sticker | ...",
+    "base_name": "Sticker | ...",
+    "category": "stickers",
+    "category_name": "Stickers",
+    "rarity": "rarity_rare",
+    "rarity_name": "High Grade",
+    "rarity_color": "#4b69ff",
+    "collection": null,
+    "collection_name": null,
+    "wear": null,
+    "wear_name": null,
+    "edition": null,
+    "kind": "stackable",
+    "stackable": true,
+    "image": "sticker-34.png",
+    "liquidity_tier": "high",
+    "tags": ["stickers"],
+    "provenance_class": "none",
+    "provenance_eligible": false,
+    "reference_price_cents": 33,
+    "fvm_cents": 33,
+    "sale_cents": 37,
+    "buyback_cents": 29,
+    "buyback_available": true,
+    "stock_units": 24,
+    "soft_cap_units": 26,
+    "hard_cap_units": 40,
+    "target_units_micro": 20000000,
+    "stock_health_bps": 12000,
+    "days_of_supply": 9999,
+    "intake_state": "limited",
+    "category_state": "open",
+    "demand_score_bps": 10000,
+    "demand_label": "steady",
+    "promo": null,
+    "discount_vs_reference_bps": -1212
+  }],
+  "total": 1233,
+  "page": 1,
+  "per_page": 24,
+  "total_pages": 52,
+  "revision": 12,
+  "world_time_ms": 1766210000000
+}
+```
+
+**Errors:** `400 invalid_sort`, `400 invalid_request`.
+
+### `GET /api/vault/items/{sku}`
+
+Public SKU detail with summary fields flattened at top level, `description`,
+sibling `variants` (`sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
+`buyback_cents`, `stock_units`, `intake_state`), available house Retail Book
+`instances` (`id`, `float_micro`, `wear`, `edition`, `pattern_seed`,
+`pattern_label`, `pattern_tier`, `stickers`, `provenance`, `sale_cents`,
+`buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
+target, stock health, days of supply, demand, intake/category states, promo,
+`tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
+`buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
+quota summary when authenticated, else `null`), `history` (bounded
+`VaultPricePoint[]` with `at_ms`, `sale_cents`, `buyback_cents`, `fvm_cents`,
+`promo_id`), recent public `recent_trades`, `revision`, `world_time_ms`.
+
+**Errors:** `404 sku_not_found`.
+
+### `POST /api/vault/checkout/preview` and `POST /api/vault/cart/revalidate`
+
+Requires active session cookie. Previews a cart without mutation. Request body:
+
+```json
+{
+  "items": [
+    { "instance_id": "inst_00001234", "qty": 1, "expected_unit_price_cents": 56400 },
+    { "sku": "sticker-34_stack", "qty": 2, "expected_unit_price_cents": 37 }
+  ],
+  "expected_total_cents": 56474,
+  "accept_changed": false
+}
+```
+
+Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
+(stackable, qty defaults to 1). `expected_unit_price_cents` and
+`expected_total_cents` are optional client snapshots used selectively for
+change detection. Response fields (top level plus `revision`, `world_time_ms`):
+`lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
+`promo_id`, `promo_discount_bps`, `available`, `valid`, `line_total_cents`,
+`reason`), `changed_lines` (`index`, `sku`, `instance_id`,
+`expected_unit_price_cents`, `current_unit_price_cents`, `available`, `reason`,
+`message`; reason codes `price_changed`, `out_of_stock`, `promo_changed`,
+`instance_unavailable`, `total_changed`), `total_cents`,
+`expected_total_cents`, `total_changed`, `all_available`, `balance_cents`,
+`sufficient`, `shortfall_cents`, `item_count`, `requires_confirmation`.
+`available` for promo lines is bounded by `min(stock, promo.remaining_qty)`.
+
+**Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
+/variant shape errors (`invalid_qty`).
+
+### `POST /api/vault/checkout`
+
+Requires active session cookie. Same request body as preview. Executes
+all-or-nothing: revalidates stock, current prices, active promos and Vault
+Balance; if nothing changed (or `accept_changed` is true and stock is
+available) it debits Vault Balance, transfers stock/ownership, allocates cost
+basis equal to the price paid, applies the purchase lock (`purchase_unlock_at_ms`,
+`lock_kind: purchase`), auto-files acquisitions with the profile's rules,
+appends one `vault_retail` Global Tape print per line with promo id related
+ids, decrements promo `qty_sold`, updates stock/intake/house books, writes one
+`VaultPurchase` ledger entry, records public provenance trade entries for
+eligible instances, refreshes profile inventory FVM and notifies the profile.
+
+**200 OK** (flattened): `revision`, `world_time_ms`, `purchased_instances`
+(`string[]`), `purchased_stacks` (`stack_id`, `sku`, `qty`,
+`unit_price_cents`, `total_cents`), `total_cents`, `balance_after_cents`,
+`ledger_entry_id`, `lock_until_ms`, `item_count`, `message`.
+
+**Errors:** if lines/total differ and `accept_changed` is false, returns
+`409 vault_checkout_conflict` with:
+
+```json
+{
+  "error": {
+    "code": "vault_checkout_conflict",
+    "message": "checkout needs revalidation: prices or stock changed",
+    "new_total_cents": 38,
+    "changed_lines": [
+      {
+        "index": 0,
+        "sku": "sticker-34_stack",
+        "instance_id": null,
+        "expected_unit_price_cents": 36,
+        "current_unit_price_cents": 37,
+        "available": 24,
+        "reason": "price_changed",
+        "message": "Price for sticker-34_stack changed to 37 cents"
+      }
+    ]
+  }
+}
+```
+
+No funds or stock move on conflict. Other errors: `409 vault_out_of_stock`
+(extras `sku`, `requested`, `available`), `400 insufficient_funds` (extras
+`required_cents`, `available_cents`), `401 unauthorized`, validation errors.
+
+### `POST /api/vault/buyback/preview` and `POST /api/vault/buyback`
+
+Requires active session cookie. Request body:
+
+```json
+{ "items": [
+  { "instance_id": "inst_00001234", "qty": 1 },
+  { "sku": "sticker-34_stack", "qty": 2 }
+] }
+```
+
+Combine repeated SKUs into one stack line; unique lines require `qty` 1 (or
+omitted). Items must be owned, unlocked and not escrowed. Preview returns
+`revision`, `world_time_ms`, `lines` (`index`, `kind`, `instance_id`, `sku`,
+`qty`, `unit_price_cents`, `line_total_cents`, `retail_sale_cents`,
+`intake_state`, `category_state`), `total_cents`, `item_count`, `quota`
+(`used_units`, `used_value_cents`, `used_sku_units`, `limit_units`,
+`limit_value_cents`, `per_sku_limit_units`, `mina_bonus_bps`, `window_ms`,
+`reset_at_ms`), `reserve_cents`, `reserve_after_cents`, `balance_cents`,
+`quota_reset_at_ms`. Execute atomically credits Vault Balance (one
+`VaultBuyback` ledger entry), transfers instances/stack quantities into the
+Retail Book, updates stock/quota/house reserve/prices, records public
+`vault_buyback` tape prints and MIB `CapitalFlow`/`SupplyChange`, records
+public provenance trades for eligible instances and returns `sold_instances`,
+`sold_stacks` (`sku`, `qty`, `unit_price_cents`, `total_cents`), `total_cents`,
+`balance_after_cents`, `reserve_after_cents`, `ledger_entry_id`, `quota`,
+`message`.
+
+**Errors:** `400 item_locked`, `400 insufficient_items`,
+`404 instance_not_found`, `409 vault_intake_full` (extra `sku`),
+`409 vault_quota_exceeded` (extras `scope` = `units|value|sku_units`,
+`remaining`), `409 vault_reserve_low`, `409 vault_buyback_suspended` (extra
+`sku`), `401 unauthorized`, validation errors.
+
+### `GET /api/vault/intake`
+
+Public intake summary; optional session cookie adds viewer quota. **200 OK**:
+`categories` (one per catalog category with display `name` plus
+`CategoryCapStatus`: `category`, `units`, `max_units`, `fvm_cents`,
+`max_fvm_cents`, `capital_share_bps`, `max_share_house_bps`, `at_cap`,
+`near_cap`, `state`), `items` (all SKU summaries: `sku`, `category`,
+`stock_units`, `target_units_micro`, `soft_cap_units`, `hard_cap_units`,
+`intake_state`, `category_state`, `demand_score_bps`, `demand_label`,
+`days_of_supply`), `total`, `user_quota`, `quota_reset_at_ms`, `window_ms`,
+`revision`, `world_time_ms`.
+
+### `GET /api/vault/promos`
+
+Public active promo views; `?include_history=true` returns bounded history
+(newest start first). **200 OK**: `items` (`PromoView` fields above), `total`,
+`revision`, `world_time_ms`. **Errors:** `400 invalid_request` for bad boolean.
+
+### `GET /api/inventory` and `GET /api/inventory/groups`
+
+Requires active session cookie. Same response shape for both. Query
+parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
+`rarity`, `collection`, `locker`, `status`, `source`), `sort` (`name`,
+`rarity`, `unit_fvm`, `value`, `stack_value`, `qty`, `float`, `wear`, `pnl`,
+`cost_basis`, `acquired`, `unlock_time`, `collection`, `container_opens`,
+`ev`), `sort_dir` (`asc` default, `desc`), `category`, `rarity`, `collection`,
+`locker_id` (locker id or `main`), `status` (`available|locked|listed`),
+`source`, `kind` (`instance|stack`), `search`, `min_value_cents`,
+`max_value_cents`, `has_stickers` (`true/1`).
+
+**200 OK**:
+
+```json
+{
+  "items": [{
+    "kind": "stack",
+    "id": "stk_00000042",
+    "instance_id": null,
+    "stack_id": "stk_00000042",
+    "sku": "sticker-34_stack",
+    "base_id": "sticker-34",
+    "name": "Sticker | ...",
+    "base_name": "Sticker | ...",
+    "image": "sticker-34.png",
+    "category": "stickers",
+    "category_name": "Stickers",
+    "rarity": "rarity_rare",
+    "rarity_name": "High Grade",
+    "rarity_color": "#4b69ff",
+    "collection": null,
+    "collection_name": null,
+    "qty": 3,
+    "float_micro": null,
+    "wear": null,
+    "wear_name": null,
+    "edition": null,
+    "pattern_label": null,
+    "pattern_tier": null,
+    "stickers": [],
+    "locked": false,
+    "lock_kind": null,
+    "unlock_at_ms": null,
+    "escrow_order_id": null,
+    "status": "available",
+    "cost_basis_cents": 60,
+    "unit_cost_cents": 20,
+    "value_cents": 99,
+    "unit_value_cents": 33,
+    "pnl_cents": 39,
+    "acquired_at_ms": 1766210000000,
+    "source": "container",
+    "locker_id": null,
+    "effective_locker_id": "locker_1",
+    "tags": ["stickers"],
+    "provenance_eligible": false,
+    "certificate": null,
+    "provenance_premium_bps": 0,
+    "item_type": "sticker",
+    "container_type": null,
+    "is_container": false,
+    "container_key_sku": null,
+    "container_keys_owned": null,
+    "container_opens_available": null,
+    "container_ev_per_open_cents": null
+  }],
+  "groups": [{ "key": "sku:sticker-34_stack", "label": "Sticker | ...", "items": [], "total_units": 3, "total_value_cents": 99, "total_pnl_cents": 39 }],
+  "total": 1,
+  "instance_count": 0,
+  "stack_count": 1,
+  "total_units": 3,
+  "total_value_cents": 99,
+  "total_cost_basis_cents": 60,
+  "total_pnl_cents": 39,
+  "lockers": [{ "id": "locker_1", "name": "Main Shelf", "icon": "shelf", "color": "#8b5a2b", "is_main": true, "instance_count": 0, "stack_count": 1, "total_units": 3, "total_value_cents": 99 }],
+  "main_locker_id": "locker_1",
+  "group_by": "stack",
+  "sort": "name",
+  "sort_dir": "asc",
+  "auto_file_rules": [],
+  "revision": 12,
+  "world_time_ms": 1766210000000
+}
+```
+
+Stack entries calculate average unit cost, total/unit FVM value and P&L;
+unique instance entries include float/wear/pattern/stickers/provenance and
+certificate fields; container stacks include key SKU, owned matching keys,
+available opens and EV per open. Lockers are not restrictions: moving items
+never changes ownership, locks/escrow or valuation.
+
+**Errors:** `401 unauthorized`, `400 invalid_group_by`/`invalid_sort`/
+`invalid_sort_dir`/`invalid_request`.
+
+### Lockers, moves and auto-file rules
+
+All require active session cookie and return `revision` + `world_time_ms`.
+
+- `POST /api/inventory/lockers` — body `{ "name", "icon", "color" }` (name
+  1–40 printable chars, icon 1–24 safe chars, color `#rrggbb`); limit
+  `lockers.max_lockers` (12). Response `{ revision, world_time_ms, locker,
+  lockers, auto_file_rules }`. Errors `409 locker_limit` (extra `max`),
+  `400 invalid_locker`.
+- `PATCH /api/inventory/lockers/{id}` — body `{ "name"?, "icon"?, "color"? }`;
+  same response. Contents stay assigned to the locker id.
+- `DELETE /api/inventory/lockers/{id}` — deletes a non-Main locker; moves its
+  instances/stacks to Main Shelf (`locker_id: null`) and disables rules that
+  targeted the removed locker. Response flattens DeleteLockerResult
+  (`locker_id`, `moved_instances`, `moved_stacks`, `disabled_rules`) plus
+  `lockers`, `auto_file_rules`. Trying to delete the Main Shelf returns
+  `400 invalid_locker`; unknown returns `404 locker_not_found`.
+- `POST /api/inventory/move` — body:
+
+  ```json
+  {
+    "instance_ids": ["inst_00001234"],
+    "stacks": [{ "stack_id": "stk_00000042", "qty": 3 }],
+    "locker_id": "locker_2"
+  }
+  ```
+
+  Omit `qty` to move a whole stack; partial stack moves split the stack
+  proportionally preserving total cost basis, original acquired time, lock and
+  source. `locker_id` omitted/`null` moves to Main Shelf. Validation is atomic.
+  Response flattens MoveInventoryResult (`moved_instances`, `moved_stacks`,
+  `locker_id`, `moved_stack_units`) plus `revision`, `world_time_ms`. Errors
+  `404 locker_not_found`, `404 instance_not_found`, `400 invalid_qty`/
+  `insufficient_items`.
+- `GET /api/inventory/rules` — returns `{ revision, world_time_ms, rules,
+  total, rule? }`.
+- `POST /api/inventory/rules` — body `AutoFileRuleInput`:
+
+  ```json
+  {
+    "name": "Stickers to Flipping",
+    "enabled": true,
+    "locker_id": "locker_2",
+    "conditions": {
+      "category": "stickers",
+      "container_type": null,
+      "rarity": null,
+      "collection": null,
+      "min_value_cents": null,
+      "tag": null,
+      "source": null,
+      "armory": null
+    }
+  }
+  ```
+
+  All supplied conditions must match (AND); at least one condition is
+  required. `armory: true/false` matches Armory-sourced acquisitions or
+  non-Armory acquisitions. First enabled matching rule wins for new
+  acquisitions (from checkout, container openings, trade-ups and auto-file
+  hooks; no match leaves the item on Main Shelf). Limit
+  `lockers.max_auto_file_rules` (20). Response includes `rule` and full
+  `rules`; errors `400 invalid_auto_file_rule`, `404 locker_not_found`.
+- `PUT /api/inventory/rules/{id}` — body partial update `{ name?, enabled?,
+  locker_id?, conditions? }`. Errors `404 rule_not_found`,
+  `400 invalid_auto_file_rule`.
+- `DELETE /api/inventory/rules/{id}` — removes the rule; same errors.
+- `POST /api/inventory/rules/reorder` — body `{ "rule_ids": ["rule_2",
+  "rule_1"] }` must be a permutation of every existing rule id. Errors
+  `400 invalid_auto_file_rule`.
+- `POST /api/inventory/rules/apply` — body `{ "dry_run": true|false }`
+  (default false). Dry-run returns planned moves without mutation; execute
+  applies first-match rules to existing inventory and bumps revision. Response
+  `{ revision, world_time_ms, dry_run, moves, moved_instances, moved_stacks }`,
+  where each move is `{ kind, item_id, sku, from_locker_id, to_locker_id,
+  rule_id }`.
+
+### Watchlist (Task 6 R8)
+
+State is stored on the profile (`watchlist` sorted SKU list); price alerts are
+a Task 11 hook. All endpoints require active session cookie.
+
+- `GET /api/watchlist` — `{ revision, world_time_ms, items, total, toggle? }`.
+- `POST /api/watchlist` and `POST /api/inventory/watchlist` — body
+  `{ "sku": "sticker-34_stack", "watched": true }`; omit `watched` to toggle.
+  Response includes `toggle: { sku, watched, items }` and the updated list.
+  Errors `404 sku_not_found`.
+- `DELETE /api/watchlist/{sku}` — removes the SKU. Errors `404 sku_not_found`.
+
+### `POST /api/containers/preview` and `POST /api/containers/open`
+
+Requires active session cookie. Request body: `{ "sku": "crate-4669_stack",
+"qty": 1, "all_possible": false }`; `sku` may be the container SKU or container
+id, `qty` defaults to 1, and `all_possible: true` opens as many as possible
+bounded by containers, matching keys and `crafting.containers.max_bulk_open`
+(50). Preview response (flattened with `revision`, `world_time_ms`):
+`container_id`, `sku`, `name`, `kind`, `requires_key`, `key_sku`, `key_name`,
+`container_qty`, `key_qty`, `max_opens`, `possible_opens`, `requested_qty`,
+`can_open`, `reason`, `max_bulk_open`, `ev_per_open_cents`, `ev_total_cents`,
+`odds` (`target_sku`, `base_id`, `rarity`, `group`, `probability_bps`,
+`is_rare_special`, `stat_trak_chance_bps`, `stat_trak_sku`,
+`estimated_value_cents`, `estimated_stat_trak_value_cents`), `lock_ms`,
+`big_pull_threshold_cents`. EV uses current FVM and configured StatTrak
+chances; key-required containers consume keys. Open is atomic: consumes
+containers and keys (locked containers are openable), rolls deterministic RNG
+(seed + open serial), mints outputs with derived float/wear, pattern
+seed/label, `lock_kind: container` for `reward_lock_ms × trade-lock
+multiplier`, inherits proportional container + key basis, auto-files outputs,
+emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
+provenance (BIG PULL flag) for eligible instances and returns `revision`,
+`world_time_ms`, `sku`, `opened_qty`, `consumed_containers`, `consumed_keys`,
+`key_sku`, `results` (`sku`, `base_id`, `rarity`, `group`,
+`is_rare_special`, `instance_id`, `stack_id`, `float_micro`, `wear`,
+`edition`, `pattern_seed`, `pattern_label`, `stat_trak`,
+`estimated_value_cents`, `cost_basis_cents`, `big_pull`),
+`total_estimated_value_cents`, `best_value_cents`, `big_pulls`,
+`lock_until_ms`, `message`.
+
+**Errors:** `404 container_not_openable`, `400 missing_keys` (extras
+`container_sku`, `key_sku`, `required`, `available`), `400 insufficient_items`
+/ `invalid_qty` (bulk limit), `401 unauthorized`.
+
+### `POST /api/tradeups/preview` and `POST /api/tradeups/execute`
+
+Requires active session cookie. Body `{ "instance_ids": ["inst_...", ...] }`.
+Standard contracts use 10 same-rarity inputs (Consumer..Classified → next
+rarity); Covert uses 5 inputs → knife/glove pool. All inputs must be owned
+unique skins of one rarity, all StatTrak or all non-StatTrak, no Souvenir or
+Contraband, unlocked and unescrowed; each input collection must have an
+eligible output. Curated catalog ruling: because the curated catalog gives
+knives/gloves `collection: null`, when all blade/glove bases have no
+collection metadata the Covert pool is shared across all input collections;
+StatTrak Covert contracts only allow knives. Preview response: `instance_ids`,
+`input_skus`, `rarity`, `contract_kind` (`standard|covert`), `output_rarity`,
+`edition`, `stat_trak`, `required_inputs`, `input_cost_basis_cents`,
+`normalized_float_avg_micro`, `lock_ms`, `collections` (`collection`,
+`inputs`, `probability_bps` summing to 10 000, `eligible_outputs`),
+`possible_outputs` (`base_id`, `name`, `sku`, `rarity`, `wear`, `edition`,
+`float_micro`, `probability_bps`, `estimated_value_cents`), `ev_cents`.
+Execute rolls collection share then uniformly among eligible outputs,
+normalized float `(float − min)/(max − min)` average mapped to output
+`min + avg × (max − min)`, derives wear, mints an instance with
+`lock_kind: trade_up` (`reward_lock_ms × multiplier`), basis = sum of input
+bases, source `trade_up`, pattern seed/label, auto-files it, emits MIB
+`SupplyChange`/`DemandSignal`, records `forged` provenance for eligible
+instances and returns `consumed_instance_ids`, `collection`,
+`output_instance_id`, `output_sku`, `output_base_id`, `output_rarity`,
+`float_micro`, `wear`, `edition`, `pattern_seed`, `pattern_label`,
+`cost_basis_cents`, `estimated_value_cents`, `lock_until_ms`,
+`normalized_float_avg_micro`, `message` (plus revision/time envelope).
+
+**Errors:** `400 invalid_trade_up` (all constraint violations),
+`400 item_locked`, `404 instance_not_found`.
+
+### `POST /api/items/{instanceId}/stickers/preview` and `/stickers/apply`
+
+Requires active session cookie. Body:
+
+```json
+{ "stickers": [{ "sku": "sticker-34_stack", "qty": 2 }] }
+```
+
+Applies 1–4 total unapplied stickers from owned stacks into empty slots
+(4 slots max) of an unlocked, unescrowed unique skin instance; stickers are
+consumed from stacks and never removed/scraped. Preview returns `instance_id`,
+`sku`, `slots_total`, `slots_used`, `slots_free`, `requested_qty`, `planned`
+(`slot`, `sticker_sku`, `cost_basis_cents`), `sticker_cost_basis_cents`,
+`current_basis_cents`, `new_basis_cents`, `current_value_cents`,
+`new_value_cents`, `sticker_uplift_cents`, `sticker_premium_bps`. Apply returns
+`instance_id`, `sku`, `applied` (`slot`, `sticker_sku`, `applied_at_ms`,
+`cost_basis_cents`), `applied_qty`, `sticker_cost_basis_cents`,
+`cost_basis_cents`, `slots_used`, `value_cents`, `sticker_uplift_cents`,
+`message` (plus revision/time). Uplift heuristic:
+`Σ(sticker_reference × apply_rate_bps) + combo_bonus_bps` when all slots hold
+the same sticker, capped at `uplift_cap_bps` of base reference.
+
+**Errors:** `400 invalid_sticker_craft`, `400 item_locked`,
+`400 insufficient_items` (sticker stack), `404 instance_not_found`,
+`404 sku_not_found`.
+
+### `GET /api/items/{instanceId}/pedigree`
+
+Public pedigree view. **200 OK** (plus `revision`, `world_time_ms`):
+`instance_id`, `sku`, `eligible`, `activated_at_ms`, `certificate` (`id`,
+`tier`, `score`, `certified_at_ms`, `premium_bps`) or `null`, `featured`,
+`premium_bps`, `entries` (`seq`, `at_ms`, `kind`, `venue`, `price_cents`,
+`owner_id`, `buyer_id`, `seller_id`, `container_sku`, `big_pull`, `note`).
+Only rare & expensive instances (eligible rarity + provenance class + FVM ≥
+`provenance.min_fvm_cents`) gain pedigree; common items always return
+`eligible: false` and empty entries. Public entries are append-only for
+mint/unbox (BIG PULL flag), forged trade-up, crafted, public venue trades
+(`market`, `vault_retail`, `vault_buyback`, `exchange`, `wanted`, `otc`,
+`bundle`, `auction`, `liquidation`), certifications and featured hooks.
+**Quiet Desk transfers are never recorded**: `record_public_trade_pedigree`
+ignores `Venue::Quiet`, and Task 7 must not call another path for quiet
+settlements. First eligibility activation writes a single `activated` backfill
+marker and sets `activated_at_ms`/`backfilled` once.
+
+**Errors:** `404 instance_not_found`.
+
+### `POST /api/certify/preview` and `POST /api/certify/execute`
+
+Requires active session cookie. Body `{ "instance_id": "inst_00001234" }`.
+Preview response: `instance_id`, `sku`, `fvm_cents`, `eligible`,
+`already_certified`, `contact_unlocked`, `trust_level`, `required_trust` (3 =
+Iris L3 Collector Circle), `tier` (`verified|choice|masterwork`), `tier_label`
+(`Curator Verified`/`Curator Choice`/`Masterwork`), `score`, `premium_bps`,
+certification fee fields (`fee_flat_cents`, `fee_percent_cents`,
+`fee_min_cents`, `fee_cents`), `daily_used`, `daily_limit` (3),
+`can_certify`, `reason` (`provenance_ineligible`, `already_certified`,
+`contact_locked`, `trust_too_low`, `certification_limit`,
+`insufficient_funds`) and `vault_balance_cents`. Fee is
+`max(flat, max(round(fvm × 1.5%), min))` ($5 flat, min $2). Execute deducts the
+fee from Vault Balance as a `Fee` ledger sink (credited to house fee/P&L
+metrics, not the reserve), writes a `certified` pedigree entry, activates
+provenance if needed, updates the bounded provenance premium hook on the SKU
+(token `attribute_premium_bps`, capped by provenance `total_cap` and valuation
+`attribute_premium_cap_bps`), emits `AttentionSignal`/`DemandSignal` and
+returns `instance_id`, `sku`, `certificate`, `fee_cents`,
+`vault_balance_cents`, `pedigree_entries`, `sku_attribute_premium_bps`,
+`message` (plus revision/time). A second certificate on the same item is
+rejected; the daily cap resets per game day.
+
+**Errors:** `400 provenance_ineligible`, `403 contact_locked`,
+`403 trust_too_low`, `409 already_certified`, `409 certification_limit`,
+`400 insufficient_funds`, `404 instance_not_found`.
+
+### Task 6 error code additions
+
+`vault_intake_full` (409, extra `sku`), `vault_quota_exceeded` (409, extras
+`scope`, `remaining`), `vault_reserve_low` (409), `vault_buyback_suspended`
+(409, extra `sku`), `vault_out_of_stock` (409, extras `sku`, `requested`,
+`available`), `vault_checkout_conflict` (409, extras `changed_lines`,
+`new_total_cents`), `missing_keys` (400, extras `container_sku`, `key_sku`,
+`required`, `available`), `container_not_openable` (404), `invalid_trade_up`
+(400), `invalid_sticker_craft` (400), `provenance_ineligible` (400, extra
+`sku`), `contact_locked` (403, extra `contact`), `trust_too_low` (403, extras
+`contact`, `required`, `current`), `already_certified` (409, extra
+`instance_id`), `certification_limit` (409, extra `max`), `locker_not_found`
+(404), `locker_limit` (409, extra `max`), `invalid_locker` (400),
+`invalid_auto_file_rule` (400), `rule_not_found` (404), `instance_not_found`
+(404, extra `instance_id`).
+
+### Task 6 implementation notes / rulings
+
+- **Category cap calibration:** Task 3's initial category `max_units` anchors
+  were much smaller than the deterministic initial stock produced by the
+  1–6-per-variant / 10–60-per-stackable seeding rule across the curated 1 233
+  SKUs (for example 40 knife units vs. 225 seeded knife units), which made
+  every category FULL on world creation. Config generation was updated to
+  calibrated unit caps (knives 320, gloves 190, rifles 2 200, pistols 1 000,
+  SMGs 1 100, heavy 650, stickers 1 100, cases/capsules 750, keys 450,
+  collectibles 400; FVM/share caps and `max_lockers`/rule semantics unchanged)
+  so initial intake is open while flood/category caps still trigger.
+- **Curated Covert trade-up collection fallback:** knife/glove base items in
+  the curated catalog carry no collection id; Covert contracts use the shared
+  knife/glove pool when all blade/glove bases lack collection metadata, while
+  StatTrak Covert contracts restrict outputs to StatTrak knives (gloves are
+  excluded). Standard rarity outputs still require an exact input-collection
+  match.
+- **Pedigree backfill:** public Global Tape entries do not carry instance ids,
+  so when an existing instance first becomes eligible the engine records one
+  `activated` entry and sets `activated_at_ms`/`backfilled` rather than
+  fabricating per-instance history; all subsequent eligible events append
+  normally.
 
 ## Server-Sent Events
 

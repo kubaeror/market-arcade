@@ -36,6 +36,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codes/redeem", post(routes::codes::redeem_code))
         .route("/events", get(crate::sse::events))
         .merge(routes::market::router())
+        .merge(routes::vault::router())
+        .merge(routes::inventory::router())
+        .merge(routes::items::router())
         .merge(operator)
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));

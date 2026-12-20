@@ -1,0 +1,393 @@
+//! Provenance eligibility (rare & expensive only), pedigree entries, Quiet
+//! Desk privacy, certification fees/caps/trust gating, tiers and one-time rule.
+
+#![allow(clippy::too_many_lines)]
+
+mod common;
+
+use domain::enums::{ContactId, Difficulty, Venue};
+use engine::items::provenance::CertificateTier;
+use engine::world::World;
+
+const T0: i64 = 1_700_006_400_000;
+const KNIFE: &str = "skin-d4d2d91dc87b_fn_normal";
+const COMMON: &str = "skin-24736fc09703_fn_normal";
+
+fn setup(name: &str) -> (World, String) {
+    let (mut world, _) = common::market_world(T0);
+    let id = world
+        .create_profile(name, Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, id)
+}
+
+fn mint(world: &mut World, profile: &str, sku: &str, float: i64) -> String {
+    world
+        .mint_instance(
+            profile,
+            sku,
+            float,
+            Some("fn".into()),
+            Some("normal".into()),
+            500,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint")
+}
+
+fn unlock_iris(world: &mut World, profile: &str, level: u8) {
+    let iris = world
+        .profile_mut(profile)
+        .expect("profile")
+        .contacts
+        .get_mut(&ContactId::IrisChen)
+        .expect("iris");
+    iris.unlocked = true;
+    iris.level = level;
+}
+
+#[test]
+fn eligibility_is_limited_to_rare_and_expensive_and_backfills_once() {
+    let (mut world, profile) = setup("Provenance");
+    assert!(!world.sku_is_provenance_eligible(COMMON));
+    assert!(world.sku_is_provenance_eligible(KNIFE));
+    let common_id = mint(&mut world, &profile, COMMON, 100_000);
+    let knife_id = mint(&mut world, &profile, KNIFE, 50_000);
+    // Common items never gain pedigree or certification.
+    assert!(
+        !world
+            .record_creation_provenance(&common_id, "unboxed", None, false, "Common drop", &profile)
+            .expect("common provenance")
+    );
+    let common_view = world.instance_pedigree(&common_id).expect("view");
+    assert!(!common_view.eligible);
+    assert!(common_view.entries.is_empty());
+    let common_preview = world
+        .preview_curator_certification(&profile, &common_id)
+        .expect("preview");
+    assert!(!common_preview.eligible);
+    assert!(!common_preview.can_certify);
+    assert_eq!(
+        common_preview.reason.as_deref(),
+        Some("provenance_ineligible")
+    );
+    assert_eq!(
+        world
+            .curator_certify(&profile, &common_id, T0)
+            .expect_err("common cert")
+            .code(),
+        "provenance_ineligible"
+    );
+    // Eligible instance gets activation + creation entry with BIG PULL flag.
+    assert!(
+        world
+            .record_creation_provenance(
+                &knife_id,
+                "unboxed",
+                Some("crate-4669_stack"),
+                true,
+                "Unboxed by Tester",
+                &profile
+            )
+            .expect("knife provenance")
+    );
+    let view = world.instance_pedigree(&knife_id).expect("view");
+    assert!(view.eligible);
+    assert!(view.activated_at_ms.is_some());
+    assert_eq!(view.entries.len(), 2);
+    assert_eq!(view.entries[0].kind, "activated");
+    assert_eq!(view.entries[1].kind, "unboxed");
+    assert!(view.entries[1].big_pull);
+    assert_eq!(
+        view.entries[1].container_sku.as_deref(),
+        Some("crate-4669_stack")
+    );
+    // When eligibility flips later, backfill/activation is recorded exactly once.
+    let later_id = mint(&mut world, &profile, KNIFE, 300_000);
+    world.rules.provenance.min_fvm_cents = 10_000_000;
+    assert!(
+        !world
+            .ensure_instance_provenance(&later_id)
+            .expect("not yet eligible")
+    );
+    world.rules.provenance.min_fvm_cents = 5_000;
+    assert!(
+        world
+            .ensure_instance_provenance(&later_id)
+            .expect("activate")
+    );
+    let once = world.instance_pedigree(&later_id).expect("view");
+    assert_eq!(once.entries.len(), 1);
+    assert_eq!(once.entries[0].kind, "activated");
+    assert!(
+        world
+            .ensure_instance_provenance(&later_id)
+            .expect("idempotent")
+    );
+    assert_eq!(
+        world
+            .instance_pedigree(&later_id)
+            .expect("view")
+            .entries
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn quiet_desk_transfers_never_appear_in_public_pedigree() {
+    let (mut world, profile) = setup("Quiet");
+    let knife_id = mint(&mut world, &profile, KNIFE, 50_000);
+    let buyer = world
+        .create_profile("Buyer", Difficulty::Standard, None, T0)
+        .expect("buyer")
+        .id;
+    assert!(
+        world
+            .record_creation_provenance(&knife_id, "minted", None, false, "Minted", &profile)
+            .expect("mint provenance")
+    );
+    let before = world
+        .instance_pedigree(&knife_id)
+        .expect("view")
+        .entries
+        .len();
+    assert!(
+        !world
+            .record_public_trade_pedigree(&knife_id, Venue::Quiet, 99_999, &buyer, &profile)
+            .expect("quiet ignored")
+    );
+    assert!(
+        !world
+            .record_public_trade_pedigree(&knife_id, Venue::Quiet, 1, &profile, &buyer)
+            .expect("quiet ignored")
+    );
+    let quiet_view = world.instance_pedigree(&knife_id).expect("view");
+    assert_eq!(quiet_view.entries.len(), before);
+    assert!(
+        quiet_view
+            .entries
+            .iter()
+            .all(|entry| entry.venue != Some(Venue::Quiet))
+    );
+    assert!(
+        quiet_view
+            .entries
+            .iter()
+            .all(|entry| !entry.note.contains("Quiet"))
+    );
+    // A subsequent public venue trade records normally with venue/price/handles.
+    assert!(
+        world
+            .record_public_trade_pedigree(&knife_id, Venue::VaultRetail, 56_000, &buyer, &profile)
+            .expect("public trade")
+    );
+    let view = world.instance_pedigree(&knife_id).expect("view");
+    assert_eq!(view.entries.len(), before + 1);
+    let entry = view.entries.last().expect("last");
+    assert_eq!(entry.venue, Some(Venue::VaultRetail));
+    assert_eq!(entry.price_cents, Some(56_000));
+    assert_eq!(entry.owner_id, "Buyer");
+    assert_eq!(entry.buyer_id.as_deref(), Some("Buyer"));
+    assert_eq!(entry.seller_id.as_deref(), Some("Quiet"));
+    assert!(
+        view.entries
+            .iter()
+            .all(|entry| entry.venue != Some(Venue::Quiet))
+    );
+}
+
+#[test]
+fn curator_certification_fees_tiers_caps_gating_and_daily_limit() {
+    let (mut world, profile) = setup("Collector");
+    // Build three instances with different deterministic tiers.
+    let master_id = mint(&mut world, &profile, KNIFE, 50_000);
+    if let Some(instance) = world.inventory.instances.get_mut(&master_id) {
+        instance.pattern_tier = Some("ruby".into());
+        instance.pattern_label = Some("Ruby".into());
+    }
+    let choice_id = mint(&mut world, &profile, KNIFE, 150_000);
+    let verified_id = mint(&mut world, &profile, KNIFE, 500_000);
+    let fourth_id = mint(&mut world, &profile, KNIFE, 500_000);
+
+    // Iris must be unlocked at trust L3.
+    let preview = world
+        .preview_curator_certification(&profile, &master_id)
+        .expect("preview");
+    assert_eq!(preview.reason.as_deref(), Some("contact_locked"));
+    assert_eq!(
+        world
+            .curator_certify(&profile, &master_id, T0)
+            .expect_err("locked")
+            .code(),
+        "contact_locked"
+    );
+    unlock_iris(&mut world, &profile, 2);
+    let preview = world
+        .preview_curator_certification(&profile, &master_id)
+        .expect("preview");
+    assert_eq!(preview.reason.as_deref(), Some("trust_too_low"));
+    assert_eq!(preview.tier, CertificateTier::Masterwork);
+    assert_eq!(
+        world
+            .curator_certify(&profile, &master_id, T0)
+            .expect_err("trust")
+            .code(),
+        "trust_too_low"
+    );
+    unlock_iris(&mut world, &profile, 3);
+    let preview = world
+        .preview_curator_certification(&profile, &master_id)
+        .expect("preview");
+    assert!(preview.can_certify);
+    assert_eq!(preview.tier, CertificateTier::Masterwork);
+    assert_eq!(preview.tier_label, "Masterwork");
+    let fee = preview.fee_cents;
+    assert!(fee >= 500);
+    let fvm = preview.fvm_cents;
+    let percent = engine::valuation::mul_div_sat(fvm, 150, 10_000);
+    assert_eq!(fee, 500.max(percent.max(200)));
+    let balance_before = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    let fees_before = world.vault.house.treasury.fees_cents;
+    let reserve_before = world.vault_reserve_cents();
+    let quote_before = world.quote(KNIFE, None).expect("quote").fvm_cents;
+    let result = world
+        .curator_certify(&profile, &master_id, T0)
+        .expect("certify");
+    assert_eq!(result.fee_cents, fee);
+    assert_eq!(result.certificate.tier, CertificateTier::Masterwork);
+    assert_eq!(result.certificate.premium_bps, 1_200);
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .balances
+            .vault_cents,
+        balance_before - fee
+    );
+    assert_eq!(world.vault.house.treasury.fees_cents, fees_before + fee);
+    assert_eq!(world.vault_reserve_cents(), reserve_before);
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == profile
+            && entry.kind == engine::ledger::LedgerKind::Fee
+            && entry.amount_cents == -fee
+            && entry.reference.as_deref() == Some(result.certificate.id.as_str())
+    }));
+    assert!(result.pedigree_entries >= 1);
+    assert_eq!(
+        world
+            .market
+            .skus
+            .get(KNIFE)
+            .map_or(0, |state| state.attribute_premium_bps),
+        1_200
+    );
+    let quote_after = world.quote(KNIFE, None).expect("quote").fvm_cents;
+    assert!(quote_after >= quote_before);
+    // One certificate per item, even when retried.
+    let again = world
+        .preview_curator_certification(&profile, &master_id)
+        .expect("preview");
+    assert_eq!(again.reason.as_deref(), Some("already_certified"));
+    let balance_after = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    assert_eq!(
+        world
+            .curator_certify(&profile, &master_id, T0)
+            .expect_err("second cert")
+            .code(),
+        "already_certified"
+    );
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .balances
+            .vault_cents,
+        balance_after
+    );
+    // Deterministic tiers for the other instances.
+    let choice = world
+        .preview_curator_certification(&profile, &choice_id)
+        .expect("choice preview");
+    assert_eq!(choice.tier, CertificateTier::Choice);
+    assert_eq!(choice.premium_bps, 800);
+    let verified = world
+        .preview_curator_certification(&profile, &verified_id)
+        .expect("verified preview");
+    assert_eq!(verified.tier, CertificateTier::Verified);
+    assert_eq!(verified.premium_bps, 300);
+    // Daily cap of 3 certifications per game day.
+    world
+        .curator_certify(&profile, &choice_id, T0)
+        .expect("second cert");
+    world
+        .curator_certify(&profile, &verified_id, T0)
+        .expect("third cert");
+    let capped = world
+        .preview_curator_certification(&profile, &fourth_id)
+        .expect("capped preview");
+    assert_eq!(capped.reason.as_deref(), Some("certification_limit"));
+    assert_eq!(
+        world
+            .curator_certify(&profile, &fourth_id, T0)
+            .expect_err("limit")
+            .code(),
+        "certification_limit"
+    );
+    // Next game day resets the cap.
+    world.world_time_ms += 86_400_000;
+    let next_day = world
+        .preview_curator_certification(&profile, &fourth_id)
+        .expect("next day preview");
+    assert_eq!(next_day.daily_used, 0);
+    assert!(next_day.can_certify);
+    world
+        .curator_certify(&profile, &fourth_id, T0)
+        .expect("next day cert");
+    // Premium caps: featured + Masterwork capped by total_cap (1500 bps) and FVM hook.
+    let _ = world.mark_instance_featured(&master_id, "Featured in Gazetted");
+    assert!(world.provenance_premium_bps(&master_id) <= 1_500);
+    assert_eq!(world.provenance_premium_bps(&master_id), 1_500);
+    assert!(
+        world
+            .market
+            .skus
+            .get(KNIFE)
+            .map_or(0, |state| state.attribute_premium_bps)
+            <= 1_500
+    );
+    // Insufficient funds is reported without mutating state.
+    let broke_id = world
+        .create_profile("Broke", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    unlock_iris(&mut world, &broke_id, 3);
+    let broke_asset = mint(&mut world, &broke_id, KNIFE, 50_000);
+    world
+        .profile_mut(&broke_id)
+        .expect("profile")
+        .balances
+        .vault_cents = 0;
+    let preview = world
+        .preview_curator_certification(&broke_id, &broke_asset)
+        .expect("preview");
+    assert_eq!(preview.reason.as_deref(), Some("insufficient_funds"));
+    assert_eq!(
+        world
+            .curator_certify(&broke_id, &broke_asset, T0)
+            .expect_err("funds")
+            .code(),
+        "insufficient_funds"
+    );
+}

@@ -149,52 +149,52 @@
       },
       "category_caps": {
         "cases_capsules": {
-          "max_units": 400,
+          "max_units": 750,
           "max_fvm_cents": 4000000,
           "max_share_house_bps": 800
         },
         "collectibles": {
-          "max_units": 60,
+          "max_units": 400,
           "max_fvm_cents": 6000000,
           "max_share_house_bps": 1200
         },
         "gloves": {
-          "max_units": 30,
+          "max_units": 190,
           "max_fvm_cents": 15000000,
           "max_share_house_bps": 3000
         },
         "heavy": {
-          "max_units": 120,
+          "max_units": 650,
           "max_fvm_cents": 8000000,
           "max_share_house_bps": 1500
         },
         "keys": {
-          "max_units": 200,
+          "max_units": 450,
           "max_fvm_cents": 5000000,
           "max_share_house_bps": 1000
         },
         "knives": {
-          "max_units": 40,
+          "max_units": 320,
           "max_fvm_cents": 20000000,
           "max_share_house_bps": 4000
         },
         "pistols": {
-          "max_units": 120,
+          "max_units": 1000,
           "max_fvm_cents": 8000000,
           "max_share_house_bps": 1500
         },
         "rifles": {
-          "max_units": 120,
+          "max_units": 2200,
           "max_fvm_cents": 12000000,
           "max_share_house_bps": 2500
         },
         "smgs": {
-          "max_units": 120,
+          "max_units": 1100,
           "max_fvm_cents": 8000000,
           "max_share_house_bps": 1500
         },
         "stickers": {
-          "max_units": 400,
+          "max_units": 1100,
           "max_fvm_cents": 3000000,
           "max_share_house_bps": 600
         }
@@ -642,10 +642,32 @@
       "attribute_premium_cap_bps": 1500
     }
   },
+  "crafting": {
+    "containers": {
+      "max_bulk_open": 50,
+      "big_pull_threshold_cents": 50000
+    },
+    "trade_up": {
+      "standard_inputs": 10,
+      "covert_inputs": 5
+    },
+    "stickers": {
+      "max_slots": 4,
+      "apply_rate_bps": 3000,
+      "combo_bonus_bps": 1000,
+      "uplift_cap_bps": 5000
+    },
+    "unique_pricing": {
+      "float_premium_max_bps": 1000,
+      "pattern_premium_max_bps": 2000,
+      "total_premium_cap_bps": 8000
+    }
+  },
   "comments": {
     "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.",
     "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
     "clock": "One tick equals 5 game minutes; speed presets multiply real elapsed time; offline catch-up always runs at x1.",
+    "crafting": "Container bulk-open limits and BIG PULL threshold, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.",
     "credit": "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2.",
     "difficulty": "Seller fee tiers apply to the gross sale value and are ordered: the first tier whose below_gross_cents exceeds the gross wins.",
     "leagues": "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.",

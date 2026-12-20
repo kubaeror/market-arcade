@@ -1,0 +1,358 @@
+//! Compact catalog metadata snapshot stored inside the world.
+//!
+//! The engine is pure and does not read files, so the world carries the
+//! subset of catalog metadata the economy rules need: category/rarity/
+//! collection references, container drop tables, base collections and
+//! variant float ranges. Display copy and image filenames stay in the server's
+//! full [`domain::catalog::Catalog`].
+
+use std::collections::BTreeMap;
+
+use domain::catalog::{Catalog, Container, DropEntry, Sku};
+use serde::{Deserialize, Serialize};
+
+/// Per-SKU metadata needed by engine rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SkuMeta {
+    /// Base item id.
+    #[serde(default)]
+    pub base_id: String,
+    /// Category id.
+    #[serde(default)]
+    pub category: String,
+    /// Rarity id.
+    #[serde(default)]
+    pub rarity: String,
+    /// Collection id (from the base item).
+    #[serde(default)]
+    pub collection: Option<String>,
+    /// Whether the SKU is stackable.
+    #[serde(default)]
+    pub stackable: bool,
+    /// `unique_skin_variant` or `stackable`.
+    #[serde(default)]
+    pub kind: String,
+    /// Wear code for unique variants.
+    #[serde(default)]
+    pub wear: Option<String>,
+    /// Edition code for unique variants.
+    #[serde(default)]
+    pub edition: Option<String>,
+    /// Variant min float in micro-units.
+    #[serde(default)]
+    pub min_float_micro: Option<i64>,
+    /// Variant max float in micro-units.
+    #[serde(default)]
+    pub max_float_micro: Option<i64>,
+    /// Liquidity tier (`high`, `medium`, `low`).
+    #[serde(default)]
+    pub liquidity_tier: String,
+    /// Provenance bucket (`none`, `rare`, `premium`).
+    #[serde(default)]
+    pub provenance_class: String,
+    /// Catalog provenance flag.
+    #[serde(default)]
+    pub provenance_eligible: bool,
+    /// Catalog seed price in cents.
+    #[serde(default)]
+    pub seed_price_cents: i64,
+    /// Catalog tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// Per-base-item metadata needed for trade-ups, grouping and auto-file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BaseMeta {
+    /// Base item id.
+    #[serde(default)]
+    pub id: String,
+    /// English base name.
+    #[serde(default)]
+    pub name: String,
+    /// Weapon name for skins.
+    #[serde(default)]
+    pub weapon: Option<String>,
+    /// Base item type (`skin`, `sticker`, `container`, `key`, `collectible`).
+    #[serde(default)]
+    pub item_type: String,
+    /// Container kind / collectible kind when present.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Category id.
+    #[serde(default)]
+    pub category: String,
+    /// Rarity id.
+    #[serde(default)]
+    pub rarity: String,
+    /// Collection id when applicable.
+    #[serde(default)]
+    pub collection: Option<String>,
+    /// Source min float in micro-units.
+    #[serde(default)]
+    pub min_float_micro: Option<i64>,
+    /// Source max float in micro-units.
+    #[serde(default)]
+    pub max_float_micro: Option<i64>,
+    /// Whether the base item is stackable.
+    #[serde(default)]
+    pub stackable: bool,
+    /// Provenance bucket.
+    #[serde(default)]
+    pub provenance_class: String,
+    /// Catalog provenance flag.
+    #[serde(default)]
+    pub provenance_eligible: bool,
+    /// Available wear codes (best first).
+    #[serde(default)]
+    pub wear_available: Vec<String>,
+    /// Available edition codes.
+    #[serde(default)]
+    pub editions_available: Vec<String>,
+}
+
+/// One compact container drop-table row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DropRow {
+    /// Target base item id.
+    #[serde(default)]
+    pub target_base_id: String,
+    /// Target SKU id.
+    #[serde(default)]
+    pub target_sku: String,
+    /// Target SKU kind.
+    #[serde(default)]
+    pub target_kind: String,
+    /// Target base item type.
+    #[serde(default)]
+    pub target_type: String,
+    /// Target rarity id.
+    #[serde(default)]
+    pub rarity: String,
+    /// Outcome group (rarity id or `rare_special`).
+    #[serde(default)]
+    pub group: String,
+    /// Probability in bps (table sums to 10 000).
+    #[serde(default)]
+    pub probability_bps: i64,
+    /// Whether this is a rare special outcome.
+    #[serde(default)]
+    pub is_rare_special: bool,
+    /// `StatTrak` upgrade chance in bps.
+    #[serde(default)]
+    pub stat_trak_chance_bps: i64,
+    /// `StatTrak` SKU when upgraded.
+    #[serde(default)]
+    pub stat_trak_sku: Option<String>,
+}
+
+impl From<&DropEntry> for DropRow {
+    fn from(entry: &DropEntry) -> Self {
+        Self {
+            target_base_id: entry.target_base_id.clone(),
+            target_sku: entry.target_sku.clone(),
+            target_kind: entry.target_kind.clone(),
+            target_type: entry.target_type.clone(),
+            rarity: entry.rarity.clone(),
+            group: entry.group.clone(),
+            probability_bps: entry.probability_bps,
+            is_rare_special: entry.is_rare_special,
+            stat_trak_chance_bps: entry.stat_trak_chance_bps,
+            stat_trak_sku: entry.stat_trak_sku.clone(),
+        }
+    }
+}
+
+/// Per-container metadata (key requirement and drop table).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ContainerMeta {
+    /// Container id / base id.
+    #[serde(default)]
+    pub id: String,
+    /// Stackable container SKU.
+    #[serde(default)]
+    pub sku: String,
+    /// English name.
+    #[serde(default)]
+    pub name: String,
+    /// Container kind (`case`, `sticker_capsule`, …).
+    #[serde(default)]
+    pub kind: String,
+    /// Whether opening consumes a key.
+    #[serde(default)]
+    pub requires_key: bool,
+    /// Matching key SKU.
+    #[serde(default)]
+    pub key_sku: Option<String>,
+    /// Matching key display name.
+    #[serde(default)]
+    pub key_name: Option<String>,
+    /// `StatTrak` upgrade chance in bps.
+    #[serde(default)]
+    pub stat_trak_chance_bps: i64,
+    /// Drop table rows.
+    #[serde(default)]
+    pub drop_table: Vec<DropRow>,
+}
+
+impl From<&Container> for ContainerMeta {
+    fn from(container: &Container) -> Self {
+        Self {
+            id: container.id.clone(),
+            sku: container.sku.clone(),
+            name: container.name.clone(),
+            kind: container.kind.clone(),
+            requires_key: container.requires_key,
+            key_sku: container.key_sku.clone(),
+            key_name: container.key_name.clone(),
+            stat_trak_chance_bps: container.stat_trak_chance_bps,
+            drop_table: container.drop_table.iter().map(DropRow::from).collect(),
+        }
+    }
+}
+
+/// Compact catalog index persisted in the world snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CatalogIndex {
+    /// SKU metadata by SKU id.
+    #[serde(default)]
+    pub skus: BTreeMap<String, SkuMeta>,
+    /// Base item metadata by base id.
+    #[serde(default)]
+    pub bases: BTreeMap<String, BaseMeta>,
+    /// Container metadata keyed by container id and by container SKU.
+    #[serde(default)]
+    pub containers_by_sku: BTreeMap<String, ContainerMeta>,
+    /// Containers keyed by container id (base id).
+    #[serde(default)]
+    pub containers_by_id: BTreeMap<String, ContainerMeta>,
+    /// Rarity tier by rarity id.
+    #[serde(default)]
+    pub rarity_tiers: BTreeMap<String, i64>,
+}
+
+impl CatalogIndex {
+    /// Builds the compact index from the full catalog.
+    #[must_use]
+    pub fn from_catalog(catalog: &Catalog) -> Self {
+        let bases: BTreeMap<String, BaseMeta> = catalog
+            .base_items
+            .iter()
+            .map(|base| {
+                (
+                    base.id.clone(),
+                    BaseMeta {
+                        id: base.id.clone(),
+                        name: base.name.clone(),
+                        weapon: base.weapon.clone(),
+                        item_type: base.item_type.clone(),
+                        kind: base.kind.clone(),
+                        category: base.category.clone(),
+                        rarity: base.rarity.clone(),
+                        collection: base.collection.clone(),
+                        min_float_micro: base.min_float_micro,
+                        max_float_micro: base.max_float_micro,
+                        stackable: base.stackable,
+                        provenance_class: base.provenance_class.clone(),
+                        provenance_eligible: base.provenance_eligible,
+                        wear_available: base.wear_available.clone(),
+                        editions_available: base.editions_available.clone(),
+                    },
+                )
+            })
+            .collect();
+        let skus = catalog
+            .skus
+            .iter()
+            .map(|sku| (sku.id.clone(), Self::sku_meta(sku, &bases)))
+            .collect();
+        let containers_by_sku = catalog
+            .containers
+            .iter()
+            .map(|container| (container.sku.clone(), ContainerMeta::from(container)))
+            .collect();
+        let containers_by_id = catalog
+            .containers
+            .iter()
+            .map(|container| (container.id.clone(), ContainerMeta::from(container)))
+            .collect();
+        let rarity_tiers = catalog
+            .rarities
+            .iter()
+            .map(|rarity| (rarity.id.clone(), rarity.tier))
+            .collect();
+        Self {
+            skus,
+            bases,
+            containers_by_sku,
+            containers_by_id,
+            rarity_tiers,
+        }
+    }
+
+    fn sku_meta(sku: &Sku, bases: &BTreeMap<String, BaseMeta>) -> SkuMeta {
+        let collection = bases
+            .get(&sku.base_id)
+            .and_then(|base| base.collection.clone());
+        SkuMeta {
+            base_id: sku.base_id.clone(),
+            category: sku.category.clone(),
+            rarity: sku.rarity.clone(),
+            collection,
+            stackable: sku.stackable,
+            kind: sku.kind.clone(),
+            wear: sku.wear.clone(),
+            edition: sku.edition.clone(),
+            min_float_micro: sku.min_float_micro,
+            max_float_micro: sku.max_float_micro,
+            liquidity_tier: sku.liquidity_tier.clone(),
+            provenance_class: sku.provenance_class.clone(),
+            provenance_eligible: sku.provenance_eligible,
+            seed_price_cents: sku.seed_price_cents,
+            tags: sku.tags.clone(),
+        }
+    }
+
+    /// Metadata for a SKU.
+    #[must_use]
+    pub fn sku(&self, sku: &str) -> Option<&SkuMeta> {
+        self.skus.get(sku)
+    }
+
+    /// Metadata for a base item.
+    #[must_use]
+    pub fn base(&self, base_id: &str) -> Option<&BaseMeta> {
+        self.bases.get(base_id)
+    }
+
+    /// Container metadata by container SKU.
+    #[must_use]
+    pub fn container_by_sku(&self, sku: &str) -> Option<&ContainerMeta> {
+        self.containers_by_sku.get(sku)
+    }
+
+    /// Container metadata by container id.
+    #[must_use]
+    pub fn container_by_id(&self, id: &str) -> Option<&ContainerMeta> {
+        self.containers_by_id.get(id)
+    }
+
+    /// Rarity tier lookup.
+    #[must_use]
+    pub fn rarity_tier(&self, rarity: &str) -> Option<i64> {
+        self.rarity_tiers.get(rarity).copied()
+    }
+
+    /// Finds a SKU id for `(base_id, wear, edition)`.
+    #[must_use]
+    pub fn variant_sku(&self, base_id: &str, wear: &str, edition: &str) -> Option<&str> {
+        self.skus
+            .iter()
+            .find(|(_, meta)| {
+                meta.base_id == base_id
+                    && meta.wear.as_deref() == Some(wear)
+                    && meta.edition.as_deref() == Some(edition)
+            })
+            .map(|(id, _)| id.as_str())
+    }
+}

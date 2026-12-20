@@ -1,0 +1,365 @@
+//! Iris Curator Certification: trust gating, fees, deterministic tiers,
+//! one-time certificate, daily cap, premium caps and pedigree certification.
+
+use super::{
+    CERTIFIER_CONTACT, Certificate, CertificateTier, CertificationPreview, CertificationResult,
+    PedigreeEntry, REQUIRED_TRUST_LEVEL, actor_handle, push_entry,
+};
+use crate::error::WorldError;
+use crate::ledger::LedgerKind;
+use crate::mib::MibSignal;
+use domain::enums::Wallet;
+use domain::money::mul_div_half_up;
+
+impl crate::world::World {
+    /// Certification fee in cents for `fvm_cents`.
+    #[must_use]
+    pub fn certification_fee_cents(&self, fvm_cents: i64) -> i64 {
+        let rules = &self.rules.provenance;
+        let flat = rules.certification_fee_flat_cents.max(0);
+        let percent = mul_div_half_up(
+            fvm_cents.max(0),
+            i64::try_from(rules.certification_fee_percent_bps).unwrap_or(150),
+            10_000,
+        )
+        .unwrap_or(0);
+        let percent_floor = percent.max(rules.certification_fee_min_cents.max(0));
+        flat.max(percent_floor)
+    }
+
+    /// Deterministic curator score and tier for an instance.
+    #[must_use]
+    pub fn evaluate_certification_tier(&self, instance_id: &str) -> Option<(i64, CertificateTier)> {
+        let instance = self.inventory.instances.get(instance_id)?;
+        let meta = self.catalog.sku(&instance.sku)?;
+        let rarity_tier = self.catalog.rarity_tier(&meta.rarity).unwrap_or(3);
+        let mut score = rarity_tier.max(0).saturating_mul(10);
+        if instance.float_micro <= 70_000 {
+            score += 20;
+        } else if instance.float_micro <= 150_000 {
+            score += 12;
+        } else if instance.float_micro <= 380_000 {
+            score += 5;
+        }
+        if instance.pattern_tier.is_some() {
+            score += 15;
+        }
+        let stickers = i64::try_from(instance.stickers.len()).unwrap_or(0);
+        score += stickers.saturating_mul(4);
+        if instance.stickers.len() >= 4 {
+            score += 10;
+        }
+        let crafted = instance
+            .provenance
+            .entries
+            .iter()
+            .any(|entry| entry.kind == "crafted");
+        if crafted {
+            score += 10;
+        }
+        let entry_count = i64::try_from(instance.provenance.entries.len()).unwrap_or(0);
+        score += entry_count.min(5).saturating_mul(2);
+        if instance.provenance.featured {
+            score += 15;
+        }
+        let tier = if score >= 90 {
+            CertificateTier::Masterwork
+        } else if score >= 65 {
+            CertificateTier::Choice
+        } else {
+            CertificateTier::Verified
+        };
+        Some((score, tier))
+    }
+
+    /// Bounded premium bps for a certificate tier.
+    #[must_use]
+    pub fn certificate_premium_bps(&self, tier: CertificateTier) -> i64 {
+        let rules = &self.rules.provenance;
+        let total_cap = i64::try_from(
+            rules
+                .premium_caps_bps
+                .get("total_cap")
+                .copied()
+                .unwrap_or(1_500),
+        )
+        .unwrap_or(1_500);
+        let val_cap = self.rules.valuation.fvm.attribute_premium_cap_bps.max(0);
+        let bps = match tier.premium_cap_key() {
+            Some(key) => rules.premium_caps_bps.get(key).copied().unwrap_or(300),
+            None => 300,
+        };
+        i64::try_from(bps)
+            .unwrap_or(300)
+            .clamp(0, total_cap.min(val_cap.max(0)))
+    }
+
+    /// Previews a curator certification without mutating state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InstanceNotFound`] when the instance is unknown.
+    pub fn preview_curator_certification(
+        &self,
+        profile_id: &str,
+        instance_id: &str,
+    ) -> Result<CertificationPreview, WorldError> {
+        let instance = self.inventory.instances.get(instance_id).ok_or_else(|| {
+            WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            }
+        })?;
+        if instance.owner_id != profile_id {
+            return Err(WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            });
+        }
+        let profile = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        let fvm_cents = self.sku_fvm_cents(&instance.sku);
+        let eligible = self.sku_is_provenance_eligible(&instance.sku);
+        let already_certified = instance.provenance.certificate.is_some();
+        let trust = profile.contacts.get(&CERTIFIER_CONTACT).copied();
+        let contact_unlocked = trust.is_some_and(|state| state.unlocked);
+        let trust_level = trust.map_or(0, |state| state.level);
+        let (score, tier) = self
+            .evaluate_certification_tier(instance_id)
+            .unwrap_or((0, CertificateTier::Verified));
+        let premium_bps = self.certificate_premium_bps(tier);
+        let fee_cents = self.certification_fee_cents(fvm_cents);
+        let day = u64::try_from(self.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
+        let daily_used = if profile.certification_day == day {
+            profile.certifications_today
+        } else {
+            0
+        };
+        let daily_limit = self.rules.provenance.certifications_per_day;
+        let mut reason = None;
+        if !eligible {
+            reason = Some("provenance_ineligible".to_string());
+        } else if already_certified {
+            reason = Some("already_certified".to_string());
+        } else if !contact_unlocked {
+            reason = Some("contact_locked".to_string());
+        } else if trust_level < REQUIRED_TRUST_LEVEL {
+            reason = Some("trust_too_low".to_string());
+        } else if daily_used >= u32::from(daily_limit) {
+            reason = Some("certification_limit".to_string());
+        } else if profile.balances.vault_cents < fee_cents {
+            reason = Some("insufficient_funds".to_string());
+        }
+        Ok(CertificationPreview {
+            instance_id: instance.id.clone(),
+            sku: instance.sku.clone(),
+            fvm_cents,
+            eligible,
+            already_certified,
+            contact_unlocked,
+            trust_level,
+            required_trust: REQUIRED_TRUST_LEVEL,
+            tier,
+            tier_label: tier.label().to_string(),
+            score,
+            premium_bps,
+            fee_cents,
+            fee_flat_cents: self.rules.provenance.certification_fee_flat_cents,
+            fee_percent_cents: mul_div_half_up(
+                fvm_cents.max(0),
+                i64::try_from(self.rules.provenance.certification_fee_percent_bps).unwrap_or(150),
+                10_000,
+            )
+            .unwrap_or(0),
+            fee_min_cents: self.rules.provenance.certification_fee_min_cents,
+            daily_used,
+            daily_limit,
+            can_certify: reason.is_none(),
+            reason,
+            vault_balance_cents: profile.balances.vault_cents,
+        })
+    }
+
+    /// Executes Iris curator certification: validates trust, eligibility,
+    /// one-time certificate, daily cap and fee; deducts the fee as a sink,
+    /// adds a pedigree entry and refreshes the bounded FVM premium hook.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured provenance, contact, certification, funds and
+    /// instance errors; state is unchanged on failure.
+    #[allow(clippy::too_many_lines)]
+    pub fn curator_certify(
+        &mut self,
+        profile_id: &str,
+        instance_id: &str,
+        now_ms: i64,
+    ) -> Result<CertificationResult, WorldError> {
+        let preview = self.preview_curator_certification(profile_id, instance_id)?;
+        if let Some(reason) = &preview.reason {
+            return match reason.as_str() {
+                "already_certified" => Err(WorldError::AlreadyCertified {
+                    instance_id: instance_id.to_string(),
+                }),
+                "contact_locked" => Err(WorldError::ContactLocked {
+                    contact: "iris_chen".to_string(),
+                }),
+                "trust_too_low" => Err(WorldError::TrustTooLow {
+                    contact: "iris_chen".to_string(),
+                    required: REQUIRED_TRUST_LEVEL,
+                    current: preview.trust_level,
+                }),
+                "certification_limit" => Err(WorldError::CertificationLimit {
+                    max: preview.daily_limit,
+                }),
+                "insufficient_funds" => Err(WorldError::InsufficientFunds {
+                    required_cents: preview.fee_cents,
+                    available_cents: preview.vault_balance_cents,
+                }),
+                _ => Err(WorldError::ProvenanceIneligible {
+                    sku: preview.sku.clone(),
+                }),
+            };
+        }
+        self.ensure_instance_provenance(instance_id)?;
+        let now_game = self.world_time_ms;
+        let serial = self.vault.next_craft_serial;
+        self.vault.next_craft_serial = serial.saturating_add(1);
+        let cert_id = format!("cert_{serial:08}");
+        let certificate = Certificate {
+            id: cert_id.clone(),
+            tier: preview.tier,
+            score: preview.score,
+            certified_at_ms: now_game,
+            premium_bps: preview.premium_bps,
+        };
+        let owner_handle = actor_handle(self, profile_id);
+        let sku = preview.sku.clone();
+        {
+            let profile = self
+                .profile_mut(profile_id)
+                .ok_or(WorldError::ProfileNotFound)?;
+            let available = profile.balances.vault_cents;
+            if available < preview.fee_cents {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: preview.fee_cents,
+                    available_cents: available,
+                });
+            }
+            profile.balances.vault_cents -= preview.fee_cents;
+            let day = u64::try_from(now_game.div_euclid(86_400_000)).unwrap_or(0);
+            if profile.certification_day == day {
+                profile.certifications_today = profile.certifications_today.saturating_add(1);
+            } else {
+                profile.certification_day = day;
+                profile.certifications_today = 1;
+            }
+        }
+        let balance_after = self
+            .profile(profile_id)
+            .map_or(0, |profile| profile.balances.vault_cents);
+        self.push_ledger(
+            profile_id,
+            Wallet::Vault,
+            -preview.fee_cents,
+            balance_after,
+            LedgerKind::Fee,
+            Some(cert_id.clone()),
+            "Curator Certification fee",
+            now_ms,
+        );
+        {
+            let instance = self
+                .inventory
+                .instances
+                .get_mut(instance_id)
+                .ok_or_else(|| WorldError::InstanceNotFound {
+                    instance_id: instance_id.to_string(),
+                })?;
+            instance.provenance.certificate = Some(certificate.clone());
+            let seq = instance
+                .provenance
+                .entries
+                .last()
+                .map_or(1, |entry| entry.seq.saturating_add(1));
+            let note = format!(
+                "{} certified by Curator Certification ({})",
+                preview.tier_label, cert_id
+            );
+            push_entry(
+                &mut instance.provenance.entries,
+                PedigreeEntry {
+                    seq,
+                    at_ms: now_game,
+                    kind: "certified".to_string(),
+                    venue: None,
+                    price_cents: Some(preview.fee_cents),
+                    owner_id: owner_handle,
+                    buyer_id: None,
+                    seller_id: None,
+                    container_sku: None,
+                    big_pull: false,
+                    note,
+                },
+            );
+        }
+        {
+            let treasury = &mut self.vault.house.treasury;
+            treasury.fees_cents = treasury.fees_cents.saturating_add(preview.fee_cents);
+            treasury.realized_pnl_cents = treasury
+                .realized_pnl_cents
+                .saturating_add(preview.fee_cents);
+        }
+        let premium_hook = self.refresh_sku_attribute_premium(&sku)?;
+        self.emit_mib(MibSignal::AttentionSignal {
+            sku: Some(sku.clone()),
+            score_bps: preview.score.saturating_mul(100).clamp(1_000, 10_000),
+            reason: "curator_certified".to_string(),
+            related_id: Some(cert_id),
+        });
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(sku.clone()),
+            qty: 1,
+            gross_cents: preview.fvm_cents,
+            side: None,
+            source: "curation".to_string(),
+            strength_bps: preview.premium_bps.saturating_mul(2),
+        });
+        {
+            let world_time_ms = self.world_time_ms;
+            if let Some(profile) = self.profile_mut(profile_id) {
+                profile.push_notification(
+                    now_ms,
+                    world_time_ms,
+                    "certification",
+                    "Item certified",
+                    &format!(
+                        "{} awarded to {} for {} cents.",
+                        preview.tier_label, sku, preview.fee_cents
+                    ),
+                );
+                profile.push_journal(
+                    now_ms,
+                    world_time_ms,
+                    "certification",
+                    &format!("Certified {} ({})", sku, preview.tier_label),
+                );
+            }
+        }
+        self.revision = self.revision.saturating_add(1);
+        let pedigree_entries = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .map_or(0, |instance| instance.provenance.entries.len());
+        Ok(CertificationResult {
+            instance_id: instance_id.to_string(),
+            sku,
+            certificate,
+            fee_cents: preview.fee_cents,
+            vault_balance_cents: balance_after,
+            pedigree_entries,
+            sku_attribute_premium_bps: premium_hook,
+            message: format!("{} awarded", preview.tier_label),
+        })
+    }
+}
