@@ -1,0 +1,12 @@
+[package]
+name = "engine"
+description = "VAULT730 deterministic game engine: pure world simulation with no HTTP or database access."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

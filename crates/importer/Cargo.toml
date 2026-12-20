@@ -1,0 +1,17 @@
+[package]
+name = "importer"
+description = "VAULT730 catalog and content importer: builds and validates data/ JSON and images."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+
+[[bin]]
+name = "vault730-importer"
+path = "src/main.rs"
+
+[lints]
+workspace = true
