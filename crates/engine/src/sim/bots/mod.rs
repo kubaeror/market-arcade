@@ -10,6 +10,7 @@ use crate::world::World;
 mod actions;
 mod archetypes;
 mod init;
+mod venues;
 
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;
@@ -39,6 +40,12 @@ pub struct BotMemory {
     /// Pending coupon/capital-war memory value.
     #[serde(default)]
     pub war_intensity: i64,
+    /// Game day of the bot's last Collector Circle certification count.
+    #[serde(default)]
+    pub cert_day: u64,
+    /// Collector Circle certifications performed today.
+    #[serde(default)]
+    pub cert_today: u32,
 }
 
 /// One named bot firm with finite capital and strategy parameters.
@@ -217,6 +224,10 @@ pub struct BotsState {
     pub bots: BTreeMap<String, BotFirm>,
     #[serde(default)]
     pub last_tick_index: Option<u64>,
+    /// Tick index when the ecosystem was initialized (venue actions start
+    /// after a short warm-up).
+    #[serde(default)]
+    pub initialized_tick: Option<u64>,
     #[serde(default)]
     pub regime: RegimeState,
     #[serde(default)]
@@ -237,6 +248,8 @@ pub struct BotsState {
     pub total_bankruptcies: u64,
     #[serde(default)]
     pub last_whale_scan_tick: Option<u64>,
+    #[serde(default)]
+    pub last_maintenance_tick: Option<u64>,
     #[serde(default)]
     pub last_bankruptcy_check_tick: Option<u64>,
     #[serde(default)]

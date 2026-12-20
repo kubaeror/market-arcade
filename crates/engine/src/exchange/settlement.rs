@@ -3,7 +3,7 @@
 
 use domain::enums::{Venue, Wallet};
 
-use super::offer_quote::validate_and_quote;
+use super::offer_quote::{validate_and_quote, validate_and_quote_actor};
 use super::state::{ExchangeOfferRequest, ExchangeSettlement, OfferStatus};
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
@@ -62,7 +62,12 @@ impl crate::world::World {
             partner_topup_cents: offer.partner_topup_cents,
             message: offer.message.clone(),
         };
-        let validated = validate_and_quote(self, &offer.profile_id, &request)?;
+        let actor_mode = self.profile(&offer.profile_id).is_none();
+        let validated = if actor_mode {
+            validate_and_quote_actor(self, &offer.profile_id, &request)?
+        } else {
+            validate_and_quote(self, &offer.profile_id, &request)?
+        };
         let preview = validated.preview;
         let partner = preview.partner.clone();
         let profile_id = offer.profile_id.clone();
@@ -304,7 +309,9 @@ impl crate::world::World {
                 &profile_id,
                 &partner.actor_id,
             );
-            let _ = self.auto_file_instance(&profile_id, id);
+            if self.profile(&profile_id).is_some() {
+                let _ = self.auto_file_instance(&profile_id, id);
+            }
             let entry = self.print_secondary_fill(
                 &sku,
                 1,
@@ -393,7 +400,9 @@ impl crate::world::World {
         stored.commission_cents = commission;
         stored.settlement = Some(settlement);
         let result = stored.clone();
-        let _ = self.refresh_profile_inventory_fvm(&profile_id);
+        if self.profile(&profile_id).is_some() {
+            let _ = self.refresh_profile_inventory_fvm(&profile_id);
+        }
         if self.profile(&partner.actor_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(&partner.actor_id);
         }
@@ -446,7 +455,9 @@ impl crate::world::World {
                 crate::progression::armory::XP_VAULT_TRADE,
                 now_ms,
             );
-            if let Some(contact) = partner.contact {
+            if self.profile(&profile_id).is_some()
+                && let Some(contact) = partner.contact
+            {
                 crate::progression::contacts::grant_service_trust(
                     self,
                     &profile_id,

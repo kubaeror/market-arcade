@@ -7,7 +7,7 @@ use domain::enums::LockKind;
 use domain::rng::StreamRng;
 
 use super::{
-    ContainerOpenRequest, consume_stack_units, resolve_container, resolve_qty,
+    ContainerOpenRequest, collateral_blocked, consume_stack_units, resolve_container, resolve_qty,
     reward_lock_until_ms, stack_qty,
 };
 use crate::error::WorldError;
@@ -107,6 +107,26 @@ impl crate::world::World {
             .as_deref()
             .map_or(0, |key| stack_qty(self, profile_id, key));
         let max_bulk = self.rules.crafting.containers.max_bulk_open.max(1);
+        let requested_probe = if request.all_possible.unwrap_or(false) {
+            1
+        } else {
+            request.qty.unwrap_or(1)
+        };
+        if let Some(err) = collateral_blocked(
+            self,
+            profile_id,
+            &container.sku,
+            container_qty,
+            requested_probe,
+        ) {
+            return Err(err);
+        }
+        if let Some(key_sku) = container.key_sku.as_deref()
+            && let Some(err) =
+                collateral_blocked(self, profile_id, key_sku, key_qty, requested_probe)
+        {
+            return Err(err);
+        }
         if container.requires_key && container_qty > 0 {
             // Resolve exact error before mutating anything.
             let requested = if request.all_possible.unwrap_or(false) {

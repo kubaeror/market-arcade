@@ -13,6 +13,7 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
+    verified_read_owner,
 };
 use crate::state::{AppState, now_ms};
 
@@ -34,7 +35,7 @@ async fn get_office(
     let viewer = optional_viewer(&state, &headers, &world);
     let owner = match viewer {
         Some(id) => id,
-        None => verified_owner(&world, &claims)?,
+        None => verified_read_owner(&world, &claims)?,
     };
     let view = world.office_view(&owner).map_err(ApiError::from)?;
     Ok(Json(json!({
@@ -53,7 +54,7 @@ async fn put_layout(
     let now = now_ms();
     let (view, layout, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let layout = world
             .update_office_layout(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -96,7 +97,7 @@ async fn refresh_guestbook(
     let now = now_ms();
     let (notes, view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let notes = world
             .refresh_office_guestbook(&owner, now)
             .map_err(ApiError::from)?;
@@ -132,7 +133,7 @@ async fn visit_office(
     let now = now_ms();
     let (visits, view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let visitor = verified_owner(&world, &claims)?;
+        let visitor = verified_owner(&mut world, &claims)?;
         let visits = world
             .visit_office(&visitor, &target, now)
             .map_err(ApiError::from)?;

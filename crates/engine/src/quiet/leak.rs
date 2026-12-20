@@ -18,7 +18,11 @@ impl crate::world::World {
         deal: &QuietDeal,
     ) -> (i64, i64, Option<String>, Option<String>) {
         // --- Exposure and leak --------------------------------------------
-        let trust_level = self.contact_level(profile_id, QUIET_CONTACT).0.max(1);
+        let trust_level = if self.profile(profile_id).is_some() {
+            self.contact_level(profile_id, QUIET_CONTACT).0.max(1)
+        } else {
+            3
+        };
         let config = self.rules.quiet_desk.exposure.clone();
         let size_points =
             (deal.give_fvm_cents.saturating_add(deal.receive_fvm_cents) / 10_000).clamp(0, 20);

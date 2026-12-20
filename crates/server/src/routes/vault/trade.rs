@@ -23,8 +23,8 @@ pub async fn checkout_preview(
     ApiJson(request): ApiJson<CheckoutRequest>,
 ) -> Result<Json<RevisionEnvelope<engine::vault::CheckoutPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = world
         .preview_checkout(&owner, &request)
         .map_err(ApiError::from)?;
@@ -51,7 +51,7 @@ pub async fn checkout_execute(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .execute_checkout(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -81,8 +81,8 @@ pub async fn buyback_preview(
     ApiJson(request): ApiJson<BuybackRequest>,
 ) -> Result<Json<RevisionEnvelope<engine::vault::BuybackPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = world
         .preview_buyback(&owner, &request)
         .map_err(ApiError::from)?;
@@ -107,7 +107,7 @@ pub async fn buyback_execute(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .execute_buyback(&owner, &request, now)
             .map_err(ApiError::from)?;

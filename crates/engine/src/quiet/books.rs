@@ -31,10 +31,15 @@ impl crate::world::World {
     ///
     /// Returns `contact_locked` or `trust_too_low`.
     pub fn require_quiet_access(&self, profile_id: &str) -> Result<u8, WorldError> {
-        if self.profile(profile_id).is_none() {
-            return Err(WorldError::ProfileNotFound);
+        if self.profile(profile_id).is_some() {
+            return self.require_contact_service(profile_id, QUIET_CONTACT, QUIET_PERK);
         }
-        self.require_contact_service(profile_id, QUIET_CONTACT, QUIET_PERK)
+        if self.venue_accounts.accounts.contains_key(profile_id) {
+            // Simulation bots trade through the same private books under a
+            // deterministic synthetic Cipher clearance (L3).
+            return Ok(3);
+        }
+        Err(WorldError::ProfileNotFound)
     }
 
     /// Quiet exposure state for a profile (defaults to zero).

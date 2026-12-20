@@ -38,6 +38,34 @@ fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
         .fold(0u64, u64::saturating_add)
 }
 
+fn collateral_stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
+    world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| {
+            stack.owner_id == owner && stack.sku == sku && stack.qty > 0 && stack.is_collateral()
+        })
+        .map(|stack| stack.qty)
+        .fold(0u64, u64::saturating_add)
+}
+
+fn collateral_blocked(
+    world: &crate::world::World,
+    owner: &str,
+    sku: &str,
+    available: u64,
+    requested: u64,
+) -> Option<WorldError> {
+    if available < requested && collateral_stack_qty(world, owner, sku) >= requested {
+        Some(WorldError::CollateralLocked {
+            item_id: sku.to_string(),
+        })
+    } else {
+        None
+    }
+}
+
 fn consume_stack_units(
     world: &mut crate::world::World,
     owner: &str,

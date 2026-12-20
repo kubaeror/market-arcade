@@ -15,6 +15,7 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
+    verified_read_owner,
 };
 use crate::state::{AppState, now_ms};
 
@@ -52,8 +53,15 @@ async fn get_summary(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    if !world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.catching_up)
+    {
+        world.credit_sync_actor(&owner, now_ms());
+    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -67,8 +75,15 @@ async fn get_limit(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    if !world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.catching_up)
+    {
+        world.credit_sync_actor(&owner, now_ms());
+    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -91,8 +106,15 @@ async fn get_loan(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    if !world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.catching_up)
+    {
+        world.credit_sync_actor(&owner, now_ms());
+    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -122,8 +144,15 @@ async fn get_collateral(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    if !world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.catching_up)
+    {
+        world.credit_sync_actor(&owner, now_ms());
+    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -140,8 +169,15 @@ async fn get_history(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    if !world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.catching_up)
+    {
+        world.credit_sync_actor(&owner, now_ms());
+    }
     let items = world.credit_history(&owner);
     let total = items.len();
     Ok(Json(json!({
@@ -158,8 +194,10 @@ async fn preview(
     ApiJson(request): ApiJson<CreditActionRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let now = now_ms();
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
+    world.credit_sync_actor(&owner, now);
     let action = request.action.trim().to_ascii_lowercase();
     let payload = match action.as_str() {
         "borrow" => json!(
@@ -176,11 +214,12 @@ async fn preview(
         ),
         "repay" => json!(
             world
-                .preview_credit_repay(
+                .preview_credit_repay_with_now(
                     &owner,
                     &CreditRepayRequest {
                         amount_cents: request.amount_cents,
-                    }
+                    },
+                    now,
                 )
                 .map_err(ApiError::from)?
         ),
@@ -197,12 +236,13 @@ async fn preview(
         ),
         "collateral_remove" | "remove_collateral" => json!(
             world
-                .preview_credit_collateral_remove(
+                .preview_credit_collateral_remove_at(
                     &owner,
                     &CreditCollateralRequest {
                         instance_ids: request.instance_ids,
                         stacks: request.stacks,
-                    }
+                    },
+                    now,
                 )
                 .map_err(ApiError::from)?
         ),
@@ -230,7 +270,7 @@ async fn borrow(
     let now = now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .borrow_credit(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -254,7 +294,7 @@ async fn repay(
     let now = now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .repay_credit(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -278,7 +318,7 @@ async fn collateral_add(
     let now = now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .add_credit_collateral(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -302,7 +342,7 @@ async fn collateral_remove(
     let now = now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .remove_credit_collateral(&owner, &request, now)
             .map_err(ApiError::from)?;

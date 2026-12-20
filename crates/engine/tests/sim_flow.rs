@@ -443,14 +443,84 @@ fn x1000_throughput_budget_benchmark() {
     let start = Instant::now();
     world.advance_ticks(288);
     let one_day = start.elapsed();
-    println!("288 ticks (one game day) debug build took {one_day:?}");
+    println!("288 ticks (one game day) took {one_day:?}");
     assert_bot_invariants(&world);
-    // Generous debug-build guard; release builds are much faster.
+    // R11 budgets: debug guard is generous; release x1000 day must be fast.
+    let limit_ms = if cfg!(debug_assertions) {
+        20_000
+    } else {
+        2_500
+    };
     assert!(
-        one_day.as_millis() < 20_000,
-        "one game day simulation too slow: {one_day:?}"
+        one_day.as_millis() < limit_ms,
+        "one game day simulation too slow ({one_day:?} >= {limit_ms} ms)"
     );
     let _ = TICK;
+}
+
+#[test]
+fn catchup_throughput_budget_release_7d_and_debug_1d() {
+    let (mut world, profile) = load_world_with_profile();
+    let days: i64 = if cfg!(debug_assertions) { 1 } else { 7 };
+    let target = T0 + days * DAY;
+    world.last_clock_real_ms = T0;
+    world.world_time_ms = T0;
+    let (session, _) = world
+        .select_session_deferred(&profile, false, target)
+        .expect("deferred");
+    assert!(session.session.catching_up);
+    let start = Instant::now();
+    let report = world.run_full_deferred_catchup(60, target).expect("report");
+    let took = start.elapsed();
+    println!(
+        "{days}-day catch-up ({days} days, {} ticks) took {took:?} (debug={})",
+        report.ticks,
+        cfg!(debug_assertions)
+    );
+    assert_eq!(report.ticks, u64::try_from(days * 288).unwrap_or(0));
+    assert_bot_invariants(&world);
+    let limit_ms = if cfg!(debug_assertions) {
+        20_000
+    } else {
+        12_000
+    };
+    assert!(
+        took.as_millis() < limit_ms,
+        "{days}-day catch-up too slow ({took:?} >= {limit_ms} ms)"
+    );
+}
+
+#[test]
+#[ignore = "release-mode 30-day catch-up benchmark; run with --release -- --ignored"]
+fn release_30_day_catchup_budget_benchmark() {
+    let (mut world, profile) = load_world_with_profile();
+    world.last_clock_real_ms = T0;
+    world.world_time_ms = T0;
+    let target = T0 + 30 * DAY;
+    let (session, _) = world
+        .select_session_deferred(&profile, false, target)
+        .expect("deferred");
+    assert!(session.session.catching_up);
+    let start = Instant::now();
+    let report = world
+        .run_full_deferred_catchup(120, target)
+        .expect("report");
+    let took = start.elapsed();
+    println!(
+        "30-day catch-up ({} ticks) release took {took:?}",
+        report.ticks
+    );
+    assert_eq!(report.ticks, 30 * 288);
+    assert_bot_invariants(&world);
+    let limit_ms = if cfg!(debug_assertions) {
+        600_000
+    } else {
+        60_000
+    };
+    assert!(
+        took.as_millis() < limit_ms,
+        "30-day catch-up too slow ({took:?} >= {limit_ms} ms)"
+    );
 }
 
 #[test]

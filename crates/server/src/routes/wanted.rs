@@ -14,6 +14,7 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
+    verified_read_owner,
 };
 use crate::state::AppState;
 
@@ -85,7 +86,7 @@ async fn my_ads(
     let claims = mutation_claims(&state, &headers)?;
     let filter = parse_filter(&query, true)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let items = world
         .wanted_ads(Some(&owner), &filter)
         .map_err(ApiError::from)?;
@@ -121,7 +122,7 @@ async fn ad_matches(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let items = world.wanted_matches(&owner, &id).map_err(ApiError::from)?;
     let total_qty: u64 = items.iter().map(|item| item.qty).sum();
     Ok(Json(json!({
@@ -143,7 +144,7 @@ async fn create_ad(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .create_wanted_ad(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -171,7 +172,7 @@ async fn fulfill_ad(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .fulfill_wanted_ad(&owner, &id, &request, now)
             .map_err(ApiError::from)?;
@@ -198,7 +199,7 @@ async fn cancel_ad(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .cancel_wanted_ad(&owner, &id, now)
             .map_err(ApiError::from)?;

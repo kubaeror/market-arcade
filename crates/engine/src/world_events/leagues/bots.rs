@@ -248,10 +248,7 @@ impl World {
             .max(0);
         let score = league_score_cents(delta, external_inflows);
         let threshold = i64::from(self.rules.leagues.inactivity_action_threshold.max(1));
-        let digest_now = self.league_activity_digest(&membership.profile_id);
-        let actions = i64::try_from(snapshot.activity_actions)
-            .unwrap_or(i64::MAX)
-            .saturating_add(i64::from(digest_now != snapshot.stat_digest));
+        let actions = i64::try_from(snapshot.activity_actions).unwrap_or(i64::MAX);
         let active = actions >= threshold;
         let liquidation = crate::valuation::mul_div_sat(end_net_worth, 10_000, 1).max(0);
         let liquidation = self

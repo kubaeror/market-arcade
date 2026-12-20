@@ -14,6 +14,9 @@ use super::offline::{OfflineBaseline, OfflineReport};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct CatchupProgress {
     pub profile_id: String,
+    /// Session token that owns this catch-up progress.
+    #[serde(default)]
+    pub session_id: String,
     pub start_world_ms: i64,
     pub target_world_time_ms: i64,
     pub start_real_ms: i64,
@@ -71,6 +74,13 @@ impl World {
         replace: bool,
         now_ms: i64,
     ) -> Result<(SessionStart, Option<OfflineReport>), WorldError> {
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.catching_up)
+        {
+            return Err(WorldError::CatchingUp);
+        }
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?
@@ -112,17 +122,24 @@ impl World {
             None
         };
         self.last_clock_real_ms = now_ms.max(self.last_clock_real_ms);
-        let deferred = total_ticks > 0;
+        // Tiny boundary-crossing gaps (1-2 ticks) are applied synchronously so
+        // a fresh session is immediately writable; larger catch-ups are
+        // deferred and processed in chunks with progress reporting.
+        let deferred = total_ticks > 2;
         let mut report = None;
         if !deferred {
             if let Some(base) = baseline {
                 self.world_time_ms = target_world_time_ms;
+                if total_ticks > 0 {
+                    crate::sim::advance_ticks(self, total_ticks);
+                    self.world_time_ms = target_world_time_ms;
+                }
                 let built = self.build_and_store_offline_report(&base, now_ms);
                 report = Some(built);
                 self.last_catchup = Some(CatchupRecord {
                     elapsed_real_ms: base.elapsed_real_ms,
                     game_ms,
-                    ticks: 0,
+                    ticks: total_ticks,
                     completed_at_ms: now_ms,
                     world_time_ms: target_world_time_ms,
                 });
@@ -130,6 +147,7 @@ impl World {
         } else if let Some(base) = baseline {
             self.catchup_progress = Some(CatchupProgress {
                 profile_id: profile_id.to_string(),
+                session_id: String::new(),
                 start_world_ms,
                 target_world_time_ms,
                 start_real_ms: base.start_real_ms,
@@ -147,15 +165,23 @@ impl World {
         let session_id = format!("s_{serial:06}_{:08x}", stream.next_u32());
         let session_speed = self.rules.default_speed.max(1);
         let session = ActiveSession {
-            id: session_id,
+            id: session_id.clone(),
             profile_id: profile_id.to_string(),
             started_at_ms: now_ms,
             last_heartbeat_ms: now_ms,
             speed: session_speed,
             catching_up: deferred,
+            action_count: 0,
+            last_action_kind: None,
         };
+        if deferred && let Some(progress) = self.catchup_progress.as_mut() {
+            progress.session_id.clone_from(&session_id);
+        }
         self.speed = session_speed;
         self.session_ended_at_ms = None;
+        if !deferred {
+            self.catchup_progress = None;
+        }
         self.active_session = Some(session.clone());
         if let Some(p) = self.profile_mut(profile_id) {
             p.last_played_at_ms = Some(now_ms);
@@ -187,6 +213,20 @@ impl World {
                 target_world_time_ms: self.world_time_ms,
             };
         };
+        let owns_session = self.active_session.as_ref().is_some_and(|session| {
+            session.catching_up
+                && session.id == progress.session_id
+                && session.profile_id == progress.profile_id
+        });
+        if !owns_session {
+            return CatchupStep {
+                processed_ticks: progress.processed_ticks,
+                total_ticks: progress.total_ticks,
+                done: true,
+                world_time_ms: self.world_time_ms,
+                target_world_time_ms: progress.target_world_time_ms,
+            };
+        }
         let remaining = progress
             .total_ticks
             .saturating_sub(progress.processed_ticks);
@@ -233,7 +273,16 @@ impl World {
     /// Finishes deferred catch-up: clears `catching_up`, stores last catch-up
     /// record and builds/stores the profile Offline Report.
     pub fn finish_deferred_catchup(&mut self, now_real_ms: i64) -> Option<OfflineReport> {
-        let progress = self.catchup_progress.take()?;
+        let progress = self.catchup_progress.as_ref()?.clone();
+        let owns_session = self.active_session.as_ref().is_some_and(|session| {
+            session.catching_up
+                && session.id == progress.session_id
+                && session.profile_id == progress.profile_id
+        });
+        if !owns_session {
+            return None;
+        }
+        self.catchup_progress = None;
         if let Some(session) = self.active_session.as_mut() {
             session.catching_up = false;
         }

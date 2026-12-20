@@ -114,20 +114,41 @@ pub async fn idle_check_once(state: &AppState) {
 /// small chunks, broadcasts throttled progress (<= 4 Hz), persists periodic
 /// checkpoints and finishes with the Offline Report.
 #[must_use]
-pub fn spawn_catchup_task(state: AppState) -> JoinHandle<()> {
+pub fn spawn_catchup_task(state: AppState, session_id: String) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut last_progress_ms = 0i64;
         loop {
-            let (step, progress) = {
+            let (step, progress, owns_token) = {
                 let mut world = state.world.lock().await;
+                let owns_token = world
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|session| session.id == session_id && session.catching_up)
+                    && world
+                        .catchup_progress
+                        .as_ref()
+                        .is_some_and(|progress| progress.session_id == session_id);
+                if !owns_token {
+                    break;
+                }
                 let step = world.advance_catchup_step(10);
                 let progress = world.catchup_progress.clone();
-                (step, progress)
+                (step, progress, owns_token)
             };
+            if !owns_token {
+                break;
+            }
             let now = now_ms();
             if step.done {
                 let (report, session, revision, world_time_ms) = {
                     let mut world = state.world.lock().await;
+                    let still_owner = world
+                        .active_session
+                        .as_ref()
+                        .is_some_and(|session| session.id == session_id && session.catching_up);
+                    if !still_owner {
+                        break;
+                    }
                     let report = world.finish_deferred_catchup(now);
                     let session = session_info(&world);
                     (report, session, world.revision, world.world_time_ms)

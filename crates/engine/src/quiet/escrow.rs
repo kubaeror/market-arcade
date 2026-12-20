@@ -8,6 +8,7 @@ use crate::ledger::LedgerKind;
 use crate::venues::{BasisStackLot, StackLine};
 
 impl crate::world::World {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn escrow_quiet_profile_side(
         &mut self,
         profile_id: &str,
@@ -18,11 +19,7 @@ impl crate::world::World {
         now_ms: i64,
     ) -> Result<QuietDealEscrow, WorldError> {
         let now = self.world_time_ms;
-        let balance = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let balance = self.venue_balance(profile_id, domain::enums::Wallet::Vault);
         if balance < locked_cash_cents {
             return Err(WorldError::InsufficientFunds {
                 required_cents: locked_cash_cents,
@@ -44,6 +41,11 @@ impl crate::world::World {
                     .ok_or_else(|| WorldError::InstanceNotFound {
                         instance_id: id.clone(),
                     })?;
+            if instance.owner_id == profile_id && instance.is_collateral() {
+                return Err(WorldError::CollateralLocked {
+                    item_id: id.clone(),
+                });
+            }
             if instance.owner_id != profile_id || instance.is_escrowed() {
                 return Err(WorldError::InsufficientItems {
                     sku: instance.sku.clone(),
@@ -92,14 +94,26 @@ impl crate::world::World {
             }
         }
         if locked_cash_cents > 0 {
-            self.lock_profile_vault_escrow(
-                profile_id,
-                locked_cash_cents,
-                LedgerKind::QuietSettlement,
-                Some(deal_id.to_string()),
-                "Quiet deal escrow",
-                now_ms,
-            )?;
+            if self.profile(profile_id).is_some() {
+                self.lock_profile_vault_escrow(
+                    profile_id,
+                    locked_cash_cents,
+                    LedgerKind::QuietSettlement,
+                    Some(deal_id.to_string()),
+                    "Quiet deal escrow",
+                    now_ms,
+                )?;
+            } else {
+                self.debit_venue_wallet(
+                    profile_id,
+                    domain::enums::Wallet::Vault,
+                    locked_cash_cents,
+                    LedgerKind::QuietSettlement,
+                    Some(deal_id.to_string()),
+                    "Quiet deal escrow",
+                    now_ms,
+                )?;
+            }
         }
         Ok(QuietDealEscrow {
             instance_ids: give_instances.to_vec(),
@@ -136,14 +150,26 @@ impl crate::world::World {
             self.return_stack_lots(&deal.profile_id, &lots, "quiet");
         }
         if escrow.locked_cash_cents > 0 {
-            self.release_profile_vault_escrow(
-                &deal.profile_id,
-                escrow.locked_cash_cents,
-                LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal escrow refund",
-                now_ms,
-            );
+            if self.profile(&deal.profile_id).is_some() {
+                self.release_profile_vault_escrow(
+                    &deal.profile_id,
+                    escrow.locked_cash_cents,
+                    LedgerKind::QuietSettlement,
+                    Some(deal.id.clone()),
+                    "Quiet deal escrow refund",
+                    now_ms,
+                );
+            } else {
+                self.credit_venue_wallet(
+                    &deal.profile_id,
+                    domain::enums::Wallet::Vault,
+                    escrow.locked_cash_cents,
+                    LedgerKind::QuietSettlement,
+                    Some(deal.id.clone()),
+                    "Quiet deal escrow refund",
+                    now_ms,
+                );
+            }
         }
     }
 

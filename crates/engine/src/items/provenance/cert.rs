@@ -363,4 +363,151 @@ impl crate::world::World {
             message: format!("{} awarded", preview.tier_label),
         })
     }
+    /// Bot/non-profile variant of Iris curator certification using the same
+    /// eligibility, fee, certificate, pedigree and FVM premium hooks with the
+    /// actor's finite Vault account.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured provenance/funds/instance errors.
+    #[allow(clippy::too_many_lines)]
+    pub fn curator_certify_actor(
+        &mut self,
+        actor_id: &str,
+        instance_id: &str,
+        now_ms: i64,
+    ) -> Result<CertificationResult, WorldError> {
+        if self.profile(actor_id).is_some() {
+            return self.curator_certify(actor_id, instance_id, now_ms);
+        }
+        if !self.venue_accounts.accounts.contains_key(actor_id) {
+            return Err(WorldError::ProfileNotFound);
+        }
+        let instance = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .cloned()
+            .ok_or_else(|| WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            })?;
+        if instance.owner_id != actor_id {
+            return Err(WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            });
+        }
+        if !self.sku_is_provenance_eligible(&instance.sku) {
+            return Err(WorldError::ProvenanceIneligible {
+                sku: instance.sku.clone(),
+            });
+        }
+        if instance.provenance.certificate.is_some() {
+            return Err(WorldError::AlreadyCertified {
+                instance_id: instance_id.to_string(),
+            });
+        }
+        let fvm_cents = self.sku_fvm_cents(&instance.sku);
+        let fee_cents = self.certification_fee_cents(fvm_cents);
+        let balance = self.venue_balance(actor_id, Wallet::Vault);
+        if balance < fee_cents {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: fee_cents,
+                available_cents: balance,
+            });
+        }
+        let (score, tier) = self
+            .evaluate_certification_tier(instance_id)
+            .unwrap_or((0, CertificateTier::Verified));
+        let premium_bps = self.certificate_premium_bps(tier);
+        self.ensure_instance_provenance(instance_id)?;
+        let now_game = self.world_time_ms;
+        let serial = self.vault.next_craft_serial;
+        self.vault.next_craft_serial = serial.saturating_add(1);
+        let cert_id = format!("cert_{serial:08}");
+        let certificate = Certificate {
+            id: cert_id.clone(),
+            tier,
+            score,
+            certified_at_ms: now_game,
+            premium_bps,
+        };
+        self.debit_venue_wallet(
+            actor_id,
+            Wallet::Vault,
+            fee_cents,
+            LedgerKind::Fee,
+            Some(cert_id.clone()),
+            "Curator Certification fee",
+            now_ms,
+        )?;
+        self.house_record_fee(fee_cents);
+        let owner_handle = actor_handle(self, actor_id);
+        let sku = instance.sku.clone();
+        {
+            let stored = self
+                .inventory
+                .instances
+                .get_mut(instance_id)
+                .ok_or_else(|| WorldError::InstanceNotFound {
+                    instance_id: instance_id.to_string(),
+                })?;
+            stored.provenance.certificate = Some(certificate.clone());
+            let seq = stored
+                .provenance
+                .entries
+                .last()
+                .map_or(1, |entry| entry.seq.saturating_add(1));
+            push_entry(
+                &mut stored.provenance.entries,
+                PedigreeEntry {
+                    seq,
+                    at_ms: now_game,
+                    kind: "certified".to_string(),
+                    venue: None,
+                    price_cents: Some(fee_cents),
+                    owner_id: owner_handle,
+                    buyer_id: None,
+                    seller_id: None,
+                    container_sku: None,
+                    big_pull: false,
+                    note: format!(
+                        "{} certified by Curator Certification ({cert_id})",
+                        tier.label()
+                    ),
+                },
+            );
+        }
+        let premium_hook = self.refresh_sku_attribute_premium(&sku)?;
+        self.emit_mib(MibSignal::AttentionSignal {
+            sku: Some(sku.clone()),
+            score_bps: score.saturating_mul(100).clamp(1_000, 10_000),
+            reason: "curator_certified".to_string(),
+            related_id: Some(cert_id),
+        });
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(sku.clone()),
+            qty: 1,
+            gross_cents: fvm_cents,
+            side: None,
+            source: "curation".to_string(),
+            strength_bps: premium_bps.saturating_mul(2),
+        });
+        self.revision = self.revision.saturating_add(1);
+        let balance_after = self.venue_balance(actor_id, Wallet::Vault);
+        let pedigree_entries = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .map_or(0, |stored| stored.provenance.entries.len());
+        Ok(CertificationResult {
+            instance_id: instance_id.to_string(),
+            sku,
+            certificate,
+            fee_cents,
+            vault_balance_cents: balance_after,
+            pedigree_entries,
+            sku_attribute_premium_bps: premium_hook,
+            message: format!("{} awarded", tier.label()),
+        })
+    }
 }

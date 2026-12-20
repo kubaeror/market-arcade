@@ -25,8 +25,8 @@ pub async fn preview_ladder(
     ApiJson(request): ApiJson<LadderRequest>,
 ) -> Result<Json<LadderPreviewResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = world
         .preview_ladder(&owner, &request)
         .map_err(ApiError::from)?;
@@ -51,7 +51,7 @@ pub async fn create_ladder(
     let now = now_ms();
     let (outcome, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let outcome = world
             .create_ladder(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -83,7 +83,7 @@ pub async fn cancel_ladder(
     let now = now_ms();
     let (outcome, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let outcome = world
             .cancel_ladder(&owner, &ladder_id, now)
             .map_err(ApiError::from)?;
@@ -114,8 +114,8 @@ pub async fn preview_basket(
 ) -> Result<Json<BasketPreviewResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = world
         .preview_basket(&owner, &request, now)
         .map_err(ApiError::from)?;
@@ -142,7 +142,7 @@ pub async fn execute_basket(
     let now = now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .execute_basket(&owner, &request, now)
             .map_err(ApiError::from)?;

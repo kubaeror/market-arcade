@@ -228,7 +228,7 @@ async fn accept_quest(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .accept_quest(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -255,7 +255,7 @@ async fn claim_quest(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .claim_quest(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -287,7 +287,7 @@ async fn choose_quest(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .choose_quest(&owner, &id, &choice, now)
             .map_err(ApiError::from)?;
@@ -314,7 +314,7 @@ async fn decline_quest(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .decline_quest(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -342,7 +342,7 @@ async fn track_quest(
     let tracked_flag = request.tracked.unwrap_or(true);
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let tracked = world
             .track_quest(&owner, &id, tracked_flag)
             .map_err(ApiError::from)?;
@@ -401,7 +401,7 @@ async fn declare_path(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .declare_path(&owner, &path_id, now)
             .map_err(ApiError::from)?;

@@ -164,6 +164,7 @@ impl From<WorldError> for ApiError {
             WorldError::SessionMismatch => {
                 Self::new(StatusCode::CONFLICT, "session_mismatch", message)
             }
+            WorldError::CatchingUp => Self::new(StatusCode::CONFLICT, "catching_up", message),
             WorldError::InvalidSpeed { .. } => Self::bad_request("invalid_speed", message),
             WorldError::InvalidCode => Self::bad_request("invalid", message),
             WorldError::CodeExpired => Self::new(StatusCode::GONE, "expired", message),

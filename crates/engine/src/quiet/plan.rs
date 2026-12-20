@@ -152,11 +152,7 @@ impl crate::world::World {
                 "counterparty liquidity is insufficient for this top-up".to_string(),
             ));
         }
-        let profile_balance = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let profile_balance = self.venue_balance(profile_id, Wallet::Vault);
         let (exposure_before, exposure_after) = estimate_exposure_after(
             self,
             profile_id,
@@ -401,11 +397,7 @@ impl crate::world::World {
                 "counterparty liquidity is insufficient for this indication".to_string(),
             ));
         }
-        let profile_balance = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let profile_balance = self.venue_balance(profile_id, Wallet::Vault);
         let (exposure_before, exposure_after) = estimate_exposure_after(
             self,
             profile_id,

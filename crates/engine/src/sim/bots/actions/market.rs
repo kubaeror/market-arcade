@@ -1,0 +1,269 @@
+#![allow(clippy::wildcard_imports)]
+
+use super::*;
+
+impl World {
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn bot_market_maker(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
+        self.bot_cancel_all_orders(&firm.id, now_ms);
+        let regime = self.sim_regime_label();
+        let spread_mult = regime_spread_multiplier_bps(&regime);
+        let risk_mult = regime_risk_multiplier_bps(&regime);
+        let mut skus: Vec<String> = firm.focus_skus.iter().take(4).cloned().collect();
+        if skus.is_empty() {
+            skus = hot.iter().take(4).cloned().collect();
+        }
+        let volatility = self.bots.regime.metrics.volatility_bps;
+        for sku in skus {
+            let Ok(quote) = self.quote(&sku, Some(&firm.actor_id)) else {
+                continue;
+            };
+            let fvm = quote.fvm_cents.max(1);
+            let some_meta = self.catalog.sku(&sku).cloned();
+            let Some(meta) = some_meta else {
+                continue;
+            };
+            let stackable = meta.stackable;
+            let spread_base: i64 = (150_i64)
+                .saturating_add(i64::from(firm.capital_tier) * 60)
+                .saturating_add((volatility / 8).clamp(0, 600));
+            let spread = mul_div_sat(spread_base, spread_mult, 10_000).clamp(60, 3_500);
+            let owned = if stackable {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| stack.owner_id == firm.actor_id && stack.sku == sku)
+                    .map(|stack| stack.qty)
+                    .sum::<u64>()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == firm.actor_id && instance.sku == sku)
+                    .count() as u64
+            };
+            let target_units = if stackable { 6 } else { 2 };
+            let skew = (-(i64::try_from(owned).unwrap_or(0) - target_units) * 120).clamp(-450, 450);
+            let mut bid =
+                mul_div_sat(fvm, (10_000 - spread + skew).clamp(1_000, 11_500), 10_000).max(1);
+            let mut ask = mul_div_sat(fvm, (10_000 + spread + skew).clamp(1_000, 19_000), 10_000)
+                .max(bid + 1);
+            // Never cross the current public book.
+            if let Some(best_ask) = quote.best_ask_cents {
+                bid = bid.min(best_ask.saturating_sub(1).max(1));
+            }
+            if let Some(best_bid) = quote.best_bid_cents {
+                ask = ask.max(best_bid.saturating_add(1));
+            }
+            if ask <= bid {
+                ask = bid.saturating_add(1);
+            }
+            let base_qty = if stackable {
+                (1 + i64::from(firm.capital_tier) / 2).clamp(1, 4)
+            } else {
+                1
+            };
+            let qty = (base_qty * risk_mult / 10_000).max(1);
+            let qty_u64 = u64::try_from(qty).unwrap_or(1);
+            let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
+            let buy_notional = bid.saturating_mul(qty);
+            if risk_mult >= 6_500 && cash >= buy_notional.saturating_mul(2).max(100) {
+                let request = OrderRequest {
+                    kind: "limit".to_string(),
+                    side: "buy".to_string(),
+                    sku: sku.clone(),
+                    price_cents: Some(bid),
+                    qty,
+                    ..OrderRequest::default()
+                };
+                let _ = self.bot_place_resting(&firm.id, &request, now_ms);
+            }
+            let available = self.bot_available_units(&firm.actor_id, &sku);
+            if available >= qty_u64 {
+                let use_iceberg = stackable
+                    && qty_u64 >= 2
+                    && firm.capital_tier >= 3
+                    && (u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0)
+                        + fnv1a_local(sku.as_bytes()))
+                    .is_multiple_of(5);
+                let request = if use_iceberg {
+                    OrderRequest {
+                        kind: "iceberg".to_string(),
+                        side: "sell".to_string(),
+                        sku: sku.clone(),
+                        price_cents: Some(ask),
+                        qty,
+                        tip_qty: Some((qty / 2).max(1)),
+                        ..OrderRequest::default()
+                    }
+                } else {
+                    OrderRequest {
+                        kind: "limit".to_string(),
+                        side: "sell".to_string(),
+                        sku: sku.clone(),
+                        price_cents: Some(ask),
+                        qty,
+                        ..OrderRequest::default()
+                    }
+                };
+                let _ = self.bot_place_resting(&firm.id, &request, now_ms);
+            }
+        }
+    }
+
+    pub(crate) fn bot_flipper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
+        let regime = self.sim_regime_label();
+        let risk_mult = regime_risk_multiplier_bps(&regime);
+        let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
+        let mut candidates: Vec<String> = firm.focus_skus.iter().take(3).cloned().collect();
+        for sku in hot.iter().take(3) {
+            if !candidates.contains(sku) {
+                candidates.push(sku.clone());
+            }
+        }
+        let mut bought = 0usize;
+        for sku in &candidates {
+            if bought >= 2 {
+                break;
+            }
+            let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+                continue;
+            };
+            let fvm = quote.fvm_cents.max(1);
+            let Some(ask) = quote.best_ask_cents else {
+                continue;
+            };
+            let discount_bps = mul_div_sat(600, risk_mult, 10_000).max(150);
+            let max_buy_price = mul_div_sat(fvm, 10_000 - discount_bps, 10_000).max(1);
+            if ask <= max_buy_price && cash >= ask.saturating_mul(2) {
+                let qty = if self.catalog.sku(sku).is_some_and(|m| m.stackable) {
+                    2
+                } else {
+                    1
+                };
+                let limit = max_buy_price.min(ask.saturating_add(1));
+                if self.bot_market_take(&firm.id, "buy", sku, qty, limit, now_ms) {
+                    bought += 1;
+                }
+            }
+        }
+        // Buy active Vault promos when discounted enough.
+        let promos = self.vault_active_promos();
+        for promo in promos.iter().take(3) {
+            if bought >= 2 {
+                break;
+            }
+            let Some(meta) = self.catalog.sku(&promo.sku).cloned() else {
+                continue;
+            };
+            if !meta.stackable {
+                continue;
+            }
+            let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None) else {
+                continue;
+            };
+            let fvm = self.sku_fvm_cents(&promo.sku).max(1);
+            if quote.sale_cents < mul_div_sat(fvm, 9_200, 10_000) {
+                let qty = promo.remaining().clamp(1, 3);
+                if self.bot_buy_vault_sku(&firm.id, &promo.sku, qty, now_ms) {
+                    bought += 1;
+                }
+            }
+        }
+        // Relist unlocked inventory with a target margin.
+        let mut listed = 0usize;
+        for sku in &candidates {
+            if listed >= 2 {
+                break;
+            }
+            let available = self.bot_available_units(&firm.actor_id, sku);
+            if available == 0 {
+                continue;
+            }
+            let has_sell = self.market.orders.values().any(|order| {
+                order.owner_id == firm.actor_id
+                    && order.sku == *sku
+                    && order.side == OrderSide::Sell
+                    && order.status.is_open()
+            });
+            if has_sell {
+                continue;
+            }
+            let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+                continue;
+            };
+            let fvm = quote.fvm_cents.max(1);
+            let target = mul_div_sat(fvm, 11_500, 10_000).max(1);
+            let qty = if self.catalog.sku(sku).is_some_and(|m| m.stackable) {
+                available.min(2)
+            } else {
+                1
+            };
+            let request = OrderRequest {
+                kind: "limit".to_string(),
+                side: "sell".to_string(),
+                sku: sku.clone(),
+                price_cents: Some(target),
+                qty: i64::try_from(qty).unwrap_or(1),
+                ..OrderRequest::default()
+            };
+            if self.bot_place_resting(&firm.id, &request, now_ms) {
+                listed += 1;
+            }
+        }
+    }
+
+    pub(crate) fn bot_sniper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
+        let regime = self.sim_regime_label();
+        let risk_mult = regime_risk_multiplier_bps(&regime);
+        let mut candidates: Vec<String> = firm.focus_skus.iter().take(3).cloned().collect();
+        for sku in hot.iter().take(4) {
+            if !candidates.contains(sku) {
+                candidates.push(sku.clone());
+            }
+        }
+        let mut bought = 0usize;
+        for sku in &candidates {
+            if bought >= 2 {
+                break;
+            }
+            let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+                continue;
+            };
+            let fvm = quote.fvm_cents.max(1);
+            let Some(ask) = quote.best_ask_cents else {
+                continue;
+            };
+            let edge_bps = mul_div_sat(900, risk_mult, 10_000).max(300);
+            let threshold = mul_div_sat(fvm, 10_000 - edge_bps, 10_000).max(1);
+            if ask <= threshold {
+                let qty = 1;
+                if self.bot_market_take(&firm.id, "buy", sku, qty, ask.saturating_add(1), now_ms) {
+                    bought += 1;
+                }
+            }
+        }
+        if bought == 0 {
+            // Snag limited Vault promo stock.
+            let promos = self.vault_active_promos();
+            for promo in promos.iter().take(2) {
+                let Some(meta) = self.catalog.sku(&promo.sku).cloned() else {
+                    continue;
+                };
+                if !meta.stackable {
+                    continue;
+                }
+                let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None) else {
+                    continue;
+                };
+                let fvm = self.sku_fvm_cents(&promo.sku).max(1);
+                if quote.sale_cents <= mul_div_sat(fvm, 9_000, 10_000) {
+                    let qty = promo.remaining().clamp(1, 2);
+                    if self.bot_buy_vault_sku(&firm.id, &promo.sku, qty, now_ms) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -20,6 +20,7 @@ impl World {
     /// Returns [`WorldError::InvalidName`], [`WorldError::InvalidAvatar`],
     /// [`WorldError::ProfileLimit`], [`WorldError::InvalidDifficulty`] or an
     /// arithmetic/ledger error.
+    #[allow(clippy::too_many_lines)]
     pub fn create_profile(
         &mut self,
         name: &str,
@@ -92,6 +93,9 @@ impl World {
             watchlist: BTreeSet::default(),
             certification_day: 0,
             certifications_today: 0,
+            action_week: crate::progression::time::week_index(now_ms),
+            action_week_count: 0,
+            action_total: 0,
             next_entry_id: 1,
         };
         let world_time_ms = self.world_time_ms;

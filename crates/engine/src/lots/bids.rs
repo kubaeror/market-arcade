@@ -21,11 +21,14 @@ impl crate::world::World {
         amount_cents: i64,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
+        if let Some(profile) = self.profile(profile_id) {
+            if profile.retired {
+                return Err(WorldError::ProfileRetired);
+            }
+        } else if profile_id.trim().is_empty()
+            || !self.venue_accounts.accounts.contains_key(profile_id)
+        {
+            return Err(WorldError::ProfileNotFound);
         }
         let lot = self
             .lots
@@ -62,11 +65,7 @@ impl crate::world::World {
         let same_bidder = previous
             .as_ref()
             .is_some_and(|bid| bid.bidder_id == profile_id && bid.status == LotBidStatus::Active);
-        let balance = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let balance = self.venue_balance(profile_id, domain::enums::Wallet::Vault);
         if same_bidder {
             let prev_amount = previous.as_ref().map_or(0, |bid| bid.amount_cents);
             if balance.saturating_add(prev_amount) < amount_cents {
@@ -78,14 +77,26 @@ impl crate::world::World {
             if let Some(prev) = &previous {
                 self.refund_lot_bidder(profile_id, prev.amount_cents, lot_id, now_ms);
             }
-            self.lock_profile_vault_escrow(
-                profile_id,
-                amount_cents,
-                LedgerKind::LotSettlement,
-                Some(lot.id.clone()),
-                "Lot bid escrow",
-                now_ms,
-            )?;
+            if self.profile(profile_id).is_some() {
+                self.lock_profile_vault_escrow(
+                    profile_id,
+                    amount_cents,
+                    LedgerKind::LotSettlement,
+                    Some(lot.id.clone()),
+                    "Lot bid escrow",
+                    now_ms,
+                )?;
+            } else {
+                self.debit_venue_wallet(
+                    profile_id,
+                    domain::enums::Wallet::Vault,
+                    amount_cents,
+                    LedgerKind::LotSettlement,
+                    Some(lot.id.clone()),
+                    "Lot bid escrow",
+                    now_ms,
+                )?;
+            }
         } else {
             if balance < amount_cents {
                 return Err(WorldError::InsufficientFunds {
@@ -93,14 +104,26 @@ impl crate::world::World {
                     available_cents: balance,
                 });
             }
-            self.lock_profile_vault_escrow(
-                profile_id,
-                amount_cents,
-                LedgerKind::LotSettlement,
-                Some(lot.id.clone()),
-                "Lot bid escrow",
-                now_ms,
-            )?;
+            if self.profile(profile_id).is_some() {
+                self.lock_profile_vault_escrow(
+                    profile_id,
+                    amount_cents,
+                    LedgerKind::LotSettlement,
+                    Some(lot.id.clone()),
+                    "Lot bid escrow",
+                    now_ms,
+                )?;
+            } else {
+                self.debit_venue_wallet(
+                    profile_id,
+                    domain::enums::Wallet::Vault,
+                    amount_cents,
+                    LedgerKind::LotSettlement,
+                    Some(lot.id.clone()),
+                    "Lot bid escrow",
+                    now_ms,
+                )?;
+            }
             if let Some(prev) = &previous
                 && prev.status == LotBidStatus::Active
             {
@@ -145,6 +168,9 @@ impl crate::world::World {
             stored.extensions = stored.extensions.saturating_add(1);
         }
         self.lots.lots.insert(lot_id.to_string(), stored.clone());
+        if self.profile(profile_id).is_some() {
+            self.record_profile_action(profile_id, "lot_bid");
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(stored)
     }
@@ -174,11 +200,14 @@ impl crate::world::World {
         lot_id: &str,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
+        if let Some(profile) = self.profile(profile_id) {
+            if profile.retired {
+                return Err(WorldError::ProfileRetired);
+            }
+        } else if profile_id.trim().is_empty()
+            || !self.venue_accounts.accounts.contains_key(profile_id)
+        {
+            return Err(WorldError::ProfileNotFound);
         }
         let lot = self
             .lots
@@ -216,11 +245,7 @@ impl crate::world::World {
                 (price, true)
             }
         };
-        let balance = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let balance = self.venue_balance(profile_id, domain::enums::Wallet::Vault);
         if balance < price_cents {
             return Err(WorldError::InsufficientFunds {
                 required_cents: price_cents,

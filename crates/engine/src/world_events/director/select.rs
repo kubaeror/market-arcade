@@ -1,6 +1,8 @@
 //! Director flash/macro selection, event starts and slot execution.
 
-use super::{fire_chance_bps_for_difficulty, macro_weight, pick_weighted};
+use super::{
+    fire_chance_bps_for_difficulty, flash_weight_for_regime, macro_weight_for_regime, pick_weighted,
+};
 
 use domain::rng::StreamRng;
 
@@ -203,13 +205,14 @@ impl World {
                 .iter()
                 .any(|t| self.macro_available(&t.id, now_ms));
         if choose_macro {
+            let sim_regime = self.sim_regime_label();
             let candidates: Vec<(String, i64)> = self
                 .world_events
                 .content
                 .macro_events
                 .iter()
                 .filter(|t| self.macro_available(&t.id, now_ms))
-                .map(|t| (t.id.clone(), macro_weight(&t.kind)))
+                .map(|t| (t.id.clone(), macro_weight_for_regime(&t.kind, &sim_regime)))
                 .collect();
             let id = pick_weighted(&mut rng, &candidates)?;
             let template = self.world_events.content.macro_event(&id)?.clone();
@@ -220,22 +223,14 @@ impl World {
         if active_flash >= 3 {
             return None;
         }
-        let regime = self.market_regime_label().to_string();
+        let regime = self.sim_regime_label();
         let candidates: Vec<(String, i64)> = self
             .world_events
             .content
             .flash_events
             .iter()
             .filter(|t| self.flash_available(&t.id, now_ms))
-            .map(|t| {
-                let favored = t.favored_regimes.iter().any(|r| r == &regime);
-                let weight = if favored {
-                    t.weight_bps.saturating_mul(2)
-                } else {
-                    t.weight_bps.max(1)
-                };
-                (t.id.clone(), weight.max(1))
-            })
+            .map(|t| (t.id.clone(), flash_weight_for_regime(t, &regime).max(1)))
             .collect();
         let id = pick_weighted(&mut rng, &candidates)?;
         let template = self.world_events.content.flash(&id)?.clone();

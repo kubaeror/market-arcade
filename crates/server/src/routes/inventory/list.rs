@@ -13,7 +13,7 @@ use axum::http::HeaderMap;
 
 use crate::dto::inventory::InventoryResponse;
 use crate::error::ApiError;
-use crate::routes::market::{mutation_claims, verified_owner};
+use crate::routes::market::{mutation_claims, verified_read_owner};
 use crate::state::AppState;
 
 use entries::build_response;
@@ -32,7 +32,7 @@ pub async fn inventory(
     let claims = mutation_claims(&state, &headers)?;
     let parsed = parse_query(&query)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     Ok(Json(build_response(&state, &world, &owner, &parsed)))
 }
 
@@ -50,6 +50,6 @@ pub async fn inventory_groups(
     let claims = mutation_claims(&state, &headers)?;
     let parsed = parse_query(&query)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     Ok(Json(build_response(&state, &world, &owner, &parsed)))
 }

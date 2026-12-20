@@ -241,6 +241,7 @@ async fn bootstrap_inner(
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
+        catchup_task: Arc::new(Mutex::new(None)),
     })
 }
 

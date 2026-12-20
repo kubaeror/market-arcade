@@ -8,7 +8,9 @@ use serde::Deserialize;
 use crate::dto::inventory::WatchlistResponse;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
-use crate::routes::market::{broadcast_market_revision, mutation_claims, verified_owner};
+use crate::routes::market::{
+    broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
+};
 use crate::state::AppState;
 
 /// Request body for watchlist toggle/set.
@@ -27,7 +29,7 @@ async fn watchlist_list(
 ) -> Result<Json<WatchlistResponse>, ApiError> {
     let claims = mutation_claims(state, headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let items = world.profile_watchlist(&owner).map_err(ApiError::from)?;
     Ok(Json(WatchlistResponse {
         revision: world.revision,
@@ -46,7 +48,7 @@ async fn watchlist_toggle(
     let claims = mutation_claims(state, headers)?;
     let (toggle, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let toggle = world
             .set_profile_watchlist(&owner, &request.sku, request.watched)
             .map_err(ApiError::from)?;

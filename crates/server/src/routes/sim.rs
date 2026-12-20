@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::routes::market::{
-    broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
+    broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
 };
 use crate::state::AppState;
 
@@ -27,7 +27,7 @@ async fn get_offline_report(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let report = world.latest_offline_report(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -43,7 +43,7 @@ async fn ack_offline_report(
     let claims = mutation_claims(&state, &headers)?;
     let (report, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let report = world.ack_offline_report(&owner);
         (report, world.revision, world.world_time_ms)
     };
@@ -59,9 +59,8 @@ async fn ack_offline_report(
     })))
 }
 
-async fn get_regime(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn get_regime(State(state): State<AppState>) -> Json<Value> {
     let world = state.world.lock().await;
-    let _ = optional_viewer(&state, &headers, &world);
     Json(json!({
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,

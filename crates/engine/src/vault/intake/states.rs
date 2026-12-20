@@ -56,6 +56,38 @@ impl crate::world::World {
         mul_div_sat(base_micro, demand, 10_000).max(1_000_000)
     }
 
+    fn emit_intake_transition_signals(
+        &mut self,
+        sku: &str,
+        old: IntakeState,
+        new_state: IntakeState,
+        now_ms: i64,
+    ) {
+        let _ = now_ms;
+        let strength = match new_state {
+            IntakeState::Open => 2_500,
+            IntakeState::Limited => 5_000,
+            IntakeState::Full => 8_000,
+            IntakeState::Reopening => 3_500,
+        };
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(sku.to_string()),
+            qty: 0,
+            gross_cents: 0,
+            side: None,
+            source: format!("vault_intake_{}", new_state.as_str()),
+            strength_bps: strength,
+        });
+        if new_state == IntakeState::Full {
+            self.emit_mib(MibSignal::AttentionSignal {
+                sku: Some(sku.to_string()),
+                score_bps: 8_000,
+                reason: "vault_overflow".to_string(),
+                related_id: Some(format!("{}->{}", old.as_str(), new_state.as_str())),
+            });
+        }
+    }
+
     /// Applies one intake state transition and emits MIB signals.
     fn apply_intake_transition(&mut self, sku: &str, new_state: IntakeState, now_ms: i64) {
         let Some(old) = self.vault.skus.get(sku).map(|state| state.intake_state) else {
@@ -200,47 +232,136 @@ impl crate::world::World {
 
     /// Refreshes all intake states and aggregated category states at `now_ms`.
     /// Returns the transitions applied (for tests and MIB inspection).
+    #[allow(clippy::too_many_lines)]
     pub fn refresh_vault_intake_states(&mut self, now_ms: i64) -> Vec<IntakeTransition> {
         let statuses = self.vault_all_category_statuses();
-        let skus: Vec<(String, String)> = self
-            .vault
-            .skus
-            .keys()
-            .filter_map(|sku| {
-                let category = self.catalog.sku(sku)?.category.clone();
-                Some((sku.clone(), category))
-            })
-            .collect();
-        let mut transitions = Vec::new();
-        for (sku, category) in skus {
-            let Some(status) = statuses.get(&category) else {
-                continue;
-            };
-            if let Some(transition) = self.refresh_vault_intake_sku_cached(&sku, now_ms, status) {
-                transitions.push(transition);
+        let min_duration = i64::try_from(self.rules.vault.intake.states.state_min_duration_ms)
+            .unwrap_or(3_600_000)
+            .max(0);
+        let warning =
+            i64::try_from(self.rules.vault.intake.step_down.warning_threshold_bps).unwrap_or(5_000);
+        let resume_bps =
+            i64::try_from(self.rules.vault.intake.states.resume_threshold_bps).unwrap_or(8_000);
+        let reserve_ratio = mul_div_sat(
+            self.vault.house.treasury.reserve_cents.max(0),
+            10_000,
+            self.vault.house.treasury.target_cents.max(1),
+        );
+        let k_soft = i64::try_from(self.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
+        let k_hard = i64::try_from(self.rules.vault.intake.k_hard_bps).unwrap_or(20_000);
+        let mut transitions: Vec<IntakeTransition> = Vec::new();
+        let mut flags: BTreeMap<String, (bool, bool, bool, bool)> = BTreeMap::new();
+        {
+            let catalog = &self.catalog;
+            let stock_units = &self.vault.stock_units;
+            let skus = &mut self.vault.skus;
+            for (sku, state) in skus.iter_mut() {
+                let Some(meta) = catalog.sku(sku) else {
+                    continue;
+                };
+                let Some(category_status) = statuses.get(&meta.category) else {
+                    continue;
+                };
+                let current = state.intake_state;
+                let since = state.state_since_ms;
+                let stock = stock_units.get(sku).copied().unwrap_or(0);
+                let target_micro = state.target_units_micro.max(1_000_000);
+                let soft =
+                    u64::try_from((mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1))
+                        .unwrap_or(1);
+                let hard = u64::try_from(
+                    (mul_div_sat(target_micro, k_hard, 10_000) / 1_000_000)
+                        .max(1)
+                        .max(i64::try_from(soft).unwrap_or(1)),
+                )
+                .unwrap_or(soft.saturating_add(1))
+                .max(soft.saturating_add(1));
+                let elapsed = now_ms.saturating_sub(since);
+                let resume_threshold =
+                    mul_div_sat(i64::try_from(soft).unwrap_or(1), resume_bps, 10_000).max(0);
+                let next = match current {
+                    IntakeState::Open => {
+                        if stock >= hard || category_status.at_cap {
+                            IntakeState::Full
+                        } else if stock >= soft
+                            || category_status.near_cap
+                            || reserve_ratio < warning
+                        {
+                            IntakeState::Limited
+                        } else {
+                            IntakeState::Open
+                        }
+                    }
+                    IntakeState::Limited => {
+                        if stock >= hard || category_status.at_cap {
+                            IntakeState::Full
+                        } else if stock < soft
+                            && !category_status.near_cap
+                            && elapsed >= min_duration
+                        {
+                            IntakeState::Open
+                        } else {
+                            IntakeState::Limited
+                        }
+                    }
+                    IntakeState::Full => {
+                        if stock >= hard || category_status.at_cap {
+                            IntakeState::Full
+                        } else if i64::try_from(stock).unwrap_or(i64::MAX) <= resume_threshold
+                            && elapsed >= min_duration
+                        {
+                            IntakeState::Reopening
+                        } else {
+                            IntakeState::Full
+                        }
+                    }
+                    IntakeState::Reopening => {
+                        if stock >= hard || category_status.at_cap {
+                            IntakeState::Full
+                        } else if stock <= soft && elapsed >= min_duration {
+                            IntakeState::Open
+                        } else {
+                            IntakeState::Reopening
+                        }
+                    }
+                };
+                if next != current {
+                    state.intake_state = next;
+                    state.state_since_ms = now_ms;
+                    transitions.push(IntakeTransition {
+                        sku: sku.clone(),
+                        from: current,
+                        to: next,
+                    });
+                }
+                let entry = if let Some(entry) = flags.get_mut(&meta.category) {
+                    entry
+                } else {
+                    flags
+                        .entry(meta.category.clone())
+                        .or_insert((true, false, false, false))
+                };
+                match next {
+                    IntakeState::Limited => {
+                        entry.1 = true;
+                        entry.0 = false;
+                    }
+                    IntakeState::Reopening => {
+                        entry.2 = true;
+                        entry.0 = false;
+                    }
+                    IntakeState::Full => {}
+                    IntakeState::Open => entry.0 = false,
+                }
             }
         }
-        // Derive category states in one pass over SKU states.
-        let mut flags: BTreeMap<String, (bool, bool, bool, bool)> = BTreeMap::new();
-        for (sku, state) in &self.vault.skus {
-            let Some(meta) = self.catalog.sku(sku) else {
-                continue;
-            };
-            let entry = flags
-                .entry(meta.category.clone())
-                .or_insert((true, false, false, false));
-            match state.intake_state {
-                IntakeState::Limited => {
-                    entry.1 = true;
-                    entry.0 = false;
-                }
-                IntakeState::Reopening => {
-                    entry.2 = true;
-                    entry.0 = false;
-                }
-                IntakeState::Full => {}
-                IntakeState::Open => entry.0 = false,
-            }
+        for transition in &transitions {
+            self.emit_intake_transition_signals(
+                &transition.sku,
+                transition.from,
+                transition.to,
+                now_ms,
+            );
         }
         let previous: BTreeMap<String, IntakeState> = self.vault.category_states.clone();
         for (category, status) in statuses {

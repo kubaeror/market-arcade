@@ -13,7 +13,9 @@ use crate::dto::market::{
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
-use crate::routes::market::{broadcast_market_revision, mutation_claims, verified_owner};
+use crate::routes::market::{
+    broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
+};
 use crate::state::{AppState, now_ms};
 
 /// `POST /api/market/orders/preview` — requires active session cookie; does
@@ -28,8 +30,8 @@ pub async fn preview_order(
     ApiJson(request): ApiJson<OrderRequest>,
 ) -> Result<Json<OrderPreviewResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = world
         .preview_order(&owner, &request)
         .map_err(ApiError::from)?;
@@ -55,7 +57,7 @@ pub async fn place_order(
     let now = now_ms();
     let (outcome, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let outcome = world
             .place_order(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -87,7 +89,7 @@ pub async fn cancel_order(
     let now = now_ms();
     let (outcome, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let outcome = world
             .cancel_order(&owner, &order_id, now)
             .map_err(ApiError::from)?;
@@ -133,7 +135,7 @@ pub async fn my_orders(
         }
     };
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let items = world.orders_for_owner(&owner, filter);
     let ladders = world.ladders_for_owner(&owner);
     let icebergs = world.icebergs_for_owner(&owner);

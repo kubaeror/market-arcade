@@ -356,7 +356,9 @@ impl crate::world::World {
                 crate::progression::armory::XP_VAULT_TRADE,
                 now_ms,
             );
-            if let Ok(contact) = domain::enums::ContactId::parse(&quote.desk.contact) {
+            if self.profile(profile_id).is_some()
+                && let Ok(contact) = domain::enums::ContactId::parse(&quote.desk.contact)
+            {
                 crate::progression::contacts::grant_service_trust(
                     self,
                     profile_id,
@@ -390,7 +392,9 @@ impl crate::world::World {
             let overflow = self.otc.trades.len() - 500;
             self.otc.trades.drain(0..overflow);
         }
-        let _ = self.refresh_profile_inventory_fvm(profile_id);
+        if self.profile(profile_id).is_some() {
+            let _ = self.refresh_profile_inventory_fvm(profile_id);
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(OtcExecution {
             trade: record,

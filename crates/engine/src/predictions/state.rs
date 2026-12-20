@@ -78,6 +78,18 @@ pub struct PredictionResolveParams {
     pub event_kind: Option<String>,
     #[serde(default)]
     pub rank: Option<u32>,
+    /// Snapshot of the exact Armory rotation index targeted at creation.
+    #[serde(default)]
+    pub armory_rotation_index: Option<u32>,
+    /// Snapshot of the league week index targeted at creation.
+    #[serde(default)]
+    pub league_week_index: Option<u64>,
+    /// Snapshot of the observation/resolution window end.
+    #[serde(default)]
+    pub window_end_ms: Option<i64>,
+    /// Source classifier snapshot tag (`sim_regime` for the simulation regime).
+    #[serde(default)]
+    pub regime_source: Option<String>,
 }
 
 /// One price point in a market's bounded history.
@@ -321,6 +333,18 @@ pub struct PredictionsState {
     pub resolved_markets: u64,
     #[serde(default)]
     pub void_markets: u64,
+    /// Cumulative payouts funded by reserved house bankroll.
+    #[serde(default)]
+    pub total_house_payouts_cents: i64,
+    /// Cumulative residual pool cash returned/booked to House Treasury.
+    #[serde(default)]
+    pub total_pool_residual_cents: i64,
+    /// Cumulative unused bankroll released back to House Treasury.
+    #[serde(default)]
+    pub total_bankroll_released_cents: i64,
+    /// Cumulative obligations that could not be paid due to shortfall.
+    #[serde(default)]
+    pub total_unpaid_cents: i64,
 }
 
 const fn one() -> u64 {

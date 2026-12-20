@@ -43,6 +43,9 @@ pub struct NewsArticle {
     pub gazette_issue: Option<u64>,
     #[serde(default)]
     pub is_rumor: bool,
+    /// Regime-driven editorial tone label (calm/bull/euphoria/fear/crash/recovery).
+    #[serde(default)]
+    pub tone: String,
 }
 
 /// One entry in a live wire feed.

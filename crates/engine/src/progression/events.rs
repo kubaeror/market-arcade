@@ -264,6 +264,9 @@ impl World {
         if self.profile(profile_id).is_none() {
             return;
         }
+        if event.kind != ObjectiveKind::LeagueJoin {
+            self.record_profile_action(profile_id, "progress");
+        }
         self.enrich_event(&mut event);
         let at_ms = event.at_ms.unwrap_or(self.world_time_ms);
         if let Ok(state) = self.ensure_progression_mut(profile_id) {

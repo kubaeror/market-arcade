@@ -163,6 +163,9 @@ pub struct World {
     /// Chunked offline catch-up progress while catching up (Task 11).
     #[serde(default)]
     pub catchup_progress: Option<crate::sim::catchup::CatchupProgress>,
+    /// Last tick index processed by the simulation watchlist alert hook.
+    #[serde(default)]
+    pub last_watchlist_tick: Option<u64>,
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
     #[serde(default)]
     pub catalog: CatalogIndex,

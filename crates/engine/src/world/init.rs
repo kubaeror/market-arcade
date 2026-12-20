@@ -219,6 +219,12 @@ pub struct ActiveSession {
     /// Catch-up placeholder flag (Task 11 fills real catch-up).
     #[serde(default)]
     pub catching_up: bool,
+    /// Profile actions recorded during this session.
+    #[serde(default)]
+    pub action_count: u64,
+    /// Last recorded action kind for session diagnostics.
+    #[serde(default)]
+    pub last_action_kind: Option<String>,
 }
 
 /// Summary returned by [`World::advance_online_to`] and friends.
@@ -401,6 +407,7 @@ pub fn initialize_new_world(
         office: OfficeState::default(),
         offline_reports: BTreeMap::new(),
         catchup_progress: None,
+        last_watchlist_tick: None,
         catalog: catalog_index,
         suppress_progression_mib: false,
     };

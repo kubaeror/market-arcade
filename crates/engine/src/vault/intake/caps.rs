@@ -253,6 +253,7 @@ impl crate::world::World {
 
     /// Computes all category cap statuses in a single pass over catalog SKUs.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn vault_all_category_statuses(&self) -> BTreeMap<String, CategoryCapStatus> {
         #[derive(Default)]
         #[allow(clippy::struct_excessive_bools)]
@@ -267,14 +268,29 @@ impl crate::world::World {
         let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
         let mut stock_fvm_total = 0i64;
         for (sku, meta) in &self.catalog.skus {
-            let entry = acc.entry(meta.category.clone()).or_insert_with(|| Acc {
-                all_full: true,
-                ..Acc::default()
-            });
+            let entry = if let Some(entry) = acc.get_mut(&meta.category) {
+                entry
+            } else {
+                acc.entry(meta.category.clone()).or_insert_with(|| Acc {
+                    all_full: true,
+                    ..Acc::default()
+                })
+            };
             entry.any_identified = true;
             let stock = self.vault.stock_units.get(sku).copied().unwrap_or(0);
             entry.units = entry.units.saturating_add(stock);
-            let unit_fvm = self.sku_fvm_cents(sku).max(1);
+            let unit_fvm = self
+                .market
+                .skus
+                .get(sku)
+                .map(|state| state.fvm_cents.max(1))
+                .or_else(|| {
+                    self.market
+                        .seeds
+                        .get(sku)
+                        .map(|seed| seed.seed_price_cents.max(1))
+                })
+                .unwrap_or(1);
             let fvm = i64::try_from(stock)
                 .unwrap_or(i64::MAX)
                 .saturating_mul(unit_fvm);

@@ -558,21 +558,33 @@ impl crate::world::World {
         }
     }
 
-    /// Credits or debits a non-profile bot actor's internal cash account
-    /// (placeholder until Task 11 bot wallets land).
+    /// Credits or debits a non-profile actor's Market cash account. The
+    /// canonical finite wallet is `venue_accounts`; `market.actor_cash` is kept
+    /// as a synchronized mirror for matching/escrow code and legacy snapshots.
     pub fn adjust_actor_cash(&mut self, actor_id: &str, delta_cents: i64) -> i64 {
-        let entry = self
-            .market
-            .actor_cash
-            .entry(actor_id.to_string())
-            .or_insert(0);
-        *entry = entry.saturating_add(delta_cents);
-        *entry
+        let next = if let Some(account) = self.venue_accounts.accounts.get_mut(actor_id) {
+            account.market_cents = account.market_cents.saturating_add(delta_cents);
+            account.market_cents
+        } else {
+            let entry = self
+                .market
+                .actor_cash
+                .entry(actor_id.to_string())
+                .or_insert(0);
+            *entry = entry.saturating_add(delta_cents);
+            *entry
+        };
+        self.market.actor_cash.insert(actor_id.to_string(), next);
+        next
     }
 
-    /// Non-profile actor cash balance.
+    /// Non-profile actor Market cash balance (venue account when present,
+    /// otherwise the synchronized matching mirror).
     #[must_use]
     pub fn actor_cash(&self, actor_id: &str) -> i64 {
+        if let Some(account) = self.venue_accounts.accounts.get(actor_id) {
+            return account.market_cents;
+        }
         self.market.actor_cash.get(actor_id).copied().unwrap_or(0)
     }
 }

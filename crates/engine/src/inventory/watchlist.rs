@@ -1,3 +1,5 @@
+#![allow(clippy::wildcard_imports)]
+
 //! Per-profile SKU watchlist state (Task 6 R8; price alerts arrive in Task 11).
 
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,7 @@ impl crate::world::World {
             profile.watchlist.remove(sku);
         }
         let items: Vec<String> = profile.watchlist.iter().cloned().collect();
+        self.record_profile_action(profile_id, "watchlist");
         self.revision = self.revision.saturating_add(1);
         Ok(WatchlistToggleResult {
             sku: sku.to_string(),

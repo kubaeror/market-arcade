@@ -172,6 +172,7 @@ impl crate::world::World {
             event.at_ms = Some(now_ms);
             self.record_progress_event(owner_id, event);
         }
+        self.prune_terminal_orders();
         self.revision = self.revision.saturating_add(1);
         Ok(PlaceOrderOutcome {
             order: crate::market::book::order_view(&order),

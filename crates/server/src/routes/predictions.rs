@@ -15,6 +15,7 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
+    verified_read_owner,
 };
 use crate::state::{AppState, now_ms};
 
@@ -182,7 +183,7 @@ async fn my_positions(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let items = world.prediction_positions(&owner);
     let total = items.len();
     let value = world.prediction_position_value_cents(&owner);
@@ -201,10 +202,11 @@ async fn preview_trade(
     ApiJson(request): ApiJson<PredictionTradeRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let now = now_ms();
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = world
-        .preview_prediction_trade(&owner, &request)
+        .preview_prediction_trade_at(&owner, &request, now)
         .map_err(ApiError::from)?;
     Ok(Json(json!({
         "revision": world.revision,
@@ -222,7 +224,7 @@ async fn execute_trade(
     let now = now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .execute_prediction_trade(&owner, &request, now)
             .map_err(ApiError::from)?;

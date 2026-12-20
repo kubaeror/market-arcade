@@ -5,11 +5,20 @@ use std::collections::BTreeMap;
 
 use crate::world::World;
 
+/// Bounded history of ended promo ids retained per profile watchlist.
+const MAX_ENDED_PROMO_HISTORY: usize = 64;
+
 impl World {
     /// Checks profile watchlists and creates price/promo alerts. Runs on
     /// ticks and catch-up; deterministic and bounded.
     #[allow(clippy::too_many_lines)]
     pub fn on_sim_watchlist_tick(&mut self, tick_end_ms: i64) {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        if self.last_watchlist_tick == Some(tick_index) {
+            return;
+        }
+        self.last_watchlist_tick = Some(tick_index);
         let profile_ids: Vec<String> = self
             .profiles
             .iter()
@@ -101,7 +110,29 @@ impl World {
                     ));
                 }
             }
-            if alerts.is_empty() && new_prices == last_prices && new_seen == seen_promos {
+            // Keep every currently active promo id plus a bounded,
+            // deterministic history of recently ended promo ids. Prune on
+            // every tick even when no new alert fires.
+            let active_ids: std::collections::BTreeSet<&str> =
+                promos.iter().map(|promo| promo.id.as_str()).collect();
+            let mut active_seen: Vec<String> = new_seen
+                .iter()
+                .filter(|id| active_ids.contains(id.as_str()))
+                .cloned()
+                .collect();
+            let mut ended: Vec<String> = new_seen
+                .iter()
+                .filter(|id| !active_ids.contains(id.as_str()))
+                .cloned()
+                .collect();
+            if ended.len() > MAX_ENDED_PROMO_HISTORY {
+                ended.drain(0..ended.len() - MAX_ENDED_PROMO_HISTORY);
+            }
+            active_seen.extend(ended);
+            active_seen.sort();
+            active_seen.dedup();
+            let pruned_seen: std::collections::BTreeSet<String> = active_seen.into_iter().collect();
+            if alerts.is_empty() && new_prices == last_prices && pruned_seen == seen_promos {
                 continue;
             }
             let world_time_ms = self.world_time_ms;
@@ -110,10 +141,7 @@ impl World {
                     profile.push_notification(tick_end_ms, world_time_ms, &kind, &title, &message);
                 }
                 profile.watchlist_last_price_cents = new_prices;
-                profile.watchlist_seen_promos = new_seen;
-                profile
-                    .watchlist_seen_promos
-                    .retain(|id| promos.iter().any(|promo| promo.id == *id) || id.len() < 200);
+                profile.watchlist_seen_promos = pruned_seen;
             }
             changed = true;
         }

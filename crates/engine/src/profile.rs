@@ -256,6 +256,15 @@ pub struct Profile {
     /// Certifications requested during `certification_day`.
     #[serde(default)]
     pub certifications_today: u32,
+    /// Game week index for `action_week_count`.
+    #[serde(default)]
+    pub action_week: u64,
+    /// Real profile actions recorded during `action_week`.
+    #[serde(default)]
+    pub action_week_count: u64,
+    /// Lifetime real profile action count (session/league diagnostics).
+    #[serde(default)]
+    pub action_total: u64,
     /// Per-profile journal/notification id counter.
     #[serde(default = "one")]
     pub next_entry_id: u64,

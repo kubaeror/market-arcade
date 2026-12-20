@@ -82,7 +82,7 @@ pub(crate) fn mutation_claims(
 /// Returns structured `no_active_session`, `session_mismatch`,
 /// `profile_retired` or `unauthorized` errors.
 pub(crate) fn verified_owner(
-    world: &World,
+    world: &mut World,
     claims: &crate::session::SessionClaims,
 ) -> Result<String, ApiError> {
     let profile = verify_session(world, claims)?;
@@ -97,6 +97,21 @@ pub(crate) fn verified_owner(
             "Offline catch-up is still in progress; retry shortly",
         ));
     }
+    Ok(profile.id.clone())
+}
+
+/// Verifies session ownership for read-only endpoints. Unlike mutations,
+/// reads remain available while deferred offline catch-up is running.
+///
+/// # Errors
+///
+/// Returns structured `no_active_session`, `session_mismatch`,
+/// `profile_retired` or `unauthorized` errors.
+pub(crate) fn verified_read_owner(
+    world: &World,
+    claims: &crate::session::SessionClaims,
+) -> Result<String, ApiError> {
+    let profile = verify_session(world, claims)?;
     Ok(profile.id.clone())
 }
 

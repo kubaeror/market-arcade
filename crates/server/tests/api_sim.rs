@@ -210,3 +210,185 @@ async fn catchup_engine_matches_live_x1_through_server_state_helpers() {
         caught.to_snapshot_value().expect("caught")
     );
 }
+
+#[tokio::test]
+async fn catchup_gates_concurrent_session_ops_while_reads_stay_available() {
+    let (app, state) = test_app(83).await;
+    let alice = create_profile(&app, "Concurrent Alice", "standard").await;
+    let (cookie, selected) = select_profile(&app, &alice, false).await;
+    let session_id = selected["session"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    {
+        let mut world = state.world.lock().await;
+        let session = world.active_session.as_mut().expect("active session");
+        session.catching_up = true;
+        world.catchup_progress = Some(engine::sim::catchup::CatchupProgress {
+            profile_id: alice.clone(),
+            session_id: session_id.clone(),
+            start_world_ms: world.world_time_ms,
+            target_world_time_ms: world.world_time_ms + 20 * world.rules.tick_ms,
+            total_ticks: 20,
+            processed_ticks: 4,
+            ..Default::default()
+        });
+    }
+    for uri in [
+        "/api/credit",
+        "/api/credit/loan",
+        "/api/credit/collateral",
+        "/api/predictions/positions",
+        "/api/offline-report",
+    ] {
+        let response = get_cookie(&app, uri, &cookie).await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{uri}: {:?}",
+            response.json
+        );
+    }
+    let leave = post(&app, "/api/session/leave", Some(&cookie), json!({})).await;
+    assert_eq!(leave.status, StatusCode::CONFLICT, "{:?}", leave.json);
+    assert_eq!(leave.json["error"]["code"], "catching_up");
+    let reselect = post(
+        &app,
+        "/api/session/select",
+        None,
+        json!({"profile_id": alice, "replace": true}),
+    )
+    .await;
+    assert_eq!(reselect.status, StatusCode::CONFLICT, "{:?}", reselect.json);
+    assert_eq!(reselect.json["error"]["code"], "catching_up");
+    let speed = post(&app, "/api/world/speed", Some(&cookie), json!({"speed": 5})).await;
+    assert_eq!(speed.status, StatusCode::CONFLICT);
+    assert_eq!(speed.json["error"]["code"], "catching_up");
+    let borrow = post(
+        &app,
+        "/api/credit/borrow",
+        Some(&cookie),
+        json!({"principal_cents": 100}),
+    )
+    .await;
+    assert_eq!(borrow.status, StatusCode::CONFLICT);
+    assert_eq!(borrow.json["error"]["code"], "catching_up");
+    let redeem = post(
+        &app,
+        "/api/codes/redeem",
+        Some(&cookie),
+        json!({"code": "nope"}),
+    )
+    .await;
+    assert_eq!(redeem.status, StatusCode::CONFLICT);
+    assert_eq!(redeem.json["error"]["code"], "catching_up");
+    {
+        let world = state.world.lock().await;
+        let active = world.active_session.as_ref().expect("still active");
+        assert_eq!(active.id, session_id);
+        assert!(active.catching_up);
+        assert_eq!(
+            world
+                .catchup_progress
+                .as_ref()
+                .map(|progress| progress.session_id.as_str()),
+            Some(session_id.as_str())
+        );
+    }
+    {
+        let mut world = state.world.lock().await;
+        world.active_session.as_mut().expect("active").catching_up = false;
+        world.catchup_progress = None;
+    }
+    let leave = post(&app, "/api/session/leave", Some(&cookie), json!({})).await;
+    assert_eq!(leave.status, StatusCode::OK, "{:?}", leave.json);
+}
+
+#[tokio::test]
+async fn server_mutations_record_session_actions_and_catchup_progress_is_throttled() {
+    let (app, state) = test_app(84).await;
+    let alice = create_profile(&app, "Action Alice", "standard").await;
+    let (cookie, selected) = select_profile(&app, &alice, false).await;
+    assert_eq!(selected["session"]["action_count"], 0);
+    let sku = {
+        let world = state.world.lock().await;
+        world
+            .catalog
+            .skus
+            .keys()
+            .find(|sku| world.catalog.sku(sku).is_some_and(|meta| meta.stackable))
+            .cloned()
+            .expect("sku")
+    };
+    let watch = post(
+        &app,
+        "/api/watchlist",
+        Some(&cookie),
+        json!({"sku": sku, "watched": true}),
+    )
+    .await;
+    assert_eq!(watch.status, StatusCode::OK, "{:?}", watch.json);
+    let status = send(&app, Method::GET, "/api/world/status", None, None).await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert!(
+        status.json["active_session"]["action_count"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+    let profile_actions = {
+        let world = state.world.lock().await;
+        world.profile(&alice).expect("profile").action_total
+    };
+    assert!(profile_actions >= 1);
+
+    let leave = post(&app, "/api/session/leave", Some(&cookie), json!({})).await;
+    assert_eq!(leave.status, StatusCode::OK, "{:?}", leave.json);
+    let tick_ms = state.world.lock().await.rules.tick_ms;
+    let target_ticks = 120i64;
+    let now = server::state::now_ms();
+    {
+        let mut world = state.world.lock().await;
+        world.last_clock_real_ms = now - target_ticks * tick_ms;
+    }
+    let mut rx = state.events.subscribe();
+    let selected = post(
+        &app,
+        "/api/session/select",
+        None,
+        json!({"profile_id": alice, "replace": true}),
+    )
+    .await;
+    assert_eq!(selected.status, StatusCode::OK, "{:?}", selected.json);
+    assert_eq!(selected.json["session"]["catching_up"], true);
+    let mut progress_instants = Vec::new();
+    let mut completed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        let Ok(event) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await else {
+            break;
+        };
+        let Ok(event) = event else { continue };
+        if event["type"] == "catchup_progress" {
+            progress_instants.push(std::time::Instant::now());
+        }
+        if event["type"] == "session" && event["reason"] == "catchup_completed" {
+            completed = true;
+            break;
+        }
+    }
+    assert!(completed, "catch-up task did not finish");
+    for pair in progress_instants.windows(2) {
+        assert!(
+            pair[1].duration_since(pair[0]) >= Duration::from_millis(200),
+            "catchup_progress broadcasts exceeded 4 Hz throttle"
+        );
+    }
+    let report = get_cookie(
+        &app,
+        "/api/offline-report",
+        &common::session_cookie(&selected.headers).expect("cookie"),
+    )
+    .await;
+    assert_eq!(report.status, StatusCode::OK, "{:?}", report.json);
+}

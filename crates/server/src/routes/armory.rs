@@ -139,7 +139,7 @@ async fn buy_pass(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let pass = engine::progression::armory::buy_armory_pass(&mut world, &owner, now)
             .map_err(ApiError::from)?;
         let passes = world.armory_passes_view(&owner);
@@ -175,7 +175,7 @@ async fn redeem(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = engine::progression::armory::redeem_armory_offer(&mut world, &owner, &id, now)
             .map_err(ApiError::from)?;
         (result, world.revision, world.world_time_ms)

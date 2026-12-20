@@ -152,11 +152,48 @@ pub(super) fn validate_and_quote(
     profile_id: &str,
     request: &ExchangeOfferRequest,
 ) -> Result<ValidatedRequest, WorldError> {
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
+    validate_and_quote_inner(world, profile_id, request, false)
+}
+
+/// Bot/actor variant: validates against a finite venue account instead of a
+/// profile, skipping contact-unlock gates while still enforcing finite cash,
+/// item locks/ownership, commission and partner auto-decisions.
+#[allow(clippy::too_many_lines)]
+pub(super) fn validate_and_quote_actor(
+    world: &crate::world::World,
+    actor_id: &str,
+    request: &ExchangeOfferRequest,
+) -> Result<ValidatedRequest, WorldError> {
+    validate_and_quote_inner(world, actor_id, request, true)
+}
+
+#[allow(clippy::too_many_lines)]
+fn validate_and_quote_inner(
+    world: &crate::world::World,
+    profile_id: &str,
+    request: &ExchangeOfferRequest,
+    actor_mode: bool,
+) -> Result<ValidatedRequest, WorldError> {
+    if actor_mode {
+        if world.profile(profile_id).is_some() {
+            let profile = world
+                .profile(profile_id)
+                .ok_or(WorldError::ProfileNotFound)?;
+            if profile.retired {
+                return Err(WorldError::ProfileRetired);
+            }
+        } else if profile_id.trim().is_empty()
+            || !world.venue_accounts.accounts.contains_key(profile_id)
+        {
+            return Err(WorldError::ProfileNotFound);
+        }
+    } else {
+        let profile = world
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
     }
     if request.profile_topup_cents < 0 || request.partner_topup_cents < 0 {
         return Err(WorldError::InvalidAmount(
@@ -175,7 +212,8 @@ pub(super) fn validate_and_quote(
         ));
     }
     let partner = resolve_partner(world, &request.partner_id, Some(profile_id))?;
-    if let Some(contact) = partner.contact
+    if !actor_mode
+        && let Some(contact) = partner.contact
         && !world.contact_level(profile_id, contact).1
     {
         return Err(WorldError::ContactLocked {
@@ -324,7 +362,7 @@ pub(super) fn validate_and_quote(
         .saturating_add(commission_cents)
         .saturating_sub(request.partner_topup_cents)
         .max(0);
-    let profile_balance = profile.balances.vault_cents;
+    let profile_balance = world.venue_balance(profile_id, Wallet::Vault);
     let partner_balance = world.venue_balance(&partner.actor_id, Wallet::Vault);
     let expires_at_ms = world
         .world_time_ms

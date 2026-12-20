@@ -313,7 +313,7 @@ async fn mark_message_read(
     let claims = mutation_claims(&state, &headers)?;
     let (marked, contact, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let marked = engine::progression::contacts::mark_contact_message_read(
             &mut world, &owner, contact_id, message_id,
         )

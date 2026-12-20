@@ -32,6 +32,7 @@ pub struct ArticleDraft {
     pub credibility_bps: Option<i64>,
     pub featured_items: Vec<String>,
     pub is_rumor: bool,
+    pub tone: Option<String>,
 }
 
 /// Strips HTML angle brackets, control characters and collapses whitespace so
@@ -169,6 +170,9 @@ impl World {
             wire_id: None,
             gazette_issue: None,
             is_rumor: draft.is_rumor,
+            tone: draft
+                .tone
+                .unwrap_or_else(|| self.sim_news_tone().to_string()),
         };
         self.world_events.articles.push(article.clone());
         if self.world_events.articles.len() > MAX_NEWS_ARTICLES {

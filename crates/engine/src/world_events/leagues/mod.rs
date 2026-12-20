@@ -134,6 +134,13 @@ impl World {
 
     pub(super) fn league_snapshot(&self, profile_id: &str, week: u64, now_ms: i64) -> WeekSnapshot {
         let net_worth = self.league_profile_net_worth_cents(profile_id);
+        let actions = self.profile(profile_id).map_or(0, |profile| {
+            if profile.action_week == week {
+                profile.action_week_count
+            } else {
+                0
+            }
+        });
         WeekSnapshot {
             week_index: week,
             snapshot_at_ms: now_ms,
@@ -142,19 +149,55 @@ impl World {
             liquidation_value_cents: self.league_liquidation_value_proxy_cents(profile_id),
             peak_net_worth_cents: net_worth,
             low_net_worth_cents: net_worth,
-            activity_actions: 0,
+            activity_actions: actions,
             stat_digest: self.league_activity_digest(profile_id),
         }
     }
 
-    /// Task 11 hook: records an explicit league action for a profile in the
-    /// current week (e.g. bot/actor action that does not emit a progression stat).
-    pub fn note_league_activity(&mut self, profile_id: &str, units: u64) {
+    /// Records a real profile action in profile/week state and active session
+    /// diagnostics. Honours configured inactivity thresholds by accumulating
+    /// exact counts rather than a boolean digest comparison.
+    pub fn record_profile_action(&mut self, profile_id: &str, kind: &str) {
+        self.record_profile_action_units(profile_id, kind, 1);
+    }
+
+    /// Records multiple action units for a profile.
+    pub fn record_profile_action_units(&mut self, profile_id: &str, kind: &str, units: u64) {
+        let units = units.max(1);
+        let week = crate::progression::time::week_index(self.world_time_ms);
+        let mut recorded_profile = false;
+        if let Some(profile) = self.profile_mut(profile_id) {
+            if profile.action_week != week {
+                profile.action_week = week;
+                profile.action_week_count = 0;
+            }
+            profile.action_week_count = profile.action_week_count.saturating_add(units);
+            profile.action_total = profile.action_total.saturating_add(units);
+            recorded_profile = true;
+        }
+        if recorded_profile
+            && let Some(session) = self.active_session.as_mut()
+            && session.profile_id == profile_id
+        {
+            session.action_count = session.action_count.saturating_add(units);
+            session.last_action_kind = Some(kind.to_string());
+        }
+        let digest = self.league_activity_digest(profile_id);
         if let Some(membership) = self.leagues.league.memberships.get_mut(profile_id)
             && let Some(snapshot) = membership.current.as_mut()
         {
-            snapshot.activity_actions = snapshot.activity_actions.saturating_add(units.max(1));
+            if snapshot.week_index != week {
+                snapshot.week_index = week;
+                snapshot.activity_actions = 0;
+                snapshot.stat_digest = digest;
+            }
+            snapshot.activity_actions = snapshot.activity_actions.saturating_add(units);
         }
+    }
+
+    /// Task 11 hook: records explicit league action units for a profile.
+    pub fn note_league_activity(&mut self, profile_id: &str, units: u64) {
+        self.record_profile_action_units(profile_id, "explicit", units);
     }
 
     /// Public helper to update the current week snapshot's activity stats for

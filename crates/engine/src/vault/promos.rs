@@ -206,6 +206,50 @@ impl crate::world::World {
         }
     }
 
+    /// Regime-adjusted clearance candidate weight. Fear/crash markets favor
+    /// clearing the deepest overstock, while bull/euphoria clear the smallest
+    /// overhang first; calm keeps the base overstock ranking.
+    #[must_use]
+    pub fn vault_promo_regime_weight_bps(
+        &self,
+        candidate: &crate::vault::meta::ClearanceCandidate,
+        regime: &str,
+    ) -> i64 {
+        let days = i64::try_from(candidate.days_of_supply)
+            .unwrap_or(i64::MAX)
+            .clamp(1, 365);
+        let stock = i64::try_from(candidate.stock_units)
+            .unwrap_or(i64::MAX)
+            .clamp(1, 10_000);
+        let base = 1_000i64
+            .saturating_add(days.saturating_mul(10))
+            .saturating_add(stock / 10);
+        match regime {
+            "fear" | "crash" => base
+                .saturating_mul(2)
+                .saturating_add(days.saturating_mul(days).min(200_000)),
+            "bull" | "euphoria" => {
+                (1_000_000i64 / days.saturating_mul(stock / 10 + 1).max(1)).max(1)
+            }
+            "recovery" => base.saturating_add(days.saturating_mul(5)),
+            _ => base,
+        }
+    }
+
+    /// Regime-adjusted clearance discount in bps (clamped 100..9000).
+    #[must_use]
+    pub fn vault_promo_regime_discount_bps(&self, base_discount_bps: i64, regime: &str) -> i64 {
+        let delta = match regime {
+            "fear" => 400,
+            "crash" => 700,
+            "recovery" => 200,
+            "bull" => -100,
+            "euphoria" => -200,
+            _ => 0,
+        };
+        base_discount_bps.saturating_add(delta).clamp(100, 9_000)
+    }
+
     /// Deterministic tick maintenance: creates at most one clearance promo
     /// from the best overstock/flood candidate when below `max_concurrent`.
     /// Returns the created promo, if any.
@@ -236,13 +280,25 @@ impl crate::world::World {
         let stock_range = &self.rules.promos.stock_limit_range;
         let min_qty = stock_range.first().copied().unwrap_or(5).max(1);
         let max_qty = stock_range.get(1).copied().unwrap_or(200).max(min_qty);
-        let candidate = candidates.iter().find(|candidate| {
-            self.vault
-                .skus
-                .get(&candidate.sku)
-                .and_then(|state| state.last_promo_at_ms)
-                .is_none_or(|last| now.saturating_sub(last) >= min_duration)
-        })?;
+        let sim_regime = self.sim_regime_label();
+        let candidate = candidates
+            .iter()
+            .filter(|candidate| {
+                self.vault
+                    .skus
+                    .get(&candidate.sku)
+                    .and_then(|state| state.last_promo_at_ms)
+                    .is_none_or(|last| now.saturating_sub(last) >= min_duration)
+            })
+            .max_by(|a, b| {
+                let wa = self.vault_promo_regime_weight_bps(a, &sim_regime);
+                let wb = self.vault_promo_regime_weight_bps(b, &sim_regime);
+                wa.cmp(&wb).then_with(|| b.sku.cmp(&a.sku))
+            })?;
+        let regime_discount = self.vault_promo_regime_discount_bps(
+            i64::try_from(candidate.suggested_discount_bps).unwrap_or(9_000),
+            &sim_regime,
+        );
         let serial = self.vault.next_promo_serial;
         let hash = splitmix64(
             self.seed
@@ -274,8 +330,8 @@ impl crate::world::World {
             id: format!("promo_{serial:08}"),
             kind: "clearance".to_string(),
             sku: candidate.sku.clone(),
-            discount_bps: candidate
-                .suggested_discount_bps
+            discount_bps: u64::try_from(regime_discount)
+                .unwrap_or(self.rules.promos.min_discount_bps)
                 .max(self.rules.promos.min_discount_bps)
                 .min(9_000),
             qty_limit,

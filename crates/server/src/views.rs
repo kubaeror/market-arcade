@@ -63,6 +63,7 @@ pub fn session_info(world: &World) -> Option<SessionInfo> {
         started_at_ms: session.started_at_ms,
         last_heartbeat_ms: session.last_heartbeat_ms,
         catching_up: session.catching_up,
+        action_count: session.action_count,
     })
 }
 

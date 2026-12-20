@@ -191,6 +191,42 @@ pub(super) fn macro_weight(kind: &str) -> i64 {
     }
 }
 
+/// Simulation `RegimeState` multiplier for macro event selection (bps).
+#[must_use]
+pub fn macro_regime_weight_bps(kind: &str, regime: &str) -> i64 {
+    match (regime, kind) {
+        ("fear" | "crash", "liquidity_squeeze" | "sale_influx") => 18_000,
+        ("fear" | "crash", "seasonal_demand_surge" | "fee_holiday") => 6_000,
+        ("bull" | "euphoria", "seasonal_demand_surge" | "sale_influx") => 16_000,
+        ("bull" | "euphoria", "liquidity_squeeze") => 7_000,
+        ("recovery", "fee_holiday" | "trade_hold_reform_fast") => 14_000,
+        ("calm", _) => 10_000,
+        _ => 9_000,
+    }
+}
+
+/// Macro event weight using the real simulation regime classifier.
+#[must_use]
+pub fn macro_weight_for_regime(kind: &str, regime: &str) -> i64 {
+    let base = macro_weight(kind).max(1);
+    crate::valuation::mul_div_sat(base, macro_regime_weight_bps(kind, regime).max(1), 10_000).max(1)
+}
+
+/// Flash event weight using the real simulation regime classifier.
+#[must_use]
+pub fn flash_weight_for_regime(template: &super::content::FlashEventTemplate, regime: &str) -> i64 {
+    let base = template.weight_bps.max(1);
+    let favored = template
+        .favored_regimes
+        .iter()
+        .any(|candidate| candidate == regime);
+    if favored {
+        base.saturating_mul(3)
+    } else {
+        base
+    }
+}
+
 pub(super) fn pick_weighted(rng: &mut StreamRng, candidates: &[(String, i64)]) -> Option<String> {
     let total: i64 = candidates.iter().map(|(_, weight)| (*weight).max(1)).sum();
     if total <= 0 || candidates.is_empty() {

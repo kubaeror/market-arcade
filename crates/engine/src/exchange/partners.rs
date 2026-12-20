@@ -76,6 +76,7 @@ pub struct PartnerInfo {
 /// # Errors
 ///
 /// Returns [`WorldError::PartnerNotFound`] for unknown ids.
+#[allow(clippy::too_many_lines)]
 pub fn resolve_partner(
     world: &crate::world::World,
     partner_id: &str,
@@ -115,16 +116,48 @@ pub fn resolve_partner(
         });
     }
     if let Some(name) = trimmed.strip_prefix(BOT_PREFIX) {
-        let model = match name {
-            "collector" => PartnerModel::Collector,
+        let legacy_model = match name {
+            "collector" => Some(PartnerModel::Collector),
+            "flipper" => Some(PartnerModel::Flipper),
+            "whale" => Some(PartnerModel::Whale),
+            "sniper" => Some(PartnerModel::Sniper),
+            _ => None,
+        };
+        if let Some(model) = legacy_model {
+            return Ok(PartnerRef {
+                id: trimmed.to_string(),
+                actor_id: bot_actor(name),
+                kind: "bot".to_string(),
+                model,
+                contact: None,
+                profile_id: None,
+                unlocked: true,
+            });
+        }
+        // Named simulation bot firms share the same actor ids/accounts as
+        // Exchange partner hooks (R12).
+        let firm = world
+            .bots
+            .bots
+            .values()
+            .find(|firm| firm.actor_id == trimmed)
+            .ok_or_else(|| WorldError::PartnerNotFound(partner_id.to_string()))?;
+        let model = match firm.archetype.as_str() {
+            "collector_fund" => PartnerModel::Collector,
             "flipper" => PartnerModel::Flipper,
             "whale" => PartnerModel::Whale,
             "sniper" => PartnerModel::Sniper,
-            _ => return Err(WorldError::PartnerNotFound(partner_id.to_string())),
+            "market_maker" => PartnerModel::TradeDesk,
+            _ => PartnerModel::Generic,
         };
+        if viewer.is_some_and(|viewer| viewer == trimmed) {
+            return Err(WorldError::InvalidOffer(
+                "cannot trade with your own actor".to_string(),
+            ));
+        }
         return Ok(PartnerRef {
             id: trimmed.to_string(),
-            actor_id: bot_actor(name),
+            actor_id: trimmed.to_string(),
             kind: "bot".to_string(),
             model,
             contact: None,
@@ -171,6 +204,15 @@ pub fn partner_name(world: &crate::world::World, partner: &PartnerRef) -> String
         return world
             .profile(profile_id)
             .map_or_else(|| profile_id.clone(), |profile| profile.name.clone());
+    }
+    if partner.kind == "bot"
+        && let Some(firm) = world
+            .bots
+            .bots
+            .values()
+            .find(|firm| firm.actor_id == partner.actor_id)
+    {
+        return firm.name.clone();
     }
     match partner.id.as_str() {
         "bot_collector" => "Collector Fund Bot".to_string(),

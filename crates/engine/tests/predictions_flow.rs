@@ -546,3 +546,573 @@ fn prediction_profits_affect_net_worth_and_league_not_external_inflow() {
     );
     assert_eq!(score, end - start_snapshot.net_worth_cents);
 }
+
+fn all_market_templates(world: &mut World) -> std::collections::BTreeMap<String, String> {
+    world.rules.predictions.active_markets_range = vec![9, 9];
+    world.ensure_prediction_markets(T0);
+    let mut by_kind = std::collections::BTreeMap::new();
+    for market in world.predictions.markets.values() {
+        by_kind.insert(market.resolve_kind.clone(), market.id.clone());
+    }
+    by_kind
+}
+
+#[test]
+fn creation_snapshots_targets_and_all_resolvers_settle_from_snapshots() {
+    use engine::vault::state::IntakeState;
+    let (mut world, profile) = setup();
+    let kinds = all_market_templates(&mut world);
+    for kind in [
+        "category_intake_state",
+        "reference_price_above",
+        "market_mid_above",
+        "event_resolved",
+        "league_rank_top",
+        "armory_rotation_contains",
+        "intake_reopen_before",
+        "profile_upper_half",
+        "regime_equals",
+    ] {
+        assert!(kinds.contains_key(kind), "missing template {kind}");
+    }
+    let week_start = engine::progression::time::week_start_ms(T0);
+    let current_week = engine::progression::time::week_index(T0);
+    for kind in [
+        "category_intake_state",
+        "reference_price_above",
+        "league_rank_top",
+        "profile_upper_half",
+    ] {
+        let market = &world.predictions.markets[&kinds[kind]];
+        assert_eq!(
+            market.resolve_at_ms,
+            week_start + 7 * DAY,
+            "{kind} must resolve at next weekly reset"
+        );
+        assert_eq!(market.params.window_end_ms, Some(market.resolve_at_ms));
+    }
+    for kind in ["league_rank_top", "profile_upper_half"] {
+        let market = &world.predictions.markets[&kinds[kind]];
+        assert_eq!(market.params.league_week_index, Some(current_week));
+    }
+    let armory = &world.predictions.markets[&kinds["armory_rotation_contains"]];
+    let expected_rotation = engine::progression::armory::current_rotation_index(&world) + 1;
+    assert_eq!(
+        armory.params.armory_rotation_index,
+        Some(expected_rotation),
+        "armory target rotation must be snapshotted at creation"
+    );
+    let regime = &world.predictions.markets[&kinds["regime_equals"]];
+    assert_eq!(regime.params.regime_source.as_deref(), Some("sim_regime"));
+
+    let resolve =
+        |world: &World, id: &str| world.resolve_prediction_outcome(&world.predictions.markets[id]);
+
+    // Category intake state resolver (observation window).
+    let category_id = kinds["category_intake_state"].clone();
+    let category = world.predictions.markets[&category_id]
+        .params
+        .category
+        .clone()
+        .expect("category");
+    world
+        .vault
+        .category_states
+        .insert(category.clone(), IntakeState::Limited);
+    assert_eq!(
+        resolve(&world, &category_id),
+        engine::predictions::Resolution::No
+    );
+    world
+        .predictions
+        .markets
+        .get_mut(&category_id)
+        .expect("m")
+        .observed_yes = false;
+    world
+        .vault
+        .category_states
+        .insert(category, IntakeState::Full);
+    assert_eq!(
+        resolve(&world, &category_id),
+        engine::predictions::Resolution::Yes
+    );
+
+    // Reopen resolver: observed full then reopen.
+    let reopen_id = kinds["intake_reopen_before"].clone();
+    let reopen_category = world.predictions.markets[&reopen_id]
+        .params
+        .category
+        .clone()
+        .expect("category");
+    world
+        .vault
+        .category_states
+        .insert(reopen_category.clone(), IntakeState::Full);
+    world.observe_prediction_market(&reopen_id);
+    assert_eq!(
+        resolve(&world, &reopen_id),
+        engine::predictions::Resolution::No
+    );
+    world
+        .vault
+        .category_states
+        .insert(reopen_category, IntakeState::Open);
+    world.observe_prediction_market(&reopen_id);
+    assert_eq!(
+        resolve(&world, &reopen_id),
+        engine::predictions::Resolution::Yes
+    );
+
+    // Reference price above.
+    let ref_id = kinds["reference_price_above"].clone();
+    let ref_sku = world.predictions.markets[&ref_id]
+        .params
+        .sku
+        .clone()
+        .expect("sku");
+    world.market.ensure_state(&ref_sku).expect("state");
+    let reference = world.market.skus[&ref_sku].reference_price_cents;
+    world
+        .predictions
+        .markets
+        .get_mut(&ref_id)
+        .expect("m")
+        .params
+        .threshold_cents = Some((reference - 1).max(1));
+    assert_eq!(
+        resolve(&world, &ref_id),
+        engine::predictions::Resolution::Yes
+    );
+    world
+        .predictions
+        .markets
+        .get_mut(&ref_id)
+        .expect("m")
+        .params
+        .threshold_cents = Some(reference + 1);
+    assert_eq!(
+        resolve(&world, &ref_id),
+        engine::predictions::Resolution::No
+    );
+
+    // Market mid above.
+    let mid_id = kinds["market_mid_above"].clone();
+    let mid_sku = world.predictions.markets[&mid_id]
+        .params
+        .sku
+        .clone()
+        .expect("sku");
+    let quote = world.quote(&mid_sku, None).expect("quote");
+    let mid = quote
+        .mid_cents
+        .or(quote.last_price_cents)
+        .unwrap_or(quote.fvm_cents);
+    world
+        .predictions
+        .markets
+        .get_mut(&mid_id)
+        .expect("m")
+        .params
+        .threshold_cents = Some((mid - 1).max(1));
+    assert_eq!(
+        resolve(&world, &mid_id),
+        engine::predictions::Resolution::Yes
+    );
+    world
+        .predictions
+        .markets
+        .get_mut(&mid_id)
+        .expect("m")
+        .params
+        .threshold_cents = Some(mid + 1);
+    assert_eq!(
+        resolve(&world, &mid_id),
+        engine::predictions::Resolution::No
+    );
+
+    // Event resolver: yes when matching event starts in window, no otherwise.
+    let event_id = kinds["event_resolved"].clone();
+    let event_kind = world.predictions.markets[&event_id]
+        .params
+        .event_kind
+        .clone()
+        .expect("kind");
+    assert_eq!(
+        resolve(&world, &event_id),
+        engine::predictions::Resolution::No
+    );
+    world
+        .trigger_event_kind(&event_kind, T0 + TICK)
+        .expect("trigger event");
+    let event_market = world.predictions.markets.get(&event_id).expect("m").clone();
+    assert_eq!(
+        world.resolve_prediction_outcome(&event_market),
+        engine::predictions::Resolution::Yes
+    );
+
+    // Armory snapshot rotation resolver.
+    let armory_id = kinds["armory_rotation_contains"].clone();
+    let rotation = world.predictions.markets[&armory_id]
+        .params
+        .armory_rotation_index
+        .expect("rotation");
+    let offers = engine::progression::armory::armory_offers(&world, rotation);
+    let present = offers
+        .first()
+        .map(|offer| offer.category.clone())
+        .expect("offer");
+    world
+        .predictions
+        .markets
+        .get_mut(&armory_id)
+        .expect("m")
+        .params
+        .category = Some(present);
+    assert_eq!(
+        resolve(&world, &armory_id),
+        engine::predictions::Resolution::Yes
+    );
+    world
+        .predictions
+        .markets
+        .get_mut(&armory_id)
+        .expect("m")
+        .params
+        .category = Some("__missing_armory_category__".to_string());
+    assert_eq!(
+        resolve(&world, &armory_id),
+        engine::predictions::Resolution::No
+    );
+
+    // League rank snapshot resolver uses the snapshotted week table.
+    let league_id = kinds["league_rank_top"].clone();
+    let tables = world.league_current_tables(current_week, T0);
+    let top_bot = tables
+        .iter()
+        .flat_map(|table| table.rows.iter())
+        .find(|row| row.participant_type == "bot")
+        .expect("bot row")
+        .clone();
+    {
+        let params = &mut world
+            .predictions
+            .markets
+            .get_mut(&league_id)
+            .expect("m")
+            .params;
+        params.rival_firm_id = Some(top_bot.participant_id.clone());
+        params.rank = Some(top_bot.rank.max(1));
+        params.league_week_index = Some(current_week);
+    }
+    assert_eq!(
+        resolve(&world, &league_id),
+        engine::predictions::Resolution::Yes
+    );
+
+    // Profile upper-half snapshot resolver.
+    let upper_id = kinds["profile_upper_half"].clone();
+    world.join_league(&profile, T0).expect("join");
+    world.record_profile_action(&profile, "league_test");
+    if let Some(p) = world.profile_mut(&profile) {
+        p.balances.vault_cents = 500_000_000;
+    }
+    world
+        .predictions
+        .markets
+        .get_mut(&upper_id)
+        .expect("m")
+        .params
+        .profile_id = Some(profile.clone());
+    world
+        .predictions
+        .markets
+        .get_mut(&upper_id)
+        .expect("m")
+        .params
+        .league_week_index = Some(current_week);
+    assert_eq!(
+        resolve(&world, &upper_id),
+        engine::predictions::Resolution::Yes
+    );
+
+    // Regime resolver reads the live simulation RegimeState, not the
+    // calendar/index label.
+    let regime_id = kinds["regime_equals"].clone();
+    world.bots.regime.current = "fear".to_string();
+    {
+        let params = &mut world
+            .predictions
+            .markets
+            .get_mut(&regime_id)
+            .expect("m")
+            .params;
+        params.regime = Some("fear".to_string());
+        params.regime_source = Some("sim_regime".to_string());
+    }
+    assert_eq!(
+        resolve(&world, &regime_id),
+        engine::predictions::Resolution::Yes
+    );
+    world
+        .predictions
+        .markets
+        .get_mut(&regime_id)
+        .expect("m")
+        .params
+        .regime = Some("bull".to_string());
+    assert_eq!(
+        resolve(&world, &regime_id),
+        engine::predictions::Resolution::No
+    );
+}
+
+#[test]
+fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
+    let (mut world, alice) = setup();
+    let reserve_initial = world.vault.house.treasury.reserve_cents;
+    let created = world.ensure_prediction_markets(T0);
+    assert!(created >= 3);
+    let funded: i64 = world
+        .predictions
+        .markets
+        .values()
+        .map(|market| market.house_bankroll_cents)
+        .sum();
+    assert!(funded > 0);
+    assert_eq!(
+        world.vault.house.treasury.reserve_cents, reserve_initial,
+        "bankroll commitment must not break Task 6 Treasury reserve dynamics"
+    );
+    assert!(funded <= reserve_initial - world.vault.house.treasury.min_operating_cents);
+
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| market.status == PredictionMarketStatus::Open)
+        .expect("open")
+        .id
+        .clone();
+    // Reduce real backing so a large buy would exceed available pool+bankroll.
+    {
+        let market = world.predictions.markets.get_mut(&market_id).expect("m");
+        let released = market.house_bankroll_cents.saturating_sub(100);
+        market.house_bankroll_cents = 100;
+        world.vault.house.treasury.reserve_cents += released;
+    }
+    let err = world
+        .execute_prediction_trade(
+            &alice,
+            &PredictionTradeRequest {
+                market_id: market_id.clone(),
+                side: "yes".to_string(),
+                action: "buy".to_string(),
+                amount_cents: Some(10_000),
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect_err("solvency cap");
+    assert!(matches!(err, WorldError::PredictionCapExceeded(_)));
+
+    // Normal solvent resolution: residual pool cash and unused bankroll return
+    // to Treasury with exact accounting.
+    let (mut world, alice) = setup();
+    let reserve_before = world.vault.house.treasury.reserve_cents;
+    let sku = world.market.seeds.keys().next().cloned().expect("sku");
+    world.market.ensure_state(&sku).expect("state");
+    let reference = world.market.skus[&sku].reference_price_cents;
+    let market_id = "pred_house_solvent".to_string();
+    let template = world
+        .predictions
+        .templates
+        .first()
+        .expect("template")
+        .clone();
+    let mut market = PredictionMarket {
+        id: market_id.clone(),
+        serial: 0,
+        template_id: template.id.clone(),
+        resolve_kind: "reference_price_above".to_string(),
+        question: "solvent".to_string(),
+        description: String::new(),
+        rules: String::new(),
+        category: "sku_price".to_string(),
+        created_at_ms: T0,
+        close_at_ms: T0 + DAY,
+        resolve_at_ms: T0 + DAY + TICK,
+        status: PredictionMarketStatus::Open,
+        fee_bps: 100,
+        yes_reserve_micro: 1_000_000_000,
+        no_reserve_micro: 1_000_000_000,
+        pool_cash_cents: 0,
+        house_bankroll_cents: 0,
+        price_yes_cents: 50,
+        last_price_cents: 50,
+        total_volume_cents: 0,
+        total_fees_cents: 0,
+        trade_count: 0,
+        params: PredictionResolveParams::default(),
+        observed_yes: false,
+        saw_full: false,
+        resolved_outcome: None,
+        resolved_at_ms: None,
+        resolution_detail: String::new(),
+        total_payout_cents: 0,
+        price_history: Vec::new(),
+        positions: std::collections::BTreeMap::default(),
+    };
+    let bankroll = 50_000i64;
+    let _ = template;
+    market.params = PredictionResolveParams {
+        sku: Some(sku),
+        threshold_cents: Some((reference - 1).max(1)),
+        ..Default::default()
+    };
+    market.house_bankroll_cents = bankroll;
+    world.predictions.markets.insert(market_id.clone(), market);
+    let reserve_after_creation = world.vault.house.treasury.reserve_cents;
+    assert_eq!(reserve_after_creation, reserve_before);
+    let result_yes = buy(&mut world, &alice, &market_id, OutcomeSide::Yes, 2_000);
+    let result_no = buy(&mut world, &alice, &market_id, OutcomeSide::No, 2_000);
+    let pool = world.predictions.markets[&market_id].pool_cash_cents;
+    assert_eq!(
+        pool,
+        result_yes.preview.amount_cents + result_no.preview.amount_cents
+    );
+    world.world_time_ms = T0 + DAY;
+    world.settle_prediction_market(&market_id, T0 + DAY + TICK);
+    let settled = &world.predictions.markets[&market_id];
+    assert_eq!(settled.status, PredictionMarketStatus::Resolved);
+    assert_eq!(settled.pool_cash_cents, 0);
+    assert_eq!(settled.house_bankroll_cents, 0);
+    let payout = settled.total_payout_cents;
+    let from_pool = payout.min(pool);
+    let from_house = payout - from_pool;
+    assert_eq!(world.predictions.total_house_payouts_cents, from_house);
+    assert_eq!(world.predictions.total_pool_residual_cents, pool - payout);
+    assert_eq!(world.predictions.total_bankroll_released_cents, bankroll);
+    assert_eq!(
+        world.vault.house.treasury.reserve_cents,
+        reserve_after_creation - from_house + (pool - payout)
+    );
+
+    // Insufficient backing pays pro-rata within actual funds and records the
+    // unpaid shortfall rather than minting/negative balances.
+    let (mut world, alice) = setup();
+    let sku = world.market.seeds.keys().next().cloned().expect("sku");
+    world.market.ensure_state(&sku).expect("state");
+    let reference = world.market.skus[&sku].reference_price_cents;
+    let short_id = "pred_house_short".to_string();
+    let template = world
+        .predictions
+        .templates
+        .first()
+        .expect("template")
+        .clone();
+    let mut short = PredictionMarket {
+        id: short_id.clone(),
+        serial: 0,
+        template_id: template.id.clone(),
+        resolve_kind: "reference_price_above".to_string(),
+        question: "short".to_string(),
+        description: String::new(),
+        rules: String::new(),
+        category: "sku_price".to_string(),
+        created_at_ms: T0,
+        close_at_ms: T0,
+        resolve_at_ms: T0 + TICK,
+        status: PredictionMarketStatus::Open,
+        fee_bps: 100,
+        yes_reserve_micro: 1_000_000_000,
+        no_reserve_micro: 1_000_000_000,
+        pool_cash_cents: 500,
+        house_bankroll_cents: 150,
+        price_yes_cents: 50,
+        last_price_cents: 50,
+        total_volume_cents: 0,
+        total_fees_cents: 0,
+        trade_count: 0,
+        params: PredictionResolveParams::default(),
+        observed_yes: false,
+        saw_full: false,
+        resolved_outcome: None,
+        resolved_at_ms: None,
+        resolution_detail: String::new(),
+        total_payout_cents: 0,
+        price_history: Vec::new(),
+        positions: std::collections::BTreeMap::default(),
+    };
+    let _ = template;
+    short.params = PredictionResolveParams {
+        sku: Some(sku),
+        threshold_cents: Some((reference - 1).max(1)),
+        ..Default::default()
+    };
+    short.positions.insert(
+        alice.clone(),
+        engine::predictions::PredictionPosition {
+            yes_micro: 10_000_000,
+            no_micro: 0,
+            yes_cost_cents: 100,
+            no_cost_cents: 0,
+            realized_pnl_cents: 0,
+        },
+    );
+    world.predictions.markets.insert(short_id.clone(), short);
+    let balance_before = world.venue_balance(&alice, Wallet::Vault);
+    world.world_time_ms = T0;
+    world.settle_prediction_market(&short_id, T0 + TICK);
+    let settled = &world.predictions.markets[&short_id];
+    assert_eq!(settled.total_payout_cents, 650);
+    assert_eq!(settled.pool_cash_cents, 0);
+    assert_eq!(settled.house_bankroll_cents, 0);
+    assert_eq!(
+        world.venue_balance(&alice, Wallet::Vault),
+        balance_before + 650
+    );
+    assert!(world.predictions.total_unpaid_cents > 0);
+}
+
+#[test]
+fn close_check_uses_explicit_effective_now_for_preview_and_execute() {
+    let (mut world, alice) = setup();
+    world.ensure_prediction_markets(T0);
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| market.status == PredictionMarketStatus::Open)
+        .expect("open")
+        .id
+        .clone();
+    let close = world.world_time_ms + 100;
+    world
+        .predictions
+        .markets
+        .get_mut(&market_id)
+        .expect("m")
+        .close_at_ms = close;
+    let request = PredictionTradeRequest {
+        market_id: market_id.clone(),
+        side: "yes".to_string(),
+        action: "buy".to_string(),
+        amount_cents: Some(100),
+        ..Default::default()
+    };
+    assert!(
+        world
+            .preview_prediction_trade_at(&alice, &request, close - 1)
+            .is_ok()
+    );
+    let err = world
+        .preview_prediction_trade_at(&alice, &request, close)
+        .expect_err("preview at close");
+    assert!(matches!(err, WorldError::MarketClosed));
+    let err = world
+        .execute_prediction_trade(&alice, &request, close)
+        .expect_err("execute at close");
+    assert!(matches!(err, WorldError::MarketClosed));
+    assert_eq!(world.predictions.markets[&market_id].pool_cash_cents, 0);
+}

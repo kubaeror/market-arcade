@@ -16,6 +16,10 @@ use persistence::{StoredWorld, WorldStore};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
+use tokio::task::JoinHandle;
+
+/// Stored chunked catch-up task handle keyed by owning session token.
+pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
 use crate::error::ApiError;
 
@@ -90,6 +94,8 @@ pub struct AppState {
     pub last_saved_revision: Arc<AtomicU64>,
     /// Fingerprint of the last successfully persisted snapshot payload.
     pub last_saved_fingerprint: Arc<Mutex<Option<u64>>>,
+    /// Currently spawned chunked catch-up worker keyed by session token.
+    pub catchup_task: CatchupTaskSlot,
 }
 
 impl AppState {

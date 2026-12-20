@@ -113,6 +113,8 @@ impl crate::world::World {
                     ladder_id: None,
                     iceberg_id: Some(group.id.clone()),
                     escrow: OrderEscrow::default(),
+                    budget_charged_cents: 0,
+                    budget_week: 0,
                 };
                 Some(order_view(&synthetic))
             })

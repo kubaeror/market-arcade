@@ -15,6 +15,7 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
+    verified_read_owner,
 };
 use crate::state::AppState;
 
@@ -119,8 +120,8 @@ async fn preview_bundle(
     ApiJson(request): ApiJson<CreateBundleRequest>,
 ) -> Result<Json<RevisionEnvelope<engine::lots::BundlePreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let world = state.world.lock().await;
-    let _owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let _owner = verified_owner(&mut world, &claims)?;
     let preview = world.preview_bundle_lot(&request).map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
         revision: world.revision,
@@ -138,7 +139,7 @@ async fn create_bundle(
     let now = crate::state::now_ms();
     let (view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let lot = world
             .create_bundle_lot(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -168,7 +169,7 @@ async fn create_auction(
     let now = crate::state::now_ms();
     let (view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let lot = world
             .create_auction_lot(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -216,7 +217,7 @@ async fn place_bid(
     let now = crate::state::now_ms();
     let (view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         world
             .place_lot_bid(&owner, &id, body.amount_cents, now)
             .map_err(ApiError::from)?;
@@ -246,7 +247,7 @@ async fn buy_now(
     let now = crate::state::now_ms();
     let (view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         world
             .buy_lot_now(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -276,7 +277,7 @@ async fn cancel_lot(
     let now = crate::state::now_ms();
     let (view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         world.cancel_lot(&owner, &id, now).map_err(ApiError::from)?;
         let view = world
             .lot_detail(Some(&owner), &id)
@@ -304,7 +305,7 @@ async fn watch_lot(
     let claims = mutation_claims(&state, &headers)?;
     let (view, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let view = world
             .set_lot_watch(&owner, &id, body.watching)
             .map_err(ApiError::from)?;
@@ -324,7 +325,7 @@ async fn my_lots(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let lots = world.lots_owned_by(&owner);
     let bids = world.bids_by_profile(&owner);
     let watching = world.lots_watched_by(&owner);

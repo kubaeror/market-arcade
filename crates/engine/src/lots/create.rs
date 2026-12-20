@@ -126,6 +126,11 @@ impl crate::world::World {
         if lot.kind != LotKind::Liquidation {
             return Ok(());
         }
+        if self.profile(profile_id).is_none()
+            && self.venue_accounts.accounts.contains_key(profile_id)
+        {
+            return Ok(());
+        }
         if lot.position_count() <= SMALL_LIQUIDATION_POSITIONS {
             self.require_contact_service(profile_id, LIQUIDATION_CONTACT, LIQUIDATION_PREVIEW_PERK)
                 .map(|_| ())
@@ -139,9 +144,7 @@ impl crate::world::World {
         self.lots
             .lots
             .values()
-            .filter(|lot| {
-                lot.status == LotStatus::Live && lot.owner_profile_id.as_deref() == Some(profile_id)
-            })
+            .filter(|lot| lot.status == LotStatus::Live && lot.owner_id == profile_id)
             .count()
     }
 
@@ -407,11 +410,14 @@ impl crate::world::World {
         }
         validate_text("title", &request.title, 80)?;
         validate_text("description", &request.description, 400)?;
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
+        if let Some(profile) = self.profile(profile_id) {
+            if profile.retired {
+                return Err(WorldError::ProfileRetired);
+            }
+        } else if profile_id.trim().is_empty()
+            || !self.venue_accounts.accounts.contains_key(profile_id)
+        {
+            return Err(WorldError::ProfileNotFound);
         }
         let max_active = usize::from(self.rules.lot_house.max_active_lots_per_profile);
         if self.active_lot_count(profile_id) >= max_active {
@@ -432,7 +438,7 @@ impl crate::world::World {
             kind: LotKind::BundleBuyNow,
             status: LotStatus::Live,
             owner_id: profile_id.to_string(),
-            owner_profile_id: Some(profile_id.to_string()),
+            owner_profile_id: self.profile(profile_id).map(|profile| profile.id.clone()),
             title: request.title.trim().to_string(),
             description: request.description.trim().to_string(),
             items,
@@ -457,6 +463,9 @@ impl crate::world::World {
             closed_at_ms: None,
         };
         self.lots.lots.insert(id, lot.clone());
+        if self.profile(profile_id).is_some() {
+            self.record_profile_action(profile_id, "lot_create");
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(lot)
     }

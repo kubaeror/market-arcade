@@ -331,7 +331,9 @@ impl crate::world::World {
             bid.status = LotBidStatus::Won;
         }
         let result = stored.clone();
-        let _ = self.refresh_profile_inventory_fvm(buyer_id);
+        if self.profile(buyer_id).is_some() {
+            let _ = self.refresh_profile_inventory_fvm(buyer_id);
+        }
         if self.profile(&lot.owner_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(&lot.owner_id);
         }

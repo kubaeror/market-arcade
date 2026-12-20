@@ -1,7 +1,7 @@
 //! Exchange offer lifecycle: inbox, create/auto-decision, accept, decline,
 //! counter, cancel and expiry.
 
-use super::offer_quote::validate_and_quote;
+use super::offer_quote::{validate_and_quote, validate_and_quote_actor};
 use super::state::{
     ExchangeOffer, ExchangeOfferRequest, ExchangePreview, OfferInitiator, OfferStatus,
     PartnerDecision,
@@ -37,7 +37,50 @@ impl crate::world::World {
         request: &ExchangeOfferRequest,
         now_ms: i64,
     ) -> Result<ExchangeOffer, WorldError> {
-        let validated = validate_and_quote(self, profile_id, request)?;
+        self.create_exchange_offer_inner(profile_id, request, now_ms, false)
+    }
+
+    /// Creates an Exchange offer from a non-profile bot actor using the same
+    /// real partner valuation, decision, settlement, fees and finite accounts.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation/funds/items/partner errors.
+    pub fn create_actor_exchange_offer(
+        &mut self,
+        actor_id: &str,
+        request: &ExchangeOfferRequest,
+        now_ms: i64,
+    ) -> Result<ExchangeOffer, WorldError> {
+        self.create_exchange_offer_inner(actor_id, request, now_ms, true)
+    }
+
+    /// Preview an Exchange offer for a non-profile actor.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation/funds/items/partner errors.
+    pub fn preview_actor_exchange_offer(
+        &self,
+        actor_id: &str,
+        request: &ExchangeOfferRequest,
+    ) -> Result<ExchangePreview, WorldError> {
+        Ok(validate_and_quote_actor(self, actor_id, request)?.preview)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn create_exchange_offer_inner(
+        &mut self,
+        profile_id: &str,
+        request: &ExchangeOfferRequest,
+        now_ms: i64,
+        actor_mode: bool,
+    ) -> Result<ExchangeOffer, WorldError> {
+        let validated = if actor_mode {
+            validate_and_quote_actor(self, profile_id, request)?
+        } else {
+            validate_and_quote(self, profile_id, request)?
+        };
         let preview = validated.preview;
         let serial = self.exchange.next_offer_serial;
         self.exchange.next_offer_serial = serial.saturating_add(1);

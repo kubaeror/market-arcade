@@ -114,7 +114,7 @@ async fn create_offer(
     let now = crate::state::now_ms();
     let progress = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let wt = world.world_time_ms;
         world.ensure_rivals_for_profile(&owner, wt);
         let challenge = world
@@ -140,7 +140,7 @@ async fn accept_challenge(
     let now = crate::state::now_ms();
     let outcome = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let before = world.revision;
         let result = world.accept_rival_challenge(&owner, &id, now);
         let progress = result
@@ -183,7 +183,7 @@ async fn decline_challenge(
     let now = crate::state::now_ms();
     let progress = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let challenge = world
             .decline_rival_challenge(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -207,7 +207,7 @@ async fn claim_challenge(
     let now = crate::state::now_ms();
     let outcome = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let before = world.revision;
         let result = world.claim_rival_challenge(&owner, &id, now);
         let progress = result

@@ -172,7 +172,7 @@ impl crate::world::World {
         if let Some(account) = self.venue_accounts.accounts.get(actor_id) {
             return *account;
         }
-        let (market_cents, vault_cents) = if actor_id.starts_with("quiet_") {
+        let (default_market, vault_cents) = if actor_id.starts_with("quiet_") {
             (0, 750_000)
         } else if actor_id.starts_with(CONTACT_PREFIX) {
             (5_000_000, 3_000_000)
@@ -181,6 +181,12 @@ impl crate::world::World {
         } else {
             (500_000, 500_000)
         };
+        let market_cents = self
+            .market
+            .actor_cash
+            .get(actor_id)
+            .copied()
+            .unwrap_or(default_market);
         let account = ActorVenueAccount {
             market_cents,
             vault_cents,
@@ -188,6 +194,9 @@ impl crate::world::World {
         self.venue_accounts
             .accounts
             .insert(actor_id.to_string(), account);
+        self.market
+            .actor_cash
+            .insert(actor_id.to_string(), market_cents);
         account
     }
 
@@ -257,6 +266,9 @@ impl crate::world::World {
             });
         }
         *slot = next;
+        if wallet == Wallet::Market {
+            self.market.actor_cash.insert(actor_id.to_string(), next);
+        }
         Ok(next)
     }
 

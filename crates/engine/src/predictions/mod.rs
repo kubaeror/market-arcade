@@ -12,4 +12,5 @@ mod trade;
 pub use cpmm::{
     PRICE_SHARE_MICRO, buy_quote, isqrt_u128, micro_to_cents, position_value_cents, sell_quote,
 };
+pub use resolve::Resolution;
 pub use state::*;

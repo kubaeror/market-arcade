@@ -29,6 +29,7 @@ use crate::views::{
 /// # Errors
 ///
 /// Returns structured conflict, validation or persistence API errors.
+#[allow(clippy::too_many_lines)]
 pub async fn select_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -74,6 +75,7 @@ pub async fn select_session(
         started_at_ms: start.session.started_at_ms,
         last_heartbeat_ms: start.session.last_heartbeat_ms,
         catching_up: start.session.catching_up,
+        action_count: start.session.action_count,
     };
     state.persist_world().await?;
     let pending_catchup = session.catching_up;
@@ -88,7 +90,9 @@ pub async fn select_session(
         "offline_ticks": start.offline.ticks,
     }));
     if pending_catchup {
-        let _catchup_task = crate::clock::spawn_catchup_task(state.clone());
+        let session_id = session.session_id.clone();
+        let handle = crate::clock::spawn_catchup_task(state.clone(), session_id.clone());
+        *state.catchup_task.lock().await = Some((session_id, handle));
     }
     let offline_report = report.as_ref().map(offline_report_summary);
     let report_world_time = report

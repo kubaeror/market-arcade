@@ -21,6 +21,9 @@ pub struct SessionInfo {
     pub last_heartbeat_ms: i64,
     /// Placeholder catch-up flag (Task 11 fills real catch-up).
     pub catching_up: bool,
+    /// Profile actions recorded during this session.
+    #[serde(default)]
+    pub action_count: u64,
 }
 
 /// Offline catch-up summary returned on session select.

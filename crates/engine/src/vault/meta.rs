@@ -281,13 +281,40 @@ impl crate::world::World {
         }
         let now = self.world_time_ms;
         let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
-        let skus: Vec<String> = self.vault.skus.keys().cloned().collect();
-        for sku in skus {
-            let Some((composite, base_units)) = ({
-                let Some(meta_sku) = self.catalog.sku(&sku) else {
-                    continue;
+        let all_neutral = {
+            let meta = &self.vault.meta;
+            meta.category_bps
+                .values()
+                .all(|value| *value == NEUTRAL_BPS)
+                && meta
+                    .collection_bps
+                    .values()
+                    .all(|value| *value == NEUTRAL_BPS)
+                && meta.family_bps.values().all(|value| *value == NEUTRAL_BPS)
+                && meta.weapon_bps.values().all(|value| *value == NEUTRAL_BPS)
+        };
+        let configured = &self.rules.vault.intake.base_target_units;
+        let base_high = configured.get("high").copied().unwrap_or(6).max(1);
+        let base_medium = configured.get("medium").copied().unwrap_or(6).max(1);
+        let base_low = configured.get("low").copied().unwrap_or(6).max(1);
+        let catalog = &self.catalog;
+        let market = &self.market;
+        let vault = &mut self.vault;
+        let meta = &vault.meta;
+        let skus = &mut vault.skus;
+        for (sku, state) in skus.iter_mut() {
+            let Some(meta_sku) = catalog.sku(sku) else {
+                continue;
+            };
+            let (composite, base_units) = if all_neutral {
+                let base_units = match meta_sku.liquidity_tier.as_str() {
+                    "high" => base_high,
+                    "medium" => base_medium,
+                    "low" => base_low,
+                    _ => 6,
                 };
-                let meta = &self.vault.meta;
+                (NEUTRAL_BPS, base_units)
+            } else {
                 let mut sum = meta
                     .category_bps
                     .get(&meta_sku.category)
@@ -310,8 +337,7 @@ impl crate::world::World {
                         .unwrap_or(NEUTRAL_BPS),
                 );
                 count += 1;
-                if let Some(weapon) = self
-                    .catalog
+                if let Some(weapon) = catalog
                     .base(&meta_sku.base_id)
                     .and_then(|base| base.weapon.as_ref())
                 {
@@ -323,41 +349,35 @@ impl crate::world::World {
                     );
                     count += 1;
                 }
-                let base_units = self
-                    .rules
-                    .vault
-                    .intake
-                    .base_target_units
-                    .get(&meta_sku.liquidity_tier)
-                    .copied()
-                    .unwrap_or(6)
-                    .max(1);
-                Some((sum / count.max(1), base_units))
-            }) else {
-                continue;
+                let composite = sum / count.max(1);
+                let base_units = match meta_sku.liquidity_tier.as_str() {
+                    "high" => base_high,
+                    "medium" => base_medium,
+                    "low" => base_low,
+                    _ => 6,
+                };
+                (composite, base_units)
             };
-            let (current_demand, target_units, sold_24h) = match self.vault.skus.get(&sku) {
-                Some(state) => {
-                    let sold: u64 = state
-                        .recent_sales
-                        .iter()
-                        .filter(|sample| sample.at_ms > cutoff)
-                        .map(|sample| sample.qty)
-                        .fold(0u64, u64::saturating_add);
-                    (
-                        state.demand_bps,
-                        (state.target_units_micro / 1_000_000).max(1),
-                        sold,
-                    )
-                }
-                None => (NEUTRAL_BPS, 6, 0),
+            let sold_24h: u64 = state
+                .recent_sales
+                .iter()
+                .filter(|sample| sample.at_ms > cutoff)
+                .map(|sample| sample.qty)
+                .fold(0u64, u64::saturating_add);
+            let current_demand = state.demand_bps;
+            let target_units = (state.target_units_micro / 1_000_000).max(1);
+            let (fvm, reference) = if let Some(sku_state) = market.skus.get(sku) {
+                (
+                    sku_state.fvm_cents.max(1),
+                    sku_state.reference_price_cents.max(1),
+                )
+            } else {
+                let fvm = market
+                    .seeds
+                    .get(sku)
+                    .map_or(1, |seed| seed.seed_price_cents.max(1));
+                (fvm, fvm)
             };
-            let fvm = self.sku_fvm_cents(&sku);
-            let reference = self
-                .market
-                .skus
-                .get(&sku)
-                .map_or(fvm, |market| market.reference_price_cents.max(1));
             let velocity = mul_div_sat(
                 i64::try_from(sold_24h.min(10_000))
                     .unwrap_or(0)
@@ -383,9 +403,7 @@ impl crate::world::World {
                 step = diff.signum();
             }
             let new_demand = current_demand.saturating_add(step).clamp(4_000, 20_000);
-            if let Some(state) = self.vault.skus.get_mut(&sku) {
-                state.demand_bps = new_demand;
-            }
+            state.demand_bps = new_demand;
             let desired_micro = mul_div_sat(
                 i64::try_from(base_units)
                     .unwrap_or(6)
@@ -394,7 +412,15 @@ impl crate::world::World {
                 10_000,
             )
             .max(1_000_000);
-            let _ = self.refresh_vault_target(&sku, desired_micro);
+            let current = state.target_units_micro.max(1_000_000);
+            let desired = desired_micro.max(1_000_000);
+            let target_diff = desired.saturating_sub(current);
+            let target_step = match target_diff.cmp(&0) {
+                std::cmp::Ordering::Greater => (target_diff / 64).max(1),
+                std::cmp::Ordering::Less => (target_diff / 64).min(-1),
+                std::cmp::Ordering::Equal => 0,
+            };
+            state.target_units_micro = current.saturating_add(target_step).max(1_000_000);
         }
         self.vault.meta.last_tick_index = i64::try_from(tick_index).unwrap_or(i64::MAX);
     }

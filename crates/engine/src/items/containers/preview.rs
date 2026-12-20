@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ContainerOpenRequest, resolve_container, resolve_qty, reward_lock_until_ms, stack_qty,
+    ContainerOpenRequest, collateral_blocked, resolve_container, resolve_qty, reward_lock_until_ms,
+    stack_qty,
 };
 use crate::error::WorldError;
 use crate::valuation::mul_div_sat;
@@ -127,15 +128,41 @@ impl crate::world::World {
             container_qty
         };
         let max_opens = possible_opens.min(max_bulk);
-        let (requested_qty, _possible, can_open, reason) = match resolve_qty(
-            request,
+        let requested_probe = if request.all_possible.unwrap_or(false) {
+            1
+        } else {
+            request.qty.unwrap_or(1)
+        };
+        let collateral_err = collateral_blocked(
+            self,
+            profile_id,
+            &container.sku,
             container_qty,
-            key_qty,
-            container.requires_key,
-            max_bulk,
-        ) {
-            Ok((qty, possible, _, _)) => (qty, possible, true, None),
-            Err(err) => (0, possible_opens, false, Some(err.code().to_string())),
+            requested_probe,
+        )
+        .or_else(|| {
+            container.key_sku.as_deref().and_then(|key_sku| {
+                collateral_blocked(self, profile_id, key_sku, key_qty, requested_probe)
+            })
+        });
+        let (requested_qty, _possible, can_open, reason) = if collateral_err.is_some() {
+            (
+                0,
+                possible_opens,
+                false,
+                Some("collateral_locked".to_string()),
+            )
+        } else {
+            match resolve_qty(
+                request,
+                container_qty,
+                key_qty,
+                container.requires_key,
+                max_bulk,
+            ) {
+                Ok((qty, possible, _, _)) => (qty, possible, true, None),
+                Err(err) => (0, possible_opens, false, Some(err.code().to_string())),
+            }
         };
         let mut odds = Vec::with_capacity(container.drop_table.len());
         let mut ev_per_open = 0i64;

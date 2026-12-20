@@ -79,6 +79,7 @@ impl crate::world::World {
         } else {
             return Err(WorldError::OrderNotFound);
         };
+        self.prune_terminal_orders();
         self.revision = self.revision.saturating_add(1);
         Ok(CancelOrderOutcome {
             order: order_view(&cancelled),

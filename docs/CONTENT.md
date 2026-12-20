@@ -625,4 +625,7 @@ by the tick hook; `office.json` (themes/furniture/decor/unlock rules/guestbook
 templates/default office) is parsed into `OfficeState::catalog`; `firms.json`
 firms/analysts drive the finite-capital bot ecosystem and archetype focus
 lists. All existing `validate-content` / deterministic `gen-content` checks
-remain unchanged and passing.
+remain unchanged and passing. The live simulation `RegimeState` also feeds
+event-director macro/flash weights, Vault clearance promo selection/discounts
+and newsroom tone without adding content fields; prediction markets snapshot
+resolver targets at creation and use funded House bankroll accounting.

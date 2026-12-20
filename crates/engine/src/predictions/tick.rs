@@ -190,12 +190,29 @@ impl World {
         let lo = min_days.max(t_min);
         let hi = max_days.min(t_max).max(lo);
         let days = rng.range_i64(lo, hi.saturating_add(1));
-        let resolve_at_ms =
+        let random_resolve_at_ms =
             now_ms.saturating_add(days.saturating_mul(crate::progression::time::DAY_MS));
+        let weekly_kind = matches!(
+            template.resolve_kind.as_str(),
+            "category_intake_state"
+                | "reference_price_above"
+                | "league_rank_top"
+                | "profile_upper_half"
+        );
+        let resolve_at_ms = if weekly_kind {
+            crate::progression::time::week_start_ms(now_ms)
+                .saturating_add(7 * crate::progression::time::DAY_MS)
+                .max(now_ms.saturating_add(self.rules.tick_ms.max(1)))
+        } else {
+            random_resolve_at_ms
+        };
         let close_at_ms = resolve_at_ms
             .saturating_sub(template.close_before_resolve_ms.max(0))
             .max(now_ms.saturating_add(self.rules.tick_ms.max(1)));
-        let mut params = PredictionResolveParams::default();
+        let mut params = PredictionResolveParams {
+            window_end_ms: Some(resolve_at_ms),
+            ..Default::default()
+        };
         let categories = self.prediction_category_list();
         let liquid = self.prediction_liquid_skus();
         match template.resolve_kind.as_str() {
@@ -265,6 +282,7 @@ impl World {
                     .get(usize::try_from(rng.below(firms.len() as u64)).unwrap_or(0))
                     .cloned()?;
                 params.rival_firm_id = Some(firm);
+                params.league_week_index = Some(crate::progression::time::week_index(now_ms));
                 params.rank = Some(
                     template
                         .resolve_params
@@ -280,6 +298,7 @@ impl World {
                 }
                 let rotation = crate::progression::armory::current_rotation_index(self);
                 let next_rotation = rotation.saturating_add(1);
+                params.armory_rotation_index = Some(next_rotation);
                 let offers = crate::progression::armory::armory_offers(self, next_rotation);
                 let cats: Vec<String> = offers.iter().map(|offer| offer.category.clone()).collect();
                 let category = if cats.is_empty() {
@@ -300,6 +319,7 @@ impl World {
                     .map(|profile| profile.id.clone())
                     .next()?;
                 params.profile_id = Some(profile);
+                params.league_week_index = Some(crate::progression::time::week_index(now_ms));
             }
             "regime_equals" => {
                 let regimes = ["calm", "bull", "euphoria", "fear", "crash", "recovery"];
@@ -307,10 +327,36 @@ impl World {
                     .get(usize::try_from(rng.below(regimes.len() as u64)).unwrap_or(0))
                     .copied()?;
                 params.regime = Some(regime.to_string());
+                params.regime_source = Some("sim_regime".to_string());
             }
             _ => {}
         }
         let max_payout = config.max_market_payout_cents.max(1);
+        let active_now = self.predictions.active_count();
+        let target = config.target_active_markets().max(1);
+        let slots = i64::try_from(target.saturating_sub(active_now).max(1)).unwrap_or(1);
+        let active_committed: i64 = self
+            .predictions
+            .markets
+            .values()
+            .filter(|market| {
+                matches!(
+                    market.status,
+                    PredictionMarketStatus::Open | PredictionMarketStatus::Closed
+                )
+            })
+            .map(|market| market.house_bankroll_cents.max(0))
+            .fold(0i64, i64::saturating_add);
+        let treasury = &self.vault.house.treasury;
+        let available = treasury
+            .reserve_cents
+            .saturating_sub(treasury.min_operating_cents)
+            .saturating_sub(active_committed)
+            .max(0);
+        let funded_bankroll = max_payout.min(available / slots.max(1));
+        if funded_bankroll <= 0 {
+            return None;
+        }
         let reserve = max_payout.saturating_mul(10_000).max(1_000_000);
         let min_price = config.price_min_cents.max(1);
         let max_price = config.price_max_cents.max(min_price);
@@ -334,7 +380,7 @@ impl World {
             yes_reserve_micro: reserve,
             no_reserve_micro: reserve,
             pool_cash_cents: 0,
-            house_bankroll_cents: max_payout,
+            house_bankroll_cents: funded_bankroll,
             price_yes_cents: initial_price,
             last_price_cents: initial_price,
             total_volume_cents: 0,
@@ -366,7 +412,6 @@ impl World {
 
     /// Ensures the configured number of active prediction markets exists.
     pub fn ensure_prediction_markets(&mut self, now_ms: i64) -> usize {
-        self.hydrate_predictions_if_needed();
         let target = self.rules.predictions.target_active_markets();
         let mut created = 0usize;
         let mut guard = 0usize;
@@ -380,13 +425,6 @@ impl World {
             }
         }
         created
-    }
-
-    fn hydrate_predictions_if_needed(&mut self) {
-        if self.predictions.templates.is_empty() {
-            // Content templates live in `world_events.content`? They are
-            // hydrated at bootstrap via `hydrate_predictions_content`.
-        }
     }
 
     /// Prediction tick hook: ensure active markets, observe rolling windows,

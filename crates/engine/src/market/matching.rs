@@ -360,6 +360,8 @@ pub fn refill_iceberg(
         ladder_id: None,
         iceberg_id: Some(iceberg_id.to_string()),
         escrow: child_escrow,
+        budget_charged_cents: 0,
+        budget_week: 0,
     };
     market.orders.insert(order_id.clone(), order);
     if let Some(group) = market.icebergs.get_mut(iceberg_id) {

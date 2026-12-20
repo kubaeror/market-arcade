@@ -27,6 +27,7 @@ impl crate::world::World {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn finalize_iceberg(
         &mut self,
         taker: TakerState,
@@ -67,6 +68,8 @@ impl crate::world::World {
                 ladder_id: None,
                 iceberg_id: Some(group_id.clone()),
                 escrow: child_escrow,
+                budget_charged_cents: 0,
+                budget_week: 0,
             };
             self.market
                 .orders
@@ -108,6 +111,8 @@ impl crate::world::World {
                 ladder_id: None,
                 iceberg_id: Some(group_id.clone()),
                 escrow: OrderEscrow::default(),
+                budget_charged_cents: 0,
+                budget_week: 0,
             };
             self.market
                 .orders
@@ -211,6 +216,8 @@ impl crate::world::World {
                 ladder_id: None,
                 iceberg_id: None,
                 escrow,
+                budget_charged_cents: 0,
+                budget_week: 0,
             };
             self.market
                 .orders
@@ -235,6 +242,8 @@ impl crate::world::World {
                 ladder_id: None,
                 iceberg_id: None,
                 escrow: OrderEscrow::default(),
+                budget_charged_cents: 0,
+                budget_week: 0,
             };
             self.market
                 .orders
@@ -270,6 +279,8 @@ impl crate::world::World {
             ladder_id: None,
             iceberg_id: None,
             escrow: OrderEscrow::default(),
+            budget_charged_cents: 0,
+            budget_week: 0,
         };
         self.market
             .orders

@@ -54,6 +54,9 @@ pub enum WorldError {
     /// The presented session id does not match the active session.
     #[error("session does not match the active session")]
     SessionMismatch,
+    /// Offline catch-up is still running for the active session.
+    #[error("offline catch-up is still in progress")]
+    CatchingUp,
     /// The requested speed is not an allowed preset.
     #[error("speed x{speed} is not allowed")]
     InvalidSpeed {
@@ -569,6 +572,7 @@ impl WorldError {
             Self::SessionActive { .. } => "session_active",
             Self::NoActiveSession => "no_active_session",
             Self::SessionMismatch => "session_mismatch",
+            Self::CatchingUp => "catching_up",
             Self::InvalidSpeed { .. } => "invalid_speed",
             Self::InvalidCode => "invalid",
             Self::CodeExpired => "expired",

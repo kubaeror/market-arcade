@@ -159,25 +159,48 @@ fn resolve_desk(
             ),
             other => return Err(WorldError::OtcDeskNotFound(other.to_string())),
         };
-    let (trust_level, unlocked) = world.contact_level(profile_id, contact);
-    let required_trust = world.contact_service_requirement(contact, perk);
+    let actor_mode = world.profile(profile_id).is_none();
+    if actor_mode && !world.venue_accounts.accounts.contains_key(profile_id) {
+        return Err(WorldError::ProfileNotFound);
+    }
     let fee_range = &world.rules.fees.otc_commission_range_bps;
     let min_bps = i64::try_from(fee_range.first().copied().unwrap_or(100)).unwrap_or(100);
     let max_bps = i64::try_from(fee_range.last().copied().unwrap_or(500)).unwrap_or(500);
     let fallback_bps = i64::midpoint(min_bps, max_bps);
-    let commission_bps = world
-        .contact_perk_param(contact, trust_level, "commission_bps")
-        .unwrap_or(fallback_bps)
-        .clamp(min_bps, max_bps);
     let default_min = if contact == ContactId::MaraVoss {
         20_000
     } else {
         50_000
     };
-    let min_ticket_cents = world
-        .contact_perk_param(contact, trust_level, "min_volume_cents")
-        .unwrap_or(default_min)
-        .max(1);
+    let (trust_level, unlocked, required_trust, commission_bps, min_ticket_cents) = if actor_mode {
+        // Bots share the same finite desk books and negotiated band under a
+        // deterministic synthetic L4 desk relationship.
+        (
+            4,
+            true,
+            3,
+            fallback_bps.clamp(min_bps, max_bps),
+            default_min,
+        )
+    } else {
+        let (trust_level, unlocked) = world.contact_level(profile_id, contact);
+        let required_trust = world.contact_service_requirement(contact, perk);
+        let commission_bps = world
+            .contact_perk_param(contact, trust_level, "commission_bps")
+            .unwrap_or(fallback_bps)
+            .clamp(min_bps, max_bps);
+        let min_ticket_cents = world
+            .contact_perk_param(contact, trust_level, "min_volume_cents")
+            .unwrap_or(default_min)
+            .max(1);
+        (
+            trust_level,
+            unlocked,
+            required_trust,
+            commission_bps,
+            min_ticket_cents,
+        )
+    };
     let max_ticket_cents = min_ticket_cents.saturating_mul(100);
     let desk_balance_cents = world.venue_balance(&actor_name, wallet);
     let info = OtcDeskInfo {
@@ -318,12 +341,14 @@ impl crate::world::World {
         request: &OtcQuoteRequest,
     ) -> Result<(ResolvedDesk, OtcQuote), WorldError> {
         let resolved = resolve_desk(self, profile_id, &request.desk)?;
-        if !resolved.info.unlocked {
-            return Err(WorldError::ContactLocked {
-                contact: resolved.contact.as_str().to_string(),
-            });
+        if self.profile(profile_id).is_some() {
+            if !resolved.info.unlocked {
+                return Err(WorldError::ContactLocked {
+                    contact: resolved.contact.as_str().to_string(),
+                });
+            }
+            self.require_contact_service(profile_id, resolved.contact, resolved.perk)?;
         }
-        self.require_contact_service(profile_id, resolved.contact, resolved.perk)?;
         let side = request.side.trim().to_ascii_lowercase();
         if side != "buy" && side != "sell" {
             return Err(WorldError::InvalidSide(request.side.clone()));

@@ -5,8 +5,8 @@
 use domain::Wallet;
 use domain::enums::Venue;
 
+use super::HOUSE_LIQUIDATION_ACTOR;
 use super::state::CreditHistoryEntry;
-use super::{COLLATERAL_MARKER, HOUSE_LIQUIDATION_ACTOR};
 use crate::ledger::LedgerKind;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
@@ -317,8 +317,8 @@ impl World {
                 "credit_liquidation",
                 &format!("Loan {} liquidated by the House Liquidation Desk", loan.id),
             );
-            let _ = premium_notes(sold_instance_count);
         }
+        let _ = sold_instance_count;
         let _ = released;
         let _ = self.refresh_profile_inventory_fvm(actor_id);
         self.emit_mib(crate::mib::MibSignal::AttentionSignal {
@@ -330,11 +330,3 @@ impl World {
         self.revision = self.revision.saturating_add(1);
     }
 }
-
-const fn premium_notes(_sold_instances: u64) -> Option<()> {
-    None
-}
-
-// Re-export helper for tests/other modules.
-#[allow(dead_code)]
-pub(crate) const _COLLATERAL_MARKER: &str = COLLATERAL_MARKER;

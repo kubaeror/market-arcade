@@ -81,7 +81,8 @@ this file with their own route sections.
   "speed": 1,
   "started_at_ms": 1766210000000,
   "last_heartbeat_ms": 1766210010000,
-  "catching_up": false
+  "catching_up": false,
+  "action_count": 0
 }
 ```
 
@@ -339,7 +340,13 @@ Task 11 adds `offline_report` (compact summary when catch-up completed
 synchronously) and `offline_report_pending` (`true` when deferred catch-up is
 running and the full report will be available from `GET /api/offline-report`
 after `catching_up` becomes `false`). While `catching_up` is true, session
-mutations return `409 catching_up`.
+mutations, `POST /api/session/leave`/`select`, speed changes, code redemption,
+trading/preview mutations and other writable-session endpoints return
+`409 catching_up`; read-only GET endpoints (for example `GET /api/credit*`,
+`GET /api/predictions/positions`, `GET /api/offline-report`, inventory/wanted/
+Exchange/Lot/Quiet reads) remain available for inspection. A concurrent
+select/leave during catch-up is rejected with `409 catching_up`; progress is
+bound to the owning session token and stale progress is cleared on restart.
 
 **Errors:** `404 profile_not_found`; `409 session_active` (+
 `active_profile`), `409 profile_retired`; `500 persistence_failed`.
@@ -3238,6 +3245,22 @@ Endpoints:
 
 ## Vault Predictions (Task 10)
 
+Market creation snapshots every resolver target at creation: observation
+window end, exact Armory rotation index, league week index for league/profile
+markets, sku/threshold pairs, event kind, expected regime with
+`regime_source = "sim_regime"` (resolved against live simulation
+`RegimeState`), and weekly kinds resolve at the next weekly reset. House-backed
+solvency is real accounting: market creation earmarks `house_bankroll_cents`
+up to available Treasury reserve above the operating floor and active
+commitments (without debiting the reserve on creation, preserving Task 6
+Treasury reserve dynamics); buys enforce worst-case side/void payout against
+`pool_cash + house_bankroll` plus config payout caps; settlement pays from pool
+cash then available Treasury reserve capped by the bankroll, pays pro-rata
+within available funds and records any shortfall in `total_unpaid_cents`
+instead of minting/negative balances, books residual pool cash to House
+Treasury and releases the unused bankroll earmark. Close checks use the
+explicit effective operation time consistently for preview and execute.
+
 Engine modules: `crates/engine/src/predictions/{mod,state,cpmm,resolve,trade,tick}.rs`;
 routes: `crates/server/src/routes/predictions.rs`. All values are integer cents /
 micro-shares (1 share = 1 000 000 micro-shares, pays 100¢ if it wins). Markets
@@ -3300,6 +3323,18 @@ Steam Price/FVM directly (they emit an `AttentionSignal` only).
 invalid_prediction`, `400 insufficient_funds`, `401 unauthorized`.
 
 ## Credit / Inventory Lombard (Task 10)
+
+`repay_credit`/`preview_credit_repay_with_now` accrue to the effective
+operation time (`max(world_time_ms, explicit now_ms)`) and
+`credit_sync_actor` persists `Profile.debt_cents` for net worth/league checks;
+partial repayments clear margin-call grace only when post-payment LTV falls
+below the margin-call threshold, so repeated tiny repayments cannot extend the
+original grace deadline. Immediate-liquidation ticks record both `margin_call`
+and `liquidation` history rows and refresh marks for affected profiles.
+Collateral blocking returns structured `collateral_locked` across Market,
+VAULT730 buyback/checkout, Exchange, Quiet, Wanted, Lot House, containers,
+trade-ups, stickers, lockers and moves; credit preview/execute validate empty
+selections and grace the same way.
 
 Engine modules: `crates/engine/src/credit/{mod,state,views,operations,liquidation,tick}.rs`;
 routes: `crates/server/src/routes/credit.rs`. One active loan per profile or
@@ -3401,10 +3436,10 @@ profile_not_found`, `401 unauthorized`.
 
 ## Simulation, bots, regimes, catch-up and Offline Report (Task 11)
 
-Engine modules: `crates/engine/src/sim.rs` + `sim/{catchup,offline,regime,
-watchlist,bots/{mod,init,actions,archetypes}}.rs`; server hooks:
-`crates/server/src/clock.rs`, `routes/session.rs`, `routes/world.rs`,
-`routes/sim.rs`.
+Engine modules: `crates/engine/src/sim.rs` + `sim/{catchup,watchlist}.rs`,
+`sim/offline/`, `sim/regime/`, `sim/bots/{mod,venues/,init/,actions/,archetypes/}`;
+server hooks: `crates/server/src/clock.rs`, `routes/session.rs`,
+`routes/world.rs`, `routes/sim.rs`.
 
 ### Tick pipeline and ordering contract
 
@@ -3417,8 +3452,8 @@ boundary `tick_end_ms`, restored to the batch end after the loop):
   3. `on_sim_bots_actions` (observations/actions for market makers, flippers,
    snipers, collectors, whales, casual cohorts, unboxers/alchemists, analysts
    and rival capital-war responses, all through real engine operations),
-  4. `on_vault_tick` (heavy meta/intake sweep bounded to every 4th tick;
-   promos/house/provenance/quota each tick), 5. `on_credit_tick` (interest
+  4. `on_vault_tick` (Task 6 semantics preserved: meta/intake states,
+   promos/house/provenance/quota every tick), 5. `on_credit_tick` (interest
    accrual, margin calls/cures, liquidation), 6. `on_market_tick` (MIB collector,
    reference/FVM), 7. `on_world_events_tick` (director/news/rivals/analyst/
    league, active event kinds R10), 8. `on_predictions_tick` (ensure/observe/
@@ -3427,16 +3462,34 @@ boundary `tick_end_ms`, restored to the batch end after the loop):
    estimates), 10. `on_sim_watchlist_tick` (price/promo alerts), 11.
    `on_sim_bots_maintenance` (periodic bankruptcy/entrant handling, league bot
    snapshots/firm reports), 12. `on_office_tick` (display cleanup), 13.
-   `on_progression_tick` **LAST**. All hooks are idempotent per tick index.
+   `on_progression_tick` **LAST**. All hooks (including bots actions,
+   maintenance, watchlist alerts and catch-up steps) are idempotent per tick
+   index; repeated calls for the same tick do not double-trade, double-charge
+   budgets, double-alert or double-liquidate. Watchlist seen-promo state keeps
+   active promo ids plus a bounded (64) ended-promo history and prunes stale
+   ids every tick. League inactivity uses exact real profile action counts
+   (`Profile.action_week`/`action_week_count`/`action_total` plus active
+   session `action_count`), honoring configured thresholds greater than one.
 
 Bots start lazily on the first tick when a non-retired profile exists, seeded
 from `firms.json` + config counts/capital tiers for that difficulty (analyst
 personas added; 20–40 bots): finite Market/Vault balances in
-`venue_accounts` (synced with `market.actor_cash`), seeded inventory with basis,
-weekly budgets (`weekly_spent_cents <= weekly_budget_cents` invariant), focus
-SKUs, deterministic memory/bias, P&L, status (`active`/`former`), Armory
-passes/redemptions via Task 8 actor hooks and credit via the same Lombard
-rules/limits. Initial market-maker quotes and collector wanted ads are seeded
+`venue_accounts` (single source of truth synced with `market.actor_cash`, so
+passive market fills credit proceeds exactly once into the venue account and
+bot net worth), seeded inventory with basis, strict weekly budgets
+(`weekly_spent_cents <= weekly_budget_cents` invariant; buy orders pre-check
+and reserve budget on placement with unfilled-portion refunds on cancel; every
+taker/venue action rejects over-budget and refreshes remaining budget per
+trade), focus SKUs, deterministic memory/bias, P&L, status
+(`active`/`former`), Armory passes/redemptions via Task 8 actor hooks, bot
+credit borrow/repay through the same Lombard rules/limits and real
+bot-initiated participation in Exchange offers/partner trades (including Trade
+Desk), OTC quotes/execution, Quiet Desk indications/deals, Bundle Lot
+creation/purchase, Collector Auction consignment/bids/buy-now, Liquidation lot
+bids and Collector Circle certification. The seeded Task 7 Exchange partner
+actors (`bot_collector`/`bot_flipper`/`bot_whale`/`bot_sniper`) are unified
+with corresponding simulation firms so hooks and bot wallets/inventory share
+state. Initial market-maker quotes and collector wanted ads are seeded
 deterministically. Ordinary bot bankruptcy cancels orders, liquidates through
 VAULT730/liquidation lots, triggers the Task 9 obituary/wire and marks the
 firm former; a funded replacement entrant appears after 7 game days.
@@ -3444,7 +3497,9 @@ firm former; a funded replacement entrant appears after 7 game days.
 Regime states are `calm`, `bull`, `euphoria`, `fear`, `crash`, `recovery` with
 smoothed integer probabilities summing to 10 000 bps, bounded index history,
 public whale alerts (from public fills/24h net accumulation only), and bounded
-public Supply/Float estimates.
+public Supply/Float estimates. The live `RegimeState` feeds world-event
+director macro/flash selection weights, Vault clearance promo candidate
+weights/discounts and newsroom editorial `tone`/daily pulse copy.
 
 ### Routes and status extensions
 
@@ -3458,9 +3513,12 @@ public Supply/Float estimates.
   broadcasts throttled `catchup_progress` (≤4 Hz), persists periodic
   checkpoints, then `session` (`reason: "catchup_completed"`) and
   `offline_report` (`ready: true`, no private payload) and stores the Offline
-  Report. While `catching_up`, session mutations return `409 catching_up` and
-  the clock ticker skips online advancement; the idle watchdog does not end a
-  catching-up session. Zero-tick/sub-tick catch-up completes synchronously and
+  Report. While `catching_up`, writable-session requests and concurrent
+  session select/leave return `409 catching_up`, read-only GETs remain
+  available, and the clock ticker skips online advancement; the idle watchdog
+  does not end a catching-up session. Catch-up progress carries the owning
+  session token; restart recovery finishes remaining deferred ticks and clears
+  stale progress. Zero-tick/sub-tick catch-up completes synchronously and
   embeds `offline_report` summary in the select response. Exact x1 catch-up
   uses the same `advance_ticks` pipeline and is snapshot-equivalent to live x1
   (same seed/commands) apart from session/catch-up metadata.
@@ -3493,6 +3551,26 @@ public Supply/Float estimates.
 ### Task 11 error additions
 
 `404 prediction_market_not_found` is shared with Task 10; server catch-up gate
-adds `409 catching_up` for mutations while `catching_up` is true. No new
-content/config data files are required; `domain::content::config` now parses
-the existing `credit` and `predictions` sections with serde defaults.
+adds `409 catching_up` for writable-session mutations while `catching_up` is
+true (and for concurrent select/leave). No new content/config data files are
+required; `domain::content::config` now parses the existing `credit` and
+`predictions` sections with serde defaults.
+
+### Performance budgets (R11, measured release build)
+
+Release benchmark budgets (documented and covered by timed tests where
+practical; debug tests use looser guards):
+- x1000 tick throughput: one game day (288 ticks) release ≤ 2.5 s (measured
+  1.02 s on the reference container); debug ≤ 20 s.
+- 7-day offline catch-up (2 016 ticks, x1): release ≤ 12 s (measured 7.89 s);
+  debug one-day guard ≤ 20 s (measured ≈ 5.3 s).
+- 30-day offline catch-up (8 640 ticks, x1): release ≤ 60 s (measured 35.42 s);
+  run via `cargo test --release -p engine --test sim_flow release_30_day
+  --ignored --nocapture`.
+- Market state retains open orders plus at most 1 000 terminal orders (oldest
+  unreferenced history pruned past a hysteresis threshold) so book scans stay
+  bounded across long catch-ups without dropping open orders or active
+  ladder/iceberg children.
+Vault tick orchestration preserves Task 6 per-tick semantics; hot loops avoid
+per-SKU string cloning, precompute composite metadata and bound watchlist,
+promo and terminal-order histories rather than throttling semantics.

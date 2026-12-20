@@ -24,6 +24,13 @@ impl World {
         replace: bool,
         now_ms: i64,
     ) -> Result<SessionStart, WorldError> {
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.catching_up)
+        {
+            return Err(WorldError::CatchingUp);
+        }
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?
@@ -60,9 +67,12 @@ impl World {
             last_heartbeat_ms: now_ms,
             speed,
             catching_up: false,
+            action_count: 0,
+            last_action_kind: None,
         };
         self.speed = speed;
         self.session_ended_at_ms = None;
+        self.catchup_progress = None;
         self.active_session = Some(session.clone());
         if let Some(profile) = self.profile_mut(profile_id) {
             profile.last_played_at_ms = Some(now_ms);
@@ -104,6 +114,9 @@ impl World {
             && presented != active.id
         {
             return Err(WorldError::SessionMismatch);
+        }
+        if active.catching_up {
+            return Err(WorldError::CatchingUp);
         }
         self.advance_online_to(now_ms);
         self.end_active_session(now_ms)
@@ -162,6 +175,9 @@ impl World {
             .ok_or(WorldError::NoActiveSession)?;
         if active.id != session_id {
             return Err(WorldError::SessionMismatch);
+        }
+        if active.catching_up {
+            return Err(WorldError::CatchingUp);
         }
         if !self.is_allowed_speed(speed) {
             return Err(WorldError::InvalidSpeed { speed });
@@ -314,6 +330,26 @@ impl World {
     ///
     /// Returns the ended session when the snapshot had an active one.
     pub fn recover_after_restart(&mut self, now_ms: i64) -> Option<SessionEnded> {
+        let Some(active) = self.active_session.clone() else {
+            self.catchup_progress = None;
+            return None;
+        };
+        if active.catching_up {
+            // Finish any persisted deferred catch-up exactly to its target
+            // before clearing the session; never leave stale progress behind.
+            if let Some(progress) = self.catchup_progress.clone() {
+                let mut guard = 0u64;
+                loop {
+                    let step = self.advance_catchup_step(1_000);
+                    guard = guard.saturating_add(1);
+                    if step.done || guard >= 100_000 {
+                        break;
+                    }
+                }
+                let _ = self.finish_deferred_catchup(progress.target_real_ms);
+            }
+        }
+        self.catchup_progress = None;
         let active = self.active_session.take()?;
         self.speed = 1;
         let _ = self.catch_up_offline(now_ms);

@@ -137,7 +137,7 @@ async fn mark_read(
     let claims = mutation_claims(&state, &headers)?;
     let (channel, rumor, revision, world_time_ms, owner) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let article = world
             .world_events
             .articles

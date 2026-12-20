@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
-use crate::routes::market::{mutation_claims, verified_owner};
+use crate::routes::market::{mutation_claims, verified_owner, verified_read_owner};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -83,7 +83,7 @@ async fn indications(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let items = world.quiet_indications(&owner).map_err(ApiError::from)?;
     Ok(Json(json!({
@@ -101,7 +101,7 @@ async fn exposure(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietExposureView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let view = world.quiet_exposure(&owner).map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
@@ -118,7 +118,7 @@ async fn history(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let items = world.quiet_history(&owner).map_err(ApiError::from)?;
     Ok(Json(json!({
@@ -136,7 +136,7 @@ async fn deals(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let status = query
         .get("status")
@@ -160,7 +160,7 @@ async fn deal_detail(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let deal = world.quiet_deal(&owner, &id).map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
@@ -177,8 +177,8 @@ async fn quote(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietQuotePreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let action = parse_indication_or_deal(&body)?;
-    let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let mut world = state.world.lock().await;
+    let owner = verified_owner(&mut world, &claims)?;
     let preview = match action {
         QuietAction::Indication(request) => world
             .preview_quiet_indication(&owner, &request)
@@ -204,7 +204,7 @@ async fn execute(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = match action {
             QuietAction::Indication(request) => world
                 .execute_quiet_indication(&owner, &request, now)
@@ -233,7 +233,7 @@ async fn create_offer(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .create_quiet_deal(&owner, &request, now)
             .map_err(ApiError::from)?;
@@ -256,7 +256,7 @@ async fn accept_deal(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .accept_quiet_deal(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -280,7 +280,7 @@ async fn decline_deal(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .decline_quiet_deal(&owner, &id, body.reason.as_deref(), now)
             .map_err(ApiError::from)?;
@@ -303,7 +303,7 @@ async fn cancel_deal(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .cancel_quiet_deal(&owner, &id, now)
             .map_err(ApiError::from)?;
@@ -327,7 +327,7 @@ async fn counter_deal(
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .counter_quiet_deal(&owner, &id, &request, now)
             .map_err(ApiError::from)?;

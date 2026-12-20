@@ -4,6 +4,7 @@
 mod cancel;
 mod execute;
 mod finalize;
+mod history;
 mod parse;
 mod preview;
 mod taker;

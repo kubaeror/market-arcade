@@ -171,6 +171,12 @@ pub struct Order {
     /// Remaining escrow reserved for this order.
     #[serde(default)]
     pub escrow: OrderEscrow,
+    /// Weekly budget charged when a bot placed this resting buy order.
+    #[serde(default)]
+    pub budget_charged_cents: i64,
+    /// Game week index of `budget_charged_cents`.
+    #[serde(default)]
+    pub budget_week: u64,
 }
 
 impl Order {

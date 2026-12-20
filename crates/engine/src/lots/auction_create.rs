@@ -102,12 +102,19 @@ impl crate::world::World {
         request: &CreateAuctionRequest,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
-        self.require_consignment_access(profile_id)?;
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
+        let owner_is_profile = self.profile(profile_id).is_some();
+        if owner_is_profile {
+            self.require_consignment_access(profile_id)?;
+            if self
+                .profile(profile_id)
+                .is_some_and(|profile| profile.retired)
+            {
+                return Err(WorldError::ProfileRetired);
+            }
+        } else if profile_id.trim().is_empty()
+            || !self.venue_accounts.accounts.contains_key(profile_id)
+        {
+            return Err(WorldError::ProfileNotFound);
         }
         let positions = request.instances.len() + request.stacks.len();
         self.validate_auction_fields(
@@ -127,11 +134,7 @@ impl crate::world::World {
         }
         self.validate_lot_item_inputs(profile_id, &request.instances, &request.stacks)?;
         let fee = self.rules.lot_house.auction_listing_fee_cents.max(0);
-        let balance = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let balance = self.venue_balance(profile_id, Wallet::Vault);
         if balance < fee {
             return Err(WorldError::InsufficientFunds {
                 required_cents: fee,
@@ -160,7 +163,7 @@ impl crate::world::World {
             kind: LotKind::CollectorAuction,
             status: LotStatus::Live,
             owner_id: profile_id.to_string(),
-            owner_profile_id: Some(profile_id.to_string()),
+            owner_profile_id: self.profile(profile_id).map(|profile| profile.id.clone()),
             title: request.title.trim().to_string(),
             description: request.description.trim().to_string(),
             items,
@@ -185,6 +188,9 @@ impl crate::world::World {
             closed_at_ms: None,
         };
         self.lots.lots.insert(id, lot.clone());
+        if self.profile(profile_id).is_some() {
+            self.record_profile_action(profile_id, "auction_create");
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(lot)
     }

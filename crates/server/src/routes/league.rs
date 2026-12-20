@@ -45,7 +45,7 @@ async fn join_league(
     let now = crate::state::now_ms();
     let view = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let _membership = world.join_league(&owner, now).map_err(ApiError::from)?;
         let view = world.league_view(Some(&owner), world.world_time_ms);
         view.membership.clone()
@@ -72,7 +72,7 @@ async fn leave_league(
     let now = crate::state::now_ms();
     let membership = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         world.leave_league(&owner, now).map_err(ApiError::from)?
     };
     state.persist_world().await?;

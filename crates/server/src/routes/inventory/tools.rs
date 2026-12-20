@@ -13,7 +13,9 @@ use crate::dto::inventory::{
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
-use crate::routes::market::{broadcast_market_revision, mutation_claims, verified_owner};
+use crate::routes::market::{
+    broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
+};
 use crate::state::AppState;
 
 /// Request body for `POST /api/inventory/lockers`.
@@ -54,7 +56,7 @@ pub async fn create_locker(
     let claims = mutation_claims(&state, &headers)?;
     let (locker, rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let locker = world
             .create_locker(&owner, &request.name, &request.icon, &request.color)
             .map_err(ApiError::from)?;
@@ -90,7 +92,7 @@ pub async fn update_locker(
     let claims = mutation_claims(&state, &headers)?;
     let (locker, rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let locker = world
             .update_locker(
                 &owner,
@@ -132,7 +134,7 @@ pub async fn delete_locker(
     let claims = mutation_claims(&state, &headers)?;
     let (result, rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .delete_locker(&owner, &locker_id)
             .map_err(ApiError::from)?;
@@ -168,7 +170,7 @@ pub async fn move_inventory(
     let claims = mutation_claims(&state, &headers)?;
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .move_inventory(&owner, &request)
             .map_err(ApiError::from)?;
@@ -195,7 +197,7 @@ pub async fn list_rules(
 ) -> Result<Json<RulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
-    let owner = verified_owner(&world, &claims)?;
+    let owner = verified_read_owner(&world, &claims)?;
     let rules = world
         .profile(&owner)
         .map(|profile| profile.auto_file_rules.clone())
@@ -222,7 +224,7 @@ pub async fn create_rule(
     let claims = mutation_claims(&state, &headers)?;
     let (rule, rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let rule = world
             .create_auto_file_rule(&owner, &input)
             .map_err(ApiError::from)?;
@@ -258,7 +260,7 @@ pub async fn update_rule(
     let claims = mutation_claims(&state, &headers)?;
     let (rule, rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let rule = world
             .update_auto_file_rule(&owner, &rule_id, &update)
             .map_err(ApiError::from)?;
@@ -293,7 +295,7 @@ pub async fn delete_rule(
     let claims = mutation_claims(&state, &headers)?;
     let (rule, rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let rule = world
             .delete_auto_file_rule(&owner, &rule_id)
             .map_err(ApiError::from)?;
@@ -335,7 +337,7 @@ pub async fn reorder_rules(
     let claims = mutation_claims(&state, &headers)?;
     let (rules, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let rules = world
             .reorder_auto_file_rules(&owner, &request.rule_ids)
             .map_err(ApiError::from)?;
@@ -374,7 +376,7 @@ pub async fn apply_rules(
     let claims = mutation_claims(&state, &headers)?;
     let (result, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
-        let owner = verified_owner(&world, &claims)?;
+        let owner = verified_owner(&mut world, &claims)?;
         let result = world
             .apply_auto_file_rules(&owner, request.dry_run)
             .map_err(ApiError::from)?;

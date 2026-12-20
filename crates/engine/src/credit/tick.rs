@@ -27,6 +27,8 @@ impl World {
             return;
         }
         self.credit.last_tick_index = Some(tick_index);
+        let mut affected_profiles: std::collections::BTreeSet<String> =
+            std::collections::BTreeSet::new();
         self.credit_ensure_house_budget();
         let actors: Vec<String> = self
             .credit
@@ -55,6 +57,7 @@ impl World {
             let ltv = Self::credit_ltv_bps(debt, collateral);
             if ltv >= liquidation_ltv {
                 if loan.margin_called_at_ms.is_none() {
+                    let deadline = tick_end_ms.saturating_add(grace_ms);
                     if let Some(stored) = self
                         .credit
                         .accounts
@@ -62,8 +65,22 @@ impl World {
                         .and_then(|a| a.loan.as_mut())
                     {
                         stored.margin_called_at_ms = Some(tick_end_ms);
-                        stored.margin_deadline_ms = Some(tick_end_ms.saturating_add(grace_ms));
+                        stored.margin_deadline_ms = Some(deadline);
                     }
+                    let acc = self.credit_account_mut(&actor_id);
+                    let id = acc.next_history_id;
+                    acc.next_history_id = id.saturating_add(1);
+                    acc.history.push(super::state::CreditHistoryEntry {
+                        id,
+                        at_ms: tick_end_ms,
+                        kind: "margin_call".to_string(),
+                        amount_cents: debt,
+                        ltv_bps: ltv,
+                        loan_id: Some(loan.id.clone()),
+                        note: format!(
+                            "Immediate margin call at LTV {ltv} bps (liquidation threshold {liquidation_ltv} bps); liquidation desk engaged."
+                        ),
+                    });
                     self.credit_notify_margin(
                         &actor_id,
                         "margin_call",
@@ -74,6 +91,7 @@ impl World {
                         tick_end_ms,
                     );
                 }
+                affected_profiles.insert(actor_id.clone());
                 self.credit_liquidate_actor(&actor_id, tick_end_ms);
                 continue;
             }
@@ -112,8 +130,10 @@ impl World {
                             ),
                             tick_end_ms,
                         );
+                        affected_profiles.insert(actor_id.clone());
                     }
                     Some(deadline) if tick_end_ms >= deadline => {
+                        affected_profiles.insert(actor_id.clone());
                         self.credit_liquidate_actor(&actor_id, tick_end_ms);
                     }
                     Some(_) => {}
@@ -148,6 +168,7 @@ impl World {
                     &format!("LTV recovered to {ltv} bps; grace period cleared."),
                     tick_end_ms,
                 );
+                affected_profiles.insert(actor_id.clone());
             }
         }
         if let Some(profile_id) = self
@@ -155,7 +176,12 @@ impl World {
             .as_ref()
             .map(|session| session.profile_id.clone())
         {
-            self.refresh_prediction_marks_for(&profile_id);
+            affected_profiles.insert(profile_id);
+        }
+        for profile_id in affected_profiles {
+            if self.profile(&profile_id).is_some() {
+                self.refresh_prediction_marks_for(&profile_id);
+            }
         }
     }
 }

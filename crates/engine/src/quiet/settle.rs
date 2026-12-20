@@ -40,11 +40,7 @@ impl crate::world::World {
         let effective_topup = deal.effective_profile_topup_cents();
         let original_topup = deal.profile_topup_cents;
         let extra_topup = effective_topup.saturating_sub(original_topup).max(0);
-        let profile_balance = self
-            .profile(&profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .balances
-            .vault_cents;
+        let profile_balance = self.venue_balance(&profile_id, Wallet::Vault);
         if profile_balance < extra_topup {
             return Err(WorldError::InsufficientFunds {
                 required_cents: extra_topup,
@@ -113,11 +109,13 @@ impl crate::world::World {
 
         // --- Cash ---------------------------------------------------------
         let consume_amount = escrow_required;
-        let consumed = self.consume_profile_vault_escrow(&profile_id, consume_amount);
-        if consumed != consume_amount {
-            return Err(WorldError::InvalidQuietDeal(
-                "escrow cash mismatch".to_string(),
-            ));
+        if self.profile(&profile_id).is_some() {
+            let consumed = self.consume_profile_vault_escrow(&profile_id, consume_amount);
+            if consumed != consume_amount {
+                return Err(WorldError::InvalidQuietDeal(
+                    "escrow cash mismatch".to_string(),
+                ));
+            }
         }
         if original_topup > 0 {
             self.credit_venue_wallet(
@@ -313,7 +311,9 @@ impl crate::world::World {
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
             instance.locker_id = None;
-            let _ = self.auto_file_instance(&profile_id, id);
+            if self.profile(&profile_id).is_some() {
+                let _ = self.auto_file_instance(&profile_id, id);
+            }
         }
         let receive_instance_count = deal.receive_instances.len();
         for (index, line) in deal.receive_stacks.iter().enumerate() {
@@ -435,7 +435,7 @@ impl crate::world::World {
         self.quiet.deals.insert(deal.id.clone(), deal.clone());
         let previous_suppression = self.suppress_progression_mib;
         self.suppress_progression_mib = true;
-        {
+        if self.profile(&profile_id).is_some() {
             use crate::progression::events::ProgressEvent;
             use domain::enums::ObjectiveKind;
             let leaked = leak_id.is_some();
@@ -475,7 +475,9 @@ impl crate::world::World {
             );
         }
         self.suppress_progression_mib = previous_suppression;
-        let _ = self.refresh_profile_inventory_fvm(&profile_id);
+        if self.profile(&profile_id).is_some() {
+            let _ = self.refresh_profile_inventory_fvm(&profile_id);
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(deal)
     }

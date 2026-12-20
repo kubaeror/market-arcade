@@ -34,8 +34,9 @@ impl World {
             format_usd(summary.volume_gross_cents)
         );
         let pulse_body = format!(
-            "Market regime: {}. 24h change {}; 7d change {}; breadth {} of tracked SKUs at or above seed. Total public tape volume in the last 24h was {}.",
+            "Market regime: {}. Newsroom tone: {}. 24h change {}; 7d change {}; breadth {} of tracked SKUs at or above seed. Total public tape volume in the last 24h was {}.",
             summary.regime,
+            self.sim_news_tone(),
             format_pct_bps(summary.change_24h_bps),
             format_pct_bps(summary.change_7d_bps),
             format_pct_bps(summary.breadth_bps),
