@@ -692,6 +692,635 @@ Operator summary of the single world.
 retired ones. `active_code_count` counts codes with derived status `active`
 (not revoked, expired or exhausted).
 
+## Market (Task 5)
+
+All Market **reads** are public (no session cookie required); when a valid
+active-session cookie is present on a read that accepts own markers
+(`/api/market/items`, detail, `/book`), it is used for own-quote-excluded FVM
+and own-order markers, while invalid/stale cookies are treated as anonymous.
+All **preview and mutation** routes require the active-session cookie (the same
+auth errors as `/api/me`: `401 unauthorized`, `409 no_active_session`,
+`409 session_mismatch`, `409 profile_retired`). Successful mutations persist the
+snapshot, broadcast a public `revision` SSE event, and include `revision` and
+`world_time_ms` alongside their result. Preview routes do not mutate or persist.
+
+Amounts are integer USD cents; prices/quantities are validated server-side
+(no floats). After the catalog loads, all 1,233 SKUs already report seed,
+reference and FVM prices even with an empty book.
+
+### Market error codes
+
+In addition to the shared auth/session/persistence codes:
+
+| Status | `error.code` | When |
+| --- | --- | --- |
+| 404 | `sku_not_found` | Unknown SKU on any Market route/preview/order |
+| 404 | `order_not_found` | Unknown order or order owned by another profile |
+| 404 | `ladder_not_found` | Unknown ladder or ladder owned by another profile |
+| 409 | `order_not_open` | Cancelling an already filled/cancelled order (or skipped preview) |
+| 409 | `order_limit` | Owner reached `risk_caps.max_pending_orders` (ladder checks all children) |
+| 400 | `invalid_price` | Missing/non-positive/overflowing price or missing market confirm price |
+| 400 | `invalid_qty` | Zero/negative/excess quantity, malformed instance selection |
+| 400 | `invalid_side`, `invalid_order_kind`, `invalid_distribution` | Unknown vocabulary keyword |
+| 400 | `invalid_iceberg`, `invalid_ladder`, `invalid_basket` | Malformed advanced order request |
+| 400 | `insufficient_funds` | Buyer lacks cash; adds `required_cents`, `available_cents` |
+| 400 | `insufficient_items` | Seller lacks unlocked/un-escrowed units; adds `sku`, `requested`, `available` |
+| 400 | `item_locked` | Selected item is under a trade lock; adds `item_id`, `unlock_at_ms` |
+| 400 | `self_match` | Market IOC order would only match the same owner's resting orders |
+| 400 | `no_liquidity` | Market IOC confirm cap matches no resting liquidity |
+| 400 | `invalid_sort` | Unknown `sort` on `/api/market/items` |
+| 400 | `invalid_interval` | Candles `interval` is not `5m`, `1h` or `1d` |
+| 400 | `invalid_venue` | Unknown `venue` filter on tape/trades |
+| 413/415 | `payload_too_large`/`unsupported_media_type` | Shared body/content-type rules |
+
+### `GET /api/market/items`
+
+Public paginated SKU catalog + live market summary. Query parameters:
+
+- `search` (case-insensitive substring of SKU/base/display name),
+- `category`, `rarity`, `collection` (base collection id), `wear`, `edition`,
+- `price_min_cents`, `price_max_cents` (effective price = best ask if present,
+  otherwise current reference price),
+- `float_min_micro`, `float_max_micro` (range overlap; stackables excluded when set),
+- `only_discounted` (best ask below reference, discount > 0),
+- `only_with_orders` (best bid or ask exists),
+- `sort`: `best_price` (default, alias `price_asc`), `price_desc`,
+  `biggest_discount`, `biggest_spread`, `newly_listed`, `top_volume`
+  (tie-break SKU ascending),
+- `page` (1-based, default 1), `per_page` (default 24, max 100).
+
+**200 OK**
+
+```json
+{
+  "items": [
+    {
+      "sku": "sticker-34_stack",
+      "base_id": "sticker-34",
+      "name": "Sticker | Banana",
+      "base_name": "Sticker | Banana",
+      "category": "stickers",
+      "category_name": "Stickers",
+      "rarity": "rarity_common",
+      "rarity_name": "Consumer Grade",
+      "rarity_color": "#b0c3d9",
+      "collection": null,
+      "collection_name": null,
+      "wear": null,
+      "wear_name": null,
+      "edition": null,
+      "kind": "stackable",
+      "stackable": true,
+      "image": "sticker-34.png",
+      "liquidity_tier": "high",
+      "tags": ["stickers", "rarity_common", "stackable"],
+      "provenance_class": "none",
+      "provenance_eligible": false,
+      "min_float_micro": null,
+      "max_float_micro": null,
+      "seed_price_cents": 33,
+      "reference_price_cents": 33,
+      "fvm_cents": 33,
+      "confidence_bps": 8000,
+      "last_price_cents": null,
+      "best_bid_cents": null,
+      "best_ask_cents": null,
+      "mid_cents": null,
+      "spread_bps": null,
+      "change_24h_bps": null,
+      "change_7d_bps": null,
+      "volume_24h_qty": 0,
+      "volume_24h_gross_cents": 0,
+      "sparkline": [],
+      "discount_vs_reference_bps": null,
+      "demand": null
+    }
+  ],
+  "total": 1233,
+  "page": 1,
+  "per_page": 24,
+  "total_pages": 52,
+  "revision": 12,
+  "world_time_ms": 1766210000000
+}
+```
+
+`min_float_micro`/`max_float_micro` come from the SKU variant range. `demand` is
+a documented placeholder (`null` until Task 6 meta data exists).
+`discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
+when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
+(oldest to newest).
+
+**Errors:** `400 invalid_sort`, `400 invalid_request`.
+
+### `GET /api/market/items/{sku}`
+
+Public full detail. **200 OK** is the same summary fields flattened plus:
+
+```json
+{
+  "description": "Plain-text base item description.",
+  "variants": [
+    {
+      "sku": "skin-24736fc09703_fn_normal",
+      "name": "AK-47 | Black Laminate (Factory New)",
+      "wear": "fn",
+      "edition": "normal",
+      "image": "skin-24736fc09703.png",
+      "seed_price_cents": 143,
+      "reference_price_cents": 143,
+      "fvm_cents": 143,
+      "last_price_cents": null,
+      "best_bid_cents": null,
+      "best_ask_cents": null,
+      "provenance_eligible": false
+    }
+  ],
+  "recent_trades": [/* TapeEntry[] newest first, up to 10 */],
+  "stats": {/* full MarketQuote: quote fields, 24h high/low, confidence, etc. */},
+  "revision": 12,
+  "world_time_ms": 1766210000000
+}
+```
+
+**Errors:** `404 sku_not_found`.
+
+### `GET /api/market/items/{sku}/book`
+
+Public aggregated order book, top `depth` levels per side (default 20, max
+100), **iceberg tips only** (hidden reserves never appear). Optional session
+cookie marks own quantity per level and adds `own_orders`.
+
+**200 OK**
+
+```json
+{
+  "sku": "sticker-34_stack",
+  "bids": [
+    { "price_cents": 50, "qty": 2, "order_count": 1, "cumulative_qty": 2, "own_qty": 0 }
+  ],
+  "asks": [
+    { "price_cents": 100, "qty": 2, "order_count": 1, "cumulative_qty": 2, "own_qty": 2 }
+  ],
+  "best_bid_cents": 50,
+  "best_ask_cents": 100,
+  "mid_cents": 75,
+  "spread_bps": 6666,
+  "last_price_cents": null,
+  "reference_price_cents": 33,
+  "fvm_cents": 33,
+  "own_orders": [/* OrderView[] when authenticated, else [] */],
+  "revision": 12,
+  "world_time_ms": 1766210000000
+}
+```
+
+**Errors:** `400 invalid_request`; `404 sku_not_found`.
+
+### `GET /api/market/items/{sku}/trades`
+
+Public recent public prints for a SKU. Accepts the same filters as
+`GET /api/tape` (`venue`, `big_only`, `from_ms`, `to_ms`, `limit`, `before_id`);
+`sku` is forced to the path value. Response is a `TapeResponse` envelope
+(`items`, `total`, `next_cursor`, `revision`, `world_time_ms`).
+
+**Errors:** `400 invalid_request`, `400 invalid_venue`; `404 sku_not_found`.
+
+### `GET /api/market/items/{sku}/candles`
+
+Public bounded OHLCV candles. Query: `interval` = `5m` (default) | `1h` | `1d`;
+`limit` default 200 (max 500), returns the newest `limit` candles oldest-first.
+
+```json
+{
+  "sku": "sticker-34_stack",
+  "interval": "5m",
+  "tick_ms": 300000,
+  "items": [
+    {
+      "tick": 5666667,
+      "start_ms": 1700000100000,
+      "open_cents": 100,
+      "high_cents": 120,
+      "low_cents": 100,
+      "close_cents": 120,
+      "volume_qty": 3,
+      "volume_gross_cents": 340,
+      "trades": 2
+    }
+  ],
+  "reference_price_cents": 34,
+  "fvm_cents": 34,
+  "world_time_ms": 1766210000000
+}
+```
+
+`5m` buckets are ticks, `1h` aggregates 5-minute ticks, `1d` uses daily
+buckets. Both are bounded (500 intraday ticks / 32 daily candles per SKU).
+
+**Errors:** `400 invalid_interval`, `400 invalid_request`; `404 sku_not_found`.
+
+### `POST /api/market/orders/preview`
+
+Authenticated; computes a preview against the current book without mutating
+state. Request body (`OrderRequest`; all fields optional and validated by the
+engine, so missing/invalid fields return structured errors):
+
+```json
+{
+  "kind": "limit",
+  "side": "sell",
+  "sku": "sticker-34_stack",
+  "price_cents": 100,
+  "qty": 2,
+  "tip_qty": null,
+  "instance_ids": null,
+  "max_price_per_unit_cents": null,
+  "min_price_per_unit_cents": null
+}
+```
+
+`kind` ∈ `limit` | `market` | `iceberg`; `side` ∈ `buy` | `sell`. For market
+orders `price_cents` is ignored; buy uses `max_price_per_unit_cents`, sell uses
+`min_price_per_unit_cents`. Unique sells may pass explicit `instance_ids`
+(length must equal `qty`); stackables sell by quantity. Icebergs require
+`qty >= 2`; `tip_qty` defaults from `market.iceberg_default_tip_bps` (20%) and
+must be `1..qty`.
+
+Preview fields are flattened at the top level alongside `revision` and
+`world_time_ms`:
+
+```json
+{
+  "revision": 12,
+  "world_time_ms": 1766210000000,
+  "kind": "market",
+  "side": "buy",
+  "sku": "sticker-34_stack",
+  "qty": 2,
+  "price_cents": null,
+  "tip_qty": null,
+  "confirm_price_cents": 120,
+  "best_price_cents": 100,
+  "average_fill_price_cents": 110,
+  "worst_fill_price_cents": 120,
+  "slippage_bps": 1000,
+  "immediate_fill_qty": 2,
+  "immediate_gross_cents": 220,
+  "fee_cents": 0,
+  "net_proceeds_cents": 0,
+  "resting_qty": 0,
+  "resting_notional_cents": 0,
+  "estimated_gross_cents": 220,
+  "escrow_required_cents": 220,
+  "escrow_required_units": 0,
+  "lock_ms": 1800000,
+  "unlock_at_ms": 1766210000000,
+  "available_cash_cents": 100000,
+  "levels": [{ "price_cents": 100, "qty": 1, "gross_cents": 100 }],
+  "self_match_skipped": false
+}
+```
+
+- `confirm_price_cents` is the suggested IOC confirm price (worst fill price,
+  or best opposite price when no fills are possible).
+- `slippage_bps` compares the average immediate fill price with the best
+  opposite resting price (0 when no fills).
+- `fee_cents`/`net_proceeds_cents` apply to sells only (buyer pays no fee; fee
+  uses the acting profile's difficulty seller tiers per fill with half-up
+  cents). `escrow_required_cents` = immediate fills + resting buy escrow at
+  limit; `escrow_required_units` = sell quantity.
+- `lock_ms`/`unlock_at_ms` reflect the purchase lock (`30 game minutes ×
+  active trade-lock multiplier`, default 1.0 → 1,800,000 ms).
+
+**Errors:** auth/session errors; `404 sku_not_found`; `400 invalid_price`,
+`invalid_qty`, `invalid_order_kind`, `invalid_side`, `invalid_iceberg`,
+`insufficient_items`, `item_locked`.
+
+### `POST /api/market/orders`
+
+Authenticated; places a limit, market (IOC) or iceberg order. Same request body
+as preview. Market orders **require** the confirm price (`max_price_per_unit_cents`
+for buys, `min_price_per_unit_cents` for sells); walking stops above/below that
+cap and any IOC remainder is cancelled/returned. Limit orders can cross
+immediately at resting prices (price improvement) and the remainder rests with
+its own escrow. Resting sell orders escrow the selected instances/stack lots;
+resting buy orders lock cash. Same-owner resting orders are skipped (never
+self-matched); a market order that would only hit own quotes returns
+`self_match`. Fees are charged to the seller per fill by difficulty tier.
+Every public fill creates exactly one Global Tape entry (`BIG PRINT` when gross
+≥ `market.big_print_threshold_cents`, default $500), updates last/mid,
+candles/volume/stats, reference/FVM and MIB signals, and records
+notifications/journal entries for involved profiles. Bought items receive a
+purchase lock (`unlock_at_ms`); locked items cannot be listed or sold.
+
+**200 OK** (fields flattened):
+
+```json
+{
+  "revision": 13,
+  "world_time_ms": 1766210000000,
+  "order": {
+    "id": "ord_00000002",
+    "owner_id": "p_0002",
+    "sku": "sticker-34_stack",
+    "side": "buy",
+    "kind": "market",
+    "price_cents": null,
+    "qty": 1,
+    "filled_qty": 1,
+    "remaining_qty": 0,
+    "status": "filled",
+    "created_at_ms": 1766210000000,
+    "updated_at_ms": 1766210000000,
+    "ladder_id": null,
+    "iceberg_id": null,
+    "escrow_cash_cents": 0,
+    "escrow_units": 0,
+    "filled_notional_cents": 100,
+    "average_fill_price_cents": 100
+  },
+  "iceberg": null,
+  "trades": [
+    {
+      "tape_id": 1,
+      "trade_id": 1,
+      "world_time_ms": 1766210000000,
+      "sku": "sticker-34_stack",
+      "qty": 1,
+      "unit_price_cents": 100,
+      "gross_cents": 100,
+      "fee_cents": 5,
+      "buyer_id": "p_0002",
+      "seller_id": "p_0001",
+      "side": "buy",
+      "order_id": "ord_00000002",
+      "maker_order_id": "ord_00000001",
+      "big_print": false,
+      "unlock_at_ms": 1766211800000
+    }
+  ]
+}
+```
+
+Order `status` ∈ `open` | `partially_filled` | `filled` | `cancelled`.
+Market IOC leftovers keep `qty`/`filled_qty` and end `cancelled` when only
+partially filled. Top-level `trades` contains every public fill produced by
+this command (with `fee_cents`; tape entries carry the same fields plus venue/
+flags/related ids). For `kind: "iceberg"`, `iceberg` is the group view
+(`tip_qty`, `total_qty`, `filled_qty`, `hidden_qty`, `current_order_id`,
+`status`, `cancelled_at_ms`); the resting `order` is the active tip.
+
+**Errors:** auth/session errors; `404 sku_not_found`; `400 invalid_price`,
+`invalid_qty`, `invalid_order_kind`, `invalid_side`, `invalid_iceberg`,
+`insufficient_funds`, `insufficient_items`, `item_locked`, `self_match`,
+`no_liquidity`; `409 order_limit`; `500 persistence_failed`.
+
+### `DELETE /api/market/orders/{id}`
+
+Authenticated; cancels an open order owned by the active profile, releasing
+remaining cash escrow or item units. Cancelling an iceberg tip cancels the
+whole iceberg group (visible tip + hidden reserve returned). Foreign/unknown
+orders return `order_not_found` (no existence leak). Cancelling a ladder child
+cancels that child only; use the ladder route to cancel all children.
+
+**200 OK** (flattened):
+
+```json
+{
+  "revision": 14,
+  "world_time_ms": 1766210000000,
+  "order": { /* cancelled OrderView */ },
+  "cancelled": true,
+  "released_cents": 100,
+  "released_units": 0,
+  "iceberg": null
+}
+```
+
+**Errors:** auth/session errors; `404 order_not_found`; `409 order_not_open`;
+`500 persistence_failed`.
+
+### `GET /api/market/orders`
+
+Authenticated owner view. Query `status` = `open` | `history` | `all`
+(default `all`). Returns orders newest-first plus all of the owner's ladders and
+iceberg groups:
+
+```json
+{
+  "items": [/* OrderView[] */],
+  "total": 3,
+  "ladders": [/* LadderView[] */],
+  "icebergs": [/* IcebergView[] */],
+  "revision": 14,
+  "world_time_ms": 1766210000000
+}
+```
+
+`LadderView` includes `id`, `owner_id`, `sku`, `side`, `total_qty`,
+`start_price_cents`, `end_price_cents`, `steps`, `distribution`,
+`created_at_ms`, `cancelled`, `cancelled_at_ms`, derived `status`
+(`open`|`partial`|`filled`|`cancelled`), `filled_qty`,
+`remaining_escrow_cents`, `remaining_escrow_units`, and `children[]`
+(`order_id`, `price_cents`, `qty`, `filled_qty`, `remaining_qty`, `status`).
+
+**Errors:** auth/session errors; `400 invalid_request` for unknown status.
+
+### `POST /api/market/ladders/preview` and `POST /api/market/ladders`
+
+Authenticated. Request (`LadderRequest`):
+
+```json
+{
+  "side": "sell",
+  "sku": "sticker-34_stack",
+  "total_qty": 6,
+  "start_price_cents": 1000,
+  "end_price_cents": 1200,
+  "steps": 3,
+  "distribution": "equal",
+  "quantities": null,
+  "prices_cents": null,
+  "instance_ids": null
+}
+```
+
+- `steps` must be within `market.ladder_min_steps..=market.ladder_max_steps`
+  (2–10) and `total_qty >= steps`; each step quantity ≤ `risk_caps.max_order_units`.
+- `distribution` ∈ `equal` | `linear` | `exponential` | `manual`. Manual
+  requires `quantities` (length `steps`, positive, summing to `total_qty`).
+  Linear uses weights `1..N`, exponential `2^0..2^(N-1)`; remainders are
+  distributed deterministically by largest fractional remainder then index.
+- Prices are linearly interpolated from `start_price_cents` to
+  `end_price_cents` unless explicit `prices_cents` (length `steps`) is given.
+- Sell ladders may pass explicit `instance_ids` for unique SKUs (auto-assigned
+  to steps in order); otherwise instances/stack quantities are auto-selected
+  deterministically (oldest unlocked first). Children are ordinary limit orders
+  with their own escrow and `ladder_id`.
+
+Preview response (`LadderPreviewResponse`, flattened): `side`, `sku`,
+`total_qty`, `steps`, `distribution`, `children[]` (`index`, `price_cents`,
+`qty`, `gross_cents`, `immediate_fill_qty`, `fee_cents`,
+`escrow_required_cents`), `total_gross_cents`, `total_fee_cents`,
+`total_escrow_required_cents`, `total_escrow_required_units` plus `revision`,
+`world_time_ms`.
+
+Creation is **atomic** (validates summed resources and rolls back on failure),
+returns **200 OK** with `revision`, `world_time_ms`, `ladder`, `orders[]`
+(child OrderViews in step order) and `trades[]` from any immediately crossing
+children. Buy ladders require available cash for the full sum
+`price × qty` across children.
+
+**Errors:** auth/session errors; `404 sku_not_found`; `400 invalid_ladder`,
+`invalid_distribution`, `invalid_price`, `invalid_qty`, `invalid_side`,
+`insufficient_funds`, `insufficient_items`, `item_locked`; `409 order_limit`.
+
+### `DELETE /api/market/ladders/{id}`
+
+Authenticated; cancels every open child and returns its escrow/items; marks
+the ladder `cancelled`. Idempotent: cancelling an already-cancelled ladder
+returns `cancelled_orders: 0` (no state change).
+
+**200 OK** (flattened): `revision`, `world_time_ms`, `ladder`, `cancelled_orders`,
+`released_cents`, `released_units`.
+
+**Errors:** auth/session errors; `404 ladder_not_found`; `500 persistence_failed`.
+
+### `POST /api/market/baskets/preview` and `POST /api/market/baskets/execute`
+
+Authenticated; ordered basket of 1..=`risk_caps.max_basket_legs` (10) legs:
+
+```json
+{
+  "stop_on_failure": false,
+  "legs": [
+    { "kind": "limit", "side": "buy", "sku": "sticker-34_stack", "price_cents": 100, "qty": 1 },
+    { "kind": "market", "side": "sell", "sku": "sticker-34_stack", "qty": 1, "min_price_per_unit_cents": 90 },
+    { "kind": "iceberg", "side": "sell", "sku": "sticker-34_stack", "price_cents": 100, "qty": 5, "tip_qty": 2 },
+    { "kind": "ladder", "ladder": { /* LadderRequest */ } },
+    { "kind": "cancel_order", "order_id": "ord_00000003" },
+    { "kind": "cancel_ladder", "ladder_id": "lad_00000001" }
+  ]
+}
+```
+
+Order-like legs (`limit`/`market`/`iceberg`) use the same fields as
+`OrderRequest`. Ladders use a nested `ladder` object. Execution is
+**sequential in controller order and explicitly not atomic across SKUs**: each
+leg is its own atomic engine command, failures are reported per leg, and
+`stop_on_failure` (default `false`) marks remaining legs `skipped` after the
+first failure. Each executed leg emits its own trades/tape prints.
+
+Preview response (flattened): `stop_on_failure`, `legs[]` (`index`, `kind`,
+`sku`, `ok`, `skipped`, `error: {code,message}|null`, `order_preview`,
+`ladder_preview`, `cancel_target`), `total_estimated_cost_cents`,
+`total_estimated_proceeds_cents`, `total_fees_cents`, `failure_count`,
+`all_ok`, `revision`, `world_time_ms`. Preview simulates legs sequentially on a
+cloned world so later legs see earlier cash/item/book changes.
+
+Execute response (flattened): `revision`, `world_time_ms`, `stop_on_failure`,
+`legs[]` (`index`, `kind`, `sku`, `status` = `executed`|`failed`|`skipped`,
+`error`, `order`, `ladder`, `iceberg`, `released_cents`, `released_units`,
+`trades[]`), `executed`, `failed`, `skipped`.
+
+**Errors (basket shape/before running):** auth/session errors;
+`400 invalid_basket` (empty, too many legs). Per-leg errors are returned inside
+`legs[].error` using the same Market error codes.
+
+### `GET /api/tape`
+
+Public Global Tape with filters and cursor pagination. Query parameters:
+`sku`, `venue` (one of `market`, `vault_retail`, `vault_buyback`, `exchange`,
+`wanted`, `otc`, `quiet`, `bundle`, `auction`, `liquidation`), `actor`
+(matches buyer or seller profile/actor id), `big_only` (or `big`;
+`true/false/1/0`), `from_ms`, `to_ms` (inclusive game-time bounds), `limit`
+(default 50, max 200), `before_id` cursor (only entries with `id < before_id`).
+
+**200 OK** — entries newest-first:
+
+```json
+{
+  "items": [
+    {
+      "id": 3,
+      "world_time_ms": 1766210000000,
+      "revision": 13,
+      "sku": "sticker-34_stack",
+      "qty": 1,
+      "unit_price_cents": 100,
+      "gross_cents": 100,
+      "venue": "market",
+      "buyer_id": "p_0002",
+      "seller_id": "p_0001",
+      "side": "buy",
+      "trade_id": 1,
+      "order_id": "ord_00000002",
+      "maker_order_id": "ord_00000001",
+      "related_ids": ["ord_00000002", "ord_00000001"],
+      "big_print": false,
+      "fee_cents": 5
+    }
+  ],
+  "total": 3,
+  "next_cursor": 2,
+  "revision": 14,
+  "world_time_ms": 1766210000000
+}
+```
+
+`total` counts all entries matching the filters (excluding the cursor). Exactly
+one tape entry is appended per public fill/leg; `BIG PRINT` uses the configured
+notional threshold. Public fills also emit typed MIB signals (`TapePrint`,
+`AttentionSignal` for big prints, `SupplyChange`, `DemandSignal`), and the
+price/FVM/candle updates described below. Quiet Desk never appends a public
+print.
+
+**Errors:** `400 invalid_venue`, `400 invalid_request` (bad boolean/number or
+`from_ms > to_ms`).
+
+### Market engine notes (valuation, tape, MIB, candles, config)
+
+- **Reference price (simulated Steam Price):** starts at the catalog
+  `seed_price_cents`; every public print moves it toward the print price (or in
+  the aggressor direction when the price equals the reference) by
+  `base_impact_bps × venue_weight_bps × min(notional / (reference × size_reference_units), max_size_ratio_bps)`
+  of the distance, with a minimum `min_impact_cents` (so every print has a
+  non-zero effect unless clamped at the minimum price) and a per-print cap
+  `max_print_impact_bps`. Each tick pulls the reference toward a drifting anchor
+  by `tick_mean_reversion_bps`; once per game day the anchor mean-reverts toward
+  the catalog seed and receives a deterministic bounded drift from the world
+  seed/SKU/day. `World::apply_reference_shock(sku, delta_bps)` and
+  `ExternalFlow { sku, delta_bps }` MIB signals apply event shocks clamped to
+  `shock_max_bps`.
+- **FVM (Fair Value Mark):** robust blend of reference, top-of-book
+  microprice/mid (liquidity-tier weighted, quote deviation clamped to
+  `max_quote_deviation_bps`; one-sided quotes scaled by
+  `one_sided_quote_weight_bps`), and an optional Vault quote hook (absent by
+  default). Excludes the viewer's own quotes when a viewer/session is supplied
+  (`quote`/`market/items`), bounded within `start ± max_tick_move_bps` per
+  tick; attribute premium hook clamped to `attribute_premium_cap_bps`. A lone
+  own bid cannot pump FVM beyond bounds. Confidence is reported in bps.
+- **Candles/stats:** each trade updates the current 5-minute tick candle,
+  daily bucket, bounded recent trades, 24h/7d change, 24h volume/high/low and
+  sparkline. Intraday history retains `market.tick_candle_history_ticks` (500)
+  candles per active SKU; daily history retains 32 days.
+- **Config additions:** `data/content/config.json` now carries
+  `market.recent_trades_limit`, `market.tape_history_entries`,
+  `market.iceberg_default_tip_bps`, `market.iceberg_min_tip_qty`, and the
+  `valuation` block (`reference`, `tape_impact`, `fvm`); see `docs/CONTENT.md`.
+- **Engine state:** `World` adds `inventory` (unique instances, stacks,
+  ownership, escrow markers, locks), `mib` (typed signal buffer/collector),
+  `tape` (bounded Global Tape), `market` (seeds, per-SKU valuation/candles/
+  recent trades, orders, ladders, icebergs, actor cash placeholders) and
+  `active_trade_lock_multiplier_bps` (macro hook; `None` uses the rules
+  default 10,000 bps). All new fields have serde defaults for older snapshots.
+  Purchase locks apply `30 game minutes × multiplier` (`purchase_lock_ms`).
+  Retiring a profile cancels its open orders/icebergs/ladders and releases
+  escrow before marking it retired. `sim::advance_ticks` now calls the market
+  tick hook per crossed tick (Task 11 replaces the pipeline while preserving
+  the advanced-world-time contract).
+
 ## Server-Sent Events
 
 ### `GET /api/events`

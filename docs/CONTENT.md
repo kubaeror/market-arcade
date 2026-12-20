@@ -48,7 +48,40 @@ timestamp the output is byte-for-byte reproducible (asserted by a test).
 Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
 `market`, `difficulty`, `vault`, `promos`, `quiet_desk`, `lot_house`, `armory`,
 `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`, `fees`,
-`risk_caps`, `comments`.
+`risk_caps`, `valuation`, `comments`.
+
+### `market` / `valuation` (Task 5)
+
+- `market`: `big_print_threshold_cents` 50000 ($500 notional threshold for
+  `BIG PRINT`), `tick_candle_history_ticks` 500 (bounded 5-minute candles per
+  active SKU), `ladder_min_steps` 2, `ladder_max_steps` 10,
+  `recent_trades_limit` 100, `tape_history_entries` 5000 (bounded Global Tape
+  retention), `iceberg_default_tip_bps` 2000 (20% default visible tip),
+  `iceberg_min_tip_qty` 1.
+- `valuation.reference`: `min_price_cents` 1; `daily_drift_max_bps` 150,
+  `daily_mean_reversion_bps` 100 (anchor pulled toward catalog seed per game
+  day), `tick_mean_reversion_bps` 5 (reference pulled toward anchor per tick),
+  `shock_max_bps` 5000 (cap for event shocks).
+- `valuation.tape_impact`: `base_impact_bps` 2500 (fraction of the trade-price
+  distance to reference), `min_impact_cents` 1 (every public print has a
+  non-zero effect unless clamped at the minimum price), `max_print_impact_bps`
+  250 (per-print cap relative to reference), `max_size_ratio_bps` 50000
+  (notional/liquidity-proxy ratio cap), `size_reference_units` by liquidity
+  tier (high 200, medium 80, low 25), `venue_weights_bps` for all ten venues
+  (Market 10000, Vault Retail 8000, Vault Buyback 6000, Exchange/Wanted/Auction
+  5000, OTC/Bundle 4000, Liquidation 6000, Quiet 0 — Quiet never prints).
+- `valuation.fvm`: `min_cents` 1; `liquidity_weights_bps` max market weight by
+  tier (high 4000, medium 2500, low 1000), `liquidity_confidence_bps` base
+  confidence (8000/5000/2500), `one_sided_quote_weight_bps` 2500,
+  `max_quote_deviation_bps` 1500 (quotes clamped around reference),
+  `max_tick_move_bps` 300 (per-tick FVM bound), `vault_weight_bps` 2000
+  (used only when a Vault quote hook is set; absent by default),
+  `attribute_premium_cap_bps` 1500 (hard cap for provenance/attribute premium
+  hooks).
+- `risk_caps` also bounds market engine inputs: `max_order_units` (1000 per
+  order/ladder step), `max_basket_legs` (10), `max_pending_orders` (200 per
+  owner); `locks.purchase_lock_ms` (1800000) is multiplied by the active macro
+  trade-lock multiplier (default 10000 bps = 1.0x).
 
 ### `clock` / `session`
 
