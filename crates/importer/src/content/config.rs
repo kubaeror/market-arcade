@@ -337,6 +337,9 @@ pub struct ArmoryRules {
     pub offer_cost_credits_range: Vec<u8>,
     pub offer_profile_limit_range: Vec<u8>,
     pub redeem_lock_ms: u64,
+    /// Daily XP caps per event type (Task 8 extension: XP earned after pass
+    /// activation is credited in parallel with bounded daily caps).
+    pub xp_event_caps_per_day: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -716,6 +719,14 @@ pub fn build() -> ContentEnvelope<Config> {
                 offer_cost_credits_range: vec![5, 40],
                 offer_profile_limit_range: vec![5, 20],
                 redeem_lock_ms: 21_600_000,
+                xp_event_caps_per_day: BTreeMap::from([
+                    ("trade".to_owned(), 1_000),
+                    ("quest".to_owned(), 5_000),
+                    ("contract".to_owned(), 3_000),
+                    ("opening".to_owned(), 1_000),
+                    ("trade_up".to_owned(), 1_000),
+                    ("craft".to_owned(), 1_000),
+                ]),
             },
             credit: CreditRules {
                 max_ltv_bps: 5_000,

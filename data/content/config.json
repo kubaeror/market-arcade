@@ -366,7 +366,15 @@
       5,
       20
     ],
-    "redeem_lock_ms": 21600000
+    "redeem_lock_ms": 21600000,
+    "xp_event_caps_per_day": {
+      "contract": 3000,
+      "craft": 1000,
+      "opening": 1000,
+      "quest": 5000,
+      "trade": 1000,
+      "trade_up": 1000
+    }
   },
   "credit": {
     "max_ltv_bps": 5000,

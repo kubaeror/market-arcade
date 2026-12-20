@@ -10,6 +10,7 @@ pub mod config;
 pub mod contacts;
 pub mod crafting_config;
 pub mod provenance_config;
+pub mod quests;
 pub mod vault_config;
 pub mod venue_config;
 
@@ -21,15 +22,20 @@ use serde_json::Value;
 use crate::error::DomainError;
 
 pub use config::{
-    ClockConfig, DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig, LockerRules,
-    LockerTemplate, LocksConfig, MarketConfig, ReferenceValuation, RiskCapsConfig, SessionConfig,
-    TapeImpactValuation, ValuationConfig,
+    ArmoryConfig, ClockConfig, DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig,
+    LockerRules, LockerTemplate, LocksConfig, MarketConfig, ReferenceValuation, RiskCapsConfig,
+    SessionConfig, TapeImpactValuation, ValuationConfig,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 pub use crafting_config::{
     ContainerCraftConfig, CraftingConfig, StickerCraftConfig, TradeUpConfig, UniquePricingConfig,
 };
 pub use provenance_config::ProvenanceConfig;
+pub use quests::{
+    ActMeta, CampaignMeta, ChapterMeta, ChoiceDef, ChoiceEffectDef, FlagDef, LootSpec,
+    ObjectiveDef, ObjectiveFilters, PathDef, Prerequisites, QuestDef, QuestsDoc, RewardDef,
+    TrustPrerequisite,
+};
 pub use vault_config::{
     BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
     IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,
@@ -92,6 +98,8 @@ pub struct ContentBundle {
     pub contacts: Vec<Contact>,
     /// Title/achievement definitions.
     pub titles: Vec<Title>,
+    /// Typed quests, paths, flags and campaign metadata (Task 8).
+    pub quests: QuestsDoc,
     /// Content schema version (shared envelope).
     pub schema_version: u32,
     /// Content semantic version (shared envelope).
@@ -119,6 +127,12 @@ impl ContentBundle {
     #[must_use]
     pub fn title(&self, id: &str) -> Option<&Title> {
         self.titles.iter().find(|title| title.id == id)
+    }
+
+    /// Looks up a quest definition by id.
+    #[must_use]
+    pub fn quest(&self, id: &str) -> Option<&QuestDef> {
+        self.quests.quest(id)
     }
 }
 
@@ -185,6 +199,13 @@ fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, Domai
         contact.contact_id()?;
     }
 
+    let quests_value = raw
+        .get("quests")
+        .cloned()
+        .ok_or_else(|| DomainError::Validation("missing content document `quests.json`".into()))?;
+    let quests: QuestsDoc = serde_json::from_value(quests_value)
+        .map_err(|source| DomainError::Validation(format!("invalid `quests.json`: {source}")))?;
+
     let events = raw.get("events");
     let titles: Vec<Title> = match events.and_then(|doc| doc.get("titles")) {
         Some(value) => serde_json::from_value(value.clone()).map_err(|source| {
@@ -211,6 +232,7 @@ fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, Domai
         config,
         contacts: contacts_doc.contacts,
         titles,
+        quests,
         schema_version: contacts_doc.schema_version,
         content_version: contacts_doc.content_version,
         counts,

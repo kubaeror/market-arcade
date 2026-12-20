@@ -236,8 +236,24 @@ fn check_lot_armory_credit_predictions(config: &Config, catalog: &Catalog) -> Re
     if config.armory.pass_price_cents != 999
         || config.armory.credits_per_pass != 40
         || config.armory.xp_per_credit != 100
+        || config.armory.max_active_passes != 5
+        || config.armory.rotation_weeks != 4
     {
-        bail!("armory anchors must be pass $9.99, 40 credits, 100 XP per credit");
+        bail!(
+            "armory anchors must be pass $9.99, 40 credits, 100 XP per credit, max 5 passes, 4-week rotation"
+        );
+    }
+    for key in ["trade", "quest", "contract", "opening", "trade_up", "craft"] {
+        if config
+            .armory
+            .xp_event_caps_per_day
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+            == 0
+        {
+            bail!("armory.xp_event_caps_per_day must define a positive `{key}` cap");
+        }
     }
     if config.credit.max_ltv_bps != 5_000
         || config.credit.margin_call_ltv_bps != 6_500

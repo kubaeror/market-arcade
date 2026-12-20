@@ -36,6 +36,15 @@ pub struct Contact {
     /// Firm name.
     #[serde(default)]
     pub firm: String,
+    /// Short biography.
+    #[serde(default)]
+    pub bio: String,
+    /// Service vocabulary declared on the contact.
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// Voice tone and greeting.
+    #[serde(default)]
+    pub voice: Option<ContactVoice>,
     /// Avatar initials and palette.
     pub avatar: ContactAvatar,
     /// Patron paths.
@@ -52,6 +61,17 @@ pub struct Contact {
     pub trust_levels: Vec<TrustLevel>,
 }
 
+/// Contact voice metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ContactVoice {
+    /// Tone label.
+    #[serde(default)]
+    pub tone: String,
+    /// Greeting line.
+    #[serde(default)]
+    pub greeting: String,
+}
+
 /// Contact avatar palette.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactAvatar {
@@ -65,7 +85,7 @@ pub struct ContactAvatar {
 }
 
 /// Unlock rule for a contact.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockRule {
     /// Whether any condition suffices (`true`) or all must hold.
     #[serde(default)]
@@ -76,7 +96,7 @@ pub struct UnlockRule {
 }
 
 /// One unlock condition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockCondition {
     /// Condition kind (`profile_start`, `campaign_chapter`, stat names).
     pub kind: String,

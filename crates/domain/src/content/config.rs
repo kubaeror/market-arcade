@@ -77,6 +77,92 @@ pub struct GameConfig {
     /// Lot House anchors (Task 7).
     #[serde(default)]
     pub lot_house: LotHouseConfig,
+    /// Armory Pass, credit and rotation anchors (Task 8).
+    #[serde(default)]
+    pub armory: ArmoryConfig,
+}
+
+/// `armory` section: pass price, credit math, rotation and XP caps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArmoryConfig {
+    /// Armory Pass price in cents (default 999 = $9.99).
+    #[serde(default = "default_armory_pass_price")]
+    pub pass_price_cents: i64,
+    /// Maximum concurrent active passes.
+    #[serde(default = "default_armory_max_active")]
+    pub max_active_passes: u8,
+    /// Credits earned per completed pass.
+    #[serde(default = "default_armory_credits")]
+    pub credits_per_pass: u8,
+    /// XP required per Armory credit.
+    #[serde(default = "default_armory_xp_per_credit")]
+    pub xp_per_credit: u64,
+    /// Rotation length in weeks.
+    #[serde(default = "default_armory_rotation_weeks")]
+    pub rotation_weeks: u8,
+    /// Inclusive offer cost range in credits.
+    #[serde(default = "default_armory_cost_range")]
+    pub offer_cost_credits_range: Vec<u8>,
+    /// Inclusive per-profile redemption limit range.
+    #[serde(default = "default_armory_limit_range")]
+    pub offer_profile_limit_range: Vec<u8>,
+    /// Reward lock applied to redeemed offers in game milliseconds.
+    #[serde(default = "default_armory_redeem_lock")]
+    pub redeem_lock_ms: u64,
+    /// Daily XP caps per event type (`trade`, `quest`, `contract`, `opening`, `trade_up`, `craft`).
+    #[serde(default = "default_armory_xp_caps")]
+    pub xp_event_caps_per_day: BTreeMap<String, u64>,
+}
+
+const fn default_armory_pass_price() -> i64 {
+    999
+}
+const fn default_armory_max_active() -> u8 {
+    5
+}
+const fn default_armory_credits() -> u8 {
+    40
+}
+const fn default_armory_xp_per_credit() -> u64 {
+    100
+}
+const fn default_armory_rotation_weeks() -> u8 {
+    4
+}
+fn default_armory_cost_range() -> Vec<u8> {
+    vec![5, 40]
+}
+fn default_armory_limit_range() -> Vec<u8> {
+    vec![5, 20]
+}
+const fn default_armory_redeem_lock() -> u64 {
+    21_600_000
+}
+fn default_armory_xp_caps() -> BTreeMap<String, u64> {
+    BTreeMap::from([
+        ("trade".to_string(), 1_000),
+        ("quest".to_string(), 5_000),
+        ("contract".to_string(), 3_000),
+        ("opening".to_string(), 1_000),
+        ("trade_up".to_string(), 1_000),
+        ("craft".to_string(), 1_000),
+    ])
+}
+
+impl Default for ArmoryConfig {
+    fn default() -> Self {
+        Self {
+            pass_price_cents: default_armory_pass_price(),
+            max_active_passes: default_armory_max_active(),
+            credits_per_pass: default_armory_credits(),
+            xp_per_credit: default_armory_xp_per_credit(),
+            rotation_weeks: default_armory_rotation_weeks(),
+            offer_cost_credits_range: default_armory_cost_range(),
+            offer_profile_limit_range: default_armory_limit_range(),
+            redeem_lock_ms: default_armory_redeem_lock(),
+            xp_event_caps_per_day: default_armory_xp_caps(),
+        }
+    }
 }
 
 /// `risk_caps` section (market order/basket limits and position guards).
@@ -548,7 +634,37 @@ impl GameConfig {
                 )));
             }
         }
-        self.validate_vault_and_crafting()
+        self.validate_vault_and_crafting()?;
+        self.validate_armory()
+    }
+
+    fn validate_armory(&self) -> Result<(), DomainError> {
+        let armory = &self.armory;
+        if armory.pass_price_cents <= 0
+            || armory.max_active_passes == 0
+            || armory.credits_per_pass == 0
+            || armory.xp_per_credit == 0
+            || armory.rotation_weeks == 0
+            || armory.redeem_lock_ms == 0
+            || armory.offer_cost_credits_range.len() != 2
+            || armory.offer_cost_credits_range[0] == 0
+            || armory.offer_cost_credits_range[0] > armory.offer_cost_credits_range[1]
+            || armory.offer_profile_limit_range.len() != 2
+            || armory.offer_profile_limit_range[0] == 0
+            || armory.offer_profile_limit_range[0] > armory.offer_profile_limit_range[1]
+        {
+            return Err(DomainError::InvalidConfig(
+                "invalid armory configuration anchors".to_string(),
+            ));
+        }
+        for key in ["trade", "quest", "contract", "opening", "trade_up", "craft"] {
+            if armory.xp_event_caps_per_day.get(key).copied().unwrap_or(0) == 0 {
+                return Err(DomainError::InvalidConfig(format!(
+                    "armory.xp_event_caps_per_day missing positive cap `{key}`"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn validate_vault_and_crafting(&self) -> Result<(), DomainError> {

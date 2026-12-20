@@ -155,7 +155,12 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 ### `armory` / `credit` / `predictions` / `leagues`
 
 - Armory: pass 999¢, max 5 active passes, 40 credits per pass, 1 credit per
-  100 XP, 4-week rotation, offer cost 5–40 credits, per-profile limits 5–20.
+  100 XP, 4-week rotation, offer cost 5–40 credits, per-profile limits 5–20,
+  6 h redemption lock, and `xp_event_caps_per_day` (Task 8 extension: daily
+  XP caps per event type `trade` 1000, `quest` 5000, `contract` 3000,
+  `opening` 1000, `trade_up` 1000, `craft` 1000). XP earned after pass
+  activation progresses every active pass in parallel and is capped per game
+  day by event type.
 - Credit: LTV ladder 50% / 65% (margin call) / 80% (liquidation), 6 h grace,
   100 bps origination fee, per-difficulty daily interest (50/80/120 bps),
   per-category collateral haircuts, 1500 bps liquidation discount.
@@ -548,3 +553,28 @@ All contact, firm, quest and event prose is original VAULT730 fiction written
 for this private, non-commercial fan project. Catalog item names referenced by
 the content are © Valve Corporation (see `docs/CATALOG.md`). All prices, odds
 and balances are simulated integers.
+
+### Task 8 consumption note
+
+- `config.json` `armory` carries one Task 8 extension:
+  `xp_event_caps_per_day` (`trade` 1000, `quest` 5000, `contract` 3000,
+  `opening` 1000, `trade_up` 1000, `craft` 1000). The importer generator,
+  validator, domain config and `gen-content` output were updated together;
+  the committed files were regenerated deterministically.
+- Quest objective evaluators implement all 29 kinds; live kinds (`net_worth`,
+  `hold_float_percent`, `contact_trust`, `acquire_item`, `league_join`) are
+  evaluated from current world state and event kinds accumulate typed
+  progression events emitted by the engine settlement paths (see
+  `docs/API.md` Task 8 section). `apply_sticker` objectives with a
+  `min_sticker_count` filter count the item's applied sticker count once it
+  meets the threshold (4× craft).
+- Contact unlock conditions and perks are consumed through
+  `engine::progression::contacts` and `engine::progression::perks`; perk
+  numeric parameters are read from `contacts.json` (Mina intake/buyback,
+  Cipher quiet cut, OTC commissions/minimums, Iris/Mira/Elias service gates),
+  with config anchors only as fallbacks. Perks never change container or
+  trade-up probabilities.
+- Armory offers are generated deterministically from the catalog per 4-week
+  rotation using config cost/limit ranges (12 offers: themed categories,
+  stackables and unique variants); challenge sets use 6 deterministic
+  Armory templates per rotation from the 14 authored challenges.
