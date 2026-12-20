@@ -1,0 +1,27 @@
+# build outputs
+/target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+playwright-report/
+test-results/
+
+# local env & runtime
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# SDD scratch
+.superpowers/
+.worktrees/
+worktrees/
+
+# tool caches
+.cargo/
+.vite/
+*.tsbuildinfo
