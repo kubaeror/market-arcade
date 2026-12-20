@@ -477,3 +477,118 @@ async fn stickers_pedigree_and_certification_http_flow() {
     assert_eq!(too_low_exec.status, StatusCode::FORBIDDEN);
     assert_eq!(too_low_exec.json["error"]["code"], "trust_too_low");
 }
+
+#[tokio::test]
+async fn pedigree_read_lazily_activates_once_and_persists_revision() {
+    const REDLINE: &str = "skin-91a429af4a60_mw_normal";
+    let (app, state) = test_app(23).await;
+    let collector = create_profile(&app, "Pedigree", "casual").await;
+    let (cookie, _) = select_profile(&app, &collector, false).await;
+    let instance_id;
+    let below_id;
+    {
+        let mut world = state.world.lock().await;
+        below_id = world
+            .mint_instance(
+                &collector,
+                REDLINE,
+                200_000,
+                Some("mw".into()),
+                Some("normal".into()),
+                500,
+                "test",
+                None,
+                None,
+            )
+            .expect("below instance");
+        instance_id = world
+            .mint_instance(
+                &collector,
+                REDLINE,
+                300_000,
+                Some("mw".into()),
+                Some("normal".into()),
+                500,
+                "test",
+                None,
+                None,
+            )
+            .expect("eligible instance");
+    }
+    // Below-threshold item stays ineligible with an empty pedigree and no
+    // activation timestamp (also public, no cookie needed).
+    let below = send(
+        &app,
+        Method::GET,
+        &format!("/api/items/{below_id}/pedigree"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(below.status, StatusCode::OK);
+    assert_eq!(below.json["eligible"], false);
+    assert!(below.json["activated_at_ms"].is_null());
+    assert_eq!(below.json["entries"], json!([]));
+    // Raise FVM above the threshold (market movement simulation) and read the
+    // other instance: the read lazily activates it, persists and bumps revision.
+    {
+        let mut world = state.world.lock().await;
+        let state_ref = world.market.ensure_state(REDLINE).expect("market state");
+        state_ref.fvm_cents = 6_000;
+        state_ref.fvm_tick_start_cents = 6_000;
+    }
+    let first = send(
+        &app,
+        Method::GET,
+        &format!("/api/items/{instance_id}/pedigree"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.json["eligible"], true);
+    assert!(first.json["activated_at_ms"].is_number());
+    assert_eq!(first.json["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first.json["entries"][0]["kind"], "activated");
+    let revision_after = first.json["revision"].as_u64().expect("revision");
+    // Idempotent second read: same entry/timestamp and no new revision bump.
+    let second = send(
+        &app,
+        Method::GET,
+        &format!("/api/items/{instance_id}/pedigree"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::OK);
+    assert_eq!(
+        second.json["activated_at_ms"],
+        first.json["activated_at_ms"]
+    );
+    assert_eq!(second.json["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(second.json["revision"].as_u64(), Some(revision_after));
+    // Stored state reflects activation (persisted by the read path).
+    {
+        let world = state.world.lock().await;
+        let stored = world
+            .inventory
+            .instances
+            .get(&instance_id)
+            .expect("instance");
+        assert!(stored.provenance.eligible);
+        assert!(stored.provenance.backfilled);
+        assert!(stored.provenance.activated_at_ms.is_some());
+    }
+    // Certification preview agrees with eligibility immediately.
+    let preview = send(
+        &app,
+        Method::POST,
+        "/api/certify/preview",
+        Some(&cookie),
+        Some(json!({ "instance_id": instance_id })),
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK);
+    assert_eq!(preview.json["eligible"], true);
+    assert_ne!(preview.json["reason"], "provenance_ineligible");
+}

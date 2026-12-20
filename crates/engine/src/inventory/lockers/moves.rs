@@ -1,6 +1,8 @@
 //! Moving instances and whole/partial stacks between lockers without changing
 //! ownership, locks or valuation.
 
+use std::collections::BTreeSet;
+
 use domain::money::mul_div_half_up;
 use serde::{Deserialize, Serialize};
 
@@ -86,8 +88,16 @@ impl crate::world::World {
                 "no inventory selected to move".to_string(),
             ));
         }
-        // Validate everything first so the move is atomic.
+        // Validate everything first so the move is atomic. Duplicate targets
+        // are rejected before any mutation so two lines can never race the
+        // same source stack/instance and corrupt quantities or cost basis.
+        let mut seen_instances = BTreeSet::new();
         for id in &request.instance_ids {
+            if !seen_instances.insert(id.as_str()) {
+                return Err(WorldError::InvalidQty(format!(
+                    "duplicate instance id `{id}` in move request"
+                )));
+            }
             let Some(instance) = self.inventory.instances.get(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -99,7 +109,14 @@ impl crate::world::World {
                 });
             }
         }
+        let mut seen_stacks = BTreeSet::new();
         for move_req in &request.stacks {
+            if !seen_stacks.insert(move_req.stack_id.as_str()) {
+                return Err(WorldError::InvalidQty(format!(
+                    "duplicate stack id `{}` in move request",
+                    move_req.stack_id
+                )));
+            }
             let Some(stack) = self.inventory.stacks.get(&move_req.stack_id) else {
                 return Err(WorldError::InsufficientItems {
                     sku: String::new(),
@@ -132,10 +149,30 @@ impl crate::world::World {
         let mut moved_stacks = Vec::new();
         let mut moved_units = 0u64;
         for move_req in &request.stacks {
-            let Some(original) = self.inventory.stacks.get(&move_req.stack_id).cloned() else {
-                continue;
-            };
+            let original = self
+                .inventory
+                .stacks
+                .get(&move_req.stack_id)
+                .cloned()
+                .ok_or_else(|| WorldError::InsufficientItems {
+                    sku: String::new(),
+                    requested: move_req.qty.unwrap_or(1),
+                    available: 0,
+                })?;
+            if original.owner_id != profile_id {
+                return Err(WorldError::InsufficientItems {
+                    sku: original.sku.clone(),
+                    requested: move_req.qty.unwrap_or(1),
+                    available: 0,
+                });
+            }
             let qty = move_req.qty.unwrap_or(original.qty);
+            if qty == 0 || qty > original.qty {
+                return Err(WorldError::InvalidQty(format!(
+                    "cannot move {qty} of {} from stack {}",
+                    original.sku, original.id
+                )));
+            }
             moved_units = moved_units.saturating_add(qty);
             if qty == original.qty {
                 if let Some(stack) = self.inventory.stacks.get_mut(&original.id) {
@@ -144,14 +181,31 @@ impl crate::world::World {
                 moved_stacks.push(original.id);
                 continue;
             }
-            let taken_basis = mul_div_half_up(
-                original.cost_basis_total_cents,
-                i64::try_from(qty).unwrap_or(1),
-                i64::try_from(original.qty).unwrap_or(1),
-            )
-            .unwrap_or(0)
-            .max(0);
-            let remaining_qty = original.qty - qty;
+            let qty_i64 = i64::try_from(qty).map_err(|_| {
+                WorldError::InvalidQty("stack move quantity exceeds supported range".to_string())
+            })?;
+            let original_qty_i64 = i64::try_from(original.qty).map_err(|_| {
+                WorldError::InvalidQty("stack quantity exceeds supported range".to_string())
+            })?;
+            let taken_basis =
+                mul_div_half_up(original.cost_basis_total_cents, qty_i64, original_qty_i64)
+                    .ok_or_else(|| {
+                        WorldError::Domain(domain::DomainError::arithmetic("stack move basis"))
+                    })?
+                    .max(0)
+                    .min(original.cost_basis_total_cents.max(0));
+            let remaining_qty = original.qty.checked_sub(qty).ok_or_else(|| {
+                WorldError::InvalidQty(format!(
+                    "cannot move {qty} of {} from stack {}",
+                    original.sku, original.id
+                ))
+            })?;
+            if remaining_qty == 0 {
+                return Err(WorldError::InvalidQty(format!(
+                    "partial move of stack {} would leave zero units",
+                    original.id
+                )));
+            }
             let remaining_basis = original
                 .cost_basis_total_cents
                 .saturating_sub(taken_basis)

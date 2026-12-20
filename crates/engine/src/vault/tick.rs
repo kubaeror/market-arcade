@@ -23,6 +23,8 @@ impl crate::world::World {
         let _ = self.refresh_vault_intake_states(tick_end_ms);
         let _ = self.refresh_vault_promos_tick();
         let _ = self.update_vault_house_tick(tick_end_ms);
+        let _ = self
+            .refresh_provenance_tick(crate::items::provenance::MAX_PROVENANCE_ACTIVATIONS_PER_TICK);
         self.prune_vault_quotas();
     }
 }

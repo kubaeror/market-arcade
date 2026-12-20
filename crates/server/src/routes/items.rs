@@ -215,13 +215,21 @@ pub async fn pedigree(
     State(state): State<AppState>,
     Path(instance_id): Path<String>,
 ) -> Result<Json<RevisionEnvelope<PedigreeView>>, ApiError> {
-    let world = state.world.lock().await;
-    let view = world
-        .instance_pedigree(&instance_id)
-        .map_err(ApiError::from)?;
+    let (view, changed, revision, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        let (view, changed) = world
+            .refresh_instance_pedigree(&instance_id)
+            .map_err(ApiError::from)?;
+        (view, changed, world.revision, world.world_time_ms)
+    };
+    if changed {
+        state.persist_world().await?;
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "provenance_activation");
+    }
     Ok(Json(RevisionEnvelope {
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
+        revision,
+        world_time_ms,
         data: view,
     }))
 }

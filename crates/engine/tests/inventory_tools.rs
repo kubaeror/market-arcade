@@ -510,3 +510,159 @@ fn snapshot_reports_cost_basis_fvm_pnl_and_locker_summaries() {
         fvm
     );
 }
+
+#[test]
+fn duplicate_move_targets_are_rejected_atomically_and_do_not_corrupt_stacks() {
+    let (mut world, profile) = setup();
+    let stack_id = world
+        .mint_stack(
+            &profile,
+            STICKER,
+            7,
+            100,
+            "test",
+            Some(T0 + 5_000_000),
+            Some(LockKind::Reward),
+        )
+        .expect("stack");
+    let instance_id = world
+        .mint_instance(
+            &profile,
+            CHEAP,
+            20_000,
+            Some("fn".into()),
+            Some("normal".into()),
+            250,
+            "test",
+            None,
+            None,
+        )
+        .expect("instance");
+    let before = world.inventory_snapshot(&profile);
+    let revision_before = world.revision;
+    // Duplicate stack entries whose sum stays within the original quantity.
+    let within = MoveInventoryRequest {
+        instance_ids: vec![],
+        stacks: vec![
+            StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: Some(2),
+            },
+            StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: Some(3),
+            },
+        ],
+        locker_id: Some("locker_2".into()),
+    };
+    let err = world
+        .move_inventory(&profile, &within)
+        .expect_err("duplicate within");
+    assert_eq!(err.code(), "invalid_qty");
+    assert!(err.to_string().contains("duplicate stack id"));
+    // Duplicate stack entries whose sum exceeds the original quantity (the
+    // previous underflow/corruption path) are also rejected before mutation.
+    let exceeding = MoveInventoryRequest {
+        instance_ids: vec![],
+        stacks: vec![
+            StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: Some(5),
+            },
+            StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: Some(5),
+            },
+        ],
+        locker_id: Some("locker_2".into()),
+    };
+    let err = world
+        .move_inventory(&profile, &exceeding)
+        .expect_err("duplicate exceed");
+    assert_eq!(err.code(), "invalid_qty");
+    // Same rejection when targeting Main Shelf instead of another locker.
+    let main_target = MoveInventoryRequest {
+        instance_ids: vec![],
+        stacks: vec![
+            StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: Some(1),
+            },
+            StackMoveRequest {
+                stack_id: stack_id.clone(),
+                qty: Some(1),
+            },
+        ],
+        locker_id: None,
+    };
+    assert_eq!(
+        world
+            .move_inventory(&profile, &main_target)
+            .expect_err("duplicate main")
+            .code(),
+        "invalid_qty"
+    );
+    // Duplicate instance ids are rejected as part of the same atomic guard.
+    let duplicate_instances = MoveInventoryRequest {
+        instance_ids: vec![instance_id.clone(), instance_id.clone()],
+        stacks: vec![],
+        locker_id: Some("locker_2".into()),
+    };
+    assert_eq!(
+        world
+            .move_inventory(&profile, &duplicate_instances)
+            .expect_err("duplicate instances")
+            .code(),
+        "invalid_qty"
+    );
+    // No state changed at all from any rejected request.
+    assert_eq!(world.revision, revision_before);
+    let stack = world.inventory.stacks.get(&stack_id).expect("stack intact");
+    assert_eq!(stack.qty, 7);
+    assert_eq!(stack.cost_basis_total_cents, 100);
+    assert_eq!(stack.locker_id, None);
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .get(&instance_id)
+            .expect("instance")
+            .locker_id,
+        None
+    );
+    let after_rejections = world.inventory_snapshot(&profile);
+    assert_eq!(after_rejections, before);
+    // Normal partial move still succeeds and preserves cost basis / locks.
+    let valid = world
+        .move_inventory(
+            &profile,
+            &MoveInventoryRequest {
+                instance_ids: vec![instance_id],
+                stacks: vec![StackMoveRequest {
+                    stack_id: stack_id.clone(),
+                    qty: Some(3),
+                }],
+                locker_id: Some("locker_2".into()),
+            },
+        )
+        .expect("valid move after rejections");
+    assert_eq!(valid.moved_stack_units, 3);
+    let stacks: Vec<_> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == profile && stack.sku == STICKER)
+        .collect();
+    assert_eq!(stacks.len(), 2);
+    assert_eq!(stacks.iter().map(|s| s.qty).sum::<u64>(), 7);
+    assert_eq!(
+        stacks.iter().map(|s| s.cost_basis_total_cents).sum::<i64>(),
+        100
+    );
+    assert!(
+        stacks
+            .iter()
+            .all(|s| s.unlock_at_ms == Some(T0 + 5_000_000))
+    );
+    assert!(stacks.iter().all(|s| s.lock_kind == Some(LockKind::Reward)));
+}

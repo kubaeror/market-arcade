@@ -1926,7 +1926,17 @@ mint/unbox (BIG PULL flag), forged trade-up, crafted, public venue trades
 **Quiet Desk transfers are never recorded**: `record_public_trade_pedigree`
 ignores `Venue::Quiet`, and Task 7 must not call another path for quiet
 settlements. First eligibility activation writes a single `activated` backfill
-marker and sets `activated_at_ms`/`backfilled` once.
+marker and sets `activated_at_ms`/`backfilled` once. Existing instances that
+become eligible later are activated automatically: (a) the VAULT730 tick hook
+checks profile-owned candidate instances first, then fills the remaining
+activation budget with a deterministic round-robin cursor over at most
+`PROVENANCE_SCAN_BATCH = 256` non-owned instances per tick and at most
+`MAX_PROVENANCE_ACTIVATIONS_PER_TICK = 64` activations per tick (cursor stored
+in `VaultState.provenance_scan_after`), and (b) `GET
+/api/items/{instanceId}/pedigree` and certification execution lazily activate
+the requested instance immediately. All paths share the same idempotent
+activation helper; a lazy read that performs activation bumps `revision` and
+is persisted by the endpoint.
 
 **Errors:** `404 instance_not_found`.
 

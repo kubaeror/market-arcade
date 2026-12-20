@@ -346,6 +346,10 @@ pub struct VaultState {
     /// Whether deterministic initial stock has been seeded.
     #[serde(default)]
     pub seeded: bool,
+    /// Round-robin cursor (last scanned instance id) for the bounded
+    /// provenance activation tick scan.
+    #[serde(default)]
+    pub provenance_scan_after: Option<String>,
     /// Next event/promo counter for deterministic scheduling.
     #[serde(default = "one")]
     pub next_event_serial: u64,
@@ -371,6 +375,7 @@ impl Default for VaultState {
             next_tradeup_serial: 1,
             next_craft_serial: 1,
             seeded: false,
+            provenance_scan_after: None,
             next_event_serial: 1,
         }
     }

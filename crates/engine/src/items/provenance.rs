@@ -2,9 +2,11 @@
 //! and expensive instances are eligible; Quiet Desk transfers never appear in
 //! public pedigree.
 
+mod activation;
 mod cert;
 mod types;
 
+pub use activation::{MAX_PROVENANCE_ACTIVATIONS_PER_TICK, PROVENANCE_SCAN_BATCH};
 pub use types::*;
 
 use crate::error::WorldError;
@@ -390,19 +392,52 @@ impl crate::world::World {
         }
     }
 
-    /// Public pedigree view for an instance.
+    /// Lazily activates provenance when the instance first became eligible
+    /// and returns the public pedigree view. The activation marker is written
+    /// at most once and the world revision is bumped when activation occurs.
     ///
     /// # Errors
     ///
     /// Returns [`WorldError::InstanceNotFound`] when the instance is unknown.
-    pub fn instance_pedigree(&self, instance_id: &str) -> Result<PedigreeView, WorldError> {
+    pub fn instance_pedigree(&mut self, instance_id: &str) -> Result<PedigreeView, WorldError> {
+        self.refresh_instance_pedigree(instance_id)
+            .map(|(view, _)| view)
+    }
+
+    /// Lazily activates eligible provenance and returns `(view, changed)`
+    /// where `changed` is true only when this call performed the one-time
+    /// activation/backfill. Read-only endpoints can persist when changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InstanceNotFound`] when the instance is unknown.
+    pub fn refresh_instance_pedigree(
+        &mut self,
+        instance_id: &str,
+    ) -> Result<(PedigreeView, bool), WorldError> {
+        let Some(instance) = self.inventory.instances.get(instance_id) else {
+            return Err(WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            });
+        };
+        let before = instance.provenance.eligible;
+        let eligible_sku = self.activate_instance_provenance(instance_id)?;
+        let after = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .is_some_and(|instance| instance.provenance.eligible);
+        let changed = eligible_sku && !before && after;
+        if changed {
+            self.revision = self.revision.saturating_add(1);
+        }
         let instance = self.inventory.instances.get(instance_id).ok_or_else(|| {
             WorldError::InstanceNotFound {
                 instance_id: instance_id.to_string(),
             }
         })?;
         let premium_bps = self.provenance_premium_bps(instance_id);
-        Ok(PedigreeView {
+        let view = PedigreeView {
             instance_id: instance.id.clone(),
             sku: instance.sku.clone(),
             eligible: instance.provenance.eligible,
@@ -411,6 +446,7 @@ impl crate::world::World {
             featured: instance.provenance.featured,
             premium_bps,
             entries: instance.provenance.entries.clone(),
-        })
+        };
+        Ok((view, changed))
     }
 }

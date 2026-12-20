@@ -391,3 +391,128 @@ fn curator_certification_fees_tiers_caps_gating_and_daily_limit() {
         "insufficient_funds"
     );
 }
+
+#[test]
+fn existing_instances_auto_activate_when_fvm_crosses_threshold_once() {
+    const REDLINE: &str = "skin-91a429af4a60_mw_normal";
+    let (mut world, profile) = setup("LaterActivation");
+    // Mint below-threshold eligible-class instances (FVM ~$21 < $50 threshold).
+    let tick_id = mint(&mut world, &profile, REDLINE, 200_000);
+    assert!(!world.sku_is_provenance_eligible(REDLINE));
+    let below = world.instance_pedigree(&tick_id).expect("below view");
+    assert!(!below.eligible);
+    assert!(below.activated_at_ms.is_none());
+    assert!(below.entries.is_empty());
+    let preview_below = world
+        .preview_curator_certification(&profile, &tick_id)
+        .expect("preview below");
+    assert!(!preview_below.eligible);
+    assert_eq!(
+        preview_below.reason.as_deref(),
+        Some("provenance_ineligible")
+    );
+
+    // Raise the stored FVM above the threshold (simulates market movement /
+    // reference repricing crossing provenance.min_fvm_cents).
+    {
+        let state = world.market.ensure_state(REDLINE).expect("market state");
+        state.fvm_cents = 6_000;
+        state.fvm_tick_start_cents = 6_000;
+    }
+    assert!(world.sku_is_provenance_eligible(REDLINE));
+    // Certification preview agrees immediately with sku eligibility.
+    let preview_above = world
+        .preview_curator_certification(&profile, &tick_id)
+        .expect("preview above");
+    assert!(preview_above.eligible);
+    assert_ne!(
+        preview_above.reason.as_deref(),
+        Some("provenance_ineligible")
+    );
+
+    // Tick activation: one-time activation/backfill marker on the existing
+    // profile-owned instance.
+    world.advance_ticks(1);
+    let after_tick = world.instance_pedigree(&tick_id).expect("tick view");
+    assert!(after_tick.eligible);
+    let activated_at = after_tick.activated_at_ms.expect("activation timestamp");
+    assert!(activated_at >= T0);
+    assert_eq!(after_tick.entries.len(), 1);
+    assert_eq!(after_tick.entries[0].kind, "activated");
+    assert_eq!(after_tick.entries[0].at_ms, activated_at);
+    // Idempotent across further ticks: no duplicate backfill entries/timestamp.
+    world.advance_ticks(2);
+    let again = world.instance_pedigree(&tick_id).expect("tick view again");
+    assert_eq!(again.activated_at_ms, Some(activated_at));
+    assert_eq!(again.entries.len(), 1);
+    // Quiet transfers remain excluded even after activation.
+    assert!(
+        !world
+            .record_public_trade_pedigree(&tick_id, Venue::Quiet, 123, &profile, &profile)
+            .expect("quiet ignored")
+    );
+    let quiet_check = world.instance_pedigree(&tick_id).expect("view");
+    assert_eq!(quiet_check.entries.len(), 1);
+    assert!(
+        quiet_check
+            .entries
+            .iter()
+            .all(|entry| entry.venue != Some(Venue::Quiet))
+    );
+
+    // Lazy pedigree read activation without waiting for a tick. Lower FVM
+    // again, mint a fresh below-threshold instance, then raise FVM and read
+    // its pedigree directly (no tick has run since the rise).
+    {
+        let state = world.market.ensure_state(REDLINE).expect("market state");
+        state.fvm_cents = 2_000;
+        state.fvm_tick_start_cents = 2_000;
+    }
+    let lazy_id = mint(&mut world, &profile, REDLINE, 300_000);
+    assert!(
+        !world
+            .instance_pedigree(&lazy_id)
+            .expect("below lazy")
+            .eligible
+    );
+    {
+        let state = world.market.ensure_state(REDLINE).expect("market state");
+        state.fvm_cents = 6_000;
+        state.fvm_tick_start_cents = 6_000;
+    }
+    let (lazy_view, changed) = world
+        .refresh_instance_pedigree(&lazy_id)
+        .expect("lazy refresh");
+    assert!(changed);
+    assert!(lazy_view.eligible);
+    let lazy_at = lazy_view
+        .activated_at_ms
+        .expect("lazy activation timestamp");
+    assert_eq!(lazy_view.entries.len(), 1);
+    assert_eq!(lazy_view.entries[0].kind, "activated");
+    let (second_view, changed_again) = world
+        .refresh_instance_pedigree(&lazy_id)
+        .expect("lazy refresh second");
+    assert!(!changed_again);
+    assert_eq!(second_view.activated_at_ms, Some(lazy_at));
+    assert_eq!(second_view.entries.len(), 1);
+    // Public immutable-style view matches the refreshed view.
+    let read_view = world
+        .instance_pedigree(&lazy_id)
+        .expect("instance_pedigree");
+    assert_eq!(read_view, second_view);
+    // Quiet transfer after lazy activation still adds no entry.
+    assert!(
+        !world
+            .record_public_trade_pedigree(&lazy_id, Venue::Quiet, 999, &profile, &profile)
+            .expect("quiet ignored")
+    );
+    assert_eq!(
+        world
+            .instance_pedigree(&lazy_id)
+            .expect("view")
+            .entries
+            .len(),
+        1
+    );
+}
