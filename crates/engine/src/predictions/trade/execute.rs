@@ -221,9 +221,10 @@ impl crate::world::World {
             .total_fees_cents
             .saturating_add(preview.fee_cents);
         if preview.action == "buy" {
+            // `record_prediction_trade` emits a progress event which records
+            // the profile action exactly once.
             self.record_prediction_trade(actor_id, u64::from(preview.shares_micro > 0));
-        }
-        if self.profile(actor_id).is_some() {
+        } else if self.profile(actor_id).is_some() {
             self.record_profile_action(actor_id, "prediction_trade");
         }
         self.emit_mib(crate::mib::MibSignal::AttentionSignal {

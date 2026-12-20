@@ -627,5 +627,7 @@ firms/analysts drive the finite-capital bot ecosystem and archetype focus
 lists. All existing `validate-content` / deterministic `gen-content` checks
 remain unchanged and passing. The live simulation `RegimeState` also feeds
 event-director macro/flash weights, Vault clearance promo selection/discounts
-and newsroom tone without adding content fields; prediction markets snapshot
-resolver targets at creation and use funded House bankroll accounting.
+and newsroom tone without adding content fields; Armory redemption supply
+signals feed existing meta popularity/demand and market reference/FVM hooks
+without adding content fields; prediction markets snapshot resolver targets at
+creation and use funded House bankroll accounting.

@@ -451,3 +451,103 @@ async fn office_http_layout_unlocks_display_guestbook_public_and_privacy() {
     .await;
     assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn credit_get_views_are_pure_and_do_not_mutate_world_or_revision() {
+    let (app, state) = test_app(74).await;
+    let alice = create_profile(&app, "Pure Reader", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let instance = {
+        let mut world = state.world.lock().await;
+        let unique = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents >= 2_000)
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("unique sku");
+        world
+            .mint_instance(
+                &alice, &unique, 100_000, None, None, 5_000, "test", None, None,
+            )
+            .expect("instance")
+    };
+    let add = post(
+        &app,
+        "/api/credit/collateral/add",
+        Some(&cookie),
+        json!({"instance_ids": [instance], "stacks": []}),
+    )
+    .await;
+    assert_eq!(add.status, StatusCode::OK, "{:?}", add.json);
+    let limit = get_cookie(&app, "/api/credit/limit", &cookie).await;
+    let credit_limit = limit.json["credit_limit_cents"].as_i64().unwrap_or(0);
+    let principal = (credit_limit / 2).max(1);
+    let borrowed = post(
+        &app,
+        "/api/credit/borrow",
+        Some(&cookie),
+        json!({"principal_cents": principal}),
+    )
+    .await;
+    assert_eq!(borrowed.status, StatusCode::OK, "{:?}", borrowed.json);
+    let revision_before = {
+        let mut world = state.world.lock().await;
+        // Simulate pending (not yet accrued) interest since the last tick.
+        let world_time = world.world_time_ms;
+        let loan = world
+            .credit
+            .accounts
+            .get_mut(&alice)
+            .and_then(|account| account.loan.as_mut())
+            .expect("loan");
+        loan.last_accrual_ms = world_time.saturating_sub(86_400_000);
+        if let Some(profile) = world.profile_mut(&alice) {
+            profile.debt_cents = principal;
+        }
+        world.revision
+    };
+    let snapshot_before = {
+        let world = state.world.lock().await;
+        world.to_snapshot_value().expect("snapshot")
+    };
+    for uri in [
+        "/api/credit",
+        "/api/credit/limit",
+        "/api/credit/loan",
+        "/api/credit/collateral",
+        "/api/credit/history",
+    ] {
+        let response = get_cookie(&app, uri, &cookie).await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{uri}: {:?}",
+            response.json
+        );
+    }
+    let loan_view = get_cookie(&app, "/api/credit/loan", &cookie).await;
+    let shown_debt = loan_view.json["loan"]["debt_cents"].as_i64().unwrap_or(0);
+    assert!(
+        shown_debt > principal,
+        "pure GET should compute pending interest ({shown_debt} vs {principal})"
+    );
+    {
+        let world = state.world.lock().await;
+        assert_eq!(
+            world.revision, revision_before,
+            "GET must not bump revision"
+        );
+        assert_eq!(
+            world.to_snapshot_value().expect("snapshot after"),
+            snapshot_before,
+            "GET must not mutate world snapshot"
+        );
+        assert_eq!(
+            world.profile(&alice).expect("profile").debt_cents,
+            principal,
+            "GET must not persist accrued debt"
+        );
+    }
+}

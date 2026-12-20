@@ -34,13 +34,14 @@ fn mint_offer_reward(
         crate::valuation::mul_div_sat(base_lock, world.trade_lock_multiplier_bps(), 10_000);
     let unlock_at_ms = world.world_time_ms.saturating_add(lock_ms);
     let is_profile = world.profile(actor_id).is_some();
+    let minted_qty = offer.qty.max(1);
     if offer.stackable {
         let unit_fvm = world.sku_fvm_cents(&offer.sku).max(1);
-        let basis = unit_fvm.saturating_mul(i64::try_from(offer.qty).unwrap_or(i64::MAX));
+        let basis = unit_fvm.saturating_mul(i64::try_from(minted_qty).unwrap_or(i64::MAX));
         let stack_id = world.mint_stack(
             actor_id,
             &offer.sku,
-            offer.qty,
+            minted_qty,
             basis,
             "armory",
             Some(unlock_at_ms),
@@ -180,6 +181,7 @@ pub fn redeem_armory_offer(
     let redemption_serial = world
         .armory_state_for(actor_id)
         .map_or(1, |state| state.next_redemption_serial);
+    let minted_qty = offer.qty.max(1);
     let (instance_id, stack_id, cost_basis_cents, unlock_at_ms) =
         mint_offer_reward(world, actor_id, &offer, redemption_serial)?;
     let world_time_ms = world.world_time_ms;
@@ -195,7 +197,7 @@ pub fn redeem_armory_offer(
             offer_id: offer.id.clone(),
             rotation_index: rotation,
             sku: offer.sku.clone(),
-            qty: offer.qty,
+            qty: minted_qty,
             cost_credits: cost,
             instance_id: instance_id.clone(),
             stack_id: stack_id.clone(),
@@ -205,7 +207,7 @@ pub fn redeem_armory_offer(
         state.redemptions.push(redemption.clone());
         let rotation_stats = state.rotation_stats.entry(rotation).or_default();
         rotation_stats.credits_spent = rotation_stats.credits_spent.saturating_add(cost);
-        rotation_stats.redemptions = rotation_stats.redemptions.saturating_add(offer.qty.max(1));
+        rotation_stats.redemptions = rotation_stats.redemptions.saturating_add(minted_qty);
         if state.redemptions.len() > 500 {
             let overflow = state.redemptions.len() - 500;
             state.redemptions.drain(0..overflow);
@@ -229,7 +231,7 @@ pub fn redeem_armory_offer(
                 "Armory offer redeemed",
                 &format!(
                     "Redeemed {} x {} for {cost} credits (locked until {}).",
-                    offer.qty, offer.sku, unlock_at_ms
+                    minted_qty, offer.sku, unlock_at_ms
                 ),
             );
             profile.push_journal(
@@ -256,7 +258,7 @@ pub fn redeem_armory_offer(
         world,
         MibSignal::SupplyChange {
             sku: offer.sku.clone(),
-            delta_qty: i64::try_from(offer.qty).unwrap_or(i64::MAX),
+            delta_qty: i64::try_from(minted_qty).unwrap_or(i64::MAX),
             source: "armory".to_string(),
             related_id: redemption
                 .instance_id
@@ -268,7 +270,7 @@ pub fn redeem_armory_offer(
         world,
         MibSignal::DemandSignal {
             sku: Some(offer.sku.clone()),
-            qty: offer.qty,
+            qty: minted_qty,
             gross_cents: cost_basis_cents,
             side: None,
             source: "armory".to_string(),

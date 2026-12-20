@@ -16,13 +16,13 @@ impl World {
         now_ms: i64,
     ) -> Result<CreditCollateralResult, WorldError> {
         self.credit_validate_actor(actor_id)?;
-        self.credit_sync_actor(actor_id, now_ms);
         if request.instance_ids.is_empty() && request.stacks.is_empty() {
             return Err(WorldError::InvalidCollateral(
                 "no collateral selected".to_string(),
             ));
         }
         let mut trial = self.clone();
+        trial.credit_sync_actor(actor_id, now_ms);
         let (instances, stacks) =
             trial.credit_pledge_internal(actor_id, &request.instance_ids, &request.stacks)?;
         let (coll, market) = trial.credit_account_collateral_values(actor_id);
@@ -83,45 +83,45 @@ impl World {
         now_ms: i64,
     ) -> Result<CreditCollateralResult, WorldError> {
         self.credit_validate_actor(actor_id)?;
-        self.credit_sync_actor(actor_id, now_ms);
         if request.instance_ids.is_empty() && request.stacks.is_empty() {
             return Err(WorldError::InvalidCollateral(
                 "no collateral selected".to_string(),
             ));
         }
-        let Some(account) = self.credit.accounts.get(actor_id) else {
+        let mut trial = self.clone();
+        trial.credit_sync_actor(actor_id, now_ms);
+        let Some(account) = trial.credit.accounts.get(actor_id) else {
             return Err(WorldError::CreditNoLoan);
         };
         if let Some(loan) = &account.loan
             && let Some(deadline) = loan.margin_deadline_ms
-            && self.credit_effective_now(now_ms) < deadline
+            && trial.credit_effective_now(now_ms) < deadline
         {
             return Err(WorldError::MarginGraceActive {
                 deadline_ms: deadline,
             });
         }
-        let removed_value = self.credit_validate_removable_collateral(
+        let removed_value = trial.credit_validate_removable_collateral(
             actor_id,
             &request.instance_ids,
             &request.stacks,
         )?;
-        let removed_market = self.credit_removed_collateral_market_value(
+        let removed_market = trial.credit_removed_collateral_market_value(
             actor_id,
             &request.instance_ids,
             &request.stacks,
         );
-        let (coll, market) = self.credit_account_collateral_values(actor_id);
+        let (coll, market) = trial.credit_account_collateral_values(actor_id);
         let remaining = coll.saturating_sub(removed_value).max(0);
         let debt = account.loan.as_ref().map_or(0, CreditLoan::debt_cents);
         let ltv = Self::credit_ltv_bps(debt, remaining);
-        let (max_ltv, _, _) = self.credit_effective_params(actor_id);
+        let (max_ltv, _, _) = trial.credit_effective_params(actor_id);
         if debt > 0 && ltv > max_ltv {
             return Err(WorldError::LtvExceeded {
                 ltv_bps: ltv,
                 max_ltv_bps: max_ltv,
             });
         }
-        let mut trial = self.clone();
         let removed_instances = request.instance_ids.clone();
         for id in &removed_instances {
             if let Some(instance) = trial.inventory.instances.get_mut(id) {

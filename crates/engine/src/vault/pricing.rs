@@ -336,7 +336,7 @@ pub fn instance_quote(
     if !meta_stackable && base.buyback_cents.is_some() && guard_cap >= min_buyback {
         // Base buyback already includes state/reserve multipliers; scale by the
         // unique attribute premium, then enforce the hard guard.
-        let attr_only = premiums.total_bps.saturating_add(0);
+        let attr_only = premiums.total_bps;
         let premium_base = apply_premium(base.normal_buyback_cents.unwrap_or(1).max(1), attr_only);
         let tier = base.tier_multiplier_bps;
         let reserve = base.reserve_multiplier_bps;

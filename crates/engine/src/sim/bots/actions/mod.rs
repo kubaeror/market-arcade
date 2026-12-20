@@ -391,9 +391,6 @@ impl World {
         match self.execute_buyback(&firm.actor_id, &request, now_ms) {
             Ok(result) => {
                 self.bot_note_action(firm_id, now_ms);
-                if let Some(bot) = self.bots.bots.get_mut(firm_id) {
-                    bot.realized_pnl_cents = bot.realized_pnl_cents.saturating_add(0);
-                }
                 let _ = result;
                 true
             }

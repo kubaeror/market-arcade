@@ -161,12 +161,11 @@ impl World {
     ///
     /// Returns structured loan validation errors.
     pub fn preview_credit_repay_at(
-        &mut self,
+        &self,
         actor_id: &str,
         request: &CreditRepayRequest,
         now_ms: i64,
     ) -> Result<CreditRepayPreview, WorldError> {
-        self.credit_sync_actor(actor_id, now_ms);
         self.preview_credit_repay_with_now(actor_id, request, now_ms)
     }
 
@@ -180,6 +179,26 @@ impl World {
         actor_id: &str,
         request: &CreditCollateralRequest,
     ) -> Result<CreditCollateralResult, WorldError> {
+        self.preview_credit_collateral_add_at(actor_id, request, self.world_time_ms)
+    }
+
+    /// Previews adding collateral at an explicit operation time (matches
+    /// execution empty-selection validation and post-add LTV/summary values).
+    ///
+    /// # Errors
+    ///
+    /// Returns structured collateral validation errors.
+    pub fn preview_credit_collateral_add_at(
+        &self,
+        actor_id: &str,
+        request: &CreditCollateralRequest,
+        now_ms: i64,
+    ) -> Result<CreditCollateralResult, WorldError> {
+        if request.instance_ids.is_empty() && request.stacks.is_empty() {
+            return Err(WorldError::InvalidCollateral(
+                "no collateral selected".to_string(),
+            ));
+        }
         let extra = self.credit_validate_extra_collateral(
             actor_id,
             &request.instance_ids,
@@ -191,7 +210,24 @@ impl World {
             &request.stacks,
         );
         let (collateral, market) = self.credit_account_collateral_values(actor_id);
-        let summary = self.credit_summary(actor_id);
+        let new_collateral = collateral.saturating_add(extra);
+        let new_market = market.saturating_add(extra_market);
+        let mut summary = self.credit_summary_at(actor_id, now_ms);
+        let debt = summary.loan.as_ref().map_or(0, |loan| loan.debt_cents);
+        let ltv = Self::credit_ltv_bps(debt, new_collateral);
+        let (max_ltv, _, _) = self.credit_effective_params(actor_id);
+        let credit_limit = mul_div_sat(new_collateral, max_ltv, 10_000);
+        summary.collateral_value_cents = new_collateral;
+        summary.collateral_market_value_cents = new_market;
+        summary.ltv_bps = ltv;
+        summary.credit_limit_cents = credit_limit;
+        if summary.loan.is_none() {
+            summary.available_credit_cents =
+                credit_limit.min(self.credit_house_available_cents()).max(0);
+        }
+        if let Some(loan) = summary.loan.as_mut() {
+            loan.ltv_bps = ltv;
+        }
         Ok(CreditCollateralResult {
             added_or_removed_instances: request.instance_ids.clone(),
             added_or_removed_stacks: request
@@ -199,9 +235,9 @@ impl World {
                 .iter()
                 .map(|line| format!("{}:{}", line.sku, line.qty))
                 .collect(),
-            collateral_value_cents: collateral.saturating_add(extra),
-            collateral_market_value_cents: market.saturating_add(extra_market),
-            ltv_bps: summary.ltv_bps,
+            collateral_value_cents: new_collateral,
+            collateral_market_value_cents: new_market,
+            ltv_bps: ltv,
             summary,
         })
     }
@@ -257,7 +293,8 @@ impl World {
         );
         let (collateral, market) = self.credit_account_collateral_values(actor_id);
         let remaining = collateral.saturating_sub(removed_value).max(0);
-        let summary = self.credit_summary(actor_id);
+        let remaining_market = market.saturating_sub(removed_market).max(0);
+        let mut summary = self.credit_summary_at(actor_id, now_ms);
         let debt = summary.loan.as_ref().map_or(0, |loan| loan.debt_cents);
         let ltv = Self::credit_ltv_bps(debt, remaining);
         let (max_ltv, _, _) = self.credit_effective_params(actor_id);
@@ -267,11 +304,23 @@ impl World {
                 max_ltv_bps: max_ltv,
             });
         }
+        let credit_limit = mul_div_sat(remaining, max_ltv, 10_000);
+        summary.collateral_value_cents = remaining;
+        summary.collateral_market_value_cents = remaining_market;
+        summary.ltv_bps = ltv;
+        summary.credit_limit_cents = credit_limit;
+        if summary.loan.is_none() {
+            summary.available_credit_cents =
+                credit_limit.min(self.credit_house_available_cents()).max(0);
+        }
+        if let Some(loan) = summary.loan.as_mut() {
+            loan.ltv_bps = ltv;
+        }
         Ok(CreditCollateralResult {
             added_or_removed_instances: request.instance_ids.clone(),
             added_or_removed_stacks: request.stacks.iter().map(|l| l.sku.clone()).collect(),
             collateral_value_cents: remaining,
-            collateral_market_value_cents: market.saturating_sub(removed_market).max(0),
+            collateral_market_value_cents: remaining_market,
             ltv_bps: ltv,
             summary,
         })

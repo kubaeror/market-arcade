@@ -2780,9 +2780,17 @@ action. Rotations last
 deterministically from the catalog for each rotation (12 themed offers,
 credit cost 5–40, per-profile limit 5–20, ids `armory_<rotation>_<idx>`).
 Redemptions mint reward-locked items (6h × trade-lock multiplier, FVM-at-
-receipt cost basis), emit public supply/demand/attention MIB signals and
-update `armory_redeem` progress; old-rotation offers return `410
-armory_offer_expired`.
+receipt cost basis), emit public supply/demand/attention MIB signals for the
+actual minted quantity and update `armory_redeem` progress; old-rotation
+offers return `410 armory_offer_expired`. The Armory redemption supply signal
+is consumed by the live meta/valuation hooks on subsequent ticks: positive
+`SupplyChange` lowers the minted SKU's category/collection/family/weapon
+popularity (armory-weighted, bounded), feeding the smoothed demand score and
+Vault target, while the market tick applies bounded downward reference/FVM
+pressure via `valuation::apply_shock` (for armory signals across the offer's
+category/collection theme peers). Both profile and bot redemptions follow the
+same path; effects are deterministic and clamped by the meta popularity bounds,
+`reference.shock_max_bps`, and per-tick FVM move limits.
 
 - `GET /api/armory` — optional cookie; `RevisionEnvelope<ArmoryStatusView>`:
   `rotation`, `passes`, `credits`, `xp_event_caps_per_day`, `preview_lead_days`
@@ -3325,16 +3333,22 @@ invalid_prediction`, `400 insufficient_funds`, `401 unauthorized`.
 ## Credit / Inventory Lombard (Task 10)
 
 `repay_credit`/`preview_credit_repay_with_now` accrue to the effective
-operation time (`max(world_time_ms, explicit now_ms)`) and
-`credit_sync_actor` persists `Profile.debt_cents` for net worth/league checks;
-partial repayments clear margin-call grace only when post-payment LTV falls
-below the margin-call threshold, so repeated tiny repayments cannot extend the
-original grace deadline. Immediate-liquidation ticks record both `margin_call`
-and `liquidation` history rows and refresh marks for affected profiles.
+operation time (`max(world_time_ms, explicit now_ms)`) and mutating operations
+persist `Profile.debt_cents` for net worth/league checks; failed borrow,
+collateral-add and collateral-remove commands validate/accrue on a trial clone
+and leave the whole world (loan accrual, `Profile.debt_cents`, revision)
+unchanged on error. `GET /api/credit*` views are pure read-only: they include
+pending interest computed at the current world clock via `credit_summary_at`
+without mutating stored loans/profile debt or bumping revision/snapshot; real
+accrual happens on ticks and successful mutations. Partial repayments clear
+margin-call grace only when post-payment LTV falls below the margin-call
+threshold, so repeated tiny repayments cannot extend the original grace
+deadline. Immediate-liquidation ticks record both `margin_call` and
+`liquidation` history rows and refresh marks for affected profiles.
 Collateral blocking returns structured `collateral_locked` across Market,
 VAULT730 buyback/checkout, Exchange, Quiet, Wanted, Lot House, containers,
 trade-ups, stickers, lockers and moves; credit preview/execute validate empty
-selections and grace the same way.
+selections, post-add/post-remove LTV/summary fields and grace the same way.
 
 Engine modules: `crates/engine/src/credit/{mod,state,views,operations,liquidation,tick}.rs`;
 routes: `crates/server/src/routes/credit.rs`. One active loan per profile or
@@ -3561,10 +3575,10 @@ required; `domain::content::config` now parses the existing `credit` and
 Release benchmark budgets (documented and covered by timed tests where
 practical; debug tests use looser guards):
 - x1000 tick throughput: one game day (288 ticks) release ≤ 2.5 s (measured
-  1.02 s on the reference container); debug ≤ 20 s.
-- 7-day offline catch-up (2 016 ticks, x1): release ≤ 12 s (measured 7.89 s);
+  1.05 s on the reference container); debug ≤ 20 s.
+- 7-day offline catch-up (2 016 ticks, x1): release ≤ 12 s (measured 8.07 s);
   debug one-day guard ≤ 20 s (measured ≈ 5.3 s).
-- 30-day offline catch-up (8 640 ticks, x1): release ≤ 60 s (measured 35.42 s);
+- 30-day offline catch-up (8 640 ticks, x1): release ≤ 60 s (measured 46.09 s);
   run via `cargo test --release -p engine --test sim_flow release_30_day
   --ignored --nocapture`.
 - Market state retains open orders plus at most 1 000 terminal orders (oldest

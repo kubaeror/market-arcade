@@ -11,6 +11,8 @@ use engine::WorldError;
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest};
 use engine::lots::{CreateLiquidationRequest, LotKind, LotStatus};
 use engine::market::requests::OrderRequest;
+use engine::mib::MibSignal;
+use engine::progression::armory;
 use engine::venues::StackLine;
 use engine::world::World;
 
@@ -1130,5 +1132,116 @@ fn terminal_order_history_is_bounded_while_open_orders_remain() {
         world
             .order_view_by_id(last_terminal.as_deref().expect("last"))
             .is_some()
+    );
+}
+
+#[test]
+fn armory_redemption_lowers_theme_fvm_and_meta_for_profile_and_bot() {
+    let (mut test_world, profile) = load_world_with_profile();
+    let (mut control_world, control_profile) = load_world_with_profile();
+    assert_eq!(profile, control_profile);
+    let rotation = armory::current_rotation_index(&test_world);
+    let offer = armory::armory_offers(&test_world, rotation)
+        .into_iter()
+        .filter(|offer| offer.cost_credits <= 40)
+        .max_by_key(|offer| (test_world.sku_fvm_cents(&offer.sku), offer.id.clone()))
+        .expect("affordable armory offer");
+    for world in [&mut test_world, &mut control_world] {
+        armory::buy_armory_pass(world, &profile, T0).expect("buy pass");
+        armory::earn_profile_xp(world, &profile, "quest", 5_000, T0);
+    }
+    assert!(
+        test_world.armory_credits_for(&profile) >= i64::try_from(offer.cost_credits).unwrap_or(0)
+    );
+    assert!(
+        armory::redeem_armory_offer(&mut test_world, &profile, &offer.id, T0).is_ok(),
+        "redeem offer"
+    );
+    let minted_qty = offer.qty.max(1);
+    assert!(test_world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::SupplyChange { sku, delta_qty, source, .. }
+            if sku == &offer.sku
+                && *delta_qty == i64::try_from(minted_qty).unwrap_or(0)
+                && source == "armory"
+    )));
+    test_world.advance_ticks(4);
+    control_world.advance_ticks(4);
+    let test_fvm = test_world.sku_fvm_cents(&offer.sku);
+    let control_fvm = control_world.sku_fvm_cents(&offer.sku);
+    assert!(
+        test_fvm < control_fvm,
+        "armory redemption must lower redemption theme SKU FVM (test {test_fvm} vs control {control_fvm})"
+    );
+    let test_ref = test_world
+        .quote(&offer.sku, None)
+        .expect("test quote")
+        .reference_price_cents;
+    let control_ref = control_world
+        .quote(&offer.sku, None)
+        .expect("control quote")
+        .reference_price_cents;
+    assert!(
+        test_ref < control_ref,
+        "armory redemption must lower Steam reference (test {test_ref} vs control {control_ref})"
+    );
+    let category_key = World::meta_category_key(&offer.category);
+    assert!(
+        test_world.vault_popularity_bps(&category_key)
+            < control_world.vault_popularity_bps(&category_key),
+        "theme category popularity must cool after redemption"
+    );
+    let test_demand = test_world
+        .vault
+        .skus
+        .get(&offer.sku)
+        .map_or(10_000, |state| state.demand_bps);
+    let control_demand = control_world
+        .vault
+        .skus
+        .get(&offer.sku)
+        .map_or(10_000, |state| state.demand_bps);
+    assert!(
+        test_demand < control_demand,
+        "theme demand score must cool after redemption ({test_demand} vs {control_demand})"
+    );
+    if let Some(collection) = &offer.collection {
+        let collection_key = World::meta_collection_key(collection);
+        assert!(
+            test_world.vault_popularity_bps(&collection_key)
+                < control_world.vault_popularity_bps(&collection_key),
+            "theme collection popularity must cool after redemption"
+        );
+    }
+
+    // Bot actors follow the same redemption -> theme meta/FVM coupling path.
+    let (mut bot_world, _) = load_world_with_profile();
+    let (mut bot_control, _) = load_world_with_profile();
+    let bot = "bot_armory_theme_test";
+    for world in [&mut bot_world, &mut bot_control] {
+        world.ensure_venue_account(bot);
+        if let Some(account) = world.venue_accounts.accounts.get_mut(bot) {
+            account.vault_cents = 5_000;
+        }
+        armory::buy_armory_pass(world, bot, T0).expect("bot pass");
+        armory::earn_profile_xp(world, bot, "quest", 5_000, T0);
+    }
+    let bot_offer = armory::armory_offers(&bot_world, rotation)
+        .into_iter()
+        .filter(|offer| offer.cost_credits <= 40)
+        .max_by_key(|offer| (bot_world.sku_fvm_cents(&offer.sku), offer.id.clone()))
+        .expect("bot affordable offer");
+    armory::redeem_armory_offer(&mut bot_world, bot, &bot_offer.id, T0).expect("bot redeem");
+    bot_world.advance_ticks(4);
+    bot_control.advance_ticks(4);
+    assert!(
+        bot_world.sku_fvm_cents(&bot_offer.sku) < bot_control.sku_fvm_cents(&bot_offer.sku),
+        "bot armory redemption must lower theme FVM"
+    );
+    let bot_category_key = World::meta_category_key(&bot_offer.category);
+    assert!(
+        bot_world.vault_popularity_bps(&bot_category_key)
+            < bot_control.vault_popularity_bps(&bot_category_key),
+        "bot armory redemption must cool theme meta"
     );
 }

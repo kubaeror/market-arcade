@@ -24,6 +24,57 @@ impl crate::world::World {
                 let _ = self.apply_shock_internal(sku, *delta_bps);
             }
         }
+        // Positive supply signals (newly minted/returned items) create bounded
+        // downward reference/FVM pressure. Armory redemptions apply the shock
+        // across the offer's category/collection theme peers as well.
+        let mut supply_shocks: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        for signal in &signals {
+            let MibSignal::SupplyChange {
+                sku,
+                delta_qty,
+                source,
+                ..
+            } = signal
+            else {
+                continue;
+            };
+            if *delta_qty <= 0 {
+                continue;
+            }
+            let qty = u64::try_from(*delta_qty).unwrap_or(u64::MAX);
+            let armory = source.starts_with("armory");
+            let pressure = if armory {
+                i64::try_from(qty.min(10))
+                    .unwrap_or(0)
+                    .saturating_mul(300)
+                    .clamp(300, 3_000)
+            } else {
+                i64::try_from(qty.min(10))
+                    .unwrap_or(0)
+                    .saturating_mul(50)
+                    .clamp(50, 500)
+            };
+            let shock = -pressure;
+            let entry = supply_shocks.entry(sku.clone()).or_insert(0);
+            *entry = entry.saturating_add(shock);
+            if armory && let Some(meta) = self.catalog.sku(sku).cloned() {
+                for (peer_sku, peer) in &self.catalog.skus {
+                    if peer_sku == sku {
+                        continue;
+                    }
+                    let same_collection =
+                        meta.collection.is_some() && peer.collection == meta.collection;
+                    if peer.category == meta.category || same_collection {
+                        let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
+                        *entry = entry.saturating_add(shock);
+                    }
+                }
+            }
+        }
+        for (sku, bps) in supply_shocks {
+            let _ = self.apply_shock_internal(&sku, bps.clamp(-1_000, 1_000));
+        }
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);

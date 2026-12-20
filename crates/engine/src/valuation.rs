@@ -211,12 +211,25 @@ pub fn apply_shock(state: &mut SkuMarketState, delta_bps: i64, config: &Valuatio
     let max_bps = config.reference.shock_max_bps.max(1);
     let clamped_bps = delta_bps.clamp(-max_bps, max_bps);
     let min_price = config.reference.min_price_cents.max(1);
-    let reference_delta = scale_bps(state.reference_price_cents, clamped_bps);
+    let min_step = |value: i64, delta: i64| {
+        if clamped_bps != 0 && delta == 0 && value > min_price {
+            if clamped_bps < 0 { -1 } else { 1 }
+        } else {
+            delta
+        }
+    };
+    let reference_delta = min_step(
+        state.reference_price_cents,
+        scale_bps(state.reference_price_cents, clamped_bps),
+    );
     state.reference_price_cents = state
         .reference_price_cents
         .saturating_add(reference_delta)
         .max(min_price);
-    let anchor_delta = scale_bps(state.reference_anchor_cents, clamped_bps);
+    let anchor_delta = min_step(
+        state.reference_anchor_cents,
+        scale_bps(state.reference_anchor_cents, clamped_bps),
+    );
     state.reference_anchor_cents = state
         .reference_anchor_cents
         .saturating_add(anchor_delta)

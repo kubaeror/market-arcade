@@ -31,10 +31,7 @@ use crate::world::World;
 
 /// Optional orchestrator context (pure, no I/O or SSE).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SimContext {
-    /// Hint for future batch-specific behavior (kept for Task 11/12 API).
-    pub catch_up: bool,
-}
+pub struct SimContext {}
 
 /// Summary data returned by a tick batch (no network/SSE in the engine).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

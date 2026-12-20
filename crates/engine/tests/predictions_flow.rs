@@ -1116,3 +1116,35 @@ fn close_check_uses_explicit_effective_now_for_preview_and_execute() {
     assert!(matches!(err, WorldError::MarketClosed));
     assert_eq!(world.predictions.markets[&market_id].pool_cash_cents, 0);
 }
+
+#[test]
+fn prediction_buy_records_profile_action_once() {
+    let (mut world, alice) = setup();
+    world.ensure_prediction_markets(T0);
+    let _ = world
+        .select_session(&alice, false, T0)
+        .expect("active session");
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| market.status == PredictionMarketStatus::Open)
+        .expect("open market")
+        .id
+        .clone();
+    let before_total = world.profile(&alice).expect("profile").action_total;
+    let before_session = world.active_session.as_ref().expect("session").action_count;
+    let _ = buy(&mut world, &alice, &market_id, OutcomeSide::Yes, 1_000);
+    let after_total = world.profile(&alice).expect("profile").action_total;
+    let after_session = world.active_session.as_ref().expect("session").action_count;
+    assert_eq!(
+        after_total,
+        before_total + 1,
+        "prediction buy must record exactly one profile action"
+    );
+    assert_eq!(
+        after_session,
+        before_session + 1,
+        "prediction buy must record exactly one session action"
+    );
+}

@@ -191,7 +191,7 @@ impl World {
             office
         } else {
             default_office = ProfileOffice {
-                layout: self.office_default_layout_public(),
+                layout: self.office_default_layout(),
                 guestbook: Vec::new(),
                 visits: 0,
                 last_refresh_ms: 0,
@@ -215,47 +215,6 @@ impl World {
         })
     }
 
-    /// Pure default layout helper for read-only views before first mutation.
-    pub(crate) fn office_default_layout_public(&self) -> OfficeLayout {
-        let catalog = &self.office.catalog;
-        let mut layout = OfficeLayout {
-            theme: catalog.default_theme.clone(),
-            furniture: std::collections::BTreeMap::new(),
-            wall: vec![None; catalog.slots.wall],
-            floor: vec![None; catalog.slots.desk_floor],
-            trophies: vec![None; catalog.slots.display],
-            display: vec![None; catalog.slots.display],
-        };
-        for item_id in &catalog.default_furniture {
-            if let Some(item) = catalog.furniture.iter().find(|item| item.id == *item_id) {
-                layout.furniture.insert(item.slot.clone(), item.id.clone());
-            }
-        }
-        for item_id in &catalog.default_decor {
-            if let Some(item) = catalog.decor.iter().find(|item| item.id == *item_id) {
-                match item.slot.as_str() {
-                    "wall" => {
-                        if let Some(slot) = layout.wall.iter_mut().find(|s| s.is_none()) {
-                            *slot = Some(item.id.clone());
-                        }
-                    }
-                    "floor" => {
-                        if let Some(slot) = layout.floor.iter_mut().find(|s| s.is_none()) {
-                            *slot = Some(item.id.clone());
-                        }
-                    }
-                    "display" => {
-                        if let Some(slot) = layout.trophies.iter_mut().find(|s| s.is_none()) {
-                            *slot = Some(item.id.clone());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        layout
-    }
-
     /// Public office view for any profile: cosmetic contents only, never
     /// balances, quiet data, inventory beyond displayed slots, or private
     /// notes.
@@ -272,7 +231,7 @@ impl World {
             office
         } else {
             default_office = ProfileOffice {
-                layout: self.office_default_layout_public(),
+                layout: self.office_default_layout(),
                 guestbook: Vec::new(),
                 visits: 0,
                 last_refresh_ms: 0,

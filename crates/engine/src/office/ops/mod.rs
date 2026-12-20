@@ -131,7 +131,7 @@ impl World {
         }
     }
 
-    fn office_default_layout(&self) -> OfficeLayout {
+    pub(crate) fn office_default_layout(&self) -> OfficeLayout {
         let catalog = &self.office.catalog;
         let mut layout = OfficeLayout {
             theme: catalog.default_theme.clone(),
@@ -228,7 +228,6 @@ impl World {
         request: &OfficeLayoutRequest,
     ) -> Result<OfficeLayout, WorldError> {
         self.office_ensure(profile_id)?;
-        self.hydrate_office_content_if_needed();
         let catalog = self.office.catalog.clone();
         let theme_id = if request.theme.trim().is_empty() {
             catalog.default_theme.clone()
@@ -395,12 +394,6 @@ impl World {
             out.push(Some(item_id.clone()));
         }
         Ok(out)
-    }
-
-    pub(crate) fn hydrate_office_content_if_needed(&mut self) {
-        if !self.office.initialized || self.office.catalog.themes.is_empty() {
-            // Catalog is hydrated at bootstrap via `hydrate_office_content`.
-        }
     }
 
     /// Persists a validated office layout. Cosmetic only: no ledger, tape,

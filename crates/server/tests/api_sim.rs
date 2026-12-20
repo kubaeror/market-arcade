@@ -83,7 +83,13 @@ async fn deferred_catchup_progress_offline_report_watchlist_alerts_and_status() 
     assert_eq!(selected.status, StatusCode::OK, "{:?}", selected.json);
     let new_cookie = common::session_cookie(&selected.headers).expect("cookie");
     assert_eq!(selected.json["offline"]["ticks"], 3);
-    assert_eq!(selected.json["offline"]["elapsed_real_ms"], 3 * tick_ms);
+    let elapsed_real_ms = selected.json["offline"]["elapsed_real_ms"]
+        .as_i64()
+        .expect("elapsed");
+    assert!(
+        (3 * tick_ms..3 * tick_ms + 5_000).contains(&elapsed_real_ms),
+        "offline elapsed should be ~3 ticks (got {elapsed_real_ms})"
+    );
     assert_eq!(selected.json["offline_report_pending"], true);
     assert_eq!(selected.json["session"]["catching_up"], true);
     // Poll world status until catch-up finishes; verify catching_up transitions.

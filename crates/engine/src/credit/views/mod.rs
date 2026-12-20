@@ -332,12 +332,19 @@ impl World {
             .or_default()
     }
 
-    /// Complete credit summary for one actor.
+    /// Complete credit summary for one actor at the current world clock.
     #[must_use]
     pub fn credit_summary(&self, actor_id: &str) -> CreditSummaryView {
+        self.credit_summary_at(actor_id, self.world_time_ms)
+    }
+
+    /// Pure credit summary at an explicit operation time (includes pending
+    /// interest without mutating stored loan/profile state).
+    #[must_use]
+    pub fn credit_summary_at(&self, actor_id: &str, now_ms: i64) -> CreditSummaryView {
         let account = self.credit.accounts.get(actor_id);
         let (collateral_value, collateral_market) = self.credit_account_collateral_values(actor_id);
-        let now = self.world_time_ms;
+        let now = self.credit_effective_now(now_ms);
         let pending = account
             .and_then(|a| a.loan.as_ref())
             .map_or(0, |loan| Self::credit_pending_interest(loan, now));

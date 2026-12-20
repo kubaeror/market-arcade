@@ -11,8 +11,21 @@ impl World {
     ///
     /// Returns structured LTV/budget/collateral/loan errors; state unchanged
     /// on failure.
-    #[allow(clippy::too_many_lines)]
     pub fn borrow_credit(
+        &mut self,
+        actor_id: &str,
+        request: &CreditBorrowRequest,
+        now_ms: i64,
+    ) -> Result<CreditBorrowResult, WorldError> {
+        self.credit_validate_actor(actor_id)?;
+        let mut trial = self.clone();
+        let result = trial.borrow_credit_inner(actor_id, request, now_ms)?;
+        *self = trial;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn borrow_credit_inner(
         &mut self,
         actor_id: &str,
         request: &CreditBorrowRequest,

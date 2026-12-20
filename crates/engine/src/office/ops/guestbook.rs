@@ -17,7 +17,6 @@ impl World {
         now_ms: i64,
     ) -> Result<Vec<OfficeGuestNote>, WorldError> {
         self.office_ensure(profile_id)?;
-        self.hydrate_office_content_if_needed();
         let catalog = self.office.catalog.clone();
         let Some(profile) = self.profile(profile_id).cloned() else {
             return Err(WorldError::ProfileNotFound);

@@ -1374,3 +1374,242 @@ fn effective_now_accrues_interest_and_syncs_profile_debt() {
     assert!(repaid.loan_closed);
     assert_eq!(world.profile(&profile).expect("profile").debt_cents, 0);
 }
+
+#[test]
+fn failed_credit_mutations_preserve_world_accrual_debt_and_revision() {
+    let mut world = load_world();
+    let actor = "credit_failure_actor".to_string();
+    setup_actor(&mut world, &actor, 50_000);
+    let unique = cheap_unique(&world);
+    let stack_sku = cheap_stack(&world);
+    let (instance, _) = mint_collateral(&mut world, &actor, &unique, &stack_sku);
+    world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance.clone()],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("collateral");
+    let limit = world.credit_summary(&actor).credit_limit_cents;
+    let principal = limit / 4;
+    world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    let later = T0 + DAY;
+    let before = world.clone();
+    let revision_before = world.revision;
+    let debt_before = world.profile(&actor).map_or(0, |p| p.debt_cents);
+    let loan_before = world
+        .credit
+        .accounts
+        .get(&actor)
+        .and_then(|a| a.loan.clone())
+        .expect("loan");
+
+    // Failed borrow with an existing loan.
+    let err = world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: 100,
+                ..Default::default()
+            },
+            later,
+        )
+        .expect_err("loan exists");
+    assert!(matches!(err, WorldError::CreditLoanExists));
+    assert_eq!(world, before, "failed borrow must not mutate world");
+    assert_eq!(world.revision, revision_before);
+    assert_eq!(
+        world.profile(&actor).map_or(0, |p| p.debt_cents),
+        debt_before
+    );
+
+    // Failed collateral add: empty selection and unknown/foreign item.
+    let err = world
+        .add_credit_collateral(&actor, &CreditCollateralRequest::default(), later)
+        .expect_err("empty add");
+    assert!(matches!(err, WorldError::InvalidCollateral(_)));
+    assert_eq!(world, before, "empty collateral add must not mutate world");
+    let err = world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec!["missing-instance".to_string()],
+                stacks: Vec::new(),
+            },
+            later,
+        )
+        .expect_err("missing add");
+    assert!(matches!(
+        err,
+        WorldError::InvalidCollateral(_) | WorldError::InstanceNotFound { .. }
+    ));
+    assert_eq!(
+        world, before,
+        "invalid collateral add must not mutate world"
+    );
+
+    // Failed collateral remove: empty, unknown and over-LTV removal.
+    let err = world
+        .remove_credit_collateral(&actor, &CreditCollateralRequest::default(), later)
+        .expect_err("empty remove");
+    assert!(matches!(err, WorldError::InvalidCollateral(_)));
+    assert_eq!(
+        world, before,
+        "empty collateral remove must not mutate world"
+    );
+    let err = world
+        .remove_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec!["missing-instance".to_string()],
+                stacks: Vec::new(),
+            },
+            later,
+        )
+        .expect_err("missing remove");
+    assert!(matches!(
+        err,
+        WorldError::InvalidCollateral(_) | WorldError::CollateralLocked { .. }
+    ));
+    assert_eq!(
+        world, before,
+        "invalid collateral remove must not mutate world"
+    );
+    let err = world
+        .remove_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance.clone()],
+                stacks: Vec::new(),
+            },
+            later,
+        )
+        .expect_err("over ltv remove");
+    assert!(matches!(err, WorldError::LtvExceeded { .. }));
+    assert_eq!(world, before, "over-LTV remove must not mutate world");
+    let after_loan = world
+        .credit
+        .accounts
+        .get(&actor)
+        .and_then(|a| a.loan.clone())
+        .expect("loan after failures");
+    assert_eq!(after_loan, loan_before);
+    assert_eq!(
+        world.profile(&actor).map_or(0, |p| p.debt_cents),
+        debt_before
+    );
+}
+
+#[test]
+fn collateral_preview_matches_execute_for_empty_selection_and_post_add_ltv() {
+    let mut world = load_world();
+    let actor = "credit_preview_actor".to_string();
+    setup_actor(&mut world, &actor, 50_000);
+    let unique = cheap_unique(&world);
+    let stack_sku = cheap_stack(&world);
+    let (first_instance, _) = mint_collateral(&mut world, &actor, &unique, &stack_sku);
+    let second_sku = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, meta)| !meta.stackable && sku.as_str() != unique.as_str())
+        .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+        .map(|(sku, _)| sku.clone())
+        .expect("second unique");
+    let second_instance = world
+        .mint_instance(
+            &actor,
+            &second_sku,
+            100_000,
+            None,
+            None,
+            2_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("second instance");
+    world
+        .add_credit_collateral(
+            &actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![first_instance],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("first collateral");
+    let limit = world.credit_summary(&actor).credit_limit_cents;
+    world
+        .borrow_credit(
+            &actor,
+            &CreditBorrowRequest {
+                principal_cents: limit / 2,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    let empty = CreditCollateralRequest::default();
+    assert!(matches!(
+        world.preview_credit_collateral_add(&actor, &empty),
+        Err(WorldError::InvalidCollateral(_))
+    ));
+    assert!(matches!(
+        world.add_credit_collateral(&actor, &empty, T0),
+        Err(WorldError::InvalidCollateral(_))
+    ));
+    assert!(matches!(
+        world.preview_credit_collateral_remove(&actor, &empty),
+        Err(WorldError::InvalidCollateral(_))
+    ));
+    assert!(matches!(
+        world.remove_credit_collateral(&actor, &empty, T0),
+        Err(WorldError::InvalidCollateral(_))
+    ));
+    let request = CreditCollateralRequest {
+        instance_ids: vec![second_instance],
+        stacks: Vec::new(),
+    };
+    let pre_summary = world.credit_summary(&actor);
+    let preview = world
+        .preview_credit_collateral_add(&actor, &request)
+        .expect("preview add");
+    assert!(
+        preview.ltv_bps < pre_summary.ltv_bps,
+        "preview LTV must reflect added collateral"
+    );
+    assert_eq!(
+        preview.summary.ltv_bps, preview.ltv_bps,
+        "preview summary must reflect post-add LTV"
+    );
+    let executed = world
+        .add_credit_collateral(&actor, &request, T0)
+        .expect("execute add");
+    assert_eq!(
+        executed.collateral_value_cents,
+        preview.collateral_value_cents
+    );
+    assert_eq!(
+        executed.collateral_market_value_cents,
+        preview.collateral_market_value_cents
+    );
+    assert_eq!(executed.ltv_bps, preview.ltv_bps);
+    assert_eq!(executed.summary.ltv_bps, preview.summary.ltv_bps);
+    assert_eq!(
+        executed.summary.collateral_value_cents,
+        preview.summary.collateral_value_cents
+    );
+}

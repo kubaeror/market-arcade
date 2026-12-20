@@ -53,15 +53,8 @@ async fn get_summary(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    if !world
-        .active_session
-        .as_ref()
-        .is_some_and(|session| session.catching_up)
-    {
-        world.credit_sync_actor(&owner, now_ms());
-    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -75,15 +68,8 @@ async fn get_limit(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    if !world
-        .active_session
-        .as_ref()
-        .is_some_and(|session| session.catching_up)
-    {
-        world.credit_sync_actor(&owner, now_ms());
-    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -106,15 +92,8 @@ async fn get_loan(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    if !world
-        .active_session
-        .as_ref()
-        .is_some_and(|session| session.catching_up)
-    {
-        world.credit_sync_actor(&owner, now_ms());
-    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -144,15 +123,8 @@ async fn get_collateral(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    if !world
-        .active_session
-        .as_ref()
-        .is_some_and(|session| session.catching_up)
-    {
-        world.credit_sync_actor(&owner, now_ms());
-    }
     let summary = world.credit_summary(&owner);
     Ok(Json(json!({
         "revision": world.revision,
@@ -169,15 +141,8 @@ async fn get_history(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
+    let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    if !world
-        .active_session
-        .as_ref()
-        .is_some_and(|session| session.catching_up)
-    {
-        world.credit_sync_actor(&owner, now_ms());
-    }
     let items = world.credit_history(&owner);
     let total = items.len();
     Ok(Json(json!({
@@ -197,7 +162,6 @@ async fn preview(
     let now = now_ms();
     let mut world = state.world.lock().await;
     let owner = verified_owner(&mut world, &claims)?;
-    world.credit_sync_actor(&owner, now);
     let action = request.action.trim().to_ascii_lowercase();
     let payload = match action.as_str() {
         "borrow" => json!(
@@ -225,12 +189,13 @@ async fn preview(
         ),
         "collateral_add" | "add_collateral" => json!(
             world
-                .preview_credit_collateral_add(
+                .preview_credit_collateral_add_at(
                     &owner,
                     &CreditCollateralRequest {
                         instance_ids: request.instance_ids,
                         stacks: request.stacks,
-                    }
+                    },
+                    now,
                 )
                 .map_err(ApiError::from)?
         ),
