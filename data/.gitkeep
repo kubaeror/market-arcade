@@ -1,0 +1,3 @@
+# Catalog and content data (populated by the importer in Task 2/3).
+# Catalog JSON and images are committed; this placeholder keeps the
+# directory present for the compose `./data:/data:ro` mount.
