@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::content::{
-    COMMITTED_GENERATED_AT, CONTENT_SCHEMA_VERSION, CONTENT_VERSION, ContentEnvelope, Param,
+    COMMITTED_GENERATED_AT, CONTENT_SCHEMA_VERSION, CONTENT_VERSION, ContentEnvelope,
 };
 
 /// Config payload (everything except the shared envelope fields).
@@ -861,10 +861,4 @@ fn capital_tier(tier: u8, min_cents: i64, max_cents: i64) -> CapitalTier {
 /// fixed-content structs (no maps with non-string keys, no floats).
 pub fn to_json() -> String {
     serde_json::to_string_pretty(&build()).expect("config serializes")
-}
-
-/// Exposes a `params`-style integer helper for consumers needing it in data maps.
-#[allow(dead_code)]
-pub(crate) fn param_int(value: i64) -> Param {
-    Param::int(value)
 }

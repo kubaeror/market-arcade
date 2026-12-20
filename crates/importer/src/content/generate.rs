@@ -10,7 +10,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::content::{config, contacts, events, firms, office, quests};
-use crate::model::Catalog;
 
 /// Names of the six generated content files.
 pub const CONTENT_FILES: [&str; 6] = [
@@ -80,12 +79,4 @@ pub fn generate_content(data_dir: &Path, content_dir: &Path) -> Result<()> {
             .with_context(|| format!("failed to write `{}`", path.display()))?;
     }
     Ok(())
-}
-
-/// Convenience for tests: validates a fresh bundle against an already loaded
-/// catalog without touching the filesystem.
-#[allow(dead_code)]
-pub(crate) fn validate_generated(catalog: &Catalog) -> crate::content::validate::ContentSummary {
-    crate::content::validate::validate_bundle(catalog, &ContentBundle::build())
-        .expect("generated content must validate against the catalog")
 }

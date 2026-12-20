@@ -12,10 +12,10 @@ mod firms;
 mod office;
 mod quests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::content::generate::ContentBundle;
 use crate::model::Catalog;
@@ -141,11 +141,70 @@ pub fn validate_content_dir(data_dir: &Path) -> Result<ContentSummary> {
 pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<ContentSummary> {
     config::validate(catalog, &bundle.config)?;
     let contact_ids = contacts::validate(&bundle.contacts)?;
-    let events_ctx = events::validate(&bundle.events, &contact_ids)?;
+    let events_ctx = events::validate(catalog, &bundle.events, &contact_ids)?;
     let quest_ctx = quests::validate(catalog, &bundle.quests, &contact_ids, &events_ctx)?;
     office::validate(&bundle.office, &contact_ids, &events_ctx)?;
     firms::validate(catalog, &bundle.firms, &bundle.config, &events_ctx)?;
+    check_placeholder_coverage(bundle)?;
     Ok(build_summary(bundle, &quest_ctx))
+}
+
+/// Cross-checks the news placeholder vocabulary: every `{placeholder}` used in
+/// any template (events wires/headlines/rumors/predictions, firm voices,
+/// office guestbook) must be declared with a rendering rule, and every
+/// declared entry must actually be used by at least one template.
+fn check_placeholder_coverage(bundle: &ContentBundle) -> Result<()> {
+    let mut used = BTreeSet::new();
+    for template in &bundle.events.payload.news.wire_templates {
+        used.extend(common::placeholders_in(&template.template));
+    }
+    for template in &bundle.events.payload.news.headline_templates {
+        used.extend(common::placeholders_in(&template.template));
+    }
+    for rumor in &bundle.events.payload.rumors {
+        for template in &rumor.headline_templates {
+            used.extend(common::placeholders_in(template));
+        }
+    }
+    for template in &bundle.events.payload.predictions {
+        used.extend(common::placeholders_in(&template.question_template));
+    }
+    for line in bundle
+        .firms
+        .payload
+        .voices
+        .unboxing_wire
+        .iter()
+        .chain(bundle.firms.payload.voices.armory_wire.iter())
+        .chain(bundle.firms.payload.voices.liquidation_wire.iter())
+        .chain(bundle.firms.payload.voices.market_wire.iter())
+    {
+        used.extend(common::placeholders_in(line));
+    }
+    for template in &bundle.office.payload.guestbook.comment_templates {
+        used.extend(common::placeholders_in(&template.template));
+    }
+    let declared: BTreeSet<String> = bundle
+        .events
+        .payload
+        .news
+        .placeholder_vocabulary
+        .keys()
+        .cloned()
+        .collect();
+    for token in &used {
+        if !declared.contains(token) {
+            bail!("template placeholder `{token}` is missing from news.placeholder_vocabulary");
+        }
+    }
+    for token in &declared {
+        if !used.contains(token) {
+            bail!(
+                "placeholder `{token}` is declared in news.placeholder_vocabulary but never used by any template"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn build_summary(bundle: &ContentBundle, quests: &quests::QuestContext) -> ContentSummary {

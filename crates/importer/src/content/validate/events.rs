@@ -9,6 +9,7 @@ use crate::content::{
     ContentEnvelope, FLASH_EVENT_KINDS, MACRO_EVENT_KINDS, NEWS_CHANNELS, OBJECTIVE_KINDS, REGIMES,
     WORLD_EVENT_KINDS,
 };
+use crate::model::Catalog;
 
 use super::common::{
     MAX_HEADLINE_LEN, MAX_TEMPLATE_LEN, check_envelope, check_text, is_safe_id, unique_ids,
@@ -81,6 +82,7 @@ const RESOLVE_KINDS: [&str; 9] = [
 
 /// Validates the events payload and returns title/event-kind contexts.
 pub(crate) fn validate(
+    catalog: &Catalog,
     envelope: &ContentEnvelope<Events>,
     contact_ids: &BTreeSet<String>,
 ) -> Result<EventsContext> {
@@ -94,7 +96,7 @@ pub(crate) fn validate(
     check_rumors(events, &event_kinds)?;
     let title_ids = check_titles(events)?;
     check_predictions(events)?;
-    check_challenges(events, contact_ids, &title_ids)?;
+    check_challenges(catalog, events, contact_ids, &title_ids)?;
     Ok(EventsContext {
         title_ids,
         event_kinds,
@@ -115,6 +117,9 @@ fn check_world_events(events: &Events) -> Result<BTreeSet<String>> {
         check_event_text(&event.name, &event.description, "world event")?;
         if !is_safe_id(&event.id) {
             bail!("world event id `{}` is not safe", event.id);
+        }
+        if event.duration_ms == 0 {
+            bail!("world event `{}` duration_ms must be positive", event.id);
         }
         check_channels(&event.channels, "world event")?;
         check_param_keys(&event.params, &event.id)?;
@@ -137,9 +142,12 @@ fn check_flash_events(events: &Events, event_kinds: BTreeSet<String>) -> Result<
         if event.weight_bps == 0 {
             bail!("flash event `{}` must have a positive weight", event.kind);
         }
-        if event.duration_range_ms.len() != 2 {
+        if event.duration_range_ms.len() != 2
+            || event.duration_range_ms[0] == 0
+            || event.duration_range_ms[0] >= event.duration_range_ms[1]
+        {
             bail!(
-                "flash event `{}` duration range must be [min, max]",
+                "flash event `{}` duration range must be [positive min, larger max]",
                 event.kind
             );
         }
@@ -166,6 +174,15 @@ fn check_macro_events(events: &Events, event_kinds: BTreeSet<String>) -> Result<
     }
     for event in &events.macro_events {
         check_event_text(&event.name, &event.description, "macro event")?;
+        if event.duration_range_ms.len() != 2
+            || event.duration_range_ms[0] == 0
+            || event.duration_range_ms[0] >= event.duration_range_ms[1]
+        {
+            bail!(
+                "macro event `{}` duration range must be [positive min, larger max]",
+                event.kind
+            );
+        }
         check_channels(&event.channels, "macro event")?;
         check_param_keys(&event.params, &event.id)?;
     }
@@ -185,6 +202,11 @@ fn check_news(events: &Events, event_kinds: &BTreeSet<String>) -> Result<()> {
         if !channel_ids.contains(channel) {
             bail!("missing news channel `{channel}`");
         }
+    }
+    for channel in &events.news.channels {
+        check_text(&channel.name, "news channel name", 60)?;
+        check_text(&channel.cadence, "news channel cadence", 24)?;
+        check_text(&channel.tone, "news channel tone", 24)?;
     }
     for template in &events.news.wire_templates {
         if !channel_ids.contains(&template.channel) {
@@ -278,12 +300,36 @@ fn check_predictions(events: &Events) -> Result<()> {
         }
         check_text(&template.question_template, "prediction question", 240)?;
         check_text(&template.rules, "prediction rules", 240)?;
+        if template.close_before_resolve_ms == 0 {
+            bail!(
+                "prediction template `{}` close_before_resolve_ms must be positive",
+                template.id
+            );
+        }
+        if template.duration_range_days.len() != 2
+            || template.duration_range_days[0] == 0
+            || template.duration_range_days[0] > template.duration_range_days[1]
+            || template.duration_range_days[1] > 7
+        {
+            bail!(
+                "prediction template `{}` duration_range_days must be [min, max] within 1..=7",
+                template.id
+            );
+        }
+        let min_window_ms = u64::from(template.duration_range_days[0]) * 86_400_000;
+        if template.close_before_resolve_ms >= min_window_ms {
+            bail!(
+                "prediction template `{}` close_before_resolve_ms must be shorter than the minimum window",
+                template.id
+            );
+        }
         check_param_keys(&template.resolve_params, &template.id)?;
     }
     Ok(())
 }
 
 fn check_challenges(
+    catalog: &Catalog,
     events: &Events,
     contact_ids: &BTreeSet<String>,
     title_ids: &BTreeSet<String>,
@@ -296,6 +342,15 @@ fn check_challenges(
                 "challenge `{}` has unknown objective kind `{}`",
                 challenge.id,
                 challenge.objective.kind
+            );
+        }
+        if let Some(category) = &challenge.objective.category
+            && category != "any"
+            && !catalog.categories.iter().any(|c| c.id == *category)
+        {
+            bail!(
+                "challenge `{}` references unknown category `{category}` (use a catalog category id or \"any\")",
+                challenge.id
             );
         }
         if challenge.sponsor != "house" && !contact_ids.contains(&challenge.sponsor) {

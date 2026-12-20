@@ -417,6 +417,7 @@ fn check_quest_scope(quest: &Quest) -> Result<()> {
     let expected_reset = match quest.category.as_str() {
         "weekly" | "job" => Some("weekly"),
         "daily" => Some("daily"),
+        "armory" => Some("armory_rotation"),
         _ => None,
     };
     match (expected_reset, quest.reset_group.as_deref()) {

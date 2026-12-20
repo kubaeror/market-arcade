@@ -215,6 +215,101 @@ fn office_economic_effect_must_be_none() {
 }
 
 #[test]
+fn template_placeholder_missing_from_vocabulary_is_rejected() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.news.wire_templates[0].template =
+        "{handle} unboxed {nope} from {container}.".to_owned();
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "missing from news.placeholder_vocabulary",
+    );
+}
+
+#[test]
+fn unused_vocabulary_entry_is_rejected() {
+    let (catalog, mut bundle) = committed();
+    bundle
+        .events
+        .payload
+        .news
+        .placeholder_vocabulary
+        .insert("{unused_token}".to_owned(), "Never rendered.".to_owned());
+    assert_invalid(&catalog, &bundle, "never used by any template");
+}
+
+#[test]
+fn flash_duration_range_must_be_positive_and_ascending() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.flash_events[0].duration_range_ms = vec![21_600_000, 3_600_000];
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "duration range must be [positive min, larger max]",
+    );
+}
+
+#[test]
+fn armory_challenges_require_rotation_reset_group() {
+    let (catalog, mut bundle) = committed();
+    for quest in &mut bundle.quests.payload.quests {
+        if quest.category == "armory" {
+            quest.reset_group = None;
+            break;
+        }
+    }
+    assert_invalid(&catalog, &bundle, "must reset with group `armory_rotation`");
+}
+
+#[test]
+fn rival_challenge_category_must_be_catalog_id_or_any() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.rival_challenges[0].objective.category =
+        Some("not_a_category".to_owned());
+    assert_invalid(&catalog, &bundle, "references unknown category");
+}
+
+#[test]
+fn prediction_close_before_resolve_must_be_positive() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.predictions[0].close_before_resolve_ms = 0;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "close_before_resolve_ms must be positive",
+    );
+}
+
+#[test]
+fn prediction_close_must_precede_minimum_window() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.predictions[0].close_before_resolve_ms = 86_400_000;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "close_before_resolve_ms must be shorter than the minimum window",
+    );
+}
+
+#[test]
+fn macro_duration_range_must_be_positive_and_ascending() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.macro_events[0].duration_range_ms = vec![0, 0];
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "duration range must be [positive min, larger max]",
+    );
+}
+
+#[test]
+fn news_channel_metadata_is_checked() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.news.channels[0].name = String::new();
+    assert_invalid(&catalog, &bundle, "news channel name must not be empty");
+}
+
+#[test]
 fn generation_is_deterministic_and_matches_committed_files() {
     let dir = data_dir();
     let temp = tempfile::tempdir().unwrap();

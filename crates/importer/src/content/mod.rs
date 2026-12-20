@@ -33,7 +33,7 @@ pub const QUEST_CATEGORIES: [&str; 7] = [
     "campaign", "contact", "weekly", "daily", "job", "armory", "legacy",
 ];
 /// Reset groups shared by recurring quest pools.
-pub const RESET_GROUPS: [&str; 2] = ["weekly", "daily"];
+pub const RESET_GROUPS: [&str; 3] = ["weekly", "daily", "armory_rotation"];
 
 /// Objective kinds from plan §0.2, plus five documented extensions
 /// (`place_orders`, `read_article`, `witness_event`, `complete_quests`,

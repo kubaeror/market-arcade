@@ -157,10 +157,10 @@
       "id": "evt_case_discontinued",
       "kind": "case_discontinued",
       "name": "Case Discontinued",
-      "description": "A case or capsule leaves the active drop pool: new supply stops and prices drift up if demand holds.",
+      "description": "A case or capsule leaves the active drop pool permanently; this event window covers the announcement and the initial repricing as new supply stops and prices drift up if demand holds.",
       "duration_range_ms": [
-        0,
-        0
+        1800000,
+        21600000
       ],
       "cooldown_ms": 1209600000,
       "weight_bps": 700,
@@ -771,12 +771,15 @@
     "placeholder_vocabulary": {
       "{archetype}": "Firm archetype label.",
       "{author}": "Market Wire author name.",
+      "{category}": "Catalog category display name.",
+      "{collection}": "Collection display name.",
       "{comment}": "Short voice line from firms.json.",
       "{container}": "Container display name.",
       "{context}": "Short cause description from the event.",
       "{count}": "Integer count.",
       "{credibility}": "Rumor credibility tier label.",
       "{credits}": "Armory credits count.",
+      "{direction}": "Price direction label, e.g. \"up\" or \"down\".",
       "{discount}": "Percentage discount.",
       "{event}": "Event display name.",
       "{firm}": "Bot firm display name.",
@@ -787,12 +790,17 @@
       "{n}": "Rotation or issue number.",
       "{pct}": "Percentage with one decimal.",
       "{price}": "Unit price formatted by the frontend.",
+      "{qty}": "Trade quantity in units.",
+      "{rarity}": "Rarity display name (e.g. Covert).",
       "{regime}": "Market regime display name.",
+      "{rival}": "Rival firm display name.",
       "{rumor_text}": "Rumor headline text.",
-      "{sku}": "SKU id.",
+      "{rumor}": "Rumor topic display label.",
+      "{sticker}": "Sticker display name.",
       "{stock}": "Promo stock remaining.",
       "{summary}": "One-line event summary.",
       "{theme}": "Armory rotation theme label.",
+      "{threshold}": "Price threshold formatted by the frontend.",
       "{trigger}": "Regime trigger description.",
       "{value}": "USD amount formatted by the frontend.",
       "{when}": "Game-time date/time."
@@ -1262,7 +1270,7 @@
       "question_template": "Will the next Armory rotation include a {category} offer?",
       "resolve_kind": "armory_rotation_contains",
       "resolve_params": {},
-      "close_before_resolve_ms": 86400000,
+      "close_before_resolve_ms": 43200000,
       "duration_range_days": [
         1,
         7

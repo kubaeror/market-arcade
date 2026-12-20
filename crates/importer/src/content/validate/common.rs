@@ -70,6 +70,25 @@ pub(crate) fn check_envelope<T>(envelope: &ContentEnvelope<T>, file: &str) -> Re
     Ok(())
 }
 
+/// Extracts every `{placeholder}` token from a template string.
+pub(crate) fn placeholders_in(text: &str) -> BTreeSet<String> {
+    text.split('{')
+        .skip(1)
+        .filter_map(|part| part.split_once('}').map(|(name, _)| format!("{{{name}}}")))
+        .filter(|token| {
+            token
+                .strip_prefix('{')
+                .and_then(|name| name.strip_suffix('}'))
+                .is_some_and(|name| {
+                    !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+                })
+        })
+        .collect()
+}
+
 /// Asserts every id is unique within an iterable and stores them in a set.
 pub(crate) fn unique_ids<'a>(
     ids: impl IntoIterator<Item = &'a str>,

@@ -336,8 +336,8 @@ fn flash_events() -> Vec<FlashEvent> {
             "evt_case_discontinued",
             "case_discontinued",
             "Case Discontinued",
-            "A case or capsule leaves the active drop pool: new supply stops and prices drift up if demand holds.",
-            &[0, 0],
+            "A case or capsule leaves the active drop pool permanently; this event window covers the announcement and the initial repricing as new supply stops and prices drift up if demand holds.",
+            &[1_800_000, 21_600_000],
             1_209_600_000,
             700,
             &[],
@@ -788,7 +788,6 @@ fn news_content() -> NewsContent {
                 "{item}".to_owned(),
                 "Full display name of the SKU or base item.".to_owned(),
             ),
-            ("{sku}".to_owned(), "SKU id.".to_owned()),
             (
                 "{container}".to_owned(),
                 "Container display name.".to_owned(),
@@ -807,6 +806,7 @@ fn news_content() -> NewsContent {
             ),
             ("{discount}".to_owned(), "Percentage discount.".to_owned()),
             ("{count}".to_owned(), "Integer count.".to_owned()),
+            ("{qty}".to_owned(), "Trade quantity in units.".to_owned()),
             ("{credits}".to_owned(), "Armory credits count.".to_owned()),
             ("{event}".to_owned(), "Event display name.".to_owned()),
             ("{when}".to_owned(), "Game-time date/time.".to_owned()),
@@ -843,6 +843,32 @@ fn news_content() -> NewsContent {
                 "Regime trigger description.".to_owned(),
             ),
             ("{stock}".to_owned(), "Promo stock remaining.".to_owned()),
+            (
+                "{category}".to_owned(),
+                "Catalog category display name.".to_owned(),
+            ),
+            (
+                "{collection}".to_owned(),
+                "Collection display name.".to_owned(),
+            ),
+            (
+                "{direction}".to_owned(),
+                "Price direction label, e.g. \"up\" or \"down\".".to_owned(),
+            ),
+            (
+                "{rarity}".to_owned(),
+                "Rarity display name (e.g. Covert).".to_owned(),
+            ),
+            ("{sticker}".to_owned(), "Sticker display name.".to_owned()),
+            ("{rival}".to_owned(), "Rival firm display name.".to_owned()),
+            (
+                "{rumor}".to_owned(),
+                "Rumor topic display label.".to_owned(),
+            ),
+            (
+                "{threshold}".to_owned(),
+                "Price threshold formatted by the frontend.".to_owned(),
+            ),
         ]),
     }
 }
@@ -1254,7 +1280,7 @@ fn prediction_templates() -> Vec<PredictionTemplate> {
             "Will the next Armory rotation include a {category} offer?",
             "armory_rotation_contains",
             &[],
-            86_400_000,
+            43_200_000,
             "Resolves at rotation start from the published offer catalog.",
         ),
         prediction(

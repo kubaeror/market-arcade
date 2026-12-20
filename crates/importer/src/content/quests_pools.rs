@@ -1072,6 +1072,7 @@ pub(super) fn armory_challenges() -> Vec<Quest> {
                 objectives,
                 rewards,
             );
+            quest.reset_group = Some(String::from("armory_rotation"));
             quest.visibility = String::from("board");
             quest.weight_bps = 1_000;
             quest

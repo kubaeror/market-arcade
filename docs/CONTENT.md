@@ -192,6 +192,15 @@ Top level: `campaign` metadata (4 acts, 16 chapters with per-path titles for
 | `rewards[]` | see reward vocabulary |
 | `time_limit_ms`, `repeatable`, `reset_group`, `weight_bps`, `visibility`, `precomplete_on_activate`, `requires_active_path`, `contact_questline`, `milestone`, `tags` | pool/lifecycle controls |
 
+Lifecycle semantics: `reset_group` (∈ `weekly`, `daily`, `armory_rotation`)
+binds a quest to a recurring reset cycle; the quest is available once per
+cycle and re-arms when its group resets, while `repeatable: false` keeps it
+to a single completion per cycle. Weekly missions and path jobs reset
+`weekly`; daily contracts reset `daily`; Armory challenges reset
+`armory_rotation` (the 4-week rotation, same cadence as the
+`armory_rotation` world event). `repeatable: true` (Legacy contracts only)
+means the quest can be completed again without waiting for a reset cycle.
+
 ### Objective vocabulary (plan §0.2 + five documented extensions)
 
 Kinds: `trade_count`, `trade_volume`, `realized_profit`, `vault_buyback`,
@@ -234,7 +243,7 @@ implement them — see "Engine requirements").
 | Weekly missions | 21 | 18 | families Trading / Market Work / Wildcard, `reset_group` weekly |
 | Daily contracts | 30 | 24 | `reset_group` daily, 24 h `time_limit_ms` |
 | Path jobs | 32 | 24 (6/path) | 8 per path, `requires_active_path` |
-| Armory challenges | 14 | 12 | tied to the 4-week rotation by Task 8 |
+| Armory challenges | 14 | 12 | `reset_group` `armory_rotation`, one set per 4-week rotation |
 | Legacy contracts | 10 | 8 | repeatable, endgame |
 | **Total** | **271** | **200** | |
 
@@ -252,7 +261,8 @@ Exchange/Wanted/OTC/trade-ups/stickers across campaign and contact lines.
 `weekly_reset` (7 d), `armory_rotation` (28 d), `content_update` (56 d),
 `major` (56 d offset 28), `day_cycle` (24 h). Each carries `period_days`,
 `offset_days`, `duration_ms`, influence `channels` (supply, demand, attention,
-capital, volatility, info) and typed `params`.
+capital, volatility, info) and typed `params`. `duration_ms` is the active
+window length and must be positive.
 
 ### Flash events (17 kinds, weighted, cooldowns, favored regimes)
 
@@ -262,10 +272,22 @@ capital, volatility, info) and typed `params`.
 `bankruptcy_wave`, `wholesale_shock`, `quiet_desk_expose`, `armory_reveal`,
 `vault_awards`, `vault_anniversary`.
 
+Duration semantics: every flash template carries `duration_range_ms`
+`[min_ms, max_ms]` with `0 < min_ms < max_ms`; the director rolls a concrete
+duration inside that inclusive range each time the event fires. There is no
+zero-length flash event: `case_discontinued` is a permanent removal of a case
+or capsule from the drop pool, so its event window is the announcement and
+initial repricing period (30 minutes to 6 hours) during which the removal
+takes effect, and the supply stop itself persists afterwards. The macro-level
+reuse cadence is `cooldown_ms`.
+
 ### Macro events (6 kinds)
 
 `seasonal_demand_surge`, `sale_influx`, `trade_hold_reform_fast`,
 `trade_hold_reform_protection`, `fee_holiday`, `liquidity_squeeze`.
+
+Each macro template carries `duration_range_ms` `[min_ms, max_ms]` with
+`0 < min_ms < max_ms` (same inclusive-roll semantics as flash events).
 
 These are the **fixed event kinds Task 9 consumes**; news templates,
 prediction resolvers and quest `event_kinds` filters reference exactly this
@@ -274,7 +296,8 @@ vocabulary (validator-enforced).
 ### News
 
 - `news.channels`: `unboxing_wire`, `armory_wire`, `liquidation_wire`,
-  `market_wire`, `gazette`, `newsroom_headlines` (cadence + tone).
+  `market_wire`, `gazette`, `newsroom_headlines`; each needs non-empty
+  plain-text `name` (≤60), `cadence` and `tone` (≤24, no HTML).
 - `news.wire_templates`: `{ id, channel, trigger, template }` — triggers are
   action kinds (`container_open`, `container_open_batch`, `armory_pass`,
   `armory_redeem`, `armory_rotation`, `lot_sold`, `big_print`,
@@ -283,7 +306,15 @@ vocabulary (validator-enforced).
   `rumor_mill`, `in_the_vault`, `market_pulse`.
 - `news.gazette_sections`: Cover Story, Biggest Prints, Firm Reports,
   Obituaries, Armory Review, Rumour Verdict, League Tables, Rival Watch.
-- `news.placeholder_vocabulary`: every `{placeholder}` and its rendering rule.
+- `news.placeholder_vocabulary`: map of every `{placeholder}` token used by
+  any template to its rendering rule (what value Task 9 substitutes). The
+  contract is bidirectional and validator-enforced: every token found in
+  wire templates, headline templates, rumor headline templates, prediction
+  question templates, firm voice lines and office guestbook templates must
+  be declared here with a note, and every declared token must be used by at
+  least one of those templates (no dead vocabulary entries). Tokens use
+  `{lower_snake_case}` syntax; mixed-case or malformed braces are not
+  placeholders.
 
 ### Rumors, titles, predictions, rival challenges
 
@@ -298,9 +329,15 @@ vocabulary (validator-enforced).
   `category_intake_state`, `reference_price_above`, `market_mid_above`,
   `event_resolved`, `league_rank_top`, `armory_rotation_contains`,
   `intake_reopen_before`, `profile_upper_half`, `regime_equals`; each has a
-  plain-English `rules` text and `close_before_resolve_ms`.
+  plain-English `rules` text, `duration_range_days` `[min, max]` with
+  `1 ≤ min ≤ max ≤ 7`, and `close_before_resolve_ms` (the market closes that
+  long before resolve; it must be positive and strictly shorter than the
+  minimum window, i.e. `< min days × 86,400,000`).
 - `rival_challenges`: 6 seven-day challenge templates with objectives, sponsor
-  (`house` or contact id) and cash/title rewards.
+  (`house` or contact id) and cash/title rewards. `objective.category` is
+  either the literal sentinel `any` (no category filter — any catalog
+  category counts) or an existing catalog category id; other values are
+  rejected.
 
 ## `office.json`
 
@@ -357,6 +394,18 @@ the office emits zero economic signals by contract, design §22.3).
   contacts/flags/quests/titles; path capstones and title rewards → events
   titles; office unlock rules → paths/titles/divisions/contacts; rival
   sponsors → contacts; league divisions ↔ config;
+- timing anchors: world `duration_ms` > 0, flash and macro `duration_range_ms`
+  `[min, max]` with `0 < min < max`, prediction `duration_range_days` in
+  `1..=7`, `close_before_resolve_ms` positive and shorter than the minimum
+  window;
+- quest lifecycle: category ↔ `reset_group` contract (weekly/job → `weekly`,
+  daily → `daily`, armory → `armory_rotation`, everything else none);
+- template placeholder contract: every `{token}` used in the covered
+  templates is declared in `news.placeholder_vocabulary` with a rendering
+  rule, and every declared token is used somewhere;
+- rival challenge `objective.category` is `any` or an existing catalog
+  category id; news channel `name`/`cadence`/`tone` are non-empty plain
+  text;
 - count minimums (table above) and structural coverage (16 chapters, 4 path
   variants for 13–16, contact milestone coverage, ≥8 campaign choices);
 - config anchors: tick, speed presets, heartbeat/inactivity, starting
@@ -399,14 +448,22 @@ the six files and compares them byte-for-byte with the committed JSON.
 5. **Difficulty scaling**: cash rewards × `quest_cash_reward_multiplier_micro`;
    objectives with `difficulty_scale_micro` scale `count`/`min_value_cents`;
    trust thresholds × `trust_threshold_multiplier_micro`.
+6. **Event timing and resets**: flash and macro events roll their duration
+   uniformly inside `duration_range_ms` (`[min, max]` inclusive);
+   `case_discontinued` permanently removes the case/capsule from drop supply
+   while the window only covers the announcement and initial repricing.
+   Armory challenges are re-armed by the `armory_rotation` reset group, one
+   set per 4-week rotation.
 
 ## Deviations
 
 - Five objective kinds extend the plan §0.2 vocabulary (listed above). The
   plan file itself is not modified; this document is the authoritative
   vocabulary for Tasks 8–10.
-- Armory challenges carry no `reset_group`; Task 8 ties them to the 4-week
-  rotation. Jobs reset weekly like weekly missions.
+- Armory challenges carry `reset_group: "armory_rotation"` so one set is
+  available per 4-week rotation; they keep `repeatable: false` (once per
+  rotation, re-armed at each rotation reset). Jobs reset weekly like weekly
+  missions.
 - League division display metadata lives in firms.json while the numeric
   rules (cohort sizes, ratios, tiebreaks) live in config.json; the validator
   cross-checks ids and orders.
