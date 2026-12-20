@@ -217,6 +217,7 @@ impl crate::world::World {
         let mut sold_instances = Vec::new();
         let mut sold_stacks = Vec::new();
         let mut mutated_skus = BTreeSet::new();
+        let mut progress_lines: Vec<(String, u64, i64, i64)> = Vec::new();
         for line in &plan.lines {
             let sku = line.sku.clone();
             mutated_skus.insert(sku.clone());
@@ -225,6 +226,11 @@ impl crate::world::World {
                     .instance_id
                     .clone()
                     .ok_or_else(|| WorldError::InvalidQty("missing instance id".to_string()))?;
+                let sold_basis_cents = self
+                    .inventory
+                    .instances
+                    .get(&instance_id)
+                    .map_or(0, |instance| instance.cost_basis_cents);
                 {
                     let instance =
                         self.inventory
@@ -275,12 +281,22 @@ impl crate::world::World {
                     Some(line.unit_price_cents),
                     None,
                 );
+                progress_lines.push((
+                    sku.clone(),
+                    line.qty,
+                    line.line_total_cents,
+                    sold_basis_cents,
+                ));
                 sold_instances.push(instance_id);
             } else {
                 let takes = match self.plan_sell(profile_id, &sku, true, line.qty, None)? {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
                 };
+                let sold_basis_cents = takes
+                    .iter()
+                    .map(|take| take.cost_basis_cents)
+                    .fold(0i64, i64::saturating_add);
                 self.apply_stack_plan(profile_id, &sku, &takes)?;
                 let _ = self.mint_stack(
                     HOUSE_RETAIL_ACTOR,
@@ -317,6 +333,12 @@ impl crate::world::World {
                     Some(line.unit_price_cents),
                     None,
                 );
+                progress_lines.push((
+                    sku.clone(),
+                    line.qty,
+                    line.line_total_cents,
+                    sold_basis_cents,
+                ));
                 sold_stacks.push(BuybackStackSold {
                     sku: sku.clone(),
                     qty: line.qty,
@@ -325,6 +347,56 @@ impl crate::world::World {
                 });
             }
             self.record_vault_quota(profile_id, &sku, line.qty, line.line_total_cents);
+        }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            for (sku, qty, total_cents, basis_cents) in &progress_lines {
+                let mut buyback = ProgressEvent::new(ObjectiveKind::VaultBuyback, *qty);
+                buyback.sku = Some(sku.clone());
+                buyback.venue = Some("vault_buyback".to_string());
+                buyback.source = Some("vault".to_string());
+                buyback.value_cents = *total_cents;
+                buyback.realized_cents = total_cents.saturating_sub(*basis_cents);
+                buyback.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, buyback);
+                let mut trade = ProgressEvent::new(ObjectiveKind::TradeCount, 1);
+                trade.sku = Some(sku.clone());
+                trade.venue = Some("vault_buyback".to_string());
+                trade.source = Some("vault".to_string());
+                trade.value_cents = *total_cents;
+                trade.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, trade);
+                let mut volume = ProgressEvent::new(ObjectiveKind::TradeVolume, 1);
+                volume.sku = Some(sku.clone());
+                volume.venue = Some("vault_buyback".to_string());
+                volume.source = Some("vault".to_string());
+                volume.value_cents = *total_cents;
+                volume.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, volume);
+                let mut realized = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+                realized.sku = Some(sku.clone());
+                realized.venue = Some("vault_buyback".to_string());
+                realized.source = Some("vault".to_string());
+                realized.realized_cents = total_cents.saturating_sub(*basis_cents);
+                realized.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, realized);
+            }
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                profile_id,
+                "trade",
+                crate::progression::armory::XP_VAULT_TRADE,
+                now_ms,
+            );
+            crate::progression::contacts::grant_service_trust(
+                self,
+                profile_id,
+                domain::enums::ContactId::MinaPark,
+                crate::progression::contacts::TRUST_XP_VAULT_TRADE,
+                "vault_buyback",
+                now_ms,
+            );
         }
         let mut mutated_categories = std::collections::BTreeSet::new();
         for sku in mutated_skus {

@@ -411,6 +411,44 @@ impl crate::world::World {
         deal.decline_reason = None;
         deal.settlement = Some(settlement);
         self.quiet.deals.insert(deal.id.clone(), deal.clone());
+        let previous_suppression = self.suppress_progression_mib;
+        self.suppress_progression_mib = true;
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let leaked = leak_id.is_some();
+            let total_value = give_value.saturating_add(deal.receive_value_cents);
+            let mut quiet = ProgressEvent::new(ObjectiveKind::QuietTrade, 1);
+            quiet.venue = Some("quiet".to_string());
+            quiet.source = Some("quiet".to_string());
+            quiet.contact = Some("cipher_nowak".to_string());
+            quiet.leaked = leaked;
+            quiet.value_cents = total_value;
+            quiet.at_ms = Some(now_ms);
+            self.record_progress_event(&profile_id, quiet);
+            let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+            profit.venue = Some("quiet".to_string());
+            profit.source = Some("quiet".to_string());
+            profit.realized_cents = realized_pnl_cents;
+            profit.at_ms = Some(now_ms);
+            self.record_progress_event(&profile_id, profit);
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                &profile_id,
+                "trade",
+                crate::progression::armory::XP_VAULT_TRADE,
+                now_ms,
+            );
+            crate::progression::contacts::grant_service_trust(
+                self,
+                &profile_id,
+                domain::enums::ContactId::CipherNowak,
+                crate::progression::contacts::TRUST_XP_QUIET_TRADE,
+                "quiet_trade",
+                now_ms,
+            );
+        }
+        self.suppress_progression_mib = previous_suppression;
         let _ = self.refresh_profile_inventory_fvm(&profile_id);
         self.revision = self.revision.saturating_add(1);
         Ok(deal)

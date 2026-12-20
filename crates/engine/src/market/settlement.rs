@@ -138,6 +138,17 @@ impl crate::world::World {
             params.now_ms,
         );
         let unlock_at_ms = self.purchase_unlock_at_ms();
+        let sold_basis_cents = match &sold_units {
+            SoldUnits::Instances(ids) => ids
+                .iter()
+                .filter_map(|id| self.inventory.instances.get(id))
+                .map(|instance| instance.cost_basis_cents)
+                .fold(0i64, i64::saturating_add),
+            SoldUnits::Lots(lots) => lots
+                .iter()
+                .map(|lot| lot.cost_basis_cents)
+                .fold(0i64, i64::saturating_add),
+        };
         self.transfer_sold_units(params, sold_units, unlock_at_ms)?;
         let trade_id = self.market.next_trade_serial;
         self.market.next_trade_serial = self.market.next_trade_serial.saturating_add(1);
@@ -172,6 +183,7 @@ impl crate::world::World {
         })?;
         self.emit_fill_signals(&entry, params, fee_cents, trade_id);
         self.notify_fill_profiles(params, &entry, fee_cents, params.now_ms);
+        self.record_fill_progress(params, &entry, fee_cents, sold_basis_cents);
         Ok(TradeView {
             tape_id: entry.id,
             trade_id,
@@ -189,6 +201,57 @@ impl crate::world::World {
             big_print: entry.big_print,
             unlock_at_ms,
         })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn record_fill_progress(
+        &mut self,
+        params: &FillParams<'_>,
+        entry: &crate::tape::TapeEntry,
+        fee_cents: i64,
+        sold_basis_cents: i64,
+    ) {
+        use crate::progression::events::ProgressEvent;
+        use domain::enums::ObjectiveKind;
+        let realized = params
+            .gross_cents
+            .saturating_sub(fee_cents)
+            .saturating_sub(sold_basis_cents);
+        for actor in [params.buyer_id, params.seller_id] {
+            if self.profile(actor).is_none() {
+                continue;
+            }
+            let mut trade = ProgressEvent::new(ObjectiveKind::TradeCount, 1);
+            trade.sku = Some(params.sku.to_string());
+            trade.venue = Some("market".to_string());
+            trade.source = Some("market".to_string());
+            trade.at_ms = Some(params.now_ms);
+            self.record_progress_event(actor, trade);
+            let mut volume = ProgressEvent::new(ObjectiveKind::TradeVolume, 1);
+            volume.sku = Some(params.sku.to_string());
+            volume.venue = Some("market".to_string());
+            volume.source = Some("market".to_string());
+            volume.value_cents = params.gross_cents;
+            volume.at_ms = Some(params.now_ms);
+            self.record_progress_event(actor, volume);
+            if actor == params.seller_id {
+                let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+                profit.sku = Some(params.sku.to_string());
+                profit.venue = Some("market".to_string());
+                profit.source = Some("market".to_string());
+                profit.realized_cents = realized;
+                profit.at_ms = Some(params.now_ms);
+                self.record_progress_event(actor, profit);
+            }
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                actor,
+                "trade",
+                crate::progression::armory::XP_MARKET_FILL,
+                params.now_ms,
+            );
+        }
+        let _ = entry;
     }
 
     fn emit_fill_signals(

@@ -454,6 +454,34 @@ impl crate::world::World {
                 );
             }
         }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let four_of_kind =
+                self.inventory
+                    .instances
+                    .get(instance_id)
+                    .is_some_and(|target| {
+                        target.stickers.len() >= 4
+                            && target.stickers.iter().all(|sticker| {
+                                sticker.sticker_sku == target.stickers[0].sticker_sku
+                            })
+                    });
+            let mut event = ProgressEvent::new(ObjectiveKind::ApplySticker, applied.len() as u64);
+            event.sku = Some(sku.clone());
+            event.source = Some("craft".to_string());
+            event.sticker_count = slots_used;
+            event.four_of_kind = four_of_kind;
+            event.at_ms = Some(now_ms);
+            self.record_progress_event(profile_id, event);
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                profile_id,
+                "craft",
+                crate::progression::armory::XP_STICKER_CRAFT,
+                now_ms,
+            );
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(StickerCraftResult {
             instance_id: instance_id.to_string(),

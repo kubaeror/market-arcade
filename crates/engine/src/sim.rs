@@ -8,7 +8,9 @@
 //! reading pending MIB without draining it; `on_market_tick` then drains the
 //! buffer and applies price shocks. Task 11 replaces [`advance_ticks`] with
 //! the full pipeline (events, bots, matching, MIB subscribers, newsroom,
-//! progression) and keeps both hooks in this fixed order.
+//! progression) and keeps the hooks in this fixed order:
+//! `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
+//! `on_progression_tick`.
 //!
 //! The stub contract from Task 4 is preserved: `world.world_time_ms` has
 //! already been advanced to the end of the batch when this function runs.
@@ -33,6 +35,7 @@ pub fn advance_ticks(world: &mut World, ticks: u64) {
         world.on_venues_tick(tick_end_ms);
         world.on_vault_tick(tick_end_ms);
         world.on_market_tick(tick_end_ms);
+        world.on_progression_tick(tick_end_ms);
         world.ticks_processed = world.ticks_processed.saturating_add(1);
     }
 }

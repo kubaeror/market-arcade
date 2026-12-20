@@ -230,6 +230,20 @@ impl crate::world::World {
             moved_stacks.push(original.id.clone());
             moved_stacks.push(new_id);
         }
+        if let Some(locker_id) = target.as_deref() {
+            let moved_items = u64::try_from(moved_instances.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(moved_units);
+            if moved_items > 0 {
+                use crate::progression::events::ProgressEvent;
+                use domain::enums::ObjectiveKind;
+                let mut event = ProgressEvent::new(ObjectiveKind::PlaceLocker, moved_items);
+                event.source = Some("locker".to_string());
+                event.sku = Some(locker_id.to_string());
+                event.at_ms = Some(self.world_time_ms);
+                self.record_progress_event(profile_id, event);
+            }
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(MoveInventoryResult {
             moved_instances,

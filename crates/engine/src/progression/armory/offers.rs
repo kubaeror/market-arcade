@@ -1,0 +1,243 @@
+//! Deterministic Armory offer catalog generated from the catalog for each
+//! 4-week rotation: themed categories, credit costs, per-profile redemption
+//! limits and a fixed offer count.
+
+use serde::{Deserialize, Serialize};
+
+use domain::rng::StreamRng;
+
+use crate::world::World;
+
+/// Number of offers in one rotation catalog.
+pub const ARMORY_OFFERS_PER_ROTATION: usize = 12;
+
+/// One deterministic Armory offer valid for a single rotation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArmoryOffer {
+    /// Stable offer id (`armory_<rotation>_<idx>`).
+    pub id: String,
+    /// Rotation index.
+    pub rotation_index: u32,
+    /// Theme label.
+    pub theme: String,
+    /// SKU id.
+    pub sku: String,
+    /// Base item id.
+    pub base_id: String,
+    /// Base display name.
+    pub name: String,
+    /// Catalog category.
+    pub category: String,
+    /// Catalog rarity.
+    pub rarity: String,
+    /// Collection id, when applicable.
+    pub collection: Option<String>,
+    /// Base item type (`skin`, `sticker`, `container`, `key`, `collectible`).
+    pub item_type: String,
+    /// Whether the SKU is stackable.
+    pub stackable: bool,
+    /// Units minted per redemption.
+    pub qty: u64,
+    /// Cost in Armory credits.
+    pub cost_credits: u64,
+    /// Per-profile redemption limit in units.
+    pub profile_limit: u64,
+}
+
+struct Theme {
+    name: &'static str,
+    categories: &'static [&'static str],
+}
+
+const THEMES: [Theme; 4] = [
+    Theme {
+        name: "Armory Picks",
+        categories: &["rifles", "pistols", "smgs", "heavy"],
+    },
+    Theme {
+        name: "Edge & Grip",
+        categories: &["knives", "gloves", "rifles"],
+    },
+    Theme {
+        name: "Paper & Cases",
+        categories: &["stickers", "cases_capsules", "keys"],
+    },
+    Theme {
+        name: "Vault Curios",
+        categories: &["collectibles", "rifles", "stickers", "smgs"],
+    },
+];
+
+fn theme_for(rotation_index: u32) -> &'static Theme {
+    let theme_count = u32::try_from(THEMES.len()).unwrap_or(1).max(1);
+    let index = usize::try_from(rotation_index % theme_count).unwrap_or(0);
+    &THEMES[index.min(THEMES.len() - 1)]
+}
+
+fn credit_cost(world: &World, seed_price_cents: i64) -> u64 {
+    let raw = if seed_price_cents <= 200 {
+        5
+    } else if seed_price_cents <= 1_000 {
+        10
+    } else if seed_price_cents <= 3_000 {
+        15
+    } else if seed_price_cents <= 8_000 {
+        20
+    } else if seed_price_cents <= 20_000 {
+        30
+    } else {
+        40
+    };
+    let range = &world.rules.armory.offer_cost_credits_range;
+    let min = u64::from(range.first().copied().unwrap_or(5).max(1));
+    let max = u64::from(
+        range
+            .get(1)
+            .copied()
+            .unwrap_or(40)
+            .max(range.first().copied().unwrap_or(5)),
+    );
+    raw.clamp(min.min(max), max.max(min))
+}
+
+fn take_random(rng: &mut StreamRng, pool: &mut Vec<&String>) -> Option<String> {
+    if pool.is_empty() {
+        return None;
+    }
+    let index = usize::try_from(rng.below(pool.len() as u64)).unwrap_or(0);
+    let index = index.min(pool.len() - 1);
+    Some(pool.remove(index).clone())
+}
+
+/// Generates the deterministic offer catalog for `rotation_index`.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
+    let theme = theme_for(rotation_index);
+    let mut rng = StreamRng::derive(world.seed, "armory_offers", u64::from(rotation_index));
+    let mut unique: Vec<&String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| {
+            !meta.stackable
+                && theme
+                    .categories
+                    .iter()
+                    .any(|category| *category == meta.category)
+        })
+        .map(|(sku, _)| sku)
+        .collect();
+    let mut stackables: Vec<&String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| {
+            meta.stackable
+                && theme
+                    .categories
+                    .iter()
+                    .any(|category| *category == meta.category)
+        })
+        .map(|(sku, _)| sku)
+        .collect();
+    unique.sort();
+    stackables.sort();
+    let mut chosen_unique = Vec::new();
+    for _ in 0..10 {
+        if let Some(sku) = take_random(&mut rng, &mut unique) {
+            chosen_unique.push(sku);
+        }
+    }
+    let mut chosen_stack = Vec::new();
+    for _ in 0..(ARMORY_OFFERS_PER_ROTATION.saturating_sub(chosen_unique.len())) {
+        if let Some(sku) = take_random(&mut rng, &mut stackables) {
+            chosen_stack.push(sku);
+        }
+    }
+    if chosen_unique.len() + chosen_stack.len() < ARMORY_OFFERS_PER_ROTATION {
+        // Fill from the remaining unique pool across the whole catalog if the
+        // themed categories were too small.
+        let mut filler: Vec<&String> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(_, meta)| !meta.stackable)
+            .map(|(sku, _)| sku)
+            .collect();
+        filler.sort();
+        while chosen_unique.len() + chosen_stack.len() < ARMORY_OFFERS_PER_ROTATION {
+            let Some(sku) = take_random(&mut rng, &mut filler) else {
+                break;
+            };
+            if !chosen_unique.contains(&sku) {
+                chosen_unique.push(sku);
+            }
+        }
+    }
+    let limits = &world.rules.armory.offer_profile_limit_range;
+    let min_limit = u64::from(limits.first().copied().unwrap_or(5).max(1));
+    let max_limit = u64::from(
+        limits
+            .get(1)
+            .copied()
+            .unwrap_or(20)
+            .max(limits.first().copied().unwrap_or(5)),
+    );
+    let mut offers = Vec::new();
+    for sku in chosen_unique.into_iter().chain(chosen_stack) {
+        let Some(meta) = world.catalog.sku(&sku) else {
+            continue;
+        };
+        let Some(base) = world.catalog.base(&meta.base_id) else {
+            continue;
+        };
+        let limit = rng.range_i64(
+            i64::try_from(min_limit).unwrap_or(5),
+            i64::try_from(max_limit).unwrap_or(20).saturating_add(1),
+        );
+        let index = offers.len();
+        offers.push(ArmoryOffer {
+            id: format!("armory_{rotation_index:06}_{index:02}"),
+            rotation_index,
+            theme: theme.name.to_string(),
+            sku: sku.clone(),
+            base_id: meta.base_id.clone(),
+            name: base.name.clone(),
+            category: meta.category.clone(),
+            rarity: meta.rarity.clone(),
+            collection: meta.collection.clone(),
+            item_type: base.item_type.clone(),
+            stackable: meta.stackable,
+            qty: 1,
+            cost_credits: credit_cost(world, meta.seed_price_cents),
+            profile_limit: u64::try_from(limit)
+                .unwrap_or(min_limit)
+                .clamp(min_limit, max_limit),
+        });
+        if offers.len() >= ARMORY_OFFERS_PER_ROTATION {
+            break;
+        }
+    }
+    offers
+}
+
+/// Finds one offer in a rotation's catalog.
+#[must_use]
+pub fn armory_offer_by_id(
+    world: &World,
+    rotation_index: u32,
+    offer_id: &str,
+) -> Option<ArmoryOffer> {
+    armory_offers(world, rotation_index)
+        .into_iter()
+        .find(|offer| offer.id == offer_id)
+}
+
+/// Parses the rotation index encoded in an offer id.
+#[must_use]
+pub fn rotation_from_offer_id(offer_id: &str) -> Option<u32> {
+    let rest = offer_id.strip_prefix("armory_")?;
+    let (rotation, _) = rest.split_once('_')?;
+    rotation.parse::<u32>().ok()
+}

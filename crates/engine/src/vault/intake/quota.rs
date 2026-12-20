@@ -24,23 +24,28 @@ impl crate::world::World {
             .map_or(1_000_000, |a| {
                 a.intake_capacity_multiplier_micro.max(1_000_000 / 2)
             });
-        let mina_bonus_bps = profile.map_or(0, |profile| {
-            let Some(state) = profile.contacts.get(&ContactId::MinaPark) else {
-                return 0;
-            };
-            if !state.unlocked {
-                return 0;
-            }
-            let bonuses = &quota.mina_priority_bps;
-            let index = if state.level >= 4 {
-                bonuses.len().saturating_sub(1)
-            } else if state.level >= 2 {
-                0
-            } else {
-                return 0;
-            };
-            i64::try_from(bonuses.get(index).copied().unwrap_or(0)).unwrap_or(0)
-        });
+        let content_bonus = crate::progression::perks::intake_priority_bonus_bps(self, profile_id);
+        let mina_bonus_bps = if profile.is_some_and(|_| content_bonus > 0) {
+            content_bonus
+        } else {
+            profile.map_or(0, |profile| {
+                let Some(state) = profile.contacts.get(&ContactId::MinaPark) else {
+                    return 0;
+                };
+                if !state.unlocked {
+                    return 0;
+                }
+                let bonuses = &quota.mina_priority_bps;
+                let index = if state.level >= 4 {
+                    bonuses.len().saturating_sub(1)
+                } else if state.level >= 2 {
+                    0
+                } else {
+                    return 0;
+                };
+                i64::try_from(bonuses.get(index).copied().unwrap_or(0)).unwrap_or(0)
+            })
+        };
         let base_units = i64::try_from(quota.base_units_per_window).unwrap_or(100);
         let scaled_units = mul_div_sat(base_units, capacity, 1_000_000);
         let boosted_units = mul_div_sat(scaled_units, 10_000 + mina_bonus_bps, 10_000);

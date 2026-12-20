@@ -367,6 +367,24 @@ impl crate::world::World {
                 );
             }
         }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let capsule = container.kind.contains("capsule");
+            let mut event = ProgressEvent::new(ObjectiveKind::OpenContainers, opened_qty);
+            event.sku = Some(container.sku.clone());
+            event.source = Some("container".to_string());
+            event.container_kind = Some(container.kind.clone());
+            event.capsule = capsule;
+            event.value_cents = total_value;
+            event.at_ms = Some(now_ms);
+            self.record_progress_event(profile_id, event);
+            let xp =
+                crate::progression::armory::XP_CONTAINER_OPEN.saturating_mul(opened_qty.min(50));
+            let _ = crate::progression::armory::earn_profile_xp(
+                self, profile_id, "opening", xp, now_ms,
+            );
+        }
         let _ = self.refresh_profile_inventory_fvm(profile_id);
         self.revision = self.revision.saturating_add(1);
         Ok(ContainerOpenResult {

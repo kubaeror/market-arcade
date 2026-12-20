@@ -120,9 +120,10 @@ impl crate::world::World {
         let fvm_cents = self.sku_fvm_cents(&instance.sku);
         let eligible = self.sku_is_provenance_eligible(&instance.sku);
         let already_certified = instance.provenance.certificate.is_some();
-        let trust = profile.contacts.get(&CERTIFIER_CONTACT).copied();
-        let contact_unlocked = trust.is_some_and(|state| state.unlocked);
-        let trust_level = trust.map_or(0, |state| state.level);
+        let (trust_level, contact_unlocked) = self.contact_level(profile_id, CERTIFIER_CONTACT);
+        let required_trust = self
+            .contact_service_requirement(CERTIFIER_CONTACT, "Collector Circle")
+            .max(REQUIRED_TRUST_LEVEL);
         let (score, tier) = self
             .evaluate_certification_tier(instance_id)
             .unwrap_or((0, CertificateTier::Verified));
@@ -142,7 +143,7 @@ impl crate::world::World {
             reason = Some("already_certified".to_string());
         } else if !contact_unlocked {
             reason = Some("contact_locked".to_string());
-        } else if trust_level < REQUIRED_TRUST_LEVEL {
+        } else if trust_level < required_trust {
             reason = Some("trust_too_low".to_string());
         } else if daily_used >= u32::from(daily_limit) {
             reason = Some("certification_limit".to_string());
@@ -157,7 +158,7 @@ impl crate::world::World {
             already_certified,
             contact_unlocked,
             trust_level,
-            required_trust: REQUIRED_TRUST_LEVEL,
+            required_trust,
             tier,
             tier_label: tier.label().to_string(),
             score,
@@ -201,11 +202,11 @@ impl crate::world::World {
                     instance_id: instance_id.to_string(),
                 }),
                 "contact_locked" => Err(WorldError::ContactLocked {
-                    contact: "iris_chen".to_string(),
+                    contact: CERTIFIER_CONTACT.as_str().to_string(),
                 }),
                 "trust_too_low" => Err(WorldError::TrustTooLow {
-                    contact: "iris_chen".to_string(),
-                    required: REQUIRED_TRUST_LEVEL,
+                    contact: CERTIFIER_CONTACT.as_str().to_string(),
+                    required: preview.required_trust,
                     current: preview.trust_level,
                 }),
                 "certification_limit" => Err(WorldError::CertificationLimit {

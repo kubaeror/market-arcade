@@ -369,6 +369,62 @@ impl crate::world::World {
         if self.profile(&partner.actor_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(&partner.actor_id);
         }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let contact_key = if let Some(contact) = partner.contact {
+                Some(contact.as_str().to_string())
+            } else if partner.id == crate::venues::TRADE_DESK_PARTNER_ID {
+                Some("trade_desk".to_string())
+            } else {
+                None
+            };
+            let gross = give_value_total.saturating_add(partner_gives_value_total);
+            let mut trade = ProgressEvent::new(ObjectiveKind::ExchangeTrade, 1);
+            trade.venue = Some("exchange".to_string());
+            trade.source = Some("exchange".to_string());
+            trade.contact.clone_from(&contact_key);
+            trade.value_cents = gross;
+            trade.at_ms = Some(now_ms);
+            self.record_progress_event(&profile_id, trade);
+            let mut count = ProgressEvent::new(ObjectiveKind::TradeCount, 1);
+            count.venue = Some("exchange".to_string());
+            count.source = Some("exchange".to_string());
+            count.contact.clone_from(&contact_key);
+            count.value_cents = gross;
+            count.at_ms = Some(now_ms);
+            self.record_progress_event(&profile_id, count);
+            let mut volume = ProgressEvent::new(ObjectiveKind::TradeVolume, 1);
+            volume.venue = Some("exchange".to_string());
+            volume.source = Some("exchange".to_string());
+            volume.contact.clone_from(&contact_key);
+            volume.value_cents = gross;
+            volume.at_ms = Some(now_ms);
+            self.record_progress_event(&profile_id, volume);
+            let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+            profit.venue = Some("exchange".to_string());
+            profit.source = Some("exchange".to_string());
+            profit.realized_cents = realized_pnl_cents;
+            profit.at_ms = Some(now_ms);
+            self.record_progress_event(&profile_id, profit);
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                &profile_id,
+                "trade",
+                crate::progression::armory::XP_VAULT_TRADE,
+                now_ms,
+            );
+            if let Some(contact) = partner.contact {
+                crate::progression::contacts::grant_service_trust(
+                    self,
+                    &profile_id,
+                    contact,
+                    crate::progression::contacts::TRUST_XP_EXCHANGE_TRADE,
+                    "exchange_trade",
+                    now_ms,
+                );
+            }
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(result)
     }

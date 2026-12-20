@@ -160,6 +160,10 @@ pub struct World {
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
     #[serde(default)]
     pub catalog: CatalogIndex,
+    /// Transient guard suppressing public progression signals during private
+    /// Quiet Desk settlements (never serialized).
+    #[serde(skip, default)]
+    pub(crate) suppress_progression_mib: bool,
 }
 
 const fn speed_one() -> u64 {

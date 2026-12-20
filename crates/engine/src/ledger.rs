@@ -39,6 +39,8 @@ pub enum LedgerKind {
     QuietSettlement,
     /// Lot House settlement.
     LotSettlement,
+    /// Armory Pass purchase (cash sink to House Treasury).
+    ArmoryPass,
     /// Fee charged by a platform.
     Fee,
     /// Operator adjustment.

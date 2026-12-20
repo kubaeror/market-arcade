@@ -2486,9 +2486,10 @@ inventory (no listing fee; same duration/reserve/buy-now rules; prints use
 `World::on_venues_tick(tick_end_ms)` is pure, deterministic and idempotent per
 tick index (guards stored in `exchange/wanted/quiet/lots` state).
 `engine::sim::advance_ticks` calls it once per crossed tick boundary before
-`on_vault_tick` and `on_market_tick` (`world.world_time_ms` is already at the
-end of the batch; expiry checks use `max(world_time_ms, tick_end_ms)`). Task
-11 must keep that fixed order or call the same hook sequence:
+`on_vault_tick`, `on_market_tick` and `on_progression_tick`
+(`world.world_time_ms` is already at the end of the batch; expiry checks use
+`max(world_time_ms, tick_end_ms)`). Task 11 must keep that fixed order or call
+the same hook sequence:
 
 1. **Exchange:** expire open offers past `expires_at_ms`; recap Trade Desk
    cash from House Treasury reserve (internal transfer only when above
@@ -2529,3 +2530,259 @@ counterparty evaluation are engine-owned (`quiet_indications`,
 the existing `contact_locked`/`trust_too_low`, `insufficient_funds`,
 `insufficient_items`, `item_locked`, `invalid_qty`, `invalid_price`,
 `sku_not_found`, `instance_not_found`, `unauthorized` and `forbidden`.
+
+## Progression: contacts, quests, paths, journal and Armory (Task 8)
+
+All progression mutations require the active session cookie (`vault_session`)
+and return a `RevisionEnvelope` (at least `revision` and `world_time_ms` plus
+the result fields). Reads are pure: GET endpoints never mutate world state or
+bump `revision`. Contacts/paths/armory reads accept an optional session cookie;
+`GET /api/quests` and `GET /api/journal` return `401 unauthorized` without a
+valid active-session cookie (they are profile-specific). The armory catalog,
+rotation calendar and contacts directory remain readable anonymously with
+profile progress fields empty/default.
+
+### Contacts (`routes/contacts.rs`)
+
+- `GET /api/contacts?unlocked=true&path=architect&service=exchange_partner` —
+  returns `{ items, total, revision, world_time_ms }`. Each item is a
+  `ContactView`:
+
+  ```json
+  {
+    "id": "mara_voss", "name": "Mara Voss", "nickname": "The Ledger",
+    "role": "…", "firm": "…", "bio": "…",
+    "avatar": { "initials": "MV", "color": "#2e5d8f", "accent": "#7fb2e5" },
+    "services": ["liquidity_desk", "exchange_partner"],
+    "voice": { "tone": "measured", "greeting": "…" },
+    "patron_of": ["architect"], "ally_of": [],
+    "protected": true, "unlocked": true, "level": 1, "xp": 0,
+    "next_level_xp": 1000,
+    "trust_thresholds": [ { "level": 1, "xp_required": 0 }, … ],
+    "perks": [
+      { "level": 1, "id": "fair_value_gauge", "name": "Fair Value Gauge",
+        "description": "…", "feature_tags": ["valuation"],
+        "params": { "band_bps": 200 }, "unlocked": true }
+    ],
+    "active_features": ["valuation"],
+    "messages_count": 1, "unread_count": 1
+  }
+  ```
+
+  Trust thresholds are difficulty-scaled by
+  `trust_threshold_multiplier_micro`; without a cookie all contacts report
+  `unlocked=false`, `level=0`. Every contact is `protected: true` and never
+  liquidated. Unlock conditions come from `contacts.json` (`any_of` over
+  `profile_start`, `campaign_chapter`, net worth, realized profit, vault
+  purchases, trade-ups, wanted fulfils, witnessed events/articles, exchange
+  volume, float share, completed passes, 4× craft, capsule opens, bankruptcy
+  waves).
+- `GET /api/contacts/{id}` — `ContactDetailView`: all fields of `ContactView`
+  plus `messages` (inbox messages `{ id, at_ms, world_time_ms, subject, body,
+  read }`) and `effective_perks` (the unlocked perks of that contact with
+  flattened `{ contact, contact_name, perk_id, name, description, level,
+  feature_tags, params }`). Unknown id → `404 contact_not_found`.
+- `POST /api/contacts/{id}/messages/{message_id}/read` — auth; marks one inbox
+  message read (idempotent). Returns `{ revision, world_time_ms, contact_id,
+  message_id, marked, contact }`.
+
+Engine helpers: `engine::progression::contacts` (unlock evaluation, trust XP,
+level deltas, `push_contact_message`, `contact_is_protected`,
+`protected_contact_ids`) and `engine::progression::perks` (`effective_perks`,
+`has_contact_feature`, `contact_feature_param`, `best_feature_param`,
+`buyback_boost_bps`, `intake_priority_bonus_bps`, `quiet_cut_bps`,
+`rotation_preview_lead_days`, `promo_preview_minutes`). Existing hooks wired to
+the resolver: Mina's Intake Priority quota bonus (+25% L2 / +50% L4) and
+Buyback Boost (L3–L5, always capped by the hard `buyback ≤ sale × (1 − 300
+bps)` guard), Cipher's Quiet Desk cut tiers via the `quiet_desk` perk
+`cut_bps`, Iris certification (`Collector Circle` L3), Iris/Mira consignment
+lot gates, Elias liquidation lot gates, and OTC desk commission/minimum
+parameters. Informational perks (Snipe Deal Feed, Nadia trend/hype, Theo
+rumor/calendar, Hana armory EV/preview, Mira craft studio, etc.) are exposed
+through the resolver for Task 9/11/15 consumers and never alter container or
+trade-up probabilities.
+
+### Quests, paths and journal (`routes/quests.rs`)
+
+Lifecycle states: `available`, `active`, `choice_required`, `completed`,
+`claimed`, `expired`, `declined`. Auto-active families (campaign current
+chapter, contact questlines, weekly missions) activate automatically; board
+families (daily contracts, path jobs, Armory challenges, Legacy contracts)
+must be accepted. Daily contracts have a limit of 3 active slots and path jobs
+3 active slots; the tracker pins at most 5 quests. Reset groups expire
+unclaimed completed missions at cycle boundaries: daily at game-day start,
+weekly/jobs at week start, Armory challenges at each 4-week rotation (re-armed
+for the new rotation). Legacy contracts (repeatable) unlock after any path
+chapter-16 capstone is claimed. Path declaration/switching is free, unlocks
+once campaign chapter 8 is reached, filters path chapters/jobs and never
+resets trust/quests/flags/contacts.
+
+`QuestView` fields: `id, category, path, title, description, giver, chapter,
+act, status, visibility, reset_group, period_key, accepted_at_ms,
+completed_at_ms, claimed_at_ms, expires_at_ms, chosen_choice, objectives[],
+optional_objectives[], choices[], rewards[], prerequisites, time_limit_ms,
+repeatable, precomplete_on_activate, requires_active_path, contact_questline,
+milestone, journal, tags[], tracked, optional_done, in_current_pool`.
+Each objective row is `{ kind, target_count, current_count,
+target_value_cents, current_value_cents, completed, description?, filters? }`.
+All 29 objective kinds are evaluated: `trade_count`, `trade_volume`,
+`realized_profit`, `vault_buyback`, `vault_purchase`, `open_containers`,
+`trade_up`, `apply_sticker`, `quiet_trade`, `lot_buy`, `auction_win`,
+`wanted_fulfill`, `wanted_post`, `exchange_trade`, `armory_pass`,
+`armory_redeem`, `armory_credits`, `prediction_trade`, `credit_repay`,
+`place_locker`, `net_worth`, `hold_float_percent`, `contact_trust`,
+`league_join`, `place_orders`, `read_article`, `witness_event`,
+`complete_quests`, `acquire_item`. Event-driven objectives advance from the
+state-changing engine operations below; live objectives evaluate current net
+worth, estimated float share, owned items/float/sticker filters, contact trust
+and league membership. Difficulty scaling multiplies `count` and
+`min_value_cents` via `difficulty_scale_micro`; cash rewards multiply by
+`quest_cash_reward_multiplier_micro` (half-up) and are recorded as external
+inflows (`LedgerKind::QuestCashReward`). Claims mint loot deterministically
+with reward lock 6h × multiplier and cost basis = FVM at receipt; XP grants
+also progress active Armory passes.
+
+- `GET /api/quests?group=campaign|contact|weekly|daily|job|armory|legacy&status=active,completed&giver=&path=&chapter=&tracked=true`
+  — auth; returns `{ items, total, groups: { category: [QuestView] },
+  tracked[], active_limits: { daily_active, daily_max, jobs_active, jobs_max },
+  campaign, active_path, revision, world_time_ms }`.
+- `GET /api/quests/{id}` — auth; `RevisionEnvelope<QuestView>`; unknown id
+  `404 quest_not_found`.
+- `POST /api/quests/{id}/accept` — auth; accepts a board quest; aliases
+  `POST /api/contracts/{id}/accept` and `POST /api/jobs/{id}/accept`. Errors:
+  `409 quest_not_available`, `403 prerequisites_not_met`,
+  `409 daily_contract_limit` (`max`), `409 job_limit` (`max`).
+- `POST /api/quests/{id}/claim` — auth; manual claim of a `completed` quest;
+  returns `{ revision, world_time_ms, quest: QuestView, rewards: {
+  cash[{wallet,base_cents,amount_cents}], xp, trust[{contact,amount,old_level,
+  new_level}], armory_credits, titles[], unlocked_contacts[],
+  loot[{sku,qty,instance_id?,stack_id?,cost_basis_cents,unlock_at_ms}] } }`.
+  Errors: `409 choice_required`, `409 quest_not_completed`,
+  `409 quest_not_available`.
+- `POST /api/quests/{id}/choose` (alias `/choice`) — auth body `{ "choice":
+  "<choice_id>" }` (alias `choice_id`); applies trust level deltas (clamped
+  1–5, never locks contacts/mechanics), sets flags, grants any reward variant
+  and appends the choice journal text to `The Vault Files`; transitions
+  `choice_required` → `completed`. Errors: `400 invalid_choice`,
+  `409 quest_not_available`.
+- `POST /api/quests/{id}/decline` — auth; declines a board offer for the
+  current cycle (shown as `declined` until reset).
+- `POST /api/quests/{id}/track` — auth body `{ "tracked": bool }` (default
+  true); returns `{ revision, world_time_ms, quest_id, tracked[] }`; max 5
+  (`409 tracker_full` with `max`).
+- `GET /api/paths` — optional cookie; `{ items: PathView[], total,
+  active_path?, campaign: CampaignProgress, revision, world_time_ms }`.
+  `PathView` includes `id, name, description, fantasy, title_reward,
+  patrons[], allies[], capstone_quest, active, capstone_completed, unlockable`.
+- `POST /api/paths/declare` — auth body `{ "path": "architect" }` (alias
+  `path_id`); declares/switches the active path, returns `PathView`. Before
+  chapter 8 → `403 path_locked` (`chapter: 8`); unknown path → `400
+  invalid_path`.
+- `GET /api/journal` — auth; `RevisionEnvelope<JournalView>` with `campaign`
+  (`current_chapter`, `current_act`, `completed_chapters[]`,
+  `paths_unlocked`, `legacy_unlocked`), `active_path`, `paths[]`, `flags[{id,
+  description, set}]`, `story[]` (newest first: `{ id, at_ms, world_time_ms,
+  kind, quest_id?, choice_id?, flag?, title_id?, text }`), `titles[]`,
+  `legacy_unlocked`.
+
+Progress event sources wired in Task 8: Market fills (trade count/volume,
+realized P&L for seller, Market armory XP), VAULT730 checkout/buyback (purchase,
+buyback, trade count/volume, realized P&L, Mina service trust),
+container opening (open count, container kind/capsule, armory XP), trade-up
+(including knife/glove milestone), sticker craft (sticker count, 4× craft),
+Quiet Desk settlements (private—stays out of public tape/MIB; count, volume,
+leak flag, realized P&L), Exchange settlements (contact/desk filter, volume,
+realized P&L), Wanted post/fulfill (poster contact, volume, realized P&L),
+Lot House purchases/auction wins (bundle/auction/liquidation source), resting
+Market orders (`place_orders`), locker moves (`place_locker`), Armory
+pass/credit/redemption events, and quest completion chains
+(`complete_quests`). Public hooks for later tasks: `World::record_article_read
+(profile, channel, is_rumor)`, `World::record_event_witness(profile, event_
+kind)`, `World::record_prediction_trade(profile, qty)`,
+`World::record_credit_repay(profile, qty)`, `World::record_league_join(
+profile)`, `World::award_title(profile, title_id, now)`. Titles/achievements
+are evaluated from milestones (`title_first_flip`, `title_ten_into_one`,
+`title_knife_night`, `title_cornered`, `title_sticker_artisan`,
+`title_quiet_hand`, `title_ghost_protocol` at ≥$1,000 quiet volume with zero
+leaks, `title_liquidator`, `title_armory_regular`, `title_vault_files_solved`,
+`title_vault_legend` at $10,000 net worth, `title_corner_king`) and grant a
+notification, journal/story entry and reputation/attention MIB signals for the
+Task 9 Gazette hook.
+
+### Armory (`routes/armory.rs`)
+
+Rules: pass price $9.99 from Vault Balance (ledger `armory_pass`, house
+treasury reserve/fee sink), max 5 concurrent active passes, 40 credits/pass at
+1 credit per 100 XP (`xp_credit_progress` 0–4000 XP), XP only after activation,
+all active passes advance in parallel on every XP grant, 40th credit
+auto-retires the pass and frees a slot, credits/passes never expire, credits
+spent are non-refundable. XP grants are capped per game day per event type by
+`config.armory.xp_event_caps_per_day` (`trade` 1000, `quest` 5000, `contract`
+3000, `opening` 1000, `trade_up` 1000, `craft` 1000). Rotations last
+`config.armory.rotation_weeks` (4 weeks/28 game days); offers are generated
+deterministically from the catalog for each rotation (12 themed offers,
+credit cost 5–40, per-profile limit 5–20, ids `armory_<rotation>_<idx>`).
+Redemptions mint reward-locked items (6h × trade-lock multiplier, FVM-at-
+receipt cost basis), emit public supply/demand/attention MIB signals and
+update `armory_redeem` progress; old-rotation offers return `410
+armory_offer_expired`.
+
+- `GET /api/armory` — optional cookie; `RevisionEnvelope<ArmoryStatusView>`:
+  `rotation`, `passes`, `credits`, `xp_event_caps_per_day`, `preview_lead_days`
+  (Hana perk), `offers[]`, `offer_count`.
+- `GET /api/armory/rotation` — public `ArmoryRotationView` (`rotation_index,
+  theme, started_at_ms, ends_at_ms, rotation_weeks, remaining_ms`).
+- `GET /api/armory/offers` — optional cookie; `{ items: ArmoryOfferView[],
+  total, rotation, revision, world_time_ms }`; each offer includes
+  `estimated_fvm_cents`, `redeemed`, `remaining_limit`, `affordable`,
+  `can_redeem`.
+- `GET /api/armory/passes` — optional cookie; `{ passes: { max_active_passes,
+  active_count, free_slots, pass_price_cents, credits_per_pass,
+  xp_per_credit, xp_target, passes[] }, credits, revision, world_time_ms }`.
+- `GET /api/armory/challenges` — optional cookie; current rotation’s Armory
+  challenge `QuestView`s (`items`, `total`, `rotation`, `revision,
+  world_time_ms`) — 6 deterministic challenges per rotation.
+- `GET /api/armory/history` — optional cookie; `RevisionEnvelope<ArmoryHistoryView>`
+  with `credits`, lifetime earned/spent/redemptions, `redemptions[]` newest
+  first and rotation history.
+- `POST /api/armory/passes` — auth, no body required (`{}`); buys and activates
+  one pass. Returns `{ revision, world_time_ms, pass, passes:
+  ArmoryPassesView, credits }`. Errors: `409 armory_pass_limit` (`max`),
+  `400 insufficient_funds`.
+- `POST /api/armory/offers/{id}/redeem` — auth; validates current rotation,
+  per-profile limit and credits, then mints the reward. Returns
+  `{ revision, world_time_ms, offer, redemption, credits_after,
+  cost_basis_cents }`. Errors: `404 armory_offer_not_found`,
+  `410 armory_offer_expired`, `409 armory_insufficient_credits` (`required`,
+  `available`), `409 armory_redeem_limit` (`offer`, `max`).
+
+### Progression tick hook contract (Task 8 → Task 11)
+
+`World::on_progression_tick(tick_end_ms)` is pure and idempotent per tick
+index (`ProgressionState::last_tick_index`). `engine::sim::advance_ticks` now
+runs the fixed order: `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
+`on_progression_tick`. On cycle boundaries it expires unclaimed/active quests
+for the changed reset group (recording `expired` history + notifications),
+re-arms the next cycle’s deterministic selections, rolls the Armory rotation
+(history, attention signals, witness events) and refreshes auto-active quests,
+live objectives, contact unlocks and milestone achievements for all
+non-retired profiles. Task 11 must keep this hook in the fixed order (after
+the Market MIB collector) and may call the same boundary hooks directly during
+catch-up. Task 9 should call `record_event_witness` when world/flash/macro
+events are active and `record_article_read` when newsroom/Gazette articles are
+opened; Task 10 calls `record_prediction_trade` and `record_credit_repay`;
+Task 9 calls `record_league_join` and `award_title` for league/award titles.
+Task 11 contact recapitalization must treat all 12 contacts as protected
+(`contact_is_protected` always true) and never liquidate them.
+
+### Task 8 error codes
+
+`contact_not_found`, `quest_not_found`, `quest_not_available`,
+`prerequisites_not_met`, `choice_required`, `invalid_choice`,
+`quest_not_completed`, `daily_contract_limit` (extra `max`), `job_limit`
+(extra `max`), `tracker_full` (extra `max`), `path_locked` (extra `chapter`),
+`invalid_path`, `armory_offer_not_found`, `armory_offer_expired`,
+`armory_insufficient_credits` (extra `required`, `available`),
+`armory_redeem_limit` (extra `offer`, `max`), `armory_pass_limit` (extra
+`max`), plus existing `contact_locked`, `trust_too_low`,
+`insufficient_funds`, `unauthorized`.

@@ -24,6 +24,7 @@ pub mod lots;
 pub mod market;
 pub mod mib;
 pub mod profile;
+pub mod progression;
 pub mod quiet;
 pub mod sim;
 pub mod subsystems;

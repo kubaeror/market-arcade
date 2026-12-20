@@ -272,6 +272,58 @@ impl From<WorldError> for ApiError {
             WorldError::ContainerNotOpenable(_) => {
                 Self::new(StatusCode::NOT_FOUND, "container_not_openable", message)
             }
+            WorldError::QuestNotFound(_) => {
+                Self::new(StatusCode::NOT_FOUND, "quest_not_found", message)
+            }
+            WorldError::QuestNotAvailable(_) => {
+                Self::new(StatusCode::CONFLICT, "quest_not_available", message)
+            }
+            WorldError::PrerequisitesNotMet(_) => {
+                Self::new(StatusCode::FORBIDDEN, "prerequisites_not_met", message)
+            }
+            WorldError::ChoiceRequired => {
+                Self::new(StatusCode::CONFLICT, "choice_required", message)
+            }
+            WorldError::InvalidChoice(_) => Self::bad_request("invalid_choice", message),
+            WorldError::QuestNotCompleted => {
+                Self::new(StatusCode::CONFLICT, "quest_not_completed", message)
+            }
+            WorldError::DailyContractLimit { max } => {
+                Self::new(StatusCode::CONFLICT, "daily_contract_limit", message)
+                    .with_extra("max", serde_json::json!(max))
+            }
+            WorldError::JobLimit { max } => Self::new(StatusCode::CONFLICT, "job_limit", message)
+                .with_extra("max", serde_json::json!(max)),
+            WorldError::TrackerFull { max } => {
+                Self::new(StatusCode::CONFLICT, "tracker_full", message)
+                    .with_extra("max", serde_json::json!(max))
+            }
+            WorldError::PathLocked { chapter } => {
+                Self::new(StatusCode::FORBIDDEN, "path_locked", message)
+                    .with_extra("chapter", serde_json::json!(chapter))
+            }
+            WorldError::InvalidPath(_) => Self::bad_request("invalid_path", message),
+            WorldError::ArmoryOfferNotFound(_) => {
+                Self::new(StatusCode::NOT_FOUND, "armory_offer_not_found", message)
+            }
+            WorldError::ArmoryOfferExpired(_) => {
+                Self::new(StatusCode::GONE, "armory_offer_expired", message)
+            }
+            WorldError::ArmoryInsufficientCredits {
+                required,
+                available,
+            } => Self::new(StatusCode::CONFLICT, "armory_insufficient_credits", message)
+                .with_extra("required", serde_json::json!(required))
+                .with_extra("available", serde_json::json!(available)),
+            WorldError::ArmoryRedeemLimit { offer, max } => {
+                Self::new(StatusCode::CONFLICT, "armory_redeem_limit", message)
+                    .with_extra("offer", serde_json::json!(offer))
+                    .with_extra("max", serde_json::json!(max))
+            }
+            WorldError::ArmoryPassLimit { max } => {
+                Self::new(StatusCode::CONFLICT, "armory_pass_limit", message)
+                    .with_extra("max", serde_json::json!(max))
+            }
             WorldError::InvalidTradeUp(_) => Self::bad_request("invalid_trade_up", message),
             WorldError::InvalidStickerCraft(_) => {
                 Self::bad_request("invalid_sticker_craft", message)

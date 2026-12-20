@@ -8,9 +8,9 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
-    CraftingConfig, DifficultyProfile, FeeTier, GameConfig, LockerRules, LotHouseConfig,
-    MarketConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig, ValuationConfig, VaultConfig,
-    VenueFeesConfig,
+    ArmoryConfig, CraftingConfig, DifficultyProfile, FeeTier, GameConfig, LockerRules,
+    LotHouseConfig, MarketConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig, ValuationConfig,
+    VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -102,6 +102,9 @@ pub struct WorldRules {
     /// Lot House anchors.
     #[serde(default)]
     pub lot_house: LotHouseConfig,
+    /// Armory Pass, credit and rotation anchors.
+    #[serde(default)]
+    pub armory: ArmoryConfig,
 }
 
 const fn default_max_order_units() -> u64 {
@@ -326,6 +329,7 @@ pub fn initialize_new_world(
         fees: config.fees.clone(),
         quiet_desk: config.quiet_desk.clone(),
         lot_house: config.lot_house.clone(),
+        armory: config.armory.clone(),
     };
     let contacts = build_contact_definitions(content)?;
     let catalog_index = CatalogIndex::from_catalog(catalog);
@@ -373,11 +377,13 @@ pub fn initialize_new_world(
         credit: CreditState::default(),
         office: OfficeState::default(),
         catalog: catalog_index,
+        suppress_progression_mib: false,
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
     world.ensure_quiet_books();
     world.ensure_quiet_indications();
+    world.hydrate_progression(content);
     Ok(world)
 }
 
@@ -423,6 +429,9 @@ impl World {
         }
         if self.rules.lot_house == LotHouseConfig::default() {
             self.rules.lot_house = config.lot_house.clone();
+        }
+        if self.rules.armory == ArmoryConfig::default() {
+            self.rules.armory = config.armory.clone();
         }
         if self.catalog.skus.is_empty() {
             self.catalog = CatalogIndex::from_catalog(catalog);

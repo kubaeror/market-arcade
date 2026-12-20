@@ -158,6 +158,20 @@ impl crate::world::World {
         };
         let trades = self.run_taker_matching(&mut taker, price_limit, now_ms)?;
         let (order, iceberg) = self.finalize_taker(taker, now_ms)?;
+        if matches!(
+            order.status,
+            OrderStatus::Open | OrderStatus::PartiallyFilled
+        ) && order.remaining_qty > 0
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let mut event = ProgressEvent::new(ObjectiveKind::PlaceOrders, 1);
+            event.sku = Some(order.sku.clone());
+            event.venue = Some("market".to_string());
+            event.source = Some("market".to_string());
+            event.at_ms = Some(now_ms);
+            self.record_progress_event(owner_id, event);
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(PlaceOrderOutcome {
             order: crate::market::book::order_view(&order),

@@ -261,6 +261,17 @@ impl crate::world::World {
             source: "wanted_ad".to_string(),
             strength_bps: 0,
         });
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let mut event = ProgressEvent::new(ObjectiveKind::WantedPost, 1);
+            event.sku.clone_from(&ad.criteria.sku);
+            event.source = Some("wanted".to_string());
+            event.venue = Some("wanted".to_string());
+            event.value_cents = total;
+            event.at_ms = Some(now_ms);
+            self.record_progress_event(profile_id, event);
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(ad)
     }

@@ -13,9 +13,7 @@ pub struct BotsState {}
 
 pub use crate::vault::state::VaultState;
 
-/// Quest, campaign, path and Armory progression (Task 8).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProgressionState {}
+pub use crate::progression::state::ProgressionState;
 
 /// World calendar, flash/macro events, newsroom and Gazette (Task 9).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

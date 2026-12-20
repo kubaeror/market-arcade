@@ -1,0 +1,192 @@
+//! Deterministic quest/reward loot minting with reward locks and FVM basis.
+
+use domain::content::LootSpec;
+use domain::enums::LockKind;
+use domain::rng::StreamRng;
+
+use super::rewards::LootGrant;
+use crate::error::WorldError;
+use crate::mib::MibSignal;
+use crate::world::World;
+
+pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xCBF9_9CE4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+pub(super) fn cash_multiplier(world: &World, profile_id: &str) -> i64 {
+    let key = world
+        .profile(profile_id)
+        .map_or("standard", |profile| profile.difficulty.as_str());
+    world
+        .rules
+        .difficulties
+        .get(key)
+        .map_or(1_000_000, |anchors| {
+            anchors.quest_cash_reward_multiplier_micro.max(1)
+        })
+}
+
+/// Resolves a loot spec to a concrete SKU deterministically.
+fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Option<(String, bool)> {
+    if let Some(sku) = spec.sku.as_deref() {
+        let meta = world.catalog.sku(sku)?;
+        return Some((sku.to_string(), meta.stackable));
+    }
+    if let Some(base_id) = spec.base_id.as_deref() {
+        let mut candidates: Vec<(&String, bool)> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(_, meta)| meta.base_id == base_id)
+            .map(|(sku, meta)| (sku, meta.stackable))
+            .collect();
+        candidates.sort_by(|a, b| a.0.cmp(b.0));
+        if candidates.is_empty() {
+            return None;
+        }
+        let index = usize::try_from(rng.below(candidates.len() as u64)).unwrap_or(0);
+        let (sku, stackable) = candidates[index.min(candidates.len() - 1)];
+        return Some((sku.clone(), stackable));
+    }
+    let mut candidates: Vec<(&String, bool)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| {
+            spec.category
+                .as_deref()
+                .is_none_or(|category| meta.category == category)
+                && spec
+                    .rarity
+                    .as_deref()
+                    .is_none_or(|rarity| meta.rarity == rarity)
+        })
+        .map(|(sku, meta)| (sku, meta.stackable))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_by(|a, b| a.0.cmp(b.0));
+    let index = usize::try_from(rng.below(candidates.len() as u64)).unwrap_or(0);
+    let (sku, stackable) = candidates[index.min(candidates.len() - 1)];
+    Some((sku.clone(), stackable))
+}
+
+/// Deterministically mints loot with reward lock 6h × multiplier and cost
+/// basis equal to FVM at receipt.
+///
+/// # Errors
+///
+/// Returns structured catalog/loot or inventory errors.
+#[allow(clippy::too_many_arguments)]
+pub fn mint_loot(
+    world: &mut World,
+    profile_id: &str,
+    spec: &LootSpec,
+    salt_label: &str,
+    salt: u64,
+    source: &str,
+    now_ms: i64,
+) -> Result<LootGrant, WorldError> {
+    let mut rng = StreamRng::derive(world.seed, salt_label, salt);
+    let (sku, stackable) = resolve_loot_sku(world, spec, &mut rng).ok_or_else(|| {
+        WorldError::QuestNotAvailable("loot reward has no eligible catalog item".to_string())
+    })?;
+    let qty = spec.quantity.max(1);
+    let unlock_at_ms = crate::items::containers::reward_lock_until_ms(world);
+    let grant = if stackable {
+        let unit_fvm = world.sku_fvm_cents(&sku).max(1);
+        let basis = unit_fvm.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+        let stack_id = world.mint_stack(
+            profile_id,
+            &sku,
+            qty,
+            basis,
+            source,
+            Some(unlock_at_ms),
+            Some(LockKind::Reward),
+        )?;
+        let _ = world.auto_file_stack(profile_id, &stack_id);
+        LootGrant {
+            sku,
+            qty,
+            instance_id: None,
+            stack_id: Some(stack_id),
+            cost_basis_cents: basis,
+            unlock_at_ms,
+        }
+    } else {
+        let meta = world
+            .catalog
+            .sku(&sku)
+            .cloned()
+            .ok_or_else(|| WorldError::InvalidSku(sku.clone()))?;
+        let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
+        let max_float = meta
+            .max_float_micro
+            .unwrap_or(1_000_000)
+            .clamp(min_float, 1_000_000);
+        let float_micro = rng
+            .range_i64(min_float, max_float.saturating_add(1))
+            .clamp(0, 1_000_000);
+        let wear = meta.wear.clone();
+        let edition = meta.edition.clone();
+        let instance_id = world.mint_instance(
+            profile_id,
+            &sku,
+            float_micro,
+            wear,
+            edition,
+            0,
+            source,
+            Some(unlock_at_ms),
+            Some(LockKind::Reward),
+        )?;
+        let basis = world
+            .inventory
+            .instances
+            .get(&instance_id)
+            .map_or(world.sku_fvm_cents(&sku).max(1), |instance| {
+                crate::vault::pricing::instance_value_cents(world, instance).max(1)
+            });
+        if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {
+            instance.cost_basis_cents = basis;
+        }
+        let _ = world.auto_file_instance(profile_id, &instance_id);
+        LootGrant {
+            sku,
+            qty: 1,
+            instance_id: Some(instance_id),
+            stack_id: None,
+            cost_basis_cents: basis,
+            unlock_at_ms,
+        }
+    };
+    crate::progression::emit_progression_signal(
+        world,
+        MibSignal::SupplyChange {
+            sku: grant.sku.clone(),
+            delta_qty: i64::try_from(grant.qty).unwrap_or(i64::MAX),
+            source: source.to_string(),
+            related_id: grant.instance_id.clone().or_else(|| grant.stack_id.clone()),
+        },
+    );
+    crate::progression::emit_progression_signal(
+        world,
+        MibSignal::DemandSignal {
+            sku: Some(grant.sku.clone()),
+            qty: grant.qty,
+            gross_cents: grant.cost_basis_cents,
+            side: None,
+            source: source.to_string(),
+            strength_bps: 1_000,
+        },
+    );
+    let _ = now_ms;
+    Ok(grant)
+}

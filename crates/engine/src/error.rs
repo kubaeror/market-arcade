@@ -222,6 +222,79 @@ pub enum WorldError {
     /// Unknown or non-openable container.
     #[error("container is not openable: {0}")]
     ContainerNotOpenable(String),
+    /// Quest id is unknown.
+    #[error("quest not found")]
+    QuestNotFound(String),
+    /// Quest exists but is not in a state that allows this action.
+    #[error("quest is not available: {0}")]
+    QuestNotAvailable(String),
+    /// Quest prerequisites (completed quests, flags, trust) are not met.
+    #[error("quest prerequisites are not met: {0}")]
+    PrerequisitesNotMet(String),
+    /// A branching choice must be made before claiming.
+    #[error("quest requires a choice before it can be completed")]
+    ChoiceRequired,
+    /// Choice id is not part of the quest definition.
+    #[error("invalid choice `{0}`")]
+    InvalidChoice(String),
+    /// Quest objectives are not complete yet.
+    #[error("quest objectives are not complete")]
+    QuestNotCompleted,
+    /// Daily contract active slot limit reached.
+    #[error("daily contract limit reached (maximum {max})")]
+    DailyContractLimit {
+        /// Maximum active daily contracts.
+        max: u8,
+    },
+    /// Path job active slot limit reached.
+    #[error("job limit reached (maximum {max})")]
+    JobLimit {
+        /// Maximum active jobs.
+        max: u8,
+    },
+    /// Quest tracker pin limit reached.
+    #[error("quest tracker is full (maximum {max})")]
+    TrackerFull {
+        /// Maximum tracked quests.
+        max: usize,
+    },
+    /// Path declaration is not unlocked yet (chapter 8).
+    #[error("paths unlock after campaign chapter {chapter} is reached")]
+    PathLocked {
+        /// Required chapter.
+        chapter: u8,
+    },
+    /// Unknown skill path id.
+    #[error("unknown path `{0}`")]
+    InvalidPath(String),
+    /// Armory offer id does not belong to the current rotation.
+    #[error("armory offer `{0}` is not in the current rotation")]
+    ArmoryOfferNotFound(String),
+    /// Armory offer has expired (rotation rolled over).
+    #[error("armory offer `{0}` has expired")]
+    ArmoryOfferExpired(String),
+    /// Not enough Armory credits for a redemption.
+    #[error("insufficient armory credits: {required} required, {available} available")]
+    ArmoryInsufficientCredits {
+        /// Credits required.
+        required: i64,
+        /// Credits available.
+        available: i64,
+    },
+    /// Per-profile redemption limit for an offer was reached.
+    #[error("armory redemption limit reached for `{offer}` (maximum {max})")]
+    ArmoryRedeemLimit {
+        /// Offer id.
+        offer: String,
+        /// Limit.
+        max: u64,
+    },
+    /// Maximum concurrent active Armory Passes reached.
+    #[error("armory pass limit reached (maximum {max} active passes)")]
+    ArmoryPassLimit {
+        /// Maximum active passes.
+        max: u8,
+    },
     /// Invalid trade-up contract inputs or constraints.
     #[error("invalid trade-up contract: {0}")]
     InvalidTradeUp(String),
@@ -431,6 +504,22 @@ impl WorldError {
             Self::VaultCheckoutConflict { .. } => "vault_checkout_conflict",
             Self::MissingKeys { .. } => "missing_keys",
             Self::ContainerNotOpenable(_) => "container_not_openable",
+            Self::QuestNotFound(_) => "quest_not_found",
+            Self::QuestNotAvailable(_) => "quest_not_available",
+            Self::PrerequisitesNotMet(_) => "prerequisites_not_met",
+            Self::ChoiceRequired => "choice_required",
+            Self::InvalidChoice(_) => "invalid_choice",
+            Self::QuestNotCompleted => "quest_not_completed",
+            Self::DailyContractLimit { .. } => "daily_contract_limit",
+            Self::JobLimit { .. } => "job_limit",
+            Self::TrackerFull { .. } => "tracker_full",
+            Self::PathLocked { .. } => "path_locked",
+            Self::InvalidPath(_) => "invalid_path",
+            Self::ArmoryOfferNotFound(_) => "armory_offer_not_found",
+            Self::ArmoryOfferExpired(_) => "armory_offer_expired",
+            Self::ArmoryInsufficientCredits { .. } => "armory_insufficient_credits",
+            Self::ArmoryRedeemLimit { .. } => "armory_redeem_limit",
+            Self::ArmoryPassLimit { .. } => "armory_pass_limit",
             Self::InvalidTradeUp(_) => "invalid_trade_up",
             Self::InvalidStickerCraft(_) => "invalid_sticker_craft",
             Self::ProvenanceIneligible { .. } => "provenance_ineligible",

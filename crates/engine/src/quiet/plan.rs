@@ -130,7 +130,8 @@ impl crate::world::World {
             &request.receive_instances,
             &request.receive_stacks,
         )?;
-        let cut_bps = trust_slot(&self.rules.quiet_desk.cut_tiers_bps, trust_level, 400);
+        let fallback_cut = trust_slot(&self.rules.quiet_desk.cut_tiers_bps, trust_level, 400);
+        let cut_bps = crate::progression::perks::quiet_cut_bps(self, profile_id, fallback_cut);
         let cut_cents =
             crate::valuation::mul_div_sat(give_fvm.saturating_add(receive_fvm), cut_bps, 10_000)
                 .max(0);
@@ -389,7 +390,8 @@ impl crate::world::World {
             &receive_instances,
             &receive_stacks,
         )?;
-        let cut_bps = trust_slot(&self.rules.quiet_desk.cut_tiers_bps, trust_level, 400);
+        let fallback_cut = trust_slot(&self.rules.quiet_desk.cut_tiers_bps, trust_level, 400);
+        let cut_bps = crate::progression::perks::quiet_cut_bps(self, profile_id, fallback_cut);
         let cut_cents =
             crate::valuation::mul_div_sat(give_fvm.saturating_add(receive_fvm), cut_bps, 10_000)
                 .max(0);

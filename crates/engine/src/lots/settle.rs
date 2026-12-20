@@ -298,6 +298,32 @@ impl crate::world::World {
         if self.profile(&lot.owner_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(&lot.owner_id);
         }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let (source, venue_key) = match lot.kind {
+                LotKind::BundleBuyNow => ("lot", "bundle"),
+                LotKind::CollectorAuction => ("auction", "auction"),
+                LotKind::Liquidation => ("liquidation", "liquidation"),
+            };
+            let first_sku = lot.items.first().map(|item| item.sku.clone());
+            let mut buy = ProgressEvent::new(ObjectiveKind::LotBuy, 1);
+            buy.sku.clone_from(&first_sku);
+            buy.venue = Some(venue_key.to_string());
+            buy.source = Some(source.to_string());
+            buy.value_cents = hammer_cents;
+            buy.at_ms = Some(now_ms);
+            self.record_progress_event(buyer_id, buy);
+            if lot.kind != LotKind::BundleBuyNow {
+                let mut win = ProgressEvent::new(ObjectiveKind::AuctionWin, 1);
+                win.sku = first_sku;
+                win.venue = Some(venue_key.to_string());
+                win.source = Some(source.to_string());
+                win.value_cents = hammer_cents;
+                win.at_ms = Some(now_ms);
+                self.record_progress_event(buyer_id, win);
+            }
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(result)
     }

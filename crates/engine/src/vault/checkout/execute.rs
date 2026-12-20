@@ -92,6 +92,7 @@ impl crate::world::World {
         let mut purchased_instances = Vec::new();
         let mut purchased_stacks = Vec::new();
         let mut mutated_skus = std::collections::BTreeSet::new();
+        let mut progress_lines: Vec<(String, i64, bool)> = Vec::new();
         for line in &preview.lines {
             let sku = line.sku.clone();
             mutated_skus.insert(sku.clone());
@@ -166,6 +167,7 @@ impl crate::world::World {
                     None,
                     line.promo_id.clone(),
                 );
+                progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
                 purchased_instances.push(instance_id);
             } else {
                 let plan = stack_plans.remove(&line.index).ok_or_else(|| {
@@ -225,6 +227,7 @@ impl crate::world::World {
                     None,
                     line.promo_id.clone(),
                 );
+                progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
                 purchased_stacks.push(CheckoutStackResult {
                     stack_id,
                     sku,
@@ -233,6 +236,49 @@ impl crate::world::World {
                     total_cents: line_total,
                 });
             }
+        }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            for (sku, total_cents, promo) in &progress_lines {
+                let mut purchase = ProgressEvent::new(ObjectiveKind::VaultPurchase, 1);
+                purchase.sku = Some(sku.clone());
+                purchase.venue = Some("vault_retail".to_string());
+                purchase.source = Some("vault".to_string());
+                purchase.promo = *promo;
+                purchase.value_cents = *total_cents;
+                purchase.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, purchase);
+                let mut trade = ProgressEvent::new(ObjectiveKind::TradeCount, 1);
+                trade.sku = Some(sku.clone());
+                trade.venue = Some("vault_retail".to_string());
+                trade.source = Some("vault".to_string());
+                trade.value_cents = *total_cents;
+                trade.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, trade);
+                let mut volume = ProgressEvent::new(ObjectiveKind::TradeVolume, 1);
+                volume.sku = Some(sku.clone());
+                volume.venue = Some("vault_retail".to_string());
+                volume.source = Some("vault".to_string());
+                volume.value_cents = *total_cents;
+                volume.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, volume);
+            }
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                profile_id,
+                "trade",
+                crate::progression::armory::XP_VAULT_TRADE,
+                now_ms,
+            );
+            crate::progression::contacts::grant_service_trust(
+                self,
+                profile_id,
+                domain::enums::ContactId::MinaPark,
+                crate::progression::contacts::TRUST_XP_VAULT_TRADE,
+                "vault_checkout",
+                now_ms,
+            );
         }
         let mut mutated_categories = std::collections::BTreeSet::new();
         for sku in mutated_skus {

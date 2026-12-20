@@ -10,14 +10,32 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use domain::content::ContentBundle;
+use domain::content::contacts::UnlockRule;
 use domain::enums::ContactId;
 use domain::money::Micro;
 
 /// Maximum contact trust level.
 pub const MAX_TRUST_LEVEL: u8 = 5;
 
-/// World-level contact definition derived from `contacts.json`.
+/// One perk declared on a contact in `contacts.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactPerkDefinition {
+    /// Trust level (1–5) that unlocks the perk.
+    pub level: u8,
+    /// Stable perk id (`fair_value_gauge`, …).
+    pub id: String,
+    /// Perk display name.
+    pub name: String,
+    /// Perk description.
+    pub description: String,
+    /// Engine feature tags this perk enables.
+    pub feature_tags: Vec<String>,
+    /// Numeric perk parameters.
+    pub params: BTreeMap<String, i64>,
+}
+
+/// World-level contact definition derived from `contacts.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContactDefinition {
     /// Stable contact id.
     pub id: ContactId,
@@ -43,6 +61,12 @@ pub struct ContactDefinition {
     /// Numeric perk parameters keyed by perk name and parameter name.
     #[serde(default)]
     pub perk_params: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Full perk definitions ordered by trust level (Task 8).
+    #[serde(default)]
+    pub perks: Vec<ContactPerkDefinition>,
+    /// Unlock conditions from `contacts.json` (`any_of` semantics).
+    #[serde(default)]
+    pub unlock: Option<UnlockRule>,
 }
 
 impl ContactDefinition {
@@ -65,6 +89,42 @@ impl ContactDefinition {
     #[must_use]
     pub fn service_level(&self, perk_name: &str) -> Option<u8> {
         self.perk_levels.get(perk_name).copied()
+    }
+
+    /// Highest unlocked perk level that carries `feature_tag`.
+    #[must_use]
+    pub fn perk_level_for_tag(&self, trust_level: u8, feature_tag: &str) -> Option<u8> {
+        self.perks
+            .iter()
+            .filter(|perk| {
+                perk.level <= trust_level && perk.feature_tags.iter().any(|tag| tag == feature_tag)
+            })
+            .map(|perk| perk.level)
+            .max()
+    }
+
+    /// Best numeric parameter among unlocked perks carrying `feature_tag`.
+    /// The highest trust level wins when several perks declare the parameter.
+    #[must_use]
+    pub fn perk_param_at_tag(
+        &self,
+        trust_level: u8,
+        feature_tag: &str,
+        param: &str,
+    ) -> Option<i64> {
+        let mut best: Option<(u8, i64)> = None;
+        for perk in &self.perks {
+            if perk.level > trust_level || !perk.feature_tags.iter().any(|tag| tag == feature_tag) {
+                continue;
+            }
+            let Some(value) = perk.params.get(param).copied() else {
+                continue;
+            };
+            if best.is_none_or(|(best_level, _)| perk.level >= best_level) {
+                best = Some((perk.level, value));
+            }
+        }
+        best.map(|(_, value)| value)
     }
 
     /// Numeric parameters for a perk unlocked at or below `trust_level`.
@@ -94,15 +154,16 @@ impl ContactDefinition {
     }
 }
 
-fn collect_contact_perks(
-    raw: Option<&serde_json::Value>,
-    contact_id: &str,
-) -> (
+type ContactPerkParts = (
     BTreeMap<String, u8>,
     BTreeMap<String, BTreeMap<String, i64>>,
-) {
+    Vec<ContactPerkDefinition>,
+);
+
+fn collect_contact_perks(raw: Option<&serde_json::Value>, contact_id: &str) -> ContactPerkParts {
     let mut levels = BTreeMap::new();
     let mut params = BTreeMap::new();
+    let mut perks_out = Vec::new();
     let Some(contact) = raw
         .and_then(|doc| doc.get("contacts"))
         .and_then(serde_json::Value::as_array)
@@ -112,10 +173,10 @@ fn collect_contact_perks(
             })
         })
     else {
-        return (levels, params);
+        return (levels, params, perks_out);
     };
     let Some(perks) = contact.get("perks").and_then(serde_json::Value::as_array) else {
-        return (levels, params);
+        return (levels, params, perks_out);
     };
     for perk in perks {
         let Some(name) = perk.get("name").and_then(serde_json::Value::as_str) else {
@@ -132,16 +193,45 @@ fn collect_contact_perks(
             .entry(name.to_string())
             .and_modify(|current| *current = (*current).min(level))
             .or_insert(level);
+        let mut perk_params = BTreeMap::new();
         if let Some(map) = perk.get("params").and_then(serde_json::Value::as_object) {
             let entry = params.entry(name.to_string()).or_default();
             for (key, value) in map {
                 if let Some(number) = value.as_i64() {
                     entry.insert(key.clone(), number);
+                    perk_params.insert(key.clone(), number);
                 }
             }
         }
+        let feature_tags = perk
+            .get("feature_tags")
+            .and_then(serde_json::Value::as_array)
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        perks_out.push(ContactPerkDefinition {
+            level,
+            id: perk
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(name)
+                .to_string(),
+            name: name.to_string(),
+            description: perk
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            feature_tags,
+            params: perk_params,
+        });
     }
-    (levels, params)
+    perks_out.sort_by_key(|perk| perk.level);
+    (levels, params, perks_out)
 }
 
 /// Returns the set of service perk names available to a contact (helper for
@@ -181,7 +271,7 @@ pub fn build_contact_definitions(
             .collect();
         thresholds.sort_by_key(|(level, _)| *level);
         let trust_thresholds = thresholds.into_iter().map(|(_, xp)| xp).collect();
-        let (perk_levels, perk_params) =
+        let (perk_levels, perk_params, perks) =
             collect_contact_perks(content.raw("contacts"), id.as_str());
         map.insert(
             id,
@@ -197,6 +287,8 @@ pub fn build_contact_definitions(
                 starts_unlocked: contact.starts_unlocked(),
                 perk_levels,
                 perk_params,
+                perks,
+                unlock: contact.unlock.clone(),
             },
         );
     }
@@ -265,6 +357,8 @@ mod tests {
             starts_unlocked: true,
             perk_levels: BTreeMap::new(),
             perk_params: BTreeMap::new(),
+            perks: Vec::new(),
+            unlock: None,
         }
     }
 

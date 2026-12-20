@@ -246,6 +246,15 @@ pub fn sku_quote(
         buyback = None;
         suspended = true;
     }
+    // Mina's Buyback Boost perk (content-driven, capped by the hard guard).
+    if let (Some(current), Some(owner)) = (buyback, owner_id) {
+        let boost_bps = crate::progression::perks::buyback_boost_bps(world, owner);
+        if boost_bps > 0 {
+            let boosted =
+                current.saturating_add(crate::valuation::mul_div_sat(current, boost_bps, 10_000));
+            buyback = Some(boosted.min(guard_cap).max(min_buyback));
+        }
+    }
     if !intake_state.accepts_buyback() || !category_state.accepts_buyback() {
         buyback = None;
     }
@@ -333,7 +342,17 @@ pub fn instance_quote(
         let reserve = base.reserve_multiplier_bps;
         let adjusted = round_bps(round_bps(premium_base, tier), reserve);
         if base.buyback_cents.is_some() {
-            buyback_cents = Some(adjusted.min(guard_cap).max(min_buyback));
+            let mut value = adjusted.min(guard_cap).max(min_buyback);
+            if let Some(owner) = owner_id {
+                let boost_bps = crate::progression::perks::buyback_boost_bps(world, owner);
+                if boost_bps > 0 {
+                    value = value
+                        .saturating_add(crate::valuation::mul_div_sat(value, boost_bps, 10_000))
+                        .min(guard_cap)
+                        .max(min_buyback);
+                }
+            }
+            buyback_cents = Some(value);
         }
     }
     Ok(VaultInstanceQuote {

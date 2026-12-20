@@ -209,6 +209,28 @@ impl crate::world::World {
                 );
             }
         }
+        {
+            use crate::progression::events::ProgressEvent;
+            use domain::enums::ObjectiveKind;
+            let knife_or_glove = self
+                .catalog
+                .sku(&output_sku)
+                .is_some_and(|meta| matches!(meta.category.as_str(), "knives" | "gloves"));
+            let mut event = ProgressEvent::new(ObjectiveKind::TradeUp, 1);
+            event.sku = Some(output_sku.clone());
+            event.source = Some("trade_up".to_string());
+            event.knife_or_glove = knife_or_glove;
+            event.value_cents = value_cents;
+            event.at_ms = Some(now_ms);
+            self.record_progress_event(profile_id, event);
+            let _ = crate::progression::armory::earn_profile_xp(
+                self,
+                profile_id,
+                "trade_up",
+                crate::progression::armory::XP_TRADE_UP,
+                now_ms,
+            );
+        }
         let _ = self.refresh_profile_inventory_fvm(profile_id);
         self.revision = self.revision.saturating_add(1);
         Ok(TradeUpResult {

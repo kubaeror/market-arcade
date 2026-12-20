@@ -115,6 +115,11 @@ impl World {
             "Starting Vault Balance",
             now_ms,
         );
+        self.progression.players.insert(
+            profile_id.clone(),
+            crate::progression::state::PlayerProgression::default(),
+        );
+        crate::progression::quests::ensure_auto_quests(self, &profile_id, now_ms);
         self.revision = self.revision.saturating_add(1);
         self.profile(&profile_id)
             .cloned()
