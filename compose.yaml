@@ -32,6 +32,13 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-vault}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vault}
       POSTGRES_DB: ${POSTGRES_DB:-vault}
+    ports:
+      # Local dev only: lets `make dev-api` reach Postgres at localhost
+      # outside the compose network. Loopback binding means the port is
+      # never exposed publicly (including on Coolify). Override DB_PORT if
+      # 5432 is taken on the host, or remove the mapping on hosts that do
+      # not need a dev database port.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:

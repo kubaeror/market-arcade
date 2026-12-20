@@ -44,10 +44,11 @@ branded placeholder built on the design tokens.
 ## Local development
 
 ```sh
-# 1. Postgres only (localhost:5432, health via pg_isready)
+# 1. Postgres only, published on loopback 127.0.0.1:5432 for step 2
+#    (never exposed publicly — Coolify/Traefik does not route it)
 make dev-db
 
-# 2. Rust API on localhost:8080 (RUST_LOG=debug)
+# 2. Rust API on localhost:8080 (RUST_LOG=debug, talks to localhost:5432)
 make dev-api
 
 # 3. Vite dev server on localhost:5173 (/api and /images proxied to :8080)
@@ -78,10 +79,11 @@ production values (secrets) live in Coolify, never in git.
 
 | Variable         | Used by | Meaning                                            |
 | ---------------- | ------- | -------------------------------------------------- |
-| `DATABASE_URL`   | api     | Postgres connection string (optional locally)      |
+| `DATABASE_URL`   | api     | Postgres connection string; `db:5432` inside compose, `localhost:5432` for `make dev-api` |
 | `OPERATOR_KEY`   | api     | Bearer token for `/api/operator/*`                 |
 | `SESSION_SECRET` | api     | HMAC key for the signed `vault_session` cookie     |
 | `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose)   |
+| `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
 
