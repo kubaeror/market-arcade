@@ -1927,16 +1927,31 @@ mint/unbox (BIG PULL flag), forged trade-up, crafted, public venue trades
 ignores `Venue::Quiet`, and Task 7 must not call another path for quiet
 settlements. First eligibility activation writes a single `activated` backfill
 marker and sets `activated_at_ms`/`backfilled` once. Existing instances that
-become eligible later are activated automatically: (a) the VAULT730 tick hook
-checks profile-owned candidate instances first, then fills the remaining
-activation budget with a deterministic round-robin cursor over at most
-`PROVENANCE_SCAN_BATCH = 256` non-owned instances per tick and at most
-`MAX_PROVENANCE_ACTIVATIONS_PER_TICK = 64` activations per tick (cursor stored
-in `VaultState.provenance_scan_after`), and (b) `GET
-/api/items/{instanceId}/pedigree` and certification execution lazily activate
-the requested instance immediately. All paths share the same idempotent
-activation helper; a lazy read that performs activation bumps `revision` and
-is persisted by the endpoint.
+become eligible later are activated automatically with bounded per-tick work:
+
+- Newly minted provenance-candidate instances (post-seed, including
+  player/container/trade-up rewards) are appended to the bounded FIFO
+  `VaultState.provenance_pending` (cap `MAX_PROVENANCE_PENDING_QUEUE = 2048`,
+  oldest dropped on overflow). Each VAULT730 tick drains at most
+  `PROVENANCE_SCAN_BATCH = 256` queued ids and may spend up to half of
+  `MAX_PROVENANCE_ACTIVATIONS_PER_TICK = 64` activations on them, so fresh
+  acquisitions are activated on the next tick while the cursor scan is not
+  starved.
+- The remaining activation budget fills a deterministic round-robin cursor
+  over the sorted inventory map (`VaultState.provenance_scan_after`): at most
+  `PROVENANCE_SCAN_BATCH = 256` instances are examined per tick and at most
+  `MAX_PROVENANCE_ACTIVATIONS_PER_TICK = 64` activated per tick. The cursor
+  advances only to the last id actually examined, so a slice cut short by the
+  activation limit resumes at the next unexamined id on the following tick.
+  Each tick is therefore O(bound), with no full-inventory or catalog scan;
+  every existing instance is examined by the cursor within
+  `ceil(N / 256)` ticks when the activation limit is not contended, and within
+  `ceil(N / 32) + ceil(pending_cap / 32)` ticks in the worst case where the
+  activation budget is saturated.
+- `GET /api/items/{instanceId}/pedigree` and certification execution lazily
+  activate the requested instance immediately, independent of the tick
+  cursors. All paths share the same idempotent activation helper; a lazy read
+  that performs activation bumps `revision` and is persisted by the endpoint.
 
 **Errors:** `404 instance_not_found`.
 

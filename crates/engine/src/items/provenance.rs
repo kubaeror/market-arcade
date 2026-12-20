@@ -6,7 +6,9 @@ mod activation;
 mod cert;
 mod types;
 
-pub use activation::{MAX_PROVENANCE_ACTIVATIONS_PER_TICK, PROVENANCE_SCAN_BATCH};
+pub use activation::{
+    MAX_PROVENANCE_ACTIVATIONS_PER_TICK, MAX_PROVENANCE_PENDING_QUEUE, PROVENANCE_SCAN_BATCH,
+};
 pub use types::*;
 
 use crate::error::WorldError;

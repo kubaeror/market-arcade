@@ -258,6 +258,17 @@ impl crate::world::World {
                 provenance: InstanceProvenance::default(),
             },
         );
+        // Newly minted provenance-candidate instances (post-seed) are queued
+        // for a prompt bounded activation check on the next vault tick. Seed
+        // stock is covered by the bounded round-robin cursor instead.
+        if self.vault.seeded && self.is_provenance_meta_candidate(sku) {
+            if self.vault.provenance_pending.len()
+                >= crate::items::provenance::MAX_PROVENANCE_PENDING_QUEUE
+            {
+                self.vault.provenance_pending.pop_front();
+            }
+            self.vault.provenance_pending.push_back(id.clone());
+        }
         Ok(id)
     }
 

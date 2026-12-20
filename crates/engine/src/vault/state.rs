@@ -1,7 +1,7 @@
 //! Serializable VAULT730 state: retail/trade-desk/house accounts, per-SKU
 //! intake state, promos, meta popularity and per-profile rolling quotas.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -346,10 +346,14 @@ pub struct VaultState {
     /// Whether deterministic initial stock has been seeded.
     #[serde(default)]
     pub seeded: bool,
-    /// Round-robin cursor (last scanned instance id) for the bounded
+    /// Round-robin cursor (last examined instance id) for the bounded
     /// provenance activation tick scan.
     #[serde(default)]
     pub provenance_scan_after: Option<String>,
+    /// Bounded FIFO of newly minted provenance-candidate instance ids pending
+    /// an activation check on the next vault tick.
+    #[serde(default)]
+    pub provenance_pending: VecDeque<String>,
     /// Next event/promo counter for deterministic scheduling.
     #[serde(default = "one")]
     pub next_event_serial: u64,
@@ -376,6 +380,7 @@ impl Default for VaultState {
             next_craft_serial: 1,
             seeded: false,
             provenance_scan_after: None,
+            provenance_pending: VecDeque::new(),
             next_event_serial: 1,
         }
     }

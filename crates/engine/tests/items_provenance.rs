@@ -516,3 +516,132 @@ fn existing_instances_auto_activate_when_fvm_crosses_threshold_once() {
         1
     );
 }
+
+#[test]
+fn provenance_tick_scan_is_bounded_and_cursor_resumes_without_skipping() {
+    use engine::items::provenance::PROVENANCE_SCAN_BATCH;
+    // Part A: activation limit reached mid-batch must not skip the remainder.
+    let (mut world, profile) = setup("CursorResume");
+    for instance in world.inventory.instances.values_mut() {
+        instance.provenance.eligible = true;
+    }
+    world.vault.provenance_pending.clear();
+    let mut new_ids = Vec::new();
+    for _ in 0..3 {
+        new_ids.push(mint(&mut world, &profile, KNIFE, 100_000));
+    }
+    // Newly minted ids are the three highest consecutive ids in the map.
+    let all_ids: Vec<String> = world.inventory.instances.keys().cloned().collect();
+    assert_eq!(&all_ids[all_ids.len() - 3..], &new_ids[..]);
+    let predecessor = all_ids[all_ids.len() - 4].clone();
+    // Clear the pending queue to exercise the cursor path directly.
+    world.vault.provenance_pending.clear();
+    world.vault.provenance_scan_after = Some(predecessor);
+    // Limit 1 activates only the first new instance; cursor must stop there,
+    // not jump to the end of the planned scan slice/wrap.
+    assert_eq!(world.refresh_provenance_tick(1), 1);
+    assert!(world.inventory.instances[&new_ids[0]].provenance.eligible);
+    assert!(!world.inventory.instances[&new_ids[1]].provenance.eligible);
+    assert!(!world.inventory.instances[&new_ids[2]].provenance.eligible);
+    assert_eq!(
+        world.vault.provenance_scan_after.as_deref(),
+        Some(new_ids[0].as_str())
+    );
+    assert_eq!(world.refresh_provenance_tick(1), 1);
+    assert!(world.inventory.instances[&new_ids[1]].provenance.eligible);
+    assert!(!world.inventory.instances[&new_ids[2]].provenance.eligible);
+    assert_eq!(
+        world.vault.provenance_scan_after.as_deref(),
+        Some(new_ids[1].as_str())
+    );
+    assert_eq!(world.refresh_provenance_tick(1), 1);
+    assert!(world.inventory.instances[&new_ids[2]].provenance.eligible);
+    assert_eq!(
+        world.vault.provenance_scan_after.as_deref(),
+        Some(new_ids[2].as_str())
+    );
+    for id in &new_ids {
+        let (entries_len, kind, activated_at) = {
+            let inst = &world.inventory.instances[id];
+            (
+                inst.provenance.entries.len(),
+                inst.provenance.entries[0].kind.clone(),
+                inst.provenance.activated_at_ms,
+            )
+        };
+        assert_eq!(entries_len, 1);
+        assert_eq!(kind, "activated");
+        assert_eq!(
+            activated_at,
+            world.instance_pedigree(id).expect("view").activated_at_ms
+        );
+    }
+
+    // Part B: each tick examines at most PROVENANCE_SCAN_BATCH instances and
+    // advances the cursor by one bounded slice; the scan is O(bound) and finds
+    // a candidate just beyond the first slice on the next tick.
+    let (mut world2, profile2) = setup("BoundedSlice");
+    for instance in world2.inventory.instances.values_mut() {
+        instance.provenance.eligible = true;
+    }
+    world2.vault.provenance_pending.clear();
+    let ids_sorted: Vec<String> = world2.inventory.instances.keys().cloned().collect();
+    let total = ids_sorted.len();
+    assert!(total > PROVENANCE_SCAN_BATCH + 2);
+    let (target_index, target_id) = ids_sorted
+        .iter()
+        .enumerate()
+        .skip(PROVENANCE_SCAN_BATCH)
+        .find_map(|(index, id)| {
+            let sku = world2.inventory.instances[id].sku.clone();
+            world2
+                .sku_is_provenance_eligible(&sku)
+                .then(|| (index, id.clone()))
+        })
+        .expect("eligible-sku seeded instance beyond first slice");
+    {
+        let target = world2
+            .inventory
+            .instances
+            .get_mut(&target_id)
+            .expect("target");
+        target.provenance.eligible = false;
+        target.provenance.activated_at_ms = None;
+        target.provenance.backfilled = false;
+        target.provenance.entries.clear();
+    }
+    let _ = profile2;
+    world2.vault.provenance_scan_after = None;
+    // First tick scans only the first bounded slice (indices 0..BATCH) and
+    // cannot reach the target beyond it; cursor stops at the last examined id.
+    assert_eq!(world2.refresh_provenance_tick(64), 0);
+    assert_eq!(
+        world2.vault.provenance_scan_after.as_deref(),
+        Some(ids_sorted[PROVENANCE_SCAN_BATCH - 1].as_str())
+    );
+    assert!(!world2.inventory.instances[&target_id].provenance.eligible);
+    // Bounded number of ticks is enough to reach every instance.
+    let max_ticks = total.div_ceil(PROVENANCE_SCAN_BATCH) + 2;
+    let mut ticks = 1usize;
+    while ticks < max_ticks && !world2.inventory.instances[&target_id].provenance.eligible {
+        let _ = world2.refresh_provenance_tick(64);
+        ticks += 1;
+    }
+    assert!(
+        world2.inventory.instances[&target_id].provenance.eligible,
+        "target at index {target_index} should activate within {max_ticks} bounded ticks (used {ticks})"
+    );
+    let target = &world2.inventory.instances[&target_id];
+    assert_eq!(target.provenance.entries.len(), 1);
+    assert_eq!(target.provenance.entries[0].kind, "activated");
+    assert!(target.provenance.activated_at_ms.is_some());
+    // Further ticks do not duplicate the activation marker.
+    world2.refresh_provenance_tick(64);
+    assert_eq!(
+        world2.inventory.instances[&target_id]
+            .provenance
+            .entries
+            .len(),
+        1
+    );
+}
