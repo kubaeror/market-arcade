@@ -1,0 +1,247 @@
+//! World configuration types and initialization from catalog/content/config.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use domain::DomainError;
+use domain::catalog::Catalog;
+use domain::content::ContentBundle;
+use domain::content::config::{DifficultyProfile, GameConfig, LockerRules};
+use domain::enums::Difficulty;
+use domain::rng::RngState;
+
+use crate::contacts::build_contact_definitions;
+use crate::error::WorldError;
+use crate::subsystems::{
+    BotsState, CreditState, LeaguesState, LotsState, MarketState, OfficeState, PredictionsState,
+    ProgressionState, QuietState, TapeState, VaultState, WorldEventsState,
+};
+
+use super::{DEFAULT_MAX_PROFILES, WORLD_SCHEMA_VERSION, World};
+
+/// Snapshot of the config anchors the world needs at runtime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldRules {
+    /// Tick length in game milliseconds.
+    pub tick_ms: i64,
+    /// Allowed online speed multipliers.
+    pub speed_presets: Vec<u64>,
+    /// Speed used when a session starts.
+    pub default_speed: u64,
+    /// Offline catch-up speed (always 1).
+    pub offline_catchup_speed: u64,
+    /// Expected heartbeat interval in real seconds.
+    pub heartbeat_seconds: u64,
+    /// Inactivity window before a session is ended, in real seconds.
+    pub inactive_end_seconds: u64,
+    /// Purchase lock duration in game milliseconds.
+    pub purchase_lock_ms: u64,
+    /// Reward/container/trade-up/armory lock duration in game milliseconds.
+    pub reward_lock_ms: u64,
+    /// Offer expiry duration in game milliseconds.
+    pub offer_expiry_ms: u64,
+    /// Default trade lock multiplier in bps.
+    pub trade_lock_multiplier_default_bps: u64,
+    /// Maximum number of non-retired profiles.
+    pub max_profiles: usize,
+    /// Per-difficulty anchors keyed by difficulty name.
+    pub difficulties: BTreeMap<String, DifficultyAnchors>,
+    /// Default locker templates and limits.
+    pub lockers: LockerRules,
+}
+
+/// Starting balances and multipliers for one difficulty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DifficultyAnchors {
+    /// Starting Market Balance in cents.
+    pub starting_market_cents: i64,
+    /// Starting Vault Balance in cents.
+    pub starting_vault_cents: i64,
+    /// Trust threshold multiplier in micro-units.
+    pub trust_multiplier_micro: i64,
+    /// Quest cash reward multiplier in micro-units.
+    pub quest_cash_reward_multiplier_micro: i64,
+}
+
+impl DifficultyAnchors {
+    fn from_profile(profile: &DifficultyProfile) -> Self {
+        Self {
+            starting_market_cents: profile.starting_market_cents,
+            starting_vault_cents: profile.starting_vault_cents,
+            trust_multiplier_micro: i64::try_from(profile.trust_threshold_multiplier_micro)
+                .unwrap_or(1_000_000),
+            quest_cash_reward_multiplier_micro: i64::try_from(
+                profile.quest_cash_reward_multiplier_micro,
+            )
+            .unwrap_or(1_000_000),
+        }
+    }
+}
+
+/// Active play session metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSession {
+    /// Session id (`s_000001_…`).
+    pub id: String,
+    /// Profile playing the session.
+    pub profile_id: String,
+    /// Real UTC start timestamp in milliseconds.
+    pub started_at_ms: i64,
+    /// Real UTC timestamp of the last heartbeat.
+    pub last_heartbeat_ms: i64,
+    /// Current online speed multiplier.
+    pub speed: u64,
+    /// Catch-up placeholder flag (Task 11 fills real catch-up).
+    #[serde(default)]
+    pub catching_up: bool,
+}
+
+/// Summary returned by [`World::advance_online_to`] and friends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TickSummary {
+    /// Number of tick boundaries crossed.
+    pub ticks: u64,
+    /// Game milliseconds advanced.
+    pub game_ms: i64,
+    /// World revision after the advance.
+    pub revision: u64,
+    /// World time after the advance.
+    pub world_time_ms: i64,
+}
+
+/// Offline catch-up summary returned on session select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatchupSummary {
+    /// Real milliseconds elapsed since the previous clock anchor.
+    pub elapsed_real_ms: i64,
+    /// Game milliseconds advanced at x1.
+    pub game_ms: i64,
+    /// Tick boundaries crossed during catch-up.
+    pub ticks: u64,
+    /// World time after catch-up.
+    pub world_time_ms: i64,
+}
+
+/// Record of the last offline catch-up stored in the snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatchupRecord {
+    /// Real milliseconds that had elapsed.
+    pub elapsed_real_ms: i64,
+    /// Game milliseconds advanced at x1.
+    pub game_ms: i64,
+    /// Ticks crossed.
+    pub ticks: u64,
+    /// Real UTC timestamp when the catch-up completed.
+    pub completed_at_ms: i64,
+    /// World time after catch-up.
+    pub world_time_ms: i64,
+}
+
+/// Result of selecting a profile session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStart {
+    /// Newly created active session.
+    pub session: ActiveSession,
+    /// Offline catch-up performed before the session started.
+    pub offline: CatchupSummary,
+}
+
+/// Result of ending a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionEnded {
+    /// Ended session id.
+    pub session_id: String,
+    /// Profile that was playing.
+    pub profile_id: String,
+}
+
+/// Builds a brand-new world from the catalog, content pack and config.
+///
+/// # Errors
+///
+/// Returns [`WorldError`] when the config is invalid or the content pack is
+/// missing one of the twelve contacts.
+pub fn initialize_new_world(
+    catalog: &Catalog,
+    content: &ContentBundle,
+    config: &GameConfig,
+    seed: u64,
+    now_ms: i64,
+) -> Result<World, WorldError> {
+    config.validate()?;
+    let tick_ms = i64::try_from(config.clock.tick_ms)
+        .ok()
+        .filter(|tick| *tick > 0)
+        .ok_or_else(|| WorldError::Domain(DomainError::InvalidConfig("invalid tick_ms".into())))?;
+    let mut difficulties = BTreeMap::new();
+    for difficulty in Difficulty::ALL {
+        let profile = config.difficulty_profile(difficulty)?;
+        difficulties.insert(
+            difficulty.as_str().to_string(),
+            DifficultyAnchors::from_profile(profile),
+        );
+    }
+    let default_speed = if config
+        .clock
+        .speed_presets
+        .contains(&config.clock.default_speed)
+    {
+        config.clock.default_speed
+    } else {
+        1
+    };
+    let rules = WorldRules {
+        tick_ms,
+        speed_presets: config.clock.speed_presets.clone(),
+        default_speed,
+        offline_catchup_speed: 1,
+        heartbeat_seconds: config.session.heartbeat_seconds,
+        inactive_end_seconds: config.session.inactive_end_seconds,
+        purchase_lock_ms: config.locks.purchase_lock_ms,
+        reward_lock_ms: config.locks.reward_lock_ms,
+        offer_expiry_ms: config.locks.offer_expiry_ms,
+        trade_lock_multiplier_default_bps: config.locks.trade_lock_multiplier_default_bps,
+        max_profiles: DEFAULT_MAX_PROFILES,
+        difficulties,
+        lockers: config.lockers.clone(),
+    };
+    let contacts = build_contact_definitions(content)?;
+    Ok(World {
+        schema_version: WORLD_SCHEMA_VERSION,
+        revision: 1,
+        seed,
+        rng: RngState::new(seed),
+        created_at_ms: now_ms,
+        world_time_ms: now_ms,
+        last_clock_real_ms: now_ms,
+        rules,
+        catalog_version: catalog.catalog_version.clone(),
+        catalog_schema_version: catalog.schema_version,
+        content_version: content.content_version.clone(),
+        profiles: Vec::new(),
+        next_profile_serial: 1,
+        next_session_serial: 1,
+        active_session: None,
+        speed: 1,
+        session_ended_at_ms: None,
+        last_catchup: None,
+        ledger: Vec::new(),
+        next_ledger_id: 1,
+        codes: BTreeMap::new(),
+        contacts,
+        ticks_processed: 0,
+        bots: BotsState::default(),
+        market: MarketState::default(),
+        vault: VaultState::default(),
+        tape: TapeState::default(),
+        quiet: QuietState::default(),
+        lots: LotsState::default(),
+        progression: ProgressionState::default(),
+        world_events: WorldEventsState::default(),
+        leagues: LeaguesState::default(),
+        predictions: PredictionsState::default(),
+        credit: CreditState::default(),
+        office: OfficeState::default(),
+    })
+}

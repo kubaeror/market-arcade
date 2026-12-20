@@ -6,9 +6,26 @@
 //! reproducible from `(seed, commands)`.
 //!
 //! Every state change goes through a pure engine operation that returns a
-//! structured result; the server never mutates state directly. The server also
-//! only ever sees this crate's public API, which keeps a later split into a
-//! separate process mechanical.
-//!
-//! The `World` type and its systems arrive in Task 4 and later tasks; this
-//! crate is intentionally an empty shell until then.
+//! structured result; the server never mutates state directly. Task 4 ships
+//! the world skeleton: profiles, single active session, virtual clock and
+//! offline catch-up, contact catalogue, append-only ledger, operator codes,
+//! and placeholder subsystem structs that later tasks extend with serde
+//! defaults.
+
+pub mod codes;
+pub mod contacts;
+pub mod error;
+pub mod ledger;
+pub mod profile;
+pub mod sim;
+pub mod subsystems;
+pub mod world;
+
+pub use codes::{Code, CodeRedeemOutcome, NewCode};
+pub use error::WorldError;
+pub use ledger::{LedgerEntry, LedgerKind};
+pub use profile::{Avatar, Balances, Profile, compute_net_worth_basic};
+pub use world::{
+    ActiveSession, CatchupRecord, CatchupSummary, SessionEnded, SessionStart, TickSummary, World,
+    WorldRules, initialize_new_world,
+};

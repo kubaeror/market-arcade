@@ -1,0 +1,270 @@
+//! The single persistent game world: profiles, sessions, virtual clock,
+//! ledger, codes, contact catalogue and placeholder subsystem state.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use domain::DomainError;
+use domain::enums::ContactId;
+use domain::rng::RngState;
+
+use crate::codes::Code;
+use crate::contacts::ContactDefinition;
+use crate::error::WorldError;
+use crate::ledger::LedgerEntry;
+use crate::profile::Profile;
+use crate::subsystems::{
+    BotsState, CreditState, LeaguesState, LotsState, MarketState, OfficeState, PredictionsState,
+    ProgressionState, QuietState, TapeState, VaultState, WorldEventsState,
+};
+
+mod codes;
+mod init;
+mod profiles;
+mod session;
+
+pub use init::*;
+
+/// Current snapshot schema version.
+pub const WORLD_SCHEMA_VERSION: u32 = 1;
+/// Default maximum number of non-retired profiles.
+pub const DEFAULT_MAX_PROFILES: usize = 12;
+
+/// The single persistent game world.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct World {
+    /// Snapshot schema version.
+    pub schema_version: u32,
+    /// Monotonic mutation counter (optimistic persistence version).
+    pub revision: u64,
+    /// Master world seed.
+    pub seed: u64,
+    /// RNG state derived from the seed.
+    pub rng: RngState,
+    /// Real UTC world creation timestamp in milliseconds.
+    pub created_at_ms: i64,
+    /// Virtual world time in milliseconds.
+    pub world_time_ms: i64,
+    /// Real UTC timestamp corresponding to the last clock update.
+    pub last_clock_real_ms: i64,
+    /// Runtime rules snapshotted from config.
+    pub rules: WorldRules,
+    /// Catalog semantic version at world creation/last reset.
+    pub catalog_version: String,
+    /// Catalog schema version.
+    pub catalog_schema_version: u32,
+    /// Content semantic version at world creation/last reset.
+    pub content_version: String,
+    /// All profiles, including retired ones (kept for history).
+    pub profiles: Vec<Profile>,
+    /// Next profile serial number.
+    pub next_profile_serial: u64,
+    /// Next session serial number.
+    pub next_session_serial: u64,
+    /// Single active session, if any.
+    pub active_session: Option<ActiveSession>,
+    /// Current world speed (1 when no session is active).
+    #[serde(default = "speed_one")]
+    pub speed: u64,
+    /// Real UTC timestamp when the last session ended.
+    #[serde(default)]
+    pub session_ended_at_ms: Option<i64>,
+    /// Most recent offline catch-up record.
+    #[serde(default)]
+    pub last_catchup: Option<CatchupRecord>,
+    /// Append-only bounded ledger tail.
+    #[serde(default)]
+    pub ledger: Vec<LedgerEntry>,
+    /// Next ledger entry id.
+    #[serde(default = "serial_one")]
+    pub next_ledger_id: u64,
+    /// Operator voucher codes keyed by normalized code.
+    #[serde(default)]
+    pub codes: BTreeMap<String, Code>,
+    /// Contact catalogue derived from `contacts.json`.
+    #[serde(default)]
+    pub contacts: BTreeMap<ContactId, ContactDefinition>,
+    /// Total ticks processed since world creation.
+    #[serde(default)]
+    pub ticks_processed: u64,
+    /// Bot subsystem placeholder.
+    #[serde(default)]
+    pub bots: BotsState,
+    /// Market subsystem placeholder.
+    #[serde(default)]
+    pub market: MarketState,
+    /// VAULT730 subsystem placeholder.
+    #[serde(default)]
+    pub vault: VaultState,
+    /// Global Tape / MIB placeholder.
+    #[serde(default)]
+    pub tape: TapeState,
+    /// Quiet Desk placeholder.
+    #[serde(default)]
+    pub quiet: QuietState,
+    /// Lot House placeholder.
+    #[serde(default)]
+    pub lots: LotsState,
+    /// Progression placeholder.
+    #[serde(default)]
+    pub progression: ProgressionState,
+    /// World events placeholder.
+    #[serde(default)]
+    pub world_events: WorldEventsState,
+    /// Leagues placeholder.
+    #[serde(default)]
+    pub leagues: LeaguesState,
+    /// Predictions placeholder.
+    #[serde(default)]
+    pub predictions: PredictionsState,
+    /// Credit placeholder.
+    #[serde(default)]
+    pub credit: CreditState,
+    /// Office placeholder.
+    #[serde(default)]
+    pub office: OfficeState,
+}
+
+const fn speed_one() -> u64 {
+    1
+}
+
+const fn serial_one() -> u64 {
+    1
+}
+
+impl World {
+    /// Whether `speed` is an allowed online preset.
+    #[must_use]
+    pub fn is_allowed_speed(&self, speed: u64) -> bool {
+        self.rules.speed_presets.contains(&speed)
+    }
+
+    /// Looks up a profile by id.
+    #[must_use]
+    pub fn profile(&self, profile_id: &str) -> Option<&Profile> {
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+    }
+
+    /// Looks up a mutable profile by id.
+    #[must_use]
+    pub fn profile_mut(&mut self, profile_id: &str) -> Option<&mut Profile> {
+        self.profiles
+            .iter_mut()
+            .find(|profile| profile.id == profile_id)
+    }
+
+    /// Number of non-retired profiles.
+    #[must_use]
+    pub fn active_profile_count(&self) -> usize {
+        self.profiles
+            .iter()
+            .filter(|profile| !profile.retired)
+            .count()
+    }
+
+    /// Profile currently playing, if any.
+    #[must_use]
+    pub fn active_profile(&self) -> Option<&Profile> {
+        let session = self.active_session.as_ref()?;
+        self.profile(&session.profile_id)
+    }
+
+    /// − debt).
+    #[must_use]
+    pub fn net_worth_cents(&self, profile_id: &str) -> Option<i64> {
+        self.profile(profile_id).map(Profile::net_worth_cents)
+    }
+
+    /// Serializes the world into a JSON snapshot value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Snapshot`] when serialization fails.
+    pub fn to_snapshot_value(&self) -> Result<Value, WorldError> {
+        serde_json::to_value(self).map_err(|err| WorldError::Snapshot(err.to_string()))
+    }
+
+    /// Decodes a snapshot value, applying the schema migration hook first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Domain`] with
+    /// [`DomainError::UnsupportedSchema`] for future versions, or
+    /// [`WorldError::Snapshot`] when the payload is malformed or has no
+    /// migration path.
+    pub fn from_snapshot_value(value: Value) -> Result<Self, WorldError> {
+        let migrated = migrate_snapshot(value)?;
+        serde_json::from_value(migrated).map_err(|err| WorldError::Snapshot(err.to_string()))
+    }
+}
+
+/// Snapshot schema migration hook.
+///
+/// Task 4 ships schema version 1. Future tasks bump
+/// [`WORLD_SCHEMA_VERSION`] and add step migrations here; older snapshots are
+/// upgraded in order, newer ones are rejected.
+///
+/// # Errors
+///
+/// Returns [`WorldError::Domain`] with [`DomainError::UnsupportedSchema`] when
+/// the snapshot is newer than this build, or [`WorldError::Snapshot`] when the
+/// version is missing or has no migration path.
+pub fn migrate_snapshot(value: Value) -> Result<Value, WorldError> {
+    let version = value
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .and_then(|raw| u32::try_from(raw).ok())
+        .unwrap_or(0);
+    if version == WORLD_SCHEMA_VERSION {
+        return Ok(value);
+    }
+    if version > WORLD_SCHEMA_VERSION {
+        return Err(WorldError::Domain(DomainError::UnsupportedSchema {
+            found: version,
+            supported: WORLD_SCHEMA_VERSION,
+        }));
+    }
+    if version == 0 {
+        return Err(WorldError::Snapshot(
+            "snapshot is missing schema_version".to_string(),
+        ));
+    }
+    Err(WorldError::Snapshot(format!(
+        "no migration path from schema version {version}"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_MAX_PROFILES, WORLD_SCHEMA_VERSION, World};
+    use crate::error::WorldError;
+    use domain::DomainError;
+
+    #[test]
+    fn migration_rejects_newer_and_missing_versions() {
+        let newer = serde_json::json!({ "schema_version": WORLD_SCHEMA_VERSION + 1 });
+        let err = super::migrate_snapshot(newer).unwrap_err();
+        assert!(matches!(
+            err,
+            WorldError::Domain(DomainError::UnsupportedSchema { .. })
+        ));
+        let missing = serde_json::json!({});
+        assert!(matches!(
+            super::migrate_snapshot(missing).unwrap_err(),
+            WorldError::Snapshot(_)
+        ));
+        let current = serde_json::json!({ "schema_version": WORLD_SCHEMA_VERSION });
+        assert!(super::migrate_snapshot(current).is_ok());
+    }
+
+    #[test]
+    fn profile_limit_constant_is_twelve() {
+        assert_eq!(DEFAULT_MAX_PROFILES, 12);
+        let _ = std::mem::size_of::<World>();
+    }
+}

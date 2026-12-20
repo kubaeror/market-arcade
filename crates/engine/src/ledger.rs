@@ -1,0 +1,94 @@
+//! Append-only cash ledger and external-inflow classification.
+//!
+//! Every movement of money records one [`LedgerEntry`]. Entries are never
+//! edited; the world keeps a bounded tail of the most recent entries to keep
+//! snapshots compact while preserving a monotonic id for auditing.
+
+use serde::{Deserialize, Serialize};
+
+use domain::Wallet;
+
+/// Maximum number of ledger entries retained in the world snapshot.
+pub const MAX_LEDGER_ENTRIES: usize = 5_000;
+
+/// Classification of a cash movement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerKind {
+    /// Starting balances granted at profile creation.
+    StartingBalance,
+    /// Operator code redeemed by the profile.
+    CodeRedeem,
+    /// Cash reward from a quest, mission or contract.
+    QuestCashReward,
+    /// External flow (bot income, house recapitalization, contact stipend).
+    ExternalFlow,
+    /// Market trade settlement.
+    MarketSettlement,
+    /// VAULT730 purchase.
+    VaultPurchase,
+    /// VAULT730 buyback.
+    VaultBuyback,
+    /// Exchange settlement.
+    ExchangeSettlement,
+    /// Wanted Board settlement.
+    WantedSettlement,
+    /// OTC block trade settlement.
+    OtcSettlement,
+    /// Quiet Desk settlement.
+    QuietSettlement,
+    /// Lot House settlement.
+    LotSettlement,
+    /// Fee charged by a platform.
+    Fee,
+    /// Operator adjustment.
+    Adjustment,
+    /// Any other movement.
+    Other,
+}
+
+impl LedgerKind {
+    /// Whether this movement is an external inflow (starting balances, codes,
+    /// cash rewards and external flows). External inflows are excluded from
+    /// trading P&L and ROI by design §5.6.
+    #[must_use]
+    pub const fn is_external_inflow(self) -> bool {
+        matches!(
+            self,
+            Self::StartingBalance | Self::CodeRedeem | Self::QuestCashReward | Self::ExternalFlow
+        )
+    }
+}
+
+/// One append-only ledger entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    /// Monotonic entry id (1-based).
+    pub id: u64,
+    /// Real UTC timestamp in milliseconds.
+    pub at_ms: i64,
+    /// World virtual time in milliseconds.
+    pub world_time_ms: i64,
+    /// Profile the entry belongs to.
+    pub profile_id: String,
+    /// Wallet that moved.
+    pub wallet: Wallet,
+    /// Signed amount in cents (positive credit, negative debit).
+    pub amount_cents: i64,
+    /// Balance of the wallet after the movement.
+    pub balance_after_cents: i64,
+    /// Movement classification.
+    pub kind: LedgerKind,
+    /// Optional reference (code, trade id, quest id, …).
+    pub reference: Option<String>,
+    /// Short human-readable note.
+    pub note: String,
+}
+
+impl LedgerEntry {
+    /// Whether this entry is classified as an external inflow.
+    #[must_use]
+    pub const fn is_external_inflow(&self) -> bool {
+        self.kind.is_external_inflow()
+    }
+}

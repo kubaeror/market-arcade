@@ -1,0 +1,418 @@
+//! Player profiles inside the shared world.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use domain::enums::{ContactId, Difficulty, Wallet};
+use domain::money::Money;
+
+use crate::contacts::ContactTrustState;
+use crate::error::WorldError;
+
+/// Maximum trimmed profile name length in characters.
+pub const MAX_NAME_CHARS: usize = 24;
+/// Maximum journal entries retained per profile.
+pub const MAX_JOURNAL_ENTRIES: usize = 200;
+/// Maximum notifications retained per profile.
+pub const MAX_NOTIFICATIONS: usize = 100;
+
+/// Palette used to derive a default avatar color from the profile name.
+const AVATAR_PALETTE: [&str; 8] = [
+    "#2e5d8f", "#3aa17e", "#c9a227", "#8b5a2b", "#7c5cbf", "#c0563e", "#2b7a8c", "#a34d7a",
+];
+
+/// Profile avatar: 1–2 uppercase initials and a `#rrggbb` color.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Avatar {
+    /// Initials displayed in the avatar circle.
+    pub initials: String,
+    /// `#rrggbb` background color.
+    pub color: String,
+}
+
+impl Avatar {
+    /// Validates and normalizes an avatar.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidAvatar`] when initials are empty, longer
+    /// than two characters or not alphanumeric, or the color is not `#rrggbb`.
+    pub fn validated(initials: &str, color: &str) -> Result<Self, WorldError> {
+        let initials = initials.trim().to_uppercase();
+        let char_count = initials.chars().count();
+        if char_count == 0 || char_count > 2 || !initials.chars().all(char::is_alphanumeric) {
+            return Err(WorldError::InvalidAvatar(
+                "initials must be 1-2 alphanumeric characters".to_string(),
+            ));
+        }
+        let color = color.trim().to_lowercase();
+        let valid_color = color.len() == 7
+            && color.starts_with('#')
+            && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if !valid_color {
+            return Err(WorldError::InvalidAvatar(
+                "color must be in #rrggbb format".to_string(),
+            ));
+        }
+        Ok(Self { initials, color })
+    }
+
+    /// Derives a deterministic avatar from the profile name.
+    #[must_use]
+    pub fn derived_from_name(name: &str) -> Self {
+        let words: Vec<&str> = name.split_whitespace().collect();
+        let mut initials: String = words
+            .iter()
+            .take(2)
+            .filter_map(|word| word.chars().next())
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_uppercase();
+        if initials.is_empty() {
+            initials = name
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .take(2)
+                .collect::<String>()
+                .to_uppercase();
+        }
+        if initials.is_empty() {
+            initials = "V7".to_string();
+        }
+        let hash = fnv1a(name.trim().to_lowercase().as_bytes());
+        let index = usize::try_from(hash % AVATAR_PALETTE.len() as u64).unwrap_or(0);
+        let color = AVATAR_PALETTE[index];
+        Self {
+            initials,
+            color: color.to_string(),
+        }
+    }
+}
+
+/// Both wallet balances in integer USD cents. Balances never go negative.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Balances {
+    /// Market Balance in cents.
+    pub market_cents: i64,
+    /// Vault Balance in cents.
+    pub vault_cents: i64,
+}
+
+impl Balances {
+    /// Balance of `wallet`.
+    #[must_use]
+    pub const fn get(self, wallet: Wallet) -> i64 {
+        match wallet {
+            Wallet::Market => self.market_cents,
+            Wallet::Vault => self.vault_cents,
+        }
+    }
+
+    /// Mutable reference to the balance of `wallet`.
+    pub fn get_mut(&mut self, wallet: Wallet) -> &mut i64 {
+        match wallet {
+            Wallet::Market => &mut self.market_cents,
+            Wallet::Vault => &mut self.vault_cents,
+        }
+    }
+
+    /// Sum of both wallets (checked).
+    #[must_use]
+    pub const fn checked_total(self) -> Option<i64> {
+        match self.market_cents.checked_add(self.vault_cents) {
+            Some(total) => Some(total),
+            None => None,
+        }
+    }
+}
+
+/// One journal entry shown in the profile history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalEntry {
+    /// Per-profile monotonic id.
+    pub id: u64,
+    /// Real UTC timestamp in milliseconds.
+    pub at_ms: i64,
+    /// World time in milliseconds.
+    pub world_time_ms: i64,
+    /// Entry kind (`profile_created`, `code_redeemed`, …).
+    pub kind: String,
+    /// Plain-text message.
+    pub text: String,
+}
+
+/// One in-game notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    /// Per-profile monotonic id.
+    pub id: u64,
+    /// Real UTC timestamp in milliseconds.
+    pub at_ms: i64,
+    /// World time in milliseconds.
+    pub world_time_ms: i64,
+    /// Notification kind (`code_redeemed`, `session_ended`, …).
+    pub kind: String,
+    /// Short title.
+    pub title: String,
+    /// Body text.
+    pub message: String,
+    /// Whether the profile has read it.
+    pub read: bool,
+}
+
+/// A locker instance owned by a profile (defaults are created up front).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Locker {
+    /// Stable locker id (`locker_1`, …).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Icon key.
+    pub icon: String,
+    /// `#rrggbb` accent color.
+    pub color: String,
+}
+
+/// Player profile inside the shared world.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    /// Stable profile id (`p_0001`).
+    pub id: String,
+    /// Display name (trimmed, 1–24 characters).
+    pub name: String,
+    /// Avatar initials and color.
+    pub avatar: Avatar,
+    /// Difficulty chosen at creation; immutable.
+    pub difficulty: Difficulty,
+    /// Real UTC creation timestamp in milliseconds.
+    pub created_at_ms: i64,
+    /// Real UTC timestamp of the last session start/end.
+    #[serde(default)]
+    pub last_played_at_ms: Option<i64>,
+    /// Soft-delete marker set by operator retire.
+    #[serde(default)]
+    pub retired: bool,
+    /// Real UTC retirement timestamp.
+    #[serde(default)]
+    pub retired_at_ms: Option<i64>,
+    /// Available wallet balances.
+    pub balances: Balances,
+    /// Funds held in escrow (counted in net worth; Task 5+ fills it).
+    #[serde(default)]
+    pub escrow: Balances,
+    /// Cached FVM of owned inventory (Task 6 keeps this updated).
+    #[serde(default)]
+    pub inventory_fvm_cents: i64,
+    /// Outstanding credit principal plus accrued interest (Task 10).
+    #[serde(default)]
+    pub debt_cents: i64,
+    /// Cumulative external inflows (starting balances, codes, cash rewards).
+    #[serde(default)]
+    pub external_inflow_cents: i64,
+    /// Free-form UI/notification settings.
+    #[serde(default)]
+    pub settings: BTreeMap<String, Value>,
+    /// Story/world flags set by quests and choices.
+    #[serde(default)]
+    pub flags: BTreeSet<String>,
+    /// Bounded journal of notable events.
+    #[serde(default)]
+    pub journal: Vec<JournalEntry>,
+    /// Earned title ids.
+    #[serde(default)]
+    pub titles: Vec<String>,
+    /// Earned achievement ids.
+    #[serde(default)]
+    pub achievements: BTreeSet<String>,
+    /// Bounded recent notifications.
+    #[serde(default)]
+    pub notifications: Vec<Notification>,
+    /// Per-contact trust state initialized from content.
+    #[serde(default)]
+    pub contacts: BTreeMap<ContactId, ContactTrustState>,
+    /// Owned lockers (defaults created at profile creation).
+    #[serde(default)]
+    pub lockers: Vec<Locker>,
+    /// Auto-file rules (Task 6).
+    #[serde(default)]
+    pub auto_file_rules: Vec<Value>,
+    /// Per-profile journal/notification id counter.
+    #[serde(default = "one")]
+    pub next_entry_id: u64,
+}
+
+const fn one() -> u64 {
+    1
+}
+
+impl Profile {
+    /// Validates and trims a profile name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidName`] when the trimmed name is empty,
+    /// longer than [`MAX_NAME_CHARS`] characters or contains control
+    /// characters.
+    pub fn validate_name(raw: &str) -> Result<String, WorldError> {
+        let trimmed = raw.trim();
+        let count = trimmed.chars().count();
+        if count == 0 {
+            return Err(WorldError::InvalidName(
+                "name must not be empty".to_string(),
+            ));
+        }
+        if count > MAX_NAME_CHARS {
+            return Err(WorldError::InvalidName(format!(
+                "name must be at most {MAX_NAME_CHARS} characters"
+            )));
+        }
+        if trimmed.chars().any(char::is_control) {
+            return Err(WorldError::InvalidName(
+                "name must not contain control characters".to_string(),
+            ));
+        }
+        Ok(trimmed.to_string())
+    }
+
+    /// Balance of `wallet` in cents.
+    #[must_use]
+    pub const fn balance(&self, wallet: Wallet) -> i64 {
+        self.balances.get(wallet)
+    }
+
+    /// Basic net worth: available wallets + escrow + placeholder inventory
+    /// value − debt. Task 6 replaces the inventory placeholder with real FVM.
+    #[must_use]
+    pub fn net_worth_cents(&self) -> i64 {
+        let parts = [
+            self.balances.market_cents,
+            self.balances.vault_cents,
+            self.escrow.market_cents,
+            self.escrow.vault_cents,
+            self.inventory_fvm_cents,
+            self.debt_cents.saturating_neg(),
+        ];
+        parts.into_iter().fold(0i64, i64::saturating_add)
+    }
+
+    /// Basic net worth as [`Money`].
+    #[must_use]
+    pub fn net_worth(&self) -> Money {
+        Money::from_cents(self.net_worth_cents())
+    }
+
+    /// Whether the profile can be selected and act in the world.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        !self.retired
+    }
+
+    /// Appends a bounded journal entry.
+    pub fn push_journal(&mut self, at_ms: i64, world_time_ms: i64, kind: &str, text: &str) -> u64 {
+        let id = self.next_entry_id;
+        self.next_entry_id = self.next_entry_id.saturating_add(1);
+        self.journal.push(JournalEntry {
+            id,
+            at_ms,
+            world_time_ms,
+            kind: kind.to_string(),
+            text: text.to_string(),
+        });
+        if self.journal.len() > MAX_JOURNAL_ENTRIES {
+            let overflow = self.journal.len() - MAX_JOURNAL_ENTRIES;
+            self.journal.drain(0..overflow);
+        }
+        id
+    }
+
+    /// Appends a bounded notification.
+    pub fn push_notification(
+        &mut self,
+        at_ms: i64,
+        world_time_ms: i64,
+        kind: &str,
+        title: &str,
+        message: &str,
+    ) -> u64 {
+        let id = self.next_entry_id;
+        self.next_entry_id = self.next_entry_id.saturating_add(1);
+        self.notifications.push(Notification {
+            id,
+            at_ms,
+            world_time_ms,
+            kind: kind.to_string(),
+            title: title.to_string(),
+            message: message.to_string(),
+            read: false,
+        });
+        if self.notifications.len() > MAX_NOTIFICATIONS {
+            let overflow = self.notifications.len() - MAX_NOTIFICATIONS;
+            self.notifications.drain(0..overflow);
+        }
+        id
+    }
+}
+
+/// Basic net worth helper matching design §5.5 for the Task 4 skeleton
+/// (wallets + escrow + placeholder inventory value − debt).
+#[must_use]
+pub fn compute_net_worth_basic(profile: &Profile) -> Money {
+    profile.net_worth()
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Avatar, Balances, MAX_NAME_CHARS, Profile};
+    use domain::Wallet;
+
+    #[test]
+    fn name_validation_trims_and_bounds() {
+        assert_eq!(Profile::validate_name("  Kuba  ").unwrap(), "Kuba");
+        assert!(Profile::validate_name("").is_err());
+        assert!(Profile::validate_name("   ").is_err());
+        assert!(Profile::validate_name("line\nbreak").is_err());
+        let max = "a".repeat(MAX_NAME_CHARS);
+        assert!(Profile::validate_name(&max).is_ok());
+        let too_long = "a".repeat(MAX_NAME_CHARS + 1);
+        assert!(Profile::validate_name(&too_long).is_err());
+    }
+
+    #[test]
+    fn avatar_validation_and_derivation() {
+        let avatar = Avatar::validated("kv", "#AABBCC").unwrap();
+        assert_eq!(avatar.initials, "KV");
+        assert_eq!(avatar.color, "#aabbcc");
+        assert!(Avatar::validated("", "#aabbcc").is_err());
+        assert!(Avatar::validated("ABC", "#aabbcc").is_err());
+        assert!(Avatar::validated("A!", "#aabbcc").is_err());
+        assert!(Avatar::validated("KV", "aabbcc").is_err());
+        assert!(Avatar::validated("KV", "#aabbc").is_err());
+        assert!(Avatar::validated("KV", "#aabbcg").is_err());
+
+        let derived = Avatar::derived_from_name("Mara Voss");
+        assert_eq!(derived.initials, "MV");
+        assert_eq!(derived, Avatar::derived_from_name("mara voss"));
+        let single = Avatar::derived_from_name("Kuba");
+        assert_eq!(single.initials, "K");
+    }
+
+    #[test]
+    fn balances_and_net_worth() {
+        let mut balances = Balances::default();
+        *balances.get_mut(Wallet::Market) = 1000;
+        *balances.get_mut(Wallet::Vault) = 500;
+        assert_eq!(balances.get(Wallet::Market), 1000);
+        assert_eq!(balances.checked_total(), Some(1500));
+    }
+}
