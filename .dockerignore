@@ -1,0 +1,24 @@
+# Docker build contexts: repository root (api) and root for web too.
+.git
+.github
+.superpowers
+.worktrees
+.gitignore
+.env
+.env.*
+!.env.example
+
+# Rust build artifacts
+target/
+**/target/
+
+# Node
+node_modules/
+**/node_modules/
+
+# Local runtime data (mounted read-only at /data in compose)
+data/
+
+# Docs and scratch (not needed inside images)
+docs/
+*.md

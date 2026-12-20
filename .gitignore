@@ -25,3 +25,8 @@ worktrees/
 .cargo/
 .vite/
 *.tsbuildinfo
+
+# transient importer/download caches (Task 2+)
+data/.cache/
+data/downloads/
+
