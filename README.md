@@ -13,10 +13,35 @@ and can be sped up (x1–x1000) while you are online.
 
 ## Status
 
-Task 1 (workspace, tooling and deployment skeleton) is complete: the monorepo
-builds, tests and boots with the target container topology. `GET /api/health`
-is the only API endpoint; game code arrives in Tasks 4+. The web app shows a
-branded placeholder built on the design tokens.
+Tasks 1–2 are complete: the monorepo builds, tests and boots with the target
+container topology, and the curated VAULT730 catalog is committed under
+`data/` (153 real CS2 base items, 1,233 SKUs including wear/edition variants,
+14 containers with explicit 10,000-bps drop tables, cached images and
+`docs/CATALOG.md`). `GET /api/health` is still the only API endpoint; game
+code arrives in Tasks 4+. The web app shows a branded placeholder built on the
+design tokens.
+
+### Catalog tooling
+
+```sh
+# Validate the committed catalog schema, references, odds and images
+cargo run -p importer -- validate --data-dir data
+make validate-catalog
+
+# Rebuild data/catalog.json, data/images/ and docs/CATALOG.md
+# (network is used only by this developer tool, never at runtime)
+cargo run -p importer -- import-catalog --data-dir data --docs-dir docs
+cargo run -p importer -- import-catalog --source-dir /path/to/csgo-api/en --offline
+```
+
+`import-catalog` consumes the seven ByMykel/CSGO-API English datasets
+(`skins.json`, `skins_not_grouped.json`, `stickers.json`, `crates.json`,
+`keys.json`, `collectibles.json`, `collections.json`), applies the curated
+launch selection in `crates/importer/src/selection.rs`, computes deterministic
+integer-cent seed prices, downloads/verifies images (falling back to an
+original SVG placeholder), and writes the docs. See `docs/CATALOG.md` for the
+exact JSON schema, counts, odds policy, pricing heuristics and validation
+invariants.
 
 ## Architecture (summary of the §0.3 rulings)
 
@@ -67,7 +92,7 @@ make down
 Verification:
 
 ```sh
-make test      # cargo test --workspace + npm test (Vitest)
+make test      # cargo test --workspace + importer validate + npm test (Vitest)
 make lint      # cargo fmt --check + clippy -D warnings + typecheck + oxlint
 make build     # release build of workspace + web bundle
 ```
@@ -94,9 +119,11 @@ crates/domain        Pure types, config loading (zero I/O)
 crates/engine        Deterministic game systems (no HTTP/DB)
 crates/persistence   Postgres snapshot store, migrations
 crates/server        Axum REST + SSE transport, sessions
-crates/importer      Catalog/content tooling (placeholder CLI for now)
+crates/importer      Catalog/content CLI: import-catalog, image cache, validator, docs generator
+crates/importer/src/builder/...  Curated item/SKU/drop-table builders
+crates/importer/tests/           Builder, image, drop-table and negative validator tests
 web/                 React 19 + TypeScript + Vite + Tailwind v4
-data/                Catalog/content JSON + images (importer output)
+data/                Committed catalog.json + images/ (+ Task 3 content JSON)
 docs/                API.md, CATALOG.md, CONTENT.md (grow per task)
 compose.yaml         api + db + web topology
 Caddyfile            Edge proxy: SPA, /api/*, /events, /images/*
@@ -114,10 +141,16 @@ deployment are automated in Task 18.
 
 ## Data and attribution
 
-- CS2 item names, categories and images © **Valve**. Used in a private,
-  non-commercial fan project with no affiliation to Valve or CS.MONEY.
-- Catalog source data by **ByMykel/CSGO-API** (MIT license).
+- CS2 item names, categories, rarities and images © **Valve**. Used in a
+  private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
+- Catalog source datasets by **ByMykel/CSGO-API** (<https://github.com/ByMykel/CSGO-API>),
+  **MIT license**. The committed `data/catalog.json` records the source file
+  list, snapshot SHA-256 and generation timestamp; `data/images/` caches the
+  original item images and an original VAULT730 SVG placeholder.
 - “Steam Price” is VAULT730's *simulated* reference price — not the Steam
   Community Market price. All prices, balances and odds in the game are
-  simulated integers computed by the engine.
+  simulated integers computed by the engine. Seed prices are deterministic
+  heuristics documented in `docs/CATALOG.md`, not live market data. Runtime
+  servers load the committed JSON and images locally and never call external
+  item or price APIs.
 - Original branding, logo, typography, copy and component design.

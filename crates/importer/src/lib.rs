@@ -1,0 +1,26 @@
+//! VAULT730 catalog importer, image cache, documentation generator, and validator.
+//!
+//! The crate is split into focused modules:
+//! - [`source`]: ByMykel/CSGO-API dataset deserialization (integer micro-floats)
+//! - [`fetch`]: bounded HTTP downloads, cache, and snapshot hashing
+//! - [`selection`]: curated launch selection and catalog categories
+//! - [`pricing`]: deterministic integer seed-price heuristics and tiers
+//! - [`drop_tables`]: realistic container odds (bps summing to 10 000)
+//! - [`builder`]: source + selection → catalog model
+//! - [`images`]: verified image caching and original SVG placeholder
+//! - [`validate`]: catalog/image invariant validator
+//! - [`docs`]: `docs/CATALOG.md` generator
+//! - [`import`]: `import-catalog` orchestration
+
+pub mod builder;
+pub mod docs;
+pub mod drop_tables;
+pub mod fetch;
+pub mod images;
+pub mod import;
+pub mod model;
+pub mod pricing;
+pub mod selection;
+pub mod source;
+pub mod text;
+pub mod validate;

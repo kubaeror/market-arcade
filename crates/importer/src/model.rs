@@ -1,0 +1,267 @@
+//! Serializable catalog schema written to `data/catalog.json`.
+//!
+//! Field names are part of the contract documented in `docs/CATALOG.md` and
+//! consumed by the domain/engine/server crates. Money is integer USD cents,
+//! probabilities are integer basis points summing to 10 000 per drop table,
+//! and floats are integer micro-units (`1_000_000` = `1.0`).
+
+use serde::{Deserialize, Serialize};
+
+/// Version of the JSON schema described by this module.
+pub const SCHEMA_VERSION: u32 = 1;
+/// Semantic version of the curated catalog data set.
+pub const CATALOG_VERSION: &str = "1.0.0";
+/// Wear codes used in SKU ids, ordered from best to worst condition.
+pub const WEAR_CODES: [&str; 5] = ["fn", "mw", "ft", "ww", "bs"];
+/// Edition codes used in SKU ids, ordered Normal, `StatTrak`, Souvenir.
+pub const EDITION_CODES: [&str; 3] = ["normal", "stattrak", "souvenir"];
+/// Highest allowed float in micro-units.
+pub const FLOAT_MICRO_MAX: i64 = 1_000_000;
+/// Basis points denominator for probabilities and multipliers.
+pub const BPS_DENOMINATOR: i64 = 10_000;
+
+/// Global rarity sort tier; higher is rarer. Custom/unknown ids return `None`.
+#[must_use]
+pub fn rarity_tier(rarity_id: &str) -> Option<i64> {
+    match rarity_id {
+        "rarity_common" => Some(0),
+        "rarity_common_weapon" => Some(1),
+        "rarity_uncommon_weapon" => Some(2),
+        "rarity_rare" | "rarity_rare_weapon" => Some(3),
+        "rarity_mythical" | "rarity_mythical_weapon" => Some(4),
+        "rarity_legendary" | "rarity_legendary_weapon" => Some(5),
+        "rarity_ancient" | "rarity_ancient_weapon" => Some(6),
+        "rarity_contraband" | "rarity_contraband_weapon" => Some(7),
+        _ => None,
+    }
+}
+
+/// Top-level `data/catalog.json` document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catalog {
+    /// Schema version; currently [`SCHEMA_VERSION`].
+    pub schema_version: u32,
+    /// Curated data version for cache busting / snapshot migration.
+    pub catalog_version: String,
+    /// RFC 3339 UTC timestamp supplied to the importer.
+    pub generated_at: String,
+    /// Game described by the catalog.
+    pub game: String,
+    /// Currency code; always `USD`.
+    pub currency: String,
+    /// Unit of price fields; always `usd_cents`.
+    pub price_unit: String,
+    /// Unit of probability fields; always `bps`.
+    pub probability_unit: String,
+    /// Unit of float fields; always `micro`.
+    pub float_unit: String,
+    /// Attribution and reproducibility metadata.
+    pub source: SourceInfo,
+    /// Navigation/grouping categories in display order.
+    pub categories: Vec<Category>,
+    /// Rarity definitions with colors and sortable tiers.
+    pub rarities: Vec<Rarity>,
+    /// Skin collections referenced by base items.
+    pub collections: Vec<Collection>,
+    /// One entry per real CS2 base item (skin, sticker, container, key, collectible).
+    pub base_items: Vec<BaseItem>,
+    /// Tradeable SKUs: unique skin variants and stackable items.
+    pub skus: Vec<Sku>,
+    /// Openable containers with key mapping and explicit drop tables.
+    pub containers: Vec<Container>,
+}
+
+/// Where the item data and images came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceInfo {
+    /// Source project name.
+    pub name: String,
+    /// Source repository URL.
+    pub repository_url: String,
+    /// Source license identifier.
+    pub license: String,
+    /// Base URL of the English datasets.
+    pub data_base_url: String,
+    /// Dataset files consumed by the importer.
+    pub files: Vec<String>,
+    /// SHA-256 over the consumed source file bytes (deterministic snapshot id).
+    pub snapshot_sha256: String,
+    /// Plain-text attribution and fan-project disclaimer.
+    pub attribution: String,
+}
+
+/// A catalog category (Knives, Rifles, Cases & Capsules, …).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    /// Stable category id used by items and API filters.
+    pub id: String,
+    /// English display name.
+    pub name: String,
+    /// URL-safe slug.
+    pub slug: String,
+    /// Display order, starting at 1.
+    pub order: u32,
+}
+
+/// A rarity definition with the source-provided color.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rarity {
+    /// Source rarity id (for example `rarity_legendary_weapon`).
+    pub id: String,
+    /// English display name.
+    pub name: String,
+    /// `#rrggbb` color from the source data.
+    pub color: String,
+    /// Global sort tier (higher is rarer); see `docs/CATALOG.md`.
+    pub tier: i64,
+}
+
+/// Collection metadata referenced by base items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collection {
+    /// Source collection id.
+    pub id: String,
+    /// English collection name.
+    pub name: String,
+    /// Source release date (`YYYY-MM-DD`) when known.
+    pub release_date: Option<String>,
+}
+
+/// A real CS2 base item before wear/edition variants are expanded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseItem {
+    /// Source item id (`skin-…`, `sticker-…`, `crate-…`, `key-…`, `collectible-…`).
+    pub id: String,
+    /// English item name without variant suffix.
+    pub name: String,
+    /// One of `skin`, `sticker`, `container`, `key`, `collectible`.
+    #[serde(rename = "type")]
+    pub item_type: String,
+    /// Weapon name for skins (`AK-47`, `Nomad Knife`, `Hand Wraps`), else `null`.
+    pub weapon: Option<String>,
+    /// Subtype: container kind (`case`, …), collectible kind (`pin`, `coin`), else `null`.
+    pub kind: Option<String>,
+    /// Category id matching [`Catalog::categories`].
+    pub category: String,
+    /// Rarity id matching [`Catalog::rarities`].
+    pub rarity: String,
+    /// Collection id matching [`Catalog::collections`], when applicable.
+    pub collection: Option<String>,
+    /// Image filename inside `data/images/` (or `placeholder-item.svg`).
+    pub image: String,
+    /// Plain-text description (HTML stripped, bounded length).
+    pub description: Option<String>,
+    /// Minimum source float in micro-units (skins only).
+    pub min_float_micro: Option<i64>,
+    /// Maximum source float in micro-units (skins only).
+    pub max_float_micro: Option<i64>,
+    /// Wear codes available in the source for this skin base, best first.
+    pub wear_available: Vec<String>,
+    /// Editions available in the source for this skin base.
+    pub editions_available: Vec<String>,
+    /// Whether the item is quantity-based (stickers, containers, keys, collectibles).
+    pub stackable: bool,
+    /// Provenance bucket: `none`, `rare`, or `premium`.
+    pub provenance_class: String,
+    /// Convenience flag: `provenance_class != "none"`.
+    pub provenance_eligible: bool,
+}
+
+/// A tradeable SKU: one unique skin variant or one stackable base item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sku {
+    /// Deterministic SKU id (`<base>_<wear>_<edition>` or `<base>_stack`).
+    pub id: String,
+    /// Base item id matching [`Catalog::base_items`].
+    pub base_id: String,
+    /// `unique_skin_variant` or `stackable`.
+    pub kind: String,
+    /// Category id (denormalized for fast filtering).
+    pub category: String,
+    /// Rarity id (denormalized for fast filtering).
+    pub rarity: String,
+    /// Wear code (`fn`, `mw`, `ft`, `ww`, `bs`) for unique variants, else `null`.
+    pub wear: Option<String>,
+    /// Wear display name (`Factory New`, …) for unique variants, else `null`.
+    pub wear_name: Option<String>,
+    /// Edition (`normal`, `stattrak`, `souvenir`) for unique variants, else `null`.
+    pub edition: Option<String>,
+    /// Source minimum float in micro-units (unique variants only).
+    pub min_float_micro: Option<i64>,
+    /// Source maximum float in micro-units (unique variants only).
+    pub max_float_micro: Option<i64>,
+    /// Full English display name including wear/edition.
+    pub display_name: String,
+    /// Steam market hash name from the source, when available.
+    pub market_hash_name: Option<String>,
+    /// Image filename inside `data/images/` (shared with the base item).
+    pub image: String,
+    /// Deterministic heuristic seed price in integer USD cents (always > 0).
+    pub seed_price_cents: i64,
+    /// Liquidity bucket: `high`, `medium`, or `low`.
+    pub liquidity_tier: String,
+    /// Free-form filter tags (category, rarity, wear/edition or `stackable`).
+    pub tags: Vec<String>,
+    /// Mirrors the base item stackability flag.
+    pub stackable: bool,
+    /// Provenance bucket copied from the base item.
+    pub provenance_class: String,
+    /// Provenance eligibility copied from the base item.
+    pub provenance_eligible: bool,
+}
+
+/// An openable container entity with key mapping and drop odds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Container {
+    /// Container id (same as its base item id).
+    pub id: String,
+    /// Base item id (same as `id`; explicit for uniform references).
+    pub base_id: String,
+    /// Stackable SKU id used to own/open the container.
+    pub sku: String,
+    /// English container name.
+    pub name: String,
+    /// `case`, `sticker_capsule`, `souvenir_package`, or `pins_capsule`.
+    pub kind: String,
+    /// Rarity id of the container base item.
+    pub rarity: String,
+    /// Image filename inside `data/images/`.
+    pub image: String,
+    /// Whether opening consumes one matching key.
+    pub requires_key: bool,
+    /// Base item id of the matching key, when `requires_key` is true.
+    pub key_base_id: Option<String>,
+    /// Stackable SKU id of the matching key, when `requires_key` is true.
+    pub key_sku: Option<String>,
+    /// Display name of the matching key, when `requires_key` is true.
+    pub key_name: Option<String>,
+    /// `StatTrak` upgrade chance in bps applied by the case (1 000 = 10%).
+    pub stat_trak_chance_bps: i64,
+    /// Explicit outcome entries; `probability_bps` sums to exactly 10 000.
+    pub drop_table: Vec<DropEntry>,
+}
+
+/// One explicit outcome row in a container drop table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropEntry {
+    /// Base item id of the outcome.
+    pub target_base_id: String,
+    /// SKU id rolled by this entry (canonical normal variant or stackable SKU).
+    pub target_sku: String,
+    /// SKU kind: `unique_skin_variant` or `stackable`.
+    pub target_kind: String,
+    /// Base item type: `skin`, `sticker`, or `collectible`.
+    pub target_type: String,
+    /// Rarity id of the target.
+    pub rarity: String,
+    /// Rarity/outcome group (`rare_special` for rare case outcomes, else rarity id).
+    pub group: String,
+    /// Probability in basis points; all entries of a container sum to 10 000.
+    pub probability_bps: i64,
+    /// True for rare knife/glove outcomes in weapon cases.
+    pub is_rare_special: bool,
+    /// Chance in bps to upgrade the outcome to `stat_trak_sku` (0 or 1 000).
+    pub stat_trak_chance_bps: i64,
+    /// `StatTrak` SKU used when the upgrade rolls, if one exists.
+    pub stat_trak_sku: Option<String>,
+}
