@@ -39,7 +39,11 @@
     "big_print_threshold_cents": 50000,
     "tick_candle_history_ticks": 500,
     "ladder_min_steps": 2,
-    "ladder_max_steps": 10
+    "ladder_max_steps": 10,
+    "recent_trades_limit": 100,
+    "tape_history_entries": 5000,
+    "iceberg_default_tip_bps": 2000,
+    "iceberg_min_tip_qty": 1
   },
   "difficulty": {
     "casual": {
@@ -588,6 +592,56 @@
     "max_pending_orders": 200,
     "liquidation_net_worth_hysteresis_bps": 8000
   },
+  "valuation": {
+    "reference": {
+      "min_price_cents": 1,
+      "daily_drift_max_bps": 150,
+      "daily_mean_reversion_bps": 100,
+      "tick_mean_reversion_bps": 5,
+      "shock_max_bps": 5000
+    },
+    "tape_impact": {
+      "base_impact_bps": 2500,
+      "min_impact_cents": 1,
+      "max_print_impact_bps": 250,
+      "max_size_ratio_bps": 50000,
+      "size_reference_units": {
+        "high": 200,
+        "low": 25,
+        "medium": 80
+      },
+      "venue_weights_bps": {
+        "auction": 5000,
+        "bundle": 4000,
+        "exchange": 5000,
+        "liquidation": 6000,
+        "market": 10000,
+        "otc": 4000,
+        "quiet": 0,
+        "vault_buyback": 6000,
+        "vault_retail": 8000,
+        "wanted": 5000
+      }
+    },
+    "fvm": {
+      "min_cents": 1,
+      "liquidity_weights_bps": {
+        "high": 4000,
+        "low": 1000,
+        "medium": 2500
+      },
+      "liquidity_confidence_bps": {
+        "high": 8000,
+        "low": 2500,
+        "medium": 5000
+      },
+      "one_sided_quote_weight_bps": 2500,
+      "max_quote_deviation_bps": 1500,
+      "max_tick_move_bps": 300,
+      "vault_weight_bps": 2000,
+      "attribute_premium_cap_bps": 1500
+    }
+  },
   "comments": {
     "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.",
     "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
@@ -598,11 +652,13 @@
     "lockers": "Default lockers are created with each profile; auto-file rules are player-defined and capped.",
     "locks": "Trade locks use game time; macro events (Trade Hold Reform) multiply them via a temporary bps multiplier.",
     "lot_house": "Bundle commission, collector auction fees and anti-snipe per design §8.5.",
+    "market": "Order-book anchors: big-print threshold, bounded candle/trade/tape history, ladder step bounds and iceberg tip defaults.",
     "predictions": "CPMM fee, market size windows, void payout and per-profile exposure caps per design §22.1.",
     "provenance": "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.",
     "quiet_desk": "Quiet Desk cut, depth limits and Exposure/Leak anchors per design §8.4; all values are anchors the Task 8/9 engine consumes.",
     "session": "A profile session ends 30 s after the last heartbeat; the server keeps the world alive and catches up offline time at x1.",
     "units": "money in integer USD cents, rates in basis points (1% = 100 bps), floats in micro-units (1.0 = 1 000 000), durations in game milliseconds, weights in bps.",
+    "valuation": "Simulated Steam reference drift/mean reversion, per-print tape impact weights/caps by venue and liquidity proxy, and FVM blend weights/bounds.",
     "vault": "Intake caps, quotas and state hysteresis per design §7.7; base_target_units keys are liquidity tiers (high/medium/low)."
   }
 }

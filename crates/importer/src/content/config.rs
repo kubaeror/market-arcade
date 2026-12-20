@@ -37,6 +37,7 @@ pub struct Config {
     pub bots: BotRules,
     pub fees: FeeRules,
     pub risk_caps: RiskCaps,
+    pub valuation: ValuationRules,
     pub comments: BTreeMap<String, String>,
 }
 
@@ -82,6 +83,52 @@ pub struct MarketRules {
     pub tick_candle_history_ticks: u64,
     pub ladder_min_steps: u8,
     pub ladder_max_steps: u8,
+    pub recent_trades_limit: u64,
+    pub tape_history_entries: u64,
+    pub iceberg_default_tip_bps: u64,
+    pub iceberg_min_tip_qty: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValuationRules {
+    pub reference: ReferenceValuationRules,
+    pub tape_impact: TapeImpactRules,
+    pub fvm: FvmRules,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceValuationRules {
+    pub min_price_cents: i64,
+    pub daily_drift_max_bps: i64,
+    pub daily_mean_reversion_bps: i64,
+    pub tick_mean_reversion_bps: i64,
+    pub shock_max_bps: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TapeImpactRules {
+    pub base_impact_bps: i64,
+    pub min_impact_cents: i64,
+    pub max_print_impact_bps: i64,
+    pub max_size_ratio_bps: i64,
+    pub size_reference_units: BTreeMap<String, i64>,
+    pub venue_weights_bps: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FvmRules {
+    pub min_cents: i64,
+    pub liquidity_weights_bps: BTreeMap<String, i64>,
+    pub liquidity_confidence_bps: BTreeMap<String, i64>,
+    pub one_sided_quote_weight_bps: i64,
+    pub max_quote_deviation_bps: i64,
+    pub max_tick_move_bps: i64,
+    pub vault_weight_bps: i64,
+    pub attribute_premium_cap_bps: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,6 +494,60 @@ pub fn build() -> ContentEnvelope<Config> {
                 tick_candle_history_ticks: 500,
                 ladder_min_steps: 2,
                 ladder_max_steps: 10,
+                recent_trades_limit: 100,
+                tape_history_entries: 5_000,
+                iceberg_default_tip_bps: 2_000,
+                iceberg_min_tip_qty: 1,
+            },
+            valuation: ValuationRules {
+                reference: ReferenceValuationRules {
+                    min_price_cents: 1,
+                    daily_drift_max_bps: 150,
+                    daily_mean_reversion_bps: 100,
+                    tick_mean_reversion_bps: 5,
+                    shock_max_bps: 5_000,
+                },
+                tape_impact: TapeImpactRules {
+                    base_impact_bps: 2_500,
+                    min_impact_cents: 1,
+                    max_print_impact_bps: 250,
+                    max_size_ratio_bps: 50_000,
+                    size_reference_units: BTreeMap::from([
+                        ("high".to_owned(), 200),
+                        ("medium".to_owned(), 80),
+                        ("low".to_owned(), 25),
+                    ]),
+                    venue_weights_bps: BTreeMap::from([
+                        ("market".to_owned(), 10_000),
+                        ("vault_retail".to_owned(), 8_000),
+                        ("vault_buyback".to_owned(), 6_000),
+                        ("exchange".to_owned(), 5_000),
+                        ("wanted".to_owned(), 5_000),
+                        ("otc".to_owned(), 4_000),
+                        ("quiet".to_owned(), 0),
+                        ("bundle".to_owned(), 4_000),
+                        ("auction".to_owned(), 5_000),
+                        ("liquidation".to_owned(), 6_000),
+                    ]),
+                },
+                fvm: FvmRules {
+                    min_cents: 1,
+                    liquidity_weights_bps: BTreeMap::from([
+                        ("high".to_owned(), 4_000),
+                        ("medium".to_owned(), 2_500),
+                        ("low".to_owned(), 1_000),
+                    ]),
+                    liquidity_confidence_bps: BTreeMap::from([
+                        ("high".to_owned(), 8_000),
+                        ("medium".to_owned(), 5_000),
+                        ("low".to_owned(), 2_500),
+                    ]),
+                    one_sided_quote_weight_bps: 2_500,
+                    max_quote_deviation_bps: 1_500,
+                    max_tick_move_bps: 300,
+                    vault_weight_bps: 2_000,
+                    attribute_premium_cap_bps: 1_500,
+                },
             },
             difficulty: BTreeMap::from([
                 (difficulty("casual", "Casual", "Gentler bots, bigger intake, deeper promos; 1.25x quest cash.")),
@@ -731,6 +832,8 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("provenance".to_owned(), "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.".to_owned()),
                 ("lockers".to_owned(), "Default lockers are created with each profile; auto-file rules are player-defined and capped.".to_owned()),
                 ("bots".to_owned(), "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).".to_owned()),
+                ("market".to_owned(), "Order-book anchors: big-print threshold, bounded candle/trade/tape history, ladder step bounds and iceberg tip defaults.".to_owned()),
+                ("valuation".to_owned(), "Simulated Steam reference drift/mean reversion, per-print tape impact weights/caps by venue and liquidity proxy, and FVM blend weights/bounds.".to_owned()),
             ]),
         },
     }

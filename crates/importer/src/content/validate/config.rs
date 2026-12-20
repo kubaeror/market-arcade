@@ -34,6 +34,7 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_leagues(config)?;
     check_provenance_lockers(config, catalog)?;
     check_bots_and_risk(config)?;
+    check_valuation(config)?;
     for key in config.comments.keys() {
         if !is_safe_id(key) {
             bail!("config comment key `{key}` is not a safe id");
@@ -67,6 +68,79 @@ fn check_locks_and_market(config: &Config) -> Result<()> {
     }
     if config.market.ladder_min_steps < 2 || config.market.ladder_max_steps > 10 {
         bail!("ladder steps must stay within 2..=10");
+    }
+    if config.market.big_print_threshold_cents <= 0
+        || config.market.tick_candle_history_ticks == 0
+        || config.market.recent_trades_limit == 0
+        || config.market.tape_history_entries == 0
+        || config.market.iceberg_default_tip_bps == 0
+        || config.market.iceberg_default_tip_bps >= 10_000
+        || config.market.iceberg_min_tip_qty == 0
+    {
+        bail!("market history/iceberg anchors must be positive and sane");
+    }
+    Ok(())
+}
+
+fn check_valuation(config: &Config) -> Result<()> {
+    let reference = &config.valuation.reference;
+    if reference.min_price_cents <= 0
+        || reference.daily_drift_max_bps < 0
+        || reference.daily_mean_reversion_bps < 0
+        || reference.tick_mean_reversion_bps < 0
+        || reference.shock_max_bps <= 0
+    {
+        bail!("valuation.reference anchors are invalid");
+    }
+    let impact = &config.valuation.tape_impact;
+    if impact.base_impact_bps <= 0
+        || impact.min_impact_cents <= 0
+        || impact.max_print_impact_bps <= 0
+        || impact.max_size_ratio_bps <= 0
+    {
+        bail!("valuation.tape_impact anchors must be positive");
+    }
+    for tier in ["high", "medium", "low"] {
+        if impact.size_reference_units.get(tier).copied().unwrap_or(0) <= 0 {
+            bail!("valuation.tape_impact.size_reference_units missing `{tier}`");
+        }
+        if config
+            .valuation
+            .fvm
+            .liquidity_weights_bps
+            .get(tier)
+            .copied()
+            .unwrap_or(0)
+            > 10_000
+        {
+            bail!("valuation.fvm liquidity weight for `{tier}` exceeds 10000 bps");
+        }
+    }
+    for venue in crate::content::VENUES {
+        if !impact.venue_weights_bps.contains_key(venue) {
+            bail!("valuation.tape_impact.venue_weights_bps missing `{venue}`");
+        }
+    }
+    if impact.venue_weights_bps.get("quiet").copied().unwrap_or(0) != 0 {
+        bail!("quiet venue weight must be zero (no public prints)");
+    }
+    let fvm = &config.valuation.fvm;
+    if fvm.min_cents <= 0
+        || fvm.one_sided_quote_weight_bps < 0
+        || fvm.max_quote_deviation_bps <= 0
+        || fvm.max_tick_move_bps <= 0
+        || fvm.vault_weight_bps < 0
+        || fvm.attribute_premium_cap_bps < 0
+        || fvm.vault_weight_bps
+            + fvm
+                .liquidity_weights_bps
+                .values()
+                .copied()
+                .max()
+                .unwrap_or(0)
+            > 10_000
+    {
+        bail!("valuation.fvm anchors are invalid");
     }
     Ok(())
 }

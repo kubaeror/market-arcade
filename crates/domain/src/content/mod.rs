@@ -17,8 +17,9 @@ use serde_json::Value;
 use crate::error::DomainError;
 
 pub use config::{
-    ClockConfig, DifficultyProfile, FeeRules, FeeTier, GameConfig, LockerRules, LockerTemplate,
-    LocksConfig, SessionConfig,
+    ClockConfig, DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig, LockerRules,
+    LockerTemplate, LocksConfig, MarketConfig, ReferenceValuation, RiskCapsConfig, SessionConfig,
+    TapeImpactValuation, ValuationConfig,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 
