@@ -316,6 +316,60 @@ impl From<WorldError> for ApiError {
                 Self::new(StatusCode::NOT_FOUND, "instance_not_found", message)
                     .with_extra("instance_id", serde_json::json!(instance_id))
             }
+            WorldError::PartnerNotFound(partner) => {
+                Self::new(StatusCode::NOT_FOUND, "partner_not_found", message)
+                    .with_extra("partner", serde_json::json!(partner))
+            }
+            WorldError::OfferNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "offer_not_found", message)
+            }
+            WorldError::OfferNotPending => {
+                Self::new(StatusCode::CONFLICT, "offer_not_pending", message)
+            }
+            WorldError::InvalidOffer(_) => Self::bad_request("invalid_offer", message),
+            WorldError::WantedAdNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "wanted_ad_not_found", message)
+            }
+            WorldError::WantedAdClosed => {
+                Self::new(StatusCode::CONFLICT, "wanted_ad_closed", message)
+            }
+            WorldError::WantedNoMatch => Self::bad_request("wanted_no_match", message),
+            WorldError::WantedCriteriaMismatch(_) => {
+                Self::bad_request("wanted_criteria_mismatch", message)
+            }
+            WorldError::InvalidWantedAd(_) => Self::bad_request("invalid_wanted_ad", message),
+            WorldError::OtcDeskNotFound(desk) => {
+                Self::new(StatusCode::NOT_FOUND, "otc_desk_not_found", message)
+                    .with_extra("desk", serde_json::json!(desk))
+            }
+            WorldError::OtcPriceOutOfRange => Self::bad_request("otc_price_out_of_range", message),
+            WorldError::OtcMinTicket => Self::bad_request("otc_min_ticket", message),
+            WorldError::OtcLimit(_) => Self::new(StatusCode::CONFLICT, "otc_limit", message),
+            WorldError::QuietDealNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "quiet_deal_not_found", message)
+            }
+            WorldError::QuietDealNotPending => {
+                Self::new(StatusCode::CONFLICT, "quiet_deal_not_pending", message)
+            }
+            WorldError::QuietCoolingOff {
+                exposure,
+                resume_below,
+            } => Self::new(StatusCode::CONFLICT, "quiet_cooling_off", message)
+                .with_extra("exposure", serde_json::json!(exposure))
+                .with_extra("resume_below", serde_json::json!(resume_below)),
+            WorldError::QuietLimit(_) => Self::new(StatusCode::CONFLICT, "quiet_limit", message),
+            WorldError::InvalidQuietDeal(_) => Self::bad_request("invalid_quiet_deal", message),
+            WorldError::LotNotFound => Self::new(StatusCode::NOT_FOUND, "lot_not_found", message),
+            WorldError::LotNotOpen => Self::new(StatusCode::CONFLICT, "lot_not_open", message),
+            WorldError::LotBidTooLow { minimum_cents } => {
+                Self::bad_request("lot_bid_too_low", message)
+                    .with_extra("minimum_cents", serde_json::json!(minimum_cents))
+            }
+            WorldError::LotSelfBid => Self::bad_request("lot_self_bid", message),
+            WorldError::LotHasBids => Self::new(StatusCode::CONFLICT, "lot_has_bids", message),
+            WorldError::LotLimit { max } => Self::new(StatusCode::CONFLICT, "lot_limit", message)
+                .with_extra("max", serde_json::json!(max)),
+            WorldError::InvalidLot(_) => Self::bad_request("invalid_lot", message),
             WorldError::Domain(domain_err) => Self::from(domain_err),
         }
     }

@@ -32,6 +32,14 @@ pub fn router() -> Router<AppState> {
         .route("/operator/profiles/{id}/retire", post(retire_profile))
         .route("/operator/world", get(world_summary))
         .route("/operator/world/reset", post(reset_world))
+        .route(
+            "/operator/lots/{id}/cancel",
+            post(crate::routes::lots::operator_cancel_lot),
+        )
+        .route(
+            "/operator/quiet/summary",
+            get(crate::routes::quiet::operator_quiet_summary),
+        )
 }
 
 /// `GET /api/operator/codes`

@@ -518,6 +518,17 @@ the six files and compares them byte-for-byte with the committed JSON.
    Armory challenges are re-armed by the `armory_rotation` reset group, one
    set per 4-week rotation.
 
+### Task 7 consumption note
+
+Tasks 7 secondary venues read service gates and OTC fee/minimum parameters
+directly from `contacts.json` perks (`Liquidity Desk`, `Whale Desk`, `Quiet
+Desk`, `Lot Previews`, `Liquidation Auctions`, `Collector Circle`, `Showcase
+Brokerage` names and their numeric `params` such as `commission_bps` and
+`min_volume_cents`), and use the existing `fees`, `quiet_desk`, `lot_house`
+and `locks.offer_expiry_ms` sections of `config.json`. No Task 3 data schema
+changes were required. Unknown non-profile actors credited by venue
+settlement start with a zero finite account (no implicit starting balance).
+
 ## Deviations
 
 - Five objective kinds extend the plan §0.2 vocabulary (listed above). The

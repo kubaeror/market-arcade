@@ -2098,3 +2098,399 @@ bytes.
   database the API boots with an in-memory store and `/api/health` reports
   `database: "unavailable"`. Graceful shutdown persists the final snapshot
   when dirty.
+
+## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
+
+All secondary-venue money uses integer USD cents and Vault Balance unless an
+OTC desk explicitly settles in Market Balance. Every mutation requires the
+active `vault_session` cookie, persists the snapshot and returns `revision`
+plus `world_time_ms`. Public reads are open; an optional cookie adds viewer
+state (`watching`, `for_you`, match counts, unlocked partner flags). Errors
+use the standard `{ "error": { "code", "message", ...extra } }` envelope.
+
+**Shared gates and data-driven thresholds:** contact gates read profile trust
+state and service perk levels from `data/content/contacts.json` (Iris
+`Collector Circle` L3 or Mira `Showcase Brokerage` L4 for auction consignment;
+Mara `Liquidity Desk` L3 and Viktor `Whale Desk` L3 for OTC; Cipher
+`Quiet Desk` L1 for Quiet Desk; Elias `Lot Previews` L2 and `Liquidation
+Auctions` L3 for liquidation lots). Locked contacts return `403
+contact_locked` with `contact`; insufficient trust returns `403 trust_too_low`
+with `contact`, `required`, `current`. Fees come from `config.fees`
+(Exchange `exchange_commission_bps` 300, Wanted `wanted_commission_bps` 0,
+OTC range 100–500), `config.quiet_desk` (cut tiers 400/350/300/250/200 bps,
+premium/discount ranges, depth/ticket limits, exposure/leak anchors) and
+`config.lot_house` (bundle 300 bps, listing fee 200¢, auction seller 500 bps,
+anti-snipe 5 min max 6, max 20 active lots, durations, min increment
+`max(50¢, 2%)`). Offer expiry uses `config.locks.offer_expiry_ms` (12 game
+hours). Non-profile partner/desk/quiet actors have finite Vault/Market
+accounts; they are never silently minted money on debit/credit. Received
+items in every public venue get a 30 game-minute purchase lock.
+
+### Exchange (`exchange/`)
+
+Partners: `trade_desk` (VAULT730 Trade Desk; finite stock/sub-wallet in
+`vault.house.trade_desk`, internal recap from House Treasury when below
+`target/25` and treasury is above `min_operating_cents`), `contact_<id>` for
+unlocked contacts, `bot_collector|bot_flipper|bot_whale|bot_sniper`, and
+`profile_<profileId>` for another local profile (manual acceptance).
+
+Partner valuation models are directional and displayable: `trade_desk` (FVM
+with spread), `collector` (rarity/pattern/sticker/certificate/craft bonuses),
+`flipper`, `sniper`, `whale`, `fair_value` (Mara), `generic`, `profile` (FVM
+reference, manual). Auto-decision uses per-model margin bps and counteroffer
+tolerance (shortfall outside tolerance declines with a reason; within tolerance
+creates a `countered` offer requesting an adjusted profile top-up).
+
+- `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
+  revision, world_time_ms }`; `PartnerInfo` includes `id`, `actor_id`, `kind`,
+  `model`, `contact?`, `profile_id?`, `unlocked`, `name`, `margin_bps`,
+  `counter_max_shortfall_bps`, `vault_balance_cents`, `inventory_positions`.
+- `GET /api/exchange/partners/{partnerId}` — public `{ partner, inventory,
+  revision, world_time_ms }`. Inventory rows: `kind` (`instance`/`stack`),
+  `instance_id?`, `sku`, `qty`, `float_micro?`, `wear?`, `edition?`,
+  `pattern_tier?`, `sticker_count`, `fvm_cents`, `partner_value_cents`.
+  Unknown partner: `404 partner_not_found`.
+- `POST /api/exchange/preview` — auth. Body `ExchangeOfferRequest`:
+  `partner_id`, optional `give_instances[]`, `give_stacks[{sku,qty}]`,
+  `receive_instances[]`, `receive_stacks[{sku,qty}]`, `profile_topup_cents`,
+  `partner_topup_cents`, `message`. Returns `ExchangePreview` with quoted
+  give/receive lines, `profile_gives_value_cents`,
+  `partner_gives_value_cents`, `commission_bps/cents`, required/available
+  Vault balances, affordability flags, `decision`
+  (`accept|counter|decline|manual`), `counter_profile_topup_cents?`, `reason?`,
+  `expires_at_ms`.
+- `POST /api/exchange/offers` — auth; creates an offer and returns
+  `ExchangeOffer` (`id`, `status`: `pending|accepted|countered|declined|
+  cancelled|expired`, terms, `settlement?`). Non-profile partners evaluate
+  immediately: acceptable offers settle atomically (`accepted`); close offers
+  become `countered`; poor offers become `declined`; local-profile offers stay
+  `pending` in the other profile's inbox.
+- `GET /api/exchange/offers?filter=all|incoming|outgoing|open` (alias `box=`)
+  — auth; `{ items: ExchangeOffer[], total, revision, world_time_ms }` only
+  for offers involving the active profile.
+- `GET /api/exchange/offers/{id}` — auth; `{ offer, revision, world_time_ms }`;
+  foreign offers return `404 offer_not_found`.
+- `POST /api/exchange/offers/{id}/accept` — auth; accepts an incoming local
+  profile offer or a partner `countered` offer and settles atomically.
+  Insufficient/foreign/self accept returns structured `offer_not_found`,
+  `offer_not_pending`, `invalid_offer` or funds/items errors.
+- `POST /api/exchange/offers/{id}/decline` — auth body
+  `{ "reason"?: string }` (send `{}` when no reason); declines incoming or
+  countered offers.
+- `POST /api/exchange/offers/{id}/counter` — auth body `ExchangeOfferRequest`;
+  declines the old offer and creates a new profile offer on the given terms.
+- `POST /api/exchange/offers/{id}/cancel` — auth; withdraws the profile's own
+  pending/countered outgoing offer (`cancelled`).
+
+**Settlement formula (§5.6):** `Vg = partner valuation of profile-given items`.
+Realized P&L = `Vg − cost basis of given items`. Received items cost pool =
+`Vg + profile_topup + commission − partner_topup` (clamped at 0; excess is
+`cash_income_cents`), allocated across received lines proportionally to
+partner valuation. Commission = `exchange_commission_bps × received-side
+item gross`, debited from profile Vault Balance to house fees. Top-ups settle
+in Vault Balance both directions with ledger entries (`ExchangeSettlement`,
+`Fee`). Received unique instances/stacks get a 30m purchase lock; public
+Exchange pedigree is recorded for unique instances. **Tape prints:** exactly
+one `venue: "exchange"` print per item leg (given and received lines) at
+partner valuation, gross = partner line value, qty = line units, related id =
+offer id; each drives FVM/reference via `record_venue_print` and emits
+`TapePrint` + `SupplyChange`/`DemandSignal` MIB signals. Expiry: open offers
+past `offer_expiry_ms` become `expired` in the venues tick.
+
+### OTC desks (`exchange/otc.rs`)
+
+Two trust-gated block desks: `liquidity` (Mara Voss, settles in **Market
+Balance**) and `whale` (Viktor Orlov, settles in **Vault Balance**). Desk
+quotes are mid ± half-spread (liquidity 50 bps base, whale 75 bps, +10 bps per
+unit capped 200 bps), where mid is book mid or FVM. Execution accepts a
+negotiated `unit_price_cents` within ±500 bps of the desk quote. Fee bps is
+read from the contact perk chain (`commission_bps`, clamped to configured OTC
+range; Mara L3 250 / L4 175 / L5 100, Viktor L4 200 / L5 100, fallback
+midpoint 300 at L3). Min ticket = perk `min_volume_cents` (Mara $200, Viktor
+$500); max ticket = `min_ticket × 100`; quantity also capped by
+`risk_caps.max_order_units`. Desk inventory/cash are finite.
+
+- `GET /api/otc/desks` — public/optional viewer list `{ items: OtcDeskInfo[],
+  total, revision, world_time_ms }` (`desk`, `name`, `contact`, `actor_id`,
+  `wallet`, `perk`, `unlocked`, `trust_level`, `required_trust`,
+  `commission_bps`, `min_ticket_cents`, `max_ticket_cents`,
+  `desk_balance_cents`).
+- `POST /api/otc/quote` — auth body `{ desk, side: "buy"|"sell", sku, qty,
+  unit_price_cents? }`; returns `OtcQuote` (`mid_price_cents`,
+  `quote_price_cents`, `min/max_unit_price_cents`, `unit_price_cents`,
+  `gross_cents`, `fee_bps/cents`, `wallet_balance_cents`, `buy_debit_cents`,
+  `sell_credit_cents`, `desk_available_qty`, `profile_available_qty`,
+  `executable`, `reason?`, `desk`).
+- `POST /api/otc/execute` — auth same body; atomic settlement. Errors:
+  `403 contact_locked`/`trust_too_low`, `404 otc_desk_not_found`, `400
+  otc_price_out_of_range`, `400 otc_min_ticket`, `409 otc_limit`,
+  `insufficient_funds`/`insufficient_items`. Returns `OtcExecution` (`trade`
+  record, `realized_pnl_cents` for sells = `gross − fee − cost basis`,
+  balances after, received unique ids).
+- `GET /api/otc/history` — auth; own `{ items: OtcTradeRecord[], total,
+  revision, world_time_ms }`.
+
+Settlement: profile buy debits `gross + fee` in the desk wallet, credits desk
+`gross`, pays fee to house, transfers desk items with 30m lock and basis
+`gross + fee` allocated across items. Profile sell transfers items to desk,
+credits profile `gross`, debits fee, realized P&L = `gross − fee − basis`.
+Each block is exactly one public `venue: "otc"` tape print for `qty` at the
+negotiated price (gross = price × qty) and MIB tape/supply/demand signals;
+unique instances get OTC pedigree. Desk cash/inventory never go negative.
+
+### Wanted Board (`wanted/`)
+
+- `GET /api/wanted?status=&sku=&base_id=&poster=&for_you=&mine=` — public
+  board; `mine=true`/`for_you=true` require a session cookie (`401
+  unauthorized` otherwise). Each `WantedAdView` flattens `WantedAd` and adds
+  `match_units` and `for_you` (units in the viewer's inventory matching the
+  criteria, respecting unlocked/unescrowed/locks). `poster` accepts `profile`,
+  `contact`, `bot` or an exact poster id.
+- `GET /api/wanted/my` — auth alias with `mine=true`.
+- `GET /api/wanted/{id}` — public `{ ad: WantedAdView, revision,
+  world_time_ms }`; unknown `404 wanted_ad_not_found`.
+- `GET /api/wanted/{id}/matches` — auth; `{ ad_id, matches: [{kind:
+  "instance"|"stack", instance_id?, sku, qty}], total_matches, total_units,
+  revision, world_time_ms }`.
+- `POST /api/wanted` — auth body `WantedAdRequest`: `criteria` (at least
+  `sku` or `base_id`; optional `wear`, `edition`, `float_min_micro`,
+  `float_max_micro`, `pattern_tier`, `min_stickers`, `required_sticker_sku`,
+  `certified_only`, `featured_only`, `crafted_only`), `quantity`,
+  `price_per_unit_cents`, `partial_fill`, `duration_ms?` (default 1 game day,
+  min 1 tick, max 30 days), `title?` (≤120 chars). Escrows `qty × price` from
+  Vault Balance (no fee) and emits `DemandSignal(source="wanted_ad")`. Returns
+  `WantedAd` with `id`, `status` (`open|filled|cancelled|expired`),
+  `remaining`, `filled_units`, `escrow_remaining_cents`, `fills[]`.
+- `POST /api/wanted/{id}/fulfill` — auth body `WantedFulfillRequest`:
+  `instance_ids[]`, `stacks[{sku,qty}]`. Atomic validation of criteria,
+  ownership, unlocked/unescrowed and partial-fill flag (full remaining required
+  unless `partial_fill`). Seller paid from escrow in Vault Balance (no fee);
+  buyer receives items with 30m lock and basis = price per unit; unique
+  instances get Wanted pedigree. One `venue: "wanted"` tape print per line
+  (gross = price × qty). Errors: `wanted_ad_not_found`, `wanted_ad_closed`,
+  `wanted_criteria_mismatch`, `invalid_wanted_ad` (e.g. self-fill or
+  full-fill-only partial attempt), `item_locked`, `insufficient_items`.
+- `POST /api/wanted/{id}/cancel` — auth poster only; returns remaining escrow
+  to Vault Balance (`cancelled`). Tick expiry does the same (`expired`).
+
+**Engine hook (Task 11):** `World::create_actor_wanted_ad(poster_actor, req,
+now)` posts escrowed contact/bot ads from finite venue accounts and
+`World::bot_fulfill_wanted_ad(ad_id, actor_id, now)` greedily fulfills from an
+actor's matching inventory.
+
+### Quiet Desk (`quiet/`)
+
+Cipher-gated (`ContactId::CipherNowak` + `Quiet Desk` perk, `403
+contact_locked`/`trust_too_low`). Every Quiet route requires the session
+cookie; any `?profile_id=` other than the active profile returns `403
+forbidden`. Foreign deal ids return `404 quiet_deal_not_found`. Quiet
+handlers **never broadcast public SSE events** and settlements emit **no
+`TapePrint`, no pedigree entry, no public market/FVM/index signal and no
+`MIB` settlement signals**; only leaks emit MIB signals after settlement.
+
+Counterparties: five deterministic private books (`qc_1`…`qc_5`, anonymous
+labels `Q-A1`…`Q-E5`, archetypes `impatient_fund`, `discreet_collector`,
+`stealth_accumulator`, `liquidity_seeker`, `rebalancing_desk`) with finite
+Vault accounts and private inventory. Indications are deterministic per
+round and expire with `offer_expiry_ms`; asks are profile-buy quotes in
+`buy_premium_range_bps`, bids are profile-sell quotes in
+`sell_discount_range_bps`. Deal value = `FVM × pct_bps / 10 000`; cut =
+`cut_tiers_bps[trust-1] × (give_fvm + receive_fvm)` paid by the profile
+initiator from Vault Balance; cost basis follows §5.6: given items are sold
+at give value (realized P&L = give value − given basis), received cost pool =
+`give value + profile_topup + cut − counterparty_topup` allocated by FVM
+(negative pool becomes `cash_income_cents`); received items get a 30m lock;
+stacks/instances move between profile and private counterparty inventory;
+`Vault Balance` is the only cash top-up rail. Daily depth limit per
+SKU/counterparty/game day = `max_units_per_sku_per_day[trust-1]`; ticket cap
+per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
+10 000)` (estimated float 500 units stackable / 25 unique). Exceeding returns
+`409 quiet_limit`.
+
+- `GET /api/quiet/indications` — auth; active indications `{ items:
+  QuietIndication[], total, revision, world_time_ms }` (`id`,
+  `counterparty_id`, anonymous `label`, `side: "bid"|"ask"`, `sku`,
+  `stackable`, `qty_total`, `qty_remaining`, `pct_bps`, timestamps).
+- `GET /api/quiet/exposure` — auth; `QuietExposureView` (`profile_id`,
+  `exposure` 0–100, `cooling_off`, `cooling_off_threshold` 85,
+  `resume_threshold` 70, `penalty_bps`, `leak_count`, `last_leak_tier?`).
+- `GET /api/quiet/history` — auth; own private ledger newest first
+  (`items: QuietLedgerEntry[]`) with deal, counterparty label/archetype,
+  items, FVM/values, cut, top-ups, realized P&L, allocated basis, exposure
+  before/after, `leaked`, `leak_tier?`. Never returns other profiles.
+- `GET /api/quiet/deals?status=` — auth; own deals `{ items: QuietDeal[],
+  total, revision, world_time_ms }`.
+- `GET /api/quiet/deals/{id}` — auth; own deal only (`QuietDeal` includes
+  terms, status, `escrow?`, `settlement?`).
+- `POST /api/quiet/quote` and `POST /api/quiet/preview` — auth. Body is
+  either an indication request `{ indication_id, qty, give_instances?,
+  give_stacks? }` or a builder `QuietDealRequest`:
+  `counterparty_id`, optional `give_instances[]`, `give_stacks[]`,
+  `receive_instances[]` (counterparty private instance ids), `receive_stacks[]`,
+  `give_pct_bps?`, `receive_pct_bps?`, `profile_topup_cents`,
+  `counterparty_topup_cents`, `message?`. Returns `QuietQuotePreview` with
+  FVM/value legs, `cut_bps/cents`, top-ups, required Vault, balances,
+  `cost_basis_pool_cents`, `decision` (`accept|counter|decline`),
+  `counter_profile_topup_cents?`, `exposure_before/after`,
+  `leak_chance_bps`, `cooling_off`, `penalty_bps`, depth/ticket limits,
+  `expires_at_ms`, `reason?`. Cooling-off returns `409 quiet_cooling_off`
+  with `exposure` and `resume_below`.
+- `POST /api/quiet/execute` — auth; same polymorphic body: indication body
+  executes a firm private indication immediately; builder body creates an
+  offer (escrows profile items/cash, auto-accepts and settles, counters, or
+  declines). Returns `QuietDeal`; persisted without public SSE.
+- `POST /api/quiet/offers` — auth body `QuietDealRequest`; explicit builder
+  create endpoint (equivalent to builder `/execute`).
+- `POST /api/quiet/deals/{id}/accept` — auth; accepts a countered or
+  counterparty-initiated offer (escrows at acceptance if needed) and settles.
+- `POST /api/quiet/deals/{id}/decline` — auth body `{ "reason"?: string }`;
+  releases escrow and marks `declined`.
+- `POST /api/quiet/deals/{id}/cancel` — auth; withdraws profile-initiated
+  open/countered offer, releasing escrow (`cancelled`).
+- `POST /api/quiet/deals/{id}/counter` — auth body `QuietDealRequest`;
+  rejects the incoming/countered deal and sends new terms.
+- Operator aggregate audit: `GET /api/operator/quiet/summary` (Bearer
+  `OPERATOR_KEY`) returns totals only (`total_trades`, `total_cut_cents`,
+  `total_fvm_cents`, `leak_count`, exposure/cooling counters) — no per-profile
+  trade details.
+
+**Exposure/leak contract:** exposure increment = `(base_increment +
+counterparty_risk_increment + archetype risk + size_points capped 20) ×
+(1 − trust_reduction)`, where `size_points = total_fvm / 10 000` capped 20;
+clamped to 0–100. `>= cooling_off_threshold` sets `cooling_off` and blocks new
+deals until decay brings exposure below `resume_threshold` (tick applies
+`decay_per_game_day` plus trust bonus +1 at L2–L3 / +2 at L4–L5 per game day).
+Leak chance bps = `(base_chance_bps + max(0, exposure − 50) ×
+chance_per_exposure_point_bps) × (1 − trust_chance_reduction_bps[trust-1])`,
+drawn deterministically from `StreamRng::derive(seed, "quiet_leak",
+deal_serial)`. Tiers: `rumor` (<35 exposure), `whale_watch` (35–69),
+`expose` (≥70). A leak appends a `QuietLeak` newsroom object (headline/body
+built from actual trade data; profile named only for `expose`; lower tiers
+keep `profile_id: null`), emits MIB `LeakSignal`, `RumorSignal`,
+`AttentionSignal` and `ExternalFlow{sku, delta_bps = (pct − 10000)/4 clamped
+±500}` (consumed by the next market tick as partial reference drift), adds a
+`penalty_bps` margin penalty to the profile (terms worsen, decays 100 bps/day)
+and never creates a tape print.
+
+### Lot House (`lots/`)
+
+One unified `Lot` (`id`, `kind: bundle_buy_now|collector_auction|liquidation`,
+`status: live|settled|unsold|cancelled`, `owner_id`, `owner_profile_id?`,
+title/description, escrowed `items`, prices, `current_price_cents`,
+`min_increment_cents`, highest bid fields, `end_at_ms`, `extensions`, `bids[]`
+with status `active|outbid|won|refunded`, watchers, listing fee, `source`,
+`reason?`, `settlement?`, `closed_at_ms?`). Every item is escrowed in exactly
+one lot; cancel/unsold returns instances/stack lots with preserved basis. All
+settlement uses Vault Balance. Bundle commission 3%, auction/liquidation
+seller commission 5%, auction listing fee $2 non-refundable.
+
+- `GET /api/lots?kind=&status=&owner=&watching=&search=` — public; optional
+  viewer cookie adds `watching`. `LotView` includes `preview_locked`,
+  `can_preview`, `preview_requires_trust?`, `bid_requires_trust?`, item views
+  (empty when locked), `min_next_bid_cents?`, watcher count, bids (detail
+  only).
+- `GET /api/lots/{id}` — public; `RevisionEnvelope<LotView>` including bid
+  history. Liquidation content preview requires Elias `Lot Previews` L2;
+  bundles/auctions are always public.
+- `POST /api/lots/preview` — auth body `CreateBundleRequest`; returns
+  `BundlePreview` (`fvm_total_cents`, `suggested_price_cents` at config
+  discount midpoint, `item_count`, `unit_count`, `duration_ms`,
+  `price_warning?`).
+- `POST /api/lots/bundles` — auth body `{ instances[], stacks[{sku,qty}],
+  price_cents, duration_days (1–14), title?, description? }`; escrows mixed
+  items, no listing fee, live duration = days. Max 20 live lots per profile
+  (`409 lot_limit`). Returns `LotView`.
+- `POST /api/lots/auctions` — auth, Iris L3 or Mira L4 consignment gate;
+  body `{ title, description, instances[], stacks[], start_price_cents,
+  reserve_price_cents?, buy_now_cents?, duration_ms }` with one of 6h/24h/3d/7d
+  game time, ≤10 positions, plain text (no HTML, title ≤80/description ≤400).
+  Debits $2 listing fee from Vault Balance (non-refundable), escrows items.
+- `POST /api/lots/{id}/bids` — auth body `{ amount_cents }`; auction or
+  liquidation only. Bid must be ≥ start price (first) or ≥ current +
+  `max(50¢, 2%)`. Full amount escrowed from Vault Balance; outbid bidder is
+  auto-refunded; owner/seller self-bid returns `400 lot_self_bid`; low bid
+  returns `400 lot_bid_too_low` with `minimum_cents`; bids in the final 5
+  game minutes extend `end_at_ms` by 5 minutes up to 6 times. Liquidation lots
+  also require Elias trust (small lots ≤3 positions: `Lot Previews` L2; larger:
+  `Liquidation Auctions` L3). Returns updated `LotView`.
+- `POST /api/lots/{id}/buy-now` — auth; buys a bundle at its price or an
+  auction/liquidation with `buy_now_cents`; refunds any standing leader and
+  settles immediately (`settled`); self-buy returns `lot_self_bid`.
+- `POST /api/lots/{id}/cancel` — auth seller; bundles anytime, auctions only
+  with no bids (`409 lot_has_bids`); returns escrowed items, keeps listing
+  fee, no prints.
+- `POST /api/lots/{id}/watch` — auth body `{ "watching": bool }` (default
+  true); returns `LotView` with updated `watching`/`watcher_count`.
+- `GET /api/lots/my` — auth; `{ lots, bids, watching, total_lots, total_bids,
+  total_watching, revision, world_time_ms }` (my lots, my bid history rows,
+  lots I watch).
+- `POST /api/operator/lots/{id}/cancel` — operator Bearer auth body
+  `{ "reason"?: string }`; service-mode cancel refunds standing bids, returns
+  items, keeps listing fee and records audit reason.
+
+**Settlement:** buyer payment (direct debit for bundle/buy-now; winner
+escrow consumes the bid escrow at auction expiry). Seller receives hammer −
+commission (`bundle_commission_bps` 300 or `auction_seller_commission_bps`
+500). The lot price is allocated across positions proportionally to FVM
+(`allocate_proportional`, largest-remainder so allocations sum exactly to the
+hammer). Each unique instance enters buyer inventory with basis = allocated
+price, a 30m purchase lock and public `Lot` pedigree at the venue
+(`bundle|auction|liquidation`); stack lines mint with allocated total basis
+and 30m lock. **Prints:** exactly one tape print per lot position with the
+venue `bundle|auction|liquidation`, qty = position units, gross = allocated
+price, `related_ids=[lot_id]`; prints sum to the hammer/bundle price. Unsold,
+expired or cancelled lots emit no prints. Reserve not met / no bids on expiry
+refunds the leader and returns items (`unsold`); bundle expiry returns items
+(`unsold`).
+
+**Engine hooks (Task 11):** `World::create_liquidation_lot(owner_actor,
+CreateLiquidationRequest, now)` creates a `LIQUIDATION` lot from failed-firm
+inventory (no listing fee; same duration/reserve/buy-now rules; prints use
+`liquidation`); `World::operator_cancel_lot(lot_id, reason, now)`.
+
+### Tick hook contract (Task 7 → Task 11)
+
+`World::on_venues_tick(tick_end_ms)` is pure, deterministic and idempotent per
+tick index (guards stored in `exchange/wanted/quiet/lots` state).
+`engine::sim::advance_ticks` calls it once per crossed tick boundary before
+`on_vault_tick` and `on_market_tick` (`world.world_time_ms` is already at the
+end of the batch; expiry checks use `max(world_time_ms, tick_end_ms)`). Task
+11 must keep that fixed order or call the same hook sequence:
+
+1. **Exchange:** expire open offers past `expires_at_ms`; recap Trade Desk
+   cash from House Treasury reserve (internal transfer only when above
+   `min_operating_cents`, never below floor).
+2. **Wanted:** expire open ads past `expires_at_ms`, refund remaining escrow
+   (profile escrow or finite actor account).
+3. **Quiet:** expire open deals and release escrow; daily exposure decay +
+   cooling-off recovery; on game-day boundaries high-exposure profiles get a
+   deterministic tick leak check using their latest private trade data
+   (`LeakSignal`/attention/`ExternalFlow` drift signals are buffered for the
+   following market tick).
+4. **Lots:** expire bundle lots (return items, `unsold`); settle auctions and
+   liquidation lots at/after `end_at_ms` (winner if reserve met: consume bid
+   escrow, pay seller −5%, transfer items, print per position; otherwise
+   refund leader, return items, `unsold`). Anti-snipe end-time extensions
+   happen synchronously on bid placement (max 6).
+
+Task 11 bot/event hooks: `World::create_incoming_exchange_offer(profile,
+ExchangeOfferRequest, now)`, `World::create_incoming_quiet_offer(profile,
+QuietDealRequest, now)`, `World::create_actor_wanted_ad(...)`,
+`World::bot_fulfill_wanted_ad(ad_id, actor_id, now)`,
+`World::create_liquidation_lot(...)`; Quiet deterministic quote generation and
+counterparty evaluation are engine-owned (`quiet_indications`,
+`quiet_counterparty_holdings`, preview/create/accept APIs).
+
+### Task 7 error codes
+
+`partner_not_found`, `offer_not_found`, `offer_not_pending`, `invalid_offer`,
+`wanted_ad_not_found`, `wanted_ad_closed`, `wanted_no_match`,
+`wanted_criteria_mismatch`, `invalid_wanted_ad`, `otc_desk_not_found`,
+`otc_price_out_of_range`, `otc_min_ticket`, `otc_limit`,
+`quiet_deal_not_found`, `quiet_deal_not_pending`, `quiet_cooling_off`
+(extra `exposure`, `resume_below`), `quiet_limit`, `invalid_quiet_deal`,
+`lot_not_found`, `lot_not_open`, `lot_bid_too_low` (extra `minimum_cents`),
+`lot_self_bid`, `lot_has_bids`, `lot_limit` (extra `max`), `invalid_lot`, plus
+the existing `contact_locked`/`trust_too_low`, `insufficient_funds`,
+`insufficient_items`, `item_locked`, `invalid_qty`, `invalid_price`,
+`sku_not_found`, `instance_not_found`, `unauthorized` and `forbidden`.

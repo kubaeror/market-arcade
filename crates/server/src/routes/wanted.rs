@@ -1,0 +1,217 @@
+//! Task 7 Wanted Board routes: public board/filters/For you, ad creation,
+//! matches, fulfillment and cancellation.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use engine::wanted::{WantedAdRequest, WantedFilter, WantedFulfillRequest};
+use serde_json::{Value, json};
+
+use crate::dto::vault::RevisionEnvelope;
+use crate::error::ApiError;
+use crate::extract::ApiJson;
+use crate::routes::market::{
+    broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
+};
+use crate::state::AppState;
+
+pub fn router() -> axum::Router<AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/wanted", get(list_ads).post(create_ad))
+        .route("/wanted/my", get(my_ads))
+        .route("/wanted/{id}", get(ad_detail))
+        .route("/wanted/{id}/matches", get(ad_matches))
+        .route("/wanted/{id}/fulfill", post(fulfill_ad))
+        .route("/wanted/{id}/cancel", post(cancel_ad))
+}
+
+fn parse_filter(
+    query: &BTreeMap<String, String>,
+    mine_override: bool,
+) -> Result<WantedFilter, ApiError> {
+    let get = |key: &str| {
+        query
+            .get(key)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    Ok(WantedFilter {
+        status: get("status").map(|value| value.to_ascii_lowercase()),
+        sku: get("sku"),
+        base_id: get("base_id").or_else(|| get("base")),
+        poster: get("poster").map(|value| value.to_ascii_lowercase()),
+        for_you: query_bool(query, "for_you")?,
+        mine: mine_override || query_bool(query, "mine")?,
+    })
+}
+
+async fn list_ads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let filter = parse_filter(&query, false)?;
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    if filter.mine && viewer.is_none() {
+        return Err(ApiError::unauthorized(
+            "A valid session cookie is required for mine=true",
+        ));
+    }
+    if filter.for_you && viewer.is_none() {
+        return Err(ApiError::unauthorized(
+            "A valid session cookie is required for for_you=true",
+        ));
+    }
+    let items = world
+        .wanted_ads(viewer.as_deref(), &filter)
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({
+        "items": items,
+        "total": items.len(),
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+    })))
+}
+
+async fn my_ads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let filter = parse_filter(&query, true)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
+    let items = world
+        .wanted_ads(Some(&owner), &filter)
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({
+        "items": items,
+        "total": items.len(),
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+    })))
+}
+
+async fn ad_detail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    let ad = world
+        .wanted_ad(viewer.as_deref(), &id)
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({
+        "ad": ad,
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+    })))
+}
+
+async fn ad_matches(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
+    let items = world.wanted_matches(&owner, &id).map_err(ApiError::from)?;
+    let total_qty: u64 = items.iter().map(|item| item.qty).sum();
+    Ok(Json(json!({
+        "ad_id": id,
+        "matches": items,
+        "total_matches": items.len(),
+        "total_units": total_qty,
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+    })))
+}
+
+async fn create_ad(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<WantedAdRequest>,
+) -> Result<Json<RevisionEnvelope<engine::wanted::WantedAd>>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = crate::state::now_ms();
+    let (result, revision, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        let result = world
+            .create_wanted_ad(&owner, &request, now)
+            .map_err(ApiError::from)?;
+        (result, world.revision, world.world_time_ms)
+    };
+    state.persist_world().await?;
+    {
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "wanted_create");
+    }
+    Ok(Json(RevisionEnvelope {
+        revision,
+        world_time_ms,
+        data: result,
+    }))
+}
+
+async fn fulfill_ad(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<WantedFulfillRequest>,
+) -> Result<Json<RevisionEnvelope<engine::wanted::WantedFulfillResult>>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = crate::state::now_ms();
+    let (result, revision, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        let result = world
+            .fulfill_wanted_ad(&owner, &id, &request, now)
+            .map_err(ApiError::from)?;
+        (result, world.revision, world.world_time_ms)
+    };
+    state.persist_world().await?;
+    {
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "wanted_fulfill");
+    }
+    Ok(Json(RevisionEnvelope {
+        revision,
+        world_time_ms,
+        data: result,
+    }))
+}
+
+async fn cancel_ad(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<RevisionEnvelope<engine::wanted::WantedAd>>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = crate::state::now_ms();
+    let (result, revision, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        let result = world
+            .cancel_wanted_ad(&owner, &id, now)
+            .map_err(ApiError::from)?;
+        (result, world.revision, world.world_time_ms)
+    };
+    state.persist_world().await?;
+    {
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "wanted_cancel");
+    }
+    Ok(Json(RevisionEnvelope {
+        revision,
+        world_time_ms,
+        data: result,
+    }))
+}
