@@ -1,0 +1,98 @@
+//! PostgreSQL snapshot store and migrations.
+
+use async_trait::async_trait;
+use serde_json::Value;
+use sqlx::PgPool;
+use sqlx::types::Json;
+
+use crate::error::StoreError;
+use crate::store::{StoredWorld, WorldStore};
+
+/// Runs the embedded `SQLx` migrations against `pool`.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Migration`] when a migration fails.
+pub async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
+    sqlx::migrate!("./migrations").run(pool).await?;
+    Ok(())
+}
+
+/// PostgreSQL-backed world snapshot store (`world_state` single row).
+#[derive(Debug, Clone)]
+pub struct PgWorldStore {
+    pool: PgPool,
+}
+
+impl PgWorldStore {
+    /// Wraps an existing pool. Run [`run_migrations`] before first use.
+    #[must_use]
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Access to the underlying pool.
+    #[must_use]
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+}
+
+#[async_trait]
+impl WorldStore for PgWorldStore {
+    async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
+        let row = sqlx::query_as::<_, (i64, i64, Json<Value>)>(
+            "SELECT revision, ((EXTRACT(EPOCH FROM saved_at) * 1000)::BIGINT), state \
+             FROM world_state WHERE id = 1",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((revision, saved_at_ms, Json(state))) = row else {
+            return Ok(None);
+        };
+        let revision = u64::try_from(revision)
+            .map_err(|_| StoreError::InvalidSnapshot("negative revision".into()))?;
+        Ok(Some(StoredWorld {
+            revision,
+            saved_at_ms,
+            state,
+        }))
+    }
+
+    async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        let revision = i64::try_from(snapshot.revision)
+            .map_err(|_| StoreError::InvalidSnapshot("revision out of range".into()))?;
+        let saved = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO world_state (id, revision, saved_at, state) \
+             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
+             ON CONFLICT (id) DO UPDATE \
+             SET revision = EXCLUDED.revision, \
+                 saved_at = EXCLUDED.saved_at, \
+                 state = EXCLUDED.state \
+             WHERE world_state.revision < EXCLUDED.revision \
+             RETURNING revision",
+        )
+        .bind(revision)
+        .bind(snapshot.saved_at_ms)
+        .bind(Json(snapshot.state))
+        .fetch_optional(&self.pool)
+        .await?;
+        if saved.is_some() {
+            return Ok(());
+        }
+        let stored = sqlx::query_scalar::<_, i64>("SELECT revision FROM world_state WHERE id = 1")
+            .fetch_optional(&self.pool)
+            .await?;
+        Err(StoreError::RevisionConflict {
+            stored: stored.and_then(|value| u64::try_from(value).ok()),
+            attempted: snapshot.revision,
+        })
+    }
+
+    async fn clear(&self) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM world_state WHERE id = 1")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
