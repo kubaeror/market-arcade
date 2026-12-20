@@ -1,0 +1,608 @@
+{
+  "schema_version": 1,
+  "content_version": "1.0.0",
+  "generated_at": "2026-12-20T00:00:00Z",
+  "game": "Counter-Strike 2",
+  "currency": "USD",
+  "units": {
+    "money": "usd_cents",
+    "rates": "bps",
+    "floats": "micro",
+    "duration": "game_ms",
+    "weights": "bps"
+  },
+  "clock": {
+    "tick_ms": 300000,
+    "speed_presets": [
+      1,
+      5,
+      10,
+      25,
+      100,
+      250,
+      1000
+    ],
+    "default_speed": 1,
+    "offline_catchup_speed": 1
+  },
+  "session": {
+    "heartbeat_seconds": 10,
+    "inactive_end_seconds": 30
+  },
+  "locks": {
+    "purchase_lock_ms": 1800000,
+    "reward_lock_ms": 21600000,
+    "offer_expiry_ms": 43200000,
+    "trade_lock_multiplier_default_bps": 10000
+  },
+  "market": {
+    "big_print_threshold_cents": 50000,
+    "tick_candle_history_ticks": 500,
+    "ladder_min_steps": 2,
+    "ladder_max_steps": 10
+  },
+  "difficulty": {
+    "casual": {
+      "name": "Casual",
+      "description": "Gentler bots, bigger intake, deeper promos; 1.25x quest cash.",
+      "starting_market_cents": 100000,
+      "starting_vault_cents": 100000,
+      "seller_fee_tiers": [
+        {
+          "below_gross_cents": null,
+          "rate_bps": 300
+        }
+      ],
+      "vault_base_markup_bps": 1000,
+      "vault_base_buyback_margin_bps": 1200,
+      "bot_activity_multiplier_micro": 750000,
+      "volatility_multiplier_micro": 750000,
+      "event_frequency_multiplier_micro": 750000,
+      "promo_discount_range_bps": [
+        3000,
+        5000
+      ],
+      "promo_stock_multiplier_micro": 1500000,
+      "quest_cash_reward_multiplier_micro": 1250000,
+      "trust_threshold_multiplier_micro": 800000,
+      "intake_capacity_multiplier_micro": 1250000
+    },
+    "hardcore": {
+      "name": "Hardcore",
+      "description": "Aggressive bots, tighter intake and volatility; 0.8x quest cash.",
+      "starting_market_cents": 10000,
+      "starting_vault_cents": 10000,
+      "seller_fee_tiers": [
+        {
+          "below_gross_cents": 100000,
+          "rate_bps": 700
+        },
+        {
+          "below_gross_cents": null,
+          "rate_bps": 400
+        }
+      ],
+      "vault_base_markup_bps": 2200,
+      "vault_base_buyback_margin_bps": 2500,
+      "bot_activity_multiplier_micro": 1250000,
+      "volatility_multiplier_micro": 1350000,
+      "event_frequency_multiplier_micro": 1350000,
+      "promo_discount_range_bps": [
+        1000,
+        3500
+      ],
+      "promo_stock_multiplier_micro": 800000,
+      "quest_cash_reward_multiplier_micro": 800000,
+      "trust_threshold_multiplier_micro": 1200000,
+      "intake_capacity_multiplier_micro": 800000
+    },
+    "standard": {
+      "name": "Standard",
+      "description": "The balanced baseline; 1.0x on every multiplier.",
+      "starting_market_cents": 35000,
+      "starting_vault_cents": 35000,
+      "seller_fee_tiers": [
+        {
+          "below_gross_cents": 100000,
+          "rate_bps": 500
+        },
+        {
+          "below_gross_cents": null,
+          "rate_bps": 300
+        }
+      ],
+      "vault_base_markup_bps": 1600,
+      "vault_base_buyback_margin_bps": 1800,
+      "bot_activity_multiplier_micro": 1000000,
+      "volatility_multiplier_micro": 1000000,
+      "event_frequency_multiplier_micro": 1000000,
+      "promo_discount_range_bps": [
+        1500,
+        4500
+      ],
+      "promo_stock_multiplier_micro": 1000000,
+      "quest_cash_reward_multiplier_micro": 1000000,
+      "trust_threshold_multiplier_micro": 1000000,
+      "intake_capacity_multiplier_micro": 1000000
+    }
+  },
+  "vault": {
+    "min_buyback_margin_bps": 300,
+    "pricing": {
+      "supply_pressure_max_bps": 3000,
+      "demand_pressure_max_bps": 4000,
+      "volatility_premium_max_bps": 2500,
+      "min_sale_cents": 1,
+      "min_buyback_cents": 1
+    },
+    "intake": {
+      "k_soft_bps": 13000,
+      "k_hard_bps": 20000,
+      "base_target_units": {
+        "high": 24,
+        "low": 6,
+        "medium": 14
+      },
+      "category_caps": {
+        "cases_capsules": {
+          "max_units": 400,
+          "max_fvm_cents": 4000000,
+          "max_share_house_bps": 800
+        },
+        "collectibles": {
+          "max_units": 60,
+          "max_fvm_cents": 6000000,
+          "max_share_house_bps": 1200
+        },
+        "gloves": {
+          "max_units": 30,
+          "max_fvm_cents": 15000000,
+          "max_share_house_bps": 3000
+        },
+        "heavy": {
+          "max_units": 120,
+          "max_fvm_cents": 8000000,
+          "max_share_house_bps": 1500
+        },
+        "keys": {
+          "max_units": 200,
+          "max_fvm_cents": 5000000,
+          "max_share_house_bps": 1000
+        },
+        "knives": {
+          "max_units": 40,
+          "max_fvm_cents": 20000000,
+          "max_share_house_bps": 4000
+        },
+        "pistols": {
+          "max_units": 120,
+          "max_fvm_cents": 8000000,
+          "max_share_house_bps": 1500
+        },
+        "rifles": {
+          "max_units": 120,
+          "max_fvm_cents": 12000000,
+          "max_share_house_bps": 2500
+        },
+        "smgs": {
+          "max_units": 120,
+          "max_fvm_cents": 8000000,
+          "max_share_house_bps": 1500
+        },
+        "stickers": {
+          "max_units": 400,
+          "max_fvm_cents": 3000000,
+          "max_share_house_bps": 600
+        }
+      },
+      "quota": {
+        "window_ms": 86400000,
+        "base_units_per_window": 100,
+        "base_value_cents_per_window": 500000,
+        "per_sku_units_per_window": 40,
+        "mina_priority_bps": [
+          2500,
+          5000
+        ]
+      },
+      "states": {
+        "limited_tier_multipliers_bps": [
+          9500,
+          8800,
+          8000
+        ],
+        "resume_threshold_bps": 8000,
+        "state_min_duration_ms": 3600000,
+        "reopen_quota_bps": 3500
+      },
+      "step_down": {
+        "reserve_low_multipliers_bps": [
+          10000,
+          9700,
+          9400,
+          9000
+        ],
+        "warning_threshold_bps": 5000,
+        "halt_threshold_bps": 2000
+      },
+      "initial": {
+        "wholesale_stamps": 3,
+        "wholesale_interval_ms": 86400000,
+        "unique_skin_stock_range": [
+          1,
+          6
+        ],
+        "stackable_stock_range": [
+          10,
+          60
+        ],
+        "flood_days_of_supply_threshold": 30,
+        "clearance_candidate_days_of_supply": 14
+      }
+    },
+    "house": {
+      "reserve_target_cents": 20000000,
+      "reserve_min_operating_cents": 4000000,
+      "recap_interval_ms": {
+        "casual": 21600000,
+        "hardcore": 86400000,
+        "standard": 43200000
+      },
+      "recap_target_share_bps": 10000
+    }
+  },
+  "promos": {
+    "max_concurrent": 6,
+    "duration_range_ms": [
+      3600000,
+      259200000
+    ],
+    "stock_limit_range": [
+      5,
+      200
+    ],
+    "min_discount_bps": 1000,
+    "clearance_discount_bps": 2500
+  },
+  "quiet_desk": {
+    "cut_tiers_bps": [
+      400,
+      350,
+      300,
+      250,
+      200
+    ],
+    "buy_premium_range_bps": [
+      10200,
+      12500
+    ],
+    "sell_discount_range_bps": [
+      8000,
+      9800
+    ],
+    "depth": {
+      "max_units_per_sku_per_day": [
+        20,
+        40,
+        60,
+        100,
+        150
+      ],
+      "max_ticket_float_share_bps": [
+        2000,
+        3000,
+        4000,
+        6000,
+        10000
+      ]
+    },
+    "exposure": {
+      "max": 100,
+      "cooling_off_threshold": 85,
+      "resume_threshold": 70,
+      "decay_per_game_day": 4,
+      "base_increment_per_trade": 6,
+      "counterparty_risk_increment": 2,
+      "trust_increment_reduction_bps": [
+        0,
+        0,
+        1000,
+        2000,
+        3000
+      ]
+    },
+    "leak": {
+      "base_chance_bps": 500,
+      "chance_per_exposure_point_bps": 100,
+      "trust_chance_reduction_bps": [
+        0,
+        1000,
+        2000,
+        3000,
+        4000
+      ]
+    }
+  },
+  "lot_house": {
+    "bundle_commission_bps": 300,
+    "auction_listing_fee_cents": 200,
+    "auction_seller_commission_bps": 500,
+    "anti_snipe_window_ms": 300000,
+    "anti_snipe_max_extensions": 6,
+    "max_active_lots_per_profile": 20,
+    "bundle_duration_days": [
+      1,
+      14
+    ],
+    "bundle_suggested_discount_range_bps": [
+      8500,
+      9500
+    ],
+    "auction_durations_ms": [
+      21600000,
+      86400000,
+      259200000,
+      604800000
+    ],
+    "min_bid_increment_base_cents": 50,
+    "min_bid_increment_percent_bps": 200,
+    "auction_max_items": 10
+  },
+  "armory": {
+    "pass_price_cents": 999,
+    "max_active_passes": 5,
+    "credits_per_pass": 40,
+    "xp_per_credit": 100,
+    "rotation_weeks": 4,
+    "offer_cost_credits_range": [
+      5,
+      40
+    ],
+    "offer_profile_limit_range": [
+      5,
+      20
+    ],
+    "redeem_lock_ms": 21600000
+  },
+  "credit": {
+    "max_ltv_bps": 5000,
+    "margin_call_ltv_bps": 6500,
+    "liquidation_ltv_bps": 8000,
+    "grace_period_ms": 21600000,
+    "origination_fee_bps": 100,
+    "daily_interest_bps": {
+      "casual": 50,
+      "hardcore": 120,
+      "standard": 80
+    },
+    "interest_accrual_interval_ms": 86400000,
+    "haircut_bps": {
+      "cases_capsules": 1500,
+      "collectibles": 2500,
+      "gloves": 3000,
+      "heavy": 1500,
+      "keys": 800,
+      "knives": 3000,
+      "pistols": 1500,
+      "rifles": 1500,
+      "smgs": 1500,
+      "stickers": 2500
+    },
+    "liquidation_discount_bps": 1500,
+    "house_credit_budget_cents": 100000000,
+    "utilization_tighten_threshold_bps": 7000
+  },
+  "predictions": {
+    "fee_bps": 100,
+    "active_markets_range": [
+      3,
+      6
+    ],
+    "duration_days_range": [
+      1,
+      7
+    ],
+    "price_min_cents": 1,
+    "price_max_cents": 99,
+    "void_payout_cents": 50,
+    "max_market_payout_cents": 5000000,
+    "max_profile_position_cents": 500000,
+    "profile_self_market_cap_bps": 5000
+  },
+  "leagues": {
+    "season_weeks": 8,
+    "cohort_size_range": [
+      20,
+      30
+    ],
+    "promote_ratio_bps": 2500,
+    "demote_ratio_bps": 2000,
+    "inactivity_action_threshold": 1,
+    "tiebreak_order": [
+      "liquidation_value",
+      "lower_drawdown",
+      "achieved_earlier"
+    ],
+    "divisions": [
+      {
+        "id": "bronze",
+        "order": 1
+      },
+      {
+        "id": "silver",
+        "order": 2
+      },
+      {
+        "id": "gold",
+        "order": 3
+      },
+      {
+        "id": "platinum",
+        "order": 4
+      },
+      {
+        "id": "diamond",
+        "order": 5
+      },
+      {
+        "id": "vault_elite",
+        "order": 6
+      }
+    ]
+  },
+  "provenance": {
+    "eligible_rarities": [
+      "rarity_legendary_weapon",
+      "rarity_ancient_weapon",
+      "rarity_contraband_weapon"
+    ],
+    "eligible_classes": [
+      "rare",
+      "premium"
+    ],
+    "min_fvm_cents": 5000,
+    "premium_caps_bps": {
+      "craft_seal": 800,
+      "curator_choice": 800,
+      "featured": 500,
+      "masterwork": 1200,
+      "total_cap": 1500
+    },
+    "certification_fee_flat_cents": 500,
+    "certification_fee_percent_bps": 150,
+    "certification_fee_min_cents": 200,
+    "certifications_per_day": 3
+  },
+  "lockers": {
+    "default_lockers": [
+      {
+        "name": "Main Shelf",
+        "icon": "shelf",
+        "color": "#8b5a2b"
+      },
+      {
+        "name": "Flipping Stock",
+        "icon": "lightning",
+        "color": "#3aa17e"
+      },
+      {
+        "name": "Long Term",
+        "icon": "mountain",
+        "color": "#4a6fa5"
+      },
+      {
+        "name": "Armory Picks",
+        "icon": "star",
+        "color": "#c9a227"
+      }
+    ],
+    "max_lockers": 12,
+    "max_auto_file_rules": 20,
+    "default_auto_file_rules": []
+  },
+  "bots": {
+    "counts": {
+      "casual": {
+        "casual_cohort": 3,
+        "collector_fund": 4,
+        "flipper": 4,
+        "market_maker": 3,
+        "sniper": 2,
+        "unboxer_alchemist": 4,
+        "whale": 2
+      },
+      "hardcore": {
+        "casual_cohort": 5,
+        "collector_fund": 4,
+        "flipper": 6,
+        "market_maker": 4,
+        "sniper": 4,
+        "unboxer_alchemist": 6,
+        "whale": 4
+      },
+      "standard": {
+        "casual_cohort": 4,
+        "collector_fund": 4,
+        "flipper": 5,
+        "market_maker": 4,
+        "sniper": 3,
+        "unboxer_alchemist": 5,
+        "whale": 3
+      }
+    },
+    "capital_tiers": [
+      {
+        "tier": 1,
+        "min_cents": 200000,
+        "max_cents": 500000,
+        "difficulty_multiplier_micro": {
+          "casual": 750000,
+          "hardcore": 1350000,
+          "standard": 1000000
+        }
+      },
+      {
+        "tier": 2,
+        "min_cents": 500000,
+        "max_cents": 1500000,
+        "difficulty_multiplier_micro": {
+          "casual": 750000,
+          "hardcore": 1350000,
+          "standard": 1000000
+        }
+      },
+      {
+        "tier": 3,
+        "min_cents": 1500000,
+        "max_cents": 5000000,
+        "difficulty_multiplier_micro": {
+          "casual": 750000,
+          "hardcore": 1350000,
+          "standard": 1000000
+        }
+      },
+      {
+        "tier": 4,
+        "min_cents": 5000000,
+        "max_cents": 20000000,
+        "difficulty_multiplier_micro": {
+          "casual": 750000,
+          "hardcore": 1350000,
+          "standard": 1000000
+        }
+      }
+    ]
+  },
+  "fees": {
+    "exchange_commission_bps": 300,
+    "wanted_commission_bps": 0,
+    "otc_commission_range_bps": [
+      100,
+      500
+    ]
+  },
+  "risk_caps": {
+    "max_position_share_of_float_bps": 9000,
+    "max_order_units": 1000,
+    "max_basket_legs": 10,
+    "max_pending_orders": 200,
+    "liquidation_net_worth_hysteresis_bps": 8000
+  },
+  "comments": {
+    "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.",
+    "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
+    "clock": "One tick equals 5 game minutes; speed presets multiply real elapsed time; offline catch-up always runs at x1.",
+    "credit": "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2.",
+    "difficulty": "Seller fee tiers apply to the gross sale value and are ordered: the first tier whose below_gross_cents exceeds the gross wins.",
+    "leagues": "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.",
+    "lockers": "Default lockers are created with each profile; auto-file rules are player-defined and capped.",
+    "locks": "Trade locks use game time; macro events (Trade Hold Reform) multiply them via a temporary bps multiplier.",
+    "lot_house": "Bundle commission, collector auction fees and anti-snipe per design §8.5.",
+    "predictions": "CPMM fee, market size windows, void payout and per-profile exposure caps per design §22.1.",
+    "provenance": "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.",
+    "quiet_desk": "Quiet Desk cut, depth limits and Exposure/Leak anchors per design §8.4; all values are anchors the Task 8/9 engine consumes.",
+    "session": "A profile session ends 30 s after the last heartbeat; the server keeps the world alive and catches up offline time at x1.",
+    "units": "money in integer USD cents, rates in basis points (1% = 100 bps), floats in micro-units (1.0 = 1 000 000), durations in game milliseconds, weights in bps.",
+    "vault": "Intake caps, quotas and state hysteresis per design §7.7; base_target_units keys are liquidity tiers (high/medium/low)."
+  }
+}

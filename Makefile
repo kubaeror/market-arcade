@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test lint build up down logs validate-catalog
+.PHONY: dev-db dev-api dev-web test lint build up down logs validate-catalog validate-content gen-content
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -20,11 +20,20 @@ dev-web:
 test:
 	cargo test --workspace
 	cargo run -p importer -- validate --data-dir data
+	cargo run -p importer -- validate-content --data-dir data
 	npm --prefix web test -- --run
 
 # Validate the committed catalog JSON and cached images.
 validate-catalog:
 	cargo run -p importer -- validate --data-dir data
+
+# Validate the committed content data pack against the catalog.
+validate-content:
+	cargo run -p importer -- validate-content --data-dir data
+
+# Regenerate the deterministic content data pack (validates before writing).
+gen-content:
+	cargo run -p importer -- gen-content --data-dir data
 
 # Format check, clippy with warnings as errors, frontend typecheck + lint.
 lint:

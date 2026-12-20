@@ -1,0 +1,1496 @@
+{
+  "schema_version": 1,
+  "content_version": "1.0.0",
+  "generated_at": "2026-12-20T00:00:00Z",
+  "note": "Twelve persistent world characters. Each contact unlocks at Trust level 1 with their first perk; levels 2–5 are earned with Trust XP. Contacts never leave the network (§12.4).",
+  "trust_ladder_note": "Cumulative Trust XP required per level. Base values are scaled by the difficulty trust_threshold_multiplier_micro from config.json (Casual 0.8x, Standard 1.0x, Hardcore 1.2x).",
+  "contacts": [
+    {
+      "id": "mara_voss",
+      "name": "Mara Voss",
+      "nickname": "The Ledger",
+      "role": "Retired market maker turned mentor; runs the Liquidity Desk",
+      "firm": "Voss Liquidity",
+      "bio": "Two decades on institutional desks taught Mara that markets reward patience and structure. She now coaches traders who keep their word and their books clean, and her Liquidity Desk quietly moves size for the careful few.",
+      "avatar": {
+        "initials": "MV",
+        "color": "#2e5d8f",
+        "accent": "#7fb2e5"
+      },
+      "voice": {
+        "tone": "measured",
+        "greeting": "The book is open. Show me you can read it."
+      },
+      "services": [
+        "liquidity_desk",
+        "exchange_partner"
+      ],
+      "patron_of": [
+        "architect"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "profile_start",
+            "value": null,
+            "chapter": null,
+            "note": "Mara introduces herself when a new profile enters the world."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "fair_value_gauge",
+          "name": "Fair Value Gauge",
+          "description": "Shows a fair-value band and spread on every item card, computed from reference price, book depth and Vault quotes.",
+          "feature_tags": [
+            "valuation"
+          ],
+          "params": {
+            "band_bps": 200
+          }
+        },
+        {
+          "level": 2,
+          "id": "order_book_heat",
+          "name": "Order Book Heat",
+          "description": "Heatmap of book depth with large walls highlighted, so resting interest is visible at a glance.",
+          "feature_tags": [
+            "market_book"
+          ],
+          "params": {}
+        },
+        {
+          "level": 3,
+          "id": "liquidity_desk_otc",
+          "name": "Liquidity Desk",
+          "description": "Unlocks block OTC trades on the Market, settled from Market Balance at negotiated mid-based prices.",
+          "feature_tags": [
+            "otc_market"
+          ],
+          "params": {
+            "commission_bps": 250,
+            "min_volume_cents": 20000
+          }
+        },
+        {
+          "level": 4,
+          "id": "liquidity_radar",
+          "name": "Liquidity Radar",
+          "description": "Preview of the largest resting orders across active SKUs, plus better OTC terms.",
+          "feature_tags": [
+            "market_book",
+            "otc_market"
+          ],
+          "params": {
+            "commission_bps": 175
+          }
+        },
+        {
+          "level": 5,
+          "id": "market_wrap",
+          "name": "Market Wrap",
+          "description": "A personal end-of-day Market Wrap with the day's flow, plus the best OTC terms.",
+          "feature_tags": [
+            "otc_market"
+          ],
+          "params": {
+            "commission_bps": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "snipe_hale",
+      "name": "Snipe Hale",
+      "nickname": "The Flipper",
+      "role": "Flipper and sniper; runs a small trading house",
+      "firm": "Snipe & Co.",
+      "bio": "Snipe made his name pulling discounted listings out from under slower traders. He respects speed, hates bag-holding, and will teach anyone fast enough to keep up with his deal feed.",
+      "avatar": {
+        "initials": "SH",
+        "color": "#c2703d",
+        "accent": "#f2b279"
+      },
+      "voice": {
+        "tone": "rat-a-tat",
+        "greeting": "Deal's live. You in or you watching?"
+      },
+      "services": [
+        "exchange_partner"
+      ],
+      "patron_of": [],
+      "ally_of": [
+        "architect"
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 2,
+            "note": "Introduced during campaign chapter 2 (The Spread)."
+          },
+          {
+            "kind": "realized_profit_cents",
+            "value": 2500,
+            "chapter": null,
+            "note": "Or your first $25 of realized profit."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "deal_feed",
+          "name": "Deal Feed",
+          "description": "Live feed of listings and promos priced at least 15% below Steam Price from the last tick.",
+          "feature_tags": [
+            "deal_feed"
+          ],
+          "params": {
+            "discount_threshold_bps": 1500
+          }
+        },
+        {
+          "level": 2,
+          "id": "watchlist_alerts",
+          "name": "Watchlist Alerts",
+          "description": "Alerts on your watchlist items, and the deal feed widens to a 10% threshold.",
+          "feature_tags": [
+            "deal_feed",
+            "watchlist"
+          ],
+          "params": {
+            "discount_threshold_bps": 1000
+          }
+        },
+        {
+          "level": 3,
+          "id": "promo_preview_15m",
+          "name": "Early Promo Preview",
+          "description": "VAULT730 promo previews 15 game minutes before the public banner drops.",
+          "feature_tags": [
+            "promo_preview"
+          ],
+          "params": {
+            "preview_minutes": 15
+          }
+        },
+        {
+          "level": 4,
+          "id": "promo_preview_30m",
+          "name": "Priority Promo Alerts",
+          "description": "Promo previews 30 game minutes ahead, with priority alerts for the deepest discounts.",
+          "feature_tags": [
+            "promo_preview"
+          ],
+          "params": {
+            "preview_minutes": 30
+          }
+        },
+        {
+          "level": 5,
+          "id": "reserved_lots",
+          "name": "Reserved Lots",
+          "description": "Access to limited opportunity packs from restocks, reserved briefly before public listing.",
+          "feature_tags": [
+            "lot_reserve"
+          ],
+          "params": {
+            "reservation_minutes": 15
+          }
+        }
+      ]
+    },
+    {
+      "id": "mina_park",
+      "name": "Mina Park",
+      "nickname": "The Floor Manager",
+      "role": "VAULT730 storefront manager: stock, promos and intake",
+      "firm": "VAULT730",
+      "bio": "Mina keeps the Vault's shelves turning. She knows exactly how much the house will pay for any skin on any day, and she decides who hears about a sale before the banner goes up.",
+      "avatar": {
+        "initials": "MP",
+        "color": "#8f7ac2",
+        "accent": "#cbb8f0"
+      },
+      "voice": {
+        "tone": "brisk",
+        "greeting": "Shelves are stocked. Mind the intake limits."
+      },
+      "services": [
+        "vault_store",
+        "intake_desk"
+      ],
+      "patron_of": [
+        "architect"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 1,
+            "note": "Introduced during campaign chapter 1 (First Deposits)."
+          },
+          {
+            "kind": "vault_purchase_count",
+            "value": 1,
+            "chapter": null,
+            "note": "Or your first VAULT730 purchase."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "intake_overview",
+          "name": "Buyback Calculator",
+          "description": "Buyback calculator, the promo calendar and the live Vault intake state on every item card.",
+          "feature_tags": [
+            "intake_overview"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "early_sale_access",
+          "name": "Early Sale Access",
+          "description": "Clearance previews 30 game minutes early, plus Intake Priority: your daily buyback quota grows.",
+          "feature_tags": [
+            "promo_preview",
+            "intake_priority"
+          ],
+          "params": {
+            "preview_minutes": 30,
+            "quota_bonus_bps": 2500
+          }
+        },
+        {
+          "level": 3,
+          "id": "buyback_boost",
+          "name": "Buyback Boost",
+          "description": "Buyback quotes improve by 1% within the no-arbitrage limit, and previews come 60 minutes early.",
+          "feature_tags": [
+            "buyback_boost",
+            "promo_preview"
+          ],
+          "params": {
+            "boost_bps": 100,
+            "preview_minutes": 60
+          }
+        },
+        {
+          "level": 4,
+          "id": "clearance_intel",
+          "name": "Clearance Intel",
+          "description": "A shortlist of SKUs likely to hit clearance, buyback improves to +1.5%, Intake Priority doubles.",
+          "feature_tags": [
+            "clearance_intel",
+            "buyback_boost",
+            "intake_priority"
+          ],
+          "params": {
+            "boost_bps": 150,
+            "quota_bonus_bps": 5000
+          }
+        },
+        {
+          "level": 5,
+          "id": "promo_reservation",
+          "name": "Promo Reservation",
+          "description": "Buyback improves to +2% and you can reserve up to two units of promo stock for 15 minutes before launch.",
+          "feature_tags": [
+            "buyback_boost",
+            "promo_reservation"
+          ],
+          "params": {
+            "boost_bps": 200,
+            "reservation_minutes": 15,
+            "reservation_units": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "boris_volkov",
+      "name": "Boris Volkov",
+      "nickname": "Tinker",
+      "role": "Alchemist of containers and trade-ups",
+      "firm": "Casewright Alchemy",
+      "bio": "Boris treats the trade-up contract as a science: collections, floats, edition odds. He runs the most patient unboxing operation on the floor and shares his spreadsheets with anyone who shares his obsession.",
+      "avatar": {
+        "initials": "BV",
+        "color": "#5c7a4f",
+        "accent": "#a8c98f"
+      },
+      "voice": {
+        "tone": "methodical",
+        "greeting": "Ten go in. One comes out. Choose the ten wisely."
+      },
+      "services": [
+        "exchange_partner",
+        "wanted_board"
+      ],
+      "patron_of": [
+        "curator"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 3,
+            "note": "Introduced during campaign chapter 3 (Sealed & Unsealed)."
+          },
+          {
+            "kind": "trade_up_count",
+            "value": 1,
+            "chapter": null,
+            "note": "Or your first trade-up contract."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "tradeup_calculator",
+          "name": "Trade-Up Calculator",
+          "description": "Full trade-up calculator: outcomes, collections, odds, normalized float and EV.",
+          "feature_tags": [
+            "tradeup_calculator"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "odds_overlay",
+          "name": "Odds Overlay",
+          "description": "Odds and EV overlay on every container card, including StatTrak and rare-special bands.",
+          "feature_tags": [
+            "odds_overlay"
+          ],
+          "params": {}
+        },
+        {
+          "level": 3,
+          "id": "bulk_lots",
+          "name": "Bulk Container Lots",
+          "description": "Bulk container packs from VAULT730 at a small discount, with a daily purchase limit.",
+          "feature_tags": [
+            "bulk_lots"
+          ],
+          "params": {
+            "daily_lots": 3,
+            "discount_bps": 500
+          }
+        },
+        {
+          "level": 4,
+          "id": "bulk_lot_alerts",
+          "name": "Restock Alerts",
+          "description": "Larger bulk lots plus alerts when fresh containers land in the Vault's stock.",
+          "feature_tags": [
+            "bulk_lots",
+            "bulk_lot_alerts"
+          ],
+          "params": {
+            "daily_lots": 5
+          }
+        },
+        {
+          "level": 5,
+          "id": "contract_watchlist",
+          "name": "Contract Watchlist",
+          "description": "Notifications when a trade-up contract turns positive-EV, plus the best bulk lot terms.",
+          "feature_tags": [
+            "contract_watchlist"
+          ],
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "iris_chen",
+      "name": "Dr. Iris Chen",
+      "nickname": "The Curator",
+      "role": "Collector of rare patterns, floats and sticker crafts; runs a collector fund",
+      "firm": "Redline Syndicate",
+      "bio": "Iris catalogs the market like a museum: every float range, pattern tier and craft composition has a place. She pays premiums for missing pieces and certifies the few items that deserve a pedigree.",
+      "avatar": {
+        "initials": "IC",
+        "color": "#a3415c",
+        "accent": "#e79aa8"
+      },
+      "voice": {
+        "tone": "precise",
+        "greeting": "Show me something the market has not seen."
+      },
+      "services": [
+        "collector_circle",
+        "certification",
+        "exchange_partner"
+      ],
+      "patron_of": [
+        "curator"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 4,
+            "note": "Introduced during campaign chapter 4 (Social Capital)."
+          },
+          {
+            "kind": "wanted_fulfill_count",
+            "value": 1,
+            "chapter": null,
+            "note": "Or fulfilling your first Wanted ad."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "pattern_guide",
+          "name": "Pattern & Float Guide",
+          "description": "Pattern and float guide plus Curator's Value: her collector-side valuation of any variant.",
+          "feature_tags": [
+            "pattern_guide"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "curator_wanted_ads",
+          "name": "Curator's Wanted Ads",
+          "description": "Premium Wanted ads for rare specimens, often paying above market for the right float.",
+          "feature_tags": [
+            "wanted_ads"
+          ],
+          "params": {
+            "premium_bps": 1000
+          }
+        },
+        {
+          "level": 3,
+          "id": "collector_circle",
+          "name": "Collector Circle",
+          "description": "Trade with fellow collectors at better rare-item valuations, and consign items to Collector Auctions; certification service unlocks.",
+          "feature_tags": [
+            "collector_circle",
+            "certification"
+          ],
+          "params": {
+            "valuation_bonus_bps": 300
+          }
+        },
+        {
+          "level": 4,
+          "id": "collector_preview",
+          "name": "Curator's Targets",
+          "description": "Early preview of her collecting targets and priority auction viewing.",
+          "feature_tags": [
+            "collector_circle"
+          ],
+          "params": {}
+        },
+        {
+          "level": 5,
+          "id": "curator_offers",
+          "name": "Direct Offers",
+          "description": "Direct offers from Iris for exceptional specimens, with the highest collector premiums.",
+          "feature_tags": [
+            "curator_offers"
+          ],
+          "params": {
+            "premium_bps": 800
+          }
+        }
+      ]
+    },
+    {
+      "id": "nadia_reyes",
+      "name": "Nadia Reyes",
+      "nickname": "Spark",
+      "role": "Streamer and trendsetter; her attention moves demand",
+      "firm": "Reyes Live",
+      "bio": "When Nadia opens a case on stream, the capsule market feels it. She trades loud, hypes fast and cools off quicker — and she always knows what the chat will want next week.",
+      "avatar": {
+        "initials": "NR",
+        "color": "#d18a2a",
+        "accent": "#f5cf7e"
+      },
+      "voice": {
+        "tone": "electric",
+        "greeting": "You saw the trend before it trended, right?"
+      },
+      "services": [
+        "trend_contracts",
+        "exchange_partner"
+      ],
+      "patron_of": [
+        "signal"
+      ],
+      "ally_of": [
+        "syndicate"
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 5,
+            "note": "Introduced during campaign chapter 5 (Tape Reading)."
+          },
+          {
+            "kind": "major_witnessed",
+            "value": 1,
+            "chapter": null,
+            "note": "Or witnessing your first Major cycle."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "trend_radar",
+          "name": "Trend Radar",
+          "description": "A live list of SKUs with rising attention and hype probability.",
+          "feature_tags": [
+            "trend_radar"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "hype_alerts",
+          "name": "Hype Alerts",
+          "description": "Signals when a trend ignites and when it peaks or cools.",
+          "feature_tags": [
+            "hype_alerts"
+          ],
+          "params": {}
+        },
+        {
+          "level": 3,
+          "id": "trend_contracts",
+          "name": "Trend Contracts",
+          "description": "Sponsored Wanted ads during hype windows that pay a premium for fast delivery.",
+          "feature_tags": [
+            "trend_contracts"
+          ],
+          "params": {
+            "premium_bps": 1500
+          }
+        },
+        {
+          "level": 4,
+          "id": "collab_quests",
+          "name": "Collab Quests",
+          "description": "Occasional collaborative quests with extra rewards during her featured streams.",
+          "feature_tags": [
+            "collab_quests"
+          ],
+          "params": {}
+        },
+        {
+          "level": 5,
+          "id": "featured_drops",
+          "name": "Featured Drop Intel",
+          "description": "Early word on her next featured drops, plus peak-timing signals.",
+          "feature_tags": [
+            "featured_drops",
+            "hype_alerts"
+          ],
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "theo_ghost",
+      "name": "Theo “Ghost”",
+      "nickname": "The Wire",
+      "role": "Investigative journalist and leaker with sources in the newsroom",
+      "firm": "The Vault Gazette",
+      "bio": "Ghost never appears on camera, but every newsroom has his number. He trades a little and leaks a lot: rumors, calendar slips, whispers about who is quietly moving size.",
+      "avatar": {
+        "initials": "TG",
+        "color": "#4b4b52",
+        "accent": "#b9b9c4"
+      },
+      "voice": {
+        "tone": "deadpan",
+        "greeting": "Off the record: someone moved size last night."
+      },
+      "services": [
+        "info_network"
+      ],
+      "patron_of": [
+        "signal"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 6,
+            "note": "Introduced during campaign chapter 6 (Signal & Noise)."
+          },
+          {
+            "kind": "rumor_articles_read",
+            "value": 3,
+            "chapter": null,
+            "note": "Or reading three rumor articles in the newsroom."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "rumor_credibility",
+          "name": "Rumor Credibility",
+          "description": "Credibility ratings on every rumor in the mill, from unverified to high confidence.",
+          "feature_tags": [
+            "rumor_credibility"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "calendar_leaks",
+          "name": "Calendar Leaks",
+          "description": "Early alerts on new rumors, and known calendar events one game day before publication.",
+          "feature_tags": [
+            "calendar_leaks"
+          ],
+          "params": {
+            "lead_days": 1
+          }
+        },
+        {
+          "level": 3,
+          "id": "tomorrow_paper",
+          "name": "Tomorrow's Paper",
+          "description": "A preview of the categories and collections the next update will touch.",
+          "feature_tags": [
+            "tomorrow_paper"
+          ],
+          "params": {}
+        },
+        {
+          "level": 4,
+          "id": "whispers",
+          "name": "Whispers",
+          "description": "Probability estimates for uncertain events and early warnings of instability.",
+          "feature_tags": [
+            "whispers"
+          ],
+          "params": {}
+        },
+        {
+          "level": 5,
+          "id": "deep_throat",
+          "name": "Deep Throat",
+          "description": "The full known calendar well in advance, plus exclusive info contracts.",
+          "feature_tags": [
+            "deep_throat"
+          ],
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "viktor_orlov",
+      "name": "Viktor Orlov",
+      "nickname": "Maelstrom",
+      "role": "Whale and manipulator; builds and unwinds large positions",
+      "firm": "Maelstrom Capital",
+      "bio": "Viktor moves quietly until he doesn't. He accumulates floats, waits for the crowd, and distributes into euphoria. His desk books size for those with the balance to take it.",
+      "avatar": {
+        "initials": "VO",
+        "color": "#6b3f7a",
+        "accent": "#c39bd1"
+      },
+      "voice": {
+        "tone": "gravel",
+        "greeting": "The float is thin. Someone should own it."
+      },
+      "services": [
+        "whale_desk",
+        "exchange_partner"
+      ],
+      "patron_of": [
+        "syndicate"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 8,
+            "note": "Introduced during campaign chapter 8 (The First Corner)."
+          },
+          {
+            "kind": "float_share_bps",
+            "value": 1500,
+            "chapter": null,
+            "note": "Or holding at least 15% of any SKU's estimated float."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "whale_watch",
+          "name": "Whale Watch",
+          "description": "A feed of big fills and accumulation/distribution signals across the tape.",
+          "feature_tags": [
+            "whale_watch"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "float_map",
+          "name": "Float Map",
+          "description": "Estimated free float, strong-hand positions and whale holdings per SKU.",
+          "feature_tags": [
+            "float_map"
+          ],
+          "params": {}
+        },
+        {
+          "level": 3,
+          "id": "whale_desk",
+          "name": "Whale Desk",
+          "description": "Block OTC trades settled from Vault Balance at negotiated prices.",
+          "feature_tags": [
+            "otc_vault"
+          ],
+          "params": {
+            "min_volume_cents": 50000
+          }
+        },
+        {
+          "level": 4,
+          "id": "liquidation_warnings",
+          "name": "Storm Warnings",
+          "description": "Early warnings of large liquidations, plus tighter OTC spreads.",
+          "feature_tags": [
+            "liquidation_wire",
+            "otc_vault"
+          ],
+          "params": {
+            "commission_bps": 200
+          }
+        },
+        {
+          "level": 5,
+          "id": "syndicate_seat",
+          "name": "Syndicate Seat",
+          "description": "Occasional advance word on Viktor's targets and moves, with the best desk terms.",
+          "feature_tags": [
+            "syndicate_seat",
+            "otc_vault"
+          ],
+          "params": {
+            "commission_bps": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "cipher_nowak",
+      "name": "Tomasz “Cipher” Nowak",
+      "nickname": "The Broker",
+      "role": "Private broker; owns the Quiet Desk",
+      "firm": "Cipher Desk",
+      "bio": "Cipher matches buyers and sellers who would rather not be seen. His book is a network of anonymous desks, and his cut falls as your trust rises. Leaks are bad for business — his and yours.",
+      "avatar": {
+        "initials": "CN",
+        "color": "#2f6e63",
+        "accent": "#7fc4b4"
+      },
+      "voice": {
+        "tone": "low",
+        "greeting": "Quietly, then. The tape will never know."
+      },
+      "services": [
+        "quiet_desk"
+      ],
+      "patron_of": [
+        "syndicate"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 7,
+            "note": "Introduced during campaign chapter 7 (The Quiet Invitation) — unlocks the Quiet Desk."
+          },
+          {
+            "kind": "exchange_volume_cents",
+            "value": 50000,
+            "chapter": null,
+            "note": "Or $500 of lifetime Exchange volume."
+          },
+          {
+            "kind": "net_worth_cents",
+            "value": 200000,
+            "chapter": null,
+            "note": "Or a net worth of $2,000."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "quiet_desk",
+          "name": "Quiet Desk",
+          "description": "Private Quiet bids and asks quoted as a percentage of FVM; broker cut 4.0%.",
+          "feature_tags": [
+            "quiet_desk"
+          ],
+          "params": {
+            "cut_bps": 400
+          }
+        },
+        {
+          "level": 2,
+          "id": "quiet_network",
+          "name": "Wider Network",
+          "description": "More counterparties, cut 3.5%, and smaller Exposure gains on small trades.",
+          "feature_tags": [
+            "quiet_desk"
+          ],
+          "params": {
+            "cut_bps": 350
+          }
+        },
+        {
+          "level": 3,
+          "id": "quiet_sourcing",
+          "name": "Quiet Sourcing",
+          "description": "Negotiated multi-item exchanges and sourcing orders for specific SKUs; cut 3.0%.",
+          "feature_tags": [
+            "quiet_desk",
+            "quiet_sourcing"
+          ],
+          "params": {
+            "cut_bps": 300
+          }
+        },
+        {
+          "level": 4,
+          "id": "quiet_resilience",
+          "name": "Leak Resistance",
+          "description": "Larger counterparties, cut 2.5%, and stronger resistance to leaks.",
+          "feature_tags": [
+            "quiet_desk"
+          ],
+          "params": {
+            "cut_bps": 250
+          }
+        },
+        {
+          "level": 5,
+          "id": "ghost_protocol",
+          "name": "Ghost Protocol",
+          "description": "The best counterparties, cut 2.0%, the lowest leak risk and the largest tickets.",
+          "feature_tags": [
+            "quiet_desk",
+            "ghost_protocol"
+          ],
+          "params": {
+            "cut_bps": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "elias_ward",
+      "name": "Elias Ward",
+      "nickname": "The Liquidator",
+      "role": "Liquidator of failed firms; runs the Liquidation Desk and lot auctions",
+      "firm": "Ward Receivers",
+      "bio": "Every bankruptcy on the floor ends up on Elias' desk. He prices the wreckage, packs it into lots and runs the auctions — and he always remembers who bought early and paid fair.",
+      "avatar": {
+        "initials": "EW",
+        "color": "#7d6a3a",
+        "accent": "#d3c07e"
+      },
+      "voice": {
+        "tone": "dry",
+        "greeting": "Somewhere a firm is drowning. Bring cash."
+      },
+      "services": [
+        "liquidation_desk",
+        "liquidation_lots"
+      ],
+      "patron_of": [
+        "architect"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 11,
+            "note": "Introduced during campaign chapter 11 (Distressed Assets)."
+          },
+          {
+            "kind": "bankruptcy_witnessed",
+            "value": 1,
+            "chapter": null,
+            "note": "Or witnessing your first bankruptcy wave."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "liquidation_wire",
+          "name": "Liquidation Wire",
+          "description": "Alerts on upcoming bankruptcies and liquidation lots before they hit the public feed.",
+          "feature_tags": [
+            "liquidation_wire"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "lot_previews",
+          "name": "Lot Previews",
+          "description": "Content and valuation previews of lots, plus access to small liquidation lots.",
+          "feature_tags": [
+            "lot_previews"
+          ],
+          "params": {}
+        },
+        {
+          "level": 3,
+          "id": "liquidation_auctions",
+          "name": "Liquidation Auctions",
+          "description": "Bid on larger liquidation lots, settled from Vault Balance.",
+          "feature_tags": [
+            "liquidation_auctions"
+          ],
+          "params": {}
+        },
+        {
+          "level": 4,
+          "id": "auction_terms",
+          "name": "Preferred Terms",
+          "description": "Larger lots, priority viewing and a lower auction fee.",
+          "feature_tags": [
+            "liquidation_auctions",
+            "lot_previews"
+          ],
+          "params": {
+            "fee_discount_bps": 5000
+          }
+        },
+        {
+          "level": 5,
+          "id": "receivers_circle",
+          "name": "Receiver's Circle",
+          "description": "The best packages, plus direct negotiation with drowning whales before public liquidation.",
+          "feature_tags": [
+            "receivers_circle"
+          ],
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "hana_sato",
+      "name": "Hana Sato",
+      "nickname": "Terminal",
+      "role": "Armory and rotation analyst; knows the rhythm of offers and cycles",
+      "firm": "Sato Terminal Research",
+      "bio": "Hana reverse-engineers the Armory like a clockwork: pass economics, credit shadow prices, rotation themes. If you want to know what the next rotation rewards, she is the terminal to ask.",
+      "avatar": {
+        "initials": "HS",
+        "color": "#2e6e8f",
+        "accent": "#8fc8e8"
+      },
+      "voice": {
+        "tone": "crisp",
+        "greeting": "The rotation resets in four weeks. Position accordingly."
+      },
+      "services": [
+        "armory_desk"
+      ],
+      "patron_of": [
+        "signal"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 9,
+            "note": "Introduced during campaign chapter 9 (Terminal Velocity)."
+          },
+          {
+            "kind": "armory_pass_completed",
+            "value": 1,
+            "chapter": null,
+            "note": "Or completing your first Armory Pass."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "armory_ev",
+          "name": "Armory EV Scanner",
+          "description": "Credit-implied EV for every Armory offer, benchmarked against live market prices.",
+          "feature_tags": [
+            "armory_ev"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "rotation_preview",
+          "name": "Rotation Preview",
+          "description": "A partial preview of the next rotation one game day before publication.",
+          "feature_tags": [
+            "rotation_preview"
+          ],
+          "params": {
+            "lead_days": 1
+          }
+        },
+        {
+          "level": 3,
+          "id": "bulk_pass_desk",
+          "name": "Bulk Pass Desk",
+          "description": "Buy passes in discounted bundles (limited), plus the rotation history archive.",
+          "feature_tags": [
+            "bulk_pass_desk"
+          ],
+          "params": {
+            "bundle_size": 3,
+            "discount_bps": 400
+          }
+        },
+        {
+          "level": 4,
+          "id": "terminal_overflow",
+          "name": "Terminal Overflow",
+          "description": "Last-chance alerts for offers leaving the rotation, and bigger bundle allocations.",
+          "feature_tags": [
+            "terminal_overflow"
+          ],
+          "params": {}
+        },
+        {
+          "level": 5,
+          "id": "armory_futures",
+          "name": "Armory Futures",
+          "description": "Forecasts of the next Operation or rotation theme, and planned whale redemptions.",
+          "feature_tags": [
+            "armory_futures"
+          ],
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "mira_okafor",
+      "name": "Mira Okafor",
+      "nickname": "Sticker Queen",
+      "role": "Collector and patron of sticker crafts; capsule expert",
+      "firm": "Okafor Gallery",
+      "bio": "Mira judges a skin by the story on its slots. She commissions four-of-a-kind crafts, brokers masterpieces to collectors and reads capsule supply like weather. Her studio is where stickers become legends.",
+      "avatar": {
+        "initials": "MO",
+        "color": "#9c5a2e",
+        "accent": "#e3b48a"
+      },
+      "voice": {
+        "tone": "warm",
+        "greeting": "Four slots, one story. What will yours say?"
+      },
+      "services": [
+        "craft_studio",
+        "capsule_circle"
+      ],
+      "patron_of": [
+        "curator"
+      ],
+      "ally_of": [],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "kind": "campaign_chapter",
+            "value": null,
+            "chapter": 10,
+            "note": "Introduced during campaign chapter 10 (Paper Crowns)."
+          },
+          {
+            "kind": "sticker_craft_4x",
+            "value": 1,
+            "chapter": null,
+            "note": "Or completing your first 4x sticker craft."
+          },
+          {
+            "kind": "capsule_open_count",
+            "value": 1,
+            "chapter": null,
+            "note": "Or opening your first capsule."
+          }
+        ]
+      },
+      "trust_levels": [
+        {
+          "level": 1,
+          "xp_required": 0
+        },
+        {
+          "level": 2,
+          "xp_required": 1000
+        },
+        {
+          "level": 3,
+          "xp_required": 3000
+        },
+        {
+          "level": 4,
+          "xp_required": 7000
+        },
+        {
+          "level": 5,
+          "xp_required": 15000
+        }
+      ],
+      "perks": [
+        {
+          "level": 1,
+          "id": "craft_studio",
+          "name": "Craft Studio",
+          "description": "A guide to craft compositions, a demand heatmap for stickers and craft valuations.",
+          "feature_tags": [
+            "craft_studio"
+          ],
+          "params": {}
+        },
+        {
+          "level": 2,
+          "id": "craft_commissions",
+          "name": "Craft Commissions",
+          "description": "Premium Wanted ads for specific crafts, paying collectors' premiums.",
+          "feature_tags": [
+            "craft_commissions"
+          ],
+          "params": {
+            "premium_bps": 1200
+          }
+        },
+        {
+          "level": 3,
+          "id": "capsule_circle",
+          "name": "Capsule Circle",
+          "description": "Capsule EV and alerts for new capsules, plus early access to limited capsule batches.",
+          "feature_tags": [
+            "capsule_circle"
+          ],
+          "params": {}
+        },
+        {
+          "level": 4,
+          "id": "showcase_brokerage",
+          "name": "Showcase Brokerage",
+          "description": "Better valuations for crafted items in the Collector Circle and Exchange, plus auction consignment.",
+          "feature_tags": [
+            "showcase_brokerage",
+            "collector_circle"
+          ],
+          "params": {}
+        },
+        {
+          "level": 5,
+          "id": "masterpiece",
+          "name": "Masterpiece",
+          "description": "Trophy craft commissions with the highest premiums, and her private picks before each rotation.",
+          "feature_tags": [
+            "masterpiece"
+          ],
+          "params": {
+            "premium_bps": 2000
+          }
+        }
+      ]
+    }
+  ]
+}

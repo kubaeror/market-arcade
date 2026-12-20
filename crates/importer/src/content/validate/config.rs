@@ -1,0 +1,319 @@
+//! Validation for `data/content/config.json`.
+
+use std::collections::BTreeSet;
+
+use anyhow::{Context, Result, bail};
+
+use crate::content::config::{Config, FeeTier};
+use crate::content::{ContentEnvelope, DIFFICULTIES};
+use crate::model::Catalog;
+
+use super::common::{check_envelope, check_text, is_safe_id, unique_ids};
+
+/// Validates the config payload against the design anchors and the catalog.
+pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) -> Result<()> {
+    check_envelope(envelope, "config.json")?;
+    let config = &envelope.payload;
+    check_text(&config.game, "config.game", 40)?;
+    if config.currency != "USD" {
+        bail!("config.currency must be USD");
+    }
+    if config.units.money != "usd_cents"
+        || config.units.rates != "bps"
+        || config.units.floats != "micro"
+        || config.units.duration != "game_ms"
+        || config.units.weights != "bps"
+    {
+        bail!("config.units must declare usd_cents/bps/micro/game_ms/bps");
+    }
+    check_clock_and_session(config)?;
+    check_locks_and_market(config)?;
+    check_difficulty(config)?;
+    check_vault_and_quiet(config, catalog)?;
+    check_lot_armory_credit_predictions(config, catalog)?;
+    check_leagues(config)?;
+    check_provenance_lockers(config, catalog)?;
+    check_bots_and_risk(config)?;
+    for key in config.comments.keys() {
+        if !is_safe_id(key) {
+            bail!("config comment key `{key}` is not a safe id");
+        }
+    }
+    Ok(())
+}
+
+fn check_clock_and_session(config: &Config) -> Result<()> {
+    if config.clock.tick_ms != 300_000 {
+        bail!("clock.tick_ms must be 300000 (5 game minutes)");
+    }
+    if config.clock.speed_presets != [1, 5, 10, 25, 100, 250, 1000] {
+        bail!("clock.speed_presets must be [1, 5, 10, 25, 100, 250, 1000]");
+    }
+    if config.clock.default_speed != 1 || config.clock.offline_catchup_speed != 1 {
+        bail!("clock default and offline catch-up speeds must be 1");
+    }
+    if config.session.heartbeat_seconds != 10 || config.session.inactive_end_seconds != 30 {
+        bail!("session heartbeat must be 10 s and inactive end 30 s");
+    }
+    Ok(())
+}
+
+fn check_locks_and_market(config: &Config) -> Result<()> {
+    if config.locks.purchase_lock_ms != 1_800_000 {
+        bail!("locks.purchase_lock_ms must be 1800000 (30 game minutes)");
+    }
+    if config.locks.reward_lock_ms != 21_600_000 {
+        bail!("locks.reward_lock_ms must be 21600000 (6 game hours)");
+    }
+    if config.market.ladder_min_steps < 2 || config.market.ladder_max_steps > 10 {
+        bail!("ladder steps must stay within 2..=10");
+    }
+    Ok(())
+}
+
+fn check_difficulty(config: &Config) -> Result<()> {
+    for difficulty in DIFFICULTIES {
+        let profile = config
+            .difficulty
+            .get(difficulty)
+            .with_context(|| format!("missing difficulty profile `{difficulty}`"))?;
+        check_text(&profile.name, "difficulty.name", 40)?;
+        check_text(&profile.description, "difficulty.description", 160)?;
+        if profile.starting_market_cents != profile.starting_vault_cents {
+            bail!("{difficulty} starting balances must be equal across wallets");
+        }
+        validate_fee_tiers(difficulty, &profile.seller_fee_tiers)?;
+        if profile.quest_cash_reward_multiplier_micro == 0
+            || profile.trust_threshold_multiplier_micro == 0
+        {
+            bail!("{difficulty} multipliers must be positive");
+        }
+    }
+    let expected_starting: [(&str, i64); 3] = [
+        ("casual", 100_000),
+        ("standard", 35_000),
+        ("hardcore", 10_000),
+    ];
+    for (difficulty, cents) in expected_starting {
+        if config.difficulty[difficulty].starting_market_cents != cents {
+            bail!("{difficulty} starting Market balance must be {cents}");
+        }
+    }
+    Ok(())
+}
+
+fn check_vault_and_quiet(config: &Config, catalog: &Catalog) -> Result<()> {
+    if config.vault.intake.k_soft_bps >= config.vault.intake.k_hard_bps {
+        bail!("k_soft must be below k_hard");
+    }
+    for category in config.vault.intake.category_caps.keys() {
+        check_catalog_category(catalog, category)?;
+    }
+    if config.vault.intake.states.resume_threshold_bps >= 10_000 {
+        bail!("resume_threshold_bps must stay below soft_cap (10000)");
+    }
+    if config.quiet_desk.cut_tiers_bps != [400, 350, 300, 250, 200] {
+        bail!("quiet_desk.cut_tiers_bps must be [400, 350, 300, 250, 200]");
+    }
+    for (list, label) in [
+        (
+            &config.quiet_desk.depth.max_units_per_sku_per_day,
+            "max_units_per_sku_per_day",
+        ),
+        (
+            &config.quiet_desk.depth.max_ticket_float_share_bps,
+            "max_ticket_float_share_bps",
+        ),
+        (
+            &config.quiet_desk.exposure.trust_increment_reduction_bps,
+            "trust_increment_reduction_bps",
+        ),
+        (
+            &config.quiet_desk.leak.trust_chance_reduction_bps,
+            "trust_chance_reduction_bps",
+        ),
+    ] {
+        if list.len() != 5 {
+            bail!("quiet_desk.{label} must have exactly 5 trust tiers");
+        }
+    }
+    let exposure = &config.quiet_desk.exposure;
+    if exposure.cooling_off_threshold <= exposure.resume_threshold
+        || exposure.max < exposure.cooling_off_threshold
+    {
+        bail!("exposure thresholds must satisfy resume < cooling_off <= max");
+    }
+    Ok(())
+}
+
+fn check_lot_armory_credit_predictions(config: &Config, catalog: &Catalog) -> Result<()> {
+    if config.lot_house.bundle_commission_bps != 300
+        || config.lot_house.auction_listing_fee_cents != 200
+        || config.lot_house.auction_seller_commission_bps != 500
+    {
+        bail!("lot house fees must be bundle 300 bps, listing $2, seller 500 bps");
+    }
+    if config.lot_house.anti_snipe_window_ms != 300_000
+        || config.lot_house.anti_snipe_max_extensions != 6
+    {
+        bail!("anti-snipe must be a 5 minute window with at most 6 extensions");
+    }
+    if config.armory.pass_price_cents != 999
+        || config.armory.credits_per_pass != 40
+        || config.armory.xp_per_credit != 100
+    {
+        bail!("armory anchors must be pass $9.99, 40 credits, 100 XP per credit");
+    }
+    if config.credit.max_ltv_bps != 5_000
+        || config.credit.margin_call_ltv_bps != 6_500
+        || config.credit.liquidation_ltv_bps != 8_000
+        || config.credit.grace_period_ms != 21_600_000
+    {
+        bail!("credit anchors must be LTV 50/65/80% with a 6 h grace period");
+    }
+    for category in config.credit.haircut_bps.keys() {
+        check_catalog_category(catalog, category)?;
+    }
+    if config.predictions.fee_bps != 100
+        || config.predictions.void_payout_cents != 50
+        || config.predictions.price_min_cents != 1
+        || config.predictions.price_max_cents != 99
+    {
+        bail!("prediction anchors must be 100 bps fee, 50c void, 1..99c prices");
+    }
+    Ok(())
+}
+
+fn check_leagues(config: &Config) -> Result<()> {
+    let division_ids: Vec<&str> = config
+        .leagues
+        .divisions
+        .iter()
+        .map(|division| division.id.as_str())
+        .collect();
+    let mut seen = unique_ids(division_ids, "league division")?;
+    if seen.len() != 6 {
+        bail!("config must define exactly six league divisions");
+    }
+    for expected in [
+        "bronze",
+        "silver",
+        "gold",
+        "platinum",
+        "diamond",
+        "vault_elite",
+    ] {
+        if !seen.remove(expected) {
+            bail!("missing league division `{expected}`");
+        }
+    }
+    let mut orders = BTreeSet::new();
+    for division in &config.leagues.divisions {
+        if division.order == 0 || !orders.insert(division.order) {
+            bail!("league division `{}` has invalid order", division.id);
+        }
+        if !is_safe_id(&division.id) {
+            bail!("league division id `{}` is not safe", division.id);
+        }
+    }
+    Ok(())
+}
+
+fn check_provenance_lockers(config: &Config, catalog: &Catalog) -> Result<()> {
+    for rarity in &config.provenance.eligible_rarities {
+        if !catalog.rarities.iter().any(|r| r.id == *rarity) {
+            bail!("provenance rarity `{rarity}` does not exist in the catalog");
+        }
+    }
+    if config.provenance.min_fvm_cents <= 0 {
+        bail!("provenance.min_fvm_cents must be positive");
+    }
+    if config.lockers.default_lockers.len() < 4 || config.lockers.max_lockers > 12 {
+        bail!("lockers must default to at least 4 and cap at 12");
+    }
+    for locker in &config.lockers.default_lockers {
+        check_text(&locker.name, "locker name", 40)?;
+    }
+    Ok(())
+}
+
+fn check_bots_and_risk(config: &Config) -> Result<()> {
+    for (difficulty, counts) in &config.bots.counts {
+        if !DIFFICULTIES.contains(&difficulty.as_str()) {
+            bail!("bots.counts has unknown difficulty `{difficulty}`");
+        }
+        if counts.len() != 7 {
+            bail!("bots.counts.{difficulty} must cover all seven archetypes");
+        }
+    }
+    for tier in &config.bots.capital_tiers {
+        if tier.min_cents >= tier.max_cents {
+            bail!("capital tier {} has an empty range", tier.tier);
+        }
+    }
+    if config.risk_caps.max_position_share_of_float_bps > 10_000 {
+        bail!("max_position_share_of_float_bps cannot exceed 10000");
+    }
+    if config.risk_caps.max_basket_legs != config.market.ladder_max_steps {
+        bail!("max_basket_legs and ladder_max_steps must agree");
+    }
+    Ok(())
+}
+
+fn validate_fee_tiers(difficulty: &str, tiers: &[FeeTier]) -> Result<()> {
+    if tiers.is_empty() {
+        bail!("{difficulty} must define at least one seller fee tier");
+    }
+    let mut saw_unbounded = false;
+    for tier in tiers {
+        if tier.rate_bps == 0 || tier.rate_bps > 10_000 {
+            bail!("{difficulty} fee tier rate out of range: {}", tier.rate_bps);
+        }
+        if let Some(bound) = tier.below_gross_cents {
+            if bound <= 0 {
+                bail!("{difficulty} fee tier bound must be positive");
+            }
+        } else if saw_unbounded {
+            bail!("{difficulty} has more than one unbounded fee tier");
+        } else {
+            saw_unbounded = true;
+        }
+    }
+    if !saw_unbounded {
+        bail!("{difficulty} must end with an unbounded fee tier");
+    }
+    match difficulty {
+        "casual" => {
+            if tiers.len() != 1 || tiers[0].rate_bps != 300 {
+                bail!("casual seller fee must be a single 3% tier");
+            }
+        }
+        "standard" => {
+            if tiers.len() != 2
+                || tiers[0].below_gross_cents != Some(100_000)
+                || tiers[0].rate_bps != 500
+                || tiers[1].rate_bps != 300
+            {
+                bail!("standard seller fees must be 5% below $1,000 and 3% above");
+            }
+        }
+        "hardcore" => {
+            if tiers.len() != 2
+                || tiers[0].below_gross_cents != Some(100_000)
+                || tiers[0].rate_bps != 700
+                || tiers[1].rate_bps != 400
+            {
+                bail!("hardcore seller fees must be 7% below $1,000 and 4% above");
+            }
+        }
+        _ => bail!("unknown difficulty `{difficulty}`"),
+    }
+    Ok(())
+}
+
+fn check_catalog_category(catalog: &Catalog, category: &str) -> Result<()> {
+    if !catalog.categories.iter().any(|c| c.id == *category) {
+        bail!("config references missing catalog category `{category}`");
+    }
+    Ok(())
+}

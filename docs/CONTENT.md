@@ -1,0 +1,419 @@
+# VAULT730 Content Data Pack (`data/content/`)
+
+The content pack is the data-driven half of the game: global rules and economy
+anchors (`config.json`), the twelve contacts (`contacts.json`), the campaign /
+quest system (`quests.json`), the world calendar, newsroom, titles, predictions
+and rival templates (`events.json`), the cosmetic office catalog (`office.json`)
+and the named bot ecosystem (`firms.json`). Tasks 8–11 adapt the engine to this
+data; nothing here is prose to be hardcoded.
+
+All files share the envelope `schema_version` (currently `1`), `content_version`
+(`1.0.0`) and `generated_at` (UTC RFC 3339). The content is generated
+deterministically by the importer and validated in CI.
+
+## Commands
+
+```sh
+# Regenerate data/content/*.json (deterministic; validates before writing)
+cargo run -p importer -- gen-content --data-dir data
+# Validate catalog + content with count summary
+cargo run -p importer -- validate-content --data-dir data
+```
+
+`gen-content` builds the six documents, validates them against `data/catalog.json`
+and refuses to write anything when an invariant fails. For the fixed committed
+timestamp the output is byte-for-byte reproducible (asserted by a test).
+
+## Units and conventions
+
+| Unit | Meaning | Where |
+| --- | --- | --- |
+| `usd_cents` | integer USD cents (never floats) | all money |
+| `bps` | basis points, 1% = 100 | rates, fees, weights |
+| `micro` | micro-units, 1.0 = 1 000 000 | float bounds, multipliers |
+| `game_ms` | game-time milliseconds | durations, locks, cadences |
+
+- Every numeric config value is an integer. Sections carry a human-readable
+  entry in the top-level `comments` map of `config.json`.
+- Percent fields (quest objectives like `hold_float_percent`) use the `count`
+  field as an integer percent.
+- Text is plain English. Validator-enforced rules: no HTML (no `<`/`>`), no
+  `TODO`/`lorem`/`fixme` markers, bounded lengths (titles ≤120, descriptions
+  ≤400, bios ≤400, journals ≤400, taglines ≤80, headlines ≤200, templates ≤300
+  chars). Amounts are engine-formatted on the frontend; templates use
+  `{placeholders}` rendered from real numbers (vocabulary below).
+
+## `config.json` — global rules and anchors
+
+Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
+`market`, `difficulty`, `vault`, `promos`, `quiet_desk`, `lot_house`, `armory`,
+`credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`, `fees`,
+`risk_caps`, `comments`.
+
+### `clock` / `session`
+
+- `tick_ms` = 300000 (5 game minutes); `speed_presets` exactly
+  `[1, 5, 10, 25, 100, 250, 1000]`; offline catch-up always x1.
+- Heartbeat every 10 s; a session ends after 30 s without one.
+
+### `difficulty` (per profile: `casual`, `standard`, `hardcore`)
+
+| Field | Casual | Standard | Hardcore |
+| --- | --- | --- | --- |
+| `starting_market_cents` / `starting_vault_cents` | 100000 / 100000 | 35000 / 35000 | 10000 / 10000 |
+| `seller_fee_tiers[]` (ordered, `below_gross_cents` bound + `rate_bps`) | 300 (flat) | 500 below 100000, 300 above | 700 below 100000, 400 above |
+| `vault_base_markup_bps` | 1000 | 1600 | 2200 |
+| `vault_base_buyback_margin_bps` | 1200 | 1800 | 2500 |
+| `bot_activity_multiplier_micro` | 750000 | 1000000 | 1250000 |
+| `volatility_multiplier_micro` / `event_frequency_multiplier_micro` | 750000 | 1000000 | 1350000 |
+| `promo_discount_range_bps` | [3000, 5000] | [1500, 4500] | [1000, 3500] |
+| `promo_stock_multiplier_micro` | 1500000 | 1000000 | 800000 |
+| `quest_cash_reward_multiplier_micro` | 1250000 | 1000000 | 800000 |
+| `trust_threshold_multiplier_micro` | 800000 | 1000000 | 1200000 |
+| `intake_capacity_multiplier_micro` | 1250000 | 1000000 | 800000 |
+
+Seller fee tiers are ordered and the first tier whose `below_gross_cents`
+exceeds the gross sale wins. Quest cash rewards multiply the base
+`amount_cents` by `quest_cash_reward_multiplier_micro`; objective targets scale
+per-objective via `difficulty_scale_micro` (default 1.0).
+
+### `locks`
+
+`purchase_lock_ms` 1800000 (30 game minutes), `reward_lock_ms` 21600000 (6 game
+hours), `offer_expiry_ms` 43200000 (12 h), plus the trade-lock multiplier
+default 10000 bps that macro events temporarily change.
+
+### `vault` (design §7.6–7.7)
+
+- `min_buyback_margin_bps` 300 hard guard: `buyback ≤ sale × (1 − 300 bps)`.
+- `pricing`: pressure-term caps and $0.01 floors.
+- `intake`: `k_soft_bps` 13000 / `k_hard_bps` 20000 (soft/hard cap multipliers
+  of the target stock), `base_target_units` per liquidity tier, per-category
+  `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`),
+  per-profile rolling 24 h `quota` (units, value, per-SKU, Mina Park bonus
+  bps), intake `states` (`limited_tier_multipliers_bps` [9500, 8800, 8000],
+  `resume_threshold_bps` 8000 hysteresis, `state_min_duration_ms`,
+  `reopen_quota_bps` 3500), buyback `step_down` multipliers when the house
+  reserve depletes, and `initial` stock/stamp/flood anchors.
+- `house`: reserve target/minimum, per-difficulty recapitalization cadence.
+
+### `quiet_desk` (design §8.4)
+
+- `cut_tiers_bps` [400, 350, 300, 250, 200] by trust level 1–5.
+- `buy_premium_range_bps` [10200, 12500] / `sell_discount_range_bps`
+  [8000, 9800] — quiet prices are percentages of FVM.
+- `depth`: per-day unit limits and max ticket float share by trust.
+- `exposure`: max 100, cooling-off 85, resume 70, decay 4/day, base increment
+  6/trade, counterparty risk +2, trust reductions.
+- `leak`: base 500 bps per trade + 100 bps per exposure point over 50, trust
+  reductions.
+
+### `lot_house` (design §8.5)
+
+Bundle commission 300 bps; collector auction listing fee 200¢ + 500 bps seller
+commission; anti-snipe 5 game minutes with max 6 extensions; 20 active lots per
+profile; bundle duration 1–14 days; suggested discount 8500–9500 bps; auction
+durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
+
+### `armory` / `credit` / `predictions` / `leagues`
+
+- Armory: pass 999¢, max 5 active passes, 40 credits per pass, 1 credit per
+  100 XP, 4-week rotation, offer cost 5–40 credits, per-profile limits 5–20.
+- Credit: LTV ladder 50% / 65% (margin call) / 80% (liquidation), 6 h grace,
+  100 bps origination fee, per-difficulty daily interest (50/80/120 bps),
+  per-category collateral haircuts, 1500 bps liquidation discount.
+- Predictions: 100 bps fee, 3–6 active markets, 1–7 day durations, prices
+  1–99¢, 50¢ void payout, per-profile position and self-market caps.
+- Leagues: 8-week seasons, 20–30 cohorts, promote top 25%, demote bottom 20%,
+  tiebreak order `liquidation_value` → `lower_drawdown` → `achieved_earlier`,
+  six divisions (`bronze` … `vault_elite`; display metadata in firms.json).
+
+### `provenance` / `lockers` / `bots` / `fees` / `risk_caps`
+
+- Provenance eligibility: rarities `rarity_legendary_weapon`,
+  `rarity_ancient_weapon`, `rarity_contraband_weapon` plus an FVM threshold of
+  $50 (`min_fvm_cents` 5000); premium caps (Curator Choice +800, Masterwork
+  +1200, Featured +500, Craft Seal +800, total cap +1500 bps); certification
+  fees ($5 flat / 1.5% min $2, 3/day).
+- Lockers: 4 defaults, max 12, max 20 auto-file rules.
+- Bots: per-difficulty active counts per archetype; capital tiers 1–4 with
+  difficulty multipliers (×0.75 / ×1.0 / ×1.35).
+- Fees: Exchange 300 bps, Wanted 0, OTC 100–500 bps.
+- Risk caps: 90% max position share of float, 1000 max order units, 10 basket
+  legs, 200 pending orders, bankruptcy hysteresis.
+
+## `contacts.json`
+
+12 contacts (ids fixed: `mara_voss`, `snipe_hale`, `mina_park`, `boris_volkov`,
+`iris_chen`, `nadia_reyes`, `theo_ghost`, `viktor_orlov`, `cipher_nowak`,
+`elias_ward`, `hana_sato`, `mira_okafor`). Each contact carries:
+
+- identity (`name`, `nickname`, `role`, `firm`, `bio`, `avatar`
+  initials/color/accent, `voice` tone/greeting),
+- `services[]` (desk/partner surface vocabulary, see validator),
+- `patron_of[]` / `ally_of[]` path links,
+- `unlock` — conditions with `any_of` semantics; kinds:
+  `profile_start`, `campaign_chapter` (chapter 1–16), or stat conditions
+  (`realized_profit_cents`, `vault_purchase_count`, `trade_up_count`,
+  `wanted_fulfill_count`, `major_witnessed`, `rumor_articles_read`,
+  `exchange_volume_cents`, `net_worth_cents`, `float_share_bps`,
+  `armory_pass_completed`, `sticker_craft_4x`, `capsule_open_count`,
+  `bankruptcy_witnessed`). Every contact keeps at least one reachable
+  condition (chapter ≤16 or a non-chapter alternative) — enforced.
+- `trust_levels[]` — five levels with cumulative Trust XP (0 / 1000 / 3000 /
+  7000 / 15000 base, scaled by difficulty `trust_threshold_multiplier_micro`),
+- `perks[]` — one per level: `{ level, id, name, description, feature_tags[],
+  params{} }`. Perks are data flags; `feature_tags` name the engine features
+  Tasks 8–10 must implement (full vocabulary below in "Engine requirements").
+
+Path links: Architect patrons `mara_voss`/`mina_park`/`elias_ward` (+ ally
+`snipe_hale`); Curator `iris_chen`/`mira_okafor`/`boris_volkov`; Syndicate
+`viktor_orlov`/`cipher_nowak` (+ ally `nadia_reyes`); Signal
+`theo_ghost`/`nadia_reyes`/`hana_sato`.
+
+## `quests.json`
+
+Top level: `campaign` metadata (4 acts, 16 chapters with per-path titles for
+13–16), `paths` (4 path definitions with `title_reward`, `patrons`, `allies`,
+`capstone_quest`), `flags` (world-flag vocabulary with descriptions), and
+`quests[]`.
+
+### Quest fields
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `category` | unique id; category ∈ `campaign`, `contact`, `weekly`, `daily`, `job`, `armory`, `legacy` |
+| `path` | `architect`/`curator`/`syndicate`/`signal` or null |
+| `title`, `description`, `giver`, `journal` | English text; giver is a contact id or a board (`campaign`, `newsroom`, `weekly_board`, `daily_board`, `job_board`, `armory_board`, `legacy_board`, `trade_desk`, `house`) |
+| `chapter`, `act` | campaign only (1–16, 1–4) |
+| `prerequisites` | `quests[]`, `flags[]`, `trust[]` (`contact` + `min_level` 1–5) |
+| `objectives[]`, `optional_objectives[]` | see objective vocabulary |
+| `choices[]` | `{ id, prompt, effects[], journal }`; effects: `trust` (contact, delta), `set_flag` (flag), `reward` |
+| `rewards[]` | see reward vocabulary |
+| `time_limit_ms`, `repeatable`, `reset_group`, `weight_bps`, `visibility`, `precomplete_on_activate`, `requires_active_path`, `contact_questline`, `milestone`, `tags` | pool/lifecycle controls |
+
+### Objective vocabulary (plan §0.2 + five documented extensions)
+
+Kinds: `trade_count`, `trade_volume`, `realized_profit`, `vault_buyback`,
+`vault_purchase`, `open_containers`, `trade_up`, `apply_sticker`, `quiet_trade`,
+`lot_buy`, `auction_win`, `wanted_fulfill`, `wanted_post`, `exchange_trade`,
+`armory_pass`, `armory_redeem`, `armory_credits`, `prediction_trade`,
+`credit_repay`, `place_locker`, `net_worth`, `hold_float_percent`,
+`contact_trust`, `league_join`, plus the **five extensions** `place_orders`,
+`read_article`, `witness_event`, `complete_quests`, `acquire_item`
+(documentation-only additions to the plan vocabulary; Tasks 8–10 must
+implement them — see "Engine requirements").
+
+- `count` is the integer target; for `hold_float_percent` an integer percent;
+  for threshold kinds (`net_worth`, `contact_trust`, `league_join`) the level
+  or 1 with `min_value_cents` where applicable.
+- `min_value_cents` adds a per-unit/total threshold (profit, volume, net worth).
+- `filters`: `venue[]` (market, vault_retail, vault_buyback, exchange, wanted,
+  otc, quiet, bundle, auction, liquidation), `category`, `rarity`, `base_id`,
+  `sku`, `wear`, `edition`, `promo`, `contact` (contact id or `trade_desk`),
+  `event_kinds[]`, `source` (quiet, container, armory, liquidation, trade_up,
+  craft, wanted, lot), `quest_category`, `min_sticker_count` (≤4),
+  `container_kind`, `article_channel`, `min_float_micro`/`max_float_micro`.
+- `difficulty_scale_micro` optionally scales `count`/`min_value_cents` per
+  difficulty (default 1.0).
+
+### Reward vocabulary
+
+`cash` (wallet `market`/`vault`, `amount_cents` — scaled by difficulty),
+`loot` (`{ category, rarity }` generic spec or explicit `base_id`/`sku` +
+`quantity`; engine mints deterministically), `xp`, `trust` (contact +
+`trust_amount`), `armory_credits`, `title` (`title_id` from events.json),
+`unlock_contact` (contact id).
+
+### Content families and counts
+
+| Family | Count (committed) | Minimum | Notes |
+| --- | ---: | ---: | --- |
+| Campaign "The Vault Files" | 80 | 60 | acts 1–4; chapters 1–12 shared (4 quests each), 13–15 with 4 path variants (2 quests × 4 paths each), finale 16 with 4 variants; 14 quests carry branching choices (min 8) |
+| Contact questlines | 84 | 72 | per contact: intro (milestone 0) + milestones 1–5 + one side quest |
+| Weekly missions | 21 | 18 | families Trading / Market Work / Wildcard, `reset_group` weekly |
+| Daily contracts | 30 | 24 | `reset_group` daily, 24 h `time_limit_ms` |
+| Path jobs | 32 | 24 (6/path) | 8 per path, `requires_active_path` |
+| Armory challenges | 14 | 12 | tied to the 4-week rotation by Task 8 |
+| Legacy contracts | 10 | 8 | repeatable, endgame |
+| **Total** | **271** | **200** | |
+
+System coverage: quiet trades (chapter 7, Syndicate path, Cipher questline,
+weekly/daily/legacy), lots and auctions (chapter 11, Architect/Curator paths,
+Elias questline), Armory (chapter 9, Signal path, Hana questline, armory
+family), predictions (chapter 6/12, Signal path, Theo questline, dailies),
+credit (Syndicate path, job, daily), lockers (chapter 1 optional, daily),
+Exchange/Wanted/OTC/trade-ups/stickers across campaign and contact lines.
+
+## `events.json`
+
+### World events (scheduled calendar)
+
+`weekly_reset` (7 d), `armory_rotation` (28 d), `content_update` (56 d),
+`major` (56 d offset 28), `day_cycle` (24 h). Each carries `period_days`,
+`offset_days`, `duration_ms`, influence `channels` (supply, demand, attention,
+capital, volatility, info) and typed `params`.
+
+### Flash events (17 kinds, weighted, cooldowns, favored regimes)
+
+`streamer_hype`, `vault_clearance_sale`, `case_discontinued`,
+`weapon_balance_patch`, `capsule_flood`, `rumor_confirmed`, `rumor_denied`,
+`whale_liquidation`, `trade_up_craze`, `market_panic`, `relief_rally`,
+`bankruptcy_wave`, `wholesale_shock`, `quiet_desk_expose`, `armory_reveal`,
+`vault_awards`, `vault_anniversary`.
+
+### Macro events (6 kinds)
+
+`seasonal_demand_surge`, `sale_influx`, `trade_hold_reform_fast`,
+`trade_hold_reform_protection`, `fee_holiday`, `liquidity_squeeze`.
+
+These are the **fixed event kinds Task 9 consumes**; news templates,
+prediction resolvers and quest `event_kinds` filters reference exactly this
+vocabulary (validator-enforced).
+
+### News
+
+- `news.channels`: `unboxing_wire`, `armory_wire`, `liquidation_wire`,
+  `market_wire`, `gazette`, `newsroom_headlines` (cadence + tone).
+- `news.wire_templates`: `{ id, channel, trigger, template }` — triggers are
+  action kinds (`container_open`, `container_open_batch`, `armory_pass`,
+  `armory_redeem`, `armory_rotation`, `lot_sold`, `big_print`,
+  `market_comment`, `firm_bankrupt`, `record_break`) or event kinds.
+- `news.headline_templates`: sections `movers`, `whale_watch`, `calendar`,
+  `rumor_mill`, `in_the_vault`, `market_pulse`.
+- `news.gazette_sections`: Cover Story, Biggest Prints, Firm Reports,
+  Obituaries, Armory Review, Rumour Verdict, League Tables, Rival Watch.
+- `news.placeholder_vocabulary`: every `{placeholder}` and its rendering rule.
+
+### Rumors, titles, predictions, rival challenges
+
+- `rumors`: topics `new_collection`, `case_discontinued`, `balance_change`,
+  `armory_rotation`, `price_target`, `whale_move`; credibility tiers
+  `unverified`/`low`/`medium`/`high` with weights; `confirm_event` /
+  `deny_event` resolve to the flash event kinds.
+- `titles`: 26 definitions across kinds `achievement`, `path_title`,
+  `campaign`, `league`, `legacy`, `award`, `certificate`. Quest `title`
+  rewards, path `title_reward`s and office unlock rules reference these ids.
+- `predictions`: 9 market templates with `resolve_kind` ∈
+  `category_intake_state`, `reference_price_above`, `market_mid_above`,
+  `event_resolved`, `league_rank_top`, `armory_rotation_contains`,
+  `intake_reopen_before`, `profile_upper_half`, `regime_equals`; each has a
+  plain-English `rules` text and `close_before_resolve_ms`.
+- `rival_challenges`: 6 seven-day challenge templates with objectives, sponsor
+  (`house` or contact id) and cash/title rewards.
+
+## `office.json`
+
+Cosmetic only — `economic_effect` is literally `none` (validator-enforced;
+the office emits zero economic signals by contract, design §22.3).
+
+- `slots`: 12 display + 4 wall + 4 desk/floor.
+- `themes`: 7 (wall/floor styles with palettes).
+- `furniture` (slots desk/chair/shelf/rug/window/lighting) and `decor`
+  (wall/floor/display), each with an `unlocked_by` rule.
+- `unlocked_by` kinds: `default`, `path`, `achievement`, `division`, `award`,
+  `campaign_chapter`, `contact_trust` (reference format `contact:level`).
+  References are cross-validated against paths, events titles, config league
+  divisions, campaign chapters and contacts.
+- `default_office` references an existing theme and items; `guestbook`
+  comment templates use the same placeholder vocabulary.
+
+## `firms.json`
+
+- `archetypes`: the seven fixed archetypes (`market_maker`, `flipper`,
+  `sniper`, `collector_fund`, `whale`, `casual_cohort`, `unboxer_alchemist`)
+  with behavior descriptions.
+- `firms`: 28 named personas (`id`, `name`, `archetype`, `initials`,
+  `avatar_color`, `tagline`, `bio`, `home_categories`, `risk_profile`,
+  `capital_tier` 1–4, `voice_tone`). Active counts per difficulty live in
+  `config.json` `bots.counts`; the engine draws named firms from these pools
+  by capital tier.
+- `rival_pools`: 4 paths × 3 tiers with candidate firm ids.
+- `analysts`: 6 personas (styles bullish/bearish/neutral/value/momentum) for
+  the Analyst Desk consensus.
+- `league_divisions`: display metadata (name/color/order/cohort/reward table)
+  mirroring the config ids `bronze`…`vault_elite`.
+- `newsroom_authors`: 6 desks for Gazette and wire bylines.
+- `voices`: Unboxing/Armory/Liquidation/Market Wire snippets (≥3 each).
+- `external_flows`: per-difficulty schedules (wholesale supply, bot income,
+  casual drops, house recapitalization, external demand) with cadence and
+  amount ranges; all are external inflows tracked by the house ledger.
+
+## Validation and CI
+
+`validate-content` (and the Rust tests) enforce:
+
+- JSON shape (unknown fields rejected), shared envelope, safe lowercase ids,
+  uniqueness everywhere;
+- text hygiene (non-empty, length caps, no HTML, no placeholder markers);
+- vocabulary membership for every enum-like field (objective/reward/effect
+  kinds, venues, event kinds, news channels/triggers/sections, resolver
+  kinds, unlock kinds, perk feature tags, firm archetypes, risk profiles,
+  flow kinds…);
+- catalog references: categories, rarities, base items and SKUs used in
+  quest loot/filters, config caps/haircuts/provenance and firm home
+  categories must exist in `data/catalog.json`;
+- cross-file references: quest givers/prerequisites/rewards/choice effects →
+  contacts/flags/quests/titles; path capstones and title rewards → events
+  titles; office unlock rules → paths/titles/divisions/contacts; rival
+  sponsors → contacts; league divisions ↔ config;
+- count minimums (table above) and structural coverage (16 chapters, 4 path
+  variants for 13–16, contact milestone coverage, ≥8 campaign choices);
+- config anchors: tick, speed presets, heartbeat/inactivity, starting
+  balances, seller fee tiers per difficulty, locks, Quiet Desk cut tiers,
+  Armory pass price/credits/XP, credit LTV ladder/grace, prediction fees,
+  league divisions, lot house fees, anti-snipe.
+
+Negative tests (`crates/importer/tests/content_validation.rs`) mutate a valid
+bundle and assert each corruption is rejected; a determinism test regenerates
+the six files and compares them byte-for-byte with the committed JSON.
+
+## Engine requirements (Tasks 8–10)
+
+1. **Objective kinds to implement beyond plan §0.2's list** (documented
+   extensions): `place_orders` (rest N orders), `read_article` (read N
+   newsroom/Gazette articles — soft onboarding goals), `witness_event` (be
+   present while an event of the given kinds is active), `complete_quests`
+   (complete N quests of a category), `acquire_item` (own N distinct
+   items matching the filters: rarity, category, float range, sticker count).
+2. **Perk feature tags** (each must map to a real engine feature): valuation,
+   market_book, otc_market, otc_vault, deal_feed, watchlist, promo_preview,
+   lot_reserve, intake_overview, intake_priority, buyback_boost,
+   clearance_intel, promo_reservation, tradeup_calculator, odds_overlay,
+   bulk_lots, bulk_lot_alerts, contract_watchlist, pattern_guide,
+   collector_circle, certification, curator_offers, wanted_ads, trend_radar,
+   hype_alerts, trend_contracts, collab_quests, featured_drops,
+   rumor_credibility, calendar_leaks, tomorrow_paper, whispers, deep_throat,
+   whale_watch, float_map, whale_desk, syndicate_seat, quiet_desk,
+   quiet_sourcing, ghost_protocol, liquidation_wire, lot_previews,
+   liquidation_auctions, receivers_circle, armory_ev, rotation_preview,
+   bulk_pass_desk, terminal_overflow, armory_futures, craft_studio,
+   craft_commissions, capsule_circle, showcase_brokerage, masterpiece.
+   Perks never change container/trade-up probabilities (design §12.4).
+3. **Generic loot rewards**: `loot` with a category/rarity spec mints a
+   deterministic eligible item at claim time; explicit `sku`/`base_id`
+   references are fixed.
+4. **Event kind mapping**: Task 9's director consumes the fixed world/flash/
+   macro kind vocabulary above; wire-template triggers and prediction
+   resolvers reference it directly.
+5. **Difficulty scaling**: cash rewards × `quest_cash_reward_multiplier_micro`;
+   objectives with `difficulty_scale_micro` scale `count`/`min_value_cents`;
+   trust thresholds × `trust_threshold_multiplier_micro`.
+
+## Deviations
+
+- Five objective kinds extend the plan §0.2 vocabulary (listed above). The
+  plan file itself is not modified; this document is the authoritative
+  vocabulary for Tasks 8–10.
+- Armory challenges carry no `reset_group`; Task 8 ties them to the 4-week
+  rotation. Jobs reset weekly like weekly missions.
+- League division display metadata lives in firms.json while the numeric
+  rules (cohort sizes, ratios, tiebreaks) live in config.json; the validator
+  cross-checks ids and orders.
+
+## Attribution
+
+All contact, firm, quest and event prose is original VAULT730 fiction written
+for this private, non-commercial fan project. Catalog item names referenced by
+the content are © Valve Corporation (see `docs/CATALOG.md`). All prices, odds
+and balances are simulated integers.

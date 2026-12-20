@@ -13,13 +13,15 @@ and can be sped up (x1–x1000) while you are online.
 
 ## Status
 
-Tasks 1–2 are complete: the monorepo builds, tests and boots with the target
-container topology, and the curated VAULT730 catalog is committed under
+Tasks 1–3 are complete: the monorepo builds, tests and boots with the target
+container topology; the curated VAULT730 catalog is committed under
 `data/` (153 real CS2 base items, 1,233 SKUs including wear/edition variants,
 14 containers with explicit 10,000-bps drop tables, cached images and
-`docs/CATALOG.md`). `GET /api/health` is still the only API endpoint; game
-code arrives in Tasks 4+. The web app shows a branded placeholder built on the
-design tokens.
+`docs/CATALOG.md`); and the full content data pack is committed under
+`data/content/` (config, 12 contacts, 271 quest definitions, events/news/
+titles/predictions/rivals, office catalog, 28 named firms; `docs/CONTENT.md`).
+`GET /api/health` is still the only API endpoint; game code arrives in
+Tasks 4+. The web app shows a branded placeholder built on the design tokens.
 
 ### Catalog tooling
 
@@ -42,6 +44,21 @@ integer-cent seed prices, downloads/verifies images (falling back to an
 original SVG placeholder), and writes the docs. See `docs/CATALOG.md` for the
 exact JSON schema, counts, odds policy, pricing heuristics and validation
 invariants.
+
+### Content data pack
+
+```sh
+# Validate the committed content pack (config/contacts/quests/events/office/firms)
+cargo run -p importer -- validate-content --data-dir data
+make validate-content
+
+# Regenerate data/content/*.json deterministically (validates before writing)
+make gen-content
+```
+
+See `docs/CONTENT.md` for the full schema, vocabularies (objective/reward/
+effect kinds, event kinds, perk feature tags) and the engine requirements
+Tasks 8–10 must implement.
 
 ## Architecture (summary of the §0.3 rulings)
 
@@ -123,7 +140,7 @@ crates/importer      Catalog/content CLI: import-catalog, image cache, validator
 crates/importer/src/builder/...  Curated item/SKU/drop-table builders
 crates/importer/tests/           Builder, image, drop-table and negative validator tests
 web/                 React 19 + TypeScript + Vite + Tailwind v4
-data/                Committed catalog.json + images/ (+ Task 3 content JSON)
+data/                Committed catalog.json + images/ + content/ (Task 3 content JSON)
 docs/                API.md, CATALOG.md, CONTENT.md (grow per task)
 compose.yaml         api + db + web topology
 Caddyfile            Edge proxy: SPA, /api/*, /events, /images/*

@@ -1,0 +1,546 @@
+{
+  "schema_version": 1,
+  "content_version": "1.0.0",
+  "generated_at": "2026-12-20T00:00:00Z",
+  "note": "Cosmetic HQ personalization. Items placed in the office remain your inventory; selling an exhibited item empties its slot. Unlocks are cosmetic-only and never gate mechanics.",
+  "economic_effect": "none",
+  "slots": {
+    "display": 12,
+    "wall": 4,
+    "desk_floor": 4
+  },
+  "themes": [
+    {
+      "id": "theme_default",
+      "name": "First Deposit Loft",
+      "description": "The loft every new trader starts in: warm brick, dark oak and the city outside.",
+      "wall": {
+        "style": "brick",
+        "primary": "#3d3229",
+        "accent": "#c9a227"
+      },
+      "floor": {
+        "style": "oak_planks",
+        "color": "#5a4432"
+      },
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "theme_architect",
+      "name": "The Exchange Floor",
+      "description": "Polished marble and brass for the architect who built the spread.",
+      "wall": {
+        "style": "marble",
+        "primary": "#8f9aa8",
+        "accent": "#c9a227"
+      },
+      "floor": {
+        "style": "marble",
+        "color": "#6c7480"
+      },
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "architect",
+        "description": "Market Architect path"
+      }
+    },
+    {
+      "id": "theme_curator",
+      "name": "The Gallery",
+      "description": "Museum walls and soft spots for the curator's collection.",
+      "wall": {
+        "style": "gallery",
+        "primary": "#2e2b36",
+        "accent": "#7fc4b4"
+      },
+      "floor": {
+        "style": "concrete",
+        "color": "#4a4653"
+      },
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "curator",
+        "description": "The Curator path"
+      }
+    },
+    {
+      "id": "theme_syndicate",
+      "name": "The Back Room",
+      "description": "Dark wood, low light and a door that closes silently.",
+      "wall": {
+        "style": "panelled",
+        "primary": "#241f1c",
+        "accent": "#7fb2e5"
+      },
+      "floor": {
+        "style": "carpet",
+        "color": "#1e1a17"
+      },
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "syndicate",
+        "description": "The Syndicate path"
+      }
+    },
+    {
+      "id": "theme_signal",
+      "name": "The Terminal Room",
+      "description": "Screens, cables and cyan light for the cycle caller.",
+      "wall": {
+        "style": "terminal",
+        "primary": "#22303a",
+        "accent": "#5dd6c8"
+      },
+      "floor": {
+        "style": "metal",
+        "color": "#2c3b45"
+      },
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "signal",
+        "description": "The Signal path"
+      }
+    },
+    {
+      "id": "theme_champion",
+      "name": "Hall of Fame",
+      "description": "A gala backdrop for season champions and award winners.",
+      "wall": {
+        "style": "gala",
+        "primary": "#4a3f7a",
+        "accent": "#f5cf7e"
+      },
+      "floor": {
+        "style": "parquet",
+        "color": "#6b5a3a"
+      },
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_vault_champion",
+        "description": "Vault Champion title"
+      }
+    },
+    {
+      "id": "theme_anniversary",
+      "name": "Anniversary Suite",
+      "description": "A limited suite celebrating the Vault's birthday season.",
+      "wall": {
+        "style": "festive",
+        "primary": "#5a2e3a",
+        "accent": "#c9a227"
+      },
+      "floor": {
+        "style": "oak_planks",
+        "color": "#4a3226"
+      },
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_vault_award",
+        "description": "Vault Awards participation"
+      }
+    }
+  ],
+  "furniture": [
+    {
+      "id": "desk_steel",
+      "name": "Steel Trader Desk",
+      "description": "A heavy steel desk with a built-in ticker rail.",
+      "slot": "desk",
+      "color": "#6c7480",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "desk_oak",
+      "name": "Merchant Oak Desk",
+      "description": "Warm oak with brass inlays, the classic choice.",
+      "slot": "desk",
+      "color": "#8b5a2b",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "desk_glass",
+      "name": "Terminal Glass Desk",
+      "description": "Glass and aluminum, built for three screens.",
+      "slot": "desk",
+      "color": "#7fb2e5",
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "signal",
+        "description": "The Signal path"
+      }
+    },
+    {
+      "id": "chair_leather",
+      "name": "Leather Wingback",
+      "description": "A chair that tells the market to wait.",
+      "slot": "chair",
+      "color": "#3d3229",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "chair_racing",
+      "name": "Sniper's Racing Chair",
+      "description": "Low, fast and always tilted toward the ticker.",
+      "slot": "chair",
+      "color": "#c2703d",
+      "unlocked_by": {
+        "kind": "contact_trust",
+        "reference": "snipe_hale:3",
+        "description": "Snipe Hale, Trust 3"
+      }
+    },
+    {
+      "id": "shelf_pine",
+      "name": "Pine Shelf",
+      "description": "Plain pine shelving for a growing collection.",
+      "slot": "shelf",
+      "color": "#5a4432",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "shelf_glass",
+      "name": "Curator's Glass Cabinet",
+      "description": "Museum glass with soft lighting.",
+      "slot": "shelf",
+      "color": "#7fc4b4",
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "curator",
+        "description": "The Curator path"
+      }
+    },
+    {
+      "id": "shelf_vault",
+      "name": "Vault Rack",
+      "description": "A steel rack that once held house stock.",
+      "slot": "shelf",
+      "color": "#4a6fa5",
+      "unlocked_by": {
+        "kind": "campaign_chapter",
+        "reference": "9",
+        "description": "Campaign chapter 9"
+      }
+    },
+    {
+      "id": "rug_charcoal",
+      "name": "Charcoal Rug",
+      "description": "A plain charcoal rug. Keeps the numbers warm.",
+      "slot": "rug",
+      "color": "#3b3b40",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "rug_marbled",
+      "name": "Marble Runner",
+      "description": "A runner for the architect's floor.",
+      "slot": "rug",
+      "color": "#8f9aa8",
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "architect",
+        "description": "The Architect path"
+      }
+    },
+    {
+      "id": "window_city",
+      "name": "City Window",
+      "description": "The skyline, always five minutes from closing.",
+      "slot": "window",
+      "color": "#2e5d8f",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "window_blinds",
+      "name": "Shuttered Window",
+      "description": "Heavy blinds for the quiet desk.",
+      "slot": "window",
+      "color": "#241f1c",
+      "unlocked_by": {
+        "kind": "contact_trust",
+        "reference": "cipher_nowak:3",
+        "description": "Cipher, Trust 3"
+      }
+    },
+    {
+      "id": "light_amber",
+      "name": "Amber Desk Lamp",
+      "description": "Warm light for late sessions.",
+      "slot": "lighting",
+      "color": "#c9a227",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "light_cyan",
+      "name": "Terminal Light",
+      "description": "Cyan strips that flicker with the feed.",
+      "slot": "lighting",
+      "color": "#5dd6c8",
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "signal",
+        "description": "The Signal path"
+      }
+    }
+  ],
+  "decor": [
+    {
+      "id": "wall_first_print",
+      "name": "First Print Frame",
+      "description": "A framed copy of your first tape print.",
+      "slot": "wall",
+      "color": "#c9a227",
+      "unlocked_by": {
+        "kind": "campaign_chapter",
+        "reference": "1",
+        "description": "Campaign chapter 1"
+      }
+    },
+    {
+      "id": "wall_gazette_front",
+      "name": "Gazette Front Page",
+      "description": "A front page from your best week.",
+      "slot": "wall",
+      "color": "#b9b9c4",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_vault_award",
+        "description": "Vault Awards week"
+      }
+    },
+    {
+      "id": "wall_path_banner",
+      "name": "Path Banner",
+      "description": "The banner of your active skill path.",
+      "slot": "wall",
+      "color": "#c9a227",
+      "unlocked_by": {
+        "kind": "path",
+        "reference": "architect",
+        "description": "Any path declared"
+      }
+    },
+    {
+      "id": "wall_league_badge",
+      "name": "Division Badge",
+      "description": "Your current league division, framed.",
+      "slot": "wall",
+      "color": "#c9a227",
+      "unlocked_by": {
+        "kind": "division",
+        "reference": "silver",
+        "description": "Reach Silver division or higher"
+      }
+    },
+    {
+      "id": "floor_plant",
+      "name": "Office Fern",
+      "description": "A fern that survives even Hardcore markets.",
+      "slot": "floor",
+      "color": "#3aa17e",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "floor_globe",
+      "name": "Market Globe",
+      "description": "A globe marked with every venue's opening hours.",
+      "slot": "floor",
+      "color": "#2e5d8f",
+      "unlocked_by": {
+        "kind": "default",
+        "reference": null,
+        "description": "Available to every profile from the start."
+      }
+    },
+    {
+      "id": "floor_case_stack",
+      "name": "Case Stack",
+      "description": "A stack of empty cases. Badges of past opens.",
+      "slot": "floor",
+      "color": "#5a4432",
+      "unlocked_by": {
+        "kind": "campaign_chapter",
+        "reference": "3",
+        "description": "Campaign chapter 3"
+      }
+    },
+    {
+      "id": "display_knife_stand",
+      "name": "Knife Stand",
+      "description": "A stand for the pull you never sold.",
+      "slot": "display",
+      "color": "#2e5d8f",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_knife_night",
+        "description": "Knife Night achievement"
+      }
+    },
+    {
+      "id": "display_trophy_flip",
+      "name": "First Flip Trophy",
+      "description": "A small trophy from the first dollar banked.",
+      "slot": "display",
+      "color": "#c9a227",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_first_flip",
+        "description": "First Flip achievement"
+      }
+    },
+    {
+      "id": "display_craft_case",
+      "name": "Craft Display Case",
+      "description": "Glass case for the four-of-a-kind.",
+      "slot": "display",
+      "color": "#7fc4b4",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_sticker_artisan",
+        "description": "Sticker Artisan achievement"
+      }
+    },
+    {
+      "id": "display_liquidation_plaque",
+      "name": "Liquidator Plaque",
+      "description": "A plaque from the first lot you picked.",
+      "slot": "display",
+      "color": "#8b5a2b",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_liquidator",
+        "description": "Liquidator achievement"
+      }
+    },
+    {
+      "id": "display_armory_medal",
+      "name": "Armory Medal",
+      "description": "A medal for a completed rotation.",
+      "slot": "display",
+      "color": "#5dd6c8",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_armory_regular",
+        "description": "Armory Regular achievement"
+      }
+    },
+    {
+      "id": "display_champion_cup",
+      "name": "Champion Cup",
+      "description": "The season cup. It gleams in any light.",
+      "slot": "display",
+      "color": "#f5cf7e",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_vault_champion",
+        "description": "Vault Champion title"
+      }
+    },
+    {
+      "id": "display_legacy_pedestal",
+      "name": "Legacy Pedestal",
+      "description": "A pedestal for your Legacy title.",
+      "slot": "display",
+      "color": "#4a3f7a",
+      "unlocked_by": {
+        "kind": "achievement",
+        "reference": "title_vault_legend",
+        "description": "Vault Legend title"
+      }
+    }
+  ],
+  "default_office": {
+    "theme": "theme_default",
+    "furniture": [
+      "desk_steel",
+      "chair_leather",
+      "shelf_pine",
+      "rug_charcoal",
+      "window_city",
+      "light_amber"
+    ],
+    "decor": [
+      "wall_first_print",
+      "floor_plant"
+    ]
+  },
+  "guestbook": {
+    "comment_templates": [
+      {
+        "id": "guest_wall",
+        "template": "Nice {category} wall. The {item} is doing the talking.",
+        "tone": "friendly"
+      },
+      {
+        "id": "guest_vault",
+        "template": "That {item} belongs in a vault. Oh wait.",
+        "tone": "dry"
+      },
+      {
+        "id": "guest_craft",
+        "template": "Four slots of {sticker}. Respect.",
+        "tone": "collector"
+      },
+      {
+        "id": "guest_lot",
+        "template": "I saw the lot this came from. Smart buy.",
+        "tone": "rival"
+      },
+      {
+        "id": "guest_masterwork",
+        "template": "A Masterwork on the wall and you still trade like that?",
+        "tone": "rival"
+      },
+      {
+        "id": "guest_cozy",
+        "template": "Cozy desk. Needs more {category}.",
+        "tone": "friendly"
+      },
+      {
+        "id": "guest_league",
+        "template": "Your division badge looks better here than mine does.",
+        "tone": "rival"
+      },
+      {
+        "id": "guest_hype",
+        "template": "The chat would love this office. Can I clip it?",
+        "tone": "streamer"
+      }
+    ]
+  }
+}

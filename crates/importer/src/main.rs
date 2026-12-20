@@ -16,7 +16,7 @@ use importer::validate::validate_data_dir;
 #[command(
     name = "vault730-importer",
     version,
-    about = "VAULT730 catalog importer and validator (ByMykel/CSGO-API source data, cached images, heuristic seed prices)",
+    about = "VAULT730 catalog and content importer (ByMykel/CSGO-API source data, cached images, heuristic seed prices, content data pack)",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -30,6 +30,10 @@ enum Command {
     ImportCatalog(ImportCatalogArgs),
     /// Validate data/catalog.json and data/images against all catalog invariants
     Validate(ValidateArgs),
+    /// Generate the deterministic content data pack into data/content/
+    GenContent(GenContentArgs),
+    /// Validate data/catalog.json and data/content/*.json against all content invariants
+    ValidateContent(ValidateContentArgs),
 }
 
 #[derive(Debug, Args)]
@@ -67,6 +71,23 @@ struct ValidateArgs {
     data_dir: PathBuf,
 }
 
+#[derive(Debug, Args)]
+struct GenContentArgs {
+    /// Data directory containing catalog.json (used to cross-check references)
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Content directory receiving the six JSON files (default: <data-dir>/content)
+    #[arg(long)]
+    content_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct ValidateContentArgs {
+    /// Data directory containing catalog.json, images/ and content/
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
@@ -77,62 +98,137 @@ fn main() {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
-        Command::ImportCatalog(args) => {
-            let cache_dir = args
-                .cache_dir
-                .unwrap_or_else(|| args.data_dir.join(".cache"));
-            let options = ImportOptions {
-                data_dir: args.data_dir,
-                docs_dir: args.docs_dir,
-                source_dir: args.source_dir,
-                source_base_url: args.source_base_url,
-                cache_dir,
-                refresh: args.refresh,
-                offline: args.offline,
-                generated_at: args.generated_at,
-            };
-            let summary = run_import(&options)?;
-            println!(
-                "imported catalog: {} base items, {} SKUs, {} containers ({} keyless, {} key-required cases)",
-                summary.validation.base_items,
-                summary.validation.skus,
-                summary.validation.containers,
-                summary.validation.keyless_containers,
-                summary.validation.key_required_cases
-            );
-            println!(
-                "images: {} downloaded, {} existing, {} failed, {} using placeholder",
-                summary.images.downloaded,
-                summary.images.existing,
-                summary.images.failed,
-                summary.images.placeholder_used
-            );
-            println!("generated_at: {}", summary.generated_at);
-            Ok(())
-        }
-        Command::Validate(args) => {
-            let summary = validate_data_dir(&args.data_dir)?;
-            println!(
-                "catalog valid: {} base items, {} SKUs, {} containers, {} image files referenced",
-                summary.base_items, summary.skus, summary.containers, summary.images_referenced
-            );
-            println!(
-                "containers: {} keyless, {} key-required cases",
-                summary.keyless_containers, summary.key_required_cases
-            );
-            println!("categories:");
-            for (category, count) in &summary.category_counts {
-                println!("  {category}: {count}");
-            }
-            println!("sku kinds:");
-            for (kind, count) in &summary.sku_kinds {
-                println!("  {kind}: {count}");
-            }
-            println!("container kinds:");
-            for (kind, count) in &summary.container_kinds {
-                println!("  {kind}: {count}");
-            }
-            Ok(())
-        }
+        Command::ImportCatalog(args) => run_import_command(args),
+        Command::Validate(args) => run_validate_command(&args),
+        Command::GenContent(args) => run_gen_content_command(&args),
+        Command::ValidateContent(args) => run_validate_content_command(&args),
     }
+}
+
+fn run_import_command(args: ImportCatalogArgs) -> anyhow::Result<()> {
+    let cache_dir = args
+        .cache_dir
+        .unwrap_or_else(|| args.data_dir.join(".cache"));
+    let options = ImportOptions {
+        data_dir: args.data_dir,
+        docs_dir: args.docs_dir,
+        source_dir: args.source_dir,
+        source_base_url: args.source_base_url,
+        cache_dir,
+        refresh: args.refresh,
+        offline: args.offline,
+        generated_at: args.generated_at,
+    };
+    let summary = run_import(&options)?;
+    println!(
+        "imported catalog: {} base items, {} SKUs, {} containers ({} keyless, {} key-required cases)",
+        summary.validation.base_items,
+        summary.validation.skus,
+        summary.validation.containers,
+        summary.validation.keyless_containers,
+        summary.validation.key_required_cases
+    );
+    println!(
+        "images: {} downloaded, {} existing, {} failed, {} using placeholder",
+        summary.images.downloaded,
+        summary.images.existing,
+        summary.images.failed,
+        summary.images.placeholder_used
+    );
+    println!("generated_at: {}", summary.generated_at);
+    Ok(())
+}
+
+fn run_validate_command(args: &ValidateArgs) -> anyhow::Result<()> {
+    let summary = validate_data_dir(&args.data_dir)?;
+    println!(
+        "catalog valid: {} base items, {} SKUs, {} containers, {} image files referenced",
+        summary.base_items, summary.skus, summary.containers, summary.images_referenced
+    );
+    println!(
+        "containers: {} keyless, {} key-required cases",
+        summary.keyless_containers, summary.key_required_cases
+    );
+    println!("categories:");
+    for (category, count) in &summary.category_counts {
+        println!("  {category}: {count}");
+    }
+    println!("sku kinds:");
+    for (kind, count) in &summary.sku_kinds {
+        println!("  {kind}: {count}");
+    }
+    println!("container kinds:");
+    for (kind, count) in &summary.container_kinds {
+        println!("  {kind}: {count}");
+    }
+    Ok(())
+}
+
+fn run_gen_content_command(args: &GenContentArgs) -> anyhow::Result<()> {
+    let content_dir = args
+        .content_dir
+        .clone()
+        .unwrap_or_else(|| args.data_dir.join("content"));
+    importer::content::generate::generate_content(&args.data_dir, &content_dir)?;
+    println!(
+        "content generated: {} files written to {}",
+        importer::content::generate::CONTENT_FILES.len(),
+        content_dir.display()
+    );
+    Ok(())
+}
+
+fn run_validate_content_command(args: &ValidateContentArgs) -> anyhow::Result<()> {
+    let summary = importer::content::validate::validate_content_dir(&args.data_dir)?;
+    let counts = &summary.quests;
+    println!(
+        "content valid: {} quest definitions (campaign {}, contact {}, weekly {}, daily {}, job {}, armory {}, legacy {})",
+        counts.total,
+        counts.campaign,
+        counts.contact,
+        counts.weekly,
+        counts.daily,
+        counts.job,
+        counts.armory,
+        counts.legacy
+    );
+    println!(
+        "campaign quests with choices: {} (minimum {})",
+        summary.campaign_quests_with_choices,
+        importer::content::validate::MIN_CAMPAIGN_CHOICES
+    );
+    println!(
+        "contacts: {} ({} perks), paths: {}",
+        summary.contacts, summary.perks, summary.paths
+    );
+    println!(
+        "events: {} world, {} flash, {} macro; news: {} channels, {} wire + {} headline templates, {} rumors, {} titles, {} prediction templates, {} rival challenges",
+        summary.world_events,
+        summary.flash_events,
+        summary.macro_events,
+        summary.news_channels,
+        summary.wire_templates,
+        summary.headline_templates,
+        summary.rumors,
+        summary.titles,
+        summary.prediction_templates,
+        summary.rival_challenges
+    );
+    println!(
+        "office: {} themes, {} items (slots 12 display / 4 wall / 4 desk-floor)",
+        summary.office_themes, summary.office_items
+    );
+    let firm_total: usize = summary.firms.values().sum();
+    println!(
+        "firms: {firm_total} named ({} analysts, {} league divisions, {} authors, {} external flows)",
+        summary.analysts,
+        summary.league_divisions,
+        summary.newsroom_authors,
+        summary.external_flows
+    );
+    println!("firms by archetype:");
+    for (archetype, count) in &summary.firms {
+        println!("  {archetype}: {count}");
+    }
+    Ok(())
 }

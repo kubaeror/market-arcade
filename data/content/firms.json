@@ -1,0 +1,1105 @@
+{
+  "schema_version": 1,
+  "content_version": "1.0.0",
+  "generated_at": "2026-12-20T00:00:00Z",
+  "note": "Named bot firms and personas populate the world, the rankings, the rival system and the newsroom. Active counts per difficulty and capital tier ranges live in config.json bots; this file provides the named pools, division metadata and voice snippets.",
+  "archetypes": [
+    {
+      "id": "market_maker",
+      "name": "Market Maker",
+      "description": "Liquidity houses quoting both sides around fair value.",
+      "typical_behavior": "Two-sided quotes, spread widening with volatility, inventory skew, rebuild depth after fills."
+    },
+    {
+      "id": "flipper",
+      "name": "Flipper",
+      "description": "Trading houses living off spreads between Market, Vault and Steam Price.",
+      "typical_behavior": "Buy undervalued asks and promos, resell with margin, cut prices when cash runs short."
+    },
+    {
+      "id": "sniper",
+      "name": "Sniper",
+      "description": "Fast reactive desks that take obvious opportunities in the first ticks.",
+      "typical_behavior": "Take asks far below fair value, buy limited promos, race the player with limited capital per tick."
+    },
+    {
+      "id": "collector_fund",
+      "name": "Collector Fund",
+      "description": "Strong hands holding rare variants, patterns, floats and crafts.",
+      "typical_behavior": "Pay premiums for missing specimens, post Wanted ads, shrink the free float of rarities."
+    },
+    {
+      "id": "whale",
+      "name": "Whale",
+      "description": "Big operators accumulating floats, running pumps and distributing into euphoria.",
+      "typical_behavior": "Accumulate, provoke momentum, sell into strength; occasionally bankrupt on failed pumps."
+    },
+    {
+      "id": "casual_cohort",
+      "name": "Casual Cohort",
+      "description": "Aggregated regular players: the source of weekly drops and casual demand.",
+      "typical_behavior": "Weekly Care Packages, cheap listings, capsule buys, promo reactions, budget cart logic."
+    },
+    {
+      "id": "unboxer_alchemist",
+      "name": "Unboxer & Alchemist",
+      "description": "Container openers and trade-up chemists chasing positive EV.",
+      "typical_behavior": "Open when EV is positive, run 10-to-1 and 5-to-1 contracts, sell results into demand."
+    }
+  ],
+  "firms": [
+    {
+      "id": "nova_liquidity_group",
+      "name": "Nova Liquidity Group",
+      "archetype": "market_maker",
+      "initials": "NL",
+      "avatar_color": "#2e5d8f",
+      "tagline": "Depth in every active SKU, weather in none.",
+      "bio": "The oldest quoting house on the floor. Nova's spreads set the mood for the whole market.",
+      "home_categories": [
+        "rifles",
+        "pistols"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 4,
+      "voice_tone": "calm"
+    },
+    {
+      "id": "meridian_desk",
+      "name": "Meridian Desk",
+      "archetype": "market_maker",
+      "initials": "MD",
+      "avatar_color": "#4a6fa5",
+      "tagline": "We make the price, you make the decision.",
+      "bio": "A mid-size liquidity desk known for deep books in mid-tier skins and fast refills after fills.",
+      "home_categories": [
+        "smgs",
+        "heavy"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 3,
+      "voice_tone": "measured"
+    },
+    {
+      "id": "anchor_capital",
+      "name": "Anchor Capital",
+      "archetype": "market_maker",
+      "initials": "AC",
+      "avatar_color": "#3f5c74",
+      "tagline": "Anchored to fair value, always.",
+      "bio": "Value-oriented market maker that widens slowly in stress and tightens fast in calm.",
+      "home_categories": [
+        "rifles",
+        "cases_capsules"
+      ],
+      "risk_profile": "conservative",
+      "capital_tier": 3,
+      "voice_tone": "steady"
+    },
+    {
+      "id": "tide_market",
+      "name": "Tide Market",
+      "archetype": "market_maker",
+      "initials": "TM",
+      "avatar_color": "#2e6e8f",
+      "tagline": "Two-sided since Tuesday. Every Tuesday.",
+      "bio": "A cheerful quoting desk with a soft spot for pistol and SMG books.",
+      "home_categories": [
+        "pistols",
+        "smgs"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 2,
+      "voice_tone": "friendly"
+    },
+    {
+      "id": "snipe_and_co",
+      "name": "Snipe & Co.",
+      "archetype": "flipper",
+      "initials": "SC",
+      "avatar_color": "#c2703d",
+      "tagline": "Buy the dip, sell the banner.",
+      "bio": "Snipe Hale's own house: fast flips on promos and mispriced asks. The deal feed starts here.",
+      "home_categories": [
+        "pistols",
+        "smgs"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 2,
+      "voice_tone": "rat-a-tat"
+    },
+    {
+      "id": "two_way_traders",
+      "name": "Two-Way Traders",
+      "archetype": "flipper",
+      "initials": "TT",
+      "avatar_color": "#8f7ac2",
+      "tagline": "Both sides, one margin.",
+      "bio": "A flip house that trades the Market-Vault spread and cuts fast when cash is short.",
+      "home_categories": [
+        "rifles",
+        "stickers"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 2,
+      "voice_tone": "brisk"
+    },
+    {
+      "id": "spread_runners",
+      "name": "Spread Runners",
+      "archetype": "flipper",
+      "initials": "SR",
+      "avatar_color": "#3aa17e",
+      "tagline": "The spread never sleeps.",
+      "bio": "Specialists in cross-venue flips with a taste for container and key arbitrage.",
+      "home_categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 2,
+      "voice_tone": "quick"
+    },
+    {
+      "id": "daybreak_flips",
+      "name": "Daybreak Flips",
+      "archetype": "flipper",
+      "initials": "DF",
+      "avatar_color": "#d18a2a",
+      "tagline": "Open the day, close the spread.",
+      "bio": "Morning-cycle flippers who buy overnight dips and sell the opening push.",
+      "home_categories": [
+        "pistols",
+        "smgs"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 1,
+      "voice_tone": "bright"
+    },
+    {
+      "id": "pocket_change_co",
+      "name": "Pocket Change Co.",
+      "archetype": "flipper",
+      "initials": "PC",
+      "avatar_color": "#c9a227",
+      "tagline": "Small margins, big counts.",
+      "bio": "High-volume flippers of cheap skins and stickers; always near the checkout.",
+      "home_categories": [
+        "stickers",
+        "smgs"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 1,
+      "voice_tone": "chatty"
+    },
+    {
+      "id": "vantage_point",
+      "name": "Vantage Point",
+      "archetype": "sniper",
+      "initials": "VP",
+      "avatar_color": "#6b3f7a",
+      "tagline": "First tick wins.",
+      "bio": "A sniper desk with limited capital and perfect timing on obvious misprices.",
+      "home_categories": [
+        "rifles",
+        "pistols"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 2,
+      "voice_tone": "terse"
+    },
+    {
+      "id": "reaction_house",
+      "name": "Reaction House",
+      "archetype": "sniper",
+      "initials": "RH",
+      "avatar_color": "#9c5a2e",
+      "tagline": "We saw it first.",
+      "bio": "Speed specialists who race promos and resting bid mistakes before the crowd loads.",
+      "home_categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 1,
+      "voice_tone": "clipped"
+    },
+    {
+      "id": "blink_and_co",
+      "name": "Blink & Co.",
+      "archetype": "sniper",
+      "initials": "BC",
+      "avatar_color": "#a3415c",
+      "tagline": "Blink and it's ours.",
+      "bio": "The smallest and fastest sniper on the floor; usually out of capital by mid-day.",
+      "home_categories": [
+        "stickers",
+        "pistols"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 1,
+      "voice_tone": "electric"
+    },
+    {
+      "id": "redline_syndicate",
+      "name": "Redline Syndicate",
+      "archetype": "collector_fund",
+      "initials": "RS",
+      "avatar_color": "#a3415c",
+      "tagline": "Every float has a home.",
+      "bio": "Dr. Iris Chen's collector fund: strong hands for rare patterns, floats and crafts.",
+      "home_categories": [
+        "rifles",
+        "collectibles"
+      ],
+      "risk_profile": "conservative",
+      "capital_tier": 4,
+      "voice_tone": "precise"
+    },
+    {
+      "id": "okao_gallery",
+      "name": "Okafor Gallery",
+      "archetype": "collector_fund",
+      "initials": "OG",
+      "avatar_color": "#9c5a2e",
+      "tagline": "Crafts belong in frames.",
+      "bio": "Mira Okafor's gallery fund, built around four-of-a-kind crafts and capsule rarities.",
+      "home_categories": [
+        "stickers",
+        "collectibles"
+      ],
+      "risk_profile": "conservative",
+      "capital_tier": 3,
+      "voice_tone": "warm"
+    },
+    {
+      "id": "maelstrom_capital",
+      "name": "Maelstrom Capital",
+      "archetype": "whale",
+      "initials": "MC",
+      "avatar_color": "#6b3f7a",
+      "tagline": "The float is ours until it isn't.",
+      "bio": "Viktor Orlov's operation: big accumulations, loud pumps, patient distribution.",
+      "home_categories": [
+        "rifles",
+        "pistols"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 4,
+      "voice_tone": "gravel"
+    },
+    {
+      "id": "keelhaul_fund",
+      "name": "Keelhaul Fund",
+      "archetype": "collector_fund",
+      "initials": "KF",
+      "avatar_color": "#2f6e63",
+      "tagline": "Deep holds, deeper pockets.",
+      "bio": "A collector fund that hoards Covert and Classified rifles and almost never sells cheap.",
+      "home_categories": [
+        "rifles"
+      ],
+      "risk_profile": "conservative",
+      "capital_tier": 3,
+      "voice_tone": "slow"
+    },
+    {
+      "id": "silver_lining_collective",
+      "name": "Silver Lining Collective",
+      "archetype": "collector_fund",
+      "initials": "SL",
+      "avatar_color": "#b9b9c4",
+      "tagline": "The rarest corner of the case.",
+      "bio": "Small-time collectors of souvenir packages and pins, patient and polite.",
+      "home_categories": [
+        "collectibles",
+        "cases_capsules"
+      ],
+      "risk_profile": "conservative",
+      "capital_tier": 1,
+      "voice_tone": "quiet"
+    },
+    {
+      "id": "hammerhead_trades",
+      "name": "Hammerhead Trades",
+      "archetype": "whale",
+      "initials": "HT",
+      "avatar_color": "#7d6a3a",
+      "tagline": "Heavy in, heavier out.",
+      "bio": "A blunt whale that corners mid-cap SKUs and exits with volume, market be damned.",
+      "home_categories": [
+        "smgs",
+        "heavy"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 3,
+      "voice_tone": "loud"
+    },
+    {
+      "id": "undertow_capital",
+      "name": "Undertow Capital",
+      "archetype": "whale",
+      "initials": "UC",
+      "avatar_color": "#22303a",
+      "tagline": "The pull you never see coming.",
+      "bio": "A quiet whale that accumulates slowly and dumps in single afternoons.",
+      "home_categories": [
+        "gloves",
+        "knives"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 4,
+      "voice_tone": "low"
+    },
+    {
+      "id": "weekend_warriors",
+      "name": "Weekend Warriors",
+      "archetype": "casual_cohort",
+      "initials": "WW",
+      "avatar_color": "#3aa17e",
+      "tagline": "Saturday money, Sunday regrets.",
+      "bio": "A casual cohort that buys shiny rifles on weekends and sells them Monday.",
+      "home_categories": [
+        "rifles",
+        "pistols"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 1,
+      "voice_tone": "casual"
+    },
+    {
+      "id": "lunch_break_traders",
+      "name": "Lunch Break Traders",
+      "archetype": "casual_cohort",
+      "initials": "LB",
+      "avatar_color": "#5c7a4f",
+      "tagline": "Twelve minutes of market wisdom.",
+      "bio": "Office workers trading on breaks; reliable flow for cheap skins and cases.",
+      "home_categories": [
+        "cases_capsules",
+        "stickers"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 1,
+      "voice_tone": "easy"
+    },
+    {
+      "id": "capsule_collectors",
+      "name": "Capsule Collectors",
+      "archetype": "casual_cohort",
+      "initials": "CC",
+      "avatar_color": "#d18a2a",
+      "tagline": "One more capsule. Okay, two.",
+      "bio": "A casual cohort that opens capsules for fun and sells the commons cheap.",
+      "home_categories": [
+        "cases_capsules",
+        "stickers"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 1,
+      "voice_tone": "cheerful"
+    },
+    {
+      "id": "friday_night_lobby",
+      "name": "Friday Night Lobby",
+      "archetype": "casual_cohort",
+      "initials": "FN",
+      "avatar_color": "#8f7ac2",
+      "tagline": "The lobby opens cases Friday.",
+      "bio": "A social cohort whose weekly case openings flood the market every Friday.",
+      "home_categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 1,
+      "voice_tone": "social"
+    },
+    {
+      "id": "casewright_alchemy",
+      "name": "Casewright Alchemy",
+      "archetype": "unboxer_alchemist",
+      "initials": "CA",
+      "avatar_color": "#5c7a4f",
+      "tagline": "Ten in, one out, EV out.",
+      "bio": "Boris Volkov's operation: spreadsheet-grade unboxing and contract chemistry.",
+      "home_categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 3,
+      "voice_tone": "methodical"
+    },
+    {
+      "id": "hatch_labs",
+      "name": "Hatch Labs",
+      "archetype": "unboxer_alchemist",
+      "initials": "HL",
+      "avatar_color": "#4b4b52",
+      "tagline": "We open the curve.",
+      "bio": "Data-driven unboxers who scale openings with EV and flood markets with results.",
+      "home_categories": [
+        "cases_capsules"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 2,
+      "voice_tone": "clinical"
+    },
+    {
+      "id": "forge_and_five",
+      "name": "Forge & Five",
+      "archetype": "unboxer_alchemist",
+      "initials": "FF",
+      "avatar_color": "#7d6a3a",
+      "tagline": "Five Covert, one dream.",
+      "bio": "Covert contract specialists chasing knives and gloves with strict budget rules.",
+      "home_categories": [
+        "knives",
+        "gloves"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 3,
+      "voice_tone": "intense"
+    },
+    {
+      "id": "keymaster_holdings",
+      "name": "Keymaster Holdings",
+      "archetype": "unboxer_alchemist",
+      "initials": "KH",
+      "avatar_color": "#c9a227",
+      "tagline": "Keys are just options with teeth.",
+      "bio": "Key and case arbitrageurs who also run bulk trade-ups on cheap rarities.",
+      "home_categories": [
+        "keys",
+        "cases_capsules"
+      ],
+      "risk_profile": "balanced",
+      "capital_tier": 2,
+      "voice_tone": "dry"
+    },
+    {
+      "id": "second_chance_alchemy",
+      "name": "Second Chance Alchemy",
+      "archetype": "unboxer_alchemist",
+      "initials": "SA",
+      "avatar_color": "#2f6e63",
+      "tagline": "Yesterday's pulls, today's inputs.",
+      "bio": "Budget alchemists buying flood commons for contracts nobody else wants.",
+      "home_categories": [
+        "stickers",
+        "smgs"
+      ],
+      "risk_profile": "aggressive",
+      "capital_tier": 1,
+      "voice_tone": "scrappy"
+    }
+  ],
+  "rival_pools": [
+    {
+      "path": "architect",
+      "tier": 1,
+      "candidate_ids": [
+        "daybreak_flips",
+        "pocket_change_co",
+        "tide_market"
+      ]
+    },
+    {
+      "path": "architect",
+      "tier": 2,
+      "candidate_ids": [
+        "two_way_traders",
+        "spread_runners",
+        "meridian_desk"
+      ]
+    },
+    {
+      "path": "architect",
+      "tier": 3,
+      "candidate_ids": [
+        "anchor_capital",
+        "hammerhead_trades",
+        "nova_liquidity_group"
+      ]
+    },
+    {
+      "path": "curator",
+      "tier": 1,
+      "candidate_ids": [
+        "silver_lining_collective",
+        "capsule_collectors",
+        "keymaster_holdings"
+      ]
+    },
+    {
+      "path": "curator",
+      "tier": 2,
+      "candidate_ids": [
+        "keelhaul_fund",
+        "forge_and_five",
+        "second_chance_alchemy"
+      ]
+    },
+    {
+      "path": "curator",
+      "tier": 3,
+      "candidate_ids": [
+        "okao_gallery",
+        "redline_syndicate",
+        "casewright_alchemy"
+      ]
+    },
+    {
+      "path": "syndicate",
+      "tier": 1,
+      "candidate_ids": [
+        "blink_and_co",
+        "reaction_house",
+        "friday_night_lobby"
+      ]
+    },
+    {
+      "path": "syndicate",
+      "tier": 2,
+      "candidate_ids": [
+        "hammerhead_trades",
+        "vantage_point",
+        "two_way_traders"
+      ]
+    },
+    {
+      "path": "syndicate",
+      "tier": 3,
+      "candidate_ids": [
+        "undertow_capital",
+        "maelstrom_capital",
+        "keelhaul_fund"
+      ]
+    },
+    {
+      "path": "signal",
+      "tier": 1,
+      "candidate_ids": [
+        "weekend_warriors",
+        "lunch_break_traders",
+        "tide_market"
+      ]
+    },
+    {
+      "path": "signal",
+      "tier": 2,
+      "candidate_ids": [
+        "hatch_labs",
+        "spread_runners",
+        "meridian_desk"
+      ]
+    },
+    {
+      "path": "signal",
+      "tier": 3,
+      "candidate_ids": [
+        "nova_liquidity_group",
+        "anchor_capital",
+        "redline_syndicate"
+      ]
+    }
+  ],
+  "analysts": [
+    {
+      "id": "analyst_selene",
+      "name": "Selene Cross",
+      "initials": "SC",
+      "avatar_color": "#7fb2e5",
+      "style": "bullish",
+      "home_categories": [
+        "rifles",
+        "knives"
+      ],
+      "tagline": "The cycle always turns up."
+    },
+    {
+      "id": "analyst_dorian",
+      "name": "Dorian Frost",
+      "initials": "DF",
+      "avatar_color": "#8fc8e8",
+      "style": "bearish",
+      "home_categories": [
+        "cases_capsules",
+        "stickers"
+      ],
+      "tagline": "Every rally has a last buyer."
+    },
+    {
+      "id": "analyst_priya",
+      "name": "Priya Nair",
+      "initials": "PN",
+      "avatar_color": "#c39bd1",
+      "style": "value",
+      "home_categories": [
+        "pistols",
+        "smgs"
+      ],
+      "tagline": "Fair value or nothing."
+    },
+    {
+      "id": "analyst_marcus",
+      "name": "Marcus Vale",
+      "initials": "MV",
+      "avatar_color": "#a8c98f",
+      "style": "momentum",
+      "home_categories": [
+        "knives",
+        "gloves"
+      ],
+      "tagline": "The trend is the only edge."
+    },
+    {
+      "id": "analyst_inez",
+      "name": "Inez Soto",
+      "initials": "IS",
+      "avatar_color": "#f5cf7e",
+      "style": "neutral",
+      "home_categories": [
+        "collectibles",
+        "keys"
+      ],
+      "tagline": "It depends. Here is why."
+    },
+    {
+      "id": "analyst_otso",
+      "name": "Otso Kivi",
+      "initials": "OK",
+      "avatar_color": "#b9b9c4",
+      "style": "neutral",
+      "home_categories": [
+        "heavy",
+        "rifles"
+      ],
+      "tagline": "Volume first, narrative second."
+    }
+  ],
+  "league_divisions": [
+    {
+      "id": "bronze",
+      "name": "Bronze",
+      "color": "#a97142",
+      "order": 1,
+      "cohort_min": 20,
+      "cohort_max": 30,
+      "reward_table": [
+        {
+          "tier": "top25",
+          "rewards": [
+            "Division badge",
+            "Gazette table entry"
+          ]
+        },
+        {
+          "tier": "promotion",
+          "rewards": [
+            "Promotion badge"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "silver",
+      "name": "Silver",
+      "color": "#b9b9c4",
+      "order": 2,
+      "cohort_min": 20,
+      "cohort_max": 30,
+      "reward_table": [
+        {
+          "tier": "top25",
+          "rewards": [
+            "Division badge",
+            "Gazette table entry"
+          ]
+        },
+        {
+          "tier": "promotion",
+          "rewards": [
+            "Promotion badge"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gold",
+      "name": "Gold",
+      "color": "#c9a227",
+      "order": 3,
+      "cohort_min": 20,
+      "cohort_max": 30,
+      "reward_table": [
+        {
+          "tier": "top25",
+          "rewards": [
+            "Division badge",
+            "Gazette table entry"
+          ]
+        },
+        {
+          "tier": "promotion",
+          "rewards": [
+            "Promotion badge"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "platinum",
+      "name": "Platinum",
+      "color": "#7fb2e5",
+      "order": 4,
+      "cohort_min": 20,
+      "cohort_max": 30,
+      "reward_table": [
+        {
+          "tier": "top25",
+          "rewards": [
+            "Division badge",
+            "Gazette table entry"
+          ]
+        },
+        {
+          "tier": "promotion",
+          "rewards": [
+            "Promotion badge"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "diamond",
+      "name": "Diamond",
+      "color": "#8fc8e8",
+      "order": 5,
+      "cohort_min": 20,
+      "cohort_max": 30,
+      "reward_table": [
+        {
+          "tier": "top25",
+          "rewards": [
+            "Division badge",
+            "Gazette table entry"
+          ]
+        },
+        {
+          "tier": "promotion",
+          "rewards": [
+            "Promotion badge"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vault_elite",
+      "name": "Vault Elite",
+      "color": "#5dd6c8",
+      "order": 6,
+      "cohort_min": 20,
+      "cohort_max": 30,
+      "reward_table": [
+        {
+          "tier": "champion",
+          "rewards": [
+            "Vault Champion title",
+            "Champion banner",
+            "Hall of Fame entry"
+          ]
+        },
+        {
+          "tier": "top25",
+          "rewards": [
+            "Division badge",
+            "Gazette table entry"
+          ]
+        }
+      ]
+    }
+  ],
+  "newsroom_authors": [
+    {
+      "id": "desk_vault",
+      "name": "VAULT730 Desk",
+      "desk": "gazette",
+      "initials": "V7",
+      "avatar_color": "#c9a227"
+    },
+    {
+      "id": "desk_market",
+      "name": "Market Wire",
+      "desk": "market_wire",
+      "initials": "MW",
+      "avatar_color": "#7fb2e5"
+    },
+    {
+      "id": "desk_unboxing",
+      "name": "Unboxing Wire",
+      "desk": "unboxing_wire",
+      "initials": "UW",
+      "avatar_color": "#3aa17e"
+    },
+    {
+      "id": "desk_armory",
+      "name": "Armory Wire",
+      "desk": "armory_wire",
+      "initials": "AW",
+      "avatar_color": "#5dd6c8"
+    },
+    {
+      "id": "desk_liquidation",
+      "name": "Liquidation Wire",
+      "desk": "liquidation_wire",
+      "initials": "LW",
+      "avatar_color": "#7d6a3a"
+    },
+    {
+      "id": "desk_opinion",
+      "name": "Column: The Quiet Ledger",
+      "desk": "gazette",
+      "initials": "QL",
+      "avatar_color": "#b9b9c4"
+    }
+  ],
+  "voices": {
+    "unboxing_wire": [
+      "{handle} just pulled {item} from {container}. The chat is losing it.",
+      "Case gods smiled on {handle}: {item} out of {container}.",
+      "A {rarity} pull for {handle}. {value} of luck, catalogued."
+    ],
+    "armory_wire": [
+      "Rotation #{n} is live: {theme}. {count} passes already activated.",
+      "Top redemption this rotation: {item} for {credits} credits.",
+      "Last-chance window: {item} leaves the rotation at the next cycle."
+    ],
+    "liquidation_wire": [
+      "{firm} enters liquidation. {lots} lots are heading to the desk.",
+      "Lot {lot} sold for {value}. The wreckage has owners.",
+      "Receivers confirm: {firm}'s books are closed. Former firm."
+    ],
+    "market_wire": [
+      "{author}: \"{comment}\"",
+      "BIG PRINT: {qty} {item} at {price} by {handle}.",
+      "Spread watch: {item} is trading {pct} off its reference."
+    ]
+  },
+  "external_flows": {
+    "casual": [
+      {
+        "id": "flow_casual_wholesale",
+        "kind": "wholesale_supply",
+        "description": "Weekly wholesale stock allocation for the house.",
+        "cadence_ms": 604800000,
+        "amount_range_cents": [
+          300000,
+          500000
+        ],
+        "target": "house",
+        "categories": [
+          "cases_capsules",
+          "stickers"
+        ]
+      },
+      {
+        "id": "flow_casual_bot_income",
+        "kind": "bot_income",
+        "description": "External income for bot firms.",
+        "cadence_ms": 259200000,
+        "amount_range_cents": [
+          50000,
+          120000
+        ],
+        "target": "bots",
+        "categories": []
+      },
+      {
+        "id": "flow_casual_drops",
+        "kind": "casual_drops",
+        "description": "Weekly casual cohort drops and listings.",
+        "cadence_ms": 604800000,
+        "amount_range_cents": [
+          80000,
+          160000
+        ],
+        "target": "casual",
+        "categories": [
+          "stickers",
+          "cases_capsules"
+        ]
+      },
+      {
+        "id": "flow_casual_recap",
+        "kind": "house_recapitalization",
+        "description": "House treasury recapitalization.",
+        "cadence_ms": 21600000,
+        "amount_range_cents": [
+          100000,
+          200000
+        ],
+        "target": "house",
+        "categories": []
+      },
+      {
+        "id": "flow_casual_demand",
+        "kind": "external_demand",
+        "description": "External consumer demand at the storefront.",
+        "cadence_ms": 86400000,
+        "amount_range_cents": [
+          40000,
+          90000
+        ],
+        "target": "house",
+        "categories": [
+          "rifles",
+          "pistols"
+        ]
+      }
+    ],
+    "standard": [
+      {
+        "id": "flow_std_wholesale",
+        "kind": "wholesale_supply",
+        "description": "Weekly wholesale stock allocation for the house.",
+        "cadence_ms": 604800000,
+        "amount_range_cents": [
+          200000,
+          350000
+        ],
+        "target": "house",
+        "categories": [
+          "cases_capsules",
+          "stickers"
+        ]
+      },
+      {
+        "id": "flow_std_bot_income",
+        "kind": "bot_income",
+        "description": "External income for bot firms.",
+        "cadence_ms": 259200000,
+        "amount_range_cents": [
+          35000,
+          80000
+        ],
+        "target": "bots",
+        "categories": []
+      },
+      {
+        "id": "flow_std_drops",
+        "kind": "casual_drops",
+        "description": "Weekly casual cohort drops and listings.",
+        "cadence_ms": 604800000,
+        "amount_range_cents": [
+          50000,
+          110000
+        ],
+        "target": "casual",
+        "categories": [
+          "stickers",
+          "cases_capsules"
+        ]
+      },
+      {
+        "id": "flow_std_recap",
+        "kind": "house_recapitalization",
+        "description": "House treasury recapitalization.",
+        "cadence_ms": 43200000,
+        "amount_range_cents": [
+          60000,
+          130000
+        ],
+        "target": "house",
+        "categories": []
+      },
+      {
+        "id": "flow_std_demand",
+        "kind": "external_demand",
+        "description": "External consumer demand at the storefront.",
+        "cadence_ms": 86400000,
+        "amount_range_cents": [
+          25000,
+          60000
+        ],
+        "target": "house",
+        "categories": [
+          "rifles",
+          "pistols"
+        ]
+      }
+    ],
+    "hardcore": [
+      {
+        "id": "flow_hardcore_wholesale",
+        "kind": "wholesale_supply",
+        "description": "Thinner wholesale allocations for the house.",
+        "cadence_ms": 604800000,
+        "amount_range_cents": [
+          120000,
+          240000
+        ],
+        "target": "house",
+        "categories": [
+          "cases_capsules",
+          "stickers"
+        ]
+      },
+      {
+        "id": "flow_hardcore_bot_income",
+        "kind": "bot_income",
+        "description": "External income for bot firms.",
+        "cadence_ms": 259200000,
+        "amount_range_cents": [
+          20000,
+          50000
+        ],
+        "target": "bots",
+        "categories": []
+      },
+      {
+        "id": "flow_hardcore_drops",
+        "kind": "casual_drops",
+        "description": "Weekly casual cohort drops and listings.",
+        "cadence_ms": 604800000,
+        "amount_range_cents": [
+          30000,
+          70000
+        ],
+        "target": "casual",
+        "categories": [
+          "stickers",
+          "cases_capsules"
+        ]
+      },
+      {
+        "id": "flow_hardcore_recap",
+        "kind": "house_recapitalization",
+        "description": "Slower house treasury recapitalization.",
+        "cadence_ms": 86400000,
+        "amount_range_cents": [
+          40000,
+          80000
+        ],
+        "target": "house",
+        "categories": []
+      },
+      {
+        "id": "flow_hardcore_demand",
+        "kind": "external_demand",
+        "description": "External consumer demand at the storefront.",
+        "cadence_ms": 86400000,
+        "amount_range_cents": [
+          15000,
+          35000
+        ],
+        "target": "house",
+        "categories": [
+          "rifles",
+          "pistols"
+        ]
+      }
+    ]
+  }
+}

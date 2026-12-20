@@ -30,6 +30,8 @@ jobs:
         run: cargo test --workspace
       - name: Validate catalog data
         run: cargo run --locked -p importer -- validate --data-dir data
+      - name: Validate content data
+        run: cargo run --locked -p importer -- validate-content --data-dir data
 
   web:
     name: Web (install, typecheck, test, build)

@@ -11,8 +11,11 @@
 //! - [`validate`]: catalog/image invariant validator
 //! - [`docs`]: `docs/CATALOG.md` generator
 //! - [`import`]: `import-catalog` orchestration
+//! - [`content`]: content data pack generation and validation (config,
+//!   contacts, quests, events, office, firms)
 
 pub mod builder;
+pub mod content;
 pub mod docs;
 pub mod drop_tables;
 pub mod fetch;
