@@ -1,0 +1,129 @@
+//! Order cancellation and owner-wide cancellation (retirement hook).
+
+use crate::error::WorldError;
+use crate::market::book::order_view;
+use crate::market::state::{OrderEscrow, OrderStatus};
+use crate::market::views::CancelOrderOutcome;
+
+impl crate::world::World {
+    /// Returns escrowed sell units to their owner when an IOC remainder is
+    /// cancelled or an order is cancelled.
+    pub(crate) fn release_sell_escrow_units(
+        &mut self,
+        owner_id: &str,
+        escrow: &mut OrderEscrow,
+    ) -> u64 {
+        let mut released_units = 0u64;
+        if !escrow.instance_ids.is_empty() {
+            let ids = std::mem::take(&mut escrow.instance_ids);
+            released_units =
+                released_units.saturating_add(u64::try_from(ids.len()).unwrap_or(u64::MAX));
+            self.set_instances_escrow(&ids, None);
+        }
+        if !escrow.stack_lots.is_empty() {
+            let lots = std::mem::take(&mut escrow.stack_lots);
+            released_units =
+                released_units.saturating_add(lots.iter().map(|lot| lot.qty).sum::<u64>());
+            self.return_stack_lots(owner_id, &lots, "order_cancel");
+        }
+        released_units
+    }
+
+    /// Cancels an open order owned by `owner_id`, releasing its remaining
+    /// escrow (cash or items). Cancelling an iceberg tip cancels the whole
+    /// iceberg group and returns the hidden reserve too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::OrderNotFound`] for unknown/foreign orders or
+    /// [`WorldError::OrderNotOpen`] for terminal orders.
+    pub fn cancel_order(
+        &mut self,
+        owner_id: &str,
+        order_id: &str,
+        now_ms: i64,
+    ) -> Result<CancelOrderOutcome, WorldError> {
+        let Some(order) = self.market.orders.get(order_id).cloned() else {
+            return Err(WorldError::OrderNotFound);
+        };
+        if order.owner_id != owner_id {
+            return Err(WorldError::OrderNotFound);
+        }
+        if !order.status.is_open() {
+            return Err(WorldError::OrderNotOpen);
+        }
+        if let Some(iceberg_id) = order.iceberg_id.clone() {
+            return self.cancel_iceberg_group(owner_id, &iceberg_id, Some(order_id), now_ms);
+        }
+        let mut escrow = order.escrow.clone();
+        let mut released_cents = 0i64;
+        if escrow.cash_cents > 0 {
+            let amount = escrow.cash_cents;
+            self.release_cash_escrow(
+                owner_id,
+                amount,
+                Some(order_id.to_string()),
+                "Order cancelled",
+                now_ms,
+            );
+            released_cents = released_cents.saturating_add(amount);
+            escrow.cash_cents = 0;
+        }
+        let released_units = self.release_sell_escrow_units(owner_id, &mut escrow);
+        let cancelled = if let Some(stored) = self.market.orders.get_mut(order_id) {
+            stored.status = OrderStatus::Cancelled;
+            stored.remaining_qty = 0;
+            stored.updated_at_ms = self.world_time_ms;
+            stored.escrow = OrderEscrow::default();
+            stored.clone()
+        } else {
+            return Err(WorldError::OrderNotFound);
+        };
+        self.revision = self.revision.saturating_add(1);
+        Ok(CancelOrderOutcome {
+            order: order_view(&cancelled),
+            cancelled: true,
+            released_cents,
+            released_units,
+            iceberg: None,
+        })
+    }
+
+    /// Cancels every open order/iceberg/ladder of `owner_id`.
+    pub fn cancel_all_orders_for_owner(&mut self, owner_id: &str, now_ms: i64) {
+        let order_ids: Vec<String> = self
+            .market
+            .orders
+            .values()
+            .filter(|order| order.owner_id == owner_id && order.status.is_open())
+            .map(|order| order.id.clone())
+            .collect();
+        let mut cancelled_icebergs = std::collections::BTreeSet::new();
+        for order_id in order_ids {
+            let Some(order) = self.market.orders.get(&order_id).cloned() else {
+                continue;
+            };
+            if !order.status.is_open() {
+                continue;
+            }
+            if let Some(iceberg_id) = order.iceberg_id {
+                if cancelled_icebergs.insert(iceberg_id.clone()) {
+                    let _ =
+                        self.cancel_iceberg_group(owner_id, &iceberg_id, Some(&order_id), now_ms);
+                }
+            } else {
+                let _ = self.cancel_order(owner_id, &order_id, now_ms);
+            }
+        }
+        let ladder_ids: Vec<String> = self
+            .market
+            .ladders
+            .values()
+            .filter(|ladder| ladder.owner_id == owner_id && !ladder.cancelled)
+            .map(|ladder| ladder.id.clone())
+            .collect();
+        for ladder_id in ladder_ids {
+            let _ = self.cancel_ladder(owner_id, &ladder_id, now_ms);
+        }
+    }
+}

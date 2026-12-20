@@ -13,12 +13,16 @@ use domain::rng::RngState;
 use crate::codes::Code;
 use crate::contacts::ContactDefinition;
 use crate::error::WorldError;
+use crate::inventory::InventoryState;
 use crate::ledger::LedgerEntry;
+use crate::market::MarketState;
+use crate::mib::MibState;
 use crate::profile::Profile;
 use crate::subsystems::{
-    BotsState, CreditState, LeaguesState, LotsState, MarketState, OfficeState, PredictionsState,
-    ProgressionState, QuietState, TapeState, VaultState, WorldEventsState,
+    BotsState, CreditState, LeaguesState, LotsState, OfficeState, PredictionsState,
+    ProgressionState, QuietState, VaultState, WorldEventsState,
 };
+use crate::tape::TapeState;
 
 mod codes;
 mod init;
@@ -98,9 +102,19 @@ pub struct World {
     /// VAULT730 subsystem placeholder.
     #[serde(default)]
     pub vault: VaultState,
-    /// Global Tape / MIB placeholder.
+    /// Global Tape history.
     #[serde(default)]
     pub tape: TapeState,
+    /// Inventory primitives (instances, stacks, ownership, locks).
+    #[serde(default)]
+    pub inventory: InventoryState,
+    /// Market Impact Bus buffers and collected signals.
+    #[serde(default)]
+    pub mib: MibState,
+    /// Macro hook overriding the trade-lock multiplier (bps); `None` uses
+    /// the world rules default (10 000 bps = 1.0x).
+    #[serde(default)]
+    pub active_trade_lock_multiplier_bps: Option<u64>,
     /// Quiet Desk placeholder.
     #[serde(default)]
     pub quiet: QuietState,

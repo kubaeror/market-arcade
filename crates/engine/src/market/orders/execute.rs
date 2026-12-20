@@ -1,0 +1,278 @@
+//! Order placement orchestration: validation, matching loop and resting /
+//! terminal order finalization.
+
+use crate::error::WorldError;
+use crate::inventory::SellPlan;
+use crate::market::matching::{
+    SimMatch, consume_sell_escrow, on_iceberg_child_filled, order_add_fill, simulate_match,
+};
+use crate::market::orders::order_price_limit;
+use crate::market::orders::parse::ParsedOrder;
+use crate::market::orders::taker::TakerState;
+use crate::market::requests::{OrderRequest, RequestOrderKind};
+use crate::market::settlement::FillParams;
+use crate::market::state::{OrderEscrow, OrderSide, OrderStatus};
+use crate::market::views::{PlaceOrderOutcome, TradeView};
+
+fn validate_owner_actor(world: &crate::world::World, owner_id: &str) -> Result<(), WorldError> {
+    if let Some(profile) = world.profile(owner_id) {
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
+    } else if owner_id.trim().is_empty() {
+        return Err(WorldError::InvalidQty(
+            "owner id must not be empty".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_required_cash(
+    world: &crate::world::World,
+    owner_id: &str,
+    parsed: &ParsedOrder,
+    sim: &SimMatch,
+) -> Result<(), WorldError> {
+    if parsed.side != OrderSide::Buy {
+        return Ok(());
+    }
+    let required = match parsed.kind {
+        RequestOrderKind::Market => sim.gross_cents,
+        RequestOrderKind::Limit | RequestOrderKind::Iceberg => {
+            let rest_notional = parsed
+                .price_cents
+                .unwrap_or(0)
+                .saturating_mul(i64::try_from(sim.remaining_qty).unwrap_or(i64::MAX));
+            sim.gross_cents.saturating_add(rest_notional)
+        }
+    };
+    let available = world.owner_available_cash(owner_id);
+    if available < required {
+        return Err(WorldError::InsufficientFunds {
+            required_cents: required,
+            available_cents: available,
+        });
+    }
+    Ok(())
+}
+
+impl crate::world::World {
+    fn apply_sell_plan_for_taker(
+        &mut self,
+        owner_id: &str,
+        order_id: &str,
+        sku: &str,
+        plan: SellPlan,
+        taker_escrow: &mut OrderEscrow,
+    ) -> Result<(), WorldError> {
+        match plan {
+            SellPlan::Instances(ids) => {
+                self.set_instances_escrow(&ids, Some(order_id));
+                taker_escrow.instance_ids = ids;
+            }
+            SellPlan::Stacks(takes) => {
+                let lots = self.apply_stack_plan(owner_id, sku, &takes)?;
+                taker_escrow.stack_lots = lots;
+            }
+        }
+        Ok(())
+    }
+
+    /// Places a limit, market (IOC) or iceberg order with full validation and
+    /// atomic settlement of any immediate fills.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured validation, funds/items, self-match, liquidity or
+    /// order-limit errors.
+    pub fn place_order(
+        &mut self,
+        owner_id: &str,
+        request: &OrderRequest,
+        now_ms: i64,
+    ) -> Result<PlaceOrderOutcome, WorldError> {
+        validate_owner_actor(self, owner_id)?;
+        let parsed = self.parse_order_request(request)?;
+        let max_pending = self.rules.max_pending_orders.max(1);
+        if self.open_order_count(owner_id) >= max_pending {
+            return Err(WorldError::OrderLimit { max: max_pending });
+        }
+        let price_limit = order_price_limit(&parsed, true)?;
+        let sell_plan = if parsed.side == OrderSide::Sell {
+            Some(self.plan_sell(
+                owner_id,
+                &parsed.sku,
+                parsed.stackable,
+                parsed.qty,
+                parsed.instance_ids.as_deref(),
+            )?)
+        } else {
+            None
+        };
+        let sim = simulate_match(
+            &self.market,
+            &parsed.sku,
+            parsed.side,
+            owner_id,
+            price_limit,
+            parsed.qty,
+        );
+        if parsed.kind == RequestOrderKind::Market && sim.fills.is_empty() {
+            return Err(if sim.skipped_own {
+                WorldError::SelfMatch
+            } else {
+                WorldError::NoLiquidity
+            });
+        }
+        validate_required_cash(self, owner_id, &parsed, &sim)?;
+        let order_id = self.allocate_order_id();
+        let iceberg_id = if parsed.kind == RequestOrderKind::Iceberg {
+            Some(self.allocate_iceberg_id())
+        } else {
+            None
+        };
+        let mut taker_escrow = OrderEscrow::default();
+        if let Some(plan) = sell_plan {
+            self.apply_sell_plan_for_taker(
+                owner_id,
+                &order_id,
+                &parsed.sku,
+                plan,
+                &mut taker_escrow,
+            )?;
+        }
+        let mut taker = TakerState {
+            order_id,
+            owner_id: owner_id.to_string(),
+            sku: parsed.sku.clone(),
+            side: parsed.side,
+            kind: parsed.kind,
+            price_cents: parsed.price_cents,
+            qty: parsed.qty,
+            tip_qty: parsed.tip_qty,
+            iceberg_id,
+            remaining_qty: parsed.qty,
+            filled_qty: 0,
+            filled_notional_cents: 0,
+            escrow: taker_escrow,
+        };
+        let trades = self.run_taker_matching(&mut taker, price_limit, now_ms)?;
+        let (order, iceberg) = self.finalize_taker(taker, now_ms)?;
+        self.revision = self.revision.saturating_add(1);
+        Ok(PlaceOrderOutcome {
+            order: crate::market::book::order_view(&order),
+            iceberg,
+            trades,
+        })
+    }
+
+    fn run_taker_matching(
+        &mut self,
+        taker: &mut TakerState,
+        price_limit: Option<i64>,
+        now_ms: i64,
+    ) -> Result<Vec<TradeView>, WorldError> {
+        let opposite_side = taker.side.opposite();
+        let mut trades = Vec::new();
+        while taker.remaining_qty > 0 {
+            let Some(maker_id) =
+                self.find_best_maker(&taker.sku, opposite_side, &taker.owner_id, price_limit)
+            else {
+                break;
+            };
+            if !self.fill_against_maker(taker, &maker_id, now_ms, &mut trades)? {
+                break;
+            }
+        }
+        Ok(trades)
+    }
+
+    fn fill_against_maker(
+        &mut self,
+        taker: &mut TakerState,
+        maker_id: &str,
+        now_ms: i64,
+        trades: &mut Vec<TradeView>,
+    ) -> Result<bool, WorldError> {
+        let Some(maker_snapshot) = self.market.orders.get(maker_id).cloned() else {
+            return Ok(false);
+        };
+        let Some(price) = maker_snapshot.price_cents else {
+            return Ok(false);
+        };
+        let fill_qty = taker.remaining_qty.min(maker_snapshot.remaining_qty);
+        if fill_qty == 0 {
+            return Ok(false);
+        }
+        let Some(gross_cents) = price.checked_mul(i64::try_from(fill_qty).unwrap_or(i64::MAX))
+        else {
+            return Err(WorldError::InvalidPrice(
+                "fill notional overflow".to_string(),
+            ));
+        };
+        let maker_buy = maker_snapshot.side == OrderSide::Buy;
+        let sold_units = if maker_buy {
+            consume_sell_escrow(&mut taker.escrow, fill_qty)?
+        } else {
+            let Some(maker_mut) = self.market.orders.get_mut(maker_id) else {
+                return Ok(false);
+            };
+            consume_sell_escrow(&mut maker_mut.escrow, fill_qty)?
+        };
+        if maker_buy && let Some(maker_mut) = self.market.orders.get_mut(maker_id) {
+            maker_mut.escrow.cash_cents = maker_mut
+                .escrow
+                .cash_cents
+                .saturating_sub(gross_cents)
+                .max(0);
+        }
+        let maker_after = if let Some(maker_mut) = self.market.orders.get_mut(maker_id) {
+            order_add_fill(maker_mut, fill_qty, price, self.world_time_ms);
+            maker_mut.clone()
+        } else {
+            return Ok(false);
+        };
+        if let Some(maker_iceberg_id) = maker_after.iceberg_id.as_deref() {
+            if let Some(group) = self.market.icebergs.get_mut(maker_iceberg_id) {
+                group.filled_qty = group.filled_qty.saturating_add(fill_qty);
+            }
+            if maker_after.status == OrderStatus::Filled {
+                on_iceberg_child_filled(&mut self.market, &maker_after, self.world_time_ms)?;
+            }
+        }
+        let (buyer_id, seller_id) = if maker_buy {
+            (maker_after.owner_id.clone(), taker.owner_id.clone())
+        } else {
+            (taker.owner_id.clone(), maker_after.owner_id.clone())
+        };
+        let mut related_ids = vec![taker.order_id.clone(), maker_id.to_string()];
+        if let Some(iceberg) = &maker_after.iceberg_id {
+            related_ids.push(iceberg.clone());
+        }
+        if let Some(iceberg) = &taker.iceberg_id {
+            related_ids.push(iceberg.clone());
+        }
+        let trade = self.settle_fill(
+            &FillParams {
+                buyer_id: &buyer_id,
+                seller_id: &seller_id,
+                sku: &taker.sku,
+                qty: fill_qty,
+                unit_price_cents: price,
+                gross_cents,
+                side: taker.side,
+                order_id: Some(&taker.order_id),
+                maker_order_id: Some(maker_id),
+                maker_buy,
+                related_ids,
+                now_ms,
+            },
+            sold_units,
+        )?;
+        trades.push(trade);
+        taker.remaining_qty -= fill_qty;
+        taker.filled_qty = taker.filled_qty.saturating_add(fill_qty);
+        taker.filled_notional_cents = taker.filled_notional_cents.saturating_add(gross_cents);
+        Ok(true)
+    }
+}

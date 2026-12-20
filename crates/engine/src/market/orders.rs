@@ -1,0 +1,11 @@
+//! Single-order lifecycle modules: parsing, preview, matching execution and
+//! cancellation for limit, market (IOC) and iceberg orders.
+
+mod cancel;
+mod execute;
+mod finalize;
+mod parse;
+mod preview;
+mod taker;
+
+pub(crate) use parse::order_price_limit;

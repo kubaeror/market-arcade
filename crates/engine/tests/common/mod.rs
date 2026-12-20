@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Shared test helpers that read committed data files and call the pure
 //! domain parsers (tests are allowed to perform file I/O; domain/engine are not).
 
@@ -26,4 +27,14 @@ pub fn load_catalog_and_content(data_dir: &Path) -> (Catalog, ContentBundle) {
         .collect::<BTreeMap<_, _>>();
     let content = parse_content(&documents).expect("content parses");
     (catalog, content)
+}
+
+/// Builds a fresh world from the repository data files at `now_ms`.
+pub fn market_world(now_ms: i64) -> (engine::world::World, Catalog) {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = load_catalog_and_content(&data_dir);
+    let config = content.config.clone();
+    let world = engine::world::initialize_new_world(&catalog, &content, &config, 730, now_ms)
+        .expect("world initializes");
+    (world, catalog)
 }

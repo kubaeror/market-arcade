@@ -1,0 +1,254 @@
+//! Order request parsing, validation and book lookup helpers.
+
+use domain::content::config::MarketConfig;
+
+use crate::error::WorldError;
+use crate::market::requests::{OrderRequest, RequestOrderKind};
+use crate::market::state::{Order, OrderKind, OrderSide};
+
+/// Parsed and basic-validated order request.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedOrder {
+    pub(crate) kind: RequestOrderKind,
+    pub(crate) side: OrderSide,
+    pub(crate) sku: String,
+    pub(crate) price_cents: Option<i64>,
+    pub(crate) qty: u64,
+    pub(crate) tip_qty: Option<u64>,
+    pub(crate) instance_ids: Option<Vec<String>>,
+    pub(crate) max_price_per_unit_cents: Option<i64>,
+    pub(crate) min_price_per_unit_cents: Option<i64>,
+    pub(crate) stackable: bool,
+}
+
+/// Resolves the effective price limit for a parsed order request.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidPrice`] when a market confirm price is
+/// missing (with `require_confirm`) or non-positive.
+pub(crate) fn order_price_limit(
+    parsed: &ParsedOrder,
+    require_confirm: bool,
+) -> Result<Option<i64>, WorldError> {
+    match parsed.kind {
+        RequestOrderKind::Limit | RequestOrderKind::Iceberg => Ok(parsed.price_cents),
+        RequestOrderKind::Market => {
+            let (confirm, field) = match parsed.side {
+                OrderSide::Buy => (parsed.max_price_per_unit_cents, "max_price_per_unit_cents"),
+                OrderSide::Sell => (parsed.min_price_per_unit_cents, "min_price_per_unit_cents"),
+            };
+            match confirm {
+                Some(value) if value <= 0 => Err(WorldError::InvalidPrice(format!(
+                    "{field} must be positive"
+                ))),
+                Some(value) => Ok(Some(value)),
+                None if require_confirm => Err(WorldError::InvalidPrice(format!(
+                    "{field} is required for market {} orders",
+                    parsed.side.as_str()
+                ))),
+                None => Ok(None),
+            }
+        }
+    }
+}
+
+fn validate_limit_price(price_cents: Option<i64>, qty: u64) -> Result<i64, WorldError> {
+    let price = price_cents
+        .ok_or_else(|| WorldError::InvalidPrice("price_cents is required".to_string()))?;
+    if price <= 0 {
+        return Err(WorldError::InvalidPrice(
+            "price_cents must be positive".to_string(),
+        ));
+    }
+    if price
+        .checked_mul(i64::try_from(qty).unwrap_or(i64::MAX))
+        .is_none()
+    {
+        return Err(WorldError::InvalidPrice(
+            "price times quantity overflows".to_string(),
+        ));
+    }
+    Ok(price)
+}
+
+fn parse_iceberg_tip(
+    market: &MarketConfig,
+    qty: u64,
+    raw_tip: Option<i64>,
+) -> Result<u64, WorldError> {
+    if qty < 2 {
+        return Err(WorldError::InvalidIceberg(
+            "iceberg quantity must be at least 2".to_string(),
+        ));
+    }
+    let tip = match raw_tip {
+        Some(raw) if raw <= 0 => {
+            return Err(WorldError::InvalidIceberg(
+                "tip_qty must be positive".to_string(),
+            ));
+        }
+        Some(raw) => u64::try_from(raw)
+            .map_err(|_| WorldError::InvalidIceberg("tip_qty out of range".to_string()))?,
+        None => {
+            let bps = market.iceberg_default_tip_bps.max(1);
+            let numerator = qty.saturating_mul(bps).saturating_add(9_999);
+            (numerator / 10_000)
+                .max(market.iceberg_min_tip_qty.max(1))
+                .max(1)
+        }
+    };
+    if tip == 0 || tip >= qty {
+        return Err(WorldError::InvalidIceberg(
+            "tip_qty must be at least 1 and smaller than the total quantity".to_string(),
+        ));
+    }
+    Ok(tip)
+}
+
+impl crate::world::World {
+    pub(crate) fn parse_order_request(
+        &self,
+        request: &OrderRequest,
+    ) -> Result<ParsedOrder, WorldError> {
+        let kind = RequestOrderKind::parse(&request.kind)?;
+        let side = OrderSide::parse(&request.side)?;
+        let sku = request.sku.trim().to_string();
+        if sku.is_empty() {
+            return Err(WorldError::InvalidSku(String::new()));
+        }
+        let seed = self.market.require_seed(&sku)?;
+        if request.qty <= 0 {
+            return Err(WorldError::InvalidQty(
+                "quantity must be positive".to_string(),
+            ));
+        }
+        let qty = u64::try_from(request.qty)
+            .map_err(|_| WorldError::InvalidQty("quantity out of range".to_string()))?;
+        if qty > self.rules.max_order_units.max(1) {
+            return Err(WorldError::InvalidQty(format!(
+                "quantity exceeds the maximum of {} units per order",
+                self.rules.max_order_units.max(1)
+            )));
+        }
+        let price_cents = match kind {
+            RequestOrderKind::Limit | RequestOrderKind::Iceberg => {
+                Some(validate_limit_price(request.price_cents, qty)?)
+            }
+            RequestOrderKind::Market => {
+                if request.price_cents.is_some_and(|price| price < 0) {
+                    return Err(WorldError::InvalidPrice(
+                        "price_cents must not be negative".to_string(),
+                    ));
+                }
+                None
+            }
+        };
+        if request.max_price_per_unit_cents.is_some_and(|v| v <= 0)
+            || request.min_price_per_unit_cents.is_some_and(|v| v <= 0)
+        {
+            return Err(WorldError::InvalidPrice(
+                "confirm price must be positive".to_string(),
+            ));
+        }
+        if side == OrderSide::Buy
+            && request
+                .instance_ids
+                .as_ref()
+                .is_some_and(|ids| !ids.is_empty())
+        {
+            return Err(WorldError::InvalidQty(
+                "instance_ids are only valid for sell orders".to_string(),
+            ));
+        }
+        let tip_qty = if kind == RequestOrderKind::Iceberg {
+            Some(parse_iceberg_tip(&self.rules.market, qty, request.tip_qty)?)
+        } else {
+            None
+        };
+        Ok(ParsedOrder {
+            kind,
+            side,
+            sku,
+            price_cents,
+            qty,
+            tip_qty,
+            instance_ids: request.instance_ids.clone(),
+            max_price_per_unit_cents: request.max_price_per_unit_cents,
+            min_price_per_unit_cents: request.min_price_per_unit_cents,
+            stackable: seed.stackable,
+        })
+    }
+
+    pub(crate) fn allocate_order_id(&mut self) -> String {
+        loop {
+            let serial = self.market.next_order_serial;
+            self.market.next_order_serial = serial.saturating_add(1);
+            let candidate = format!("ord_{serial:08}");
+            if !self.market.orders.contains_key(&candidate) {
+                return candidate;
+            }
+        }
+    }
+
+    pub(crate) fn open_order_count(&self, owner_id: &str) -> u64 {
+        u64::try_from(
+            self.market
+                .orders
+                .values()
+                .filter(|order| order.owner_id == owner_id && order.status.is_open())
+                .count(),
+        )
+        .unwrap_or(u64::MAX)
+    }
+
+    pub(crate) fn find_best_maker(
+        &self,
+        sku: &str,
+        opposite_side: OrderSide,
+        taker_owner: &str,
+        price_limit: Option<i64>,
+    ) -> Option<String> {
+        let mut best: Option<&Order> = None;
+        for order in self.market.orders.values() {
+            if order.sku != sku
+                || order.side != opposite_side
+                || !order.status.is_open()
+                || order.remaining_qty == 0
+                || order.kind != OrderKind::Limit
+                || order.owner_id == taker_owner
+            {
+                continue;
+            }
+            let Some(price) = order.price_cents else {
+                continue;
+            };
+            let allowed = match (opposite_side, price_limit) {
+                (_, None) => true,
+                (OrderSide::Sell, Some(limit)) => price <= limit,
+                (OrderSide::Buy, Some(limit)) => price >= limit,
+            };
+            if !allowed {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some(current) => {
+                    let current_price = current.price_cents.unwrap_or(price);
+                    let price_better = match opposite_side {
+                        OrderSide::Sell => price < current_price,
+                        OrderSide::Buy => price > current_price,
+                    };
+                    price_better
+                        || (price == current_price
+                            && (order.seq < current.seq
+                                || (order.seq == current.seq && order.id < current.id)))
+                }
+            };
+            if better {
+                best = Some(order);
+            }
+        }
+        best.map(|order| order.id.clone())
+    }
+}

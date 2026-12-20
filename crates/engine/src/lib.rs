@@ -15,14 +15,21 @@
 pub mod codes;
 pub mod contacts;
 pub mod error;
+pub mod inventory;
 pub mod ledger;
+pub mod market;
+pub mod mib;
 pub mod profile;
 pub mod sim;
 pub mod subsystems;
+pub mod tape;
+pub mod valuation;
+mod valuation_fvm;
 pub mod world;
 
 pub use codes::{Code, CodeRedeemOutcome, NewCode};
-pub use error::WorldError;
+pub use error::{EngineErrorInfo, WorldError};
+pub use inventory::{InventoryState, ItemInstance, ItemStack, StackLot};
 pub use ledger::{LedgerEntry, LedgerKind};
 pub use profile::{Avatar, Balances, Profile, compute_net_worth_basic};
 pub use world::{

@@ -1,0 +1,339 @@
+//! Sell-side inventory planning and stack lot mechanics.
+
+use std::collections::BTreeSet;
+
+use domain::money::mul_div_half_up;
+
+use crate::error::WorldError;
+use crate::inventory::{ItemInstance, ItemStack, StackLot};
+
+/// Planned deduction from one owned stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackTake {
+    /// Source stack id.
+    pub stack_id: String,
+    /// Units being removed.
+    pub qty: u64,
+    /// Proportional cost basis being removed.
+    pub cost_basis_cents: i64,
+}
+
+/// Validated sell selection for `qty` units of a SKU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SellPlan {
+    /// Explicit or auto-selected unique instance ids.
+    Instances(Vec<String>),
+    /// Quantities removed from one or more owned stacks.
+    Stacks(Vec<StackTake>),
+}
+
+impl SellPlan {
+    /// Number of units covered by the plan.
+    #[must_use]
+    pub fn qty(&self) -> u64 {
+        match self {
+            Self::Instances(ids) => u64::try_from(ids.len()).unwrap_or(u64::MAX),
+            Self::Stacks(takes) => takes.iter().map(|take| take.qty).sum(),
+        }
+    }
+}
+
+fn split_basis(total_cents: i64, take: u64, qty: u64) -> Result<i64, WorldError> {
+    mul_div_half_up(
+        total_cents,
+        i64::try_from(take).unwrap_or(1),
+        i64::try_from(qty).unwrap_or(1),
+    )
+    .ok_or_else(|| WorldError::Domain(domain::DomainError::arithmetic("sell cost basis")))
+}
+
+fn locked_stack_error(stack: &ItemStack, now: i64) -> WorldError {
+    WorldError::ItemLocked {
+        item_id: stack.id.clone(),
+        unlock_at_ms: stack.unlock_at_ms.unwrap_or(now),
+    }
+}
+
+impl crate::world::World {
+    /// Validates and plans a sell of `qty` units without mutating state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for malformed selections,
+    /// [`WorldError::InsufficientItems`] when not enough units are available,
+    /// or [`WorldError::ItemLocked`] when a selected unit is still locked.
+    pub fn plan_sell(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        qty: u64,
+        instance_ids: Option<&[String]>,
+    ) -> Result<SellPlan, WorldError> {
+        if qty == 0 {
+            return Err(WorldError::InvalidQty(
+                "quantity must be positive".to_string(),
+            ));
+        }
+        if stackable {
+            if instance_ids.is_some_and(|ids| !ids.is_empty()) {
+                return Err(WorldError::InvalidQty(
+                    "stackable SKUs are sold by quantity, not instance ids".to_string(),
+                ));
+            }
+            return self.plan_stack_sell(owner_id, sku, qty);
+        }
+        if let Some(ids) = instance_ids.filter(|ids| !ids.is_empty()) {
+            return self.plan_explicit_instances(owner_id, sku, qty, ids);
+        }
+        self.plan_auto_instances(owner_id, sku, qty)
+    }
+
+    fn plan_stack_sell(&self, owner_id: &str, sku: &str, qty: u64) -> Result<SellPlan, WorldError> {
+        let now = self.world_time_ms;
+        let mut stacks: Vec<&ItemStack> = self
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == owner_id && stack.sku == sku && stack.qty > 0)
+            .collect();
+        stacks.sort_by(|a, b| {
+            a.acquired_at_ms
+                .cmp(&b.acquired_at_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let unlocked = stacks
+            .iter()
+            .filter(|stack| !stack.is_locked(now))
+            .map(|stack| stack.qty)
+            .fold(0u64, u64::saturating_add);
+        if unlocked < qty {
+            let locked = stacks.iter().find(|stack| stack.is_locked(now));
+            let total = stacks
+                .iter()
+                .map(|stack| stack.qty)
+                .fold(0u64, u64::saturating_add);
+            if let Some(stack) = locked
+                && total >= qty
+            {
+                return Err(locked_stack_error(stack, now));
+            }
+            return Err(WorldError::InsufficientItems {
+                sku: sku.to_string(),
+                requested: qty,
+                available: unlocked,
+            });
+        }
+        let mut left = qty;
+        let mut takes = Vec::new();
+        for stack in stacks {
+            if left == 0 || stack.is_locked(now) {
+                continue;
+            }
+            let take = left.min(stack.qty);
+            let basis = if take == stack.qty {
+                stack.cost_basis_total_cents
+            } else {
+                split_basis(stack.cost_basis_total_cents, take, stack.qty)?
+            };
+            takes.push(StackTake {
+                stack_id: stack.id.clone(),
+                qty: take,
+                cost_basis_cents: basis,
+            });
+            left -= take;
+        }
+        Ok(SellPlan::Stacks(takes))
+    }
+
+    fn plan_explicit_instances(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+        ids: &[String],
+    ) -> Result<SellPlan, WorldError> {
+        if u64::try_from(ids.len()).unwrap_or(u64::MAX) != qty {
+            return Err(WorldError::InvalidQty(
+                "qty must equal the number of instance ids".to_string(),
+            ));
+        }
+        let now = self.world_time_ms;
+        let mut seen = BTreeSet::new();
+        let mut selected = Vec::with_capacity(ids.len());
+        for id in ids {
+            if !seen.insert(id.as_str()) {
+                return Err(WorldError::InvalidQty(format!(
+                    "duplicate instance id `{id}`"
+                )));
+            }
+            let unavailable = WorldError::InsufficientItems {
+                sku: sku.to_string(),
+                requested: qty,
+                available: 0,
+            };
+            let Some(instance) = self.inventory.instances.get(id) else {
+                return Err(unavailable);
+            };
+            if instance.owner_id != owner_id || instance.sku != sku || instance.is_escrowed() {
+                return Err(unavailable);
+            }
+            if let Some(unlock_at_ms) = instance.unlock_at_ms
+                && unlock_at_ms > now
+            {
+                return Err(WorldError::ItemLocked {
+                    item_id: instance.id.clone(),
+                    unlock_at_ms,
+                });
+            }
+            selected.push(instance.id.clone());
+        }
+        Ok(SellPlan::Instances(selected))
+    }
+
+    fn plan_auto_instances(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+    ) -> Result<SellPlan, WorldError> {
+        let now = self.world_time_ms;
+        let mut available: Vec<&ItemInstance> = self
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| {
+                instance.owner_id == owner_id && instance.sku == sku && !instance.is_escrowed()
+            })
+            .collect();
+        available.sort_by(|a, b| a.id.cmp(&b.id));
+        let unlocked: Vec<&ItemInstance> = available
+            .iter()
+            .copied()
+            .filter(|instance| !instance.is_locked(now))
+            .collect();
+        let unlocked_count = u64::try_from(unlocked.len()).unwrap_or(u64::MAX);
+        if unlocked_count < qty {
+            let total = u64::try_from(available.len()).unwrap_or(u64::MAX);
+            if let Some(locked) = available.iter().find(|instance| instance.is_locked(now))
+                && total >= qty
+            {
+                return Err(WorldError::ItemLocked {
+                    item_id: locked.id.clone(),
+                    unlock_at_ms: locked.unlock_at_ms.unwrap_or(now),
+                });
+            }
+            return Err(WorldError::InsufficientItems {
+                sku: sku.to_string(),
+                requested: qty,
+                available: unlocked_count,
+            });
+        }
+        let selected = unlocked
+            .into_iter()
+            .take(usize::try_from(qty).unwrap_or(usize::MAX))
+            .map(|instance| instance.id.clone())
+            .collect();
+        Ok(SellPlan::Instances(selected))
+    }
+
+    /// Applies a stack sell plan to owned stacks and returns the detached lots.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InsufficientItems`] if a planned stack vanished.
+    pub fn apply_stack_plan(
+        &mut self,
+        owner_id: &str,
+        sku: &str,
+        takes: &[StackTake],
+    ) -> Result<Vec<StackLot>, WorldError> {
+        let mut lots = Vec::with_capacity(takes.len());
+        for take in takes {
+            let remaining = {
+                let Some(stack) = self.inventory.stacks.get_mut(&take.stack_id) else {
+                    return Err(WorldError::InsufficientItems {
+                        sku: sku.to_string(),
+                        requested: take.qty,
+                        available: 0,
+                    });
+                };
+                if stack.owner_id != owner_id || stack.sku != sku || stack.qty < take.qty {
+                    return Err(WorldError::InsufficientItems {
+                        sku: sku.to_string(),
+                        requested: take.qty,
+                        available: stack.qty,
+                    });
+                }
+                let remaining_qty = stack.qty - take.qty;
+                let remaining_basis = stack
+                    .cost_basis_total_cents
+                    .saturating_sub(take.cost_basis_cents)
+                    .max(0);
+                if remaining_qty > 0 {
+                    stack.qty = remaining_qty;
+                    stack.cost_basis_total_cents = remaining_basis;
+                }
+                remaining_qty
+            };
+            if remaining == 0 {
+                self.inventory.stacks.remove(&take.stack_id);
+            }
+            lots.push(StackLot {
+                sku: sku.to_string(),
+                qty: take.qty,
+                cost_basis_cents: take.cost_basis_cents,
+            });
+        }
+        Ok(lots)
+    }
+
+    /// Takes `qty` units from an order/iceberg stack lot list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InsufficientItems`] when the lots hold fewer
+    /// units than requested.
+    pub fn take_stack_lot_units(
+        lots: &mut Vec<StackLot>,
+        qty: u64,
+    ) -> Result<Vec<StackLot>, WorldError> {
+        let mut left = qty;
+        let mut taken = Vec::new();
+        while left > 0 {
+            let Some(first) = lots.first_mut() else {
+                return Err(WorldError::InsufficientItems {
+                    sku: String::new(),
+                    requested: qty,
+                    available: qty - left,
+                });
+            };
+            let take = left.min(first.qty);
+            let basis = if take == first.qty {
+                first.cost_basis_cents
+            } else {
+                mul_div_half_up(
+                    first.cost_basis_cents,
+                    i64::try_from(take).unwrap_or(1),
+                    i64::try_from(first.qty).unwrap_or(1),
+                )
+                .ok_or_else(|| {
+                    WorldError::Domain(domain::DomainError::arithmetic("stack lot split"))
+                })?
+            };
+            let sku = first.sku.clone();
+            first.qty -= take;
+            first.cost_basis_cents -= basis;
+            if first.qty == 0 {
+                lots.remove(0);
+            }
+            taken.push(StackLot {
+                sku,
+                qty: take,
+                cost_basis_cents: basis,
+            });
+            left -= take;
+        }
+        Ok(taken)
+    }
+}

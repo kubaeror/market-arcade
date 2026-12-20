@@ -1,0 +1,399 @@
+//! Fill settlement: fees, escrow, item transfer, tape print, candles, MIB
+//! signals and profile notifications.
+
+use domain::enums::{LockKind, Venue};
+
+use crate::error::WorldError;
+use crate::market::candles::update_candle;
+use crate::market::matching::SoldUnits;
+use crate::market::state::{OrderSide, RecentTrade};
+use crate::market::views::TradeView;
+use crate::mib::MibSignal;
+use crate::tape::TapePrintInput;
+use crate::valuation::{self, PrintImpact};
+
+/// Parameters for settling one public fill between buyer and seller.
+#[derive(Debug, Clone)]
+pub struct FillParams<'a> {
+    /// Buyer profile/actor id.
+    pub buyer_id: &'a str,
+    /// Seller profile/actor id.
+    pub seller_id: &'a str,
+    /// SKU id.
+    pub sku: &'a str,
+    /// Units traded.
+    pub qty: u64,
+    /// Execution unit price in cents.
+    pub unit_price_cents: i64,
+    /// Gross notional in cents.
+    pub gross_cents: i64,
+    /// Aggressor side.
+    pub side: OrderSide,
+    /// Taker order id.
+    pub order_id: Option<&'a str>,
+    /// Maker order id.
+    pub maker_order_id: Option<&'a str>,
+    /// Whether the buyer is the resting maker (escrow already locked).
+    pub maker_buy: bool,
+    /// Related entity ids stored on the tape entry.
+    pub related_ids: Vec<String>,
+    /// Real UTC timestamp for ledger/notifications.
+    pub now_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SkuTradeUpdate<'a> {
+    sku: &'a str,
+    qty: u64,
+    unit_price_cents: i64,
+    gross_cents: i64,
+    side: OrderSide,
+    trade_id: u64,
+    tape_id: u64,
+    buyer_id: &'a str,
+    seller_id: &'a str,
+    order_id: Option<&'a str>,
+    maker_order_id: Option<&'a str>,
+    venue: Venue,
+}
+
+impl crate::world::World {
+    fn transfer_sold_units(
+        &mut self,
+        params: &FillParams<'_>,
+        sold_units: SoldUnits,
+        unlock_at_ms: i64,
+    ) -> Result<(), WorldError> {
+        match sold_units {
+            SoldUnits::Instances(ids) => {
+                for id in ids {
+                    let instance = self.inventory.instances.get_mut(&id).ok_or_else(|| {
+                        WorldError::InsufficientItems {
+                            sku: params.sku.to_string(),
+                            requested: 1,
+                            available: 0,
+                        }
+                    })?;
+                    instance.owner_id = params.buyer_id.to_string();
+                    instance.escrow_order_id = None;
+                    instance.acquired_at_ms = self.world_time_ms;
+                    instance.unlock_at_ms = Some(unlock_at_ms);
+                    instance.lock_kind = Some(LockKind::Purchase);
+                    instance.cost_basis_cents = params.unit_price_cents;
+                    instance.source = "market".to_string();
+                }
+            }
+            SoldUnits::Lots(lots) => {
+                let total_lots: u64 = lots.iter().map(|lot| lot.qty).sum();
+                if total_lots != params.qty {
+                    return Err(WorldError::InsufficientItems {
+                        sku: params.sku.to_string(),
+                        requested: params.qty,
+                        available: total_lots,
+                    });
+                }
+                self.mint_stack(
+                    params.buyer_id,
+                    params.sku,
+                    params.qty,
+                    params.gross_cents,
+                    "market",
+                    Some(unlock_at_ms),
+                    Some(LockKind::Purchase),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Settles one public fill: cash, fee, item transfer, purchase locks,
+    /// Global Tape print, candles/stats, valuation impact, MIB signals and
+    /// profile notifications. Returns the public trade view.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InsufficientFunds`] or
+    /// [`WorldError::InsufficientItems`] when a buyer/seller cannot settle.
+    pub fn settle_fill(
+        &mut self,
+        params: &FillParams<'_>,
+        sold_units: SoldUnits,
+    ) -> Result<TradeView, WorldError> {
+        let fee_cents = self.seller_fee_cents(params.seller_id, params.gross_cents);
+        if params.maker_buy {
+            self.consume_maker_buy_escrow(params.buyer_id, params.gross_cents);
+        } else {
+            self.debit_taker_cash(
+                params.buyer_id,
+                params.gross_cents,
+                params.order_id.map(str::to_string),
+                params.now_ms,
+            )?;
+        }
+        self.credit_seller(
+            params.seller_id,
+            params.gross_cents,
+            fee_cents,
+            params.order_id.map(str::to_string),
+            params.now_ms,
+        );
+        let unlock_at_ms = self.purchase_unlock_at_ms();
+        self.transfer_sold_units(params, sold_units, unlock_at_ms)?;
+        let trade_id = self.market.next_trade_serial;
+        self.market.next_trade_serial = self.market.next_trade_serial.saturating_add(1);
+        let entry = self.record_tape_print(TapePrintInput {
+            sku: params.sku.to_string(),
+            qty: params.qty,
+            unit_price_cents: params.unit_price_cents,
+            gross_cents: params.gross_cents,
+            venue: Venue::Market,
+            buyer_id: params.buyer_id.to_string(),
+            seller_id: params.seller_id.to_string(),
+            side: Some(params.side),
+            trade_id: Some(trade_id),
+            order_id: params.order_id.map(str::to_string),
+            maker_order_id: params.maker_order_id.map(str::to_string),
+            related_ids: params.related_ids.clone(),
+            fee_cents,
+        });
+        self.update_sku_after_print(&SkuTradeUpdate {
+            sku: params.sku,
+            qty: params.qty,
+            unit_price_cents: params.unit_price_cents,
+            gross_cents: params.gross_cents,
+            side: params.side,
+            trade_id,
+            tape_id: entry.id,
+            buyer_id: params.buyer_id,
+            seller_id: params.seller_id,
+            order_id: params.order_id,
+            maker_order_id: params.maker_order_id,
+            venue: entry.venue,
+        })?;
+        self.emit_fill_signals(&entry, params, fee_cents, trade_id);
+        self.notify_fill_profiles(params, &entry, fee_cents, params.now_ms);
+        Ok(TradeView {
+            tape_id: entry.id,
+            trade_id,
+            world_time_ms: entry.world_time_ms,
+            sku: entry.sku,
+            qty: entry.qty,
+            unit_price_cents: entry.unit_price_cents,
+            gross_cents: entry.gross_cents,
+            fee_cents,
+            buyer_id: entry.buyer_id,
+            seller_id: entry.seller_id,
+            side: params.side,
+            order_id: entry.order_id,
+            maker_order_id: entry.maker_order_id,
+            big_print: entry.big_print,
+            unlock_at_ms,
+        })
+    }
+
+    fn emit_fill_signals(
+        &mut self,
+        entry: &crate::tape::TapeEntry,
+        params: &FillParams<'_>,
+        fee_cents: i64,
+        trade_id: u64,
+    ) {
+        self.emit_mib(MibSignal::TapePrint {
+            entry_id: entry.id,
+            trade_id: Some(trade_id),
+            sku: entry.sku.clone(),
+            qty: entry.qty,
+            unit_price_cents: entry.unit_price_cents,
+            gross_cents: entry.gross_cents,
+            venue: entry.venue,
+            buyer_id: entry.buyer_id.clone(),
+            seller_id: entry.seller_id.clone(),
+            side: entry.side,
+            big_print: entry.big_print,
+            fee_cents,
+            related_order_id: entry.order_id.clone(),
+            related_maker_order_id: entry.maker_order_id.clone(),
+        });
+        if entry.big_print {
+            self.emit_mib(MibSignal::AttentionSignal {
+                sku: Some(entry.sku.clone()),
+                score_bps: 7_500,
+                reason: "big_print".to_string(),
+                related_id: Some(entry.id.to_string()),
+            });
+        }
+        self.emit_mib(MibSignal::SupplyChange {
+            sku: entry.sku.clone(),
+            delta_qty: -i64::try_from(entry.qty).unwrap_or(i64::MAX),
+            source: "market_fill".to_string(),
+            related_id: Some(trade_id.to_string()),
+        });
+        self.emit_mib(MibSignal::DemandSignal {
+            sku: Some(entry.sku.clone()),
+            qty: entry.qty,
+            gross_cents: entry.gross_cents,
+            side: Some(params.side),
+            source: "market".to_string(),
+            strength_bps: i64::from(entry.big_print) * 5_000,
+        });
+    }
+
+    fn notify_fill_profiles(
+        &mut self,
+        params: &FillParams<'_>,
+        entry: &crate::tape::TapeEntry,
+        fee_cents: i64,
+        now_ms: i64,
+    ) {
+        let world_time_ms = self.world_time_ms;
+        let text = format!(
+            "Traded {} x {} at {} cents (order {}).",
+            params.qty,
+            params.sku,
+            params.unit_price_cents,
+            params.order_id.unwrap_or("-")
+        );
+        if let Some(profile) = self.profile_mut(params.buyer_id) {
+            profile.push_notification(
+                now_ms,
+                world_time_ms,
+                "market_fill",
+                "Purchase filled",
+                &format!(
+                    "Bought {} x {} at {} cents.",
+                    entry.qty, entry.sku, entry.unit_price_cents
+                ),
+            );
+            profile.push_journal(now_ms, world_time_ms, "market_trade", &text);
+        }
+        if let Some(profile) = self.profile_mut(params.seller_id) {
+            profile.push_notification(
+                now_ms,
+                world_time_ms,
+                "market_fill",
+                "Sale filled",
+                &format!(
+                    "Sold {} x {} at {} cents (fee {} cents).",
+                    entry.qty, entry.sku, entry.unit_price_cents, fee_cents
+                ),
+            );
+            profile.push_journal(now_ms, world_time_ms, "market_trade", &text);
+        }
+    }
+
+    fn update_sku_after_print(&mut self, update: &SkuTradeUpdate<'_>) -> Result<(), WorldError> {
+        self.update_sku_trade_stats(update)?;
+        self.refresh_fvm_after_trade(update.sku)
+    }
+
+    fn update_sku_trade_stats(&mut self, update: &SkuTradeUpdate<'_>) -> Result<(), WorldError> {
+        let valuation_config = self.rules.valuation.clone();
+        let tick_ms = self.rules.tick_ms.max(1);
+        let world_time_ms = self.world_time_ms;
+        let tick_index = u64::try_from(world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let day_ticks = (86_400_000i64 / tick_ms).max(1);
+        let day_index =
+            u64::try_from(world_time_ms.div_euclid(tick_ms.saturating_mul(day_ticks))).unwrap_or(0);
+        let candle_limit = usize::try_from(self.rules.market.tick_candle_history_ticks)
+            .unwrap_or(500)
+            .max(1);
+        let recent_limit = usize::try_from(self.rules.market.recent_trades_limit)
+            .unwrap_or(100)
+            .max(1);
+        let seed = self.market.require_seed(update.sku)?.clone();
+        let state = self.market.ensure_state(update.sku)?;
+        state.last_price_cents = Some(update.unit_price_cents);
+        state.last_trade_time_ms = Some(world_time_ms);
+        state.volume_qty = state.volume_qty.saturating_add(update.qty);
+        state.volume_gross_cents = state.volume_gross_cents.saturating_add(update.gross_cents);
+        let tick_start_ms =
+            i64::try_from(tick_index.saturating_mul(u64::try_from(tick_ms).unwrap_or(300_000)))
+                .unwrap_or(i64::MAX);
+        update_candle(
+            &mut state.candles,
+            tick_index,
+            tick_start_ms,
+            update.unit_price_cents,
+            update.qty,
+            update.gross_cents,
+            candle_limit,
+        );
+        let day_ms = tick_ms.saturating_mul(day_ticks);
+        let day_start_ms =
+            i64::try_from(day_index.saturating_mul(u64::try_from(day_ms).unwrap_or(86_400_000)))
+                .unwrap_or(i64::MAX);
+        update_candle(
+            &mut state.daily_candles,
+            day_index,
+            day_start_ms,
+            update.unit_price_cents,
+            update.qty,
+            update.gross_cents,
+            32,
+        );
+        state.recent_trades.push(RecentTrade {
+            trade_id: update.trade_id,
+            tape_id: update.tape_id,
+            world_time_ms,
+            unit_price_cents: update.unit_price_cents,
+            qty: update.qty,
+            gross_cents: update.gross_cents,
+            buyer_id: update.buyer_id.to_string(),
+            seller_id: update.seller_id.to_string(),
+            side: update.side,
+            order_id: update.order_id.map(str::to_string),
+            maker_order_id: update.maker_order_id.map(str::to_string),
+        });
+        if state.recent_trades.len() > recent_limit {
+            let overflow = state.recent_trades.len() - recent_limit;
+            state.recent_trades.drain(0..overflow);
+        }
+        valuation::apply_tape_print(
+            state,
+            &seed.liquidity_tier,
+            &PrintImpact {
+                venue: update.venue,
+                side: update.side,
+                unit_price_cents: update.unit_price_cents,
+                gross_cents: update.gross_cents,
+            },
+            &valuation_config,
+        );
+        if state.fvm_update_tick != tick_index || state.fvm_tick_start_cents <= 0 {
+            state.fvm_update_tick = tick_index;
+            state.fvm_tick_start_cents = state.fvm_cents.max(1);
+        }
+        if state.seed_price_cents <= 0 {
+            state.seed_price_cents = seed.seed_price_cents.max(1);
+        }
+        Ok(())
+    }
+
+    fn refresh_fvm_after_trade(&mut self, sku: &str) -> Result<(), WorldError> {
+        let valuation_config = self.rules.valuation.clone();
+        let Some(seed) = self.market.seeds.get(sku).cloned() else {
+            return Err(WorldError::InvalidSku(sku.to_string()));
+        };
+        let Some((reference, vault_quote)) = self
+            .market
+            .skus
+            .get(sku)
+            .map(|state| (state.reference_price_cents, state.vault_quote_cents))
+        else {
+            return Ok(());
+        };
+        let (best_bid, best_ask) = valuation::top_of_book(&self.market, sku, None);
+        let target = valuation::fvm_target(
+            reference,
+            &seed.liquidity_tier,
+            best_bid,
+            best_ask,
+            vault_quote,
+            &valuation_config,
+        );
+        if let Some(state) = self.market.skus.get_mut(sku) {
+            let _ = valuation::update_fvm_target(state, target.target_cents, &valuation_config);
+        }
+        Ok(())
+    }
+}

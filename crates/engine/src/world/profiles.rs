@@ -145,7 +145,7 @@ impl World {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn push_ledger(
+    pub(crate) fn push_ledger(
         &mut self,
         profile_id: &str,
         wallet: Wallet,
@@ -200,6 +200,7 @@ impl World {
             self.advance_online_to(now_ms);
             self.end_active_session(now_ms);
         }
+        self.cancel_all_orders_for_owner(profile_id, now_ms);
         let profile = self
             .profile_mut(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;

@@ -1,0 +1,281 @@
+//! Serializable market state: seeds, per-SKU valuation/candle state, orders,
+//! ladders, iceberg groups and actor cash placeholders.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use domain::catalog::Catalog;
+
+use crate::error::WorldError;
+
+pub use crate::market::order_state::*;
+
+/// 5-minute tick OHLCV candle (also used for aggregated daily candles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candle {
+    /// Tick index (5-minute tick for intraday; day index for daily candles).
+    pub tick: u64,
+    /// Start game-time timestamp in milliseconds.
+    pub start_ms: i64,
+    /// Open price in cents.
+    pub open_cents: i64,
+    /// High price in cents.
+    pub high_cents: i64,
+    /// Low price in cents.
+    pub low_cents: i64,
+    /// Close price in cents.
+    pub close_cents: i64,
+    /// Volume in units.
+    pub volume_qty: u64,
+    /// Gross volume in cents.
+    pub volume_gross_cents: i64,
+    /// Number of trade prints in the bucket.
+    pub trades: u32,
+}
+
+/// Compact recent trade record kept per SKU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentTrade {
+    /// Internal trade id.
+    pub trade_id: u64,
+    /// Tape entry id.
+    pub tape_id: u64,
+    /// Game-time timestamp.
+    pub world_time_ms: i64,
+    /// Unit price in cents.
+    pub unit_price_cents: i64,
+    /// Units traded.
+    pub qty: u64,
+    /// Gross notional in cents.
+    pub gross_cents: i64,
+    /// Buyer actor/profile id.
+    pub buyer_id: String,
+    /// Seller actor/profile id.
+    pub seller_id: String,
+    /// Aggressor side.
+    pub side: OrderSide,
+    /// Taker order id.
+    #[serde(default)]
+    pub order_id: Option<String>,
+    /// Maker order id.
+    #[serde(default)]
+    pub maker_order_id: Option<String>,
+}
+
+/// Per-SKU dynamic market and valuation state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkuMarketState {
+    /// Catalog seed price in cents.
+    pub seed_price_cents: i64,
+    /// Simulated Steam reference price in cents.
+    pub reference_price_cents: i64,
+    /// Long-run anchor the reference reverts to.
+    pub reference_anchor_cents: i64,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// Optional Vault quote hook (Task 6); absent by default.
+    #[serde(default)]
+    pub vault_quote_cents: Option<i64>,
+    /// Optional attribute premium hook in bps (Task 6 provenance).
+    #[serde(default)]
+    pub attribute_premium_bps: i64,
+    /// Last trade price in cents.
+    #[serde(default)]
+    pub last_price_cents: Option<i64>,
+    /// Last trade game-time timestamp.
+    #[serde(default)]
+    pub last_trade_time_ms: Option<i64>,
+    /// Cumulative volume in units.
+    #[serde(default)]
+    pub volume_qty: u64,
+    /// Cumulative gross volume in cents.
+    #[serde(default)]
+    pub volume_gross_cents: i64,
+    /// Bounded 5-minute candles (oldest first).
+    #[serde(default)]
+    pub candles: Vec<Candle>,
+    /// Bounded daily candles (oldest first).
+    #[serde(default)]
+    pub daily_candles: Vec<Candle>,
+    /// Bounded recent trades (oldest first).
+    #[serde(default)]
+    pub recent_trades: Vec<RecentTrade>,
+    /// Last game day on which the daily reference repricing ran.
+    #[serde(default)]
+    pub last_reference_day: u64,
+    /// Tick index of the last FVM update.
+    #[serde(default)]
+    pub fvm_update_tick: u64,
+    /// FVM at the start of `fvm_update_tick` (bounds tick movement).
+    #[serde(default)]
+    pub fvm_tick_start_cents: i64,
+}
+
+impl SkuMarketState {
+    /// Creates initial state seeded from a catalog price.
+    #[must_use]
+    pub fn seeded(seed_price_cents: i64) -> Self {
+        Self {
+            seed_price_cents,
+            reference_price_cents: seed_price_cents,
+            reference_anchor_cents: seed_price_cents,
+            fvm_cents: seed_price_cents,
+            vault_quote_cents: None,
+            attribute_premium_bps: 0,
+            last_price_cents: None,
+            last_trade_time_ms: None,
+            volume_qty: 0,
+            volume_gross_cents: 0,
+            candles: Vec::new(),
+            daily_candles: Vec::new(),
+            recent_trades: Vec::new(),
+            last_reference_day: 0,
+            fvm_update_tick: 0,
+            fvm_tick_start_cents: seed_price_cents,
+        }
+    }
+}
+
+/// Static per-SKU metadata copied from the catalog at world initialization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeedInfo {
+    /// Catalog heuristic seed price in cents.
+    pub seed_price_cents: i64,
+    /// Liquidity tier (`high`, `medium`, `low`).
+    pub liquidity_tier: String,
+    /// Whether the SKU is stackable (quantity-based).
+    #[serde(default)]
+    pub stackable: bool,
+    /// Provenance eligibility flag copied from the catalog.
+    #[serde(default)]
+    pub provenance_eligible: bool,
+}
+
+/// Complete market subsystem state stored in the world snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketState {
+    /// Catalog seed metadata per SKU.
+    #[serde(default)]
+    pub seeds: BTreeMap<String, SeedInfo>,
+    /// Active per-SKU market state (created lazily on first touch).
+    #[serde(default)]
+    pub skus: BTreeMap<String, SkuMarketState>,
+    /// All orders (open plus bounded terminal history).
+    #[serde(default)]
+    pub orders: BTreeMap<String, Order>,
+    /// Ladders keyed by id.
+    #[serde(default)]
+    pub ladders: BTreeMap<String, Ladder>,
+    /// Iceberg groups keyed by id.
+    #[serde(default)]
+    pub icebergs: BTreeMap<String, Iceberg>,
+    /// Placeholder cash accounts for non-profile bot actors (Task 11 replaces).
+    #[serde(default)]
+    pub actor_cash: BTreeMap<String, i64>,
+    /// Next order serial.
+    #[serde(default = "one")]
+    pub next_order_serial: u64,
+    /// Next internal trade serial.
+    #[serde(default = "one")]
+    pub next_trade_serial: u64,
+    /// Next ladder serial.
+    #[serde(default = "one")]
+    pub next_ladder_serial: u64,
+    /// Next iceberg serial.
+    #[serde(default = "one")]
+    pub next_iceberg_serial: u64,
+    /// Next priority sequence.
+    #[serde(default = "one")]
+    pub next_seq: u64,
+}
+
+const fn one() -> u64 {
+    1
+}
+
+impl Default for MarketState {
+    fn default() -> Self {
+        Self {
+            seeds: BTreeMap::new(),
+            skus: BTreeMap::new(),
+            orders: BTreeMap::new(),
+            ladders: BTreeMap::new(),
+            icebergs: BTreeMap::new(),
+            actor_cash: BTreeMap::new(),
+            next_order_serial: 1,
+            next_trade_serial: 1,
+            next_ladder_serial: 1,
+            next_iceberg_serial: 1,
+            next_seq: 1,
+        }
+    }
+}
+
+impl MarketState {
+    /// Builds empty market state seeded with every catalog SKU seed price.
+    #[must_use]
+    pub fn from_catalog(catalog: &Catalog) -> Self {
+        let mut state = Self::default();
+        for sku in &catalog.skus {
+            state.seeds.insert(
+                sku.id.clone(),
+                SeedInfo {
+                    seed_price_cents: sku.seed_price_cents,
+                    liquidity_tier: sku.liquidity_tier.clone(),
+                    stackable: sku.stackable,
+                    provenance_eligible: sku.provenance_eligible,
+                },
+            );
+        }
+        state
+    }
+
+    /// Looks up static seed metadata for `sku`.
+    #[must_use]
+    pub fn seed(&self, sku: &str) -> Option<&SeedInfo> {
+        self.seeds.get(sku)
+    }
+
+    /// Requires a known SKU and returns its seed metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] when unknown.
+    pub fn require_seed(&self, sku: &str) -> Result<&SeedInfo, WorldError> {
+        self.seeds
+            .get(sku)
+            .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))
+    }
+
+    /// Returns the active SKU state or constructs its lazy default from seed.
+    #[must_use]
+    pub fn state_or_seed(&self, sku: &str) -> Option<SkuMarketState> {
+        if let Some(state) = self.skus.get(sku) {
+            return Some(state.clone());
+        }
+        self.seeds
+            .get(sku)
+            .map(|seed| SkuMarketState::seeded(seed.seed_price_cents))
+    }
+
+    /// Ensures the active SKU state exists (created lazily from the seed).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] when unknown.
+    pub fn ensure_state(&mut self, sku: &str) -> Result<&mut SkuMarketState, WorldError> {
+        let seed_price = self.require_seed(sku)?.seed_price_cents;
+        Ok(self
+            .skus
+            .entry(sku.to_string())
+            .or_insert_with(|| SkuMarketState::seeded(seed_price)))
+    }
+
+    /// Allocates a new monotonic priority sequence.
+    pub fn allocate_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        seq
+    }
+}

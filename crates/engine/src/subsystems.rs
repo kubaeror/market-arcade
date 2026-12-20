@@ -11,17 +11,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotsState {}
 
-/// Market order books and matching state (Task 5).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MarketState {}
-
 /// VAULT730 storefront, stock, promos and intake state (Task 6).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultState {}
-
-/// Global Tape and Market Impact Bus state (Task 5).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TapeState {}
 
 /// Quiet Desk state (Task 7).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,16 +7,22 @@ use serde::{Deserialize, Serialize};
 use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
-use domain::content::config::{DifficultyProfile, GameConfig, LockerRules};
+use domain::content::config::{
+    DifficultyProfile, FeeTier, GameConfig, LockerRules, MarketConfig, ValuationConfig,
+};
 use domain::enums::Difficulty;
 use domain::rng::RngState;
 
 use crate::contacts::build_contact_definitions;
 use crate::error::WorldError;
+use crate::inventory::InventoryState;
+use crate::market::MarketState;
+use crate::mib::MibState;
 use crate::subsystems::{
-    BotsState, CreditState, LeaguesState, LotsState, MarketState, OfficeState, PredictionsState,
-    ProgressionState, QuietState, TapeState, VaultState, WorldEventsState,
+    BotsState, CreditState, LeaguesState, LotsState, OfficeState, PredictionsState,
+    ProgressionState, QuietState, VaultState, WorldEventsState,
 };
+use crate::tape::TapeState;
 
 use super::{DEFAULT_MAX_PROFILES, WORLD_SCHEMA_VERSION, World};
 
@@ -49,6 +55,34 @@ pub struct WorldRules {
     pub difficulties: BTreeMap<String, DifficultyAnchors>,
     /// Default locker templates and limits.
     pub lockers: LockerRules,
+    /// Seller fee tiers per difficulty key.
+    #[serde(default)]
+    pub seller_fee_tiers: BTreeMap<String, Vec<FeeTier>>,
+    /// Market book/tape/candle anchors.
+    #[serde(default)]
+    pub market: MarketConfig,
+    /// Valuation (reference/FVM/tape impact) parameters.
+    #[serde(default)]
+    pub valuation: ValuationConfig,
+    /// Maximum units per single order.
+    #[serde(default = "default_max_order_units")]
+    pub max_order_units: u64,
+    /// Maximum legs in one basket.
+    #[serde(default = "default_max_basket_legs")]
+    pub max_basket_legs: u8,
+    /// Maximum pending open orders per owner.
+    #[serde(default = "default_max_pending_orders")]
+    pub max_pending_orders: u64,
+}
+
+const fn default_max_order_units() -> u64 {
+    1_000
+}
+const fn default_max_basket_legs() -> u8 {
+    10
+}
+const fn default_max_pending_orders() -> u64 {
+    200
 }
 
 /// Starting balances and multipliers for one difficulty.
@@ -191,6 +225,11 @@ pub fn initialize_new_world(
     } else {
         1
     };
+    let seller_fee_tiers = config
+        .difficulty
+        .iter()
+        .map(|(key, profile)| (key.clone(), profile.seller_fee_tiers.clone()))
+        .collect();
     let rules = WorldRules {
         tick_ms,
         speed_presets: config.clock.speed_presets.clone(),
@@ -205,6 +244,12 @@ pub fn initialize_new_world(
         max_profiles: DEFAULT_MAX_PROFILES,
         difficulties,
         lockers: config.lockers.clone(),
+        seller_fee_tiers,
+        market: config.market.clone(),
+        valuation: config.valuation.clone(),
+        max_order_units: config.risk_caps.max_order_units.max(1),
+        max_basket_legs: config.risk_caps.max_basket_legs.max(1),
+        max_pending_orders: config.risk_caps.max_pending_orders.max(1),
     };
     let contacts = build_contact_definitions(content)?;
     Ok(World {
@@ -232,9 +277,12 @@ pub fn initialize_new_world(
         contacts,
         ticks_processed: 0,
         bots: BotsState::default(),
-        market: MarketState::default(),
+        market: MarketState::from_catalog(catalog),
         vault: VaultState::default(),
         tape: TapeState::default(),
+        inventory: InventoryState::default(),
+        mib: MibState::default(),
+        active_trade_lock_multiplier_bps: None,
         quiet: QuietState::default(),
         lots: LotsState::default(),
         progression: ProgressionState::default(),
