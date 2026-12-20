@@ -1,0 +1,234 @@
+//! Engine-to-DTO mapping helpers.
+
+use std::collections::BTreeMap;
+
+use engine::codes::Code;
+use engine::profile::Profile;
+use engine::world::World;
+use serde_json::Value;
+
+use crate::dto::{
+    ActiveProfileSummary, AvatarDto, BalancesDto, CatchupDto, ContactTrustDto, JournalDto,
+    LockRulesDto, LockerDto, MeResponse, NotificationDto, OperatorCodeView, OperatorProfileView,
+    ProfileSummary, SessionInfo,
+};
+
+/// Maps an engine avatar into its DTO.
+#[must_use]
+pub fn avatar_dto(profile: &Profile) -> AvatarDto {
+    AvatarDto {
+        initials: profile.avatar.initials.clone(),
+        color: profile.avatar.color.clone(),
+    }
+}
+
+/// Builds a picker profile summary.
+#[must_use]
+pub fn profile_summary(profile: &Profile) -> ProfileSummary {
+    ProfileSummary {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        avatar: avatar_dto(profile),
+        difficulty: profile.difficulty,
+        created_at_ms: profile.created_at_ms,
+        last_played_at_ms: profile.last_played_at_ms,
+        net_worth_cents: profile.net_worth_cents(),
+    }
+}
+
+/// Builds the compact active-profile summary embedded in 409 errors.
+#[must_use]
+pub fn active_profile_summary(profile: &Profile) -> ActiveProfileSummary {
+    ActiveProfileSummary {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        avatar: avatar_dto(profile),
+        difficulty: profile.difficulty,
+    }
+}
+
+/// Builds the public session summary, if a session is active.
+#[must_use]
+pub fn session_info(world: &World) -> Option<SessionInfo> {
+    let session = world.active_session.as_ref()?;
+    let profile_name = world.profile(&session.profile_id).map_or_else(
+        || session.profile_id.clone(),
+        |profile| profile.name.clone(),
+    );
+    Some(SessionInfo {
+        session_id: session.id.clone(),
+        profile_id: session.profile_id.clone(),
+        profile_name,
+        speed: session.speed,
+        started_at_ms: session.started_at_ms,
+        last_heartbeat_ms: session.last_heartbeat_ms,
+        catching_up: session.catching_up,
+    })
+}
+
+/// Builds the last catch-up summary, if any.
+#[must_use]
+pub fn catchup_dto(world: &World) -> Option<CatchupDto> {
+    world.last_catchup.as_ref().map(|record| CatchupDto {
+        elapsed_real_ms: record.elapsed_real_ms,
+        game_ms: record.game_ms,
+        ticks: record.ticks,
+        completed_at_ms: record.completed_at_ms,
+        world_time_ms: record.world_time_ms,
+    })
+}
+
+/// Builds the full `/api/me` profile summary.
+#[must_use]
+pub fn me_response(profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
+    let contacts: BTreeMap<String, ContactTrustDto> = profile
+        .contacts
+        .iter()
+        .map(|(id, state)| {
+            (
+                id.as_str().to_string(),
+                ContactTrustDto {
+                    xp: state.xp,
+                    level: state.level,
+                    unlocked: state.unlocked,
+                },
+            )
+        })
+        .collect();
+    let notifications_len = profile.notifications.len();
+    let recent_notifications = profile
+        .notifications
+        .iter()
+        .skip(notifications_len.saturating_sub(20))
+        .map(|notification| NotificationDto {
+            id: notification.id,
+            at_ms: notification.at_ms,
+            world_time_ms: notification.world_time_ms,
+            kind: notification.kind.clone(),
+            title: notification.title.clone(),
+            message: notification.message.clone(),
+            read: notification.read,
+        })
+        .collect();
+    let journal_len = profile.journal.len();
+    let recent_journal = profile
+        .journal
+        .iter()
+        .skip(journal_len.saturating_sub(20))
+        .map(|entry| JournalDto {
+            id: entry.id,
+            at_ms: entry.at_ms,
+            world_time_ms: entry.world_time_ms,
+            kind: entry.kind.clone(),
+            text: entry.text.clone(),
+        })
+        .collect();
+    MeResponse {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        avatar: avatar_dto(profile),
+        difficulty: profile.difficulty,
+        created_at_ms: profile.created_at_ms,
+        last_played_at_ms: profile.last_played_at_ms,
+        retired: profile.retired,
+        balances: BalancesDto {
+            market_cents: profile.balances.market_cents,
+            vault_cents: profile.balances.vault_cents,
+        },
+        escrow: BalancesDto {
+            market_cents: profile.escrow.market_cents,
+            vault_cents: profile.escrow.vault_cents,
+        },
+        net_worth_cents: profile.net_worth_cents(),
+        external_inflow_cents: profile.external_inflow_cents,
+        inventory_fvm_cents: profile.inventory_fvm_cents,
+        debt_cents: profile.debt_cents,
+        settings: profile.settings.clone(),
+        flags: profile.flags.iter().cloned().collect(),
+        titles: profile.titles.clone(),
+        achievements: profile.achievements.iter().cloned().collect(),
+        lockers: profile
+            .lockers
+            .iter()
+            .map(|locker| LockerDto {
+                id: locker.id.clone(),
+                name: locker.name.clone(),
+                icon: locker.icon.clone(),
+                color: locker.color.clone(),
+            })
+            .collect(),
+        auto_file_rules: profile.auto_file_rules.clone(),
+        lock_rules,
+        contacts,
+        recent_notifications,
+        recent_journal,
+    }
+}
+
+/// Active lock rules from world rules.
+#[must_use]
+pub fn lock_rules(world: &World) -> LockRulesDto {
+    LockRulesDto {
+        purchase_lock_ms: world.rules.purchase_lock_ms,
+        reward_lock_ms: world.rules.reward_lock_ms,
+        offer_expiry_ms: world.rules.offer_expiry_ms,
+        trade_lock_multiplier_default_bps: world.rules.trade_lock_multiplier_default_bps,
+    }
+}
+
+/// Builds an operator profile view (active or retired).
+#[must_use]
+pub fn operator_profile_view(world: &World, profile: &Profile) -> OperatorProfileView {
+    let is_playing = world
+        .active_session
+        .as_ref()
+        .is_some_and(|session| session.profile_id == profile.id);
+    OperatorProfileView {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        avatar: avatar_dto(profile),
+        difficulty: profile.difficulty,
+        created_at_ms: profile.created_at_ms,
+        last_played_at_ms: profile.last_played_at_ms,
+        retired: profile.retired,
+        retired_at_ms: profile.retired_at_ms,
+        balances: BalancesDto {
+            market_cents: profile.balances.market_cents,
+            vault_cents: profile.balances.vault_cents,
+        },
+        escrow: BalancesDto {
+            market_cents: profile.escrow.market_cents,
+            vault_cents: profile.escrow.vault_cents,
+        },
+        net_worth_cents: profile.net_worth_cents(),
+        is_playing,
+    }
+}
+
+/// Builds an operator code view evaluated at real UTC `now_ms`.
+#[must_use]
+pub fn operator_code_view(code: &Code, now_ms: i64) -> OperatorCodeView {
+    OperatorCodeView {
+        code: code.code.clone(),
+        wallet: code.wallet,
+        amount_cents: code.amount_cents,
+        max_redemptions: code.max_redemptions,
+        redemptions: code.redemptions,
+        remaining_redemptions: code.remaining_redemptions(),
+        per_profile_once: code.per_profile_once,
+        redeemed_by: code.redeemed_by.clone(),
+        expires_at_ms: code.expires_at_ms,
+        note: code.note.clone(),
+        created_at_ms: code.created_at_ms,
+        revoked: code.revoked,
+        revoked_at_ms: code.revoked_at_ms,
+        status: code.status(now_ms).to_string(),
+    }
+}
+
+/// Serializes a small DTO to a JSON value, falling back to `Null` (never
+/// panics).
+#[must_use]
+pub fn value_or_null<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}

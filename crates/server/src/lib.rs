@@ -2,18 +2,22 @@
 //!
 //! Axum transport layer for the game: REST under `/api/*`, SSE at
 //! `/api/events`, static catalog images under `/images/*` and operator
-//! endpoints under `/api/operator/*` (arriving in later tasks).
+//! endpoints under `/api/operator/*`.
 //!
 //! The server is deliberately thin: it validates input, holds sessions and
 //! delegates every state change to the pure [`engine`] crate. No game rules
 //! live here.
-//!
-//! # Skeleton scope (Task 1)
-//!
-//! * `GET /api/health` — liveness plus database reachability.
-//! * Structured JSON error envelope for every error response.
-//! * `tracing` logging and graceful shutdown.
 
 pub mod app;
+pub mod bootstrap;
+pub mod clock;
 pub mod dto;
 pub mod error;
+pub mod extract;
+pub mod media;
+pub mod operator_auth;
+pub mod routes;
+pub mod session;
+pub mod sse;
+pub mod state;
+pub mod views;

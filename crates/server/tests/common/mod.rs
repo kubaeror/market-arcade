@@ -1,0 +1,206 @@
+#![allow(dead_code)]
+//! Shared integration-test helpers.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use persistence::MemoryWorldStore;
+use serde_json::{Value, json};
+use server::app::build_router;
+use server::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+use server::state::AppState;
+use tower::ServiceExt;
+
+/// Test operator key.
+pub const OPERATOR_KEY: &str = "test-operator-key";
+/// Test cookie signing secret.
+pub const SESSION_SECRET: &str = "test-session-secret";
+
+/// Builds a test server config pointed at the repository `data/` directory.
+#[must_use]
+pub fn test_config(seed: u64) -> ServerConfig {
+    ServerConfig {
+        data_dir: default_data_dir(),
+        database_url: None,
+        operator_key: OPERATOR_KEY.to_string(),
+        session_secret: SESSION_SECRET.to_string(),
+        world_seed: Some(seed),
+        version: "0.1.0",
+    }
+}
+
+/// Boots a router and state sharing `store`.
+pub async fn test_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Router, AppState) {
+    let state = bootstrap_with_store(test_config(seed), store)
+        .await
+        .expect("bootstrap test app");
+    let router = build_router(state.clone());
+    (router, state)
+}
+
+/// Boots a router and state with a fresh in-memory store.
+pub async fn test_app(seed: u64) -> (Router, AppState) {
+    test_app_with_store(seed, Arc::new(MemoryWorldStore::new())).await
+}
+
+/// Parsed response from an API request.
+pub struct TestResponse {
+    /// HTTP status.
+    pub status: StatusCode,
+    /// Response headers.
+    pub headers: HeaderMap,
+    /// Parsed JSON body (`Value::Null` when not JSON / empty).
+    pub json: Value,
+}
+
+/// Sends a request with an optional JSON body.
+pub async fn send_json(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: Option<Value>,
+) -> TestResponse {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let request = match body {
+        Some(value) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string()))
+            .expect("request builds"),
+        None => builder.body(Body::empty()).expect("request builds"),
+    };
+    let response = app.clone().oneshot(request).await.expect("router responds");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body collects")
+        .to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    TestResponse {
+        status,
+        headers,
+        json,
+    }
+}
+
+/// Sends a raw request body (for malformed JSON / size-limit tests).
+pub async fn send_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    content_type: Option<&str>,
+    body: String,
+) -> TestResponse {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(value) = content_type {
+        builder = builder.header(header::CONTENT_TYPE, value);
+    }
+    let request = builder.body(Body::from(body)).expect("request builds");
+    let response = app.clone().oneshot(request).await.expect("router responds");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body collects")
+        .to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    TestResponse {
+        status,
+        headers,
+        json,
+    }
+}
+
+/// Sends a raw GET request and returns status, headers and bytes.
+pub async fn get_raw(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request builds");
+    let response = app.clone().oneshot(request).await.expect("router responds");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body collects")
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
+/// Extracts the `vault_session=...` cookie pair from a `Set-Cookie` header.
+#[must_use]
+pub fn session_cookie(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::SET_COOKIE)?.to_str().ok()?;
+    Some(raw.split(';').next()?.trim().to_string())
+}
+
+/// Creates a profile and returns its id.
+pub async fn create_profile(app: &Router, name: &str, difficulty: &str) -> String {
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/profiles",
+        &[],
+        Some(json!({ "name": name, "difficulty": difficulty })),
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::CREATED,
+        "create profile failed: {:?}",
+        response.json
+    );
+    response.json["profile"]["id"]
+        .as_str()
+        .expect("profile id")
+        .to_string()
+}
+
+/// Selects a profile and returns `(cookie pair, response JSON)`.
+pub async fn select_profile(app: &Router, profile_id: &str, replace: bool) -> (String, Value) {
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/session/select",
+        &[],
+        Some(json!({ "profile_id": profile_id, "replace": replace })),
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::OK,
+        "select failed: {:?}",
+        response.json
+    );
+    let cookie = session_cookie(&response.headers).expect("session cookie header");
+    (cookie, response.json)
+}
+
+/// Builds a Bearer authorization header value.
+#[must_use]
+pub fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}

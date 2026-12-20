@@ -1,0 +1,155 @@
+//! Bootstrap, world status, speed and `/api/me`.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::HeaderMap;
+use domain::Difficulty;
+use serde_json::json;
+
+use crate::dto::{
+    BootstrapResponse, ClockInfo, DifficultyInfo, FeeTierInfo, MeResponse, SpeedRequest,
+    SpeedResponse, WorldStatusResponse,
+};
+use crate::error::ApiError;
+use crate::extract::ApiJson;
+use crate::session::{require_claims, verify_session};
+use crate::state::{AppState, now_ms};
+use crate::views::{catchup_dto, lock_rules, me_response, session_info, value_or_null};
+
+/// `GET /api/bootstrap` — public config subset for the frontend shell and
+/// profile picker.
+pub async fn bootstrap(State(state): State<AppState>) -> Json<BootstrapResponse> {
+    let active_session = {
+        let world = state.world.lock().await;
+        session_info(&world)
+    };
+    let mut difficulties = Vec::with_capacity(Difficulty::ALL.len());
+    for difficulty in Difficulty::ALL {
+        if let Ok(profile) = state.config.difficulty_profile(difficulty) {
+            difficulties.push(DifficultyInfo {
+                id: difficulty,
+                name: profile.name.clone(),
+                description: profile.description.clone(),
+                starting_market_cents: profile.starting_market_cents,
+                starting_vault_cents: profile.starting_vault_cents,
+                seller_fee_tiers: profile
+                    .seller_fee_tiers
+                    .iter()
+                    .map(|tier| FeeTierInfo {
+                        below_gross_cents: tier.below_gross_cents,
+                        rate_bps: tier.rate_bps,
+                    })
+                    .collect(),
+                vault_base_markup_bps: profile.vault_base_markup_bps,
+                vault_base_buyback_margin_bps: profile.vault_base_buyback_margin_bps,
+            });
+        }
+    }
+    Json(BootstrapResponse {
+        catalog_version: state.catalog.catalog_version.clone(),
+        content_version: state.content.content_version.clone(),
+        catalog_counts: state.catalog.counts(),
+        content_counts: state.content.counts,
+        categories: state.catalog.categories.clone(),
+        difficulties,
+        clock: ClockInfo {
+            tick_ms: state.config.clock.tick_ms,
+            speed_presets: state.config.clock.speed_presets.clone(),
+            offline_catchup_speed: state.config.clock.offline_catchup_speed,
+            heartbeat_seconds: state.config.session.heartbeat_seconds,
+            inactive_end_seconds: state.config.session.inactive_end_seconds,
+        },
+        active_session,
+        server_time_ms: now_ms(),
+    })
+}
+
+/// `GET /api/world/status` — clock, revision, active session/speed and data
+/// versions. Public; polled by the frontend as an SSE fallback.
+pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResponse> {
+    let world = state.world.lock().await;
+    let active_session = session_info(&world);
+    let active_profile = world.active_profile();
+    Json(WorldStatusResponse {
+        world_time_ms: world.world_time_ms,
+        revision: world.revision,
+        server_time_ms: now_ms(),
+        active_session,
+        active_profile_id: active_profile.map(|profile| profile.id.clone()),
+        active_profile_name: active_profile.map(|profile| profile.name.clone()),
+        speed: world
+            .active_session
+            .as_ref()
+            .map_or(1, |session| session.speed),
+        session_ended_at_ms: world.session_ended_at_ms,
+        catching_up: world
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.catching_up),
+        ticks_processed: world.ticks_processed,
+        catalog_version: world.catalog_version.clone(),
+        content_version: world.content_version.clone(),
+        last_catchup: catchup_dto(&world),
+    })
+}
+
+/// `POST /api/world/speed` — changes the active session speed preset.
+///
+/// # Errors
+///
+/// Returns structured authentication, validation or persistence API errors.
+pub async fn set_speed(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<SpeedRequest>,
+) -> Result<Json<SpeedResponse>, ApiError> {
+    let claims = require_claims(&state, &headers)?;
+    let now = now_ms();
+    let (revision, speed, world_time_ms, session) = {
+        let mut world = state.world.lock().await;
+        verify_session(&world, &claims)?;
+        world
+            .set_speed(&claims.session_id, request.speed, now)
+            .map_err(ApiError::from)?;
+        let session = session_info(&world).ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "no_active_session",
+                "No active session",
+            )
+        })?;
+        (world.revision, request.speed, world.world_time_ms, session)
+    };
+    state.persist_world().await?;
+    state.broadcast(json!({
+        "type": "session",
+        "revision": revision,
+        "reason": "speed_changed",
+        "active": value_or_null(&session),
+        "speed": speed,
+        "world_time_ms": world_time_ms,
+    }));
+    Ok(Json(SpeedResponse {
+        revision,
+        speed,
+        world_time_ms,
+    }))
+}
+
+/// `GET /api/me` — full summary of the profile in the active session.
+///
+/// # Errors
+///
+/// Returns structured authentication or session API errors.
+pub async fn me(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<MeResponse>, ApiError> {
+    let claims = require_claims(&state, &headers)?;
+    let body = {
+        let world = state.world.lock().await;
+        let profile = verify_session(&world, &claims)?.clone();
+        me_response(&profile, lock_rules(&world))
+    };
+    Ok(Json(body))
+}

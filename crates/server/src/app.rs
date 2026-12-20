@@ -1,105 +1,51 @@
-//! Router, application state and handlers.
+//! Router construction and state wiring.
 
-use axum::Json;
 use axum::Router;
-use axum::extract::State;
-use axum::routing::get;
-use sqlx::PgPool;
+use axum::extract::DefaultBodyLimit;
+use axum::middleware;
+use axum::routing::{get, post};
 
-use crate::dto::{DatabaseStatus, HealthResponse};
 use crate::error::ApiError;
+use crate::operator_auth::require_operator;
+use crate::routes;
+use crate::state::AppState;
 
-/// Shared application state, cheap to clone into every request.
-#[derive(Clone)]
-pub struct AppState {
-    /// Optional PostgreSQL pool; `None` when `DATABASE_URL` is not set or
-    /// the initial connection failed.
-    pub db: Option<PgPool>,
-    /// Server version reported by `/api/health`.
-    pub version: &'static str,
-}
+/// Maximum JSON request body accepted by any API route (64 KiB).
+pub const MAX_JSON_BODY_BYTES: usize = 64 * 1024;
 
-/// Builds the full router for the API.
-///
-/// Unknown routes under `/api/*` fall through to a structured JSON 404 so the
-/// frontend can rely on the error envelope everywhere.
+/// Builds the full router for the API: `/api/*` REST + SSE, operator routes
+/// protected by constant-time bearer auth, and safe static `/images/{file}`.
 pub fn build_router(state: AppState) -> Router {
+    let operator = routes::operator::router().route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        require_operator,
+    ));
     let api = Router::new()
-        .route("/health", get(health))
-        .fallback(api_not_found);
+        .route("/health", get(routes::health::health))
+        .route("/bootstrap", get(routes::world::bootstrap))
+        .route(
+            "/profiles",
+            get(routes::profiles::list_profiles).post(routes::profiles::create_profile),
+        )
+        .route("/session/select", post(routes::session::select_session))
+        .route("/session/leave", post(routes::session::leave_session))
+        .route("/session/heartbeat", post(routes::session::heartbeat))
+        .route("/world/status", get(routes::world::world_status))
+        .route("/world/speed", post(routes::world::set_speed))
+        .route("/me", get(routes::world::me))
+        .route("/codes/redeem", post(routes::codes::redeem_code))
+        .route("/events", get(crate::sse::events))
+        .merge(operator)
+        .fallback(api_not_found)
+        .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
 
-    Router::new().nest("/api", api).with_state(state)
-}
-
-/// `GET /api/health` — process liveness plus database reachability.
-async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
-    let database = match &state.db {
-        Some(pool) if persistence::db::is_healthy(pool).await => DatabaseStatus::Ok,
-        _ => DatabaseStatus::Unavailable,
-    };
-    Json(HealthResponse {
-        status: "ok",
-        version: state.version,
-        database,
-    })
+    Router::new()
+        .nest("/api", api)
+        .route("/images/{file}", get(crate::media::serve_image))
+        .with_state(state)
 }
 
 /// Structured 404 for unknown routes under `/api/*`.
 async fn api_not_found() -> ApiError {
     ApiError::not_found()
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
-    use serde_json::Value;
-    use tower::ServiceExt;
-
-    use super::{AppState, build_router};
-
-    fn app() -> axum::Router {
-        build_router(AppState {
-            db: None,
-            version: "0.1.0",
-        })
-    }
-
-    async fn get_json(uri: &str) -> (StatusCode, Value) {
-        let response = app()
-            .oneshot(
-                Request::builder()
-                    .uri(uri)
-                    .body(Body::empty())
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-        let status = response.status();
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .expect("body collects")
-            .to_bytes();
-        (status, serde_json::from_slice(&body).expect("JSON body"))
-    }
-
-    #[tokio::test]
-    async fn health_without_database_reports_unavailable() {
-        let (status, json) = get_json("/api/health").await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(json["status"], "ok");
-        assert_eq!(json["version"], "0.1.0");
-        assert_eq!(json["database"], "unavailable");
-    }
-
-    #[tokio::test]
-    async fn unknown_api_route_returns_structured_json_404() {
-        let (status, json) = get_json("/api/nope").await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(json["error"]["code"], "not_found");
-        assert!(json["error"]["message"].is_string());
-    }
 }

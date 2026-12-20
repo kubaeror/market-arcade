@@ -8,6 +8,9 @@ dev-db:
 
 # Local dev: Rust API on localhost:8080 (proxied by the Vite dev server).
 dev-api:
+	DATA_DIR=$${DATA_DIR:-data} \
+	OPERATOR_KEY=$${OPERATOR_KEY:-dev-operator-key-change-me} \
+	SESSION_SECRET=$${SESSION_SECRET:-dev-session-secret-change-me} \
 	DATABASE_URL=$${DATABASE_URL:-postgres://vault:vault@localhost:5432/vault} \
 	RUST_LOG=$${RUST_LOG:-debug} \
 	cargo run -p server

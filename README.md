@@ -13,15 +13,20 @@ and can be sped up (x1–x1000) while you are online.
 
 ## Status
 
-Tasks 1–3 are complete: the monorepo builds, tests and boots with the target
+Tasks 1–4 are complete: the monorepo builds, tests and boots with the target
 container topology; the curated VAULT730 catalog is committed under
 `data/` (153 real CS2 base items, 1,233 SKUs including wear/edition variants,
 14 containers with explicit 10,000-bps drop tables, cached images and
-`docs/CATALOG.md`); and the full content data pack is committed under
+`docs/CATALOG.md`); the full content data pack is committed under
 `data/content/` (config, 12 contacts, 271 quest definitions, events/news/
-titles/predictions/rivals, office catalog, 28 named firms; `docs/CONTENT.md`).
-`GET /api/health` is still the only API endpoint; game code arrives in
-Tasks 4+. The web app shows a branded placeholder built on the design tokens.
+titles/predictions/rivals, office catalog, 28 named firms; `docs/CONTENT.md`);
+and the Task 4 API is live: PostgreSQL JSONB world snapshot persistence,
+bootstrap/profile/session/speed/code/operator routes, SSE `/api/events`,
+signed `vault_session` cookie, single active session with offline x1 catch-up
+and idle watchdog, virtual clock ticker hook, and safe `/images/{file}` media.
+See `docs/API.md` for every route and error code. The web app still shows a
+branded placeholder built on the design tokens; Trading/game screens arrive
+in later tasks.
 
 ### Catalog tooling
 
@@ -90,7 +95,8 @@ Tasks 8–10 must implement.
 #    (never exposed publicly — Coolify/Traefik does not route it)
 make dev-db
 
-# 2. Rust API on localhost:8080 (RUST_LOG=debug, talks to localhost:5432)
+# 2. Rust API on localhost:8080 (RUST_LOG=debug, talks to localhost:5432;
+#    sets local-dev OPERATOR_KEY/SESSION_SECRET/DATA_DIR defaults via Makefile)
 make dev-api
 
 # 3. Vite dev server on localhost:5173 (/api and /images proxied to :8080)
@@ -124,7 +130,8 @@ production values (secrets) live in Coolify, never in git.
 | `DATABASE_URL`   | api     | Postgres connection string; `db:5432` inside compose, `localhost:5432` for `make dev-api` |
 | `OPERATOR_KEY`   | api     | Bearer token for `/api/operator/*`                 |
 | `SESSION_SECRET` | api     | HMAC key for the signed `vault_session` cookie     |
-| `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose)   |
+| `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
+| `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |

@@ -5,11 +5,18 @@
 //! ```json
 //! { "error": { "code": "snake_case", "message": "human readable" } }
 //! ```
+//!
+//! `session_active` adds an `active_profile` field next to `code`/`message`.
+
+use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use domain::DomainError;
+use engine::WorldError;
 use serde::Serialize;
+use serde_json::Value;
 
 /// Error envelope body shared by every non-2xx API response.
 #[derive(Debug, Serialize)]
@@ -25,6 +32,9 @@ pub struct ErrorBody {
     pub code: &'static str,
     /// Human-readable, English message for the player or operator.
     pub message: String,
+    /// Optional extra fields (for example `active_profile`).
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// A structured API error: HTTP status plus envelope payload.
@@ -44,9 +54,17 @@ impl ApiError {
                 error: ErrorBody {
                     code,
                     message: message.into(),
+                    extra: BTreeMap::new(),
                 },
             },
         }
+    }
+
+    /// Adds an extra field to the error object (JSON body or `null`).
+    #[must_use]
+    pub fn with_extra(mut self, key: &str, value: Value) -> Self {
+        self.envelope.error.extra.insert(key.to_string(), value);
+        self
     }
 
     /// The standard 404 for unknown routes under `/api/*`.
@@ -55,10 +73,117 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Route not found")
     }
 
+    /// Missing or invalid session cookie (HTTP 401).
+    #[must_use]
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
+    }
+
+    /// Wrong operator bearer token (HTTP 403).
+    #[must_use]
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "forbidden", message)
+    }
+
+    /// Malformed request field (HTTP 400).
+    #[must_use]
+    pub fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code, message)
+    }
+
+    /// Invalid JSON body or extractor rejection.
+    #[must_use]
+    pub fn from_json_status(status: StatusCode, message: impl Into<String>) -> Self {
+        let code = if status == StatusCode::PAYLOAD_TOO_LARGE {
+            "payload_too_large"
+        } else if status == StatusCode::UNSUPPORTED_MEDIA_TYPE {
+            "unsupported_media_type"
+        } else {
+            "invalid_request"
+        };
+        Self::new(status, code, message)
+    }
+
     /// The HTTP status for this error.
     #[must_use]
     pub const fn status(&self) -> StatusCode {
         self.status
+    }
+}
+
+impl From<DomainError> for ApiError {
+    fn from(err: DomainError) -> Self {
+        let message = err.to_string();
+        match err {
+            DomainError::Arithmetic { .. }
+            | DomainError::InvalidConfig(_)
+            | DomainError::Load { .. }
+            | DomainError::UnsupportedSchema { .. } => {
+                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
+            }
+            DomainError::InvalidName(_) => Self::bad_request("invalid_name", message),
+            DomainError::InvalidAvatar(_) => Self::bad_request("invalid_avatar", message),
+            DomainError::InvalidDifficulty(_) => Self::bad_request("invalid_difficulty", message),
+            DomainError::InvalidWallet(_) => Self::bad_request("invalid_wallet", message),
+            DomainError::UnknownVocabulary { .. } | DomainError::Validation(_) => {
+                Self::bad_request("invalid_request", message)
+            }
+        }
+    }
+}
+
+impl From<WorldError> for ApiError {
+    fn from(err: WorldError) -> Self {
+        let message = err.to_string();
+        match err {
+            WorldError::InvalidName(_) => Self::bad_request("invalid_name", message),
+            WorldError::NameTaken(_) => {
+                Self::new(StatusCode::CONFLICT, "profile_name_taken", message)
+            }
+            WorldError::InvalidAvatar(_) => Self::bad_request("invalid_avatar", message),
+            WorldError::InvalidDifficulty(_) => Self::bad_request("invalid_difficulty", message),
+            WorldError::ProfileLimit(_) => {
+                Self::new(StatusCode::CONFLICT, "profile_limit", message)
+            }
+            WorldError::ProfileNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "profile_not_found", message)
+            }
+            WorldError::ProfileRetired => {
+                Self::new(StatusCode::CONFLICT, "profile_retired", message)
+            }
+            WorldError::ProfileAlreadyRetired => {
+                Self::new(StatusCode::CONFLICT, "profile_already_retired", message)
+            }
+            WorldError::SessionActive { .. } => {
+                Self::new(StatusCode::CONFLICT, "session_active", message)
+            }
+            WorldError::NoActiveSession => {
+                Self::new(StatusCode::CONFLICT, "no_active_session", message)
+            }
+            WorldError::SessionMismatch => {
+                Self::new(StatusCode::CONFLICT, "session_mismatch", message)
+            }
+            WorldError::InvalidSpeed { .. } => Self::bad_request("invalid_speed", message),
+            WorldError::InvalidCode => Self::bad_request("invalid", message),
+            WorldError::CodeExpired => Self::new(StatusCode::GONE, "expired", message),
+            WorldError::CodeAlreadyRedeemed => {
+                Self::new(StatusCode::CONFLICT, "already_redeemed", message)
+            }
+            WorldError::CodeLimitReached => {
+                Self::new(StatusCode::CONFLICT, "limit_reached", message)
+            }
+            WorldError::CodeRevoked => Self::new(StatusCode::GONE, "code_revoked", message),
+            WorldError::CodeNotFound => Self::new(StatusCode::NOT_FOUND, "code_not_found", message),
+            WorldError::CodeExists => Self::new(StatusCode::CONFLICT, "code_exists", message),
+            WorldError::InvalidCodeDefinition(_) => {
+                Self::bad_request("invalid_code_definition", message)
+            }
+            WorldError::InvalidAmount(_) => Self::bad_request("invalid_amount", message),
+            WorldError::Snapshot(_) => {
+                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "snapshot_error", message)
+            }
+            WorldError::Domain(domain_err) => Self::from(domain_err),
+        }
     }
 }
 
@@ -86,10 +211,27 @@ mod tests {
             error: ErrorBody {
                 code: "not_found",
                 message: "Route not found".to_string(),
+                extra: std::collections::BTreeMap::new(),
             },
         };
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["error"]["code"], "not_found");
         assert_eq!(json["error"]["message"], "Route not found");
+    }
+
+    #[test]
+    fn world_errors_map_to_stable_codes() {
+        assert_eq!(
+            ApiError::from(engine::WorldError::InvalidCode).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            ApiError::from(engine::WorldError::CodeExpired).status(),
+            StatusCode::GONE
+        );
+        assert_eq!(
+            ApiError::from(engine::WorldError::CodeAlreadyRedeemed).status(),
+            StatusCode::CONFLICT
+        );
     }
 }

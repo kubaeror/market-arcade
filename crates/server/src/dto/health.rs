@@ -1,4 +1,4 @@
-//! API data transfer objects.
+//! Health DTOs.
 
 use serde::Serialize;
 
@@ -38,25 +38,14 @@ mod tests {
         assert_eq!(json["status"], "ok");
         assert_eq!(json["version"], "0.1.0");
         assert_eq!(json["database"], "ok");
-
         let unavailable = HealthResponse {
             status: "ok",
             version: "0.1.0",
             database: DatabaseStatus::Unavailable,
         };
-        let json = serde_json::to_value(&unavailable).unwrap();
-        assert_eq!(json["database"], "unavailable");
-    }
-
-    #[test]
-    fn database_status_serializes_lowercase() {
         assert_eq!(
-            serde_json::to_value(DatabaseStatus::Ok).unwrap(),
-            serde_json::json!("ok")
-        );
-        assert_eq!(
-            serde_json::to_value(DatabaseStatus::Unavailable).unwrap(),
-            serde_json::json!("unavailable")
+            serde_json::to_value(&unavailable).unwrap()["database"],
+            "unavailable"
         );
     }
 }

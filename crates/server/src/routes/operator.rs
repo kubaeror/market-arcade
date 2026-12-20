@@ -1,0 +1,282 @@
+//! Operator routes under `/api/operator/*` (Bearer `OPERATOR_KEY` required).
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use domain::Wallet;
+use engine::codes::NewCode;
+use engine::world::initialize_new_world;
+use serde_json::json;
+use tracing::info;
+
+use crate::bootstrap::random_world_seed;
+use crate::dto::{
+    CreateCodeRequest, CreateCodeResponse, OperatorCodesResponse, OperatorProfilesResponse,
+    OperatorWorldResponse, ResetWorldRequest, ResetWorldResponse, RetireProfileResponse,
+    RevokeCodeResponse,
+};
+use crate::error::ApiError;
+use crate::extract::ApiJson;
+use crate::state::{AppState, now_ms};
+use crate::views::{catchup_dto, operator_code_view, operator_profile_view, session_info};
+
+/// Builds the operator sub-router (paths relative to `/api`). The auth
+/// middleware is attached in `app::build_router`.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/operator/codes", get(list_codes).post(create_code))
+        .route("/operator/codes/{code}/revoke", post(revoke_code))
+        .route("/operator/profiles", get(list_profiles))
+        .route("/operator/profiles/{id}/retire", post(retire_profile))
+        .route("/operator/world", get(world_summary))
+        .route("/operator/world/reset", post(reset_world))
+}
+
+/// `GET /api/operator/codes`
+pub async fn list_codes(State(state): State<AppState>) -> Json<OperatorCodesResponse> {
+    let now = now_ms();
+    let (items, revision) = {
+        let world = state.world.lock().await;
+        let mut items: Vec<_> = world
+            .codes
+            .values()
+            .map(|code| operator_code_view(code, now))
+            .collect();
+        items.sort_by(|a, b| {
+            b.created_at_ms
+                .cmp(&a.created_at_ms)
+                .then_with(|| a.code.cmp(&b.code))
+        });
+        (items, world.revision)
+    };
+    Json(OperatorCodesResponse {
+        total: items.len(),
+        items,
+        revision,
+        server_time_ms: now,
+    })
+}
+
+/// `POST /api/operator/codes` — create (and optionally generate) a voucher.
+///
+/// # Errors
+///
+/// Returns structured validation, conflict or persistence API errors.
+pub async fn create_code(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<CreateCodeRequest>,
+) -> Result<Response, ApiError> {
+    let wallet = Wallet::parse(&request.wallet).map_err(ApiError::from)?;
+    let now = now_ms();
+    let new_code = NewCode {
+        code: request.code,
+        wallet,
+        amount_cents: request.amount_cents,
+        max_redemptions: request.max_redemptions,
+        per_profile_once: request.per_profile_once,
+        expires_at_ms: request.expires_at_ms,
+        note: request.note,
+    };
+    let (revision, view) = {
+        let mut world = state.world.lock().await;
+        let code = world.create_code(&new_code, now).map_err(ApiError::from)?;
+        (world.revision, operator_code_view(&code, now))
+    };
+    state.persist_world().await?;
+    info!(code = %view.code, wallet = %view.wallet, amount_cents = view.amount_cents, "operator created code");
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision,
+        "reason": "code_created",
+        "code": view.code,
+    }));
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateCodeResponse {
+            revision,
+            code: view,
+        }),
+    )
+        .into_response())
+}
+
+/// `POST /api/operator/codes/{code}/revoke`
+///
+/// # Errors
+///
+/// Returns structured not-found, validation or persistence API errors.
+pub async fn revoke_code(
+    State(state): State<AppState>,
+    Path(raw_code): Path<String>,
+) -> Result<Json<RevokeCodeResponse>, ApiError> {
+    let now = now_ms();
+    let (revision, view) = {
+        let mut world = state.world.lock().await;
+        let code = world.revoke_code(&raw_code, now).map_err(ApiError::from)?;
+        (world.revision, operator_code_view(&code, now))
+    };
+    state.persist_world().await?;
+    info!(code = %view.code, "operator revoked code");
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision,
+        "reason": "code_revoked",
+        "code": view.code,
+    }));
+    Ok(Json(RevokeCodeResponse {
+        revision,
+        code: view,
+    }))
+}
+
+/// `GET /api/operator/profiles`
+pub async fn list_profiles(State(state): State<AppState>) -> Json<OperatorProfilesResponse> {
+    let (items, active_session, revision) = {
+        let world = state.world.lock().await;
+        let items = world
+            .profiles
+            .iter()
+            .map(|profile| operator_profile_view(&world, profile))
+            .collect::<Vec<_>>();
+        (items, session_info(&world), world.revision)
+    };
+    Json(OperatorProfilesResponse {
+        total: items.len(),
+        items,
+        active_session,
+        revision,
+        server_time_ms: now_ms(),
+    })
+}
+
+/// `POST /api/operator/profiles/{id}/retire` — soft delete. Ends the session
+/// if active, marks retired, keeps all history and frees the display name.
+/// Later tasks add cancellation of open orders/offers/escrow; Task 4 has no
+/// such subsystems yet.
+///
+/// # Errors
+///
+/// Returns structured not-found, conflict or persistence API errors.
+pub async fn retire_profile(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+) -> Result<Json<RetireProfileResponse>, ApiError> {
+    let now = now_ms();
+    let (revision, world_time_ms, view, session_ended) = {
+        let mut world = state.world.lock().await;
+        let session_ended = world
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.profile_id == profile_id);
+        let retired = world
+            .retire_profile(&profile_id, now)
+            .map_err(ApiError::from)?;
+        let view = operator_profile_view(&world, &retired);
+        (world.revision, world.world_time_ms, view, session_ended)
+    };
+    state.persist_world().await?;
+    info!(profile_id = %profile_id, session_ended, "operator retired profile");
+    if session_ended {
+        state.broadcast(json!({
+            "type": "session",
+            "revision": revision,
+            "reason": "profile_retired",
+            "active": null,
+            "speed": 1,
+            "world_time_ms": world_time_ms,
+            "ended_profile_id": profile_id,
+        }));
+    } else {
+        state.broadcast(json!({
+            "type": "revision",
+            "revision": revision,
+            "world_time_ms": world_time_ms,
+            "reason": "profile_retired",
+            "profile_id": profile_id,
+        }));
+    }
+    Ok(Json(RetireProfileResponse {
+        revision,
+        profile: view,
+        session_ended,
+    }))
+}
+
+/// `GET /api/operator/world`
+pub async fn world_summary(State(state): State<AppState>) -> Json<OperatorWorldResponse> {
+    let now = now_ms();
+    let world = state.world.lock().await;
+    let active_session = session_info(&world);
+    let retired_profile_count = world
+        .profiles
+        .iter()
+        .filter(|profile| profile.retired)
+        .count();
+    let code_count = world.codes.len();
+    let active_code_count = world
+        .codes
+        .values()
+        .filter(|code| code.status(now) == "active")
+        .count();
+    Json(OperatorWorldResponse {
+        revision: world.revision,
+        schema_version: world.schema_version,
+        seed: world.seed,
+        world_time_ms: world.world_time_ms,
+        created_at_ms: world.created_at_ms,
+        server_time_ms: now,
+        ticks_processed: world.ticks_processed,
+        active_session,
+        session_ended_at_ms: world.session_ended_at_ms,
+        active_profile_count: world.active_profile_count(),
+        retired_profile_count,
+        profile_count: world.profiles.len(),
+        code_count,
+        active_code_count,
+        ledger_entries: world.ledger.len(),
+        catalog_version: world.catalog_version.clone(),
+        content_version: world.content_version.clone(),
+        last_catchup: catchup_dto(&world),
+    })
+}
+
+/// `POST /api/operator/world/reset` — dangerous dev/test reset. Requires
+/// `{"confirm":"RESET"}`; replaces the world with a fresh seed, clears the
+/// stored snapshot and broadcasts the reset.
+///
+/// # Errors
+///
+/// Returns structured confirmation, initialization or persistence API errors.
+pub async fn reset_world(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<ResetWorldRequest>,
+) -> Result<Json<ResetWorldResponse>, ApiError> {
+    if request.confirm != "RESET" {
+        return Err(ApiError::bad_request(
+            "confirmation_required",
+            "Body must include {\"confirm\":\"RESET\"}",
+        ));
+    }
+    let now = now_ms();
+    let seed = request.seed.unwrap_or_else(random_world_seed);
+    let new_world = initialize_new_world(&state.catalog, &state.content, &state.config, seed, now)
+        .map_err(ApiError::from)?;
+    let revision = state.replace_world(new_world).await?;
+    info!(seed, revision, "operator reset world");
+    state.broadcast(json!({
+        "type": "session",
+        "revision": revision,
+        "reason": "world_reset",
+        "active": null,
+        "speed": 1,
+        "world_time_ms": now,
+    }));
+    Ok(Json(ResetWorldResponse {
+        revision,
+        seed,
+        world_time_ms: now,
+        server_time_ms: now,
+    }))
+}
