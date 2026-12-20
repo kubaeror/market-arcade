@@ -2800,7 +2800,8 @@ armory_offer_expired`.
 `World::on_progression_tick(tick_end_ms)` is pure and idempotent per tick
 index (`ProgressionState::last_tick_index`). `engine::sim::advance_ticks` now
 runs the fixed order: `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
-`on_progression_tick`. On cycle boundaries it expires unclaimed/active quests
+`on_world_events_tick` → `on_progression_tick` (progression always last; Task 9
+inserted its hook between the Market MIB collector and progression). On cycle boundaries it expires unclaimed/active quests
 for the changed reset group (recording `expired` history + notifications),
 re-arms the next cycle’s deterministic selections, rolls the Armory rotation
 (history, attention signals, witness events) and refreshes auto-active quests,
@@ -2825,3 +2826,393 @@ Task 11 contact recapitalization must treat all 12 contacts as protected
 `armory_redeem_limit` (extra `offer`, `max`), `armory_pass_limit` (extra
 `max`), plus existing `contact_locked`, `trust_too_low`,
 `insufficient_funds`, `unauthorized`.
+
+
+## World systems: events, macro, newsroom, Gazette, rivals, analyst and leagues (Task 9)
+
+Task 9 wires the living world layer into `crates/engine/src/world_events/` and
+adds thin transport routes in `crates/server/src/routes/{calendar,news,rivals,analyst,league}.rs`.
+All state is pure deterministic engine state stored in `World::world_events`
+(content, calendar, event instances, macro modifiers, rumors, articles, wires,
+Gazette archive, cursors, obituaries, firm reports, bot triggers) and
+`World::leagues` (content, rivals/challenges/inbox, analyst consensus/sentiment,
+league memberships/weeks/seasons/trophies/bot hooks). All mutations return
+`revision` and `world_time_ms`; public reads never require a cookie and never
+mutate state.
+
+### Tick hook ordering contract (Task 9 → Task 11)
+
+`engine::sim::advance_ticks` runs the fixed order:
+`on_venues_tick` → `on_vault_tick` → `on_market_tick` →
+`on_world_events_tick` → `on_progression_tick` (**progression always LAST**).
+Task 11 must preserve that order: the world-events hook runs after the Market
+MIB collector so newsroom/wires see collected signals from all venue/vault/
+market systems, and before progression so active event kinds (R10) are fresh
+for progression events recorded during the same tick.
+
+Pure/idempotent hooks exposed for Task 11:
+- `World::on_world_events_tick(tick_end_ms)` (aliases `on_tick`,
+  `world_events::on_tick`): idempotent per tick index; finalizes ended events,
+  processes calendar/schedule boundaries and one deterministic director slot
+  per crossed 12h slot, updates active event kinds, runs newsroom/wire/QuietLeak
+  sync, rivals tick, analyst day check and league tick, and recomputes macro
+  state.
+- `World::on_day_boundary(now_ms)` (`world_events::on_day_boundary`): idempotent
+  per game day; refreshes analyst consensus + sentiment poll, newsroom market
+  pulse/movers/calendar/promo/rumor mill, rival offers/messages and league
+  peak/low watermarks.
+- `World::on_week_boundary(now_ms)` (`world_events::on_week_boundary`):
+  idempotent per game week; settles the completed league week exactly once,
+  generates/persists The Vault Gazette issue for the reported week, applies
+  Featured provenance hooks, runs weekly rival updates and archives league
+  seasons/trophies.
+- Hook helpers Task 11 bots/credit/predictions call: `drain_bot_triggers()`
+  (bankruptcy_wave / whale_liquidation triggers), `ensure_rivals_for_profile`,
+  `record_rival_outbid`, `record_rival_activity`,
+  `update_rival_capital_observation`, `record_firm_bankruptcy`,
+  `clear_rival_bankrupt`, `record_league_bot_week_result`,
+  `update_league_bot_snapshot`, `note_league_activity`,
+  `league_settle_week_with_values` (credit-aware net worth/external inflow
+  override), `submit_firm_report`, `league_profile_net_worth_cents`,
+  `league_profile_external_inflows_cents`, `league_liquidation_value_proxy_cents`.
+- Progression hooks consumed by Task 9: `record_article_read` (via
+  `POST /api/news/{id}/read`), `record_league_join`, `award_title` (Vault
+  Awards/league champion/challenge titles), plus `set_active_event_kinds`
+  (R10). `sync_active_event_kinds` is called on every event trigger and tick;
+  `GET /api/calendar` / `GET /api/world/status` expose the current list and
+  `World::active_event_kinds()` returns the progression snapshot.
+
+### World events and macro policies
+
+Content is read from existing `events.json` (`world_events`, `flash_events`,
+`macro_events`, `news`, `rumors`, `rival_challenges`) and `firms.json`
+(`firms`, `rival_pools`, `analysts`, `league_divisions`, `newsroom_authors`,
+`voices`); no content schema/generated file changes were required. Config
+`leagues` and `bots` sections are now typed in `domain::content::config` for
+Task 9. Event instances (`WorldEvent`) carry id, template id, kind, tier
+(`world`/`flash`/`macro`), source (`schedule`/`director`/`manual`), start/end
+game ms, target SKUs/categories, summary, headline, concrete `EventEffects` and
+linked news article id. Flash/macro durations roll deterministically inside
+`duration_range_ms` (clamped to at least one tick); cooldowns are tracked per
+template (`cooldowns`) and the director fires weighted flash events and macro
+policies using `seed + slot index + regime + favored_regimes + cooldown`,
+scaled by difficulty `event_frequency_multiplier_micro` (4.5% base chance per
+12h slot). The director is deterministic and cooldown-safe; tests can drive
+slots directly with `run_director_slot`.
+
+Real channels (all integer cents/bps/micros):
+- Supply: `capsule_flood` mints new house container/capsule stock into
+  VAULT730 retail inventory, adjusts `stock_units` and immediately refreshes
+  SKU/category intake states; emits `SupplyChange` MIB signals.
+- Demand/attention/popularity: `streamer_hype`, `weapon_balance_patch`,
+  `trade_up_craze`, `market_panic`, `relief_rally`, `seasonal_demand_surge`,
+  `armory_reveal`, `vault_awards`, `vault_anniversary`, `liquidity_squeeze`,
+  etc. bump Vault meta popularity (`bump_vault_popularity`) and emit
+  `AttentionSignal`/`DemandSignal`; reference shocks apply through
+  `apply_reference_shock` (clamped by valuation config).
+- Fees: `fee_holiday` adds non-negative market seller-fee and Exchange
+  commission cuts (bps), stacked across active policies and capped at
+  `MAX_FEE_CUT_BPS = 400`; `World::seller_fee_bps` (Market fills/previews) and
+  `World::exchange_commission_bps` (Exchange quotes/settlements) subtract the
+  effective cut with a zero floor. Fees are never negative.
+- Trade locks: `trade_hold_reform_fast` (5000 bps = 0.5x) and
+  `trade_hold_reform_protection` (40000 bps = 4x) set
+  `active_trade_lock_multiplier_bps` / `MacroState::trade_lock_multiplier_bps`;
+  `purchase_lock_ms()` and every existing lock path consume
+  `trade_lock_multiplier_bps()`.
+- Quiet Desk: `quiet_desk_expose` raises leak chances through
+  `World::quiet_leak_chance_multiplier_bps()` (e.g. 12000 = 1.2x), consumed by
+  Quiet Desk planning/previews/leak RNG; leak modifiers stack and are capped.
+- Vault: `vault_clearance_sale` creates bounded clearance promos from
+  overstock/flood candidates; `vault_anniversary` creates a promotional offer;
+  `liquidity_squeeze` scales Vault 24h intake quotas via
+  `vault_intake_quota_multiplier_bps()` (2500..=10000 bp).
+- Bots/bankruptcy: `bankruptcy_wave` and `whale_liquidation` queue structured
+  `BotTrigger` records (`drain_bot_triggers`) for Task 11; `record_firm_bankruptcy`
+  archives obituaries and Liquidation Wire items.
+- Case supply stop: `case_discontinued` records the SKU in
+  `discontinued_containers` and applies a positive reference repricing shock;
+  announcement window semantics follow `docs/CONTENT.md`.
+- Active event kinds (R10): `current_active_event_kinds(now)` unions active
+  scheduled world events (`weekly_reset`, `armory_rotation`, `content_update`,
+  `major`, `day_cycle`) with active flash/macro instance kinds, sorted and
+  deduplicated; `set_active_event_kinds` is invoked whenever events trigger,
+  finalize or tick so quest `event_kinds` filters work.
+- Macro state (`MacroState`) is readable by engine/server and Task 11:
+  `external_demand_multiplier_bps`, `supply_multiplier_bps`,
+  `trade_lock_multiplier_bps`, `market_fee_cut_bps`, `exchange_fee_cut_bps`,
+  `intake_quota_multiplier_bps`, `bot_quote_multiplier_bps`,
+  `sentiment_shift_bps`, `liquidity_condition`, `season`, `active_macro_ids`.
+  `World::macro_modifiers()` returns a flat numeric map; `GET /api/calendar` and
+  `GET /api/world/status` expose both. Macro policies expire deterministically
+  at their end timestamps on tick/catch-up.
+
+`GET /api/calendar` — public, read-only:
+```json
+{
+  "revision": 12, "world_time_ms": 6048000000,
+  "current_week_index": 1000, "current_week_number": 1,
+  "current_day_index": 7000, "day_of_week": 1,
+  "armory_rotation_index": 250,
+  "next_day_ms": 0, "next_week_ms": 0,
+  "next_armory_rotation_ms": 0, "next_operation_ms": 0, "next_major_ms": 0,
+  "known_events": [{"template_id":"evt_weekly_reset","kind":"weekly_reset","name":"Weekly Reset","description":"...","starts_at_ms":0,"ends_at_ms":0,"active":false,"period_days":7,"offset_days":0,"related_skus":[]}],
+  "active_events": [{"id":"wevt_000001","template_id":"evt_capsule_flood","kind":"capsule_flood","name":"Capsule Flood","tier":"flash","source":"director","start_at_ms":0,"end_at_ms":0,"targets":[],"categories":[],"summary":"...","effects":{...}}],
+  "active_event_kinds": ["capsule_flood"],
+  "macro_state": {"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0,"liquidity_condition":"normal","season":"standard","active_macro_ids":[]},
+  "macro_modifiers": {"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0},
+  "rumors": [{"id":"rumor_000000","topic":"new_collection","credibility_tier":"low","credibility_bps":3500,"headline":"...","status":"open","created_at_ms":0,"resolved_at_ms":null}],
+  "prediction_schedules": {"next_day_ms":0,"next_week_ms":0,"next_armory_rotation_ms":0,"next_operation_ms":0,"next_major_ms":0,"events":[...]}
+}
+```
+`GET /api/world/status` adds `week_index`, `day_index`, `active_event_kinds`,
+`active_events`, `macro_state` and `macro_modifiers` alongside existing fields.
+
+### Newsroom, The Vault Gazette and wires
+
+Generator is fully deterministic and template-driven from real world state and
+`events.json` templates (`headline_templates`, `wire_templates`, rumor
+templates/credibility tiers, Gazette sections) with plain safe English text
+(angle brackets/control characters stripped; `body` never contains HTML).
+Numbers are formatted as plain USD (`$1,234.56`) from integer cents. Each
+`NewsArticle` carries id, category (`market`, `updates`, `rumours`,
+`whale_watch`, `vault`, `quiet_desk`, `armory`), channel, section, headline,
+lead, body, author/initials/color from `firms.json` newsroom authors,
+`world_time_ms`, `related_skus`, `event_id`, `rumor_id`, credibility
+tier/bps, `featured_items`, `wire_id`, `gazette_issue` and `is_rumor`.
+Rumors are created once per day (weighted template + credibility tier/bps) and
+are confirmed or denied by `rumor_confirmed`/`rumor_denied` events, which mark
+`resolved_at_ms` and publish a verdict article; open rumors are included in
+the Calendar rumor mill.
+
+QuietLeak consumption (R9): the news tick consumes only `QuietLeak` records
+(new serial cursor; never quiet ledger entries) and maps tiers to article
+categories `rumours` (also creates a rumor-mill record), `whale_watch`, and
+`quiet_desk` (Exposé uses only the leak's `profile_id`/body fields). No Quiet
+Ledger fields, deal internals or private profile data are exposed.
+
+Wire feeds (`unboxing_wire`, `armory_wire`, `liquidation_wire`, `market_wire`)
+are bounded lists (`WireEntry`: id, channel, headline, body, author, world
+time, related SKUs, event id, trigger, featured items) synthesized from
+captured engine events: container openings (including direct `record_unboxing_wire_event`
+hook from `open_containers`), Armory pass/redemption/rotation counters, new
+Liquidation venue tape prints, BIG PRINT tape entries and market/rival
+comments. The four wire feeds are exposed via `GET /api/wires`.
+
+The Vault Gazette: at every week boundary `on_week_boundary` builds and
+persists the issue for the completed week via `generate_gazette_for_week`
+(exactly once per issue number, archive bounded to 104 issues). The pure
+`build_gazette_issue` / `gazette_issue_for_read` path computes the current
+unarchived week's preview on demand **without mutating state** (safe for GET).
+Each issue number is 1-based relative to world creation (`world_week_number`);
+`reported_week_index` is the absolute game week. `GazetteIssue` fields:
+`issue_number`, `reported_week_index`, `week_start_ms`, `week_end_ms`,
+`published_at_ms`, `title` (`The Vault Gazette`), `cover_headline`,
+`cover_lead`, `cover_body`, `cover_sku`, `top_headlines` (latest week articles),
+`index_summary` (`index_value_micros` base 1000.00, 24h/7d change, breadth,
+volume, regime), `top_prints` (largest week tape prints with item/buyer/seller/
+venue), `top_flips` (public tape buy/sell flips by handle), `league_tables`,
+`obituaries`, `armory_review`, `rumor_verdicts`, `analyst_desk`, `rival_watch`,
+`firm_reports` (Task 11 `submit_firm_report` hook or deterministic default),
+`quiet_leaks` (only actual leak records), `upcoming` (next known calendar
+events), `articles`, `featured_items`, `sections`. On persistence, eligible
+items for record sales/auction wins are marked Featured through Task 6
+`mark_instance_featured` and listed in `featured_items`.
+
+Endpoints:
+- `GET /api/news` — public, read-only; query filters `category`, `channel`,
+  `section`, `sku`, `event_id`, `rumor=true`, `q`, `page` (1-based),
+  `per_page`/`limit` (1..=100). Returns `{items, total, page, per_page,
+  total_pages, revision, world_time_ms}`, newest first.
+- `GET /api/news/{id}` — public, read-only; returns flattened `NewsArticle`
+  plus `revision`/`world_time_ms`; `404 news_not_found` when unknown.
+- `POST /api/news/{id}/read` — session cookie; records `record_article_read`
+  for the active profile (channel + rumor flag for progression objectives),
+  persists and broadcasts; returns `{revision, world_time_ms, id, profile_id,
+  channel, rumor, read:true}`. `401 unauthorized` without cookie, `404
+  news_not_found`.
+- `GET /api/gazette` — public, read-only; returns archived issue summaries
+  `{items: [{issue_number, reported_week_index, title, cover_headline,
+  cover_lead, week_start_ms, week_end_ms, published_at_ms, featured_items}],
+  total, current: {issue_number, reported_week_index, title, cover_headline,
+  cover_lead, week_start_ms, week_end_ms, published:false}, revision,
+  world_time_ms}`. `current` is the pure current-week preview.
+- `GET /api/gazette/{issue}` — public, read-only; flattened `GazetteIssue`
+  plus `revision`/`world_time_ms`. Returns persisted issue or pure preview for
+  the current week; `400 invalid_issue` for non-positive/non-integer,
+  `404 gazette_not_found` for unknown/older missing issues.
+- `GET /api/wires` — public, read-only; query `channel` (one of
+  `unboxing_wire`/`armory_wire`/`liquidation_wire`/`market_wire`), `limit`/
+  `per_page` (1..=200, default 50), `before_id`. Returns `{items, total,
+  next_cursor, channels: [{id,name,cadence,tone}], revision, world_time_ms}`,
+  newest id first. Unknown channel: `400 invalid_channel`.
+
+### Rivals, Rivalry Ledger and challenges
+
+Rivals are deterministic 1–3 distinct non-contact bot firms chosen from
+`firms.json` `rival_pools` by the profile's path (declared path or inferred
+from activity stats) and net-worth tier; assignment is stored in
+`LeaguesState::rival_assignments` and computed purely when read before first
+tick. Each rival inbox message is also mirrored as a profile notification.
+The Rivalry Ledger (`compute_rivalry_ledger`) is computed exclusively from
+public information: Global Tape prints (shared SKUs, public volume, public
+buy/sell P&L proxy, first move), public Lot House settlements (auction wins),
+public Wanted ads and completed challenges; it never reads watchlists, private
+orders, pending offers, future state or the Quiet Ledger. The capital
+condition indicator (`deep` / `stretching` / `thin`) derives only from the
+rival firm's public capital observation hook (`update_rival_capital_observation`)
+or finite venue accounts/tier fallback.
+
+Rival challenges use `events.json` `rival_challenges` templates (7-day
+windows, no entry fee, sponsor rewards). Limits: 3 open/active challenges per
+profile, 1 open challenge per rival, 7-day template cooldown after creation;
+offers expire 3 game days after creation. Accept starts the 7-day window and
+captures a baseline of the relevant progression stats + deterministic rival
+target; progress views include `status`, `objective_kind`, `target_count`,
+`current_value`, `required_value`, `rival_progress_value`, `progress_bps`,
+`can_accept`, `can_claim` and sponsor `rewards`. Claim validates completion
+(once), grants cash rewards to `market`/`vault` (recorded as
+`ExternalFlow`/external inflow) and titles via `award_title`, marks `claimed`
+and sends a rival inbox message; duplicate claims fail
+`409 challenge_not_available`. Declining marks `declined` and is optional.
+Task 11 hooks `record_rival_outbid`, `record_rival_activity`,
+`update_rival_capital_observation`, `record_firm_bankruptcy` (frees slot,
+writes obituary + Liquidation Wire, next ensure replaces rival) and
+`clear_rival_bankrupt` update rivalry state; all use public observations.
+
+Endpoints:
+- `GET /api/rivals` — optional cookie; public without cookie returns
+  `templates` (and null `profile_id`); with active session cookie returns
+  `RivalsResponse`: `{profile_id, path, tier, rivals: [{firm_id, name,
+  spokesperson, archetype, archetype_label, initials, avatar_color, tagline,
+  bio, home_categories, risk_profile, capital_tier, capital_condition,
+  public_volume_cents, public_prints, assigned_at_ms, path, ledger:
+  {rival_id, shared_skus, profile_volume_cents, rival_volume_cents,
+  profile_public_pnl_cents, rival_public_pnl_cents, profile_auction_wins,
+  rival_auction_wins, profile_wanted_posts, rival_wanted_posts,
+  first_shared_move, rivalry_score, rivalry_label, challenges_played,
+  challenges_won}, challenges: [ChallengeProgressView], messages:
+  [RivalMessageView]}], challenges, templates, inbox, revision,
+  world_time_ms}`.
+- `GET /api/rivals/{firm_id}` — public; `{firm: RivalView,
+  recent_public_prints: TapeEntry[], ledger_with_profiles:
+  [RivalryLedgerEntry[]], revision, world_time_ms}`; `404 rival_not_found`.
+- `GET /api/challenges` — optional cookie; `{items: [ChallengeProgressView],
+  templates: [RivalChallengeTemplateView], inbox: [RivalMessageView],
+  revision, world_time_ms}`.
+- `POST /api/challenges/offer` — session cookie; body `{rival_id,
+  template_id}`; also alias `POST /api/rivals/{firm_id}/challenges` body
+  `{template_id}`. Creates an `offered` challenge; returns `{revision,
+  world_time_ms, challenge: ChallengeProgressView}`. Errors: `401
+  unauthorized`, `404 rival_not_found`/`challenge_not_found`, `409
+  challenge_limit` (extra `max`), `404 profile_not_found`.
+- `POST /api/challenges/{id}/accept` — session cookie; body `{}`; returns
+  `{revision, world_time_ms, challenge}`. Errors `404 challenge_not_found`,
+  `409 challenge_not_available` (expired/wrong state).
+- `POST /api/challenges/{id}/decline` — session cookie; body `{}`; returns
+  `{revision, world_time_ms, challenge}`; errors as above.
+- `POST /api/challenges/{id}/claim` — session cookie; body `{}`; returns
+  `{revision, world_time_ms, challenge, titles}`; errors `409
+  challenge_not_available` when incomplete/expired/already claimed.
+
+### Analyst Desk and sentiment
+
+Consensus is computed deterministically for every catalog SKU from the six
+`firms.json` analyst personas (`bullish`/`bearish`/`value`/`momentum`/`neutral`
+styles + home-category bias), current/past public market data only (reference
+price, seed, daily candle closes, Vault meta availability; noise and lag are
+deterministic from `splitmix64(seed, analyst, sku, day)`), bounded to
+±`ANALYST_TARGET_BOUND_BPS` (2000 bps) per analyst with noise bounded by
+`ANALYST_NOISE_BPS` (550 bps). No future events, quiet data or private profile
+data can influence estimates. `ConsensusSnapshot` fields: `sku`, `day`,
+`current_price_cents`, `median_target_cents` (median 7-day target),
+`low_target_cents`, `high_target_cents`, `expected_change_bps`,
+`bullish_bps`/`bearish_bps`/`neutral_bps` (sum 10000), `confidence_bps`
+(1000..=9500 from liquidity confidence less dispersion), `analyst_count`,
+`estimates[]` (`analyst_id`, `analyst_name`, `style`, `target_cents`),
+`updated_at_ms`. Day boundaries store all SKU snapshots and emit bounded
+`AttentionSignal` consensus-change signals (top 5 movers) and update the daily
+`SentimentPoll` (`day`, `bullish_bps`, `bearish_bps`, `neutral_bps`,
+`sample_size`, `updated_at_ms`) from the named bot firms. On-demand
+reads compute current-day snapshots purely without mutating state.
+
+Endpoints:
+- `GET /api/analyst/consensus` — public, read-only; query `sku` (optional,
+  `404 sku_not_found` when unknown), `category`, `page`, `per_page`/`limit`
+  (1..=500, default 100). Returns `{items: [ConsensusSnapshot], total, page,
+  per_page, total_pages, day, analysts, revision, world_time_ms}` sorted by
+  SKU. `GET /api/market/items/{sku}` embeds `consensus:
+  ConsensusSnapshot | null`.
+- `GET /api/analyst/sentiment` — public, read-only; flattened `{day,
+  bullish_bps, bearish_bps, neutral_bps, sample_size, updated_at_ms,
+  analysts, revision, world_time_ms}`.
+
+### Trader leagues, seasons and leaderboard
+
+Division ids/order come from `config.json` `leagues.divisions` (6 divisions:
+`bronze`, `silver`, `gold`, `platinum`, `diamond`, `vault_elite`; display
+metadata and cohort sizes from `firms.json`), season length 8 weeks,
+promotion top 25% (`promote_ratio_bps` 2500), demotion bottom 20%
+(`demote_ratio_bps` 2000, lowest division never demotes, top division never
+promotes), inactivity threshold 1 action. League Score is
+`ΔNetWorth − ExternalInflows` in integer cents: default settlement reads
+`profile.net_worth_cents()` (already subtracts `debt_cents`; Task 10 keeps
+credit liabilities there) and `profile.external_inflow_cents` (loan
+disbursements are internal per R4 and must not increment external inflows);
+Task 11/Task 10 can pass credit-aware values via
+`league_settle_week_with_values(week, now, Some(net_worth_map),
+Some(external_inflow_map))` or helpers `league_profile_net_worth_cents` /
+`league_profile_external_inflows_cents`. External inflows include starting
+balances, codes, quest/sponsor cash and other external credits, and are
+subtracted from score. Liquidation-value tie-break proxy = wallets + escrow +
+cached inventory FVM − debt (floored at 0); drawdown from week peak/low
+watermarks; final tie-break is earlier membership achievement timestamp then
+participant id. Profiles with zero actions in the week (no new progression
+actions/explicit `note_league_activity` units) are `inactive`: ranked after
+active rows, never promoted/demoted/rewarded, keep their division and return
+next week. Deterministic bot cohorts fill each division to a size within its
+`cohort_min..=cohort_max` (20–30), prioritizing assigned rivals and firms with
+matching capital tier; zero-sum/public bot week results can be supplied by
+Task 11 via `record_league_bot_week_result` (or `update_league_bot_snapshot`
+for ranking). Weekly settlement is idempotent per absolute week index in
+`LeagueState::weeks` (duplicate call returns `None`, no duplicate rewards);
+it builds `DivisionWeekResult` rows/promotions/demotions/top_reward_ids and
+initializes next week's snapshots in the new division. At the 8th week of a
+season the season record is marked completed once, records champions and
+standings, grants trophies, and awards `title_vault_champion` once to the
+Vault Elite season champion (via `award_title`); `league_on_week_boundary_after_settle`
+is idempotent via `weeks_counted`.
+
+Endpoints:
+- `GET /api/league` — public, optional cookie; returns flattened `LeagueView`:
+  `{season_weeks, season_index, season_week, weeks_remaining_in_season,
+  current_week_index, week_start_ms, week_ends_at_ms, season_ends_at_ms,
+  divisions: [DivisionMetaView], membership: {profile_id, division_id,
+  division_name, division_color, season_index, season_week, joined_week,
+  joined_at_ms, current_snapshot, current_row} | null, current_tables:
+  [GazetteLeagueTable], last_settled_week: LeagueWeekRecord | null, seasons:
+  [LeagueSeasonRecord], trophies: [LeagueTrophy], joined: bool, revision,
+  world_time_ms}`. Pure read; current tables are provisional until settled.
+- `POST /api/league/join` — session cookie; body `{}`; joins at the division
+  matched to net worth tier, calls `record_league_join`, persists/broadcasts;
+  returns `{revision, world_time_ms, joined:true, membership:
+  LeagueMembershipView}`. Errors: `401 unauthorized`, `409 already_in_league`,
+  `404 profile_not_found`, `409 profile_retired`.
+- `POST /api/league/leave` — session cookie; body `{}`; mid-week leave is
+  unranked with no penalty; returns `{revision, world_time_ms, left:true,
+  membership: LeagueMembership}`; `409 not_in_league` if absent.
+- `GET /api/leaderboard` — public, read-only; query `type` (`all`/`profiles`/
+  `bots`, invalid → `400 invalid_request`), optional `division`. Returns
+  flattened `{items: [{rank, participant_id, participant_type, name,
+  initials, avatar_color, archetype, difficulty, division_id, titles,
+  net_worth_cents, change_7d_cents, week_score_cents, external_inflow_cents}],
+  total, profiles_count, bots_count, revision, world_time_ms}` sorted by net
+  worth; bots use Task 11 snapshots or deterministic tier values.
+
+### Task 9 error code additions
+
+`event_not_found`, `rival_not_found`, `challenge_not_found`,
+`challenge_not_available`, `challenge_limit` (extra `max`),
+`already_in_league`, `not_in_league`, plus route-local `news_not_found`,
+`gazette_not_found`, `invalid_issue`, `invalid_channel` and existing
+`unauthorized`, `sku_not_found`, `invalid_request`.

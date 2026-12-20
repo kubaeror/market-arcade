@@ -592,3 +592,21 @@ and balances are simulated integers.
   rotation using config cost/limit ranges (12 offers: themed categories,
   stackables and unique variants); challenge sets use 6 deterministic
   Armory templates per rotation from the 14 authored challenges.
+
+
+### Task 9 consumption note
+
+No Task 3 content schema or generated file changes were required for Task 9.
+The engine event director and newsroom consume `events.json`
+(`world_events`, `flash_events`, `macro_events`, `news`, `rumors`,
+`rival_challenges`) and `firms.json` (`firms`, `rival_pools`, `analysts`,
+`league_divisions`, `newsroom_authors`, `voices`) from the parsed content
+bundle; `domain::content::config::GameConfig` now types the existing
+`leagues` and `bots` sections for league rules/capital tiers. Event channels
+map to real engine hooks (Vault stock/intake, meta popularity, reference
+shocks, fee and trade-lock multipliers, Quiet Desk leak modifiers, promos,
+bot trigger outbox); active event kinds are synchronized through the Task 8
+hook (R10) and QuietLeak records feed newsroom rumors/Whale Watch/Exposé via
+the Task 7 leak hook (R9). See `docs/API.md` Task 9 section for the endpoint,
+tick-ordering and hook contracts. `gen-content`/`validate-content` remain
+unchanged and deterministic.
