@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+/*
+ * VAULT730 design tokens (§13.1): dark "storefront + trading terminal"
+ * surfaces with gold (VAULT730) and cyan (Market) accents.
+ */
+@theme {
+  --color-bg: #0b0e12;
+  --color-surface: #12171f;
+  --color-raised: #1a212c;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-text: #f2f5f7;
+  --color-text2: #98a2b3;
+  --color-text3: #667085;
+  --color-gold: #f5c451;
+  --color-cyan: #39d0c3;
+  --color-profit: #3ddc97;
+  --color-loss: #ff6b6b;
+  --color-warn: #f5a524;
+  --color-info: #5ba8ff;
+
+  --font-display: 'Space Grotesk Variable', 'Manrope', ui-sans-serif, system-ui,
+    sans-serif;
+  --font-body: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular',
+    monospace;
+
+  --radius-card: 14px;
+  --radius-control: 10px;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-bg text-text font-body antialiased;
+  }
+}
+
+@layer utilities {
+  /* Uppercase micro-label with letterspacing, per the design system. */
+  .micro-label {
+    @apply font-display text-xs font-semibold uppercase tracking-[0.14em];
+  }
+}
