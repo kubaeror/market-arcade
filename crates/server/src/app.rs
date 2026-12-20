@@ -46,6 +46,11 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::contacts::router())
         .merge(routes::quests::router())
         .merge(routes::armory::router())
+        .merge(routes::calendar::router())
+        .merge(routes::news::router())
+        .merge(routes::rivals::router())
+        .merge(routes::analyst::router())
+        .merge(routes::league::router())
         .merge(operator)
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));

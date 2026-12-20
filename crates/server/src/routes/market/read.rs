@@ -96,12 +96,14 @@ pub async fn item_detail(
             ..TapeFilter::default()
         })
         .items;
+    let consensus = world.analyst_consensus_for_sku(&sku.id, world.world_time_ms);
     Ok(Json(MarketItemDetail {
         item,
         description,
         variants,
         recent_trades,
         stats: quote,
+        consensus,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))

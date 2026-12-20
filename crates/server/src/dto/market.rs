@@ -155,6 +155,8 @@ pub struct MarketItemDetail {
     pub recent_trades: Vec<TapeEntry>,
     /// Full quote/statistics block.
     pub stats: MarketQuote,
+    /// Analyst 7-day consensus snapshot (Task 9), if available.
+    pub consensus: Option<engine::world_events::ConsensusSnapshot>,
     /// World revision.
     pub revision: u64,
     /// World game time.

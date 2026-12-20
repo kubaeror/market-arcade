@@ -422,6 +422,26 @@ impl From<WorldError> for ApiError {
             WorldError::LotLimit { max } => Self::new(StatusCode::CONFLICT, "lot_limit", message)
                 .with_extra("max", serde_json::json!(max)),
             WorldError::InvalidLot(_) => Self::bad_request("invalid_lot", message),
+            WorldError::EventNotFound(_) => {
+                Self::new(StatusCode::NOT_FOUND, "event_not_found", message)
+            }
+            WorldError::RivalNotFound(_) => {
+                Self::new(StatusCode::NOT_FOUND, "rival_not_found", message)
+            }
+            WorldError::ChallengeNotFound(_) => {
+                Self::new(StatusCode::NOT_FOUND, "challenge_not_found", message)
+            }
+            WorldError::ChallengeNotAvailable(_) => {
+                Self::new(StatusCode::CONFLICT, "challenge_not_available", message)
+            }
+            WorldError::ChallengeLimit { max } => {
+                Self::new(StatusCode::CONFLICT, "challenge_limit", message)
+                    .with_extra("max", serde_json::json!(max))
+            }
+            WorldError::AlreadyInLeague => {
+                Self::new(StatusCode::CONFLICT, "already_in_league", message)
+            }
+            WorldError::NotInLeague => Self::new(StatusCode::CONFLICT, "not_in_league", message),
             WorldError::Domain(domain_err) => Self::from(domain_err),
         }
     }

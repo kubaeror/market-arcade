@@ -90,6 +90,12 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
         catalog_version: world.catalog_version.clone(),
         content_version: world.content_version.clone(),
         last_catchup: catchup_dto(&world),
+        week_index: engine::progression::time::week_index(world.world_time_ms),
+        day_index: engine::progression::time::day_index(world.world_time_ms),
+        active_event_kinds: world.current_active_event_kinds(world.world_time_ms),
+        active_events: world.active_event_instances(world.world_time_ms),
+        macro_state: world.macro_state(),
+        macro_modifiers: world.macro_modifiers(),
     })
 }
 

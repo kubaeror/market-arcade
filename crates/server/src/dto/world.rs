@@ -123,6 +123,18 @@ pub struct WorldStatusResponse {
     pub content_version: String,
     /// Most recent offline catch-up record.
     pub last_catchup: Option<CatchupDto>,
+    /// Current game week index.
+    pub week_index: u64,
+    /// Current game day index.
+    pub day_index: u64,
+    /// Active world/flash/macro event kinds (R10).
+    pub active_event_kinds: Vec<String>,
+    /// Active flash/macro event instances.
+    pub active_events: Vec<engine::world_events::WorldEvent>,
+    /// Active macro policy modifiers.
+    pub macro_state: engine::world_events::MacroState,
+    /// Active macro modifiers as a flat numeric map.
+    pub macro_modifiers: std::collections::BTreeMap<String, i64>,
 }
 
 /// Wallet balances in cents.

@@ -179,6 +179,7 @@ async fn bootstrap_inner(
         let mut world = World::from_snapshot_value(stored.state)?;
         world.hydrate_legacy_market(&catalog, &game_config);
         world.hydrate_progression(&content);
+        world.hydrate_world_content(&content);
         if world.revision != row_revision {
             return Err(BootstrapError::RevisionMismatch {
                 row: row_revision,
