@@ -206,9 +206,34 @@ export async function waitForRouteReady(page: Page): Promise<void> {
 
 /** Waits until the page has no horizontal document overflow (+1px tolerance). */
 export async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
-  const overflow = await page.evaluate(() => {
+  const result = await page.evaluate(() => {
     const doc = document.documentElement
-    return doc.scrollWidth - doc.clientWidth
+    const overflow = doc.scrollWidth - doc.clientWidth
+    if (overflow <= 1) {
+      return { overflow, offenders: [] as string[] }
+    }
+    const vw = doc.clientWidth
+    const offenders: string[] = []
+    for (const el of Array.from(document.querySelectorAll('body *'))) {
+      const rect = el.getBoundingClientRect()
+      if (rect.right <= vw + 0.5) continue
+      let clipped = false
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const ox = getComputedStyle(p).overflowX
+        if (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') {
+          clipped = true
+          break
+        }
+      }
+      if (clipped) continue
+      const cls = typeof el.className === 'string' ? el.className.slice(0, 90) : ''
+      offenders.push(
+        `${el.tagName.toLowerCase()}.${cls} right=${Math.round(rect.right)} width=${Math.round(rect.width)}`,
+      )
+      if (offenders.length >= 8) break
+    }
+    return { overflow, offenders }
   })
-  expect(overflow, `${label} overflows horizontally by ${overflow}px`).toBeLessThanOrEqual(1)
+  const detail = result.offenders.length > 0 ? `\nOffenders:\n${result.offenders.join('\n')}` : ''
+  expect(result.overflow, `${label} overflows horizontally by ${result.overflow}px${detail}`).toBeLessThanOrEqual(1)
 }

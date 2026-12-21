@@ -72,7 +72,7 @@ function MoverColumn({
   icon: ReactNode
 }) {
   return (
-    <div>
+    <div className="min-w-0">
       <p
         className={cn(
           'mb-2 flex items-center gap-1.5 font-display text-[11px] font-semibold tracking-wide uppercase',
