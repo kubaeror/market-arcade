@@ -1,5 +1,5 @@
-# VAULT730 — local development stack (web published on localhost:8080 for
-# `make up`/compose smoke, db published on loopback for `make dev-db`).
+# VAULT730 — local development stack (web published on host port 8080 on all
+# interfaces for `make up`/compose smoke, db published on loopback for `make dev-db`).
 # Production/Coolify uses compose.coolify.yaml (web-only Traefik exposure,
 # no host ports for web/db, required secrets, hardening); see docs/DEPLOY.md.
 

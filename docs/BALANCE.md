@@ -227,7 +227,7 @@ category `FULL` (`open->limited`, SKU final `limited`; the full
 `FULL->REOPENING->OPEN` cycle is covered by engine intake tests).
 
 The targeted no-arbitrage suite (`crates/engine/tests/riskless_loops.rs`) passed
-5/5, and the full workspace suite passed 367 tests (0 failed, 3 ignored) with
+5/5, and the full workspace suite passed 370 tests (0 failed, 3 ignored) with
 the release perf test passing its release assertions. Inspection conclusion:
 no riskless loop, no bot bankruptcy avalanche, Vault flood states behave as
 designed, league scores exclude external inflows, and predictions/credit/lots

@@ -39,8 +39,10 @@ Production hardening in `compose.coolify.yaml`:
   immutably while serving `index.html` with `no-cache`.
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
-`web` on `127.0.0.1:8080` via host port 8080 and `db` on loopback `5432` for
-`make dev-db`/`make dev-api`). Do not deploy `compose.yaml` as-is on Coolify.
+`web` on host port `8080` mapped to container port `80` on all interfaces,
+reachable at `http://localhost:8080`, and `db` on loopback `127.0.0.1:5432`
+for `make dev-db`/`make dev-api`). Because `web` is bound on all interfaces
+in `compose.yaml`, do not deploy that file as-is on Coolify.
 
 ## Production environment variables
 
@@ -58,7 +60,7 @@ values; only `.env.example` is tracked).
 | `WEB_DOMAIN` | no | `market.local` | Traefik `Host(...)` rule for `web` |
 | `TRAEFIK_ENTRYPOINT` | no | `http` | Traefik entrypoint used by the `web` router (Coolify host uses `http`/`https`; `.local` uses `http`) |
 | `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (both the web network attachment and `traefik.docker.network` label) |
-| `RUST_LOG` | no | `info` | API tracing filter (`debug` for troubleshooting; never logs secrets) |
+| `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root (read-only mount `./data:/data:ro`) |
@@ -452,7 +454,10 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   `SESSION_SECRET` only in Coolify env / password manager; `.env*` is
   git-ignored except `.env.example`; no secrets are inside Docker images,
   logs or `.dockerignore` build contexts. Operator key is compared in
-  constant time and never sent to the browser bundle. Backups contain
+  constant time and never sent to the browser bundle. Voucher codes are never
+  logged at the default `info` level; at `debug` the request trace span
+  redacts the code segment in `POST /api/operator/codes/{code}/revoke` to
+  `<redacted>`. Backups contain
   profiles/ledger (not env secrets) — store them with `chmod 600` and encrypt
   or restrict host access.
 - **Headers/CSP/CORS:** Caddy serves the SPA and API same-origin with CSP and
@@ -468,10 +473,11 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   a private instance.
 - **Logs & SSE:** container logs use JSON-file rotation (10 MB × 3) via
   compose; API `RUST_LOG` never prints secrets, cookies, operator keys or
-  voucher code strings. Voucher codes are returned only to the authenticated
-  operator API caller/Control Room and are never broadcast in public SSE
-  events. Coolify build/deploy logs may show env variable names but not
-  values.
+  voucher code strings (debug request spans redact the operator revoke code
+  path). Voucher codes are returned only to the authenticated operator API
+  caller/Control Room and redeemer HTTP response, and are never broadcast in
+  public SSE events or stored in profile notification/journal text. Coolify
+  build/deploy logs may show env variable names but not values.
 - **Shared Coolify host:** resource limits and log rotation in
   `compose.coolify.yaml` keep `api`/`db`/`web` bounded alongside other
   projects; the Rust release build is the most memory-hungry step (build

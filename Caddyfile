@@ -7,7 +7,8 @@
 # alias that rewrites to `/api/events`.
 #
 # Coolify: only this container is exposed; Traefik routes `market.local` here
-# with TLS. No public ports are opened for `api` or `db`.
+# (plain HTTP on the LAN for `.local`; TLS requires an internal cert/HTTPS
+# router config). No public ports are opened for `api` or `db`.
 
 :80 {
 	encode zstd gzip
