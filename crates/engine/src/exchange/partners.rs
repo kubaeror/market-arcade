@@ -51,6 +51,51 @@ pub struct PartnerInventoryItem {
     pub fvm_cents: i64,
     /// What the partner values this item at when giving it to the profile.
     pub partner_value_cents: i64,
+    /// Display name.
+    #[serde(default)]
+    pub name: String,
+    /// Base item name.
+    #[serde(default)]
+    pub base_name: String,
+    /// Catalog image filename.
+    #[serde(default)]
+    pub image: String,
+    /// Category id.
+    #[serde(default)]
+    pub category: String,
+    /// Category display name.
+    #[serde(default)]
+    pub category_name: String,
+    /// Rarity id.
+    #[serde(default)]
+    pub rarity: String,
+    /// Rarity display name.
+    #[serde(default)]
+    pub rarity_name: String,
+    /// Rarity display color.
+    #[serde(default)]
+    pub rarity_color: String,
+    /// Collection id when applicable.
+    #[serde(default)]
+    pub collection: Option<String>,
+    /// Collection display name when applicable.
+    #[serde(default)]
+    pub collection_name: Option<String>,
+    /// Wear display name for unique instances.
+    #[serde(default)]
+    pub wear_name: Option<String>,
+    /// Applied sticker previews (instances only).
+    #[serde(default)]
+    pub stickers: Vec<crate::items::stickers::StickerPreview>,
+    /// Simulated Steam reference price per unit in cents.
+    #[serde(default)]
+    pub reference_price_cents: i64,
+    /// Discount versus reference in bps (positive = below reference).
+    #[serde(default)]
+    pub discount_vs_reference_bps: i64,
+    /// Trade lock unlock timestamp when locked (partner stock is unlocked).
+    #[serde(default)]
+    pub unlock_at_ms: Option<i64>,
 }
 
 /// Partner descriptor returned by the partners endpoint.
@@ -283,7 +328,7 @@ pub fn model_multiplier_bps(
     let bonus = attribute_bonus_bps(world, sku, instance_id, model);
     match (model, side) {
         (PartnerModel::TradeDesk, PartnerItemSide::PartnerReceives) => 9_000,
-        (PartnerModel::TradeDesk, PartnerItemSide::PartnerGives) => 10_800,
+        (PartnerModel::TradeDesk, PartnerItemSide::PartnerGives) => 9_700,
         (PartnerModel::Collector, PartnerItemSide::PartnerReceives) => 10_000 + bonus,
         (PartnerModel::Collector, PartnerItemSide::PartnerGives) => 11_000 + bonus,
         (PartnerModel::Flipper, PartnerItemSide::PartnerReceives) => 8_500,
@@ -383,6 +428,8 @@ pub fn partner_inventory(
             continue;
         }
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(&instance.id));
+        let meta =
+            super::trade::trade_item_base(world, partner, None, &instance.sku, Some(&instance.id));
         items.push(PartnerInventoryItem {
             kind: "instance".to_string(),
             instance_id: Some(instance.id.clone()),
@@ -402,6 +449,39 @@ pub fn partner_inventory(
                 1,
                 PartnerItemSide::PartnerGives,
             ),
+            name: meta.as_ref().map(|m| m.name.clone()).unwrap_or_default(),
+            base_name: meta
+                .as_ref()
+                .map(|m| m.base_name.clone())
+                .unwrap_or_default(),
+            image: meta.as_ref().map(|m| m.image.clone()).unwrap_or_default(),
+            category: meta
+                .as_ref()
+                .map(|m| m.category.clone())
+                .unwrap_or_default(),
+            category_name: meta
+                .as_ref()
+                .map(|m| m.category_name.clone())
+                .unwrap_or_default(),
+            rarity: meta.as_ref().map(|m| m.rarity.clone()).unwrap_or_default(),
+            rarity_name: meta
+                .as_ref()
+                .map(|m| m.rarity_name.clone())
+                .unwrap_or_default(),
+            rarity_color: meta
+                .as_ref()
+                .map(|m| m.rarity_color.clone())
+                .unwrap_or_else(|| "#8b8b8b".to_string()),
+            collection: meta.as_ref().and_then(|m| m.collection.clone()),
+            collection_name: meta.as_ref().and_then(|m| m.collection_name.clone()),
+            wear_name: meta.as_ref().and_then(|m| m.wear_name.clone()),
+            stickers: crate::items::stickers::sticker_previews_for_instance(
+                world,
+                &instance.stickers,
+            ),
+            reference_price_cents: meta.as_ref().map_or(0, |m| m.reference_price_cents),
+            discount_vs_reference_bps: meta.as_ref().map_or(0, |m| m.discount_vs_reference_bps),
+            unlock_at_ms: None,
         });
     }
     let mut stacks = std::collections::BTreeMap::<String, u64>::new();
@@ -416,6 +496,7 @@ pub fn partner_inventory(
     }
     for (sku, qty) in stacks {
         let fvm = world.venue_unit_fvm_cents(&sku, None);
+        let meta = super::trade::trade_item_base(world, partner, None, &sku, None);
         items.push(PartnerInventoryItem {
             kind: "stack".to_string(),
             instance_id: None,
@@ -435,6 +516,36 @@ pub fn partner_inventory(
                 qty,
                 PartnerItemSide::PartnerGives,
             ),
+            name: meta.as_ref().map(|m| m.name.clone()).unwrap_or_default(),
+            base_name: meta
+                .as_ref()
+                .map(|m| m.base_name.clone())
+                .unwrap_or_default(),
+            image: meta.as_ref().map(|m| m.image.clone()).unwrap_or_default(),
+            category: meta
+                .as_ref()
+                .map(|m| m.category.clone())
+                .unwrap_or_default(),
+            category_name: meta
+                .as_ref()
+                .map(|m| m.category_name.clone())
+                .unwrap_or_default(),
+            rarity: meta.as_ref().map(|m| m.rarity.clone()).unwrap_or_default(),
+            rarity_name: meta
+                .as_ref()
+                .map(|m| m.rarity_name.clone())
+                .unwrap_or_default(),
+            rarity_color: meta
+                .as_ref()
+                .map(|m| m.rarity_color.clone())
+                .unwrap_or_else(|| "#8b8b8b".to_string()),
+            collection: meta.as_ref().and_then(|m| m.collection.clone()),
+            collection_name: meta.as_ref().and_then(|m| m.collection_name.clone()),
+            wear_name: None,
+            stickers: Vec::new(),
+            reference_price_cents: meta.as_ref().map_or(0, |m| m.reference_price_cents),
+            discount_vs_reference_bps: meta.as_ref().map_or(0, |m| m.discount_vs_reference_bps),
+            unlock_at_ms: None,
         });
     }
     items.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.sku.cmp(&b.sku)));

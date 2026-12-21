@@ -27,6 +27,56 @@ pub struct StickerCraftRequest {
     pub stickers: Vec<StickerLineRequest>,
 }
 
+/// Display preview of one applied sticker (name/image from the catalog index).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerPreview {
+    /// Sticker slot (`0..=3`).
+    pub slot: u8,
+    /// Sticker SKU id.
+    pub sticker_sku: String,
+    /// Display name.
+    pub name: String,
+    /// Catalog image filename.
+    pub image: String,
+}
+
+/// Builds a display preview for one applied sticker from the world catalog.
+#[must_use]
+pub fn sticker_preview_for(
+    world: &crate::world::World,
+    slot: u8,
+    sticker_sku: &str,
+) -> StickerPreview {
+    let meta = world.catalog.sku(sticker_sku);
+    let base = meta.and_then(|meta| world.catalog.base(&meta.base_id));
+    let name = meta
+        .map(|meta| meta.display_name.clone())
+        .filter(|name| !name.is_empty())
+        .or_else(|| base.map(|base| base.name.clone()))
+        .unwrap_or_else(|| sticker_sku.to_string());
+    let image = meta.map(|meta| meta.image.clone()).unwrap_or_default();
+    StickerPreview {
+        slot,
+        sticker_sku: sticker_sku.to_string(),
+        name,
+        image,
+    }
+}
+
+/// Builds previews for every applied sticker on an instance, ordered by slot.
+#[must_use]
+pub fn sticker_previews_for_instance(
+    world: &crate::world::World,
+    stickers: &[AppliedSticker],
+) -> Vec<StickerPreview> {
+    let mut previews: Vec<StickerPreview> = stickers
+        .iter()
+        .map(|sticker| sticker_preview_for(world, sticker.slot, &sticker.sticker_sku))
+        .collect();
+    previews.sort_by_key(|preview| preview.slot);
+    previews
+}
+
 /// One planned applied sticker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerPlanItem {

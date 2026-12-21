@@ -246,6 +246,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/exchange/offers/{id}/decline` | session cookie | `decline_offer` |
 | `GET` | `/api/exchange/partners` | public | `list_partners` |
 | `GET` | `/api/exchange/partners/{id}` | public | `partner_detail` |
+| `GET` | `/api/exchange/trade/items` | public | `trade_items` |
 | `POST` | `/api/exchange/preview` | session cookie | `preview_offer` |
 | `GET` | `/api/float/{sku}` | public | `get_float` |
 | `GET` | `/api/gazette` | public | `list_gazette` |
@@ -2954,7 +2955,9 @@ unlocked contacts, `bot_collector|bot_flipper|bot_whale|bot_sniper`, and
 `profile_<profileId>` for another local profile (manual acceptance).
 
 Partner valuation models are directional and displayable: `trade_desk` (FVM
-with spread), `collector` (rarity/pattern/sticker/certificate/craft bonuses),
+with spread; give-side 9,700 bps and receive-side 9,000 bps so the player pays
+below the simulated Steam reference while the desk keeps a ~7.8% spread),
+`collector` (rarity/pattern/sticker/certificate/craft bonuses),
 `flipper`, `sniper`, `whale`, `fair_value` (Mara), `generic`, `profile` (FVM
 reference, manual). Auto-decision uses per-model margin bps and counteroffer
 tolerance (shortfall outside tolerance declines with a reason; within tolerance
@@ -2974,8 +2977,40 @@ and listed by the partners endpoint.
 - `GET /api/exchange/partners/{partnerId}` — public `{ partner, inventory,
   revision, world_time_ms }`. Inventory rows: `kind` (`instance`/`stack`),
   `instance_id?`, `sku`, `qty`, `float_micro?`, `wear?`, `edition?`,
-  `pattern_tier?`, `sticker_count`, `fvm_cents`, `partner_value_cents`.
-  Unknown partner: `404 partner_not_found`.
+  `pattern_tier?`, `sticker_count`, `fvm_cents`, `partner_value_cents`
+  (existing fields; stack totals unchanged), plus enrichment fields `name`,
+  `base_name`, `image`, `category`, `category_name`, `rarity`, `rarity_name`,
+  `rarity_color`, `collection?`, `collection_name?`, `wear_name?`,
+  `stickers[{slot,sticker_sku,name,image}]`, `reference_price_cents`,
+  `discount_vs_reference_bps` (unit basis) and `unlock_at_ms?`. Unknown
+  partner: `404 partner_not_found`.
+- `GET /api/exchange/trade/items` — public (optional session cookie for viewer
+  partner unlock / viewer-aware reference quote). Query params: `partner`
+  (default `trade_desk`), `search`, `category` or `categories` (comma),
+  `wear` / `edition` (single or comma), `rarity`, `collection`, `pattern_tier`,
+  `min_price_cents`, `max_price_cents`, `min_discount_bps`,
+  `only_below_steam` (alias `below_steam`), `float_min_micro`,
+  `float_max_micro`, `has_stickers`, `min_stickers`, `lock` (`any|instant`),
+  `sort` (`default|below_steam|price_to_steam_asc|price_asc|price_desc|
+  float_asc|float_desc|stickers_desc`), `page` (default 1), `per_page`
+  (default 24, clamped 1–60). Response `{ partner: PartnerInfo, items:
+  TradeInventoryItem[], total, page, per_page, total_pages, facets: {
+  categories[], wears[], editions[], rarities[], collections[],
+  pattern_tiers[], below_steam_count }, revision, world_time_ms }`.
+  `TradeInventoryItem` exposes `kind`, `instance_id?`, `base_id`, `sku`, `qty`,
+  `name`, `base_name`, `image`, `category`, `category_name`, `rarity`,
+  `rarity_name`, `rarity_color`, `collection?`, `collection_name?`, `wear?`,
+  `wear_name?`, `edition?`, `pattern_tier?`, `float_micro?`, `stickers[]`,
+  `sticker_count`, `fvm_cents`, `reference_price_cents`,
+  `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
+  `below_steam`, `unlock_at_ms?`, `locked`. `lock=instant` excludes locked
+  positions; `lock=any` includes disabled locked cards (preview/create still
+  reject locked selections). Invalid sort/param returns `400 invalid_request`
+  (`invalid_request` code); unknown partner `404 partner_not_found`. The
+  deterministic Trade Desk seed/backfill stocks ~113 positions across all
+  categories (all 53 stackables + 60 unique variants, some stickered and four
+  locked showcase instances); legacy worlds are backfilled idempotently
+  without resetting state or minting to profiles.
 - `POST /api/exchange/preview` — auth. Body `ExchangeOfferRequest`:
   `partner_id`, optional `give_instances[]`, `give_stacks[{sku,qty}]`,
   `receive_instances[]`, `receive_stacks[{sku,qty}]`, `profile_topup_cents`,

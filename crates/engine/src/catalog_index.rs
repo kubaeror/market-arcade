@@ -235,6 +235,18 @@ pub struct CatalogIndex {
     /// Rarity tier by rarity id.
     #[serde(default)]
     pub rarity_tiers: BTreeMap<String, i64>,
+    /// Category display names by category id.
+    #[serde(default)]
+    pub category_names: BTreeMap<String, String>,
+    /// Rarity display names by rarity id.
+    #[serde(default)]
+    pub rarity_names: BTreeMap<String, String>,
+    /// Rarity display colors (`#rrggbb`) by rarity id.
+    #[serde(default)]
+    pub rarity_colors: BTreeMap<String, String>,
+    /// Collection display names by collection id.
+    #[serde(default)]
+    pub collection_names: BTreeMap<String, String>,
 }
 
 impl CatalogIndex {
@@ -287,12 +299,36 @@ impl CatalogIndex {
             .iter()
             .map(|rarity| (rarity.id.clone(), rarity.tier))
             .collect();
+        let category_names = catalog
+            .categories
+            .iter()
+            .map(|category| (category.id.clone(), category.name.clone()))
+            .collect();
+        let rarity_names = catalog
+            .rarities
+            .iter()
+            .map(|rarity| (rarity.id.clone(), rarity.name.clone()))
+            .collect();
+        let rarity_colors = catalog
+            .rarities
+            .iter()
+            .map(|rarity| (rarity.id.clone(), rarity.color.clone()))
+            .collect();
+        let collection_names = catalog
+            .collections
+            .iter()
+            .map(|collection| (collection.id.clone(), collection.name.clone()))
+            .collect();
         Self {
             skus,
             bases,
             containers_by_sku,
             containers_by_id,
             rarity_tiers,
+            category_names,
+            rarity_names,
+            rarity_colors,
+            collection_names,
         }
     }
 
@@ -327,18 +363,45 @@ impl CatalogIndex {
             .skus
             .values()
             .any(|meta| meta.display_name.is_empty() || meta.image.is_empty());
-        if !missing {
-            return;
-        }
-        for sku in &catalog.skus {
-            if let Some(meta) = self.skus.get_mut(&sku.id) {
-                if meta.display_name.is_empty() {
-                    meta.display_name.clone_from(&sku.display_name);
-                }
-                if meta.image.is_empty() {
-                    meta.image.clone_from(&sku.image);
+        if missing {
+            for sku in &catalog.skus {
+                if let Some(meta) = self.skus.get_mut(&sku.id) {
+                    if meta.display_name.is_empty() {
+                        meta.display_name.clone_from(&sku.display_name);
+                    }
+                    if meta.image.is_empty() {
+                        meta.image.clone_from(&sku.image);
+                    }
                 }
             }
+        }
+        if self.category_names.is_empty() {
+            self.category_names = catalog
+                .categories
+                .iter()
+                .map(|category| (category.id.clone(), category.name.clone()))
+                .collect();
+        }
+        if self.rarity_names.is_empty() {
+            self.rarity_names = catalog
+                .rarities
+                .iter()
+                .map(|rarity| (rarity.id.clone(), rarity.name.clone()))
+                .collect();
+        }
+        if self.rarity_colors.is_empty() {
+            self.rarity_colors = catalog
+                .rarities
+                .iter()
+                .map(|rarity| (rarity.id.clone(), rarity.color.clone()))
+                .collect();
+        }
+        if self.collection_names.is_empty() {
+            self.collection_names = catalog
+                .collections
+                .iter()
+                .map(|collection| (collection.id.clone(), collection.name.clone()))
+                .collect();
         }
     }
 
@@ -370,6 +433,30 @@ impl CatalogIndex {
     #[must_use]
     pub fn rarity_tier(&self, rarity: &str) -> Option<i64> {
         self.rarity_tiers.get(rarity).copied()
+    }
+
+    /// Category display name lookup.
+    #[must_use]
+    pub fn category_name(&self, category: &str) -> Option<&str> {
+        self.category_names.get(category).map(String::as_str)
+    }
+
+    /// Rarity display name lookup.
+    #[must_use]
+    pub fn rarity_name(&self, rarity: &str) -> Option<&str> {
+        self.rarity_names.get(rarity).map(String::as_str)
+    }
+
+    /// Rarity display color lookup.
+    #[must_use]
+    pub fn rarity_color(&self, rarity: &str) -> Option<&str> {
+        self.rarity_colors.get(rarity).map(String::as_str)
+    }
+
+    /// Collection display name lookup.
+    #[must_use]
+    pub fn collection_name(&self, collection: &str) -> Option<&str> {
+        self.collection_names.get(collection).map(String::as_str)
     }
 
     /// Finds a SKU id for `(base_id, wear, edition)`.

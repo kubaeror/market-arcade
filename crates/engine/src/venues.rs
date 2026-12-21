@@ -60,6 +60,9 @@ pub struct VenueAccountsState {
     /// Whether deterministic partner/desk inventory and accounts were seeded.
     #[serde(default)]
     pub secondary_seeded: bool,
+    /// Whether the deterministic Trade Desk assortment/backfill ran.
+    #[serde(default)]
+    pub trade_desk_assortment_seeded: bool,
 }
 
 /// One line of stackable items drawn from a wallet inventory.

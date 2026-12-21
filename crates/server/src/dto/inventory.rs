@@ -59,6 +59,8 @@ pub struct InventoryEntryDto {
     pub pattern_tier: Option<String>,
     /// Applied stickers (instances only).
     pub stickers: Vec<AppliedSticker>,
+    /// Display previews of applied stickers (slot, SKU, name, image).
+    pub sticker_previews: Vec<engine::items::stickers::StickerPreview>,
     /// Whether the entry is locked now.
     pub locked: bool,
     /// Lock kind.

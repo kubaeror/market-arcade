@@ -7,7 +7,7 @@ use domain::rng::StreamRng;
 use crate::error::WorldError;
 use crate::util::fnv1a;
 use crate::vault::pricing::{pattern_for, wear_band};
-use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, IntakeState, SkuVaultState};
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
     let lo = low.min(high);
@@ -163,50 +163,9 @@ pub fn seed_initial_vault(
     world.vault.skus = sku_states;
     world.vault.stock_units = stock_units;
     world.ensure_vault_meta_initialized();
-    // Seed a small deterministic Trade Desk assortment (separate inventory and
-    // sub-wallet from the Retail Book).
-    let mut trade_desk_skus: Vec<String> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(_, meta)| meta.liquidity_tier == "high")
-        .map(|(id, _)| id.clone())
-        .collect();
-    trade_desk_skus.sort();
-    for sku in trade_desk_skus.into_iter().take(12) {
-        let Some(meta) = world.catalog.sku(&sku).cloned() else {
-            continue;
-        };
-        if meta.stackable {
-            let _ = world.mint_stack(
-                HOUSE_TRADE_DESK_ACTOR,
-                &sku,
-                5,
-                meta.seed_price_cents.max(1).saturating_mul(5),
-                "trade_desk_initial",
-                None,
-                None,
-            );
-        } else if let Some(instance) = world
-            .inventory
-            .instances
-            .values()
-            .find(|instance| instance.sku == sku)
-            .cloned()
-        {
-            let _ = world.mint_instance(
-                HOUSE_TRADE_DESK_ACTOR,
-                &sku,
-                instance.float_micro,
-                instance.wear.clone(),
-                instance.edition.clone(),
-                meta.seed_price_cents.max(1),
-                "trade_desk_initial",
-                None,
-                None,
-            );
-        }
-    }
+    // Seed the rich deterministic Trade Desk assortment (separate inventory
+    // and sub-wallet from the Retail Book).
+    crate::exchange::seed::ensure_trade_desk_assortment(world)?;
     // Aggregate category states without MIB noise.
     let categories: std::collections::BTreeSet<String> = world
         .catalog

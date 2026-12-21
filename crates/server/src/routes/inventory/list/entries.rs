@@ -102,6 +102,10 @@ pub(super) fn build_entries(
             pattern_label: item.pattern_label.clone(),
             pattern_tier: item.pattern_tier.clone(),
             stickers: item.stickers.clone(),
+            sticker_previews: engine::items::stickers::sticker_previews_for_instance(
+                world,
+                &item.stickers,
+            ),
             locked: item.locked,
             lock_kind: item.lock_kind.map(|kind| kind.as_str().to_string()),
             unlock_at_ms: item.unlock_at_ms,
@@ -193,6 +197,7 @@ pub(super) fn build_entries(
             pattern_label: None,
             pattern_tier: None,
             stickers: Vec::new(),
+            sticker_previews: Vec::new(),
             locked: stack.locked,
             lock_kind: stack.lock_kind.map(|kind| kind.as_str().to_string()),
             unlock_at_ms: stack.unlock_at_ms,

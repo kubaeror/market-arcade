@@ -9,6 +9,23 @@ values are integer cents/bps/micros.
 > [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/CATALOG.md`](CATALOG.md) ·
 > [`docs/CONTENT.md`](CONTENT.md)
 
+## Trade Desk pricing & seed shift (VAULT730 Trade 1:1)
+
+- **TradeDesk multiplier:** `PartnerGives` moved from **10,800 bps → 9,700 bps**
+  of FVM while `PartnerReceives` stays at **9,000 bps**. On a fresh world FVM
+  equals the simulated Steam reference, so trade cards price ~3% below Steam
+  (`discount_vs_reference_bps` positive) and the house spread rises to ~7.0%
+  of FVM (~7.2% over give-side); old >Steam behavior is intentionally retired.
+- **Trade Desk seed:** deterministic assortment expanded from **12** starter
+  high-liquidity stack positions to **~113** positions (53 stackables across
+  stickers/cases/keys/collectibles + 60 unique skin variants across
+  knives/gloves/pistols/rifles/SMGs/heavy, varied floats/editions/patterns,
+  applied sticker previews on roughly half, and 4 trade-locked showcase
+  instances). Fresh worlds seed it directly; legacy worlds backfill
+  idempotently via `ensure_trade_desk_assortment` without resetting state or
+  minting to profiles. Harness short/long re-runs are deferred to controller
+  integration verification for the speed pass.
+
 ## Headless harness
 
 Implementation: `crates/importer/src/harness/` (`mod.rs`, `agent/` for the

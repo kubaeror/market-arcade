@@ -567,6 +567,7 @@ impl World {
             let _ = crate::vault::seed::seed_initial_vault(self, catalog);
         }
         let _ = crate::exchange::seed_secondary_venues(self);
+        let _ = crate::exchange::seed::ensure_trade_desk_assortment(self);
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
     }
