@@ -79,12 +79,12 @@ per-chunk overhead).
 ### Short CI run — debug, seed 730, 1 game day / 288 ticks
 
 Command: `cargo run -p importer -- harness --data-dir data` (cleanup Batch A
-re-run: total 25.3 s wall time; bounded for CI).
+re-run: total 26.3 s wall time; bounded for CI).
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 6 301 | 6 978 | 7 149 |
-| `snapshot_bytes` | 6 775 348 | 6 988 080 | 7 033 946 |
+| `sim_ms` | 6 638 | 7 203 | 7 375 |
+| `snapshot_bytes` | 6 777 642 | 6 990 306 | 7 036 009 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
 | `realized_profit_cents` | 17 | 2 | -12 |
 | `net_worth_cents` | 274 715 | 157 210 | 111 971 |
