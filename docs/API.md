@@ -247,10 +247,15 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/exchange/partners` | public | `list_partners` |
 | `GET` | `/api/exchange/partners/{id}` | public | `partner_detail` |
 | `GET` | `/api/exchange/trade/items` | public | `trade_items` |
+| `POST` | `/api/exchange/trade/suggest` | public (optional session) | `trade_suggest` |
+| `POST` | `/api/exchange/trade/select-budget` | public (optional session) | `trade_select_budget` |
+| `GET` | `/api/exchange/trade/favorites` | session cookie | `trade_favorites` |
+| `POST` | `/api/exchange/trade/favorites` | session cookie | `toggle_trade_favorite` |
 | `POST` | `/api/exchange/preview` | session cookie | `preview_offer` |
 | `GET` | `/api/float/{sku}` | public | `get_float` |
 | `GET` | `/api/gazette` | public | `list_gazette` |
 | `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
+| `GET` | `/api/booms` | public | `routes::booms::booms` |
 | `GET` | `/api/health` | public | `routes::health::health` |
 | `GET` | `/api/inventory` | session cookie | `list::inventory` |
 | `GET` | `/api/inventory/groups` | session cookie | `list::inventory_groups` |
@@ -2313,6 +2318,24 @@ house-share caps, so it never creates a new `FULL` state; it is also emitted
 as supply signals. Boom activity therefore fades back near baseline while
 preserving liquidity and the R14 guard.
 
+`GET /api/booms?limit=12` (public, limit 1..=20, evaluated at effective
+projected world time, no state mutation) returns flattened `{ revision,
+world_time_ms, active: BoomView[], upcoming[{ scheduled_at_ms, countdown_ms,
+title, description }], next_boom_due_ms?, history[BoomRecord newest first:
+id, template_id, kind, title, started_at_ms, ended_at_ms, categories[],
+collections[], targets[], reference_applied_bps, demand_applied_bps,
+supply_injected_qty, promo_campaign_id?, is_bust], gainers[], sticker_gainers[]
+}`. Gainers are real `world.quote` 24h positive movers restricted to SKUs
+scoped by active booms plus all sticker SKUs (fields `sku, name, category,
+rarity, image, price_cents, last_price_cents, fvm_cents, reference_price_cents,
+change_24h_bps, change_7d_bps, volume_24h_qty, sparkline, in_active_boom`).
+The `/sticker-boom` page consumes this endpoint for active/upcoming wave cards
+and countdowns, top gainers, past boom history and CTAs to
+`/trade?category=stickers&only_below_steam=1` and `/trade?only_below_steam=1`;
+it is linked from secondary navigation, the ticker boom chip and the Newsroom
+header, and works automatically with the deterministic scheduler (no operator
+action).
+
 ### `GET /api/inventory` and `GET /api/inventory/groups`
 
 Requires active session cookie. Same response shape for both. Query
@@ -3010,22 +3033,29 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   `wear` / `edition` (single or comma), `rarity`, `collection`, `pattern_tier`,
   `min_price_cents`, `max_price_cents`, `min_discount_bps`,
   `only_below_steam` (alias `below_steam`), `float_min_micro`,
-  `float_max_micro`, `has_stickers`, `min_stickers`, `lock` (`any|instant`),
-  `sort` (`default|below_steam|price_to_steam_asc|price_asc|price_desc|
-  float_asc|float_desc|stickers_desc`), `page` (default 1), `per_page`
-  (default 24, clamped 1–60). Response `{ partner: PartnerInfo, items:
+  `float_max_micro`, `has_stickers`, `min_stickers`, `lock`
+  (`any|instant|locked|ending_soon`), `ending_within_ms` (1..=2,592,000,000;
+  `lock=ending_soon` defaults to 86,400,000 = 24h), `favorites_only` (alias
+  `favorites`; requires a session cookie, anonymous returns empty), `sort`
+  (`default|below_steam|price_to_steam_asc|price_asc|price_desc|
+  float_asc|float_desc|stickers_desc|ending_soon`), `page` (default 1),
+  `per_page` (default 24, clamped 1–60). Response `{ partner: PartnerInfo, items:
   TradeInventoryItem[], total, page, per_page, total_pages, facets: {
   categories[], wears[], editions[], rarities[], collections[],
   pattern_tiers[], below_steam_count }, revision, world_time_ms }`.
   `TradeInventoryItem` exposes `kind`, `instance_id?`, `base_id`, `sku`, `qty`,
   `name`, `base_name`, `image`, `category`, `category_name`, `rarity`,
   `rarity_name`, `rarity_color`, `collection?`, `collection_name?`, `wear?`,
-  `wear_name?`, `edition?`, `pattern_tier?`, `float_micro?`, `stickers[]`,
+  `wear_name?`, `edition?`, `pattern_tier?`, `pattern_label?`, `pattern_seed?`,
+  `float_micro?`, `stickers[{slot, sticker_sku, name, image, value_cents}]`,
   `sticker_count`, `fvm_cents`, `reference_price_cents`,
   `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
   `below_steam`, `unlock_at_ms?`, `locked`. `lock=instant` excludes locked
-  positions; `lock=any` includes disabled locked cards (preview/create still
-  reject locked selections). Invalid sort/param returns `400 invalid_request`
+  positions; `lock=locked` returns only locked positions; `lock=ending_soon`
+  returns locked positions unlocking within `ending_within_ms`; `lock=any`
+  includes disabled locked cards (preview/create still reject locked
+  selections). `sort=ending_soon` orders locked rows by unlock time ascending
+  first, then unlocked rows by value descending. Invalid sort/param returns `400 invalid_request`
   (`invalid_request` code); unknown partner `404 partner_not_found`. The
   deterministic Trade Desk seed/backfill stocks **307 positions** across all
   current catalog categories: 251 stackables (stickers, cases/capsules, keys,
@@ -3035,6 +3065,58 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   locked** (counts grow with new stackable catalog SKUs). Legacy worlds are backfilled idempotently without
   resetting state, duplicating items, or minting to profiles; hydration
   propagates seed errors instead of ignoring them.
+- `POST /api/exchange/trade/suggest` — public (optional session cookie for
+  give-item ownership and viewer Vault Balance). Body: `{ partner? ("trade_desk"
+  default), give_instances[], give_stacks[{sku,qty}], budget_cents?,
+  include_topup? (default true), limit? (1..=20, default 6) }`. Validates the
+  give basket (`400 invalid_offer` for empty selection/duplicates/locked,
+  `404 instance_not_found`/`sku_not_found`, `400 invalid_amount` for negative
+  budget, `404 partner_not_found`). Returns flattened `{ revision,
+  world_time_ms, partner, give_value_cents, commission_bps,
+  vault_balance_cents, topup_budget_cents, total_budget_cents, include_topup,
+  suggestions[], upgrade_targets[] }`. Each `TradeSuggestion` has `kind`
+  (`single|bundle|upgrade`), `receive_instances[]`, `receive_stacks[]`,
+  `receive_lines[]`, `receive_items[]`, `partner_value_cents`, `give_value_cents`,
+  `commission_cents`, `profile_topup_cents` (minimal auto-cover top-up),
+  `profile_required_vault_cents`, `vault_balance_after_cents`, `decision`
+  (`accept|manual`), `fit_bps` and `score`; deterministic and using the same
+  partner valuation/commission/margin math as `/api/exchange/preview` (tested
+  for exact parity), capped by `budget_cents`/viewer Vault Balance and
+  `include_topup=false` filters out positive top-ups.
+- `POST /api/exchange/trade/select-budget` — public (optional session cookie
+  required for `side=give` and default budget). Body: `{ partner?,
+  side? ("receive"|"site" default, "give"|"inventory"), budget_cents?
+  (defaults to viewer Vault Balance), max_per_category? (default 2, clamped
+  1..=50), categories?[], qty? (max units per stack line, default 1) }`.
+  Deterministically walks available unlocked positions cheapest-first and
+  returns flattened `{ revision, world_time_ms, partner, side,
+  selected_instances[], selected_stacks[], selected_items[], total_value_cents,
+  selected_units, budget_cents, max_per_category, per_category }`; never
+  selects locked/escrowed positions and preview/create still validate all
+  selected lines.
+- `GET /api/exchange/trade/favorites` / `POST /api/exchange/trade/favorites` —
+  require session cookie. State is stored per profile (`profile.trade_favorites`
+  sorted SKUs, never shared across profiles). `GET` returns `{ revision,
+  world_time_ms, items[], total }`. `POST` body `{ sku, favorite? }` (omitted
+  toggles) returns the updated list plus `sku` and `favorite`; unknown SKU
+  returns `404 sku_not_found`, invalid body/auth return standard errors.
+- **Trade lock expiry notifications:** `on_venues_tick` calls
+  `sweep_trade_lock_notifications(now_ms)`, which scans instances whose lock
+  expired and records each `(instance_id, unlock_at_ms)` once in
+  `world.trade_lock_notified` (deterministic and idempotent per tick). Owned
+  profile items notify their owner; Trade Desk locked showcase unlocks notify
+  every non-retired profile; other partner items notify profiles that track the
+  SKU via watchlist or Trade favorites. Notifications use kind
+  `trade_lock_expired`.
+- **Partner bot/contact books:** `ensure_partner_bot_assortment` adds rich
+  deterministic stock to `bot_collector|bot_flipper|bot_whale|bot_sniper`
+  (18 stacks + 24 varied unique skins, 1–3 applied stickers on every other
+  skin, 4 trade-locked showcase positions) and contacts (desk contacts 12+10
+  with 3 locked; others 8+6 with 2 locked), fresh and legacy worlds, idempotent
+  and never minting to profiles. Resulting selectable positions: bots 44–45
+  available + 4 locked each; Mara/Viktor 42 + 3 locked each; other contacts
+  17 + 2 locked each. All pricing still flows through the model multipliers and
+  the global 8,500-bps cross-partner receive cap.
 - `POST /api/exchange/preview` — auth. Body `ExchangeOfferRequest`:
   `partner_id`, optional `give_instances[]`, `give_stacks[{sku,qty}]`,
   `receive_instances[]`, `receive_stacks[{sku,qty}]`, `profile_topup_cents`,

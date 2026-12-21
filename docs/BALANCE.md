@@ -40,6 +40,38 @@ values are integer cents/bps/micros.
   controller will refresh the tables below during final integration
   verification.
 
+## Trade+ partner books & lock notifications (Faza 1 extras)
+
+- **Bot/contact backfill:** `ensure_partner_bot_assortment` (idempotent,
+  fresh + legacy worlds, partner actors only — never mints to profiles) adds
+  18 deterministic stack SKUs (qty 12–51) + 24 varied unique skins per legacy
+  bot (`bot_collector`, `bot_flipper`, `bot_whale`, `bot_sniper`), with floats
+  drawn inside each SKU wear band, deterministic pattern seeds/labels, 1–3
+  real applied seed stickers on every other unique (cost basis includes seed
+  sticker prices) and 4 trade-locked showcase positions per bot. Contacts gain
+  12 stacks + 10 uniques + 3 locked (Mara Voss, Viktor Orlov) or 8 stacks +
+  6 uniques + 2 locked (other contacts). Resulting selectable positions
+  (`partner_inventory`, excluding locked): bots **44–45 + 4 locked** each;
+  Mara/Viktor **42 + 3 locked**; other contacts **17 + 2 locked** (old starter
+  rows remain; stack SKU collisions merge deterministically). Pricing stays on
+  existing partner models and the global `PARTNER_RECEIVE_CAP_BPS = 8_500`
+  receive cap, so no cross-partner arbitrage or free mint is introduced.
+- **Budget selection & suggestions:** `POST /api/exchange/trade/select-budget`
+  greedily selects cheapest unlocked positions within budget/per-category
+  limits (`max_per_category` default 2, `qty` stack cap default 1); deterministic
+  and covered by engine/server tests. `POST /api/exchange/trade/suggest` uses
+  exact preview valuation/margin/commission math (test asserts server preview
+  parity for every returned suggestion) and never uses client totals.
+- **Trade lock sweep:** `sweep_trade_lock_notifications` writes one
+  `trade_lock_expired` notification per `(instance_id, unlock_at_ms)` key
+  (own items to owner; Trade Desk showcase to all profiles; other partner items
+  to profiles tracking the SKU in watchlist/favorites). Idempotent on repeated
+  sweeps/ticks; covered by engine tests.
+- **Booms hub:** `GET /api/booms` adds read-only active/upcoming/history/gainers
+  data for `/sticker-boom`; no state mutation, no new balance paths. Harness
+  short/long metrics were not re-run in this speed pass; the controller runs
+  the final integration gate.
+
 ## Headless harness
 
 Implementation: `crates/importer/src/harness/` (`mod.rs`, `agent/` for the
