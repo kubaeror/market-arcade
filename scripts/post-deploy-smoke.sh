@@ -14,7 +14,7 @@
 # Environment:
 #   BASE_URL                 Target origin (default http://localhost:8080).
 #   OPERATOR_KEY             Coolify operator key; required unless SMOKE_READ_ONLY=1.
-#                            Read from env or prompted? (never printed; not stored).
+#                            Passed via environment (never printed or persisted to disk).
 #   SMOKE_HOST               Optional Host header override, e.g. market.local when
 #                            connecting to an IP directly.
 #   SMOKE_READ_ONLY=1        Only run read-only checks (no mutations, no operator key).
@@ -212,15 +212,18 @@ PROFILE_ID="$(jq -er '.profile.id' "$BODY")"
 step "select session"
 request POST /api/session/select "$(jq -cn --arg id "$PROFILE_ID" '{profile_id:$id,replace:false}')" --cookie
 expect_status 200 "session select"
-CATCHING="$(jq -r '.session.catching_up // false' "$BODY")"
+CATCHING="$(jq -r '.session.catching_up // .offline_report_pending // false' "$BODY")"
 if [[ "$CATCHING" == "true" ]]; then
   echo "  waiting for deferred offline catch-up (timeout ${CATCHUP_TIMEOUT}s)..."
   deadline=$((SECONDS + CATCHUP_TIMEOUT))
-  while [[ "$(jq -r '.session.catching_up // false' "$BODY")" == "true" ]]; do
-    [[ $SECONDS -lt $deadline ]] || fail "offline catch-up did not finish in ${CATCHUP_TIMEOUT}s"
-    sleep 1
+  while true; do
     request GET /api/world/status
     expect_status 200 "world status"
+    if [[ "$(jq -r '.catching_up // false' "$BODY")" != "true" ]]; then
+      break
+    fi
+    [[ $SECONDS -lt $deadline ]] || fail "offline catch-up did not finish in ${CATCHUP_TIMEOUT}s"
+    sleep 1
   done
   echo "  catch-up finished"
 fi
