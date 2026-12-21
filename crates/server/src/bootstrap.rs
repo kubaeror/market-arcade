@@ -257,7 +257,7 @@ async fn bootstrap_inner(
     let (world, last_saved_revision) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
         let mut world = World::from_snapshot_value(stored.state)?;
-        world.hydrate_legacy_market(&catalog, &game_config);
+        world.hydrate_legacy_market(&catalog, &game_config)?;
         world.hydrate_progression(&content);
         world.hydrate_world_content(&content);
         if world.revision != row_revision {

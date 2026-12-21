@@ -77,6 +77,68 @@ pub fn sticker_previews_for_instance(
     previews
 }
 
+/// Deterministically applies seed stickers to an instance through the shared
+/// slot/cost-basis rules (used by deterministic partner/desk seeding, not by
+/// player crafting). Skips invalid sticker SKUs after validation and caps at
+/// the configured max slots; adds each sticker's seed price to cost basis.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InstanceNotFound`] or invalid sticker errors.
+pub fn apply_seed_stickers(
+    world: &mut crate::world::World,
+    instance_id: &str,
+    sticker_skus: &[String],
+    applied_at_ms: i64,
+) -> Result<usize, WorldError> {
+    let max_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
+    let Some(instance) = world.inventory.instances.get(instance_id) else {
+        return Err(WorldError::InstanceNotFound {
+            instance_id: instance_id.to_string(),
+        });
+    };
+    let mut used_slots: std::collections::BTreeSet<u8> = instance
+        .stickers
+        .iter()
+        .map(|sticker| sticker.slot)
+        .collect();
+    let mut applied = Vec::new();
+    let mut total_cost = 0i64;
+    for sticker_sku in sticker_skus {
+        let Some(meta) = world.catalog.sku(sticker_sku).cloned() else {
+            return Err(WorldError::InvalidSku(sticker_sku.clone()));
+        };
+        let Some(base) = world.catalog.base(&meta.base_id) else {
+            return Err(WorldError::InvalidSku(sticker_sku.clone()));
+        };
+        if !meta.stackable || base.item_type != "sticker" {
+            return Err(WorldError::InvalidStickerCraft(format!(
+                "`{sticker_sku}` is not a sticker SKU"
+            )));
+        }
+        let Some(slot) =
+            (0..u8::try_from(max_slots).unwrap_or(4)).find(|slot| !used_slots.contains(slot))
+        else {
+            break;
+        };
+        used_slots.insert(slot);
+        let cost = meta.seed_price_cents.max(1);
+        total_cost = total_cost.saturating_add(cost);
+        applied.push(AppliedSticker {
+            slot,
+            sticker_sku: sticker_sku.clone(),
+            applied_at_ms,
+            cost_basis_cents: cost,
+        });
+    }
+    let count = applied.len();
+    if let Some(target) = world.inventory.instances.get_mut(instance_id) {
+        target.stickers.extend(applied);
+        target.cost_basis_cents = target.cost_basis_cents.saturating_add(total_cost);
+    }
+    Ok(count)
+}
+
 /// One planned applied sticker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerPlanItem {

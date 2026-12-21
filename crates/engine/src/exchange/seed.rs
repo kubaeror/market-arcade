@@ -309,6 +309,9 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
         } else {
             None
         };
+        // Dedupe by the deterministic content key (not unlock_at_ms, which
+        // depends on world time) so retrying after a partial failure at a
+        // later world time never duplicates locked instances.
         let exists = world.inventory.instances.values().any(|instance| {
             instance.owner_id == actor
                 && instance.sku == sku
@@ -316,7 +319,6 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
                 && instance.edition == edition
                 && instance.wear == wear
                 && instance.pattern_seed == Some(pattern_seed)
-                && instance.unlock_at_ms == unlock_at_ms
         });
         if exists {
             continue;
@@ -334,34 +336,26 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
             locked.then_some(LockKind::Purchase),
         )?;
         let (tier, label) = crate::vault::pricing::pattern_for(world, &sku, pattern_seed);
+        if let Some(instance) = world.inventory.instances.get_mut(&id) {
+            instance.pattern_seed = Some(pattern_seed);
+            instance.pattern_tier = tier;
+            instance.pattern_label = label;
+        }
         let sticker_slots = if index % 2 == 0 && !sticker_skus.is_empty() {
             1 + (index / 2) % 4
         } else {
             0
         };
-        let mut applied = Vec::with_capacity(sticker_slots);
-        for slot in 0..sticker_slots {
+        let mut chosen = Vec::with_capacity(sticker_slots);
+        for _ in 0..sticker_slots {
             let pick = rng.below(u64::try_from(sticker_skus.len()).unwrap_or(1).max(1));
-            let sticker_sku = sticker_skus
-                .get(usize::try_from(pick).unwrap_or(0))
-                .cloned()
-                .unwrap_or_else(|| "sticker-34_stack".to_string());
-            let sticker_cost = world
-                .catalog
-                .sku(&sticker_sku)
-                .map_or(1, |sticker| sticker.seed_price_cents.max(1));
-            applied.push(crate::inventory::AppliedSticker {
-                slot: u8::try_from(slot).unwrap_or(0),
-                sticker_sku,
-                applied_at_ms: world.world_time_ms,
-                cost_basis_cents: sticker_cost,
-            });
+            if let Some(sticker_sku) = sticker_skus.get(usize::try_from(pick).unwrap_or(0)) {
+                chosen.push(sticker_sku.clone());
+            }
         }
-        if let Some(instance) = world.inventory.instances.get_mut(&id) {
-            instance.pattern_seed = Some(pattern_seed);
-            instance.pattern_tier = tier;
-            instance.pattern_label = label;
-            instance.stickers = applied;
+        if !chosen.is_empty() {
+            let applied_at_ms = world.world_time_ms;
+            crate::items::stickers::apply_seed_stickers(world, &id, &chosen, applied_at_ms)?;
         }
     }
     world.venue_accounts.trade_desk_assortment_seeded = true;

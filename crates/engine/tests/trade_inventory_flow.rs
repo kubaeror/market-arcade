@@ -325,3 +325,534 @@ fn trade_sort_parse_accepts_all_documented_keys() {
     }
     assert!(TradeSort::parse("nope").is_none());
 }
+
+#[test]
+fn trade_desk_pricing_is_all_in_below_steam_on_fresh_world() {
+    use engine::exchange::{ExchangeOfferRequest, StackLine};
+    let (world, alice) = setup();
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    let items = trade_inventory_all(&world, &partner, Some(&alice));
+    let mut checked = 0usize;
+    let mut chosen: Option<(String, i64, i64)> = None;
+    for item in &items {
+        if item.fvm_cents != item.reference_price_cents || item.reference_price_cents < 100 {
+            continue;
+        }
+        assert!(item.below_steam, "nominal below steam for {}", item.sku);
+        assert!(item.discount_vs_reference_bps > 0);
+        let topup = engine::valuation::mul_div_sat(item.partner_value_cents, 10_100, 10_000);
+        let commission = engine::valuation::mul_div_sat(item.partner_value_cents, 300, 10_000);
+        let all_in = topup.saturating_add(commission);
+        assert!(
+            all_in < item.reference_price_cents,
+            "all-in {all_in} must be below reference {} for {}",
+            item.reference_price_cents,
+            item.sku
+        );
+        assert!(
+            i128::from(all_in) * 10_000 <= i128::from(item.fvm_cents) * 9_800,
+            "all-in must be <= 9,800 bps FVM for {}",
+            item.sku
+        );
+        checked += 1;
+        if chosen.is_none() && item.kind == "stack" && item.qty > 0 {
+            chosen = Some((
+                item.sku.clone(),
+                item.reference_price_cents,
+                item.partner_value_cents,
+            ));
+        }
+    }
+    assert!(checked >= 30, "checked {checked} fresh below-Steam items");
+    let (sku, reference, _) = chosen.expect("stack below steam");
+    let preview = world
+        .preview_exchange_offer(
+            &alice,
+            &ExchangeOfferRequest {
+                partner_id: "trade_desk".to_string(),
+                receive_stacks: vec![StackLine {
+                    sku: sku.clone(),
+                    qty: 1,
+                }],
+                profile_topup_cents: 1_000_000,
+                ..ExchangeOfferRequest::default()
+            },
+        )
+        .expect("preview");
+    assert_eq!(preview.decision, engine::exchange::PartnerDecision::Accept);
+    let all_in = preview
+        .profile_required_vault_cents
+        .saturating_sub(preview.partner_topup_cents)
+        .max(preview.profile_topup_cents);
+    // Cheapest acceptance is topup + commission; re-preview at exact margin topup.
+    let cheapest_topup =
+        engine::valuation::mul_div_sat(preview.partner_gives_value_cents, 10_100, 10_000);
+    let preview2 = world
+        .preview_exchange_offer(
+            &alice,
+            &ExchangeOfferRequest {
+                partner_id: "trade_desk".to_string(),
+                receive_stacks: vec![StackLine { sku, qty: 1 }],
+                profile_topup_cents: cheapest_topup,
+                ..ExchangeOfferRequest::default()
+            },
+        )
+        .expect("preview2");
+    assert_eq!(preview2.decision, engine::exchange::PartnerDecision::Accept);
+    let cost = preview2.profile_topup_cents + preview2.commission_cents;
+    assert!(cost < reference, "all-in {cost} < reference {reference}");
+    let _ = all_in;
+}
+
+#[test]
+fn cross_partner_receive_cap_blocks_trade_desk_to_collector_arbitrage() {
+    use engine::exchange::{
+        ExchangeOfferRequest, PARTNER_RECEIVE_CAP_BPS, PartnerItemSide, PartnerModel, StackLine,
+        partner_line_value_cents,
+    };
+    let (mut world, alice) = setup();
+    let sku = "sticker-34_stack".to_string();
+    let fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+    let cap = engine::valuation::mul_div_sat(fvm, PARTNER_RECEIVE_CAP_BPS, 10_000).max(1);
+    // Every non-profile model receiving side is capped at 8,500 bps FVM.
+    for model in [
+        PartnerModel::TradeDesk,
+        PartnerModel::Collector,
+        PartnerModel::Whale,
+        PartnerModel::FairValue,
+        PartnerModel::Generic,
+        PartnerModel::Flipper,
+        PartnerModel::Sniper,
+    ] {
+        let value = partner_line_value_cents(
+            &world,
+            model,
+            &sku,
+            None,
+            1,
+            PartnerItemSide::PartnerReceives,
+        );
+        assert!(value <= cap, "{model:?} receives {value} > cap {cap}");
+        assert!(value <= world.promo_aware_max_buy_price(&sku, value));
+    }
+    // A bonused Collector instance is still capped.
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("desk");
+    let inst = trade_inventory_all(&world, &partner, Some(&alice))
+        .into_iter()
+        .find(|item| item.kind == "instance" && item.sticker_count > 0)
+        .expect("stickered instance");
+    let inst_id = inst.instance_id.clone().expect("instance id");
+    let inst_fvm = world.venue_unit_fvm_cents(&inst.sku, Some(&inst_id)).max(1);
+    let inst_cap = engine::valuation::mul_div_sat(inst_fvm, PARTNER_RECEIVE_CAP_BPS, 10_000).max(1);
+    let collector_inst = partner_line_value_cents(
+        &world,
+        PartnerModel::Collector,
+        &inst.sku,
+        Some(&inst_id),
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    assert!(collector_inst <= inst_cap);
+
+    world
+        .profile_mut(&alice)
+        .expect("profile")
+        .balances
+        .vault_cents = 5_000_000;
+    let desk_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        &sku,
+        None,
+        1,
+        PartnerItemSide::PartnerGives,
+    );
+    let topup = engine::valuation::mul_div_sat(desk_value, 10_100, 10_000);
+    let buy = world
+        .create_exchange_offer(
+            &alice,
+            &ExchangeOfferRequest {
+                partner_id: "trade_desk".to_string(),
+                receive_stacks: vec![StackLine {
+                    sku: sku.clone(),
+                    qty: 1,
+                }],
+                profile_topup_cents: topup,
+                ..ExchangeOfferRequest::default()
+            },
+            T0,
+        )
+        .expect("buy from desk");
+    assert_eq!(buy.status, engine::exchange::OfferStatus::Accepted);
+    let settlement = buy.settlement.expect("settlement");
+    let buy_cost = settlement.profile_topup_cents + settlement.commission_cents;
+    let received = world
+        .owned_stacks(&alice)
+        .into_iter()
+        .find(|stack| stack.sku == sku && stack.qty > 0)
+        .cloned()
+        .expect("received stack");
+    world.world_time_ms = received
+        .unlock_at_ms
+        .unwrap_or(world.world_time_ms)
+        .saturating_add(1);
+
+    let collector = resolve_partner(&world, "bot_collector", Some(&alice)).expect("collector");
+    let collector_value = partner_line_value_cents(
+        &world,
+        collector.model,
+        &sku,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    assert!(collector_value <= cap);
+    let sell_request = ExchangeOfferRequest {
+        partner_id: "bot_collector".to_string(),
+        give_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        partner_topup_cents: collector_value,
+        ..ExchangeOfferRequest::default()
+    };
+    let preview = world
+        .preview_exchange_offer(&alice, &sell_request)
+        .expect("sell preview");
+    assert_eq!(preview.decision, engine::exchange::PartnerDecision::Accept);
+    let before = world.profile(&alice).expect("profile").balances.vault_cents;
+    let sold = world
+        .create_exchange_offer(&alice, &sell_request, world.world_time_ms)
+        .expect("sell to collector");
+    assert_eq!(sold.status, engine::exchange::OfferStatus::Accepted);
+    let after = world.profile(&alice).expect("profile").balances.vault_cents;
+    let net_received = after - before;
+    assert!(
+        net_received <= buy_cost,
+        "collector arbitrage net {net_received} must not exceed cost {buy_cost}"
+    );
+    assert!(collector_value <= buy_cost);
+}
+
+#[test]
+fn trade_query_covers_remaining_filters_sorts_and_uppercase_inputs() {
+    let (world, alice) = setup();
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    let all = trade_inventory_all(&world, &partner, Some(&alice));
+    let rarity = all
+        .iter()
+        .find(|item| item.kind == "instance")
+        .expect("instance")
+        .rarity
+        .clone();
+    let by_rarity = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            rarity: Some(rarity.clone()),
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    assert!(by_rarity.total > 0);
+    assert!(by_rarity.items.iter().all(|item| item.rarity == rarity));
+    let collection = all.iter().find_map(|item| item.collection.clone());
+    if let Some(collection) = collection {
+        let by_collection = query_trade_inventory(
+            &world,
+            &partner,
+            Some(&alice),
+            &TQ {
+                collection: Some(collection.clone()),
+                per_page: 60,
+                ..TQ::default()
+            },
+        );
+        assert!(by_collection.total > 0);
+        assert!(
+            by_collection
+                .items
+                .iter()
+                .all(|item| item.collection.as_deref() == Some(collection.as_str()))
+        );
+    }
+    let pattern = all.iter().find_map(|item| item.pattern_tier.clone());
+    if let Some(pattern) = pattern {
+        let by_pattern = query_trade_inventory(
+            &world,
+            &partner,
+            Some(&alice),
+            &TQ {
+                pattern_tier: Some(pattern.clone()),
+                per_page: 60,
+                ..TQ::default()
+            },
+        );
+        assert!(by_pattern.total > 0);
+        assert!(
+            by_pattern
+                .items
+                .iter()
+                .all(|item| item.pattern_tier.as_deref() == Some(pattern.as_str()))
+        );
+    }
+    let floater = all
+        .iter()
+        .find(|item| item.float_micro.is_some())
+        .expect("float item");
+    let flo = floater.float_micro.unwrap();
+    let by_float = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            float_min_micro: Some(flo),
+            float_max_micro: Some(flo),
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    assert!(by_float.total > 0);
+    assert!(
+        by_float
+            .items
+            .iter()
+            .all(|item| item.float_micro == Some(flo))
+    );
+    let by_discount = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            min_discount_bps: Some(500),
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    assert!(by_discount.total > 0);
+    assert!(
+        by_discount
+            .items
+            .iter()
+            .all(|item| item.discount_vs_reference_bps >= 500)
+    );
+    let upper_search = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            search: Some("STICKER".into()),
+            wears: vec!["FN".into()],
+            editions: vec!["NORMAL".into()],
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    let lower_search = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            search: Some("sticker".into()),
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    assert!(lower_search.total > 0);
+    assert_eq!(upper_search.total, 0); // stackables have no wear/edition; uppercase still parses safely
+    let upper_instances = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            wears: vec!["FN".into()],
+            editions: vec!["NORMAL".into()],
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    let lower_instances = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            wears: vec!["fn".into()],
+            editions: vec!["normal".into()],
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    assert_eq!(upper_instances.total, lower_instances.total);
+    assert!(upper_instances.total > 0);
+    // Default sort: price desc, reference desc, sku asc, instance id asc.
+    let default_sort = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            sort: TradeSort::Default,
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    for pair in default_sort.items.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        if a.partner_value_cents != b.partner_value_cents {
+            assert!(
+                a.partner_value_cents > b.partner_value_cents,
+                "default sort price order {} vs {}",
+                a.sku,
+                b.sku
+            );
+        } else if a.reference_price_cents != b.reference_price_cents {
+            assert!(a.reference_price_cents > b.reference_price_cents);
+        } else {
+            assert!(
+                (a.sku.as_str(), a.instance_id.as_deref(), a.kind.as_str())
+                    <= (b.sku.as_str(), b.instance_id.as_deref(), b.kind.as_str()),
+                "default sort explicit tie-break {} vs {}",
+                a.sku,
+                b.sku
+            );
+        }
+    }
+    // Float desc: floats descending then stacks last; deterministic repeat.
+    let float_desc = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            sort: TradeSort::FloatDesc,
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    let float_desc_repeat = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&alice),
+        &TQ {
+            sort: TradeSort::FloatDesc,
+            per_page: 60,
+            ..TQ::default()
+        },
+    );
+    assert_eq!(
+        float_desc
+            .items
+            .iter()
+            .map(|i| i.sku.clone())
+            .collect::<Vec<_>>(),
+        float_desc_repeat
+            .items
+            .iter()
+            .map(|i| i.sku.clone())
+            .collect::<Vec<_>>()
+    );
+    let mut saw_none = false;
+    let mut last_float: Option<i64> = None;
+    for item in &float_desc.items {
+        match item.float_micro {
+            Some(value) => {
+                assert!(!saw_none, "float item after stack in float_desc");
+                if let Some(prev) = last_float {
+                    assert!(value <= prev);
+                }
+                last_float = Some(value);
+            }
+            None => saw_none = true,
+        }
+    }
+}
+
+#[test]
+fn legacy_world_hydration_backfills_deterministically_and_retry_after_time_does_not_duplicate() {
+    let (mut world, alice) = setup();
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    let actor = partner.actor_id.clone();
+    let before_full = query_trade_inventory(&world, &partner, Some(&alice), &query()).total;
+    // Simulate a real legacy snapshot: only two old starter stacks, no rich
+    // instances, assortment flag unset; serialize + decode + hydrate.
+    let keep_skus: Vec<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == actor && stack.qty > 0)
+        .map(|stack| stack.sku.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(2)
+        .collect();
+    let kept_qty: Vec<(String, u64)> = keep_skus
+        .iter()
+        .map(|sku| {
+            let qty = world
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| stack.owner_id == actor && stack.sku == *sku)
+                .map(|stack| stack.qty)
+                .sum();
+            (sku.clone(), qty)
+        })
+        .collect();
+    world
+        .inventory
+        .stacks
+        .retain(|_, stack| stack.owner_id != actor || !keep_skus.contains(&stack.sku));
+    world
+        .inventory
+        .instances
+        .retain(|_, instance| instance.owner_id != actor);
+    world.venue_accounts.trade_desk_assortment_seeded = false;
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let mut legacy = engine::world::World::from_snapshot_value(snapshot).expect("decode");
+    assert!(!legacy.venue_accounts.trade_desk_assortment_seeded);
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let profile_instances = legacy.owned_instances(&alice).len();
+    legacy
+        .hydrate_legacy_market(&catalog, &content.config)
+        .expect("hydrate");
+    let partner2 = resolve_partner(&legacy, "trade_desk", Some(&alice)).expect("partner");
+    assert!(legacy.venue_accounts.trade_desk_assortment_seeded);
+    let after_hydrate = query_trade_inventory(&legacy, &partner2, Some(&alice), &query()).total;
+    assert_eq!(after_hydrate, before_full);
+    for (sku, qty) in &kept_qty {
+        let actual: u64 = legacy
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == actor && stack.sku == *sku)
+            .map(|stack| stack.qty)
+            .sum();
+        assert_eq!(actual, *qty, "legacy starter stack preserved for {sku}");
+    }
+    assert_eq!(legacy.owned_instances(&alice).len(), profile_instances);
+    // Hydrating again is idempotent.
+    legacy
+        .hydrate_legacy_market(&catalog, &content.config)
+        .expect("hydrate2");
+    assert_eq!(
+        query_trade_inventory(&legacy, &partner2, Some(&alice), &query()).total,
+        after_hydrate
+    );
+    // A retry at a later world time (e.g. after an earlier partial failure)
+    // does not duplicate locked instances because dedupe ignores unlock time.
+    legacy.venue_accounts.trade_desk_assortment_seeded = false;
+    legacy.world_time_ms = legacy.world_time_ms.saturating_add(86_400_000);
+    ensure_trade_desk_assortment(&mut legacy).expect("retry");
+    assert_eq!(
+        query_trade_inventory(&legacy, &partner2, Some(&alice), &query()).total,
+        after_hydrate
+    );
+    let locked = legacy
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor && instance.unlock_at_ms.is_some())
+        .count();
+    assert_eq!(locked, 4);
+}

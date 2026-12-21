@@ -16,6 +16,7 @@ pub use provenance::{
 };
 pub use stickers::{
     StickerCraftPreview, StickerCraftRequest, StickerCraftResult, StickerLineRequest,
-    StickerPlanItem, StickerPreview, sticker_preview_for, sticker_previews_for_instance,
+    StickerPlanItem, StickerPreview, apply_seed_stickers, sticker_preview_for,
+    sticker_previews_for_instance,
 };
 pub use tradeup::{CollectionShare, PossibleOutput, TradeUpPreview, TradeUpRequest, TradeUpResult};

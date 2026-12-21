@@ -11,6 +11,12 @@ use crate::venues::{
     trade_desk_actor,
 };
 
+/// Global cap (bps of FVM) for what any non-profile partner pays when
+/// receiving an item from the profile. Kept strictly below the Trade Desk
+/// give-side multiplier (9,000 bps) so buying from the desk and selling to
+/// another partner can never be a guaranteed riskless profit.
+pub const PARTNER_RECEIVE_CAP_BPS: i64 = 8_500;
+
 /// Direction of an item relative to the partner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartnerItemSide {
@@ -327,8 +333,8 @@ pub fn model_multiplier_bps(
 ) -> i64 {
     let bonus = attribute_bonus_bps(world, sku, instance_id, model);
     match (model, side) {
-        (PartnerModel::TradeDesk, PartnerItemSide::PartnerReceives) => 9_000,
-        (PartnerModel::TradeDesk, PartnerItemSide::PartnerGives) => 9_700,
+        (PartnerModel::TradeDesk, PartnerItemSide::PartnerReceives) => 8_300,
+        (PartnerModel::TradeDesk, PartnerItemSide::PartnerGives) => 9_000,
         (PartnerModel::Collector, PartnerItemSide::PartnerReceives) => 10_000 + bonus,
         (PartnerModel::Collector, PartnerItemSide::PartnerGives) => 11_000 + bonus,
         (PartnerModel::Flipper, PartnerItemSide::PartnerReceives) => 8_500,
@@ -357,6 +363,8 @@ pub fn partner_line_value_cents(
     let multiplier = model_multiplier_bps(world, model, sku, instance_id, side);
     let mut unit_value = crate::valuation::mul_div_sat(unit_fvm, multiplier, 10_000).max(1);
     if side == PartnerItemSide::PartnerReceives && model != PartnerModel::Profile {
+        let cap = crate::valuation::mul_div_sat(unit_fvm, PARTNER_RECEIVE_CAP_BPS, 10_000).max(1);
+        unit_value = unit_value.min(cap).max(1);
         unit_value = world.promo_aware_max_buy_price(sku, unit_value);
     }
     unit_value.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))

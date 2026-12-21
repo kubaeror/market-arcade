@@ -1,194 +1,26 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bookmark, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
 import type { TradeFacets } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import {
   activeTradeFilterCount,
-  DEFAULT_SAVED_TRADE_FILTERS,
   DEFAULT_TRADE_FILTERS,
-  floatInputToMicro,
-  microToFloatInput,
-  readSavedTradeFilters,
-  writeSavedTradeFilters,
-  type SavedTradeFilter,
   type TradeFilters,
 } from '../../lib/tradeFilters'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
-
-function PriceField({
-  label,
-  cents,
-  onCommit,
-}: {
-  label: string
-  cents: string
-  onCommit: (cents: string) => void
-}) {
-  const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
-  useEffect(() => {
-    setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-  }, [cents])
-
-  const commit = () => {
-    const trimmed = draft.trim().replace(/[$,\s]/g, '')
-    if (trimmed === '') {
-      onCommit('')
-      return
-    }
-    const value = Number(trimmed)
-    if (Number.isFinite(value) && value >= 0) {
-      onCommit(String(Math.round(value * 100)))
-    } else {
-      setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-    }
-  }
-
-  return (
-    <label className="block min-w-0">
-      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">{label}</span>
-      <div className="relative">
-        <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-text3">
-          $
-        </span>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={draft}
-          placeholder="0.00"
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              commit()
-              event.currentTarget.blur()
-            }
-          }}
-          aria-label={label}
-          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-purple/60"
-        />
-      </div>
-    </label>
-  )
-}
-
-function FloatField({
-  label,
-  micro,
-  onCommit,
-}: {
-  label: string
-  micro: string
-  onCommit: (micro: string) => void
-}) {
-  const [draft, setDraft] = useState(microToFloatInput(micro))
-  useEffect(() => {
-    setDraft(microToFloatInput(micro))
-  }, [micro])
-
-  const commit = () => {
-    if (draft.trim() === '') {
-      onCommit('')
-      return
-    }
-    const parsed = floatInputToMicro(draft)
-    if (parsed == null) {
-      setDraft(microToFloatInput(micro))
-      return
-    }
-    onCommit(String(parsed))
-  }
-
-  return (
-    <label className="block min-w-0">
-      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">{label}</span>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={draft}
-        placeholder="0.0000"
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            commit()
-            event.currentTarget.blur()
-          }
-        }}
-        aria-label={label}
-        className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-purple/60"
-      />
-    </label>
-  )
-}
-
-function CheckRow({
-  checked,
-  onChange,
-  label,
-  count,
-}: {
-  checked: boolean
-  onChange: (checked: boolean) => void
-  label: string
-  count?: number
-}) {
-  return (
-    <label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-xs transition-colors hover:bg-white/[0.03]">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="size-3.5 shrink-0 accent-purple"
-      />
-      <span className="min-w-0 flex-1 truncate text-text2">{label}</span>
-      {count != null && <span className="num text-[10px] text-text3">{count}</span>}
-    </label>
-  )
-}
-
-function ToggleRow({
-  checked,
-  onChange,
-  label,
-  hint,
-}: {
-  checked: boolean
-  onChange: (checked: boolean) => void
-  label: string
-  hint?: string
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 transition-colors hover:bg-white/[0.03]">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-3.5 shrink-0 accent-purple"
-      />
-      <span className="min-w-0">
-        <span className="block text-xs font-medium text-text">{label}</span>
-        {hint && <span className="block text-[10px] text-text3">{hint}</span>}
-      </span>
-    </label>
-  )
-}
-
-function toggleCsv(raw: string, id: string, checked: boolean): string {
-  const current = raw ? raw.split(',').filter(Boolean) : []
-  const next = checked
-    ? current.includes(id)
-      ? current
-      : [...current, id]
-    : current.filter((value) => value !== id)
-  return next.join(',')
-}
-
-function csvHas(raw: string, id: string): boolean {
-  return raw.split(',').includes(id)
-}
+import {
+  CheckRow,
+  DiscountField,
+  FloatField,
+  PriceField,
+  ToggleRow,
+  csvHas,
+  toggleCsv,
+} from './TradeFilterControls'
+import { TradeSavedFilters } from './TradeSavedFilters'
 
 export interface TradeFilterSidebarProps {
   filters: TradeFilters
@@ -208,16 +40,23 @@ export function TradeFilterSidebar({
   onReset,
 }: TradeFilterSidebarProps) {
   const activeCount = activeTradeFilterCount(filters)
-  const [saved, setSaved] = useState<SavedTradeFilter[]>(() => readSavedTradeFilters(profileId))
-  const [selectedSavedId, setSelectedSavedId] = useState('')
-  const [saveName, setSaveName] = useState('')
+  const [searchDraft, setSearchDraft] = useState(filters.search)
 
   useEffect(() => {
-    setSaved(readSavedTradeFilters(profileId))
-    setSelectedSavedId('')
-  }, [profileId])
+    setSearchDraft(filters.search)
+  }, [filters.search])
 
-  const allSaved = useMemo(() => [...DEFAULT_SAVED_TRADE_FILTERS, ...saved], [saved])
+  // Debounce free-text search into the URL/API query (~250 ms).
+  useEffect(() => {
+    if (searchDraft === filters.search) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      onChange({ search: searchDraft, page: 1 })
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [searchDraft, filters.search, onChange])
+
   const effectiveCategories = useMemo(() => {
     const fromCats = filters.categories ? filters.categories.split(',').filter(Boolean) : []
     if (fromCats.length > 0) {
@@ -226,44 +65,8 @@ export function TradeFilterSidebar({
     return filters.category ? [filters.category] : []
   }, [filters.category, filters.categories])
 
-  const applySaved = () => {
-    const chosen = allSaved.find((entry) => entry.id === selectedSavedId)
-    if (chosen) {
-      onChange({ ...chosen.filters, page: 1 })
-    }
-  }
-
-  const deleteSaved = () => {
-    if (!selectedSavedId) {
-      return
-    }
-    const next = saved.filter((entry) => entry.id !== selectedSavedId)
-    setSaved(next)
-    writeSavedTradeFilters(profileId, next)
-    setSelectedSavedId('')
-  }
-
-  const saveCurrent = () => {
-    const name = saveName.trim()
-    if (!name) {
-      return
-    }
-    const entry: SavedTradeFilter = {
-      id: `saved_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      filters: { ...filters, page: 1 },
-      createdAt: Date.now(),
-    }
-    const next = [...saved.filter((item) => item.name !== name), entry]
-    setSaved(next)
-    writeSavedTradeFilters(profileId, next)
-    setSelectedSavedId(entry.id)
-    setSaveName('')
-  }
-
   const fitsFunds =
     filters.priceMaxCents !== '' && filters.priceMaxCents === String(vaultBalanceCents)
-  const selectedSaved = allSaved.find((entry) => entry.id === selectedSavedId)
   const categoryOptions = facets?.categories ?? []
   const wearOptions = facets?.wears ?? []
   const editionOptions = facets?.editions ?? []
@@ -292,67 +95,11 @@ export function TradeFilterSidebar({
         </button>
       </div>
 
-      <section className="space-y-1.5 rounded-lg border border-line/80 bg-bg/35 p-2">
-        <h3 className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-text3 uppercase">
-          <Bookmark className="size-3" aria-hidden /> Saved filters
-        </h3>
-        <Select
-          aria-label="Saved filters"
-          size="sm"
-          value={selectedSavedId}
-          onChange={setSelectedSavedId}
-          placeholder="Choose saved filter…"
-          options={allSaved.map((entry) => ({
-            value: entry.id,
-            label: entry.preset ? `${entry.name} (preset)` : entry.name,
-          }))}
-        />
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={applySaved}
-            disabled={!selectedSaved}
-            className="h-7 flex-1 rounded-md border border-purple/40 bg-purple/15 px-2 text-[11px] font-semibold text-lavender transition-colors hover:bg-purple/25 disabled:opacity-40"
-          >
-            Apply
-          </button>
-          <button
-            type="button"
-            onClick={deleteSaved}
-            disabled={!selectedSaved || Boolean(selectedSaved.preset)}
-            className="h-7 rounded-md border border-line px-2 text-[11px] text-text2 transition-colors hover:border-loss/40 hover:text-loss disabled:opacity-40"
-          >
-            Delete
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            value={saveName}
-            onChange={(event) => setSaveName(event.target.value)}
-            aria-label="Saved filter name"
-            placeholder="Filter name…"
-            className="h-7 min-w-0 flex-1 rounded-md border border-line bg-bg/70 px-2 text-[11px] text-text outline-none placeholder:text-text3 focus:border-purple/60"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                saveCurrent()
-              }
-            }}
-          />
-          <button
-            type="button"
-            onClick={saveCurrent}
-            disabled={!saveName.trim()}
-            className="h-7 shrink-0 rounded-md border border-line bg-raised px-2 text-[11px] font-medium text-text transition-colors hover:border-purple/45 disabled:opacity-40"
-          >
-            Save current
-          </button>
-        </div>
-      </section>
+      <TradeSavedFilters filters={filters} profileId={profileId} onChange={onChange} />
 
       <SearchInput
-        value={filters.search}
-        onChange={(value) => onChange({ search: value, page: 1 })}
+        value={searchDraft}
+        onChange={setSearchDraft}
         placeholder="Search name, SKU, collection…"
         aria-label="Search Trade inventory"
         inputSize="sm"
@@ -372,26 +119,33 @@ export function TradeFilterSidebar({
             onCommit={(cents) => onChange({ priceMaxCents: cents, page: 1 })}
           />
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {[
-            { label: 'Under $5', cents: '500' },
-            { label: 'Under $25', cents: '2500' },
-            { label: 'Under $100', cents: '10000' },
-          ].map((preset) => (
-            <button
-              key={preset.cents}
-              type="button"
-              onClick={() => onChange({ priceMaxCents: preset.cents, page: 1 })}
-              className={cn(
-                'rounded-full border px-2 py-0.5 text-[10px] transition-colors',
-                filters.priceMaxCents === preset.cents
-                  ? 'border-purple/60 bg-purple/20 text-lavender'
-                  : 'border-line text-text2 hover:border-line-strong hover:text-text',
-              )}
-            >
-              {preset.label}
-            </button>
-          ))}
+        <div className="grid grid-cols-2 gap-2">
+          <DiscountField
+            label="Min discount vs Steam (%)"
+            bps={filters.minDiscountBps}
+            onCommit={(bps) => onChange({ minDiscountBps: bps, page: 1 })}
+          />
+          <div className="flex flex-wrap content-end gap-1.5 pb-0.5">
+            {[
+              { label: 'Under $5', cents: '500' },
+              { label: 'Under $25', cents: '2500' },
+              { label: 'Under $100', cents: '10000' },
+            ].map((preset) => (
+              <button
+                key={preset.cents}
+                type="button"
+                onClick={() => onChange({ priceMaxCents: preset.cents, page: 1 })}
+                className={cn(
+                  'rounded-full border px-2 py-0.5 text-[10px] transition-colors',
+                  filters.priceMaxCents === preset.cents
+                    ? 'border-purple/60 bg-purple/20 text-lavender'
+                    : 'border-line text-text2 hover:border-line-strong hover:text-text',
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
         <button
           type="button"

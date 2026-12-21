@@ -11,8 +11,9 @@ pub mod trade;
 
 pub use otc::{DESK_LIQUIDITY, DESK_WHALE, OtcDeskInfo, OtcExecution, OtcQuote, OtcQuoteRequest};
 pub use partners::{
-    PartnerInfo, PartnerInventoryItem, PartnerItemSide, list_partners, model_multiplier_bps,
-    partner_inventory, partner_line_value_cents, partner_name, resolve_partner,
+    PARTNER_RECEIVE_CAP_BPS, PartnerInfo, PartnerInventoryItem, PartnerItemSide, list_partners,
+    model_multiplier_bps, partner_inventory, partner_line_value_cents, partner_name,
+    resolve_partner,
 };
 pub use seed::{ensure_trade_desk_assortment, seed_secondary_venues};
 pub use state::{

@@ -36,6 +36,13 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
     await page.getByRole('button', { name: 'Only below Steam' }).click()
     await page.getByRole('button', { name: 'Under $5' }).click()
+
+    // Partner change resets the offer state; switch back to the Trade Desk.
+    await page.getByLabel('Trade partner').selectOption('bot_collector')
+    await expect(page).toHaveURL(/partner=bot_collector/)
+    await page.getByLabel('Trade partner').selectOption('trade_desk')
+    await expect(page).not.toHaveURL(/partner=/)
+
     const siteCard = page
       .getByTestId('trade-grid')
       .getByTestId('trade-item-card')
@@ -49,7 +56,11 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     if (await inventoryCard.isVisible().catch(() => false)) {
       await inventoryCard.locator('button[aria-pressed]').first().click()
     }
-    await page.getByLabel('Your Vault top-up').fill('10.00')
+    // Unequal trade counters, then Auto-cover uses the server top-up amount.
+    await expect(page.getByText('Partner will counter')).toBeVisible()
+    await expect(page.getByTestId('offer-you-receive')).not.toHaveText('…')
+    await expect(page.getByTestId('offer-balance-after')).not.toHaveText('…')
+    await page.getByRole('button', { name: /Auto-cover from Vault balance/ }).click()
     await expect(page.getByText('Partner will accept')).toBeVisible()
     const offerBar = page.getByTestId('trade-offer-bar')
     const tradeButton = offerBar.getByRole('button', { name: 'Trade', exact: true })
@@ -67,5 +78,15 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     expect(response.ok()).toBeTruthy()
     await waitForToast(page, /Trade accepted|Offer sent|Partner countered|Trade declined/i)
     await expect(page.getByRole('link', { name: 'View offers' }).first()).toBeVisible()
+
+    // Mobile: Your inventory and filters open as accessible drawers.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: /Your inventory/ }).click()
+    await expect(page.getByRole('dialog', { name: 'Your inventory' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    await expect(page.getByRole('dialog', { name: 'Trade filters' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Trade filters' })).toBeHidden()
   })
 })

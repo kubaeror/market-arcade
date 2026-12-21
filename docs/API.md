@@ -1860,10 +1860,13 @@ include viewer-scoped fields.
 ### Shared VAULT730 pricing and state contracts
 
 - **Books:** `vault_retail` owns the Retail Book inventory, `vault_trade_desk`
-  owns the Exchange Trade Desk starter assortment, and `vault_treasury`
-  accounts for the shared house reserve. Seeded initial stock is deterministic
-  from the world seed: 1–6 unique instances per skin variant and 10–60 units per
-  stackable SKU, plus a small deterministic Trade Desk starter stock. The
+  owns the Exchange Trade Desk assortment, and `vault_treasury` accounts for
+  the shared house reserve. Seeded initial stock is deterministic from the
+  world seed: 1–6 unique instances per skin variant and 10–60 units per
+  stackable SKU, plus the rich deterministic Trade Desk assortment (109 total
+  positions: 53 stackables + 56 unique variants; 105 immediately available and
+  4 trade-locked showcase instances; legacy worlds backfilled idempotently).
+  The
   initial category caps in `config.json` are calibrated to the curated catalog
   variant counts so the storefront starts open rather than immediately FULL.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
@@ -2352,6 +2355,7 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
     "pattern_label": null,
     "pattern_tier": null,
     "stickers": [],
+    "sticker_previews": [],
     "locked": false,
     "lock_kind": null,
     "unlock_at_ms": null,
@@ -2399,9 +2403,14 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 
 Stack entries calculate average unit cost, total/unit FVM value and P&L;
 unique instance entries include float/wear/pattern/stickers/provenance and
-certificate fields; container stacks include key SKU, owned matching keys,
-available opens and EV per open. Lockers are not restrictions: moving items
-never changes ownership, locks/escrow or valuation.
+certificate fields. `stickers` keeps the raw `AppliedSticker[]` contract
+(`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
+`sticker_previews` adds display previews
+`[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.png" }]`
+(empty for stacks) so Trade/Inventory cards render sticker thumbnails without
+N+1 lookups. Container stacks include key SKU, owned matching keys, available
+opens and EV per open. Lockers are not restrictions: moving items never
+changes ownership, locks/escrow or valuation.
 
 **Errors:** `401 unauthorized`, `400 invalid_group_by`/`invalid_sort`/
 `invalid_sort_dir`/`invalid_request`.
@@ -2955,9 +2964,12 @@ unlocked contacts, `bot_collector|bot_flipper|bot_whale|bot_sniper`, and
 `profile_<profileId>` for another local profile (manual acceptance).
 
 Partner valuation models are directional and displayable: `trade_desk` (FVM
-with spread; give-side 9,700 bps and receive-side 9,000 bps so the player pays
-below the simulated Steam reference while the desk keeps a ~7.8% spread),
-`collector` (rarity/pattern/sticker/certificate/craft bonuses),
+with spread; give-side **9,000 bps** and receive-side **8,300 bps** — a ~7.0%
+spread of FVM / ~7.8% over give-side so the player pays below the simulated
+Steam reference even after desk margin (100 bps) and commission (300 bps):
+all-in ≈ 9,360 bps FVM ≈ 6.4% below reference when FVM≈reference), `collector`
+(rarity/pattern/sticker/certificate/craft bonuses capped on the receive side
+by the global cap below),
 `flipper`, `sniper`, `whale`, `fair_value` (Mara), `generic`, `profile` (FVM
 reference, manual). Auto-decision uses per-model margin bps and counteroffer
 tolerance (shortfall outside tolerance declines with a reason; within tolerance
@@ -2966,9 +2978,19 @@ valuation counts **both** sides' full outflow: partner receives item value +
 `profile_topup_cents`, partner gives item value + `partner_topup_cents`
 (margin and counter math use that total). Offers with no items (top-up-only)
 or zero value on either side are declined with a reason; local-profile offers
-must also carry positive value on both sides. All partner/desk inventory and
-finite accounts — including `bot_sniper` — are seeded at world initialization
-and listed by the partners endpoint.
+must also carry positive value on both sides. **Global cross-partner receive
+cap:** every non-profile partner (`trade_desk`, `collector`, `whale`,
+`fair_value`, `generic`, `flipper`, `sniper`) pays at most
+`PARTNER_RECEIVE_CAP_BPS = 8,500 bps` of FVM when receiving an item from the
+profile, applied after model multiplier/attribute bonus and before the
+promo-aware buy-price cap. Because 8,500 < Trade Desk give-side 9,000, buying
+from the desk and selling to Collector/Whale/FairValue/Generic cannot yield a
+guaranteed arbitrage profit; give-side premium pricing is unchanged. All
+partner/desk inventory and finite accounts — including `bot_sniper` — are
+seeded at world initialization and listed by the partners endpoint. The Trade
+Desk inventory is a rich deterministic 109-position assortment (53 stackables
++ 56 unique variants = 105 available + 4 locked; see
+`/api/exchange/trade/items`).
 
 - `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
   revision, world_time_ms }`; `PartnerInfo` includes `id`, `actor_id`, `kind`,
@@ -3007,10 +3029,13 @@ and listed by the partners endpoint.
   positions; `lock=any` includes disabled locked cards (preview/create still
   reject locked selections). Invalid sort/param returns `400 invalid_request`
   (`invalid_request` code); unknown partner `404 partner_not_found`. The
-  deterministic Trade Desk seed/backfill stocks ~113 positions across all
-  categories (all 53 stackables + 60 unique variants, some stickered and four
-  locked showcase instances); legacy worlds are backfilled idempotently
-  without resetting state or minting to profiles.
+  deterministic Trade Desk seed/backfill stocks **109 positions** across all
+  categories: 53 stackables (stickers, cases/capsules, keys, collectibles) +
+  56 unique variants (52 unlocked + 4 locked showcase instances; some with
+  1–4 applied stickers and cost-basis-accounted seed stickers), i.e. **105
+  available + 4 locked**. Legacy worlds are backfilled idempotently without
+  resetting state, duplicating items, or minting to profiles; hydration
+  propagates seed errors instead of ignoring them.
 - `POST /api/exchange/preview` — auth. Body `ExchangeOfferRequest`:
   `partner_id`, optional `give_instances[]`, `give_stacks[{sku,qty}]`,
   `receive_instances[]`, `receive_stacks[{sku,qty}]`, `profile_topup_cents`,

@@ -21,7 +21,7 @@ export interface TradeInventoryPanelProps {
   onRetry?: () => void
 }
 
-export function isInventoryCardAvailable(item: InventoryItem): boolean {
+function isInventoryCardAvailable(item: InventoryItem): boolean {
   return !item.locked && item.status === 'available' && !item.escrow_order_id
 }
 
@@ -38,19 +38,46 @@ export function TradeInventoryPanel({
   const [statusFilter, setStatusFilter] = useState('all')
   const [sort, setSort] = useState('value_desc')
 
+  // Merge available stack rows sharing a SKU into one selectable card so the
+  // UI never shows duplicate stack cards with the same selection state.
+  const normalizedItems = useMemo(() => {
+    const mergedStacks = new Map<string, InventoryItem>()
+    const out: InventoryItem[] = []
+    for (const item of items) {
+      if (item.kind !== 'stack' || !isInventoryCardAvailable(item)) {
+        out.push(item)
+        continue
+      }
+      const existing = mergedStacks.get(item.sku)
+      if (existing) {
+        const merged = { ...existing, qty: existing.qty + item.qty }
+        mergedStacks.set(item.sku, merged)
+        const index = out.findIndex((entry) => entry.kind === 'stack' && entry.sku === item.sku && entry === existing)
+        if (index >= 0) {
+          out[index] = merged
+        }
+      } else {
+        const copy = { ...item }
+        mergedStacks.set(item.sku, copy)
+        out.push(copy)
+      }
+    }
+    return out
+  }, [items])
+
   const availableStackQty = useMemo(() => {
     const map = new Map<string, number>()
-    for (const item of items) {
+    for (const item of normalizedItems) {
       if (item.kind === 'stack' && isInventoryCardAvailable(item)) {
         map.set(item.sku, (map.get(item.sku) ?? 0) + item.qty)
       }
     }
     return map
-  }, [items])
+  }, [normalizedItems])
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    const list = items.filter((item) => {
+    const list = normalizedItems.filter((item) => {
       if (statusFilter === 'available' && !isInventoryCardAvailable(item)) {
         return false
       }
@@ -80,7 +107,7 @@ export function TradeInventoryPanel({
       }
       return b.unit_value_cents - a.unit_value_cents
     })
-  }, [items, search, statusFilter, sort])
+  }, [normalizedItems, search, statusFilter, sort])
 
   const selectedUnits =
     selection.instances.length + selection.stacks.reduce((sum, line) => sum + line.qty, 0)
@@ -90,7 +117,7 @@ export function TradeInventoryPanel({
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="font-display text-sm font-semibold text-white">
           Your inventory{' '}
-          <span className="num text-xs font-normal text-text3">({items.length})</span>
+          <span className="num text-xs font-normal text-text3">({normalizedItems.length})</span>
         </h2>
         <span className="num text-[10px] text-text3">{selectedUnits} selected</span>
       </div>

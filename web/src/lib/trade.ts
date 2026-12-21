@@ -7,7 +7,7 @@ import type {
   StickerPreview,
   TradeInventoryItem,
 } from '../api/types'
-import { formatFloatMicro, formatQty, formatUsd, parseUsdToCents } from './format'
+import { formatFloatMicro, formatQty, parseUsdToCents } from './format'
 
 export interface TradeCardData {
   kind: string
@@ -206,8 +206,4 @@ export function tradeStatusToast(status: ExchangeOfferStatus): {
         message: 'Waiting in the other profile’s inbox for manual acceptance.',
       }
   }
-}
-
-export function priceDifferenceLabel(cents: number): string {
-  return formatUsd(cents)
 }

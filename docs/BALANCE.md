@@ -11,20 +11,33 @@ values are integer cents/bps/micros.
 
 ## Trade Desk pricing & seed shift (VAULT730 Trade 1:1)
 
-- **TradeDesk multiplier:** `PartnerGives` moved from **10,800 bps → 9,700 bps**
-  of FVM while `PartnerReceives` stays at **9,000 bps**. On a fresh world FVM
-  equals the simulated Steam reference, so trade cards price ~3% below Steam
-  (`discount_vs_reference_bps` positive) and the house spread rises to ~7.0%
-  of FVM (~7.2% over give-side); old >Steam behavior is intentionally retired.
-- **Trade Desk seed:** deterministic assortment expanded from **12** starter
-  high-liquidity stack positions to **~113** positions (53 stackables across
-  stickers/cases/keys/collectibles + 60 unique skin variants across
-  knives/gloves/pistols/rifles/SMGs/heavy, varied floats/editions/patterns,
-  applied sticker previews on roughly half, and 4 trade-locked showcase
-  instances). Fresh worlds seed it directly; legacy worlds backfill
-  idempotently via `ensure_trade_desk_assortment` without resetting state or
-  minting to profiles. Harness short/long re-runs are deferred to controller
-  integration verification for the speed pass.
+- **TradeDesk multiplier (fix round 1):** `PartnerGives` is **9,000 bps** of
+  FVM and `PartnerReceives` is **8,300 bps** (previously 9,700/9,000 in the
+  first pass, originally 10,800/9,000). That keeps a ~7.0% FVM spread (~7.8%
+  over give-side) while making the all-in purchase genuinely below the
+  simulated Steam reference: desk margin 100 bps on give value plus 300 bps
+  Exchange commission gives ≈ **9,360 bps FVM**, i.e. ~6.4% below the
+  reference when FVM≈reference (and below 9,800 bps bound). The nominal
+  card discount is ~10% before margin/commission. Old >Steam behavior is
+  intentionally retired.
+- **Cross-partner receive cap:** all non-profile models cap
+  `PartnerReceives` at **8,500 bps FVM** (`PARTNER_RECEIVE_CAP_BPS`, after
+  model multiplier/attribute bonus and before the promo-aware max buy price).
+  Because 8,500 < Trade Desk give-side 9,000, buying from the desk and selling
+  to Collector/Whale/FairValue/Generic is never profitable; Collector
+  give-side premiums remain unchanged. R14/promo-aware guards are untouched.
+- **Trade Desk seed:** deterministic assortment is **109 total positions**:
+  **53 stackables** (stickers/cases/keys/collectibles) + **56 unique skin
+  variants** (knives/gloves/pistols/rifles/SMGs/heavy; varied
+  floats/editions/patterns, some with 1–4 real applied stickers whose seed
+  cost is added to cost basis, 4 trade-locked showcase instances) = **105
+  available + 4 locked** (expanded from the old 12 starter stacks). Fresh
+  worlds seed it directly; legacy worlds backfill idempotently via
+  `ensure_trade_desk_assortment` without resetting state, duplicating
+  instances on retry after world time advances, or minting to profiles.
+  Harness short/long metrics were not re-run in this speed pass; the
+  controller will refresh the tables below during final integration
+  verification.
 
 ## Headless harness
 

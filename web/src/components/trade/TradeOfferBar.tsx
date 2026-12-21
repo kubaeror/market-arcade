@@ -31,7 +31,6 @@ export interface TradeOfferBarProps {
   isPending: boolean
   onSubmit: () => void
   partnerName: string
-  lastOfferMessage?: string | null
 }
 
 export function TradeOfferBar({
@@ -57,7 +56,6 @@ export function TradeOfferBar({
   isPending,
   onSubmit,
   partnerName,
-  lastOfferMessage,
 }: TradeOfferBarProps) {
   const yourOffer = preview ? preview.profile_gives_value_cents : hasTerms ? null : 0
   const youReceive = preview ? preview.partner_gives_value_cents : hasTerms ? null : 0
@@ -215,7 +213,7 @@ export function TradeOfferBar({
                 'font-semibold',
                 decisionMeta.tone === 'profit'
                   ? 'text-mint'
-                  : decisionMeta.tone === 'gold'
+                  : decisionMeta.tone === 'lavender'
                     ? 'text-warn'
                     : decisionMeta.tone === 'loss'
                       ? 'text-loss'
@@ -236,7 +234,6 @@ export function TradeOfferBar({
           {previewError != null && (
             <InlineError error={previewError} onRetry={onRetryPreview} />
           )}
-          {lastOfferMessage && <span className="text-mint">{lastOfferMessage}</span>}
         </div>
       )}
     </section>

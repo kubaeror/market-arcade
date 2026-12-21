@@ -272,3 +272,87 @@ async fn enriched_partner_detail_inventory_previews_and_trade_settlement() {
     assert_eq!(created.status, StatusCode::OK);
     assert_eq!(created.json["status"], "accepted");
 }
+
+#[tokio::test]
+async fn locked_trade_item_is_rejected_by_preview_and_create_and_params_validate() {
+    let (app, _state) = test_app_with_helpers(732).await;
+    let first = get(
+        &app,
+        "/api/exchange/trade/items?lock=any&per_page=60&page=1",
+        None,
+    )
+    .await;
+    let second = get(
+        &app,
+        "/api/exchange/trade/items?lock=any&per_page=60&page=2",
+        None,
+    )
+    .await;
+    let locked = first.json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .chain(second.json["items"].as_array().expect("items").iter())
+        .find(|row| row["locked"] == true)
+        .expect("locked trade desk card");
+    let instance_id = locked["instance_id"]
+        .as_str()
+        .expect("instance id")
+        .to_string();
+    assert!(locked["unlock_at_ms"].as_i64().is_some_and(|ms| ms > 0));
+
+    let alice = create_profile(&app, "Locked Trade Alice", "casual").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let funds = post(
+        &app,
+        "/api/test/funds",
+        Some(&cookie),
+        json!({ "profile_id": alice, "wallet": "vault", "amount_cents": 1_000_000 }),
+    )
+    .await;
+    assert_eq!(funds.status, StatusCode::OK);
+    let body = json!({
+        "partner_id": "trade_desk",
+        "receive_instances": [instance_id],
+        "profile_topup_cents": 1_000_000,
+    });
+    let preview = post(&app, "/api/exchange/preview", Some(&cookie), body.clone()).await;
+    assert_eq!(preview.status, StatusCode::BAD_REQUEST);
+    assert_eq!(preview.json["error"]["code"], "item_locked");
+    let created = post(&app, "/api/exchange/offers", Some(&cookie), body).await;
+    assert_eq!(created.status, StatusCode::BAD_REQUEST);
+    assert_eq!(created.json["error"]["code"], "item_locked");
+
+    // Case-insensitive search/wear/edition/category params are accepted and
+    // match lowercase results identically.
+    let upper = get(
+        &app,
+        "/api/exchange/trade/items?search=KNIFE&wear=FN&edition=NORMAL,STATTRAK&categories=KNIVES,GLOVES&sort=default&per_page=60",
+        None,
+    )
+    .await;
+    let lower = get(
+        &app,
+        "/api/exchange/trade/items?search=knife&wear=fn&edition=normal,stattrak&categories=knives,gloves&sort=default&per_page=60",
+        None,
+    )
+    .await;
+    assert_eq!(upper.status, StatusCode::OK);
+    assert_eq!(lower.status, StatusCode::OK);
+    assert_eq!(upper.json["total"], lower.json["total"]);
+    assert!(upper.json["total"].as_u64().is_some_and(|total| total > 0));
+    // Additional validation errors.
+    for uri in [
+        "/api/exchange/trade/items?min_price_cents=100&max_price_cents=50",
+        "/api/exchange/trade/items?float_min_micro=600000&float_max_micro=100000",
+        "/api/exchange/trade/items?min_discount_bps=-1",
+        "/api/exchange/trade/items?page=abc",
+        "/api/exchange/trade/items?per_page=abc",
+        "/api/exchange/trade/items?edition=weird",
+        "/api/exchange/trade/items?wear=xx",
+    ] {
+        let bad = get(&app, uri, None).await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(bad.json["error"]["code"], "invalid_request", "{uri}");
+    }
+}

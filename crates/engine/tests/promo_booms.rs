@@ -341,7 +341,9 @@ fn legacy_snapshot_hydrates_campaigns_and_boom_without_reset() {
     let revision_before = old.revision;
     let value = old.to_snapshot_value().expect("snapshot");
     let mut decoded = World::from_snapshot_value(value).expect("decode");
-    decoded.hydrate_legacy_market(&catalog, &config);
+    decoded
+        .hydrate_legacy_market(&catalog, &config)
+        .expect("hydrate");
     decoded.hydrate_world_content(&content);
     assert_eq!(
         decoded.revision, revision_before,
@@ -1042,7 +1044,9 @@ fn hydration_preserves_snapshot_rules_and_existing_state() {
     let revision_before = old.revision;
     let value = old.to_snapshot_value().expect("snapshot");
     let mut decoded = World::from_snapshot_value(value).expect("decode");
-    decoded.hydrate_legacy_market(&catalog, &config);
+    decoded
+        .hydrate_legacy_market(&catalog, &config)
+        .expect("hydrate");
     decoded.hydrate_world_content(&content);
     assert_eq!(decoded.revision, revision_before);
     assert_eq!(decoded.rules.promos.max_concurrent, 17);
@@ -1092,7 +1096,9 @@ fn legacy_default_promos_migrate_but_custom_rules_are_preserved() {
     old.rules.promos.clearance_discount_bps = 2_500;
     let value = old.to_snapshot_value().expect("snapshot");
     let mut decoded = World::from_snapshot_value(value).expect("decode");
-    decoded.hydrate_legacy_market(&catalog, &config);
+    decoded
+        .hydrate_legacy_market(&catalog, &config)
+        .expect("hydrate");
     assert_eq!(
         decoded.rules.promos.max_concurrent, config.promos.max_concurrent,
         "pre-Batch-P default promo config migrates to shipped config"
@@ -1737,7 +1743,9 @@ fn legacy_hydration_defers_bot_cancel_and_wallet_side_effects_to_tick() {
     let revision_before = old.revision;
     let value = old.to_snapshot_value().expect("snapshot");
     let mut decoded = World::from_snapshot_value(value).expect("decode");
-    decoded.hydrate_legacy_market(&catalog, &config);
+    decoded
+        .hydrate_legacy_market(&catalog, &config)
+        .expect("hydrate");
     decoded.hydrate_world_content(&content);
     assert_eq!(decoded.revision, revision_before);
     assert_eq!(

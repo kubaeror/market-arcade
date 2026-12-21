@@ -463,8 +463,15 @@ impl World {
     /// (for example a Task 4 snapshot whose `market` and `tape` fields were
     /// empty placeholders) using the catalog and current config. Existing
     /// state is never overwritten.
+    /// # Errors
+    ///
+    /// Returns seed/inventory errors if deterministic hydration seeding fails.
     #[allow(clippy::too_many_lines)]
-    pub fn hydrate_legacy_market(&mut self, catalog: &Catalog, config: &GameConfig) {
+    pub fn hydrate_legacy_market(
+        &mut self,
+        catalog: &Catalog,
+        config: &GameConfig,
+    ) -> Result<(), crate::error::WorldError> {
         if self.market.seeds.is_empty() {
             self.market.seeds = MarketState::from_catalog(catalog).seeds;
         }
@@ -564,12 +571,13 @@ impl World {
             }
         }
         if !self.vault.seeded {
-            let _ = crate::vault::seed::seed_initial_vault(self, catalog);
+            crate::vault::seed::seed_initial_vault(self, catalog)?;
         }
-        let _ = crate::exchange::seed_secondary_venues(self);
-        let _ = crate::exchange::seed::ensure_trade_desk_assortment(self);
+        crate::exchange::seed::seed_secondary_venues(self)?;
+        crate::exchange::seed::ensure_trade_desk_assortment(self)?;
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
+        Ok(())
     }
 }
 
