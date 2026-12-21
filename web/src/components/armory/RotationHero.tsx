@@ -39,7 +39,7 @@ export function RotationHero({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(70% 130% at 8% 0%, rgba(128,108,245,0.20), transparent 58%), radial-gradient(60% 110% at 92% 10%, rgba(183,167,255,0.14), transparent 62%), linear-gradient(125deg, #141920 0%, #100f14 55%, #221f2c 100%)',
+            'radial-gradient(70% 130% at 8% 0%, rgba(128,108,245,0.20), transparent 58%), radial-gradient(60% 110% at 92% 10%, rgba(183,167,255,0.14), transparent 62%), linear-gradient(125deg, #1c1a24 0%, #100f14 55%, #221f2c 100%)',
         }}
       />
       <div className="relative grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-center lg:p-6">

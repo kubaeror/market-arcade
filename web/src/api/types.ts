@@ -1276,9 +1276,6 @@ export interface CalendarResponse {
   macro_state: MacroState
   macro_modifiers: Record<string, number>
   rumors?: RumorRecord[]
-  active_boom_kinds?: string[]
-  active_booms?: BoomView[]
-  campaign_summary?: CampaignSummary
   prediction_schedules?: {
     next_day_ms: number
     next_week_ms: number

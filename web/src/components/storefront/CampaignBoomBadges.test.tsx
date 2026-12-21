@@ -1,13 +1,21 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { WorldStatusResponse } from '../../api/types'
 import { CampaignBoomBadges } from './CampaignBoomBadges'
 
-vi.mock('../../hooks/queries', () => ({
-  useWorldStatus: () => ({ data: undefined }),
+const { useWorldStatusMock } = vi.hoisted(() => ({
+  useWorldStatusMock: vi.fn((): { data: WorldStatusResponse | undefined } => ({ data: undefined })),
 }))
+
+vi.mock('../../hooks/queries', () => ({
+  useWorldStatus: useWorldStatusMock,
+}))
+
+beforeEach(() => {
+  useWorldStatusMock.mockClear()
+})
 
 const NOW = 1_800_000_000_000
 
@@ -56,6 +64,27 @@ function statusWith(overrides: Partial<WorldStatusResponse> = {}): WorldStatusRe
       regime: 'calm',
     },
     ...overrides,
+  }
+}
+
+
+function headlineSummaryFixture() {
+  return {
+    active_campaigns: 1,
+    upcoming_campaigns: 0,
+    active_promos: 4,
+    active_boom_kinds: [],
+    headline: {
+      id: 'camp_1',
+      kind: 'sticker_boom',
+      title: 'Sticker Boom',
+      badge: 'UP TO -50%',
+      theme: 'sticker_boom',
+      accent: '#38bdf8',
+      discount_bps: 5000,
+      ends_at_ms: NOW + 3_600_000,
+      countdown_ms: 3_600_000,
+    },
   }
 }
 
@@ -117,6 +146,7 @@ describe('CampaignBoomBadges', () => {
     expect(link).toHaveAttribute('href', '/vault?campaign=camp_1&promo_only=true')
     expect(screen.getByText('UP TO -50%')).toBeInTheDocument()
     expect(screen.getByText('Sticker Frenzy')).toBeInTheDocument()
+    expect(useWorldStatusMock).not.toHaveBeenCalled()
   })
 
   it('renders nothing when no campaign or boom is active', () => {
@@ -126,5 +156,21 @@ describe('CampaignBoomBadges', () => {
       </MemoryRouter>,
     )
     expect(container).toBeEmptyDOMElement()
+    expect(useWorldStatusMock).not.toHaveBeenCalled()
+  })
+
+  it('subscribes to world status only when no status prop is supplied', () => {
+    useWorldStatusMock.mockReturnValue({
+      data: statusWith({
+        campaign_summary: headlineSummaryFixture(),
+      }),
+    })
+    render(
+      <MemoryRouter>
+        <CampaignBoomBadges />
+      </MemoryRouter>,
+    )
+    expect(useWorldStatusMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('link', { name: /Sticker Boom/i })).toBeInTheDocument()
   })
 })

@@ -45,4 +45,3 @@ export function statusToast(status: ExchangeOfferStatus): { tone: 'success' | 'i
       }
   }
 }
-

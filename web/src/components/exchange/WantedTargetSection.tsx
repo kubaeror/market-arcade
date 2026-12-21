@@ -147,7 +147,6 @@ export function WantedTargetSection({
                 type="button"
                 onClick={() => {
                   onBaseChange(item.base_id, item.base_name)
-              
                   onSkuChange(null)
                 }}
                 className={cn(

@@ -9,21 +9,49 @@ import { Badge } from '../ui/Badge'
 import { Countdown } from '../ui/Countdown'
 
 /**
- * Compact live campaign headline + active boom badges from `/api/world/status`
- * (or `/api/bootstrap.campaign_summary`). Renders nothing when no campaign or
- * boom is active — never invents promo data.
+ * Compact live campaign headline + active boom badges from `/api/world/status`.
+ * Renders nothing when no campaign or boom is active — never invents promo data.
+ * Pass `status` when the caller already has it to avoid a duplicate subscription.
  */
-export function CampaignBoomBadges({
-  status: statusProp,
-  maxBooms = 2,
+export function CampaignBoomBadges(props: CampaignBoomBadgesProps) {
+  if (props.status !== undefined) {
+    return (
+      <CampaignBoomBadgesView
+        status={props.status}
+        maxBooms={props.maxBooms}
+        className={props.className}
+      />
+    )
+  }
+  return <CampaignBoomBadgesLive maxBooms={props.maxBooms} className={props.className} />
+}
+
+interface CampaignBoomBadgesProps {
+  status?: WorldStatusResponse
+  maxBooms?: number
+  className?: string
+}
+
+function CampaignBoomBadgesLive({
+  maxBooms,
   className,
 }: {
-  status?: WorldStatusResponse
   maxBooms?: number
   className?: string
 }) {
   const statusQuery = useWorldStatus()
-  const status = statusProp ?? statusQuery.data
+  return <CampaignBoomBadgesView status={statusQuery.data} maxBooms={maxBooms} className={className} />
+}
+
+function CampaignBoomBadgesView({
+  status,
+  maxBooms = 2,
+  className,
+}: {
+  status: WorldStatusResponse | undefined
+  maxBooms?: number
+  className?: string
+}) {
   const worldTime = useWorldClock(
     status?.world_time_ms,
     status?.speed ?? 1,

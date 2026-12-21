@@ -52,10 +52,11 @@ export function CalendarTab() {
   const rumors = calendar?.rumors ?? []
   const macroState = calendar?.macro_state
   const modifiers = calendar?.macro_modifiers ?? {}
-  const activeBooms = calendar?.active_booms ?? []
   const liveStatus = statusQuery.data
-  const campaignHeadline =
-    calendar?.campaign_summary?.headline ?? liveStatus?.campaign_summary?.headline ?? null
+  const activeBooms = liveStatus?.active_booms ?? []
+  const boomKinds =
+    liveStatus?.active_boom_kinds ?? liveStatus?.campaign_summary?.active_boom_kinds ?? []
+  const campaignHeadline = liveStatus?.campaign_summary?.headline ?? null
 
   if (calendarQuery.isLoading && !calendar) {
     return (
@@ -108,6 +109,7 @@ export function CalendarTab() {
 
       <CalendarBoomsPanel
         booms={activeBooms}
+        boomKinds={boomKinds}
         campaignHeadline={campaignHeadline}
         status={liveStatus}
         worldNow={worldNow}
