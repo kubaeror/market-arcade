@@ -7,7 +7,6 @@ export interface PassProgress {
   creditsEarned: number
   creditsCap: number
   remainingCredits: number
-  percent: number
   xpProgress: number
   xpTarget: number
 }
@@ -17,12 +16,10 @@ export function passProgress(pass: ArmoryPass, creditsPerPass = 40, xpTarget = 4
     ? pass.credits_earned
     : Math.floor(pass.xp_credit_progress / Math.max(1, xpTarget / Math.max(1, creditsPerPass)))
   const creditsEarned = Math.min(creditsPerPass, Math.max(0, earned))
-  const percent = Math.min(100, Math.round((pass.xp_credit_progress / Math.max(1, xpTarget)) * 100))
   return {
     creditsEarned,
     creditsCap: creditsPerPass,
     remainingCredits: Math.max(0, creditsPerPass - creditsEarned),
-    percent: pass.completed ? 100 : percent,
     xpProgress: Math.min(xpTarget, pass.xp_credit_progress),
     xpTarget,
   }

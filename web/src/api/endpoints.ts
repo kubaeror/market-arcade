@@ -6,7 +6,6 @@ import type {
   ArmoryChallengesResponse,
   ArmoryHistoryView,
   ArmoryOffersResponse,
-  ArmoryPassesResponse,
   ArmoryRedeemResult,
   ArmoryStatusView,
   BundlePreview,
@@ -488,7 +487,6 @@ export const questsApi = {
 export const armoryApi = {
   status: () => api.get<ArmoryStatusView>('/armory'),
   offers: () => api.get<ArmoryOffersResponse>('/armory/offers'),
-  passes: () => api.get<ArmoryPassesResponse>('/armory/passes'),
   challenges: () => api.get<ArmoryChallengesResponse>('/armory/challenges'),
   history: () => api.get<ArmoryHistoryView>('/armory/history'),
   buyPass: () => api.post<BuyPassResult>('/armory/passes', {}),

@@ -262,7 +262,6 @@ describe('network and armory display helpers', () => {
     )
     expect(progress.creditsEarned).toBe(12)
     expect(progress.remainingCredits).toBe(28)
-    expect(progress.percent).toBe(31)
     const completed = passProgress(
       {
         id: 'apass_2',
@@ -276,7 +275,6 @@ describe('network and armory display helpers', () => {
       40,
       4_000,
     )
-    expect(completed.percent).toBe(100)
     expect(completed.remainingCredits).toBe(0)
   })
 })

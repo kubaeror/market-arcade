@@ -21,7 +21,6 @@ export function LiquidationTab({
   onOpenLot,
 }: {
   profileId: string
-  vaultBalanceCents: number
   onOpenLot: (lotId: string) => void
 }) {
   const worldTimeMs = useWorldNow()

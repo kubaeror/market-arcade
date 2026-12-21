@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Clock3, Gift, Lock, Shield, Sparkles, Ticket, Zap } from 'lucide-react'
 
 import type { ArmoryPassesView, ArmoryRotationView } from '../../api/types'
-import { formatQty } from '../../lib/format'
+import { formatQty, formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Countdown } from '../ui/Countdown'
 import { ProgressBar } from '../ui/ProgressBar'
@@ -26,6 +26,11 @@ export function RotationHero({
   const span = Math.max(1, rotation.ends_at_ms - rotation.started_at_ms)
   const progress = Math.min(100, Math.round((elapsed / span) * 100))
   const previewActive = previewLeadDays > 0
+  const creditsPerPass = passes.credits_per_pass ?? 40
+  const xpPerCredit = passes.xp_per_credit ?? 100
+  const passPriceCents = passes.pass_price_cents ?? 999
+  const rotationWeeks = rotation.rotation_weeks ?? 4
+  const rotationOffers = offerCount || 12
 
   return (
     <section className="relative overflow-hidden rounded-panel border border-gold/25 bg-surface shadow-card">
@@ -45,17 +50,17 @@ export function RotationHero({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="micro-label text-gold/85">Armory rotation #{rotation.rotation_index}</p>
-              <Badge tone="gold">4-week cycle · {rotation.rotation_weeks} weeks</Badge>
-              <Badge tone="outline">{offerCount} themed offers</Badge>
+              <Badge tone="gold">{rotationWeeks}-week cycle</Badge>
+              <Badge tone="outline">{rotationOffers} themed offers</Badge>
             </div>
             <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-text sm:text-3xl">
               <span className="text-gradient-gold">{rotation.theme}</span>
             </h1>
             <p className="mt-2 max-w-2xl text-xs leading-relaxed text-text2">
-              The Armory rotates 12 deterministic offers every four game weeks. Activate up to{' '}
-              {passes.max_active_passes} passes at ${(passes.pass_price_cents / 100).toFixed(2)} each; every{' '}
-              {formatQty(passes.xp_per_credit)} XP you earn advances all active passes and mints 1 Armory Credit, up to{' '}
-              {passes.credits_per_pass} credits per pass. The 40th credit completes a pass and frees its slot. Redeem
+              The Armory rotates {rotationOffers} deterministic offers every {rotationWeeks} game weeks. Activate up to{' '}
+              {passes.max_active_passes} passes at {formatUsd(passPriceCents)} each; every{' '}
+              {formatQty(xpPerCredit)} XP you earn advances all active passes and mints 1 Armory Credit, up to{' '}
+              {creditsPerPass} credits per pass. The final credit completes a pass and frees its slot. Redeem
               credits for themed items — each redemption mints reward-locked stock and feeds supply pressure into the
               live market.
             </p>
@@ -71,7 +76,7 @@ export function RotationHero({
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg/60 px-2.5 py-1 text-[11px] text-text2">
                 <Ticket className="size-3.5 text-cyan" aria-hidden />
-                Pass credits cap: {passes.credits_per_pass} per pass
+                Pass credits cap: {creditsPerPass} per pass
               </span>
             </div>
             {previewActive ? (
@@ -142,11 +147,11 @@ export function RotationHero({
             </div>
             <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
               <p className="text-[9px] tracking-wide text-text3 uppercase">Pass price</p>
-              <p className="num mt-0.5 text-sm font-semibold text-text">${(passes.pass_price_cents / 100).toFixed(2)}</p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">{formatUsd(passPriceCents)}</p>
             </div>
             <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
               <p className="text-[9px] tracking-wide text-text3 uppercase">XP / credit</p>
-              <p className="num mt-0.5 text-sm font-semibold text-text">{passes.xp_per_credit}</p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">{xpPerCredit}</p>
             </div>
           </div>
         </div>

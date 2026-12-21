@@ -62,27 +62,6 @@ export function clearSelection(): ItemSelection {
   return { instances: [], stacks: [] }
 }
 
-/** Presentation-only helper: sums server FVM values of the current selection. */
-export function selectionFvmCents(selection: ItemSelection, items: InventoryItem[]): number {
-  const byInstance = new Map<string, InventoryItem>()
-  const byStack = new Map<string, InventoryItem>()
-  for (const item of items) {
-    if (item.kind === 'instance') {
-      byInstance.set(item.instance_id ?? item.id, item)
-    } else if (item.kind === 'stack') {
-      byStack.set(item.sku, item)
-    }
-  }
-  let total = 0
-  for (const id of selection.instances) {
-    total += byInstance.get(id)?.unit_value_cents ?? 0
-  }
-  for (const line of selection.stacks) {
-    total += (byStack.get(line.sku)?.unit_value_cents ?? 0) * line.qty
-  }
-  return total
-}
-
 /**
  * Normalizes inventory rows for pickers: merges stack rows sharing a SKU into
  * one selectable line (summing quantities) and de-duplicates instances.

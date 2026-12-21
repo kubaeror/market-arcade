@@ -555,9 +555,21 @@ export function QuietDealBuilder({
             setConfirmOpen(false)
           }
         }}
-        title={mode === 'counter' ? 'Send Quiet counter offer?' : 'Confirm Quiet deal?'}
+        title={
+          mode === 'counter'
+            ? 'Send Quiet counter offer?'
+            : mode === 'indication'
+              ? 'Confirm Quiet deal?'
+              : 'Send Quiet offer?'
+        }
         description="This is a private, financial transaction. Once accepted it settles atomically and cannot be reversed."
-        confirmLabel={mode === 'counter' ? 'Send counter offer' : 'Confirm Quiet deal'}
+        confirmLabel={
+          mode === 'counter'
+            ? 'Send counter offer'
+            : mode === 'indication'
+              ? 'Confirm Quiet deal'
+              : 'Send Quiet offer'
+        }
         variant="primary"
         loading={mutation.isPending}
         disabled={!canSubmit}

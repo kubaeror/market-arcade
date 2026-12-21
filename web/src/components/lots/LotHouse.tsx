@@ -86,11 +86,7 @@ export function LotHouse({
         />
       )}
       {tab === 'liquidation' && (
-        <LiquidationTab
-          profileId={profileId}
-          vaultBalanceCents={vaultBalanceCents}
-          onOpenLot={openLot}
-        />
+        <LiquidationTab profileId={profileId} onOpenLot={openLot} />
       )}
       {tab === 'history' && <MyLotsPanel profileId={profileId} onOpenLot={openLot} />}
 

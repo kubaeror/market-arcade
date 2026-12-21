@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { RefreshCw } from 'lucide-react'
 
+import { formatQty } from '../../lib/format'
 import { useArmoryStatus } from '../../hooks/progressionQueries'
 import { useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -55,6 +56,8 @@ export function ArmoryPage() {
   }
 
   const vaultBalanceCents = meQuery.data?.balances.vault_cents ?? 0
+  const xpPerCredit = status.passes.xp_per_credit ?? 100
+  const creditsPerPass = status.passes.credits_per_pass ?? 40
 
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
@@ -69,8 +72,9 @@ export function ArmoryPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] leading-relaxed text-text3">
-          Armory Credits come from active passes (1 credit per 100 XP across quests, contracts, trades, openings,
-          trade-ups and crafts) and Armory challenge rewards. Credits and passes never expire.
+          Armory Credits come from active passes (1 credit per {formatQty(xpPerCredit)} XP, up to{' '}
+          {formatQty(creditsPerPass)} credits per pass across quests, contracts, trades, openings, trade-ups and
+          crafts) and Armory challenge rewards. Credits and passes never expire.
         </p>
         <div className="flex items-center gap-2">
           <Button

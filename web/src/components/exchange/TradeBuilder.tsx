@@ -305,7 +305,7 @@ export function TradeBuilder({
     receive.stacks.reduce((sum, line) => sum + line.qty, 0)
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_350px_minmax(0,1fr)]">
+    <div className="space-y-4">
       <PartnerSelectorPanel
         partners={partners}
         selectedId={partnerId}
@@ -321,8 +321,13 @@ export function TradeBuilder({
         }}
       />
 
-      <Panel
-        title="You give"
+      <div
+        data-testid="trade-builder-columns"
+        className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_350px_minmax(0,1fr)]"
+      >
+        <Panel
+          className="min-w-0"
+          title="You give"
         subtitle={`${give.instances.length} instance${give.instances.length === 1 ? '' : 's'} · ${give.stacks.reduce((sum, line) => sum + line.qty, 0)} stack units`}
         icon={<CircleDollarSign className="size-4" />}
         action={
@@ -391,8 +396,9 @@ export function TradeBuilder({
         }}
       />
 
-      <Panel
-        title="You receive"
+        <Panel
+          className="min-w-0"
+          title="You receive"
         subtitle={`${receive.instances.length} instance${receive.instances.length === 1 ? '' : 's'} · ${receive.stacks.reduce((sum, line) => sum + line.qty, 0)} stack units`}
         icon={<Sparkles className="size-4" />}
       >
@@ -433,7 +439,8 @@ export function TradeBuilder({
             />
           )}
         </div>
-      </Panel>
+        </Panel>
+      </div>
 
       <ConfirmDialog
         open={confirmOpen && preview != null && requestBody != null && selectedPartner != null}

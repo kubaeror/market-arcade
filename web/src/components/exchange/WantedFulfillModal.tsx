@@ -8,7 +8,7 @@ import type { InventoryItem, StackLine, WantedAdView, WantedFulfillResult } from
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useWantedMatches } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
-import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
+import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { formatWantedCriteria } from '../../lib/wanted'
@@ -280,7 +280,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                             <p className="mt-0.5 truncate text-[10px] text-text3">
                               Unique instance {id}
                               {item?.wear ? ` · ${item.wear.toUpperCase()}` : ''}
-                              {item?.float_micro != null ? ` · float ${(item.float_micro / 1_000_000).toFixed(4)}` : ''}
+                              {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>
                           </div>
                           <Badge tone={selected ? 'cyan' : 'outline'}>{selected ? 'Selected' : 'Select'}</Badge>

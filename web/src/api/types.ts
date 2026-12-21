@@ -2886,13 +2886,6 @@ export interface ArmoryOffersResponse {
   world_time_ms: number
 }
 
-export interface ArmoryPassesResponse {
-  passes: ArmoryPassesView
-  credits: number
-  revision: number
-  world_time_ms: number
-}
-
 export interface ArmoryChallengesResponse {
   items: QuestView[]
   total: number

@@ -74,7 +74,7 @@ describe('ArmoryPassPanel', () => {
 })
 
 describe('RotationHero', () => {
-  it('shows rotation details, locked preview hint and active preview hint', () => {
+  it('shows rotation details, API-driven pass copy, locked preview hint and active preview hint', () => {
     const rotation = {
       rotation_index: 2,
       theme: 'Edge & Grip',
@@ -83,7 +83,14 @@ describe('RotationHero', () => {
       rotation_weeks: 4,
       remaining_ms: 5_000,
     }
-    const passes = passesView()
+    const passes = passesView({
+      pass_price_cents: 1_234,
+      xp_per_credit: 250,
+      credits_per_pass: 25,
+      max_active_passes: 3,
+      active_count: 1,
+      free_slots: 2,
+    })
     const { rerender } = render(
       <MemoryRouter>
         <RotationHero
@@ -100,6 +107,10 @@ describe('RotationHero', () => {
     expect(screen.getByText('Armory rotation #2')).toBeInTheDocument()
     expect(screen.getByText(/Next rotation preview is locked/i)).toBeInTheDocument()
     expect(screen.getByText('25')).toBeInTheDocument()
+    expect(screen.getAllByText('$12.34').length).toBeGreaterThan(0)
+    expect(screen.getByText(/every 250 XP you earn/i)).toBeInTheDocument()
+    expect(screen.getByText(/up to 25 credits per pass/i)).toBeInTheDocument()
+    expect(screen.getByText('4-week cycle')).toBeInTheDocument()
     rerender(
       <MemoryRouter>
         <RotationHero
