@@ -14,6 +14,7 @@ import {
   applyInventoryChips,
   buildInventoryTiles,
   summarizeInventory,
+  uniqueEscrowOrderIds,
 } from '../../lib/inventory'
 import {
   DEFAULT_INVENTORY_FILTERS,
@@ -519,7 +520,7 @@ export function InventoryPage() {
         onClose={() => setCancelOpen(false)}
         onConfirm={() => void confirmCancelOrders()}
         title="Cancel open orders?"
-        description={`Cancel ${cancelEntries.filter((entry) => entry.escrow_order_id).length} order(s) and release their escrowed cash/items. Any remaining unfilled quantity returns to your inventory.`}
+        description={`Cancel ${uniqueEscrowOrderIds(cancelEntries).length} order(s) and release their escrowed cash/items. Any remaining unfilled quantity returns to your inventory.`}
         confirmLabel="Cancel orders"
         variant="danger"
         loading={cancelling}

@@ -8,6 +8,7 @@ import { queryKeys } from '../api/queryKeys'
 import type { InventoryItem } from '../api/types'
 import { useBasket } from '../context/BasketContext'
 import { formatUsd } from '../lib/format'
+import { uniqueEscrowOrderIds } from '../lib/inventory'
 import { invalidateInventoryState } from '../lib/invalidation'
 import { sellCandidateFromInventory, type SellCandidate } from '../lib/sell'
 import type { MoveSourceItem } from '../components/inventory/MoveToLockerModal'
@@ -171,9 +172,7 @@ export function useInventoryActions() {
     }
     setCancelling(true)
     try {
-      const orders = cancelEntries
-        .map((entry) => entry.escrow_order_id)
-        .filter((id): id is string => Boolean(id))
+      const orders = uniqueEscrowOrderIds(cancelEntries)
       await Promise.all(orders.map((id) => marketApi.cancelOrder(id)))
       toast.success(
         `Cancelled ${orders.length} open order${orders.length === 1 ? '' : 's'} and released escrow.`,

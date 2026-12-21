@@ -9,6 +9,7 @@ import {
   isTradeUpEligible,
   tradeUpModeForRarity,
   tradeUpSlotCount,
+  uniqueEscrowOrderIds,
 } from './inventory'
 
 function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
@@ -214,5 +215,19 @@ describe('inventory chips and tiles', () => {
     expect(flat).toHaveLength(3)
     expect(flat[1].kind).toBe('instance')
     expect(flat[1].qty).toBe(1)
+  })
+})
+
+
+describe('uniqueEscrowOrderIds', () => {
+  it('deduplicates order ids shared by multiple escrowed instances', () => {
+    const entries = [
+      item({ id: 'inst_1', instance_id: 'inst_1', escrow_order_id: 'ord_1', status: 'listed' }),
+      item({ id: 'inst_2', instance_id: 'inst_2', escrow_order_id: 'ord_1', status: 'listed' }),
+      item({ id: 'inst_3', instance_id: 'inst_3', escrow_order_id: 'ord_2', status: 'listed' }),
+      item({ id: 'inst_4', instance_id: 'inst_4', escrow_order_id: null }),
+    ]
+    expect(uniqueEscrowOrderIds(entries)).toEqual(['ord_1', 'ord_2'])
+    expect(uniqueEscrowOrderIds([])).toEqual([])
   })
 })

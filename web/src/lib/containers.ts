@@ -3,6 +3,7 @@
 import type { ContainerOpenRequest, ContainerOutcome, InventoryItem } from '../api/types'
 import { clampCartQty } from './vaultCart'
 
+/** UI stepper ceiling matching the default config; server preview `max_bulk_open`/`max_opens` is authoritative and rejects larger requests. */
 export const DEFAULT_MAX_BULK_OPEN = 50
 
 export interface ContainerTile {

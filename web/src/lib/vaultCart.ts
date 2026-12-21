@@ -5,6 +5,8 @@
  */
 
 import type {
+  CheckoutChange,
+  CheckoutLineView,
   CheckoutPreviewResponse,
   CheckoutRequest,
 } from '../api/types'
@@ -286,4 +288,85 @@ export function buildBuyNowRequest(
     expected_total_cents: expectedTotal,
     accept_changed: options.acceptChanged ?? false,
   }
+}
+
+/**
+ * Signature of everything in the cart that affects a checkout request.
+ * A preview may only be confirmed while its request signature matches this.
+ */
+export function checkoutLinesSignature(lines: VaultCartLine[]): string {
+  return JSON.stringify(
+    lines.map((line) => ({
+      id: line.id,
+      kind: line.kind,
+      sku: line.sku,
+      instanceId: line.instanceId,
+      qty: line.qty,
+      unitPriceCents: line.unitPriceCents,
+    })),
+  )
+}
+
+/** Stable identity key shared by cart lines and server preview/changed lines. */
+export function cartLinePreviewKey(line: {
+  kind: string
+  sku: string
+  instanceId?: string | null
+}): string {
+  return line.kind === 'instance' ? `instance:${line.instanceId ?? ''}` : `stack:${line.sku}`
+}
+
+export function previewLineKey(line: { instance_id: string | null; sku: string }): string {
+  return line.instance_id ? `instance:${line.instance_id}` : `stack:${line.sku}`
+}
+
+export interface CartPreviewMatch {
+  line: CheckoutLineView | undefined
+  change: CheckoutChange | undefined
+}
+
+/**
+ * Matches current cart lines to a server preview by stable key (instance id
+ * or stack SKU) instead of positional index, so a removed/reordered line can
+ * never inherit another line's quote or conflict message.
+ */
+export function matchCartLinesToPreview(
+  lines: VaultCartLine[],
+  preview: CheckoutPreviewResponse | null,
+): Map<string, CartPreviewMatch> {
+  const matches = new Map<string, CartPreviewMatch>()
+  if (!preview) {
+    for (const line of lines) {
+      matches.set(line.id, { line: undefined, change: undefined })
+    }
+    return matches
+  }
+  const lineByKey = new Map<string, CheckoutLineView>()
+  const indexToKey = new Map<number, string>()
+  for (const previewLine of preview.lines) {
+    const key = previewLineKey(previewLine)
+    indexToKey.set(previewLine.index, key)
+    if (!lineByKey.has(key)) {
+      lineByKey.set(key, previewLine)
+    }
+  }
+  const changeByKey = new Map<string, CheckoutChange>()
+  for (const change of preview.changed_lines) {
+    const key = change.instance_id
+      ? `instance:${change.instance_id}`
+      : change.sku
+        ? `stack:${change.sku}`
+        : indexToKey.get(change.index)
+    if (key && !changeByKey.has(key)) {
+      changeByKey.set(key, change)
+    }
+  }
+  for (const line of lines) {
+    const key = cartLinePreviewKey(line)
+    matches.set(line.id, {
+      line: lineByKey.get(key),
+      change: changeByKey.get(key),
+    })
+  }
+  return matches
 }

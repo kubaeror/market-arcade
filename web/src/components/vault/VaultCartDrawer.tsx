@@ -13,6 +13,8 @@ import { formatUsd, formatWorldTime } from '../../lib/format'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildCheckoutRequest,
+  checkoutLinesSignature,
+  matchCartLinesToPreview,
   previewNeedsConflictReview,
   remainingAfterCents,
 } from '../../lib/vaultCart'
@@ -35,6 +37,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
   const toast = useToast()
 
   const [preview, setPreview] = useState<CheckoutPreviewResponse | null>(null)
+  const [previewFor, setPreviewFor] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<unknown>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -44,10 +47,8 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
   const [success, setSuccess] = useState<CheckoutResultResponse | null>(null)
   const requestSeq = useRef(0)
 
-  const serializedLines = useMemo(
-    () => JSON.stringify(cart.lines.map((line) => ({ id: line.id, sku: line.sku, instanceId: line.instanceId, qty: line.qty }))),
-    [cart.lines],
-  )
+  const linesSignature = useMemo(() => checkoutLinesSignature(cart.lines), [cart.lines])
+  const lastLinesSignature = useRef(linesSignature)
 
   useEffect(() => {
     if (!open) {
@@ -55,10 +56,20 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
       setSuccess(null)
       setCheckoutError(null)
       setPreview(null)
+      setPreviewFor(null)
       setPreviewError(null)
       requestSeq.current += 1
     }
   }, [open])
+
+  // Any cart edit invalidates an open conflict dialog and its fresh-preview gate.
+  useEffect(() => {
+    if (lastLinesSignature.current !== linesSignature) {
+      lastLinesSignature.current = linesSignature
+      setConflictOpen(false)
+      setCheckoutError(null)
+    }
+  }, [linesSignature])
 
   useEffect(() => {
     if (!open) {
@@ -66,6 +77,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
     }
     if (cart.lines.length === 0) {
       setPreview(null)
+      setPreviewFor(null)
       setPreviewError(null)
       setPreviewLoading(false)
       return
@@ -73,28 +85,44 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
     const seq = ++requestSeq.current
     setPreviewLoading(true)
     setPreviewError(null)
+    setPreview(null)
+    setPreviewFor(null)
     vaultApi
       .checkoutPreview(buildCheckoutRequest(cart.lines))
       .then((data) => {
         if (seq === requestSeq.current) {
           setPreview(data)
+          setPreviewFor(linesSignature)
           setPreviewLoading(false)
         }
       })
       .catch((error: unknown) => {
         if (seq === requestSeq.current) {
           setPreview(null)
+          setPreviewFor(null)
           setPreviewError(error)
           setPreviewLoading(false)
         }
       })
-    // Serialized lines capture every qty/line change; avoid rerunning on unrelated renders.
+    // Lines signature captures every request-affecting cart change; avoid rerunning on unrelated renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, serializedLines, reloadNonce])
+  }, [open, linesSignature, reloadNonce])
+
+  const previewFresh =
+    preview != null && previewFor === linesSignature && !previewLoading
+  const activePreview = previewFresh ? preview : null
+  const previewMatches = useMemo(
+    () => matchCartLinesToPreview(cart.lines, activePreview),
+    [cart.lines, activePreview],
+  )
 
   const executeCheckout = useCallback(
     async (acceptChanged: boolean) => {
       if (cart.lines.length === 0 || submitting) {
+        return
+      }
+      // Never execute against a preview that is not fresh for the current cart lines.
+      if (!preview || previewFor !== linesSignature || previewLoading) {
         return
       }
       setSubmitting(true)
@@ -102,12 +130,13 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
       try {
         const request = buildCheckoutRequest(cart.lines, {
           acceptChanged,
-          expectedTotalCents: acceptChanged ? preview?.total_cents ?? undefined : undefined,
+          expectedTotalCents: acceptChanged ? preview.total_cents : undefined,
         })
         const result = await vaultApi.checkout(request)
         setSuccess(result)
         setConflictOpen(false)
         setPreview(null)
+        setPreviewFor(null)
         cart.clear()
         toast.success(
           result.message ||
@@ -117,6 +146,8 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         invalidateVaultCommerce(queryClient)
       } catch (error) {
         setConflictOpen(false)
+        setPreview(null)
+        setPreviewFor(null)
         setCheckoutError(error)
         const code = isApiError(error) ? error.code : 'checkout_failed'
         toast.error(
@@ -128,39 +159,35 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         setSubmitting(false)
       }
     },
-    [cart, preview, queryClient, submitting, toast],
+    [cart, linesSignature, preview, previewFor, previewLoading, queryClient, submitting, toast],
   )
 
   const handleCheckoutClick = () => {
-    if (!preview || previewLoading) {
+    if (previewLoading) {
+      return
+    }
+    if (!activePreview) {
       setReloadNonce((value) => value + 1)
       return
     }
-    if (previewNeedsConflictReview(preview)) {
+    if (previewNeedsConflictReview(activePreview)) {
       setConflictOpen(true)
       return
     }
-    if (!preview.sufficient) {
+    if (!activePreview.sufficient) {
       return
     }
     void executeCheckout(false)
   }
 
-  const balanceCents = preview?.balance_cents ?? me.data?.balances.vault_cents ?? 0
-  const displayTotal = preview?.total_cents ?? cart.estimatedTotalCents
+  const balanceCents = activePreview?.balance_cents ?? me.data?.balances.vault_cents ?? 0
+  const displayTotal = activePreview?.total_cents ?? cart.estimatedTotalCents
   const remaining = remainingAfterCents(balanceCents, displayTotal)
-  const changedByIndex = useMemo(() => {
-    const map = new Map<number, { reason: string; message: string }>()
-    for (const change of preview?.changed_lines ?? []) {
-      map.set(change.index, { reason: change.reason, message: change.message })
-    }
-    return map
-  }, [preview])
-  const conflictReview = previewNeedsConflictReview(preview)
+  const conflictReview = previewNeedsConflictReview(activePreview)
   const canCheckout = Boolean(
-    preview && preview.all_available && preview.sufficient && !previewLoading && !submitting,
+    activePreview && activePreview.all_available && activePreview.sufficient && !previewLoading && !submitting,
   )
-  const checkoutDisabled = preview ? (conflictReview ? false : !canCheckout) : true
+  const checkoutDisabled = !activePreview || previewLoading ? true : conflictReview ? false : !canCheckout
 
   const openRedeem = () => {
     window.dispatchEvent(new CustomEvent('vault:open-redeem'))
@@ -227,7 +254,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                 </div>
               </div>
 
-              {preview && !preview.sufficient && (
+              {activePreview && !activePreview.sufficient && (
                 <div
                   className="space-y-2 rounded-card border border-loss/30 bg-loss/[0.05] p-3 text-xs"
                   data-testid="insufficient-balance"
@@ -236,7 +263,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                     <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                     <span>
                       Vault Balance is short by{' '}
-                      <span className="num font-semibold">{formatUsd(preview.shortfall_cents)}</span>.
+                      <span className="num font-semibold">{formatUsd(activePreview.shortfall_cents)}</span>.
                       Redeem a code or sell items to VAULT730 Balance first.
                     </span>
                   </p>
@@ -260,7 +287,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                 </div>
               )}
 
-              {conflictReview && preview && (
+              {conflictReview && activePreview && (
                 <p className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn/8 px-2.5 py-2 text-[11px] text-warn">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                   Prices or stock changed since these items were added. Checkout will show every
@@ -271,18 +298,20 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               <Button
                 variant="primary"
                 fullWidth
-                loading={submitting || (previewLoading && !preview)}
+                loading={submitting || previewLoading}
                 disabled={checkoutDisabled}
                 onClick={handleCheckoutClick}
                 leftIcon={
-                  conflictReview ? (
+                  conflictReview && !previewLoading ? (
                     <RefreshCw className="size-4" />
                   ) : undefined
                 }
               >
-                {conflictReview
-                  ? 'Review changes'
-                  : `Checkout · ${formatUsd(displayTotal)}`}
+                {previewLoading
+                  ? 'Revalidating…'
+                  : conflictReview
+                    ? 'Review changes'
+                    : `Checkout · ${formatUsd(displayTotal)}`}
               </Button>
             </div>
           ) : null
@@ -367,9 +396,10 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               </button>
             </div>
 
-            {cart.lines.map((line, index) => {
-              const previewLine = preview?.lines[index]
-              const changed = changedByIndex.get(index)
+            {cart.lines.map((line) => {
+              const match = previewMatches.get(line.id)
+              const previewLine = match?.line
+              const changed = match?.change
               const available = previewLine?.available ?? line.stockLimit ?? line.qty
               const unitPrice = previewLine?.unit_price_cents ?? line.unitPriceCents
               const lineTotal = previewLine?.line_total_cents ?? unitPrice * line.qty
@@ -486,7 +516,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               )
             })}
 
-            {preview && !previewLoading && !conflictReview && preview.all_available && (
+            {activePreview && !previewLoading && !conflictReview && activePreview.all_available && (
               <p className="text-[11px] text-text3">
                 Prices and stock are fresh. Confirm checkout to debit Vault Balance atomically.
               </p>
@@ -496,15 +526,15 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
       </Drawer>
 
       <CartConflictModal
-        open={conflictOpen}
-        preview={preview}
+        open={conflictOpen && previewFresh && conflictReview}
+        preview={activePreview}
         loading={submitting}
         onReturn={() => {
           setConflictOpen(false)
           setReloadNonce((value) => value + 1)
         }}
         onConfirm={() => {
-          if (conflictConfirmable(preview)) {
+          if (previewFresh && conflictConfirmable(preview)) {
             void executeCheckout(true)
           }
         }}

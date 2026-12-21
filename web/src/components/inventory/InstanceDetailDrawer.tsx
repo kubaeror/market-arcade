@@ -50,18 +50,6 @@ export interface InstanceDetailDrawerProps {
   onCertify: (entry: InventoryItem) => void
 }
 
-export interface InstanceDetailDrawerProps {
-  open: boolean
-  entry: InventoryItem | null
-  lockers: Array<{ id: string; name: string }>
-  worldTimeMs: number
-  onClose: () => void
-  onSell: (entry: InventoryItem) => void
-  onMove: (entry: InventoryItem) => void
-  onApplySticker: (entry: InventoryItem) => void
-  onCertify: (entry: InventoryItem) => void
-}
-
 export function InstanceDetailDrawer({
   open,
   entry,

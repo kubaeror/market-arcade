@@ -16,20 +16,20 @@ import { Modal } from '../ui/Modal'
 import { SkeletonRows } from '../ui/Skeleton'
 import { ErrorState, InlineError } from '../ui/States'
 
-function previewReasonLabel(reason: string | null): string {
-  switch (reason) {
+function previewReasonLabel(preview: ContainerPreviewResponse): string {
+  switch (preview.reason) {
     case 'missing_keys':
       return 'Not enough matching keys to open the requested quantity.'
     case 'insufficient_items':
       return 'Not enough containers owned for the requested quantity.'
     case 'invalid_qty':
-      return 'Requested quantity is outside the allowed bounds (including the bulk cap).'
+      return `Requested quantity is outside this opening's bounds — at most ${formatQty(preview.max_bulk_open)} per request and ${formatQty(preview.max_opens)} openable now.`
     case 'collateral_locked':
       return 'Some containers or keys are locked as loan collateral and cannot be opened right now.'
     case 'container_not_openable':
       return 'This item is not an openable container.'
     default:
-      return reason ? reason.replace(/_/g, ' ') : 'This opening cannot proceed right now.'
+      return preview.reason ? preview.reason.replace(/_/g, ' ') : 'This opening cannot proceed right now.'
   }
 }
 
@@ -158,7 +158,7 @@ export function ContainerPreviewModal({
               )}
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <span>{previewReasonLabel(preview.reason)}</span>
+              <span>{previewReasonLabel(preview)}</span>
             </p>
           )}
 

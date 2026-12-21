@@ -50,6 +50,7 @@ export function StickerCraftModal({
   const [search, setSearch] = useState('')
   const [selection, setSelection] = useState<Record<string, number>>({})
   const [preview, setPreview] = useState<StickerCraftPreviewResponse | null>(null)
+  const [previewFor, setPreviewFor] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<unknown>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -82,6 +83,7 @@ export function StickerCraftModal({
       setSelection({})
       setSearch('')
       setPreview(null)
+      setPreviewFor(null)
       setPreviewError(null)
       setPreviewLoading(false)
       setApplyError(null)
@@ -92,6 +94,7 @@ export function StickerCraftModal({
     setSelection({})
     setSearch('')
     setPreview(null)
+    setPreviewFor(null)
     setPreviewError(null)
     setApplyError(null)
     setSuccess(null)
@@ -106,10 +109,13 @@ export function StickerCraftModal({
   )
   const requestSignature = useMemo(() => JSON.stringify(requestLines), [requestLines])
   const totalSelected = requestLines.reduce((sum, line) => sum + line.qty, 0)
+  const previewFresh = preview != null && previewFor === requestSignature && !previewLoading
+  const activePreview = previewFresh ? preview : null
 
   useEffect(() => {
     if (!open || !instanceId || success || requestLines.length === 0 || freeSlots <= 0) {
       setPreview(null)
+      setPreviewFor(null)
       setPreviewError(null)
       setPreviewLoading(false)
       return
@@ -117,11 +123,14 @@ export function StickerCraftModal({
     const seq = ++seqRef.current
     setPreviewLoading(true)
     setPreviewError(null)
+    setPreview(null)
+    setPreviewFor(null)
     itemSystemsApi
       .stickerPreview(instanceId, { stickers: requestLines })
       .then((data) => {
         if (seq === seqRef.current) {
           setPreview(data)
+          setPreviewFor(requestSignature)
           setSlotsTotal(data.slots_total || TOTAL_SLOTS)
           setPreviewLoading(false)
         }
@@ -129,6 +138,7 @@ export function StickerCraftModal({
       .catch((error: unknown) => {
         if (seq === seqRef.current) {
           setPreview(null)
+          setPreviewFor(null)
           setPreviewError(error)
           setPreviewLoading(false)
         }
@@ -169,7 +179,7 @@ export function StickerCraftModal({
   }
 
   const apply = async () => {
-    if (submitting || !preview || requestLines.length === 0 || previewError) {
+    if (submitting || !activePreview || requestLines.length === 0 || previewError) {
       return
     }
     setSubmitting(true)
@@ -243,7 +253,7 @@ export function StickerCraftModal({
               disabled={
                 totalSelected === 0 ||
                 totalSelected > freeSlots ||
-                !preview ||
+                !activePreview ||
                 previewLoading ||
                 previewError != null
               }
@@ -292,7 +302,7 @@ export function StickerCraftModal({
           <div className="grid grid-cols-4 gap-2" aria-label="Sticker slot preview">
             {slotIndexes.map((slot) => {
               const existing = existingStickers.find((sticker) => sticker.slot === slot)
-              const planned = preview?.planned.find((plan) => plan.slot === slot)
+              const planned = activePreview?.planned.find((plan) => plan.slot === slot)
               return (
                 <div
                   key={slot}
@@ -437,37 +447,37 @@ export function StickerCraftModal({
                       Pick up to {freeSlots} sticker{freeSlots === 1 ? '' : 's'} from your stacks to
                       preview slot placement, cost basis and collector uplift.
                     </p>
-                  ) : previewLoading && !preview ? (
+                  ) : previewLoading && !activePreview ? (
                     <SkeletonRows rows={4} />
                   ) : previewError != null ? (
                     <InlineError error={previewError} />
-                  ) : preview ? (
+                  ) : activePreview ? (
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
                       <div>
                         <dt className="text-[10px] tracking-wide text-text3 uppercase">Planned stickers</dt>
                         <dd className="num mt-0.5 text-text">
-                          {preview.requested_qty} · slots {preview.slots_used} →{' '}
-                          {preview.slots_used + preview.requested_qty}
+                          {activePreview.requested_qty} · slots {activePreview.slots_used} →{' '}
+                          {activePreview.slots_used + activePreview.requested_qty}
                         </dd>
                       </div>
                       <div>
                         <dt className="text-[10px] tracking-wide text-text3 uppercase">Sticker basis</dt>
                         <dd className="num mt-0.5 text-text">
-                          {formatUsd(preview.sticker_cost_basis_cents)}
+                          {formatUsd(activePreview.sticker_cost_basis_cents)}
                         </dd>
                       </div>
                       <div>
                         <dt className="text-[10px] tracking-wide text-text3 uppercase">Cost basis</dt>
                         <dd className="num mt-0.5 text-text">
-                          {formatUsd(preview.current_basis_cents)} →{' '}
-                          <span className="text-gold">{formatUsd(preview.new_basis_cents)}</span>
+                          {formatUsd(activePreview.current_basis_cents)} →{' '}
+                          <span className="text-gold">{formatUsd(activePreview.new_basis_cents)}</span>
                         </dd>
                       </div>
                       <div>
                         <dt className="text-[10px] tracking-wide text-text3 uppercase">Estimated value</dt>
                         <dd className="num mt-0.5 text-text">
-                          {formatUsd(preview.current_value_cents)} →{' '}
-                          <span className="text-profit">{formatUsd(preview.new_value_cents)}</span>
+                          {formatUsd(activePreview.current_value_cents)} →{' '}
+                          <span className="text-profit">{formatUsd(activePreview.new_value_cents)}</span>
                         </dd>
                       </div>
                       <div>
@@ -475,7 +485,7 @@ export function StickerCraftModal({
                           Collector uplift
                         </dt>
                         <dd className="num mt-0.5 font-semibold text-gold">
-                          {formatUsd(preview.sticker_uplift_cents)}
+                          {formatUsd(activePreview.sticker_uplift_cents)}
                         </dd>
                       </div>
                       <div>
@@ -483,16 +493,16 @@ export function StickerCraftModal({
                           Sticker premium
                         </dt>
                         <dd className="num mt-0.5 text-text">
-                          {formatPercentBps(preview.sticker_premium_bps, { signed: false, decimals: 2 })}
+                          {formatPercentBps(activePreview.sticker_premium_bps, { signed: false, decimals: 2 })}
                         </dd>
                       </div>
-                      {preview.planned.length > 0 && (
+                      {activePreview.planned.length > 0 && (
                         <div className="col-span-2 border-t border-line pt-2">
                           <dt className="text-[10px] tracking-wide text-text3 uppercase">
                             Slot plan
                           </dt>
                           <dd className="mt-1 space-y-0.5">
-                            {preview.planned.map((plan) => (
+                            {activePreview.planned.map((plan) => (
                               <p key={`${plan.slot}-${plan.sticker_sku}`} className="text-[11px] text-text2">
                                 Slot {plan.slot + 1}: {humanizeKey(plan.sticker_sku.replace(/[-_]/g, ' '))}
                               </p>

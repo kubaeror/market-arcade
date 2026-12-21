@@ -396,3 +396,16 @@ export function inventoryLockStatusLabel(entry: InventoryItem, worldTimeMs: numb
   }
   return 'Available'
 }
+
+/** Unique escrow order ids across a multi-entry selection (one order can hold several instances). */
+export function uniqueEscrowOrderIds(
+  entries: Array<{ escrow_order_id: string | null }>,
+): string[] {
+  return [
+    ...new Set(
+      entries
+        .map((entry) => entry.escrow_order_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ]
+}

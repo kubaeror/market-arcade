@@ -8,7 +8,9 @@ import {
   buildCheckoutRequest,
   cartEstimatedTotalCents,
   cartTotalUnits,
+  checkoutLinesSignature,
   clampCartQty,
+  matchCartLinesToPreview,
   previewNeedsConflictReview,
   remainingAfterCents,
   removeCartLine,
@@ -205,5 +207,82 @@ describe('checkout request building and conflict state', () => {
       ),
     ).toBe(true)
     expect(remainingAfterCents(1_000, 2_574)).toBe(-1_574)
+  })
+})
+
+
+describe('preview freshness and stable line matching', () => {
+  it('changes the cart signature when lines, qty or expected price change', () => {
+    const lines = [stackLine({ qty: 2 }), instanceLine()]
+    const base = checkoutLinesSignature(lines)
+    expect(checkoutLinesSignature([stackLine({ qty: 2 }), instanceLine()])).toBe(base)
+    expect(checkoutLinesSignature([stackLine({ qty: 3 }), instanceLine()])).not.toBe(base)
+    expect(checkoutLinesSignature([stackLine({ qty: 2 }), instanceLine({ unitPriceCents: 2_600 })])).not.toBe(base)
+    expect(checkoutLinesSignature([stackLine({ qty: 2 })])).not.toBe(base)
+  })
+
+  it('maps preview lines and conflicts by stable key after earlier lines are removed', () => {
+    const lineA = stackLine({ id: 'line_a', sku: 'sticker-a_stack', qty: 2, unitPriceCents: 10 })
+    const lineB = instanceLine({ id: 'line_b', instanceId: 'inst_b', unitPriceCents: 2_500 })
+    const previewFixture = preview({
+      lines: [
+        {
+          index: 0,
+          kind: 'stack',
+          instance_id: null,
+          sku: 'sticker-a_stack',
+          qty: 2,
+          unit_price_cents: 12,
+          promo_id: null,
+          promo_discount_bps: null,
+          available: 10,
+          valid: true,
+          line_total_cents: 24,
+          reason: null,
+        },
+        {
+          index: 1,
+          kind: 'instance',
+          instance_id: 'inst_b',
+          sku: 'skin-ak-redline_ft_normal',
+          qty: 1,
+          unit_price_cents: 2_600,
+          promo_id: null,
+          promo_discount_bps: null,
+          available: 1,
+          valid: true,
+          line_total_cents: 2_600,
+          reason: null,
+        },
+      ],
+      changed_lines: [
+        {
+          index: 0,
+          sku: 'sticker-a_stack',
+          instance_id: null,
+          expected_unit_price_cents: 10,
+          current_unit_price_cents: 12,
+          available: 10,
+          reason: 'price_changed',
+          message: 'Sticker A price changed',
+        },
+        {
+          index: 1,
+          sku: 'skin-ak-redline_ft_normal',
+          instance_id: 'inst_b',
+          expected_unit_price_cents: 2_500,
+          current_unit_price_cents: 2_600,
+          available: 1,
+          reason: 'price_changed',
+          message: 'AK price changed',
+        },
+      ],
+    })
+    // Only line B remains: it must receive B's quote and conflict, never A's index-0 data.
+    const matches = matchCartLinesToPreview([lineB], previewFixture)
+    expect(matches.get('line_b')?.line?.unit_price_cents).toBe(2_600)
+    expect(matches.get('line_b')?.change?.message).toBe('AK price changed')
+    expect(matches.has('line_a')).toBe(false)
+    expect(matchCartLinesToPreview([lineA, lineB], null).get('line_b')?.line).toBeUndefined()
   })
 })
