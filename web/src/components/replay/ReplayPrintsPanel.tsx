@@ -1,0 +1,78 @@
+import { Radio } from 'lucide-react'
+
+import type { TapeEntry } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { formatQty, formatUsd, formatWorldTime } from '../../lib/format'
+import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
+import { Badge } from '../ui/Badge'
+import { Panel } from '../ui/Card'
+import { SkeletonRows } from '../ui/Skeleton'
+import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
+
+export function ReplayPrintsPanel({
+  activeSku,
+  printsLoading,
+  snapshotPrints,
+}: {
+  activeSku: string | null
+  printsLoading: boolean
+  snapshotPrints: TapeEntry[]
+}) {
+  return (
+                    <Panel
+                      title="Tape prints at or before cursor"
+                      subtitle={`${snapshotPrints.length} public print${snapshotPrints.length === 1 ? '' : 's'}${activeSku ? ` for ${activeSku}` : ''}`}
+                      icon={<Radio className="size-4" aria-hidden />}
+                    >
+                      {printsLoading ? (
+                        <SkeletonRows rows={5} />
+                      ) : snapshotPrints.length === 0 ? (
+                        <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
+                          {activeSku
+                            ? 'No recorded tape prints for this SKU at or before the cursor. Scrub forward or check the tape tab.'
+                            : 'Select a market-linked event to load its tape prints.'}
+                        </p>
+                      ) : (
+                        <Table>
+                          <THead>
+                            <TR>
+                              <TH>Time</TH>
+                              <TH>Venue</TH>
+                              <TH>Qty</TH>
+                              <TH className="text-right">Price</TH>
+                              <TH className="text-right">Value</TH>
+                              <TH>Buyer → Seller</TH>
+                            </TR>
+                          </THead>
+                          <TBody>
+                            {snapshotPrints.slice(0, 80).map((entry) => (
+                              <TR key={entry.id} className={cn(entry.big_print && 'bg-gold/[0.055]')}>
+                                <TD className="num whitespace-nowrap text-[10px] text-text3">
+                                  {formatWorldTime(entry.world_time_ms)}
+                                </TD>
+                                <TD>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+                                      {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
+                                    </Badge>
+                                    {entry.big_print && (
+                                      <Badge tone="gold" className="text-[9px] font-bold">
+                                        BIG
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </TD>
+                                <TD className="num">{formatQty(entry.qty)}</TD>
+                                <TD className="num text-right">{formatUsd(entry.unit_price_cents)}</TD>
+                                <TD className="num text-right font-medium">{formatUsd(entry.gross_cents)}</TD>
+                                <TD className="num max-w-[150px] truncate text-[10px] text-text3">
+                                  {entry.buyer_id} → {entry.seller_id}
+                                </TD>
+                              </TR>
+                            ))}
+                          </TBody>
+                        </Table>
+                      )}
+                    </Panel>
+  )
+}

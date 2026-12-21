@@ -1,26 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import {
-  AlertTriangle,
-  Briefcase,
-  Check,
-  Eye,
-  ExternalLink,
-  RotateCcw,
-  Save,
-  Sparkles,
-} from 'lucide-react'
+import { AlertTriangle, Sparkles } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import type {
   InventoryItem,
   OfficeCatalogItemView,
-  OfficeCatalogView,
   OfficeDisplayItem,
   OfficeDisplayView,
   OfficeGuestNote,
   OfficeLayout,
-  OfficeSlots,
   OfficeThemeView,
 } from '../../api/types'
 import {
@@ -48,96 +36,19 @@ import {
   OfficeSidebar,
   type OfficeSidebarTab,
 } from '../../components/office/OfficeSidebar'
+import { OfficeScene } from '../../components/office/OfficeScene'
+import { OfficeHero } from '../../components/office/OfficeHero'
+import { OfficeMobileSummary } from '../../components/office/OfficeMobileSummary'
+import { OfficePreviewModal } from '../../components/office/OfficePreviewModal'
 import {
-  OfficeScene,
-  furnitureSlotEntries,
-  themeSwatchStyle,
-} from '../../components/office/OfficeScene'
-import { Badge } from '../../components/ui/Badge'
-import { Button, buttonClasses } from '../../components/ui/Button'
-import { Modal } from '../../components/ui/Modal'
+  describeSlot,
+  firstEmptySlot,
+  layoutCounts,
+  officeErrorInfo,
+} from '../../components/office/officePageHelpers'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
-
-function layoutCounts(slots: OfficeSlots): { wall: number; floor: number; display: number } {
-  return { wall: slots.wall, floor: slots.desk_floor, display: slots.display }
-}
-
-function firstEmptySlot<T>(slots: Array<T | null>): number {
-  const index = slots.findIndex((slot) => slot == null)
-  return index >= 0 ? index : 0
-}
-
-function officeErrorInfo(error: unknown): { title: string; guidance: string } | null {
-  if (!isApiError(error)) {
-    return null
-  }
-  switch (error.code) {
-    case 'office_item_locked':
-      return {
-        title: 'Office item locked',
-        guidance: `That catalog item is not unlocked for this profile${typeof error.details.item_id === 'string' ? ` (${error.details.item_id})` : ''}. Unlock it through paths, achievements, contacts, campaign chapters or league divisions first.`,
-      }
-    case 'office_item_not_owned':
-      return {
-        title: 'Displayed item not owned',
-        guidance:
-          'One showcase slot references an inventory item you no longer own (it may have been sold). Clear that showcase slot and save again.',
-      }
-    case 'invalid_office_layout':
-      return {
-        title: 'Invalid office layout',
-        guidance:
-          'A slot references an unknown theme, furniture piece or decor item for its slot. Reset changes or reselect the item.',
-      }
-    default:
-      return {
-        title: 'Could not save layout',
-        guidance: errorMessage(error),
-      }
-  }
-}
-
-function describeSlot(
-  slot: OfficeSlotRef | null,
-  catalog: OfficeCatalogView | undefined,
-  layout: OfficeLayout | null,
-): string {
-  if (!slot) {
-    return 'No slot selected'
-  }
-  switch (slot.kind) {
-    case 'theme':
-      return 'Theme'
-    case 'furniture': {
-      const itemId = layout?.furniture[slot.slot]
-      const name = catalog?.furniture.find((item) => item.id === itemId)?.name
-      return `${slot.slot[0].toUpperCase()}${slot.slot.slice(1)} · ${name ?? 'default'}`
-    }
-    case 'wall': {
-      const id = layout?.wall[slot.index] ?? null
-      const name = catalog?.decor.find((item) => item.id === id)?.name ?? 'empty'
-      return `Wall ${slot.index + 1} · ${name}`
-    }
-    case 'floor': {
-      const id = layout?.floor[slot.index] ?? null
-      const name = catalog?.decor.find((item) => item.id === id)?.name ?? 'empty'
-      return `Floor ${slot.index + 1} · ${name}`
-    }
-    case 'trophy': {
-      const id = layout?.trophies[slot.index] ?? null
-      const name = catalog?.decor.find((item) => item.id === id)?.name ?? 'empty'
-      return `Trophy ${slot.index + 1} · ${name}`
-    }
-    case 'display': {
-      const id = layout?.display[slot.index] ?? null
-      return `Showcase ${slot.index + 1} · ${id ? 'item' : 'empty'}`
-    }
-    default:
-      return 'Slot'
-  }
-}
 
 export function OfficePage() {
   const officeQuery = useOffice(true)
@@ -425,87 +336,20 @@ export function OfficePage() {
   const guestbookNotes: OfficeGuestNote[] = office.guestbook
   const me = meQuery.data
   const slotLabel = describeSlot(selectedSlot, catalog, effectiveDraft)
-  const furnitureEntries = furnitureSlotEntries(effectiveDraft, catalog)
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(245,196,81,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(124,92,191,0.12), transparent 62%), linear-gradient(125deg, #12171f 0%, #0d1117 62%, #12171f 100%)',
-          }}
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
-          <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(245,196,81,0.8)]">
-              <Briefcase className="size-5" aria-hidden />
-            </span>
-            <div>
-              <p className="micro-label text-gold/80">Trader HQ · Office</p>
-              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-                {office.profile_id ? `${me?.name ?? 'Your'}'s private office` : 'Your private office'}
-              </h1>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text2">
-                Decorate a layered room with themes, furniture, wall and floor decor, trophies and
-                showcased items from your inventory. Purely cosmetic — zero effect on markets,
-                valuation, MIB, leagues or progression.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="gold">{theme?.name ?? effectiveDraft.theme}</Badge>
-                <Badge tone="neutral">{office.visits} visit{office.visits === 1 ? '' : 's'}</Badge>
-                <Badge tone="profit">Cosmetic only</Badge>
-                {dirty ? (
-                  <Badge tone="warn" dot>
-                    Unsaved changes
-                  </Badge>
-                ) : (
-                  <Badge tone="neutral" className="gap-1">
-                    <Check className="size-3" aria-hidden /> Saved layout
-                  </Badge>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleSave}
-              loading={saveMutation.isPending}
-              disabled={!dirty || saveMutation.isPending}
-              leftIcon={<Save className="size-3.5" />}
-            >
-              Save layout
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleReset}
-              disabled={!dirty || saveMutation.isPending}
-              leftIcon={<RotateCcw className="size-3.5" />}
-            >
-              Reset
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setPreviewOpen(true)}
-              leftIcon={<Eye className="size-3.5" />}
-            >
-              Preview public view
-            </Button>
-            <Link
-              to={`/office/public/${encodeURIComponent(office.profile_id)}`}
-              className={buttonClasses('ghost', 'sm')}
-            >
-              <ExternalLink className="size-3.5" aria-hidden /> Visit public page
-            </Link>
-          </div>
-        </div>
-      </section>
+      <OfficeHero
+        profileId={office.profile_id}
+        profileName={me?.name}
+        themeName={theme?.name ?? effectiveDraft.theme}
+        visits={office.visits}
+        dirty={dirty}
+        saving={saveMutation.isPending}
+        onSave={handleSave}
+        onReset={handleReset}
+        onPreview={() => setPreviewOpen(true)}
+      />
 
       {saveError != null && (
         <div
@@ -546,95 +390,12 @@ export function OfficePage() {
             </div>
           </div>
 
-          {/* Mobile / simplified layout list */}
-          <section className="panel-surface overflow-hidden xl:hidden">
-            <header className="border-b border-line px-4 py-3">
-              <h2 className="font-display text-sm font-semibold text-text">Room contents</h2>
-              <p className="text-[11px] text-text3">
-                Simplified list of your current office layout — edit with the picker below.
-              </p>
-            </header>
-            <div className="grid gap-3 p-4 text-xs sm:grid-cols-2">
-              <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Theme</p>
-                <div className="flex items-center gap-2 rounded-lg border border-line bg-bg/40 px-2.5 py-1.5">
-                  <span
-                    aria-hidden
-                    className="size-5 rounded-md border border-white/10"
-                    style={themeSwatchStyle(theme)}
-                  />
-                  <span className="font-medium text-text">{theme?.name ?? effectiveDraft.theme}</span>
-                </div>
-              </div>
-              <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Furniture</p>
-                <ul className="space-y-1">
-                  {furnitureEntries.map((entry) => (
-                    <li key={entry.slot} className="flex items-center gap-2 text-[11px]">
-                      <span
-                        aria-hidden
-                        className="size-2.5 rounded-full"
-                        style={{ backgroundColor: entry.color }}
-                      />
-                      <span className="text-text3 capitalize">{entry.label}:</span>
-                      <span className="text-text2">{entry.itemName}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Wall &amp; floor decor</p>
-                <ul className="space-y-1 text-[11px] text-text2">
-                  {effectiveDraft.wall.map((id, index) => (
-                    <li key={`m-wall-${index}`}>
-                      Wall {index + 1}:{' '}
-                      <span className="text-text3">
-                        {catalog.decor.find((item) => item.id === id)?.name ?? 'Empty'}
-                      </span>
-                    </li>
-                  ))}
-                  {effectiveDraft.floor.map((id, index) => (
-                    <li key={`m-floor-${index}`}>
-                      Floor {index + 1}:{' '}
-                      <span className="text-text3">
-                        {catalog.decor.find((item) => item.id === id)?.name ?? 'Empty'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Trophies</p>
-                <ul className="space-y-1 text-[11px] text-text2">
-                  {effectiveDraft.trophies.map((id, index) =>
-                    id ? (
-                      <li key={`m-trophy-${index}`}>
-                        Trophy {index + 1}:{' '}
-                        <span className="text-text3">
-                          {catalog.decor.find((item) => item.id === id)?.name ?? id}
-                        </span>
-                      </li>
-                    ) : null,
-                  )}
-                  {effectiveDraft.trophies.every((id) => !id) && (
-                    <li className="text-text3">No trophies placed yet.</li>
-                  )}
-                </ul>
-                <p className="mt-2 mb-1 text-[10px] tracking-wide text-text3 uppercase">Showcase</p>
-                <ul className="space-y-1 text-[11px] text-text2">
-                  {displayItems.length === 0 ? (
-                    <li className="text-text3">No items on display yet.</li>
-                  ) : (
-                    displayItems.map((item) => (
-                      <li key={`m-display-${item.slot_index}`}>
-                        Slot {item.slot_index + 1}: <span className="text-text3">{item.name}</span>
-                      </li>
-                    ))
-                  )}
-                </ul>
-              </div>
-            </div>
-          </section>
+          <OfficeMobileSummary
+            layout={effectiveDraft}
+            catalog={catalog}
+            theme={theme}
+            displayItems={displayItems}
+          />
 
           <div className="flex flex-wrap items-center gap-2 rounded-card border border-line/70 bg-surface/60 px-3.5 py-2.5 text-[11px] text-text3">
             <Sparkles className="size-3.5 text-gold" aria-hidden />
@@ -673,55 +434,20 @@ export function OfficePage() {
         </div>
       </div>
 
-      <Modal
+      <OfficePreviewModal
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
-        title="Public office preview"
-        description="Read-only preview of the current draft. Visitors only see the saved layout, public guestbook notes and visit count — never balances or private inventory."
-        size="xl"
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setPreviewOpen(false)}>
-              Close
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={handleSave}
-              disabled={!dirty || saveMutation.isPending}
-              leftIcon={<Save className="size-3.5" />}
-            >
-              Save layout
-            </Button>
-            <Link
-              to={`/office/public/${encodeURIComponent(office.profile_id)}`}
-              onClick={() => setPreviewOpen(false)}
-              className={buttonClasses('primary', 'md')}
-            >
-              <ExternalLink className="size-4" aria-hidden /> Open public page
-            </Link>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          {dirty && (
-            <p className="rounded-card border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
-              You have unsaved changes. The public page reflects the saved layout until you press
-              Save layout.
-            </p>
-          )}
-          <OfficeScene
-            layout={effectiveDraft}
-            catalog={catalog}
-            displayItems={displayItems}
-            resolveDisplayImage={resolveDisplayImage}
-          />
-          <p className="text-[11px] text-text3">
-            Public profile: <span className="text-text2">{me?.name ?? 'This profile'}</span> ·
-            Theme: <span className="text-text2">{theme?.name ?? effectiveDraft.theme}</span> ·
-            Signatures hidden until saved.
-          </p>
-        </div>
-      </Modal>
+        onSave={handleSave}
+        dirty={dirty}
+        saving={saveMutation.isPending}
+        profileId={office.profile_id}
+        profileName={me?.name}
+        theme={theme}
+        layout={effectiveDraft}
+        catalog={catalog}
+        displayItems={displayItems}
+        resolveDisplayImage={resolveDisplayImage}
+      />
     </div>
   )
 }

@@ -39,7 +39,7 @@ export function RulesExplainer({ config }: { config?: PredictionConfig | null })
         <RuleItem
           icon={<ShieldCheck className="size-3.5" aria-hidden />}
           title={`Void pays ${voidPayout} / share`}
-          body="If a market cannot be determined at resolution it resolves void and pays 50¢ per share. Winning shares pay 100¢; losing shares pay 0¢."
+          body={`If a market cannot be determined at resolution it resolves void and pays ${voidPayout} per share. Winning shares pay 100¢; losing shares pay 0¢.`}
         />
         <RuleItem
           icon={<Landmark className="size-3.5" aria-hidden />}

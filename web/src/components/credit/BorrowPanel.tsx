@@ -56,12 +56,14 @@ export function BorrowPanel({
     () => eligible.filter((item) => selectedIds.includes(item.id)),
     [eligible, selectedIds],
   )
-  const selectionKey = selectedItems.map((item) => item.id).join(',')
   const parsedAmount = parseUsdToCents(debouncedAmount)
   const hasAmount = parsedAmount != null && parsedAmount > 0
-  // The server requires a positive principal for borrow previews. When the
-  // amount is empty we probe with 1¢ only to read collateral value/max borrow
-  // (which depend solely on collateral and house budget) and hide fee rows.
+  // The server requires a positive principal for borrow previews, and v1 has no
+  // read endpoint for hypothetical collateral aggregates (credit summary/limit
+  // only cover already-pledged collateral). When the amount is empty we probe
+  // with 1¢ to read server-computed collateral value / max borrow / limit (which
+  // depend solely on the selected collateral and house budget) and hide all fee
+  // and principal rows until a real amount is entered.
   const previewPrincipal = hasAmount ? parsedAmount : 1
 
   useEffect(() => {
@@ -97,8 +99,7 @@ export function BorrowPanel({
     return () => {
       cancelled = true
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionKey, previewPrincipal])
+  }, [selectedItems, previewPrincipal, previewMutation.mutate])
 
   const toggleItem = (id: string) => {
     setSelectedIds((current) =>

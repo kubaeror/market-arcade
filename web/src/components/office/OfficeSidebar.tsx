@@ -14,7 +14,7 @@ import { Badge } from '../ui/Badge'
 import { SearchInput } from '../ui/SearchInput'
 import { Tabs } from '../ui/Tabs'
 import { ItemImage } from '../ui/ItemImage'
-import { themeSwatchStyle } from './OfficeScene'
+import { themeSwatchStyle } from './officeSceneHelpers'
 
 export type OfficeSidebarTab = 'themes' | 'furniture' | 'decor' | 'showcase'
 

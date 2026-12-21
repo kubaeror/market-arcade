@@ -1,0 +1,179 @@
+import { Link } from 'react-router-dom'
+import { ArrowRight, ExternalLink } from 'lucide-react'
+
+import type { LeaderboardItem } from '../../../api/types'
+import { useRivalProfile } from '../../../hooks/portfolioQueries'
+import { cn } from '../../../lib/cn'
+import { formatSignedUsd, formatUsd, humanizeKey } from '../../../lib/format'
+import { Avatar } from '../../ui/Avatar'
+import { Badge } from '../../ui/Badge'
+import { Button, buttonClasses } from '../../ui/Button'
+import { Modal } from '../../ui/Modal'
+import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
+
+export function ProfilePreviewModal({
+  selected,
+  onClose,
+  divisionName,
+}: {
+  selected: LeaderboardItem | null
+  onClose: () => void
+  divisionName: string | null
+}) {
+  const isBot = selected?.participant_type === 'bot'
+  const rivalQuery = useRivalProfile(isBot && selected ? selected.participant_id : null)
+  const rival = rivalQuery.data
+  return (
+    <Modal
+      open={Boolean(selected)}
+      onClose={onClose}
+      size="lg"
+      title="Profile preview"
+      footer={
+        selected ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            {selected.participant_type === 'profile' ? (
+              <Link
+                to={`/office/public/${encodeURIComponent(selected.participant_id)}`}
+                onClick={onClose}
+                className={buttonClasses('primary', 'sm')}
+              >
+                <ExternalLink className="size-3.5" aria-hidden /> Visit office
+              </Link>
+            ) : (
+              <Link
+                to="/portfolio?tab=rivals"
+                onClick={onClose}
+                className={buttonClasses('secondary', 'sm')}
+              >
+                <ArrowRight className="size-3.5" aria-hidden /> Open Rivals
+              </Link>
+            )}
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              Close
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
+      {selected && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Avatar
+              initials={selected.initials}
+              color={selected.avatar_color}
+              size="lg"
+              label={`${selected.name} avatar`}
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h3 className="font-display text-lg font-bold text-text">{selected.name}</h3>
+                {selected.participant_type === 'profile' ? (
+                  <Badge tone="cyan">{humanizeKey(selected.difficulty ?? 'profile')}</Badge>
+                ) : (
+                  <Badge tone="warn">{humanizeKey(selected.archetype ?? 'bot firm')}</Badge>
+                )}
+              </div>
+              <p className="num text-[11px] text-text3">{selected.participant_id}</p>
+              {rival?.firm && (
+                <p className="mt-1 text-[11px] text-text2">
+                  {rival.firm.tagline} · Spokesperson {rival.firm.spokesperson}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <MiniStat label="Rank" value={`#${selected.rank}`} />
+            <MiniStat label="Net worth" value={formatUsd(selected.net_worth_cents)} />
+            <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
+              <p className="text-[9px] tracking-wide text-text3 uppercase">7D change</p>
+              {selected.change_7d_cents != null ? (
+                <p
+                  className={cn(
+                    'num mt-0.5 text-xs font-semibold',
+                    selected.change_7d_cents >= 0 ? 'text-profit' : 'text-loss',
+                  )}
+                >
+                  {formatSignedUsd(selected.change_7d_cents)}
+                </p>
+              ) : (
+                <p className="num mt-0.5 text-xs text-text3">—</p>
+              )}
+            </div>
+            <MiniStat label="Division" value={divisionName ?? 'Unranked'} />
+          </div>
+
+          <div>
+            <p className="micro-label mb-1.5 text-text3">Titles</p>
+            <div className="flex flex-wrap gap-1.5">
+              {selected.titles.length === 0 ? (
+                <span className="text-[11px] text-text3">No titles yet.</span>
+              ) : (
+                selected.titles.map((title) => (
+                  <Badge key={title} tone="gold">
+                    {humanizeKey(title)}
+                  </Badge>
+                ))
+              )}
+            </div>
+          </div>
+
+          {rival?.firm && (
+            <div className="rounded-card border border-line bg-bg/40 p-3 text-[11px]">
+              <p className="font-display text-xs font-semibold text-text">About {rival.firm.name}</p>
+              <p className="mt-1 leading-relaxed text-text2">{rival.firm.bio}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <Badge tone="neutral">Path {humanizeKey(rival.firm.path)}</Badge>
+                <Badge tone="cyan">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
+                <Badge tone="gold">Capital tier {rival.firm.capital_tier}</Badge>
+              </div>
+            </div>
+          )}
+
+          {rival && rival.recent_public_prints.length > 0 && (
+            <div>
+              <p className="micro-label mb-1.5 text-text3">Recent public prints</p>
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>Time</TH>
+                    <TH>SKU</TH>
+                    <TH>Venue</TH>
+                    <TH className="text-right">Qty</TH>
+                    <TH className="text-right">Price</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {rival.recent_public_prints.slice(0, 6).map((print) => (
+                    <TR key={print.id}>
+                      <TD className="num text-[10px] text-text3">{print.world_time_ms}</TD>
+                      <TD className="max-w-[180px] truncate text-[11px]">{print.sku}</TD>
+                      <TD className="text-[11px] capitalize">{print.venue.replace(/_/g, ' ')}</TD>
+                      <TD className="num text-right">{print.qty}</TD>
+                      <TD className="num text-right">{formatUsd(print.unit_price_cents)}</TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            </div>
+          )}
+          {isBot && !rival && !rivalQuery.isLoading && (
+            <p className="text-[11px] text-text3">
+              Detailed firm newsroom coverage appears when this firm becomes one of your rivals.
+            </p>
+          )}
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
+      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="num mt-0.5 text-xs font-semibold text-text">{value}</p>
+    </div>
+  )
+}

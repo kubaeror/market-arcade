@@ -586,6 +586,38 @@ describe('journal helpers', () => {
     expect(lines[1]).toContain('5.00')
     expect(lines[1]).toContain('3.00')
   })
+
+  it('guards user-entered CSV cells against formula injection', () => {
+    const entries = annotateEntries(
+      buildJournalEntries('p_1', [], [
+        {
+          ...quiet[0],
+          id: 'qled_000002',
+          label: '=HYPERLINK("http://evil")',
+          realized_pnl_cents: -50,
+          at_ms: 3_100_000,
+        },
+      ]),
+      new Map([
+        [
+          'quiet-qled_000002',
+          {
+            entry_id: 'quiet-qled_000002',
+            tags: ['+cmd'],
+            note: '=SUM(A1:A2)',
+            thesis: '@import',
+            updated_at_ms: 1,
+          },
+        ],
+      ]),
+    )
+    const csv = journalEntriesToCsv(entries)
+    const dataLine = csv.split('\r\n')[1]
+    expect(dataLine).toContain("'+cmd")
+    expect(dataLine).toContain("'=SUM(A1:A2)")
+    expect(dataLine).toContain("'@import")
+    expect(dataLine).not.toMatch(/(^|,)=SUM/)
+  })
 })
 
 describe('replay helpers', () => {

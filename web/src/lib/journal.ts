@@ -3,7 +3,6 @@
  * filters, computes per-tag statistics and renders CSV export. */
 
 import type {
-  JournalEntry as ProfileJournalEntry,
   QuietLedgerEntry,
   TapeEntry,
   TradeJournalAnnotation,
@@ -35,7 +34,6 @@ export function buildJournalEntries(
   profileId: string,
   tapeEntries: TapeEntry[],
   quietEntries: QuietLedgerEntry[],
-  profileJournal: ProfileJournalEntry[] = [],
 ): JournalEntryModel[] {
   const entries: JournalEntryModel[] = []
   for (const tape of tapeEntries) {
@@ -84,9 +82,6 @@ export function buildJournalEntries(
       isPrivate: true,
     })
   }
-  // Optional profile/ledger journal rows are exposed separately by the page;
-  // trade journal focuses on fills and private deals.
-  void profileJournal
   entries.sort((a, b) => b.atMs - a.atMs)
   return entries
 }
@@ -250,6 +245,14 @@ export function computeJournalStats(entries: JournalEntryView[]): {
   }
 }
 
+/** Prevents spreadsheet formula injection in user-entered text cells. */
+function csvGuardUserText(value: string): string {
+  if (/^[=+\-@]/.test(value)) {
+    return `'${value}`
+  }
+  return value
+}
+
 function csvEscape(value: string): string {
   if (/[",\n\r]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`
@@ -293,9 +296,9 @@ export function journalEntriesToCsv(entries: JournalEntryView[]): string {
       centsToDecimal(entry.valueCents),
       centsToDecimal(entry.feeCents),
       centsToDecimal(entry.pnlCents),
-      entry.tags.join('; '),
-      entry.note,
-      entry.thesis,
+      csvGuardUserText(entry.tags.join('; ')),
+      csvGuardUserText(entry.note),
+      csvGuardUserText(entry.thesis),
     ]
       .map((cell) => csvEscape(cell))
       .join(','),

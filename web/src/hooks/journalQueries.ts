@@ -31,7 +31,9 @@ export function useSaveTradeJournalNote() {
           return current
         }
         const rest = current.items.filter((item) => item.entry_id !== data.note.entry_id)
-        const items: TradeJournalAnnotation[] = [...rest, data.note]
+        const items: TradeJournalAnnotation[] = [...rest, data.note].sort((a, b) =>
+          a.entry_id.localeCompare(b.entry_id),
+        )
         return {
           ...current,
           revision: data.revision,
@@ -54,7 +56,9 @@ export function useDeleteTradeJournalNote() {
         if (!current) {
           return current
         }
-        const items = current.items.filter((item) => item.entry_id !== entryId)
+        const items = current.items
+          .filter((item) => item.entry_id !== entryId)
+          .sort((a, b) => a.entry_id.localeCompare(b.entry_id))
         return {
           ...current,
           revision: data.revision,
