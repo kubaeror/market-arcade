@@ -9,6 +9,50 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 > [`docs/API.md`](API.md) · [`docs/BALANCE.md`](BALANCE.md) ·
 > [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
 
+## Production topology — split Coolify services (2026-12-22)
+
+Production runs as **three independent Coolify resources** in project `vault730`
+(environment `production`, server `localhost`, destination `coolify`):
+
+| Resource | Coolify type | Source / build | Exposure & networking | State |
+| --- | --- | --- | --- | --- |
+| `vault730-db` | standalone PostgreSQL database | image `postgres:18.7-alpine3.25` | private only; container UUID `dup3hj8fihrygbfdyhyikjzt` is the internal DNS hostname on the `coolify` network | Coolify-managed persistent volume |
+| `vault730-api` | standalone application | Git `kubaeror/market-arcade` branch `main`, build pack Dockerfile, `/Dockerfile` | container port `8080`; **no public domain**; custom network alias `api` on the `coolify` network; health check `GET /api/health` | durable world snapshot in `vault730-db`; catalog/content/images baked into image `/data` |
+| `vault730-web` | standalone application | Git `kubaeror/market-arcade` branch `main`, build pack Dockerfile, `/web/Dockerfile` | Traefik domain `http://market.local` → container port `80`; joins the `coolify` network so Caddy reaches `api:8080` (override with `API_UPSTREAM` env if needed) | stateless; SPA + Caddy baked into image |
+
+Required `vault730-api` environment variables: `DATABASE_URL` (point at
+`postgres://vault:<POSTGRES_PASSWORD>@<vault730-db-uuid>:5432/vault`),
+`OPERATOR_KEY`, `SESSION_SECRET`, `DATA_DIR=/data`, `PORT=8080`,
+`TEST_HELPERS=0`, `WORLD_SEED` (optional; only for a brand-new empty DB),
+`RUST_LOG=info`. `vault730-web` needs no required env; optional
+`API_UPSTREAM=api:8080`. The database resource stores `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_DB` (defaults `vault`/`vault`/`vault`).
+
+Networking notes:
+
+- Standalone Coolify application containers join the server's `coolify`
+  Docker network; standalone database containers are reachable there by their
+  resource UUID. Setting `API`'s custom network alias to `api` lets the
+  unchanged `Caddyfile` proxy `/api/*`, `/api/events`, `/events*` and
+  `/images/*` to `api:8080` without exposing the API through Traefik.
+- The legacy single-resource Docker Compose production file
+  [`compose.coolify.yaml`](../compose.coolify.yaml) (services `web`, `api`,
+  `db` in one application) remains supported for local-equivalent single-app
+  deployments and as a rollback reference; the standalone split resources are
+  the production default after 2026-12-22.
+- The 2026-12-22 split started from a fresh `vault730-db` (project not yet in
+  real use; no data migration required). Keep `WORLD_SEED` stable if
+  reproducible initial worlds are desired. Postgres data lives on Coolify's
+  database volume; use Coolify database backups (`manage_backup` / UI) and
+  verify restores regularly.
+- Container images can also be built/pushed to GHCR by the repository's
+  GitHub Actions image workflow (see `.github/workflows/images.yml`). To
+  deploy those images, create/update the Coolify applications with build pack
+  Docker Image pointing at the `api`/`web` tags (public packages work without
+  registry credentials; private packages need `manage_registry`). The
+  existing Dockerfile build pack remains the default until the image workflow
+  is merged and published.
+
 ## Topology
 
 | Service | Image / build | Exposure | Persistence | Notes |
