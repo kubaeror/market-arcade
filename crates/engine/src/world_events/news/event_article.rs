@@ -16,9 +16,12 @@ impl World {
         now_ms: i64,
     ) -> Result<NewsArticle, crate::error::WorldError> {
         let category = match event.kind.as_str() {
-            "vault_clearance_sale" | "vault_anniversary" | "wholesale_shock" => "vault",
+            "vault_clearance_sale"
+            | "vault_flash_sale"
+            | "vault_anniversary"
+            | "wholesale_shock" => "vault",
             "quiet_desk_expose" => "quiet_desk",
-            "armory_reveal" | "armory_rotation" => "armory",
+            "armory_reveal" | "armory_drop" | "armory_rotation" => "armory",
             "whale_liquidation" => "whale_watch",
             "rumor_confirmed" | "rumor_denied" | "streamer_hype" => "market",
             _ => "updates",

@@ -283,6 +283,22 @@ impl World {
         if announce {
             let _ = self.publish_event_article(&event, now_ms);
             self.sync_active_event_kinds(now_ms);
+            if !self.seed_only {
+                let _ = self.notify_all_profiles(
+                    if template.is_bust {
+                        "boom_bust_started"
+                    } else {
+                        "boom_started"
+                    },
+                    &format!("{} is live", template.name),
+                    &format!(
+                        "{} Ends near {}.",
+                        template.description,
+                        super::super::calendar::format_time_ms(ends_at_ms)
+                    ),
+                    now_ms,
+                );
+            }
         } else {
             self.merge_active_event_kinds_seeded(std::slice::from_ref(&template.kind));
         }

@@ -420,6 +420,26 @@ impl crate::world::World {
             settlement: None,
         };
         self.exchange.offers.insert(id, offer.clone());
+        let world_time_ms = self.world_time_ms;
+        if let Some(profile) = self.profile_mut(profile_id) {
+            profile.push_notification(
+                world_time_ms,
+                world_time_ms,
+                "exchange_offer_received",
+                "New Exchange offer",
+                &format!(
+                    "An incoming offer from {} awaits your decision; it expires at game time {}.",
+                    offer.partner_id,
+                    super::super::world_events::calendar::format_time_ms(offer.expires_at_ms)
+                ),
+            );
+            profile.push_journal(
+                world_time_ms,
+                world_time_ms,
+                "exchange_offer_received",
+                "New incoming Exchange offer",
+            );
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(offer)
     }

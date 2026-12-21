@@ -17,6 +17,7 @@ pub mod director;
 pub mod gazette;
 pub mod leagues;
 pub mod news;
+mod notifications;
 pub mod rivals;
 pub mod state;
 
@@ -29,7 +30,7 @@ pub use content::{
 pub use director::MAX_FEE_CUT_BPS;
 pub use news::{format_pct_bps, format_usd, sanitize_plain};
 pub use state::{
-    AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot,
+    AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot, DailyRecap,
     DivisionWeekResult, EventEffects, FirmReportInput, FirmReportRecord, GazetteIssue,
     KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord, LeaguesState,
     MacroState, NewsArticle, ObituaryRecord, RumorRecord, SentimentPoll, WeekSnapshot, WireEntry,

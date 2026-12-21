@@ -32,7 +32,7 @@ pub fn fire_chance_bps_for_difficulty(world: &World) -> i64 {
         .map_or(1_000_000, |anchors| {
             anchors.event_frequency_multiplier_micro
         });
-    crate::valuation::mul_div_sat(450, multiplier.max(100_000), 1_000_000)
+    crate::valuation::mul_div_sat(1_800, multiplier.max(100_000), 1_000_000)
 }
 
 impl World {
@@ -42,9 +42,10 @@ impl World {
     pub fn hydrate_world_content(&mut self, content: &domain::content::ContentBundle) {
         if let Some(value) = content.raw("events") {
             let parsed = super::content::parse_events_content(value);
-            let needs_upgrade = self.world_events.content.world_events.is_empty()
-                || self.world_events.content.promo_campaigns.is_empty()
-                || self.world_events.content.boom_events.is_empty();
+            // Content templates are static definitions: refresh stale snapshots
+            // so legacy worlds pick up new flash/macro/boom/campaign templates
+            // without touching world state or the persisted row revision.
+            let needs_upgrade = self.world_events.content != parsed;
             if needs_upgrade {
                 self.world_events.content = parsed;
             }

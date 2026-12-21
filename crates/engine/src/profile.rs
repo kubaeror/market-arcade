@@ -168,6 +168,27 @@ pub struct Notification {
     pub read_at_ms: Option<i64>,
 }
 
+/// User-set price alert target for one watched SKU. Thresholds fire once per
+/// crossing (above/below) and re-arm when the price moves back inside the band.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PriceAlert {
+    /// Audited SKU id.
+    #[serde(default)]
+    pub sku: String,
+    /// Alert when the mid/FVM rises to at least this price in cents.
+    #[serde(default)]
+    pub above_cents: Option<i64>,
+    /// Alert when the mid/FVM falls to at most this price in cents.
+    #[serde(default)]
+    pub below_cents: Option<i64>,
+    /// Whether the above threshold has already fired and is awaiting a reset.
+    #[serde(default)]
+    pub above_triggered: bool,
+    /// Whether the below threshold has already fired and is awaiting a reset.
+    #[serde(default)]
+    pub below_triggered: bool,
+}
+
 /// One bounded portfolio net-worth history sample.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetWorthPoint {
@@ -276,6 +297,18 @@ pub struct Profile {
     /// Ordered auto-file rules (Task 6).
     #[serde(default)]
     pub auto_file_rules: Vec<crate::inventory::AutoFileRule>,
+    /// User-set price alert thresholds keyed by SKU.
+    #[serde(default)]
+    pub price_alerts: BTreeMap<String, PriceAlert>,
+    /// Consecutive game days with at least one session check-in.
+    #[serde(default)]
+    pub login_streak_days: u32,
+    /// Best consecutive check-in streak achieved.
+    #[serde(default)]
+    pub best_login_streak_days: u32,
+    /// Last game day index with a recorded check-in.
+    #[serde(default)]
+    pub last_login_day: Option<u64>,
     /// Watched SKUs (Task 6 R8; alerts arrive in Task 11).
     #[serde(default)]
     pub watchlist: BTreeSet<String>,

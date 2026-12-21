@@ -129,6 +129,9 @@ impl World {
                     .promos
                     .iter()
                     .any(|promo| promo.sku == *sku && promo.is_active(now_ms))
+                || self.vault.skus.get(sku).is_some_and(|state| {
+                    state.intake_state == crate::vault::state::IntakeState::Full
+                })
             {
                 continue;
             }
@@ -305,7 +308,23 @@ impl World {
             ended_early_ms: None,
         };
         self.vault.next_campaign_serial = serial.saturating_add(1);
+        let campaign_title = campaign.title.clone();
+        let campaign_subtitle = campaign.subtitle.clone();
         self.vault.promo_campaigns.push(campaign);
+        if active_now
+            && !self.seed_only
+            && self
+                .world_events
+                .campaign_start_notified
+                .insert(campaign_id.clone())
+        {
+            let _ = self.notify_all_profiles(
+                "promo_started",
+                &format!("Promo live: {campaign_title}"),
+                &campaign_subtitle,
+                now_ms,
+            );
+        }
         for promo in promos {
             let active = promo.is_active(now_ms);
             let sku = promo.sku.clone();

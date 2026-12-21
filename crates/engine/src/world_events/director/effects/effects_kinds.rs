@@ -250,6 +250,79 @@ impl World {
                 summary =
                     "A Quiet Desk exposé raised leak odds and Exposure penalties.".to_string();
             }
+            "armory_drop" => {
+                let attention = param_i64(&params, "drop_attention_bps").unwrap_or(2_800);
+                effects.attention_bps = attention;
+                effects.demand_bps = attention / 2;
+                effects.reference_shock_bps = 80;
+                effects.flags.push("armory_drop".to_string());
+                let rotation = self.current_armory_rotation_index(event.start_at_ms);
+                let mut offered: Vec<String> =
+                    crate::progression::armory::armory_offers(self, rotation)
+                        .into_iter()
+                        .filter_map(|offer| {
+                            self.catalog.sku(&offer.sku).map(|m| m.category.clone())
+                        })
+                        .collect();
+                offered.sort();
+                offered.dedup();
+                offered.truncate(3);
+                categories = offered;
+                targets = self.pick_skus(rng, &categories, 4, None);
+                summary = "A mid-rotation Armory drop added fresh offers and lifted themed demand."
+                    .to_string();
+            }
+            "vault_flash_sale" => {
+                let duration = event
+                    .end_at_ms
+                    .saturating_sub(event.start_at_ms)
+                    .max(3_600_000);
+                let range =
+                    crate::world_events::content::param_range_i64(&params, "discount_range_bps")
+                        .unwrap_or((2_500, 5_500));
+                let count = param_i64(&params, "sku_count").unwrap_or(3).clamp(1, 4);
+                let capacity =
+                    super::effects_market::event_promo_capacity(self, event.start_at_ms, true)
+                        .min(usize::try_from(count).unwrap_or(3));
+                let cats = vec![
+                    "stickers".to_string(),
+                    "cases_capsules".to_string(),
+                    "rifles".to_string(),
+                ];
+                for sku in self.pick_skus(rng, &cats, usize::try_from(count).unwrap_or(3), None) {
+                    if targets.len() >= capacity || self.vault_stock_units(&sku) == 0 {
+                        continue;
+                    }
+                    let discount = rng
+                        .range_i64(range.0, range.1.saturating_add(1))
+                        .clamp(500, 6_500);
+                    let qty = self.vault_stock_units(&sku).clamp(1, 120);
+                    if let Ok(promo) = self.create_vault_promo(
+                        &sku,
+                        "clearance",
+                        u64::try_from(discount).unwrap_or(2_500),
+                        qty,
+                        event.start_at_ms,
+                        event.start_at_ms.saturating_add(duration),
+                    ) {
+                        effects.promo_ids.push(promo.id.clone());
+                        if let Some(meta) = self.catalog.sku(&sku)
+                            && !categories.contains(&meta.category)
+                        {
+                            categories.push(meta.category.clone());
+                        }
+                        targets.push(sku);
+                    }
+                }
+                effects.attention_bps = 2_600;
+                effects.demand_bps = 1_800;
+                effects.reference_shock_bps = 60;
+                effects.flags.push("vault_flash_sale".to_string());
+                summary = format!(
+                    "VAULT730 ran a limited flash sale across {} SKUs.",
+                    targets.len()
+                );
+            }
             "armory_reveal" => {
                 let pass_demand = param_i64(&params, "pass_demand_bps").unwrap_or(2_500);
                 effects.attention_bps = pass_demand;
@@ -305,7 +378,9 @@ impl World {
                 effects.flags.push("vault_anniversary".to_string());
                 let cats = vec!["cases_capsules".to_string()];
                 let sku = self.pick_skus(rng, &cats, 1, None).into_iter().next();
-                if let Some(sku) = sku {
+                let capacity =
+                    super::effects_market::event_promo_capacity(self, event.start_at_ms, false);
+                if let Some(sku) = sku.filter(|_| capacity > 0) {
                     let duration = event
                         .end_at_ms
                         .saturating_sub(event.start_at_ms)

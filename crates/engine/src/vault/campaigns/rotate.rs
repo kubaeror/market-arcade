@@ -66,6 +66,26 @@ impl World {
                 state.last_promo_at_ms = Some(now_ms);
             }
             if !self.seed_only
+                && let Some(campaign_id) = promo.campaign_id.clone()
+                && self
+                    .world_events
+                    .campaign_start_notified
+                    .insert(campaign_id.clone())
+                && let Some(campaign) = self
+                    .vault
+                    .promo_campaigns
+                    .iter()
+                    .find(|campaign| campaign.id == campaign_id)
+                    .cloned()
+            {
+                let _ = self.notify_all_profiles(
+                    "promo_started",
+                    &format!("Promo live: {}", campaign.title),
+                    &campaign.subtitle,
+                    now_ms,
+                );
+            }
+            if !self.seed_only
                 && let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None)
             {
                 let limit = quote.sale_cents.max(1);

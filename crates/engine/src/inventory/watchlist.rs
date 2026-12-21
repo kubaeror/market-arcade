@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
+use crate::profile::PriceAlert;
 
 /// Watchlist toggle result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +63,94 @@ impl crate::world::World {
             watched: desired,
             items,
         })
+    }
+
+    /// Lists user-set price alert rules sorted by SKU.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::ProfileNotFound`] for unknown profiles.
+    pub fn profile_price_alerts(&self, profile_id: &str) -> Result<Vec<PriceAlert>, WorldError> {
+        let profile = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        Ok(profile.price_alerts.values().cloned().collect())
+    }
+
+    /// Creates or replaces a user-set price alert for `sku`. At least one of
+    /// `above_cents` / `below_cents` must be positive; when both are provided
+    /// `above_cents` must be strictly greater than `below_cents`. Setting an
+    /// alert also adds the SKU to the profile watchlist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`], [`WorldError::InvalidPrice`] or
+    /// [`WorldError::ProfileNotFound`].
+    pub fn set_price_alert(
+        &mut self,
+        profile_id: &str,
+        sku: &str,
+        above_cents: Option<i64>,
+        below_cents: Option<i64>,
+    ) -> Result<PriceAlert, WorldError> {
+        if !self.market.seeds.contains_key(sku) {
+            return Err(WorldError::InvalidSku(sku.to_string()));
+        }
+        if above_cents.is_none() && below_cents.is_none() {
+            return Err(WorldError::InvalidPrice(
+                "set at least one of above_cents or below_cents".to_string(),
+            ));
+        }
+        for value in [above_cents, below_cents].into_iter().flatten() {
+            if value <= 0 || value > 100_000_000_000 {
+                return Err(WorldError::InvalidPrice(
+                    "price alert thresholds must be positive bounded cents".to_string(),
+                ));
+            }
+        }
+        if let (Some(above), Some(below)) = (above_cents, below_cents)
+            && above <= below
+        {
+            return Err(WorldError::InvalidPrice(
+                "above_cents must be greater than below_cents".to_string(),
+            ));
+        }
+        let alert = PriceAlert {
+            sku: sku.to_string(),
+            above_cents,
+            below_cents,
+            above_triggered: false,
+            below_triggered: false,
+        };
+        let profile = self
+            .profile_mut(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        profile.price_alerts.insert(sku.to_string(), alert.clone());
+        profile.watchlist.insert(sku.to_string());
+        self.record_profile_action(profile_id, "price_alert");
+        self.revision = self.revision.saturating_add(1);
+        Ok(alert)
+    }
+
+    /// Removes a user-set price alert for `sku` (the watchlist entry stays).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::ProfileNotFound`] for unknown profiles.
+    pub fn remove_price_alert(
+        &mut self,
+        profile_id: &str,
+        sku: &str,
+    ) -> Result<Vec<PriceAlert>, WorldError> {
+        let profile = self
+            .profile_mut(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
+        let removed = profile.price_alerts.remove(sku).is_some();
+        let items: Vec<PriceAlert> = profile.price_alerts.values().cloned().collect();
+        if removed {
+            self.revision = self.revision.saturating_add(1);
+        }
+        Ok(items)
     }
 }
 

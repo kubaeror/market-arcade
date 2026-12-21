@@ -177,6 +177,9 @@ pub struct OfflineReport {
     pub locker_events: Vec<String>,
     #[serde(default)]
     pub notifications: Vec<OfflineNotification>,
+    /// Daily market recap cards covering the catch-up window.
+    #[serde(default)]
+    pub daily_recaps: Vec<crate::world_events::DailyRecap>,
     #[serde(default)]
     pub acknowledged: bool,
 }

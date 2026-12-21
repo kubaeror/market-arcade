@@ -37,6 +37,46 @@ pub const MAX_OBITUARIES: usize = 200;
 pub const MAX_FIRM_REPORTS: usize = 400;
 /// Maximum stored pending captured wire events.
 pub const MAX_PENDING_WIRE_EVENTS: usize = 300;
+/// Maximum retained daily market recap cards.
+pub const MAX_DAILY_RECAPS: usize = 14;
+
+/// One daily market recap card generated at day boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DailyRecap {
+    /// Game day index covered by this recap.
+    #[serde(default)]
+    pub day_index: u64,
+    /// Game time when the recap was generated.
+    #[serde(default)]
+    pub world_time_ms: i64,
+    /// Market regime label at the boundary.
+    #[serde(default)]
+    pub regime: String,
+    /// V730 index value in micros.
+    #[serde(default)]
+    pub index_value_micros: i64,
+    /// 24h index change in bps.
+    #[serde(default)]
+    pub change_24h_bps: i64,
+    /// 24h public tape volume in cents.
+    #[serde(default)]
+    pub volume_gross_cents: i64,
+    /// Active event names at the boundary.
+    #[serde(default)]
+    pub active_events: Vec<String>,
+    /// Active boom kinds at the boundary.
+    #[serde(default)]
+    pub active_boom_kinds: Vec<String>,
+    /// Top absolute mover SKU, when any.
+    #[serde(default)]
+    pub top_mover_sku: Option<String>,
+    /// Top mover 24h change in bps.
+    #[serde(default)]
+    pub top_mover_change_bps: i64,
+    /// One-line recap headline.
+    #[serde(default)]
+    pub headline: String,
+}
 
 /// World events subsystem state (stored in `World::world_events`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -120,6 +160,15 @@ pub struct WorldEventsState {
     /// Whether first-boom bootstrap has been evaluated.
     #[serde(default)]
     pub boom_bootstrapped: bool,
+    /// Last game day for which the guaranteed daily director beat ran.
+    #[serde(default)]
+    pub last_daily_beat_day: Option<u64>,
+    /// Bounded daily market recap cards (most recent last).
+    #[serde(default)]
+    pub daily_recaps: Vec<DailyRecap>,
+    /// Campaign ids already announced via promo-start notifications.
+    #[serde(default)]
+    pub campaign_start_notified: BTreeSet<String>,
 }
 
 const fn one() -> u64 {

@@ -130,6 +130,7 @@ impl World {
         if self.world_events.last_day_index != Some(day) {
             self.on_day_boundary(now);
         }
+        self.record_daily_login_for_active(now);
         self.process_booms_tick(now);
         self.finalize_ended_events(now);
         self.process_event_schedule(now);

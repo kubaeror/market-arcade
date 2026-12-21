@@ -72,6 +72,14 @@ impl World {
         self.apply_event_instance(&event.id);
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
+        if !self.seed_only && source != "manual" {
+            let _ = self.notify_all_profiles(
+                "event_started",
+                &format!("Event live: {}", event.name),
+                &event.description,
+                now_ms,
+            );
+        }
         self.world_events
             .active_event(&event.id)
             .cloned()
@@ -120,6 +128,14 @@ impl World {
         self.apply_event_instance(&event.id);
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
+        if !self.seed_only && source != "manual" {
+            let _ = self.notify_all_profiles(
+                "event_started",
+                &format!("Policy live: {}", event.name),
+                &event.description,
+                now_ms,
+            );
+        }
         self.world_events
             .active_event(&event.id)
             .cloned()
@@ -162,6 +178,17 @@ impl World {
             if let Some(updated) = self.world_events.active_event(&event.id).cloned() {
                 let _ = self.publish_event_article(&updated, now_ms);
             }
+            if !self.seed_only
+                && source != "manual"
+                && matches!(template.kind.as_str(), "major" | "content_update")
+            {
+                let _ = self.notify_all_profiles(
+                    "event_started",
+                    &format!("World event: {}", event.name),
+                    &event.description,
+                    now_ms,
+                );
+            }
         }
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
@@ -169,6 +196,68 @@ impl World {
             .active_event(&event.id)
             .cloned()
             .ok_or(WorldError::EventNotFound(event.id))
+    }
+
+    /// Guaranteed daily market beat: ensures every game day gets at least one
+    /// autonomous flash/macro policy when none started yet, respecting all
+    /// cooldowns, same-kind active guards and active caps. Deterministic per
+    /// game day and idempotent via `last_daily_beat_day`.
+    pub fn run_daily_market_beat(&mut self, day: u64, now_ms: i64) -> Option<WorldEvent> {
+        let active_flash = self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| event.tier == "flash" && event.is_active(now_ms))
+            .count();
+        let active_macro = self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| event.tier == "macro" && event.is_active(now_ms))
+            .count();
+        let mut rng = StreamRng::derive(self.seed, "world_event_daily_beat", day);
+        let regime = self.sim_regime_label();
+        if active_macro < 2 && rng.range_i64(0, 100) < 25 {
+            let candidates: Vec<(String, i64)> = self
+                .world_events
+                .content
+                .macro_events
+                .iter()
+                .filter(|template| self.macro_available(&template.id, now_ms))
+                .map(|template| {
+                    (
+                        template.id.clone(),
+                        macro_weight_for_regime(&template.kind, &regime),
+                    )
+                })
+                .collect();
+            if let Some(id) = pick_weighted(&mut rng, &candidates) {
+                let template = self.world_events.content.macro_event(&id)?.clone();
+                return self
+                    .start_macro_event(&template, "director", now_ms, true)
+                    .ok();
+            }
+        }
+        if active_flash >= 3 {
+            return None;
+        }
+        let candidates: Vec<(String, i64)> = self
+            .world_events
+            .content
+            .flash_events
+            .iter()
+            .filter(|template| self.flash_available(&template.id, now_ms))
+            .map(|template| {
+                (
+                    template.id.clone(),
+                    flash_weight_for_regime(template, &regime).max(1),
+                )
+            })
+            .collect();
+        let id = pick_weighted(&mut rng, &candidates)?;
+        let template = self.world_events.content.flash(&id)?.clone();
+        self.start_flash_event(&template, "director", now_ms, true)
+            .ok()
     }
 
     /// Runs one deterministic director slot (game-time slot index = floor(now /
