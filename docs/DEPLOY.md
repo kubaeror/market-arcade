@@ -13,7 +13,7 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 
 | Service | Image / build | Exposure | Persistence | Notes |
 | --- | --- | --- | --- | --- |
-| `web` | `web/Dockerfile` (Node build → Caddy 2) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
+| `web` | `web/Dockerfile` (Node build → Caddy 2 built from source with Go 1.27 on Alpine 3.25) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
 | `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001) | none (internal `api:8080` only) | `./data:/data:ro` from the checked-out repo | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save |
 | `db` | `db/Dockerfile` (`golang:1.26-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
@@ -38,6 +38,12 @@ Production hardening in `compose.coolify.yaml`:
   image, keeping fixable CVEs out of Coolify's image vulnerability scan gate.
   It remains a drop-in PostgreSQL 18 image (base entrypoint/cmd, Postgres 18
   data layout under `/var/lib/postgresql`).
+- `web` is built from source in `web/Dockerfile` too: the Caddy 2.11.9
+  binary is compiled with `golang:1.27-alpine` and refreshed Go dependencies
+  (`klauspost/compress`, `golang.org/x/net`, OpenTelemetry) on a fresh
+  `alpine:3.25` runtime with `apk upgrade --no-cache`, instead of the
+  prebuilt `caddy:2-alpine` image whose bundled Go/stdlib and Alpine packages
+  trip Coolify's fixable-CVE scan gate.
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
