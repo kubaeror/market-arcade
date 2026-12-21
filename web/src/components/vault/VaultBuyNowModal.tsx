@@ -191,7 +191,7 @@ export function VaultBuyNowModal({
             </div>
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Vault Balance after</p>
-              <p className="num mt-0.5 font-semibold text-gold">
+              <p className="num mt-0.5 font-semibold text-lavender">
                 {formatUsd(success.balance_after_cents)}
               </p>
             </div>
@@ -207,7 +207,7 @@ export function VaultBuyNowModal({
           <Link
             to="/inventory"
             onClick={onClose}
-            className="inline-flex text-xs font-semibold text-gold hover:underline"
+            className="inline-flex text-xs font-semibold text-lavender hover:underline"
           >
             Open inventory
           </Link>
@@ -271,7 +271,7 @@ export function VaultBuyNowModal({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-text3">Vault Balance</span>
-                  <span className="num text-gold">{formatUsd(balance)}</span>
+                  <span className="num text-lavender">{formatUsd(balance)}</span>
                 </div>
                 <div className="flex justify-between border-t border-line pt-1.5">
                   <span className="text-text3">Remaining</span>

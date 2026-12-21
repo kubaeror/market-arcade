@@ -105,7 +105,7 @@ export function MarketTicket({
         </div>
         <div>
           <p className="text-[10px] tracking-wide text-text3 uppercase">Suggested IOC cap</p>
-          <p className="num mt-0.5 font-semibold text-gold">
+          <p className="num mt-0.5 font-semibold text-lavender">
             {freshPreview?.confirm_price_cents != null ? formatUsd(freshPreview.confirm_price_cents) : '—'}
           </p>
         </div>

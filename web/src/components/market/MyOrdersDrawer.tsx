@@ -137,7 +137,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
               title="No open orders"
               description="Resting bids and asks appear here. Place a limit order or ladder from any item detail page."
               action={
-                <Link to="/market" onClick={onClose} className="text-xs font-semibold text-cyan hover:underline">
+                <Link to="/market" onClick={onClose} className="text-xs font-semibold text-lavender-dim hover:underline">
                   Browse the Market
                 </Link>
               }
@@ -207,7 +207,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                               <Link
                                 to={`/market/${encodeURIComponent(iceberg.sku)}`}
                                 onClick={onClose}
-                                className="font-medium text-text hover:text-cyan"
+                                className="font-medium text-text hover:text-lavender-dim"
                               >
                                 {iceberg.sku}
                               </Link>
@@ -302,7 +302,7 @@ function OrdersTable({
                 <span className="font-display text-[11px] font-semibold text-text">{order.id}</span>
                 <Link
                   to={`/market/${encodeURIComponent(order.sku)}`}
-                  className="max-w-[170px] truncate text-[10px] text-text3 hover:text-cyan"
+                  className="max-w-[170px] truncate text-[10px] text-text3 hover:text-lavender-dim"
                   title={order.sku}
                 >
                   {order.sku}
@@ -383,7 +383,7 @@ function LadderCard({
             <Badge tone={ladder.side === 'buy' ? 'cyan' : 'loss'}>{ladder.side.toUpperCase()}</Badge>
             <Link
               to={`/market/${encodeURIComponent(ladder.sku)}`}
-              className="truncate text-xs font-semibold text-text hover:text-cyan"
+              className="truncate text-xs font-semibold text-text hover:text-lavender-dim"
             >
               {ladder.sku}
             </Link>
@@ -431,7 +431,7 @@ function LadderCard({
             className={cn(
               'num inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px]',
               child.status === 'open' || child.status === 'partially_filled'
-                ? 'border-cyan/25 bg-cyan/6 text-text2'
+                ? 'border-purple/25 bg-purple/6 text-text2'
                 : 'border-line bg-white/4 text-text3',
             )}
             title={`${child.order_id} · ${child.status}`}

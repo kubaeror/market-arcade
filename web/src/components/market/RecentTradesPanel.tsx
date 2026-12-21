@@ -25,7 +25,7 @@ export function RecentTradesPanel({
         <div className="flex items-center gap-3 text-[11px]">
           <Link
             to={`/news?tab=tape&sku=${encodeURIComponent(sku)}`}
-            className="inline-flex items-center gap-1 text-cyan hover:underline"
+            className="inline-flex items-center gap-1 text-lavender-dim hover:underline"
           >
             <History className="size-3.5" aria-hidden /> View tape / replay
           </Link>

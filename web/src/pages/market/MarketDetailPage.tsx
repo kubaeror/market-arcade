@@ -41,7 +41,7 @@ import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
 import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 export function MarketDetailPage() {
   const { sku } = useParams<{ sku: string }>()
@@ -162,13 +162,13 @@ export function MarketDetailPage() {
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
-        <Link to="/market" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-cyan">
+        <Link to="/market" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> Market
         </Link>
         <ChevronRight className="size-3" aria-hidden />
         <Link
           to={`/market?category=${encodeURIComponent(detail.category)}`}
-          className="transition-colors hover:text-cyan"
+          className="transition-colors hover:text-lavender"
         >
           {detail.category_name}
         </Link>
@@ -185,15 +185,14 @@ export function MarketDetailPage() {
       <MarketPulseBar />
 
       <section
-        className="panel-surface relative overflow-hidden"
+        className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card"
         style={{
-          background: `radial-gradient(80% 120% at 8% 0%, ${detail.rarity_color}1f 0%, transparent 55%), #221f2c`,
+          background: `radial-gradient(70% 110% at 8% 0%, ${detail.rarity_color}1c 0%, transparent 55%), #282633`,
         }}
       >
-        <div className="bg-grid pointer-events-none absolute inset-0 opacity-25" aria-hidden />
-        <div className="relative grid gap-5 p-4 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)] md:p-6">
+        <div className="relative grid gap-4 p-4 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)] md:p-5">
           <div
-            className="relative flex aspect-square items-center justify-center overflow-hidden rounded-panel border border-line"
+            className="relative flex aspect-square items-center justify-center overflow-hidden rounded-card border border-line"
             style={{
               background: `radial-gradient(90% 90% at 50% 35%, ${detail.rarity_color}26 0%, #100f14 72%)`,
             }}
@@ -206,7 +205,7 @@ export function MarketDetailPage() {
               eager
             />
             {detail.discount_vs_reference_bps != null && detail.discount_vs_reference_bps > 0 && (
-              <span className="num absolute top-3 left-3 rounded-md border border-gold/40 bg-black/65 px-2 py-1 text-xs font-bold text-gold backdrop-blur">
+              <span className="num absolute top-3 left-3 rounded-md bg-mint px-2 py-1 text-xs font-extrabold text-[#06170e] shadow-sm">
                 {formatDiscountBps(detail.discount_vs_reference_bps)} vs Steam
               </span>
             )}
@@ -230,7 +229,7 @@ export function MarketDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <RarityPill label={detail.rarity_name} color={detail.rarity_color} />
               <Badge tone="neutral">{detail.category_name}</Badge>
-              {detail.provenance_eligible && <Badge tone="cyan">Pedigree eligible</Badge>}
+              {detail.provenance_eligible && <Badge tone="lavender">Pedigree eligible</Badge>}
               {detail.demand && (
                 <Badge
                   tone={
@@ -246,46 +245,36 @@ export function MarketDetailPage() {
               )}
             </div>
 
-            <h1 className="mt-2 font-display text-2xl leading-tight font-bold tracking-tight text-text md:text-3xl">
+            <h1 className="mt-2 text-[22px] leading-tight font-bold tracking-tight text-white md:text-[28px]">
               {detail.name}
             </h1>
-            {variantLine && <p className="mt-1 text-sm text-text2">{variantLine}</p>}
+            {variantLine && <p className="mt-1 text-xs text-text2">{variantLine}</p>}
 
-            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-              <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">
-                  {bestAsk != null ? 'Best ask' : 'Reference · no asks'}
-                </p>
-                <p className="num text-2xl font-bold text-text">{formatUsd(liveAsk)}</p>
-              </div>
-              <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Steam ref (simulated)</p>
-                <p className="num text-sm text-text2 line-through decoration-text3/60">
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+              <DetailStat label={bestAsk != null ? 'Best ask' : 'Reference · no asks'}>
+                <span className="text-lg font-bold text-white">{formatUsd(liveAsk)}</span>
+              </DetailStat>
+              <DetailStat label="Steam ref (simulated)">
+                <span className="text-text2 line-through decoration-text3/60">
                   {formatUsd(reference)}
-                </p>
-              </div>
-              <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">FVM</p>
-                <p className="num text-sm text-cyan">{formatUsd(detail.fvm_cents)}</p>
-              </div>
-              <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">24h change</p>
-                <p className="mt-0.5">
-                  <ChangeBadge bps={detail.change_24h_bps} />
-                </p>
-              </div>
+                </span>
+              </DetailStat>
+              <DetailStat label="FVM">
+                <span className="text-lavender-dim">{formatUsd(detail.fvm_cents)}</span>
+              </DetailStat>
+              <DetailStat label="24h change">
+                <ChangeBadge bps={detail.change_24h_bps} />
+              </DetailStat>
               {detail.discount_vs_reference_bps != null && bestAsk != null && (
-                <div>
-                  <p className="text-[10px] tracking-wide text-text3 uppercase">vs Steam</p>
-                  <p
+                <DetailStat label="vs Steam">
+                  <span
                     className={cn(
-                      'num mt-0.5 text-sm font-semibold',
-                      detail.discount_vs_reference_bps >= 0 ? 'text-cyan' : 'text-warn',
+                      detail.discount_vs_reference_bps >= 0 ? 'text-mint' : 'text-warn',
                     )}
                   >
                     {formatPercentBps(detail.discount_vs_reference_bps, { signed: true })}
-                  </p>
-                </div>
+                  </span>
+                </DetailStat>
               )}
             </div>
 
@@ -294,16 +283,8 @@ export function MarketDetailPage() {
             )}
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <WatchlistButton
-                sku={detail.sku}
-                watched={watched}
-                pending={toggleWatch.isPending}
-                onToggle={handleToggleWatch}
-                withLabel
-                size="md"
-              />
               <Button
-                variant="secondary"
+                variant="primary"
                 size="md"
                 onClick={addToBasket}
                 leftIcon={<ShoppingBasket className="size-4" />}
@@ -318,6 +299,14 @@ export function MarketDetailPage() {
               >
                 My orders
               </Button>
+              <WatchlistButton
+                sku={detail.sku}
+                watched={watched}
+                pending={toggleWatch.isPending}
+                onToggle={handleToggleWatch}
+                withLabel
+                size="md"
+              />
               <Link
                 to={`/tape?sku=${encodeURIComponent(detail.sku)}`}
                 className={buttonClasses('ghost', 'md')}
@@ -333,7 +322,7 @@ export function MarketDetailPage() {
         </div>
 
         {detail.variants.length > 1 && (
-          <div className="relative border-t border-line bg-bg/30 px-4 py-3 md:px-6">
+          <div className="relative border-t border-line bg-canvas/35 px-4 py-3 md:px-5">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="micro-label text-text3">
                 Variants · {detail.variants.length} sibling SKUs
@@ -355,7 +344,7 @@ export function MarketDetailPage() {
                     className={cn(
                       'flex shrink-0 items-center gap-2 rounded-control border px-2.5 py-1.5 text-[11px] transition-colors',
                       active
-                        ? 'border-cyan/45 bg-cyan/10 text-cyan'
+                        ? 'border-purple/55 bg-purple/15 text-lavender'
                         : 'border-line bg-surface/60 text-text2 hover:border-line-strong hover:text-text',
                     )}
                     title={variant.name}
@@ -393,7 +382,7 @@ export function MarketDetailPage() {
           <RecentTradesPanel sku={detail.sku} trades={detail.recent_trades} />
         </div>
 
-        <div className="min-w-0 lg:sticky lg:top-[120px]">
+        <div className="min-w-0 lg:sticky lg:top-[112px]">
           <OrderTicket
             key={detail.sku}
             initialMode={initialTicketMode}
@@ -407,6 +396,15 @@ export function MarketDetailPage() {
       </div>
 
       <MyOrdersDrawer open={ordersOpen} onClose={() => setOrdersOpen(false)} />
+    </div>
+  )
+}
+
+function DetailStat({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
+      <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="num mt-0.5 text-sm font-semibold">{children}</p>
     </div>
   )
 }

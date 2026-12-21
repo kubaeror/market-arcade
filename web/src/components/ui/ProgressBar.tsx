@@ -11,8 +11,8 @@ export interface ProgressBarProps {
 }
 
 const TONES = {
-  gold: 'from-gold to-gold-dim',
-  cyan: 'from-cyan to-cyan-dim',
+  gold: 'from-lavender to-lavender-dim',
+  cyan: 'from-purple to-lavender-dim',
   profit: 'from-profit to-emerald-600',
   loss: 'from-loss to-red-700',
   warn: 'from-warn to-amber-600',

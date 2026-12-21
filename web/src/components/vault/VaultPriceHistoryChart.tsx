@@ -114,9 +114,9 @@ export function VaultPriceHistoryChart({
               <text
                 x={width - pad.right + 6}
                 y={y + 3.5}
-                fill="#667085"
+                fill="#adaabb"
                 fontSize="10"
-                fontFamily="JetBrains Mono Variable, monospace"
+                fontFamily="Inter Variable, Inter, sans-serif"
               >
                 {formatUsd(Math.round(price))}
               </text>
@@ -139,7 +139,7 @@ export function VaultPriceHistoryChart({
           y={Math.max(10, refY - 4)}
           fill="#ccd2ff"
           fontSize="9.5"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           Steam ref {formatUsd(referencePriceCents)}
         </text>
@@ -172,9 +172,9 @@ export function VaultPriceHistoryChart({
         <text
           x={pad.left}
           y={height - 7}
-          fill="#667085"
+          fill="#adaabb"
           fontSize="10"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           {formatWorldTime(history[0].at_ms)}
         </text>
@@ -182,9 +182,9 @@ export function VaultPriceHistoryChart({
           x={width - pad.right}
           y={height - 7}
           textAnchor="end"
-          fill="#667085"
+          fill="#adaabb"
           fontSize="10"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           {formatWorldTime(last.at_ms)}
         </text>
@@ -195,13 +195,13 @@ export function VaultPriceHistoryChart({
           <span className="h-0.5 w-4 rounded bg-[#b7a7ff]" aria-hidden /> Vault sale
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded bg-gold" aria-hidden /> Buyback
+          <span className="h-0.5 w-4 rounded bg-lavender" aria-hidden /> Buyback
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-0.5 w-4 rounded bg-text2" aria-hidden /> FVM
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded bg-cyan" aria-hidden /> Steam reference
+          <span className="h-0.5 w-4 rounded bg-purple" aria-hidden /> Steam reference
         </span>
         {hoveredPoint ? (
           <span className="num ml-auto flex flex-wrap gap-x-3 text-text2">

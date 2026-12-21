@@ -17,10 +17,11 @@ function variantTokens(item: CampaignItemView): string {
     const wear = parts[parts.length - 2]
     const wearShort = wear.toUpperCase()
     const wearFull = wearLabel(wear)
-    const editionText = editionLabel(edition)
-    const wearText = wearShort === 'FT' || wearShort === 'MW' || wearShort === 'FN' || wearShort === 'WW' || wearShort === 'BS'
-      ? wearShort
-      : wearFull
+    const editionText = edition && edition !== 'normal' ? editionLabel(edition) : null
+    const wearText =
+      wearShort === 'FT' || wearShort === 'MW' || wearShort === 'FN' || wearShort === 'WW' || wearShort === 'BS'
+        ? wearShort
+        : wearFull
     return [wearText, editionText].filter(Boolean).join(' · ')
   }
   return item.collection || ''

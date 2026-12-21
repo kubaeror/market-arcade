@@ -56,7 +56,7 @@ export function SellCandidateList({
                 type="button"
                 onClick={onSelectAll}
                 disabled={submitting}
-                className="text-[11px] font-semibold text-gold hover:underline disabled:opacity-40"
+                className="text-[11px] font-semibold text-lavender hover:underline disabled:opacity-40"
               >
                 Select all available
               </button>
@@ -90,7 +90,7 @@ export function SellCandidateList({
                         candidate.locked
                           ? 'border-line/70 bg-bg/30 opacity-65'
                           : selected
-                            ? 'border-gold/35 bg-gold/[0.04]'
+                            ? 'border-lavender/35 bg-lavender/[0.04]'
                             : 'border-line bg-bg/40',
                       )}
                     >
@@ -101,7 +101,7 @@ export function SellCandidateList({
                           disabled={candidate.locked || submitting}
                           onChange={() => toggleCandidate(candidate)}
                           aria-label={`Select ${candidate.name} ${candidate.id}`}
-                          className="mt-1 size-4 shrink-0 accent-gold disabled:opacity-40"
+                          className="mt-1 size-4 shrink-0 accent-purple disabled:opacity-40"
                         />
                         <span
                           className="size-11 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"

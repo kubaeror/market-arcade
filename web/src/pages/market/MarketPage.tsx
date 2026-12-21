@@ -271,7 +271,7 @@ export function MarketPage() {
                 >
                   Prev
                 </Button>
-                <span className="num rounded-control border border-purple/45 bg-cyan/10 px-2.5 py-1.5 text-xs font-semibold text-lavender">
+                <span className="num rounded-control border border-purple/55 bg-purple/20 px-2.5 py-1.5 text-xs font-semibold text-lavender">
                   {page} / {totalPages}
                 </span>
                 <Button

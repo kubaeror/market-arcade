@@ -44,7 +44,7 @@ export function VaultInstanceList({
         return (
           <article
             key={instance.id}
-            className="card-surface flex flex-col gap-3 p-3 transition-colors hover:border-gold/35 lg:flex-row lg:items-center"
+            className="card-surface flex flex-col gap-3 p-3 transition-colors hover:border-lavender/35 lg:flex-row lg:items-center"
             data-testid="vault-instance-row"
             data-instance-id={instance.id}
           >
@@ -132,7 +132,7 @@ export function VaultInstanceList({
                 <p className="num text-[10px] text-text3">
                   Buyback{' '}
                   {instance.buyback_cents != null ? (
-                    <span className="text-gold">{formatUsd(instance.buyback_cents)}</span>
+                    <span className="text-lavender">{formatUsd(instance.buyback_cents)}</span>
                   ) : (
                     <span className="text-loss">Off</span>
                   )}

@@ -231,7 +231,7 @@ export function CommandPalette({
         className="relative z-10 flex max-h-[76vh] w-full max-w-2xl animate-slide-up flex-col overflow-hidden rounded-panel border border-line-strong bg-surface shadow-pop outline-none"
       >
         <div className="flex items-center gap-3 border-b border-line px-4">
-          <Search className="size-4 shrink-0 text-cyan" aria-hidden />
+          <Search className="size-4 shrink-0 text-lavender-dim" aria-hidden />
           <input
             ref={inputRef}
             data-autofocus
@@ -300,7 +300,7 @@ export function CommandPalette({
                       onClick={() => select(result)}
                       className={cn(
                         'flex w-full items-center gap-3 rounded-control px-2.5 py-2 text-left transition-colors',
-                        index === activeIndex ? 'bg-cyan/10 text-text' : 'text-text2 hover:bg-white/5',
+                        index === activeIndex ? 'bg-purple/10 text-text' : 'text-text2 hover:bg-white/5',
                       )}
                     >
                       <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-raised/70 text-text2">
@@ -325,7 +325,7 @@ export function CommandPalette({
                         <span className="block truncate text-[11px] text-text3">{result.sublabel}</span>
                       </span>
                       {index === activeIndex && (
-                        <CornerDownLeft className="size-3.5 shrink-0 text-cyan" aria-hidden />
+                        <CornerDownLeft className="size-3.5 shrink-0 text-lavender-dim" aria-hidden />
                       )}
                     </button>
                   ))}

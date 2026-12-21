@@ -76,14 +76,14 @@ export function Tabs<T extends string = string>({
             ? cn(
                 'border-b-2 -mb-px rounded-t-md',
                 selected
-                  ? 'border-gold text-text'
+                  ? 'border-lavender text-text'
                   : 'border-transparent text-text3 hover:text-text2',
               )
             : variant === 'pills'
               ? cn(
                   'rounded-full border',
                   selected
-                    ? 'border-cyan/40 bg-cyan/12 text-cyan'
+                    ? 'border-purple/50 bg-purple/20 text-lavender'
                     : 'border-transparent text-text3 hover:bg-white/5 hover:text-text',
                 )
               : cn(

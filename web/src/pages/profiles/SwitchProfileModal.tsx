@@ -32,7 +32,7 @@ export function SwitchProfileModal({
       onClose={onClose}
       title={
         <span className="flex items-center gap-2">
-          <Repeat className="size-4 text-gold" aria-hidden /> Switch profile
+          <Repeat className="size-4 text-lavender" aria-hidden /> Switch profile
         </span>
       }
       description="This world supports one active session at a time. Switching ends the current session and starts the selected profile."
@@ -79,7 +79,7 @@ export function SwitchProfileModal({
           </div>
           <ArrowRight className="size-4 shrink-0 text-text3" aria-hidden />
           <div className="min-w-0 text-right">
-            <p className="micro-label text-cyan">Switch to</p>
+            <p className="micro-label text-lavender-dim">Switch to</p>
             <div className="mt-1 flex items-center justify-end gap-2">
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold text-text">{target.name}</p>
@@ -100,12 +100,12 @@ export function SwitchProfileModal({
 
         <ul className="space-y-1.5 text-xs leading-relaxed text-text2">
           <li className="flex gap-2">
-            <span className="mt-1.5 size-1 shrink-0 rounded-full bg-gold" aria-hidden />
+            <span className="mt-1.5 size-1 shrink-0 rounded-full bg-lavender" aria-hidden />
             The other session ends immediately; its cookie becomes stale and its browser will return
             to the profile picker.
           </li>
           <li className="flex gap-2">
-            <span className="mt-1.5 size-1 shrink-0 rounded-full bg-gold" aria-hidden />
+            <span className="mt-1.5 size-1 shrink-0 rounded-full bg-lavender" aria-hidden />
             <span>
               <span className="text-text">{target.name}</span> starts at x1 with offline catch-up
               from the last clock anchor. If more than a tick elapsed, catch-up runs at x1 before you
@@ -113,7 +113,7 @@ export function SwitchProfileModal({
             </span>
           </li>
           <li className="flex gap-2">
-            <span className="mt-1.5 size-1 shrink-0 rounded-full bg-gold" aria-hidden />
+            <span className="mt-1.5 size-1 shrink-0 rounded-full bg-lavender" aria-hidden />
             Open orders, escrow and inventory stay attached to each profile — nothing is lost.
           </li>
         </ul>

@@ -43,9 +43,9 @@ export function VaultToolbar({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-display text-2xl font-bold tracking-tight text-text">
-              VAULT730 <span className="text-gold">Storefront</span>
+              VAULT730 <span className="text-lavender-dim">Storefront</span>
             </h1>
-            <span className="rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-gold uppercase">
+            <span className="rounded-full border border-purple/35 bg-purple/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-lavender uppercase">
               Retail Book
             </span>
             {isFetching && <span className="text-[11px] text-text3">Updating quotes…</span>}
@@ -98,7 +98,7 @@ export function VaultToolbar({
                   onClick={() => onChange({ view: option.id })}
                   className={cn(
                     'flex size-7 items-center justify-center rounded-lg transition-colors',
-                    active ? 'bg-gold/15 text-gold' : 'text-text3 hover:text-text',
+                    active ? 'bg-purple/25 text-lavender' : 'text-text3 hover:text-text',
                   )}
                 >
                   <Icon className="size-3.5" aria-hidden />
@@ -116,7 +116,7 @@ export function VaultToolbar({
           >
             Filters
             {activeCount > 0 && (
-              <span className="num rounded-full bg-gold px-1.5 text-[10px] font-bold text-[#100f14]">
+              <span className="num rounded-full bg-lavender px-1.5 text-[10px] font-bold text-[#100f14]">
                 {activeCount}
               </span>
             )}
@@ -162,6 +162,15 @@ function VaultActiveChips({
     const name =
       categories.find((category) => category.id === filters.category)?.name ?? filters.category
     chips.push({ key: 'category', label: name, clear: { category: '' } })
+  }
+  if (filters.categories) {
+    const label = filters.categories
+      .split(',')
+      .map(
+        (id) => categories.find((category) => category.id === id)?.name ?? id.replace(/_/g, ' '),
+      )
+      .join(' + ')
+    chips.push({ key: 'categories', label, clear: { categories: '' } })
   }
   if (filters.rarity) {
     const label =
@@ -225,14 +234,14 @@ function VaultActiveChips({
       {chips.map((chip) => (
         <span
           key={chip.key}
-          className="inline-flex items-center gap-1 rounded-full border border-gold/25 bg-gold/[0.06] py-0.5 pr-1 pl-2 text-[11px] text-gold"
+          className="inline-flex items-center gap-1 rounded-full border border-purple/35 bg-purple/15 py-0.5 pr-1 pl-2 text-[11px] text-lavender"
         >
           {chip.label}
           <IconButton
             label={`Clear filter ${chip.label}`}
             size="sm"
-            tone="gold"
-            className="size-5"
+            tone="ghost"
+            className="size-5 text-lavender hover:bg-purple/25"
             onClick={() => onChange(chip.clear)}
           >
             <X className="size-3" />

@@ -201,7 +201,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         width="md"
         title={
           <span className="flex items-center gap-2">
-            <ShoppingCart className="size-4 text-gold" aria-hidden /> VAULT730 cart
+            <ShoppingCart className="size-4 text-lavender" aria-hidden /> VAULT730 cart
             <span className="num text-xs text-text3">
               ({cart.totalUnits} unit{cart.totalUnits === 1 ? '' : 's'})
             </span>
@@ -228,25 +228,28 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                     : errorMessage(checkoutError)}
                 </p>
               )}
-              <div className="space-y-1.5 rounded-control border border-line bg-bg/50 px-3 py-2.5 text-xs">
+              <div className="space-y-2 rounded-card border border-line bg-canvas/60 px-3 py-3 text-xs">
+                <p className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+                  Order summary
+                </p>
                 <div className="flex items-center justify-between">
-                  <span className="text-text3">Vault Balance</span>
-                  <Usd cents={balanceCents} className="font-semibold text-gold" />
+                  <span className="text-text2">Vault Balance</span>
+                  <Usd cents={balanceCents} className="font-semibold text-lavender" />
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-text3">Total</span>
+                  <span className="text-text2">Total</span>
                   {previewLoading && !preview ? (
                     <span className="text-[11px] text-text3">Revalidating…</span>
                   ) : (
-                    <Usd cents={displayTotal} className="text-sm font-bold text-text" />
+                    <Usd cents={displayTotal} className="text-base font-bold text-white" />
                   )}
                 </div>
-                <div className="flex items-center justify-between border-t border-line pt-1.5">
-                  <span className="text-text3">Remaining</span>
+                <div className="flex items-center justify-between border-t border-line pt-2">
+                  <span className="text-text2">Remaining</span>
                   <span
                     className={cn(
                       'num text-sm font-semibold',
-                      remaining < 0 ? 'text-loss' : 'text-profit',
+                      remaining < 0 ? 'text-loss' : 'text-mint',
                     )}
                   >
                     {formatUsd(remaining)}
@@ -279,7 +282,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                     <Link
                       to="/inventory"
                       onClick={onClose}
-                      className="inline-flex h-8 items-center rounded-[9px] border border-line px-3 text-xs font-medium text-text2 hover:border-gold/40 hover:text-gold"
+                      className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-purple/50 hover:text-lavender"
                     >
                       Sell items to VAULT730
                     </Link>
@@ -296,7 +299,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               )}
 
               <Button
-                variant="primary"
+                variant={conflictReview && !previewLoading ? 'primary' : 'mint'}
                 fullWidth
                 loading={submitting || previewLoading}
                 disabled={checkoutDisabled}
@@ -333,7 +336,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               </div>
               <div>
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Balance after</p>
-                <p className="num mt-0.5 font-semibold text-gold">
+                <p className="num mt-0.5 font-semibold text-lavender">
                   {formatUsd(success.balance_after_cents)}
                 </p>
               </div>
@@ -354,7 +357,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               <Link
                 to="/inventory"
                 onClick={onClose}
-                className="inline-flex h-10 items-center rounded-control bg-gradient-to-b from-[#b7a7ff] to-gold px-4 text-sm font-semibold text-[#100f14]"
+                className="inline-flex h-10 items-center rounded-control bg-lavender px-4 text-sm font-semibold text-[#100f14] transition-colors hover:bg-white"
               >
                 View inventory
               </Link>
@@ -372,7 +375,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               <Link
                 to="/vault"
                 onClick={onClose}
-                className="text-xs font-semibold text-gold hover:underline"
+                className="text-xs font-semibold text-lavender hover:underline"
               >
                 Browse VAULT730
               </Link>
@@ -411,7 +414,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                     'rounded-card border p-2.5',
                     changed || invalidLine || (previewLine && available < line.qty)
                       ? 'border-warn/35 bg-warn/[0.04]'
-                      : 'border-line bg-bg/40',
+                      : 'border-line bg-canvas/45',
                   )}
                   data-testid="vault-cart-line"
                 >
@@ -432,7 +435,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                           <Link
                             to={`/vault/${encodeURIComponent(line.sku)}`}
                             onClick={onClose}
-                            className="line-clamp-1 text-xs font-semibold text-text hover:text-gold"
+                            className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender"
                             title={line.name}
                           >
                             {line.name}
@@ -485,7 +488,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                             {formatUsd(lineTotal)}
                           </p>
                           {previewLine?.promo_id && (
-                            <Badge tone="gold" className="mt-1">
+                            <Badge tone="mint" className="mt-1">
                               Promo applied
                             </Badge>
                           )}

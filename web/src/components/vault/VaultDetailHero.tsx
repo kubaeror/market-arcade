@@ -74,15 +74,14 @@ export function VaultDetailHero({
   const limited = !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
   return (
       <section
-        className="panel-surface relative overflow-hidden"
+        className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card"
         style={{
-          background: `radial-gradient(80% 120% at 8% 0%, ${detail.rarity_color}1f 0%, transparent 55%), #221f2c`,
+          background: `radial-gradient(70% 110% at 8% 0%, ${detail.rarity_color}1c 0%, transparent 55%), #282633`,
         }}
       >
-        <div className="bg-grid pointer-events-none absolute inset-0 opacity-25" aria-hidden />
-        <div className="relative grid gap-5 p-4 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)] md:p-6">
+        <div className="relative grid gap-4 p-4 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)] md:p-5">
           <div
-            className="relative flex aspect-square items-center justify-center overflow-hidden rounded-panel border border-line"
+            className="relative flex aspect-square items-center justify-center overflow-hidden rounded-card border border-line"
             style={{
               background: `radial-gradient(90% 90% at 50% 35%, ${detail.rarity_color}26 0%, #100f14 72%)`,
             }}
@@ -95,19 +94,19 @@ export function VaultDetailHero({
               eager
             />
             {promo && (
-              <span className="num absolute top-3 left-3 rounded-md border border-gold/45 bg-black/70 px-2 py-1 text-xs font-bold text-gold backdrop-blur">
+              <span className="num absolute top-3 left-3 inline-flex items-center gap-1 rounded-md bg-lavender px-2 py-1 text-xs font-extrabold text-[#14121b] shadow-sm">
                 PROMO {formatDiscountBps(promo.discount_bps)}
               </span>
             )}
             {!promo && discount > 0 && (
-              <span className="num absolute top-3 left-3 rounded-md border border-profit/40 bg-black/65 px-2 py-1 text-xs font-bold text-profit backdrop-blur">
+              <span className="num absolute top-3 left-3 rounded-md bg-mint px-2 py-1 text-xs font-extrabold text-[#06170e] shadow-sm">
                 {formatDiscountBps(discount)} vs Steam
               </span>
             )}
             <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
               <RarityPill label={detail.rarity_name} color={detail.rarity_color} />
               {detail.provenance_eligible && (
-                <Badge tone="cyan">
+                <Badge tone="lavender">
                   <ShieldCheck className="size-3" aria-hidden /> Pedigree eligible
                 </Badge>
               )}
@@ -137,10 +136,10 @@ export function VaultDetailHero({
 
             <div className="mt-2 flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h1 className="font-display text-2xl leading-tight font-bold tracking-tight text-text md:text-3xl">
+                <h1 className="text-[22px] leading-tight font-bold tracking-tight text-white md:text-[28px]">
                   {detail.name}
                 </h1>
-                {variantLine && <p className="mt-1 text-sm text-text2">{variantLine}</p>}
+                {variantLine && <p className="mt-1 text-xs text-text2">{variantLine}</p>}
               </div>
               <WatchlistButton
                 sku={detail.sku}
@@ -152,44 +151,44 @@ export function VaultDetailHero({
               />
             </div>
 
-            <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-2">
-              <div>
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+              <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Vault price</p>
-                <p className={cn('num text-2xl font-bold', soldOut ? 'text-text3' : 'text-gold')}>
+                <p className={cn('num mt-0.5 text-lg font-bold', soldOut ? 'text-text3' : 'text-white')}>
                   {soldOut ? 'Sold out' : formatUsd(detail.sale_cents)}
                 </p>
               </div>
-              <div>
+              <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Steam reference</p>
-                <p className="num text-sm text-text2 line-through decoration-text3/60">
+                <p className="num mt-0.5 text-sm text-text2 line-through decoration-text3/60">
                   {formatUsd(detail.reference_price_cents)}
                 </p>
               </div>
               {discount > 0 && (
-                <div>
+                <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
                   <p className="text-[10px] tracking-wide text-text3 uppercase">Discount</p>
-                  <p className="num text-sm font-semibold text-profit">
+                  <p className="num mt-0.5 text-sm font-semibold text-mint">
                     {formatPercentBps(discount, { signed: false, decimals: 1 })} below Steam
                   </p>
                 </div>
               )}
-              <div>
+              <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Buyback quote</p>
                 {detail.buyback_available && detail.buyback_cents != null ? (
-                  <p className="num text-sm font-semibold text-gold">
+                  <p className="num mt-0.5 text-sm font-semibold text-mint">
                     {formatUsd(detail.buyback_cents)}
                   </p>
                 ) : (
-                  <p className="text-sm font-semibold text-loss">Not buying</p>
+                  <p className="mt-0.5 text-sm font-semibold text-loss">Not buying</p>
                 )}
               </div>
-              <div>
+              <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
                 <p className="text-[10px] tracking-wide text-text3 uppercase">FVM</p>
-                <p className="num text-sm text-cyan">{formatUsd(detail.fvm_cents)}</p>
+                <p className="num mt-0.5 text-sm text-lavender-dim">{formatUsd(detail.fvm_cents)}</p>
               </div>
-              <div>
+              <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Retail stock</p>
-                <p className="num text-sm text-text">
+                <p className="num mt-0.5 text-sm text-text">
                   {formatQty(detail.stock_units)} unit{detail.stock_units === 1 ? '' : 's'}
                 </p>
               </div>
@@ -200,9 +199,9 @@ export function VaultDetailHero({
             )}
 
             {promo && (
-              <div className="mt-3 max-w-xl rounded-card border border-gold/25 bg-gold/[0.05] px-3 py-2">
+              <div className="mt-3 max-w-xl rounded-card border border-purple/35 bg-purple/10 px-3 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-gold">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-lavender">
                     <Timer className="size-3.5" aria-hidden /> Flash deal · limit{' '}
                     {formatQty(promo.qty_sold)} / {formatQty(promo.qty_limit)} sold
                   </span>
@@ -210,12 +209,12 @@ export function VaultDetailHero({
                     targetMs={promo.end_at_ms}
                     nowMs={worldTimeMs}
                     prefix="Ends in"
-                    className="text-gold"
+                    className="text-lavender-dim"
                   />
                 </div>
                 <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#d6d9ff] to-gold"
+                    className="h-full rounded-full bg-gradient-to-r from-purple to-lavender"
                     style={{ width: `${Math.max(0, promoProgress)}%` }}
                   />
                 </div>
@@ -242,7 +241,7 @@ export function VaultDetailHero({
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-white/8">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-gold to-gold-dim"
+                    className="h-full rounded-full bg-gradient-to-r from-purple to-lavender"
                     style={{ width: `${Math.min(100, Math.max(0, detail.stock_health_bps / 100))}%` }}
                   />
                 </div>
@@ -338,13 +337,13 @@ export function VaultDetailHero({
                     <span>Intake FULL — sell elsewhere or get notified when Vault buys again:</span>
                     <Link
                       to={`/market/${encodeURIComponent(detail.sku)}?intent=sell`}
-                      className="inline-flex items-center gap-1 font-semibold text-cyan hover:underline"
+                      className="inline-flex items-center gap-1 font-semibold text-lavender-dim hover:underline"
                     >
                       Sell on Market
                     </Link>
                     <Link
                       to="/exchange?tab=lot-house"
-                      className="inline-flex items-center gap-1 font-semibold text-gold hover:underline"
+                      className="inline-flex items-center gap-1 font-semibold text-lavender-dim hover:underline"
                     >
                       Create bundle lot
                     </Link>
@@ -352,7 +351,7 @@ export function VaultDetailHero({
                       type="button"
                       onClick={onNotifyWatch}
                       disabled={watchPending || watched}
-                      className="inline-flex items-center gap-1 font-semibold text-gold hover:underline disabled:text-text3 disabled:no-underline"
+                      className="inline-flex items-center gap-1 font-semibold text-lavender-dim hover:underline disabled:text-text3 disabled:no-underline"
                     >
                       {watched ? (
                         <>
@@ -380,7 +379,7 @@ export function VaultDetailHero({
         </div>
 
         {detail.variants.length > 1 && (
-          <div className="relative border-t border-line bg-bg/30 px-4 py-3 md:px-6">
+          <div className="relative border-t border-line bg-canvas/35 px-4 py-3 md:px-5">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="micro-label text-text3">
                 Variants · {detail.variants.length} sibling SKUs
@@ -404,7 +403,7 @@ export function VaultDetailHero({
                     className={cn(
                       'flex shrink-0 items-center gap-2 rounded-control border px-2.5 py-1.5 text-[11px] transition-colors',
                       active
-                        ? 'border-gold/45 bg-gold/10 text-gold'
+                        ? 'border-purple/55 bg-purple/15 text-lavender'
                         : 'border-line bg-surface/60 text-text2 hover:border-line-strong hover:text-text',
                     )}
                     title={variant.name}

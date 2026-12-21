@@ -83,7 +83,7 @@ export function QuantityStepper({
               event.currentTarget.blur()
             }
           }}
-          className="num h-9 w-full min-w-0 rounded-control border border-line bg-bg px-2 text-center text-sm font-semibold text-text outline-none focus:border-cyan/60"
+          className="num h-9 w-full min-w-0 rounded-control border border-line bg-bg px-2 text-center text-sm font-semibold text-text outline-none focus:border-purple/60"
         />
         <button
           type="button"
@@ -105,7 +105,7 @@ export function QuantityStepper({
           disabled={disabled}
           aria-label={`${label} slider`}
           onChange={(event) => commit(Number(event.target.value))}
-          className="w-full accent-cyan"
+          className="w-full accent-purple"
         />
       )}
       {(quickMax || presets.length > 0) && (
@@ -119,7 +119,7 @@ export function QuantityStepper({
               className={cn(
                 'num rounded-md border border-line px-2 py-0.5 text-[11px] transition-colors',
                 value === preset
-                  ? 'border-cyan/40 bg-cyan/10 text-cyan'
+                  ? 'border-purple/55 bg-purple/15 text-lavender'
                   : 'bg-white/4 text-text2 hover:text-text',
               )}
             >
@@ -131,7 +131,7 @@ export function QuantityStepper({
               type="button"
               disabled={disabled || value === max}
               onClick={() => commit(max)}
-              className="ml-auto rounded-md border border-cyan/30 px-2 py-0.5 text-[11px] font-semibold text-cyan hover:bg-cyan/10 disabled:opacity-40"
+              className="ml-auto rounded-md border border-purple/35 px-2 py-0.5 text-[11px] font-semibold text-lavender hover:bg-purple/15 disabled:opacity-40"
             >
               Max {max}
             </button>

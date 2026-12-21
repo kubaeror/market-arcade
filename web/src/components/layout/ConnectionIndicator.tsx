@@ -33,8 +33,8 @@ export function ConnectionIndicator({
     },
     connecting: {
       label: 'Connecting',
-      dot: 'bg-cyan animate-pulse-soft',
-      text: 'text-cyan',
+      dot: 'bg-purple animate-pulse-soft',
+      text: 'text-lavender-dim',
       title: 'Connecting to the live event stream',
     },
     reconnecting: {

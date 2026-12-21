@@ -95,7 +95,7 @@ export function SellPreviewSection({
                       <Link
                         to={`/market/${encodeURIComponent(primaryCandidate.sku)}?intent=sell`}
                         onClick={onClose}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-cyan/40 bg-cyan/8 px-3 text-xs font-medium text-cyan hover:bg-cyan/12"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-purple/40 bg-purple/8 px-3 text-xs font-medium text-lavender-dim hover:bg-purple/12"
                       >
                         <ExternalLink className="size-3.5" aria-hidden /> Sell on Market
                       </Link>
@@ -103,7 +103,7 @@ export function SellPreviewSection({
                     <Link
                       to="/exchange?tab=lot-house"
                       onClick={onClose}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-gold/40 hover:text-gold"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-lavender/40 hover:text-lavender"
                     >
                       Create bundle lot
                     </Link>
@@ -115,7 +115,7 @@ export function SellPreviewSection({
                       onClick={toggleNotify}
                       leftIcon={
                         primaryWatched ? (
-                          <BellRing className="size-3.5 text-gold" aria-hidden />
+                          <BellRing className="size-3.5 text-lavender" aria-hidden />
                         ) : (
                           <Bell className="size-3.5" aria-hidden />
                         )
@@ -158,13 +158,13 @@ export function SellPreviewSection({
               )}
 
               {preview && (
-                <div className="space-y-2.5 rounded-card border border-gold/25 bg-gold/[0.035] p-3">
+                <div className="space-y-2.5 rounded-card border border-lavender/25 bg-lavender/[0.035] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="micro-label text-gold">Buyback preview</p>
+                    <p className="micro-label text-lavender">Buyback preview</p>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-text3">
                       <span className="num">
                         Total{' '}
-                        <span className="text-sm font-bold text-gold">
+                        <span className="text-sm font-bold text-lavender">
                           {formatUsd(preview.total_cents)}
                         </span>
                       </span>
@@ -198,7 +198,7 @@ export function SellPreviewSection({
                             <td className="num px-2 py-1.5 text-right text-text">
                               {formatUsd(line.unit_price_cents)}
                             </td>
-                            <td className="num px-2 py-1.5 text-right font-semibold text-gold">
+                            <td className="num px-2 py-1.5 text-right font-semibold text-lavender">
                               {formatUsd(line.line_total_cents)}
                             </td>
                             <td className="num px-2 py-1.5 text-right text-text3">
@@ -266,7 +266,7 @@ export function SellPreviewSection({
                       <p className="text-[10px] tracking-wide text-text3 uppercase">
                         Vault Balance after
                       </p>
-                      <p className="num mt-0.5 font-semibold text-gold">
+                      <p className="num mt-0.5 font-semibold text-lavender">
                         {formatUsd(preview.balance_cents + preview.total_cents)}
                       </p>
                     </div>

@@ -53,7 +53,7 @@ export function MarketChartPanel({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] text-text3">
             <span className="num">
               Steam reference{' '}
-              <span className="text-cyan">{formatUsd(data.reference_price_cents)}</span>
+              <span className="text-lavender-dim">{formatUsd(data.reference_price_cents)}</span>
             </span>
             <span className="num">
               FVM <span className="text-text2">{formatUsd(data.fvm_cents)}</span>

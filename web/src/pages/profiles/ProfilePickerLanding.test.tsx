@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -243,16 +243,50 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname + location.search}</div>
 }
 
-function stubApi() {
+function stubApi(
+  options: { profiles?: ProfilesResponse; campaigns?: CampaignsResponse; deals?: DealsResponse } = {},
+) {
+  const profilesData = options.profiles ?? profiles
+  const campaignsData = options.campaigns ?? campaigns
+  const dealsData = options.deals ?? deals
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/bootstrap')) return jsonResponse(bootstrap)
       if (url.startsWith('/api/world/status')) return jsonResponse(status)
-      if (url.startsWith('/api/profiles')) return jsonResponse(profiles)
-      if (url.startsWith('/api/vault/campaigns')) return jsonResponse(campaigns)
-      if (url.startsWith('/api/vault/deals')) return jsonResponse(deals)
+      if (url.startsWith('/api/session/select') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { profile_id: string }
+        const profile = profilesData.items.find((item) => item.id === body.profile_id) ?? profilesData.items[0]
+        return jsonResponse({
+          revision: 6,
+          session: {
+            session_id: 's_2',
+            profile_id: body.profile_id,
+            profile_name: profile?.name ?? 'Alice',
+            speed: 1,
+            started_at_ms: 1_700_000_000_000,
+            last_heartbeat_ms: 1_700_000_005_000,
+            catching_up: false,
+          },
+          profile,
+          offline: { elapsed_real_ms: 0, game_ms: 0, ticks: 0, world_time_ms: 1_700_000_000_000 },
+          world_time_ms: 1_700_000_000_000,
+          offline_report: null,
+          offline_report_pending: false,
+        })
+      }
+      if (url.startsWith('/api/profiles')) return jsonResponse(profilesData)
+      if (url.startsWith('/api/vault/campaigns')) return jsonResponse(campaignsData)
+      if (url.startsWith('/api/vault/deals')) return jsonResponse(dealsData)
+      if (url.startsWith('/api/inventory')) {
+        return jsonResponse({
+          items: [],
+          total: 0,
+          revision: 5,
+          world_time_ms: 1_700_000_000_000,
+        })
+      }
       if (url.startsWith('/api/events')) {
         return jsonResponse({ error: { code: 'not_found', message: 'sse disabled' } }, 404)
       }
@@ -269,9 +303,9 @@ function renderPage() {
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <MemoryRouter initialEntries={['/profiles']}>
+          <LocationProbe />
           <Routes>
             <Route path="/profiles" element={<ProfilePickerPage />} />
-            <Route path="*" element={<LocationProbe />} />
           </Routes>
         </MemoryRouter>
       </ToastProvider>
@@ -295,10 +329,86 @@ describe('ProfilePicker landing storefront', () => {
     expect(await screen.findByRole('heading', { name: 'Best Deals' })).toBeInTheDocument()
     expect(screen.getByTestId('deal-card')).toBeInTheDocument()
 
+    // With an active session, the header Instant Sell CTA opens the real flow
+    // instead of navigating away from the landing page.
+    await user.click(screen.getByRole('button', { name: /Instant Sell/i }))
+    const instantDialog = await screen.findByRole('dialog', { name: /Instant Sell/i })
+    expect(instantDialog).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }))
+    expect(screen.queryByRole('dialog', { name: /Instant Sell/i })).not.toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: /Shop stickers/i }))
-    expect(await screen.findByTestId('location')).toHaveTextContent(
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/vault?campaign=camp_1&promo_only=true',
+      ),
+    )
+  })
+
+  it('uses neutral fallback copy without invented discounts when campaigns are empty', async () => {
+    stubApi({
+      campaigns: {
+        ...campaigns,
+        active: [],
+        total: 0,
+      },
+      deals: { ...deals, sections: [], total: 0 },
+    })
+    renderPage()
+
+    expect(
+      await screen.findByRole('heading', { name: 'Buy, sell and trade CS2 skins.' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/UP TO -\d+%/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Up to -\d+%/i)).not.toBeInTheDocument()
+  })
+
+  it('queues a campaign CTA for a no-session visitor and opens it after picking a trader', async () => {
+    const noSessionProfiles: ProfilesResponse = { ...profiles, active_session: null }
+    stubApi({ profiles: noSessionProfiles })
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Shop stickers/i }))
+    expect(window.sessionStorage.getItem('vault_pending_path')).toBe(
       '/vault?campaign=camp_1&promo_only=true',
     )
+    expect(screen.getByTestId('location')).toHaveTextContent('/profiles')
+
+    const card = (await screen.findByText('Alice')).closest('article')
+    expect(card).not.toBeNull()
+    await user.click(card!.querySelector('button')!)
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/vault?campaign=camp_1&promo_only=true',
+      ),
+    )
+    expect(window.sessionStorage.getItem('vault_pending_path')).toBeNull()
+  })
+
+  it('clears the queued CTA when the New Profile modal is closed', async () => {
+    const emptyProfiles: ProfilesResponse = {
+      ...profiles,
+      items: [],
+      total: 0,
+      active_session: null,
+    }
+    stubApi({ profiles: emptyProfiles })
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Shop stickers/i }))
+    expect(window.sessionStorage.getItem('vault_pending_path')).toBe(
+      '/vault?campaign=camp_1&promo_only=true',
+    )
+    expect(
+      await screen.findByRole('dialog', { name: /New trader profile/i }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: /New trader profile/i })).not.toBeInTheDocument()
+    expect(window.sessionStorage.getItem('vault_pending_path')).toBeNull()
   })
 
   it('submits the skin search to Market with the query when a session is active', async () => {
@@ -309,8 +419,10 @@ describe('ProfilePicker landing storefront', () => {
     const input = await screen.findByPlaceholderText('Find what to get…')
     await user.type(input, 'AK-47 Redline')
     await user.click(screen.getByRole('button', { name: 'Find skins' }))
-    expect(await screen.findByTestId('location')).toHaveTextContent(
-      '/market?search=AK-47%20Redline',
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/market?search=AK-47%20Redline',
+      ),
     )
   })
 })

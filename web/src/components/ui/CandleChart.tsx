@@ -98,9 +98,9 @@ export function CandleChart({
               <text
                 x={width - padding.right + 6}
                 y={y + 3.5}
-                fill="#667085"
+                fill="#adaabb"
                 fontSize="10"
-                fontFamily="JetBrains Mono Variable, monospace"
+                fontFamily="Inter Variable, Inter, sans-serif"
               >
                 {formatUsd(Math.round(price))}
               </text>
@@ -123,7 +123,7 @@ export function CandleChart({
           y={Math.max(10, refY - 4)}
           fill="#ccd2ff"
           fontSize="9.5"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           Steam ref {formatUsd(referencePriceCents)}
         </text>
@@ -195,19 +195,19 @@ export function CandleChart({
         <text
           x={padding.left}
           y={height - 7}
-          fill="#667085"
+          fill="#adaabb"
           fontSize="10"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           {formatClock(candles[0].start_ms)}
         </text>
         <text
           x={width - padding.right}
           y={height - 7}
-          fill="#667085"
+          fill="#adaabb"
           fontSize="10"
           textAnchor="end"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           {formatClock(candles[candles.length - 1].start_ms)}
         </text>

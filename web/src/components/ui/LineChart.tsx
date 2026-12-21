@@ -150,9 +150,9 @@ export function LineChart({
               <text
                 x={width - pad.right + 6}
                 y={y + 3.5}
-                fill="#667085"
+                fill="#adaabb"
                 fontSize="10"
-                fontFamily="JetBrains Mono Variable, monospace"
+                fontFamily="Inter Variable, Inter, sans-serif"
               >
                 {formatValue(value)}
               </text>
@@ -196,19 +196,19 @@ export function LineChart({
         <text
           x={pad.left}
           y={height - 7}
-          fill="#667085"
+          fill="#adaabb"
           fontSize="10"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           {formatTime(model.firstT)}
         </text>
         <text
           x={width - pad.right}
           y={height - 7}
-          fill="#667085"
+          fill="#adaabb"
           fontSize="10"
           textAnchor="end"
-          fontFamily="JetBrains Mono Variable, monospace"
+          fontFamily="Inter Variable, Inter, sans-serif"
         >
           {formatTime(model.lastT)}
         </text>

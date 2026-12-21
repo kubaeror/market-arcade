@@ -56,7 +56,7 @@ export function RedeemCodeModal({ open, onClose }: { open: boolean; onClose: () 
       onClose={onClose}
       title={
         <span className="flex items-center gap-2">
-          <Gift className="size-4 text-gold" aria-hidden /> Redeem code
+          <Gift className="size-4 text-lavender" aria-hidden /> Redeem code
         </span>
       }
       description="Voucher codes credit the configured wallet in full — no fee. Codes are single-world and may be limited per profile."
@@ -94,7 +94,7 @@ export function RedeemCodeModal({ open, onClose }: { open: boolean; onClose: () 
             </p>
             <p className="mt-1 text-xs text-text2">
               Credited to your{' '}
-              <span className={result.wallet === 'market' ? 'text-cyan' : 'text-gold'}>
+              <span className={result.wallet === 'market' ? 'text-lavender-dim' : 'text-lavender'}>
                 {result.wallet === 'market' ? 'Market' : 'Vault'} Balance
               </span>
             </p>
@@ -137,7 +137,7 @@ export function RedeemCodeModal({ open, onClose }: { open: boolean; onClose: () 
                   submit()
                 }
               }}
-              className="num h-11 w-full rounded-control border border-line bg-bg px-3 text-sm tracking-[0.08em] text-text outline-none placeholder:text-text3 focus:border-gold/60"
+              className="num h-11 w-full rounded-control border border-line bg-bg px-3 text-sm tracking-[0.08em] text-text outline-none placeholder:text-text3 focus:border-lavender/60"
             />
           </label>
           <p className="text-[11px] leading-relaxed text-text3">

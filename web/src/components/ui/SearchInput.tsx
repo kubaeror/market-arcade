@@ -24,7 +24,7 @@ export function SearchInput({
   return (
     <div
       className={cn(
-        'relative flex items-center rounded-control border border-line bg-bg/70 transition-colors focus-within:border-cyan/50',
+        'relative flex items-center rounded-control border border-line bg-bg/70 transition-colors focus-within:border-purple/60',
         inputSize === 'sm' ? 'h-8' : 'h-10',
         containerClassName,
       )}

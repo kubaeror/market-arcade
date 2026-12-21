@@ -61,7 +61,7 @@ function PriceField({
             }
           }}
           aria-label={label}
-          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-gold/50"
+          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-purple/60"
         />
       </div>
     </label>
@@ -85,7 +85,7 @@ function ToggleRow({
         type="checkbox"
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-gold"
+        className="mt-0.5 size-4 shrink-0 accent-purple"
       />
       <span className="min-w-0">
         <span className="block text-xs font-medium text-text">{label}</span>
@@ -115,9 +115,9 @@ export function VaultFiltersPanel({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="micro-label flex items-center gap-1.5 text-text2">
-          <SlidersHorizontal className="size-3.5 text-gold" aria-hidden /> Filters
+          <SlidersHorizontal className="size-3.5 text-lavender-dim" aria-hidden /> Filters
           {activeCount > 0 && (
-            <span className="num rounded-full bg-gold/15 px-1.5 text-[10px] text-gold">
+            <span className="num rounded-full bg-purple/20 px-1.5 text-[10px] text-lavender-dim">
               {activeCount}
             </span>
           )}
@@ -126,7 +126,7 @@ export function VaultFiltersPanel({
           type="button"
           onClick={onReset}
           disabled={activeCount === 0 && filters.sort === DEFAULT_VAULT_FILTERS.sort}
-          className="inline-flex items-center gap-1 text-[11px] text-text3 transition-colors hover:text-gold disabled:opacity-40"
+          className="inline-flex items-center gap-1 text-[11px] text-text3 transition-colors hover:text-lavender-dim disabled:opacity-40"
         >
           <RotateCcw className="size-3" aria-hidden /> Reset
         </button>
@@ -151,7 +151,7 @@ export function VaultFiltersPanel({
             onClick={() => onChange({ priceMaxCents: preset.cents })}
             className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${
               filters.priceMaxCents === preset.cents
-                ? 'border-gold/40 bg-gold/10 text-gold'
+                ? 'border-purple/55 bg-purple/15 text-lavender'
                 : 'border-line text-text2 hover:border-line-strong hover:text-text'
             }`}
           >

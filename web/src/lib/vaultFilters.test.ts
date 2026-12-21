@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   activeVaultFilterCount,
   applyCampaignFilter,
+  clearCampaignFilter,
   DEFAULT_VAULT_FILTERS,
   parseVaultFilters,
   vaultFiltersToApiParams,
@@ -146,5 +147,83 @@ describe('campaign CTA links on /vault', () => {
     expect(effective.category).toBe('knives')
     expect(effective.sort).toBe('price_asc')
     expect(effective.priceMaxCents).toBe('500')
+  })
+})
+
+describe('campaign hydration marker and multi-category filters', () => {
+  it('skips campaign re-application once the URL is marked as campaign-applied', () => {
+    const hydrated = parseVaultFilters(
+      'campaign=camp_1&promo_only=true&campaign_applied=1&only_sale=1&category=stickers',
+    )
+    expect(hydrated.campaignApplied).toBe(true)
+    const cleared = { ...hydrated, category: '' }
+    const result = applyCampaignFilter(cleared, {
+      categories: ['stickers'],
+      category: 'stickers',
+      collection: null,
+      promo_only: true,
+      max_price_cents: 500,
+      sort: 'discount',
+    })
+    expect(result.category).toBe('')
+    expect(result.onlySale).toBe(true)
+    const search = vaultFiltersToSearch(result)
+    expect(search.get('campaign')).toBe('camp_1')
+    expect(search.get('campaign_applied')).toBe('1')
+    expect(search.has('category')).toBe(false)
+  })
+
+  it('maps multi-category campaign filters to categories= and round-trips the parameter', () => {
+    const effective = applyCampaignFilter(DEFAULT_VAULT_FILTERS, {
+      categories: ['knives', 'gloves'],
+      category: null,
+      collection: null,
+      promo_only: true,
+      max_price_cents: null,
+      sort: 'discount',
+    })
+    expect(effective.category).toBe('')
+    expect(effective.categories).toBe('knives,gloves')
+    expect(effective.onlySale).toBe(true)
+    expect(vaultFiltersToApiParams(effective)).toMatchObject({
+      categories: 'knives,gloves',
+      only_sale: true,
+    })
+    const search = vaultFiltersToSearch(effective)
+    expect(search.get('categories')).toBe('knives,gloves')
+    const reparsed = parseVaultFilters(search)
+    expect(reparsed.categories).toBe('knives,gloves')
+    expect(activeVaultFilterCount(reparsed)).toBe(2)
+  })
+})
+
+describe('clearCampaignFilter', () => {
+  it('removes campaign-derived values but keeps unrelated user filters and overrides', () => {
+    const filter = {
+      categories: ['stickers'],
+      category: 'stickers',
+      collection: null,
+      promo_only: true,
+      max_price_cents: 500,
+      sort: 'discount',
+    }
+    const base = parseVaultFilters(
+      'campaign=camp_1&campaign_applied=1&category=stickers&only_sale=1&price_max_cents=500&search=banana&rarity=rarity_common&wear=ft',
+    )
+    const cleared = clearCampaignFilter(base, filter)
+    expect(cleared.campaign).toBe('')
+    expect(cleared.campaignApplied).toBe(false)
+    expect(cleared.category).toBe('')
+    expect(cleared.onlySale).toBe(false)
+    expect(cleared.priceMaxCents).toBe('')
+    expect(cleared.sort).toBe(DEFAULT_VAULT_FILTERS.sort)
+    expect(cleared.search).toBe('banana')
+    expect(cleared.rarity).toBe('rarity_common')
+    expect(cleared.wear).toBe('ft')
+
+    const overridden = { ...base, category: 'rifles', sort: 'price_asc' as const }
+    const clearedOverride = clearCampaignFilter(overridden, filter)
+    expect(clearedOverride.category).toBe('rifles')
+    expect(clearedOverride.sort).toBe('price_asc')
   })
 })

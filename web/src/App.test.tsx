@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
@@ -408,7 +408,90 @@ describe('VAULT730 app smoke', () => {
     bell.click()
     const item = await screen.findByRole('button', { name: /Order filled/i })
     item.click()
+    await waitFor(() => {
+      expect(calls).toContain('/api/me/notifications/7/read')
+    })
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(calls).toContain('/api/me/notifications/7/read')
+    expect(window.localStorage.getItem('vault_notif_read_p_1')).toBeNull()
+  })
+
+  it('persists the localStorage read fallback when the server mark-read call fails', async () => {
+    window.history.pushState({}, '', '/market')
+    window.localStorage.setItem('vault_onboarding_done_p_1', '1')
+    const notification = {
+      id: 7,
+      at_ms: 1_766_210_000_000,
+      world_time_ms: 1_766_210_000_000,
+      kind: 'market_fill',
+      title: 'Order filled',
+      message: 'Your limit bid filled.',
+      read: false,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.startsWith('/api/bootstrap')) {
+          return jsonResponse({ ...bootstrap, active_session: activeSession })
+        }
+        if (url.startsWith('/api/world/status')) return jsonResponse(activeStatus)
+        if (url.startsWith('/api/me/notifications/7/read') && init?.method === 'POST') {
+          return jsonResponse({ error: { code: 'server_error', message: 'offline' } }, 500)
+        }
+        if (url.startsWith('/api/me')) {
+          return jsonResponse({
+            ...meFixture,
+            recent_notifications: [notification],
+          })
+        }
+        if (url.startsWith('/api/market/items')) {
+          return jsonResponse({
+            items: [marketItem],
+            total: 1,
+            page: 1,
+            per_page: 24,
+            total_pages: 1,
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+          })
+        }
+        if (url.startsWith('/api/market/facets')) {
+          return jsonResponse({
+            categories: [],
+            rarities: [],
+            collections: [],
+            wears: [],
+            editions: [],
+            total_skus: 1,
+            catalog_version: '1.0.0',
+          })
+        }
+        if (url.startsWith('/api/market/movers')) {
+          return jsonResponse({ limit: 6, gainers: [], losers: [], revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        if (url.startsWith('/api/tape')) {
+          return jsonResponse({ items: [], total: 0, next_cursor: null, revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        if (url.startsWith('/api/calendar')) return jsonResponse(calendarFixture)
+        if (url.startsWith('/api/watchlist')) {
+          return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        if (url.startsWith('/api/market/orders')) {
+          return jsonResponse({ items: [], total: 0, ladders: [], icebergs: [], revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'not mocked' } }, 404)
+      }),
+    )
+
+    render(<App />)
+
+    const bell = await screen.findByRole('button', { name: /Notifications \(1 unread\)/i })
+    bell.click()
+    const item = await screen.findByRole('button', { name: /Order filled/i })
+    item.click()
+    await waitFor(() => {
+      const stored = JSON.parse(window.localStorage.getItem('vault_notif_read_p_1') ?? '[]') as number[]
+      expect(stored).toContain(7)
+    })
   })
 })

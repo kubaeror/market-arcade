@@ -12,6 +12,7 @@ export type VaultView = 'grid' | 'list'
 export interface VaultFilters {
   search: string
   category: string
+  categories: string
   rarity: string
   collection: string
   wear: string
@@ -23,6 +24,7 @@ export interface VaultFilters {
   inStock: boolean
   intakeState: string
   campaign: string
+  campaignApplied: boolean
   sort: VaultSort
   page: number
   view: VaultView
@@ -52,6 +54,7 @@ export const VAULT_DISCOUNT_OPTIONS: Array<{ value: string; label: string }> = [
 export const DEFAULT_VAULT_FILTERS: VaultFilters = {
   search: '',
   category: '',
+  categories: '',
   rarity: '',
   collection: '',
   wear: '',
@@ -63,6 +66,7 @@ export const DEFAULT_VAULT_FILTERS: VaultFilters = {
   inStock: false,
   intakeState: '',
   campaign: '',
+  campaignApplied: false,
   sort: 'discount',
   page: 1,
   view: 'grid',
@@ -70,6 +74,22 @@ export const DEFAULT_VAULT_FILTERS: VaultFilters = {
 }
 
 const SORT_VALUES = new Set<string>(VAULT_SORTS.map((option) => option.value))
+
+function parseCategories(raw: string | null): string {
+  if (!raw) {
+    return ''
+  }
+  const seen = new Set<string>()
+  const list: string[] = []
+  for (const token of raw.split(',')) {
+    const value = token.trim()
+    if (value && !seen.has(value)) {
+      seen.add(value)
+      list.push(value)
+    }
+  }
+  return list.join(',')
+}
 
 function parseNonNegativeInt(raw: string | null): string {
   if (!raw) {
@@ -99,6 +119,7 @@ export function parseVaultFilters(input: string | URLSearchParams): VaultFilters
   return {
     search: get('search'),
     category: get('category'),
+    categories: parseCategories(params.get('categories')),
     rarity: get('rarity'),
     collection: get('collection'),
     wear: get('wear'),
@@ -110,6 +131,7 @@ export function parseVaultFilters(input: string | URLSearchParams): VaultFilters
     inStock: ['1', 'true'].includes(get('in_stock')),
     intakeState,
     campaign: get('campaign'),
+    campaignApplied: ['1', 'true'].includes(get('campaign_applied')),
     sort,
     page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1,
     view,
@@ -121,6 +143,7 @@ export function vaultFiltersToSearch(filters: VaultFilters): URLSearchParams {
   const params = new URLSearchParams()
   if (filters.search.trim()) params.set('search', filters.search.trim())
   if (filters.category) params.set('category', filters.category)
+  if (filters.categories) params.set('categories', filters.categories)
   if (filters.rarity) params.set('rarity', filters.rarity)
   if (filters.collection) params.set('collection', filters.collection)
   if (filters.wear) params.set('wear', filters.wear)
@@ -131,7 +154,10 @@ export function vaultFiltersToSearch(filters: VaultFilters): URLSearchParams {
   if (filters.onlySale) params.set('only_sale', '1')
   if (filters.inStock) params.set('in_stock', '1')
   if (filters.intakeState) params.set('intake_state', filters.intakeState)
-  if (filters.campaign) params.set('campaign', filters.campaign)
+  if (filters.campaign) {
+    params.set('campaign', filters.campaign)
+    if (filters.campaignApplied) params.set('campaign_applied', '1')
+  }
   if (filters.sort !== DEFAULT_VAULT_FILTERS.sort) params.set('sort', filters.sort)
   if (filters.page > 1) params.set('page', String(filters.page))
   if (filters.view !== DEFAULT_VAULT_FILTERS.view) params.set('view', filters.view)
@@ -149,6 +175,7 @@ export function vaultFiltersToApiParams(filters: VaultFilters): VaultItemsParams
   }
   if (filters.search.trim()) params.search = filters.search.trim()
   if (filters.category) params.category = filters.category
+  if (filters.categories) params.categories = parseCategories(filters.categories)
   if (filters.rarity) params.rarity = filters.rarity
   if (filters.collection) params.collection = filters.collection
   if (filters.wear) params.wear = filters.wear
@@ -175,6 +202,7 @@ export function activeVaultFilterCount(filters: VaultFilters): number {
   let count = 0
   if (filters.search.trim()) count += 1
   if (filters.category) count += 1
+  if (filters.categories) count += 1
   if (filters.rarity) count += 1
   if (filters.collection) count += 1
   if (filters.wear) count += 1
@@ -208,7 +236,7 @@ export function applyCampaignFilter(
     | null
     | undefined,
 ): VaultFilters {
-  if (!filter) {
+  if (!filter || filters.campaignApplied) {
     return filters
   }
   const categories = filter.categories ?? []
@@ -216,6 +244,11 @@ export function applyCampaignFilter(
     filters.category ||
     filter.category ||
     (categories.length === 1 ? categories[0] : '')
+  const campaignCategories =
+    !filters.category && !filter.category && categories.length > 1
+      ? categories.join(',')
+      : ''
+  const categorySet = filters.categories || campaignCategories
   const collection = filters.collection || filter.collection || ''
   const priceMaxCents =
     filters.priceMaxCents ||
@@ -229,6 +262,7 @@ export function applyCampaignFilter(
   const onlySale = filters.onlySale || Boolean(filter.promo_only)
   if (
     category === filters.category &&
+    categorySet === filters.categories &&
     collection === filters.collection &&
     priceMaxCents === filters.priceMaxCents &&
     sort === filters.sort &&
@@ -239,9 +273,61 @@ export function applyCampaignFilter(
   return {
     ...filters,
     category,
+    categories: categorySet,
     collection,
     priceMaxCents,
     sort,
     onlySale,
   }
+}
+
+/**
+ * Removes a campaign context and only the values still equal to that
+ * campaign's filter defaults, preserving unrelated user filters such as
+ * search, rarity, wear, edition or a user-overridden category.
+ */
+export function clearCampaignFilter(
+  filters: VaultFilters,
+  filter:
+    | {
+        categories?: string[]
+        category?: string | null
+        collection?: string | null
+        promo_only?: boolean
+        max_price_cents?: number | null
+        sort?: string
+      }
+    | null
+    | undefined,
+): VaultFilters {
+  const next: VaultFilters = { ...filters, campaign: '', campaignApplied: false, page: 1 }
+  if (!filter) {
+    return next
+  }
+  const categories = filter.categories ?? []
+  const primaryCategory =
+    filter.category ?? (categories.length === 1 ? categories[0] : '')
+  if (primaryCategory && next.category === primaryCategory) {
+    next.category = ''
+  }
+  const campaignCategories = categories.length > 1 ? categories.join(',') : ''
+  if (campaignCategories && next.categories === campaignCategories) {
+    next.categories = ''
+  }
+  if (filter.collection && next.collection === filter.collection) {
+    next.collection = ''
+  }
+  if (
+    filter.max_price_cents != null &&
+    next.priceMaxCents === String(filter.max_price_cents)
+  ) {
+    next.priceMaxCents = ''
+  }
+  if (filter.sort && next.sort === filter.sort) {
+    next.sort = DEFAULT_VAULT_FILTERS.sort
+  }
+  if (filter.promo_only && next.onlySale) {
+    next.onlySale = false
+  }
+  return next
 }

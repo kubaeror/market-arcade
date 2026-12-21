@@ -85,7 +85,7 @@ export function DonutChart({
                 fill="#ffffff"
                 fontSize="11"
                 fontWeight="700"
-                fontFamily="JetBrains Mono Variable, monospace"
+                fontFamily="Inter Variable, Inter, sans-serif"
               >
                 {centerValue}
               </text>
@@ -95,9 +95,9 @@ export function DonutChart({
                 x="60"
                 y="72"
                 textAnchor="middle"
-                fill="#667085"
+                fill="#adaabb"
                 fontSize="7"
-                fontFamily="Space Grotesk Variable, sans-serif"
+                fontFamily="Inter Variable, Inter, sans-serif"
               >
                 {centerLabel}
               </text>

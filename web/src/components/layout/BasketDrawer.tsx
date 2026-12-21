@@ -143,7 +143,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
         width="md"
         title={
           <span className="flex items-center gap-2">
-            <ShoppingBasket className="size-4 text-cyan" aria-hidden /> Basket
+            <ShoppingBasket className="size-4 text-lavender-dim" aria-hidden /> Basket
             <span className="num text-xs text-text3">({basket.count}/10 legs)</span>
           </span>
         }
@@ -201,7 +201,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
             title="Your basket is empty"
             description="Add limit or market legs from any Market card or item ticket. Legs run strictly in order and can stop on first failure."
             action={
-              <Link to="/market" onClick={onClose} className="text-xs font-semibold text-cyan hover:underline">
+              <Link to="/market" onClick={onClose} className="text-xs font-semibold text-lavender-dim hover:underline">
                 Browse the Market
               </Link>
             }
@@ -259,7 +259,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                         <Link
                           to={`/market/${encodeURIComponent(item.sku)}`}
                           onClick={onClose}
-                          className="line-clamp-1 text-xs font-semibold text-text hover:text-cyan"
+                          className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender-dim"
                         >
                           {item.name}
                         </Link>
@@ -278,7 +278,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                           </IconButton>
                         )}
                       </div>
-                      <p className="num mt-0.5 text-[11px] text-cyan">{describeBasketLeg(item.leg)}</p>
+                      <p className="num mt-0.5 text-[11px] text-lavender-dim">{describeBasketLeg(item.leg)}</p>
                       <p className="num mt-0.5 truncate text-[10px] text-text3">{item.sku}</p>
                       {legPreview && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -352,8 +352,8 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
             })}
 
             {activePreview && (
-              <div className="rounded-card border border-cyan/25 bg-cyan/[0.04] p-3 text-xs">
-                <p className="micro-label mb-2 flex items-center gap-1.5 text-cyan">
+              <div className="rounded-card border border-purple/25 bg-purple/[0.04] p-3 text-xs">
+                <p className="micro-label mb-2 flex items-center gap-1.5 text-lavender-dim">
                   <ListChecks className="size-3.5" aria-hidden /> Sequential preview
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -411,7 +411,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                         <span className="min-w-0 flex-1 truncate text-text">
                           {meta?.name ?? leg.sku ?? leg.kind}
                         </span>
-                        <span className="num hidden text-[10px] text-cyan sm:inline">
+                        <span className="num hidden text-[10px] text-lavender-dim sm:inline">
                           {meta?.description ?? leg.kind}
                         </span>
                         <Badge
@@ -461,7 +461,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
               <li key={item.id} className="num flex gap-2 text-[11px]">
                 <span className="text-text3">{index + 1}.</span>
                 <span className="truncate text-text">{item.name}</span>
-                <span className="ml-auto shrink-0 text-cyan">{describeBasketLeg(item.leg)}</span>
+                <span className="ml-auto shrink-0 text-lavender-dim">{describeBasketLeg(item.leg)}</span>
               </li>
             ))}
           </ul>

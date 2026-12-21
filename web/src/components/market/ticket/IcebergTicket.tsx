@@ -54,7 +54,7 @@ export function IcebergTicket({
 
   return (
     <div className="space-y-3">
-      <div className="rounded-lg border border-cyan/25 bg-cyan/[0.05] px-2.5 py-2 text-[11px] leading-relaxed text-cyan">
+      <div className="rounded-lg border border-purple/35 bg-purple/10 px-2.5 py-2 text-[11px] leading-relaxed text-lavender-dim">
         Iceberg orders show only the visible tip on the public book. Hidden reserve refills the tip
         automatically as it fills; the full total quantity is escrowed up front.
       </div>
@@ -113,7 +113,7 @@ export function IcebergTicket({
         <div>
           <span className="mb-1 flex items-center justify-between text-[11px] font-medium text-text2">
             Visible tip quantity
-            <span className="num text-[10px] font-normal text-cyan">
+            <span className="num text-[10px] font-normal text-lavender-dim">
               {formatPercentBps(tipPctBps, { signed: false, decimals: 0 })} of total
             </span>
           </span>

@@ -75,7 +75,7 @@ export function PriceInput({
           placeholder="0.00"
           className={cn(
             'num h-10 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none transition-colors placeholder:text-text3 disabled:opacity-50',
-            error ? 'border-loss/60' : 'border-line focus:border-cyan/55',
+            error ? 'border-loss/60' : 'border-line focus:border-purple/60',
           )}
         />
       </div>
@@ -120,7 +120,7 @@ export function TextField({
         onChange={(event) => onChange(event.target.value)}
         className={cn(
           'num h-10 w-full rounded-control border bg-bg/70 px-3 text-sm text-text outline-none transition-colors placeholder:text-text3 disabled:opacity-50',
-          error ? 'border-loss/60' : 'border-line focus:border-cyan/55',
+          error ? 'border-loss/60' : 'border-line focus:border-purple/60',
         )}
       />
       <FieldError message={error} />
@@ -156,8 +156,8 @@ export function SideToggle({
               'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg font-display text-xs font-semibold transition-all',
               active
                 ? option === 'buy'
-                  ? 'bg-profit/16 text-profit shadow-[inset_0_0_0_1px_rgba(61,220,151,0.35)]'
-                  : 'bg-loss/16 text-loss shadow-[inset_0_0_0_1px_rgba(255,107,107,0.35)]'
+                  ? 'bg-profit/16 text-profit shadow-[inset_0_0_0_1px_rgba(38,255,133,0.35)]'
+                  : 'bg-loss/16 text-loss shadow-[inset_0_0_0_1px_rgba(240,95,117,0.35)]'
                 : 'text-text3 hover:text-text2',
             )}
           >
@@ -243,7 +243,7 @@ export function OwnedInstancesPicker({
                 : instances.filter((i) => !i.locked).map((i) => i.id),
             )
           }
-          className="text-[10px] font-semibold text-cyan hover:underline"
+          className="text-[10px] font-semibold text-lavender-dim hover:underline"
         >
           {selectedIds.length > 0 ? 'Clear' : 'Select all available'}
         </button>
@@ -255,7 +255,7 @@ export function OwnedInstancesPicker({
             className={cn(
               'flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] transition-colors',
               instance.locked ? 'cursor-not-allowed opacity-50' : 'hover:bg-white/5',
-              selected.has(instance.id) && 'bg-cyan/8',
+              selected.has(instance.id) && 'bg-purple/15',
             )}
           >
             <input
@@ -263,7 +263,7 @@ export function OwnedInstancesPicker({
               checked={selected.has(instance.id)}
               disabled={instance.locked}
               onChange={() => toggle(instance.id)}
-              className="size-3.5 accent-cyan"
+              className="size-3.5 accent-purple"
             />
             <span className="num min-w-0 flex-1 truncate text-text2" title={instance.id}>
               {instance.wearName ?? 'Variant'} · float {formatFloatMicro(instance.floatMicro)}
@@ -292,8 +292,8 @@ export function PreviewSection({
   empty?: boolean
 }) {
   return (
-    <div className="rounded-card border border-cyan/20 bg-cyan/[0.035] p-3">
-      <p className="micro-label mb-2 flex items-center gap-1.5 text-cyan">
+    <div className="rounded-card border border-purple/30 bg-purple/[0.07] p-3">
+      <p className="micro-label mb-2 flex items-center gap-1.5 text-lavender-dim">
         <Info className="size-3.5" aria-hidden /> {title}
       </p>
       {loading ? <SkeletonRows rows={4} /> : empty ? (
@@ -331,9 +331,9 @@ export function Metric({
             : tone === 'loss'
               ? 'text-loss'
               : tone === 'gold'
-                ? 'text-gold'
+                ? 'text-lavender'
                 : tone === 'cyan'
-                  ? 'text-cyan'
+                  ? 'text-lavender-dim'
                   : tone === 'warn'
                     ? 'text-warn'
                     : 'text-text',

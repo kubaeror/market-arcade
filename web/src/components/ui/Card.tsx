@@ -35,7 +35,7 @@ const PANEL_ACCENTS = {
   default: 'border-line',
   brand: 'border-purple/30',
   mint: 'border-mint/25',
-  gold: 'border-lavender-dim/25',
+  gold: 'border-lavender/25',
   cyan: 'border-lavender-dim/25',
 } as const
 
@@ -63,7 +63,13 @@ export function Panel({
               <span
                 className={cn(
                   'flex size-8 shrink-0 items-center justify-center rounded-[9px] border border-line bg-raised',
-                  tone === 'mint' ? 'text-mint' : tone === 'brand' ? 'text-lavender-dim' : 'text-text2',
+                  tone === 'mint'
+                    ? 'text-mint'
+                    : tone === 'brand' || tone === 'gold'
+                      ? 'text-lavender'
+                      : tone === 'cyan'
+                        ? 'text-lavender-dim'
+                        : 'text-text2',
                 )}
               >
                 {icon}

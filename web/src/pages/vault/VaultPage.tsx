@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, RotateCcw, SlidersHorizontal, Store } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
-import type { CampaignItemView, DealSectionView, VaultItemSummary } from '../../api/types'
+import type { CampaignItemView, VaultItemSummary } from '../../api/types'
 import { useVaultCart } from '../../context/VaultCartContext'
 import {
   useBootstrap,
@@ -21,9 +21,11 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { dealSectionsFromSources, vaultFallbackSlides } from '../../lib/storefrontData'
 import {
   activeVaultFilterCount,
   applyCampaignFilter,
+  clearCampaignFilter,
   DEFAULT_VAULT_FILTERS,
   parseVaultFilters,
   vaultFiltersToApiParams,
@@ -35,7 +37,7 @@ import { Drawer } from '../../components/ui/Drawer'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
-import { CampaignCarousel, type FallbackHeroSlide } from '../../components/storefront/CampaignCarousel'
+import { CampaignCarousel } from '../../components/storefront/CampaignCarousel'
 import { DealRow } from '../../components/storefront/DealRow'
 import { VaultBuyNowModal, type BuyNowTarget } from '../../components/vault/VaultBuyNowModal'
 import { VaultCampaignBanner } from '../../components/vault/VaultCampaignBanner'
@@ -79,9 +81,24 @@ export function VaultPage() {
     [parsedFilters, activeCampaign],
   )
 
+  // Serialize campaign-derived defaults into the URL once per CTA entry. The
+  // `campaign_applied` marker then keeps the URL authoritative so a filter the
+  // user explicitly clears is never silently re-seeded from campaign metadata.
+  useEffect(() => {
+    if (!activeCampaign || parsedFilters.campaignApplied) {
+      return
+    }
+    const effective = applyCampaignFilter(parsedFilters, activeCampaign.cta.filter)
+    const next = vaultFiltersToSearch({ ...effective, campaignApplied: true })
+    setSearchParams(next, { replace: true })
+  }, [activeCampaign, parsedFilters, searchParams, setSearchParams])
+
   const updateFilters = useCallback(
     (patch: Partial<VaultFilters>) => {
       const next: VaultFilters = { ...filters, ...patch }
+      if (patch.category !== undefined && patch.category !== '') {
+        next.categories = ''
+      }
       if (patch.page === undefined) {
         next.page = 1
       }
@@ -127,6 +144,16 @@ export function VaultPage() {
       { replace: true },
     )
   }
+  const clearCampaign = () => {
+    if (!activeCampaign) {
+      return
+    }
+    setSearchParams(
+      vaultFiltersToSearch(clearCampaignFilter(filters, activeCampaign.cta.filter)),
+      { replace: true },
+    )
+  }
+
   const openCart = () => window.dispatchEvent(new CustomEvent('vault:open-cart'))
   const openQuickBuy = (item: VaultItemSummary) => {
     if (maxOrderableQty(item) <= 0) {
@@ -150,63 +177,15 @@ export function VaultPage() {
   const watchPendingSku = toggleWatch.isPending ? toggleWatch.variables?.sku : undefined
   const saleItems = saleQuery.data?.items ?? []
 
-  const dealSections = useMemo<DealSectionView[]>(() => {
-    const apiSections = dealsQuery.data?.sections ?? []
-    if (apiSections.length > 0) {
-      return apiSections.filter((section) => section.items.length > 0)
-    }
-    return (campaignsQuery.data?.active ?? [])
-      .filter((campaign) => campaign.items.length > 0)
-      .map((campaign) => ({
-        id: `campaign:${campaign.id}`,
-        title: campaign.title,
-        subtitle: campaign.subtitle,
-        badge: campaign.badge,
-        kind: campaign.kind,
-        theme: campaign.theme,
-        accent: campaign.accent,
-        gradient: campaign.gradient,
-        campaign_id: campaign.id,
-        cta: campaign.cta,
-        items: campaign.items.slice(0, 8),
-        total: campaign.items.length,
-      }))
-  }, [dealsQuery.data?.sections, campaignsQuery.data?.active])
-
-  const fallbackItems = useMemo<CampaignItemView[]>(
-    () => dealSections.flatMap((section) => section.items).slice(0, 3),
-    [dealSections],
+  const dealSections = useMemo(
+    () =>
+      dealSectionsFromSources(
+        dealsQuery.data?.sections ?? [],
+        campaignsQuery.data?.active ?? [],
+      ),
+    [dealsQuery.data?.sections, campaignsQuery.data?.active],
   )
-
-  const fallbackSlides = useMemo<FallbackHeroSlide[]>(
-    () => [
-      {
-        id: 'vault-fallback-store',
-        eyebrow: 'THE HOUSE STOREFRONT',
-        title: 'Shop the Vault. Sell back in one click.',
-        subtitle:
-          'Live retail stock, limited-unit promos and dynamic buyback intake — all settled in Vault Balance with an atomically revalidated cart.',
-        badge: 'VAULT730',
-        ctaLabel: 'Browse sale shelf',
-        ctaLink: '/vault?only_sale=1&sort=discount',
-        items: fallbackItems,
-      },
-      {
-        id: 'vault-fallback-sell',
-        eyebrow: 'INSTANT BUYBACK',
-        title: 'Sell your skins to VAULT730.',
-        subtitle:
-          'Get a server-quoted buyback offer for unlocked inventory items, with live intake state, remaining stock caps and your daily quota shown upfront.',
-        badge: 'INSTANT SELL',
-        ctaLabel: 'Open inventory',
-        ctaLink: '/inventory',
-        accent: '#26ff85',
-        gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
-        items: fallbackItems,
-      },
-    ],
-    [fallbackItems],
-  )
+  const fallbackSlides = useMemo(() => vaultFallbackSlides(dealSections), [dealSections])
 
   const filterPanel = (
     <VaultFiltersPanel
@@ -244,7 +223,7 @@ export function VaultPage() {
         <VaultCampaignBanner
           campaign={activeCampaign}
           worldTimeMs={worldTimeMs}
-          onClear={resetFilters}
+          onClear={clearCampaign}
         />
       )}
 

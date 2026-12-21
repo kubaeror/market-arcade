@@ -150,6 +150,7 @@ export interface TapeParams {
 export interface VaultItemsParams extends QueryParams {
   search?: string
   category?: string
+  categories?: string
   rarity?: string
   collection?: string
   wear?: string

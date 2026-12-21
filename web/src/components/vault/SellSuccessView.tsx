@@ -32,7 +32,7 @@ export function SellSuccessView({
             </div>
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Vault Balance after</p>
-              <p className="num mt-0.5 font-semibold text-gold">
+              <p className="num mt-0.5 font-semibold text-lavender">
                 {formatUsd(success.balance_after_cents)}
               </p>
             </div>
@@ -56,7 +56,7 @@ export function SellSuccessView({
           <Link
             to="/inventory"
             onClick={onClose}
-            className="inline-flex text-xs font-semibold text-gold hover:underline"
+            className="inline-flex text-xs font-semibold text-lavender hover:underline"
           >
             Back to inventory
           </Link>

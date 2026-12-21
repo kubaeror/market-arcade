@@ -130,7 +130,7 @@ export function OfflineReportSummaryContent({
                     <p className="text-[10px] text-text3">Market</p>
                     <p className="num text-text2">
                       {balancesBefore ? formatUsd(balancesBefore.market_cents) : '—'} →{' '}
-                      <span className="font-semibold text-cyan">
+                      <span className="font-semibold text-lavender-dim">
                         {formatUsd(balancesAfter.market_cents)}
                       </span>
                     </p>
@@ -139,7 +139,7 @@ export function OfflineReportSummaryContent({
                     <p className="text-[10px] text-text3">Vault</p>
                     <p className="num text-text2">
                       {balancesBefore ? formatUsd(balancesBefore.vault_cents) : '—'} →{' '}
-                      <span className="font-semibold text-gold">
+                      <span className="font-semibold text-lavender">
                         {formatUsd(balancesAfter.vault_cents)}
                       </span>
                     </p>
@@ -189,7 +189,7 @@ export function OfflineReportSummaryContent({
                 key={issue}
                 to={`/news?tab=gazette&issue=${issue}`}
                 onClick={dismiss}
-                className="inline-flex items-center gap-1 rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[10px] text-gold hover:border-gold/60"
+                className="inline-flex items-center gap-1 rounded-full border border-lavender/30 bg-lavender/10 px-2 py-0.5 text-[10px] text-lavender hover:border-lavender/60"
               >
                 New Gazette #{issue} <ArrowRight className="size-2.5" aria-hidden />
               </Link>
@@ -226,11 +226,11 @@ export function OfflineReportSummaryContent({
                 <ul className="space-y-1.5 text-xs text-text2">
                   {headlines.slice(0, showDetails ? 20 : 5).map((headline, index) => (
                     <li key={headline.id ?? index} className="flex gap-2">
-                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-gold" aria-hidden />
+                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-lavender" aria-hidden />
                       <Link
                         to={`/news?article=${encodeURIComponent(headline.id)}`}
                         onClick={dismiss}
-                        className="hover:text-cyan"
+                        className="hover:text-lavender-dim"
                       >
                         {headline.headline}
                         <span className="num ml-1 text-[10px] text-text3">
@@ -276,7 +276,7 @@ function Stat({
   return (
     <div className="rounded-card border border-line bg-raised/35 px-3 py-2">
       <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
-      <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'cyan' ? 'text-cyan' : 'text-text')}>
+      <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'cyan' ? 'text-lavender-dim' : 'text-text')}>
         {value}
       </p>
     </div>

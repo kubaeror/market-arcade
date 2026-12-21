@@ -22,12 +22,12 @@ export function PriceStatsPanel({ item }: { item: MarketItemSummary & { stats?: 
     { label: 'Last trade', value: item.last_price_cents != null ? formatUsd(item.last_price_cents) : '—' },
     {
       label: 'Steam ref (simulated)',
-      value: <span className="text-cyan">{formatUsd(item.reference_price_cents)}</span>,
+      value: <span className="text-lavender-dim">{formatUsd(item.reference_price_cents)}</span>,
     },
     {
       label: 'Fair Value Mark',
       value: (
-        <span className="text-cyan">
+        <span className="text-lavender-dim">
           {formatUsd(item.fvm_cents)}{' '}
           <span className="text-[10px] font-normal text-text3">
             conf {formatRateBps(item.confidence_bps, 0)}
@@ -143,7 +143,7 @@ export function ConsensusWidget({ consensus }: { consensus: ConsensusSnapshot })
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-lg border border-line bg-bg/40 p-2.5">
           <p className="text-[10px] tracking-wide text-text3 uppercase">Median target</p>
-          <p className="num mt-1 text-base font-semibold text-cyan">
+          <p className="num mt-1 text-base font-semibold text-lavender-dim">
             {formatUsd(consensus.median_target_cents)}
           </p>
         </div>

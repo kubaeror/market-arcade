@@ -6,7 +6,7 @@ import { useInventoryList } from '../../hooks/inventoryQueries'
 import { sellCandidateFromInventory } from '../../lib/sell'
 import { Modal } from '../ui/Modal'
 import { SkeletonRows } from '../ui/Skeleton'
-import { EmptyState } from '../ui/States'
+import { EmptyState, ErrorState } from '../ui/States'
 import { Button } from '../ui/Button'
 import { SellToVaultModal } from '../vault/SellToVaultModal'
 
@@ -36,7 +36,35 @@ export function InstantSellModal({ open, onClose }: { open: boolean; onClose: ()
     )
   }
 
-  if (open && !inventory.isLoading && candidates.length === 0) {
+  if (open && inventory.isError && candidates.length === 0) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title={
+          <span className="flex items-center gap-2">
+            <Zap className="size-4 fill-current text-mint" aria-hidden /> Instant Sell
+          </span>
+        }
+        description="Could not load your inventory for a buyback quote."
+        size="lg"
+        footer={
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        }
+      >
+        <ErrorState
+          error={inventory.error}
+          title="Could not load your inventory"
+          onRetry={() => void inventory.refetch()}
+          compact
+        />
+      </Modal>
+    )
+  }
+
+  if (open && !inventory.isLoading && !inventory.isError && candidates.length === 0) {
     return (
       <Modal
         open={open}

@@ -297,7 +297,7 @@ export function NewProfileModal({
                           {formatUsd(entry.starting_market_cents)}
                         </p>
                       </div>
-                      <div className="rounded-lg border border-gold/25 bg-gold/[0.05] px-2 py-1.5">
+                      <div className="rounded-lg border border-lavender/25 bg-lavender/[0.05] px-2 py-1.5">
                         <p className="text-[9px] tracking-wide text-lavender-dim/80 uppercase">Vault start</p>
                         <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">
                           {formatUsd(entry.starting_vault_cents)}

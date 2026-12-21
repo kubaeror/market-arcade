@@ -35,7 +35,7 @@ export function Select({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className={cn(
-          'w-full appearance-none rounded-control border border-line bg-bg/70 pr-8 pl-3 text-text outline-none transition-colors focus:border-cyan/50',
+          'w-full appearance-none rounded-control border border-line bg-bg/70 pr-8 pl-3 text-text outline-none transition-colors focus:border-purple/60',
           size === 'sm' ? 'h-8 text-xs' : 'h-10 text-sm',
           className,
         )}

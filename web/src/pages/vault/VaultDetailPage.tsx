@@ -240,15 +240,15 @@ export function VaultDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
-        <Link to="/vault" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-gold">
+        <Link to="/vault" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> VAULT730
         </Link>
         <ChevronRight className="size-3" aria-hidden />
         <Link
           to={`/vault?category=${encodeURIComponent(detail.category)}`}
-          className="transition-colors hover:text-gold"
+          className="transition-colors hover:text-lavender"
         >
           {detail.category_name}
         </Link>
@@ -257,7 +257,7 @@ export function VaultDetailPage() {
             <ChevronRight className="size-3" aria-hidden />
             <Link
               to={`/vault?collection=${encodeURIComponent(detail.collection ?? '')}`}
-              className="transition-colors hover:text-gold"
+              className="transition-colors hover:text-lavender"
             >
               {detail.collection_name}
             </Link>
@@ -266,7 +266,7 @@ export function VaultDetailPage() {
         <ChevronRight className="size-3" aria-hidden />
         <span className="max-w-[260px] truncate text-text2">{detail.name}</span>
         <Button
-          variant="secondary"
+          variant="primary"
           size="sm"
           className="ml-auto"
           onClick={() => window.dispatchEvent(new CustomEvent('vault:open-cart'))}
@@ -304,8 +304,9 @@ export function VaultDetailPage() {
             <Panel
               title="Available unique instances"
               subtitle="Each instance is a separate retail item with its own float, pattern, stickers and price"
+              tone="brand"
               action={
-                <Badge tone="gold">
+                <Badge tone="brand">
                   {detail.instances.length} available
                 </Badge>
               }
@@ -323,6 +324,7 @@ export function VaultDetailPage() {
             title="Vault price history"
             subtitle="Sale, buyback and FVM points against the simulated Steam reference"
             icon={<History className="size-4" />}
+            tone="brand"
             action={
               <Badge tone="neutral">
                 {detail.history.length} point{detail.history.length === 1 ? '' : 's'}
@@ -339,7 +341,7 @@ export function VaultDetailPage() {
           <VaultRecentTradesPanel trades={detail.recent_trades} />
         </div>
 
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-[120px]">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-[112px]">
           <VaultDetailSidePanels
             detail={detail}
             quota={quota}

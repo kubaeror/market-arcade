@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PromoCampaignView } from '../../api/types'
 import { CampaignCarousel } from './CampaignCarousel'
@@ -70,6 +70,10 @@ function campaign(overrides: Partial<PromoCampaignView> = {}): PromoCampaignView
 }
 
 describe('CampaignCarousel', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('renders server campaign copy, montage items, chips and CTA', async () => {
     const onShop = vi.fn()
     const onViewItem = vi.fn()
@@ -137,6 +141,44 @@ describe('CampaignCarousel', () => {
     expect(screen.getByRole('button', { name: /Browse knives/i })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Next campaign' }))
     expect(screen.getByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+  })
+
+  it('offers an explicit Pause/Play autoplay control (WCAG 2.2.2)', () => {
+    vi.useFakeTimers()
+    render(
+      <CampaignCarousel
+        campaigns={[
+          campaign(),
+          campaign({
+            id: 'camp_2',
+            title: 'Knife & Glove Deals',
+            subtitle: 'High-tier knives and gloves up to -40%.',
+          }),
+        ]}
+        worldTimeMs={1_000}
+        fallback={[]}
+        onShop={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+
+    const pauseButton = screen.getByRole('button', { name: 'Pause carousel autoplay' })
+    expect(pauseButton).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(pauseButton)
+    expect(
+      screen.getByRole('button', { name: 'Play carousel autoplay' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    act(() => {
+      vi.advanceTimersByTime(7_000)
+    })
+    expect(screen.getByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play carousel autoplay' }))
+    act(() => {
+      vi.advanceTimersByTime(7_000)
+    })
+    expect(screen.getByRole('heading', { name: 'Knife & Glove Deals' })).toBeInTheDocument()
   })
 
   it('uses fallback slides when no campaign is active', () => {

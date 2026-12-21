@@ -61,7 +61,7 @@ export function OperatorKeyModal({
               submit()
             }
           }}
-          className="num h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-gold/60"
+          className="num h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-lavender/60"
         />
       </label>
     </Modal>

@@ -40,8 +40,8 @@ export function WatchlistButton({
         'inline-flex items-center justify-center gap-1.5 rounded-full border transition-all duration-150 disabled:opacity-50',
         withLabel ? 'h-9 px-3 text-xs font-medium' : size === 'sm' ? 'size-7' : 'size-9',
         watched
-          ? 'border-gold/45 bg-gold/15 text-gold'
-          : 'border-line bg-black/35 text-text2 hover:border-gold/40 hover:text-gold',
+          ? 'border-lavender/45 bg-lavender/15 text-lavender'
+          : 'border-line bg-black/35 text-text2 hover:border-lavender/40 hover:text-lavender',
         className,
       )}
     >

@@ -54,44 +54,47 @@ export function OrderTicket({
 
   return (
     <section
-      className="panel-surface overflow-hidden"
+      className="overflow-hidden rounded-panel border border-line bg-surface shadow-card"
       aria-label="Order ticket"
       data-testid="order-ticket"
     >
-      <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-raised/30 px-4 py-3">
         <div>
-          <h2 className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight">
-            <Zap className="size-4 text-cyan" aria-hidden /> Order ticket
+          <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-white">
+            <span className="flex size-6 items-center justify-center rounded-lg border border-mint/30 bg-mint/10">
+              <Zap className="size-3.5 text-mint" aria-hidden />
+            </span>
+            Order ticket
           </h2>
-          <p className="mt-0.5 text-[11px] text-text3">
+          <p className="mt-1 text-[11px] text-text3">
             Server-matched · preview before submit · fees and locks shown upfront
           </p>
         </div>
-        <Badge tone={item.stackable ? 'neutral' : 'cyan'}>
+        <Badge tone={item.stackable ? 'neutral' : 'lavender'}>
           {item.stackable ? 'Stackable' : 'Unique instances'}
         </Badge>
       </header>
 
       <div className="space-y-3 p-3.5">
-        <div className="flex items-center justify-between gap-2 rounded-control border border-line bg-bg/45 px-3 py-2 text-[11px]">
-          <span className="text-text3">
-            Bid{' '}
-            <span className={cn('num font-semibold', bestBidCents != null ? 'text-profit' : 'text-text3')}>
+        <div className="grid grid-cols-3 gap-2 text-[11px]">
+          <div className="rounded-lg border border-line bg-canvas/50 px-2.5 py-2">
+            <p className="text-[9px] font-semibold tracking-wide text-text3 uppercase">Bid</p>
+            <p className={cn('num mt-0.5 font-semibold', bestBidCents != null ? 'text-mint' : 'text-text3')}>
               {bestBidCents != null ? formatUsd(bestBidCents) : '—'}
-            </span>
-          </span>
-          <span className="text-text3">
-            Ask{' '}
-            <span className={cn('num font-semibold', bestAskCents != null ? 'text-loss' : 'text-text3')}>
+            </p>
+          </div>
+          <div className="rounded-lg border border-line bg-canvas/50 px-2.5 py-2">
+            <p className="text-[9px] font-semibold tracking-wide text-text3 uppercase">Ask</p>
+            <p className={cn('num mt-0.5 font-semibold', bestAskCents != null ? 'text-loss' : 'text-text3')}>
               {bestAskCents != null ? formatUsd(bestAskCents) : '—'}
-            </span>
-          </span>
-          <span className="text-text3">
-            Last{' '}
-            <span className="num font-semibold text-text2">
+            </p>
+          </div>
+          <div className="rounded-lg border border-line bg-canvas/50 px-2.5 py-2">
+            <p className="text-[9px] font-semibold tracking-wide text-text3 uppercase">Last</p>
+            <p className="num mt-0.5 font-semibold text-text2">
               {lastCents != null ? formatUsd(lastCents) : '—'}
-            </span>
-          </span>
+            </p>
+          </div>
         </div>
 
         <SideToggle side={side} onChange={setSide} />
@@ -137,7 +140,7 @@ export function OrderTicket({
               ),
             },
           ]}
-          className="rounded-control border border-line bg-bg/50 p-1"
+          className="rounded-control border border-line bg-canvas/50 p-1"
         />
 
         {mode === 'limit' && (

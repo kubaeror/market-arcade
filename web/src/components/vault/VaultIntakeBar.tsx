@@ -38,7 +38,7 @@ export function VaultIntakeBar({
     >
       <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center">
         <div className="flex shrink-0 items-center gap-2">
-          <span className="flex size-7 items-center justify-center rounded-lg border border-gold/30 bg-gold/10 text-gold">
+          <span className="flex size-7 items-center justify-center rounded-lg border border-lavender/30 bg-lavender/10 text-lavender">
             <Activity className="size-3.5" aria-hidden />
           </span>
           <div className="leading-tight">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, ChevronLeft, ChevronRight, Flame, Timer, Zap } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, Flame, Pause, Play, Timer, Zap } from 'lucide-react'
 
 import type { CampaignItemView, PromoCampaignView } from '../../api/types'
 import { cn } from '../../lib/cn'
@@ -108,7 +108,8 @@ export interface CampaignCarouselProps {
  * CS.MONEY-style full-width gradient hero carousel driven by real campaign
  * data: eyebrow/badge, headline, subtitle, countdown/stock chips, white CTA
  * pill and a right-hand montage of real campaign item images. Autoplay pauses
- * on hover/focus and is disabled for reduced-motion users.
+ * on hover/focus, has an explicit Pause/Play control (WCAG 2.2.2) and is
+ * disabled for reduced-motion users.
  */
 export function CampaignCarousel({
   campaigns,
@@ -129,7 +130,8 @@ export function CampaignCarousel({
   }, [campaigns, fallback])
 
   const [index, setIndex] = useState(0)
-  const [paused, setPaused] = useState(false)
+  const [userPaused, setUserPaused] = useState(false)
+  const [hoverPaused, setHoverPaused] = useState(false)
   const count = slides.length
 
   useEffect(() => {
@@ -139,7 +141,7 @@ export function CampaignCarousel({
   }, [index, count])
 
   useEffect(() => {
-    if (count <= 1 || paused) {
+    if (count <= 1 || userPaused || hoverPaused) {
       return
     }
     const reduced =
@@ -150,7 +152,7 @@ export function CampaignCarousel({
     }
     const timer = window.setInterval(() => setIndex((value) => (value + 1) % count), 6_500)
     return () => window.clearInterval(timer)
-  }, [count, paused])
+  }, [count, userPaused, hoverPaused])
 
   if (loading && count === 0) {
     return <Skeleton className="h-[300px] w-full rounded-[16px] md:h-[360px]" />
@@ -169,10 +171,10 @@ export function CampaignCarousel({
     <section aria-roledescription="carousel" aria-label={ariaLabel}>
       <div
         className="relative overflow-hidden rounded-[16px] border border-white/10 shadow-pop"
-        onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => setPaused(false)}
-        onFocus={() => setPaused(true)}
-        onBlur={() => setPaused(false)}
+        onMouseEnter={() => setHoverPaused(true)}
+        onMouseLeave={() => setHoverPaused(false)}
+        onFocus={() => setHoverPaused(true)}
+        onBlur={() => setHoverPaused(false)}
       >
         <div
           key={slide.id}
@@ -287,22 +289,38 @@ export function CampaignCarousel({
       </div>
 
       {count > 1 && (
-        <div className="mt-3 flex items-center justify-center gap-1.5" role="group" aria-label="Choose campaign slide">
-          {slides.map((entry, slideIndex) => (
-            <button
-              key={entry.id}
-              type="button"
-              aria-label={`Show campaign ${slideIndex + 1}: ${entry.title}`}
-              aria-current={slideIndex === safeIndex}
-              onClick={() => setIndex(slideIndex)}
-              className={cn(
-                'h-1.5 rounded-full transition-all',
-                slideIndex === safeIndex
-                  ? 'w-6 bg-lavender-dim'
-                  : 'w-1.5 bg-white/25 hover:bg-white/45',
-              )}
-            />
-          ))}
+        <div className="mt-3 flex items-center justify-center gap-2">
+          <div className="flex items-center gap-1.5" role="group" aria-label="Choose campaign slide">
+            {slides.map((entry, slideIndex) => (
+              <button
+                key={entry.id}
+                type="button"
+                aria-label={`Show campaign ${slideIndex + 1}: ${entry.title}`}
+                aria-current={slideIndex === safeIndex}
+                onClick={() => setIndex(slideIndex)}
+                className={cn(
+                  'h-1.5 rounded-full transition-all',
+                  slideIndex === safeIndex
+                    ? 'w-6 bg-lavender-dim'
+                    : 'w-1.5 bg-white/25 hover:bg-white/45',
+                )}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label={userPaused ? 'Play carousel autoplay' : 'Pause carousel autoplay'}
+            aria-pressed={userPaused}
+            onClick={() => setUserPaused((value) => !value)}
+            className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface/80 px-2.5 text-[10px] font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-white"
+          >
+            {userPaused ? (
+              <Play className="size-3" aria-hidden />
+            ) : (
+              <Pause className="size-3" aria-hidden />
+            )}
+            {userPaused ? 'Play' : 'Pause'}
+          </button>
         </div>
       )}
     </section>

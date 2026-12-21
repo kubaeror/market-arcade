@@ -4,8 +4,6 @@ import { useNavigate } from 'react-router-dom'
 import { errorMessage, isApiError } from '../../api/client'
 import type {
   ActiveProfileSummary,
-  CampaignItemView,
-  DealSectionView,
   ProfileSummary,
   SelectSessionResponse,
 } from '../../api/types'
@@ -20,10 +18,15 @@ import { useVaultCampaigns, useVaultDeals } from '../../hooks/vaultQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatUsd } from '../../lib/format'
 import { removeString, writeString } from '../../lib/storage'
+import {
+  dealSectionsFromSources,
+  landingFallbackSlides,
+  worldCatalogStats,
+} from '../../lib/storefrontData'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
-import { CampaignCarousel, type FallbackHeroSlide } from '../../components/storefront/CampaignCarousel'
+import { CampaignCarousel } from '../../components/storefront/CampaignCarousel'
 import { DealRow } from '../../components/storefront/DealRow'
 import { NewProfileModal, type NewProfilePayload } from './NewProfileModal'
 import { OperatorKeyModal } from './OperatorKeyModal'
@@ -31,6 +34,7 @@ import { SwitchProfileModal } from './SwitchProfileModal'
 import { LandingHeader } from './landing/LandingHeader'
 import { LandingSearch } from './landing/LandingSearch'
 import { TraderPickerSection } from './TraderPickerSection'
+import { InstantSellModal } from '../../components/layout/InstantSellModal'
 
 const PENDING_PATH_KEY = 'vault_pending_path'
 
@@ -42,7 +46,7 @@ function scrollToSection(id: string) {
   const reduced =
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  node.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+  node.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
 }
 
 export function ProfilePickerPage() {
@@ -66,6 +70,7 @@ export function ProfilePickerPage() {
     error: string | null
   } | null>(null)
   const [operatorOpen, setOperatorOpen] = useState(false)
+  const [instantSellOpen, setInstantSellOpen] = useState(false)
 
   const activeSession = profiles.data
     ? profiles.data.active_session
@@ -241,77 +246,21 @@ export function ProfilePickerPage() {
           .join(' ')}`
       : 'Create your first profile to enter the world. Each difficulty starts with its own Market and Vault balances.'
 
-  const fallbackItems = useMemo<CampaignItemView[]>(
-    () => dealsQuery.data?.sections.flatMap((section) => section.items).slice(0, 3) ?? [],
-    [dealsQuery.data?.sections],
+  const dealSections = useMemo(
+    () =>
+      dealSectionsFromSources(
+        dealsQuery.data?.sections ?? [],
+        campaignsQuery.data?.active ?? [],
+      ),
+    [dealsQuery.data?.sections, campaignsQuery.data?.active],
   )
-
-  const fallbackSlides = useMemo<FallbackHeroSlide[]>(
-    () => [
-      {
-        id: 'fallback-storefront',
-        eyebrow: 'THE VAULT730 SKIN MARKET',
-        title: 'Buy, sell and trade CS2 skins.',
-        subtitle:
-          'One living player-driven economy: a real order book on the Market, daily Vault markdowns and instant buyback quotes. Pick a trader to enter.',
-        badge: 'LIVE WORLD',
-        ctaLabel: 'Play now',
-        ctaLink: '/market',
-        items: fallbackItems,
-      },
-      {
-        id: 'fallback-vault',
-        eyebrow: 'VAULT730 STOREFRONT',
-        title: 'Daily deals. Instant buyback.',
-        subtitle:
-          'Shop limited-stock promos from the house storefront and sell skins back for Vault Balance whenever intake is open.',
-        badge: 'UP TO -65%',
-        ctaLabel: 'Shop VAULT730',
-        ctaLink: '/vault?promo_only=true&sort=discount',
-        accent: '#26ff85',
-        gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
-        items: fallbackItems,
-      },
-    ],
-    [fallbackItems],
-  )
-
-  const dealSections = useMemo<DealSectionView[]>(() => {
-    const apiSections = dealsQuery.data?.sections ?? []
-    if (apiSections.length > 0) {
-      return apiSections.filter((section) => section.items.length > 0)
-    }
-    return (campaignsQuery.data?.active ?? [])
-      .filter((campaign) => campaign.items.length > 0)
-      .map((campaign) => ({
-        id: `campaign:${campaign.id}`,
-        title: campaign.title,
-        subtitle: campaign.subtitle,
-        badge: campaign.badge,
-        kind: campaign.kind,
-        theme: campaign.theme,
-        accent: campaign.accent,
-        gradient: campaign.gradient,
-        campaign_id: campaign.id,
-        cta: campaign.cta,
-        items: campaign.items.slice(0, 8),
-        total: campaign.items.length,
-      }))
-  }, [dealsQuery.data?.sections, campaignsQuery.data?.active])
+  const fallbackSlides = useMemo(() => landingFallbackSlides(dealSections), [dealSections])
 
   const leadingSections = dealSections.slice(0, 3)
   const trailingSections = dealSections.slice(3)
   const campaignList = campaignsQuery.data?.active ?? []
 
-  const stats = bootstrap.data
-    ? [
-        { label: 'Catalog SKUs', value: bootstrap.data.catalog_counts.skus.toLocaleString('en-US') },
-        { label: 'Base items', value: bootstrap.data.catalog_counts.base_items.toLocaleString('en-US') },
-        { label: 'Categories', value: bootstrap.data.catalog_counts.categories.toLocaleString('en-US') },
-        { label: 'Contacts', value: bootstrap.data.content_counts.contacts.toLocaleString('en-US') },
-        { label: 'Quest contracts', value: bootstrap.data.content_counts.quests.toLocaleString('en-US') },
-      ]
-    : []
+  const stats = worldCatalogStats(bootstrap.data)
 
   return (
     <div className="min-h-screen bg-bg">
@@ -320,7 +269,7 @@ export function ProfilePickerPage() {
         onNav={scrollToSection}
         onInstantSell={() => {
           if (activeSession) {
-            navigate('/market')
+            setInstantSellOpen(true)
           } else {
             scrollToSection('profiles')
           }
@@ -446,6 +395,7 @@ export function ProfilePickerPage() {
         error={createProfile.error}
         onClose={() => {
           if (!createProfile.isPending) {
+            removeString(PENDING_PATH_KEY, 'session')
             setNewOpen(false)
             createProfile.reset()
           }
@@ -472,6 +422,7 @@ export function ProfilePickerPage() {
         onClose={() => setOperatorOpen(false)}
         onStore={storeOperatorKey}
       />
+      <InstantSellModal open={instantSellOpen} onClose={() => setInstantSellOpen(false)} />
     </div>
   )
 }

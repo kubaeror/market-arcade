@@ -54,21 +54,21 @@ export function OfflineReportModal({
         <Link
           to="/news?tab=tape"
           onClick={dismiss}
-          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
         >
           <Radio className="size-3.5" aria-hidden /> Go to Tape
         </Link>
         <Link
           to="/news"
           onClick={dismiss}
-          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
         >
           <Newspaper className="size-3.5" aria-hidden /> Newsroom
         </Link>
         <Link
           to="/market"
           onClick={dismiss}
-          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
           title="Open Market to review your watchlist"
         >
           <Wallet className="size-3.5" aria-hidden /> Watchlist / Market

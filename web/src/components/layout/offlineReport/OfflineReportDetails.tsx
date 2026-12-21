@@ -52,7 +52,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                     </THead>
                     <TBody>
                       {fills.map((fill, index) => (
-                        <TR key={`${fill.tape_id}-${index}`} className={cn(fill.big_print && 'bg-gold/[0.05]')}>
+                        <TR key={`${fill.tape_id}-${index}`} className={cn(fill.big_print && 'bg-lavender/[0.05]')}>
                           <TD className="num whitespace-nowrap text-[10px] text-text3">
                             {formatWorldTime(fill.at_ms)}
                           </TD>
@@ -110,8 +110,8 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                 )}
 
                 {watchlistAlerts.length > 0 && (
-                  <section className="rounded-card border border-cyan/25 bg-cyan/[0.04] p-3">
-                    <p className="micro-label mb-2 text-cyan">Watchlist alerts</p>
+                  <section className="rounded-card border border-purple/25 bg-purple/[0.04] p-3">
+                    <p className="micro-label mb-2 text-lavender-dim">Watchlist alerts</p>
                     <ul className="space-y-1.5 text-[11px] text-text2">
                       {watchlistAlerts.map((alert) => (
                         <li key={alert.id}>

@@ -41,7 +41,7 @@ function DepthRow({
       <span className="num relative z-10 flex items-center gap-1 text-text2">
         {own && (
           <span
-            className="size-1.5 rounded-full bg-gold shadow-[0_0_6px_#806cf5]"
+            className="size-1.5 rounded-full bg-lavender shadow-[0_0_6px_#806cf5]"
             title={`Your quantity on this level: ${formatQty(level.own_qty)}`}
           />
         )}
@@ -163,19 +163,19 @@ export function OrderBookPanel({ sku }: { sku: string }) {
           )}
 
           {book.own_orders.length > 0 && (
-            <div className="rounded-lg border border-gold/25 bg-gold/[0.04] p-2.5">
-              <p className="micro-label mb-1.5 flex items-center gap-1.5 text-gold">
-                <span className="size-1.5 rounded-full bg-gold" aria-hidden /> Your resting orders
+            <div className="rounded-lg border border-lavender/25 bg-lavender/[0.04] p-2.5">
+              <p className="micro-label mb-1.5 flex items-center gap-1.5 text-lavender">
+                <span className="size-1.5 rounded-full bg-lavender" aria-hidden /> Your resting orders
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {book.own_orders.map((order) => (
                   <span
                     key={order.id}
-                    className="num rounded-md border border-gold/25 bg-black/20 px-2 py-1 text-[10px] text-text2"
+                    className="num rounded-md border border-lavender/25 bg-black/20 px-2 py-1 text-[10px] text-text2"
                   >
                     {order.side.toUpperCase()} {formatQty(order.remaining_qty)} @{' '}
                     {order.price_cents != null ? formatUsd(order.price_cents) : 'MKT'}
-                    <span className="ml-1 text-gold">{order.status}</span>
+                    <span className="ml-1 text-lavender">{order.status}</span>
                   </span>
                 ))}
               </div>
@@ -184,10 +184,10 @@ export function OrderBookPanel({ sku }: { sku: string }) {
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[10px] text-text3">
             <span className="num">
-              Reference <span className="text-cyan">{formatUsd(book.reference_price_cents)}</span>
+              Reference <span className="text-lavender-dim">{formatUsd(book.reference_price_cents)}</span>
             </span>
             <span className="num">
-              FVM <span className="text-cyan">{formatUsd(book.fvm_cents)}</span>
+              FVM <span className="text-lavender-dim">{formatUsd(book.fvm_cents)}</span>
             </span>
             <span className="num">rev {book.revision}</span>
           </div>
