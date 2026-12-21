@@ -4,7 +4,9 @@ import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Category } from '../../api/types'
 import {
   COLLECTION_OPTIONS,
+  EDITION_OPTIONS,
   RARITY_OPTIONS,
+  WEAR_OPTIONS,
 } from '../../lib/catalogFacets'
 import { SOURCE_LABELS } from '../../lib/inventory'
 import {
@@ -91,6 +93,10 @@ export function InventoryFilterDrawer({
       category: DEFAULT_INVENTORY_FILTERS.category,
       rarity: DEFAULT_INVENTORY_FILTERS.rarity,
       collection: DEFAULT_INVENTORY_FILTERS.collection,
+      wear: DEFAULT_INVENTORY_FILTERS.wear,
+      edition: DEFAULT_INVENTORY_FILTERS.edition,
+      floatMinMicro: DEFAULT_INVENTORY_FILTERS.floatMinMicro,
+      floatMaxMicro: DEFAULT_INVENTORY_FILTERS.floatMaxMicro,
       status: DEFAULT_INVENTORY_FILTERS.status,
       source: DEFAULT_INVENTORY_FILTERS.source,
       kind: DEFAULT_INVENTORY_FILTERS.kind,
@@ -180,6 +186,84 @@ export function InventoryFilterDrawer({
                   label: option.label,
                 })),
               ]}
+            />
+          </div>
+          <div>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Wear / exterior
+            </span>
+            <Select
+              aria-label="Wear filter"
+              size="sm"
+              value={filters.wear}
+              onChange={(value) => onChange({ wear: value })}
+              options={[
+                { value: '', label: 'Any exterior' },
+                ...WEAR_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+              ]}
+            />
+          </div>
+          <div>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Edition / quality
+            </span>
+            <Select
+              aria-label="Edition filter"
+              size="sm"
+              value={filters.edition}
+              onChange={(value) => onChange({ edition: value })}
+              options={[
+                { value: '', label: 'Any edition' },
+                ...EDITION_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+              ]}
+            />
+          </div>
+          <div>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Float min (0–1)
+            </span>
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label="Float min"
+              value={filters.floatMinMicro ? (Number(filters.floatMinMicro) / 1_000_000).toString() : ''}
+              placeholder="0.0000"
+              onChange={(event) => {
+                const parsed = Number.parseFloat(event.target.value)
+                onChange({
+                  floatMinMicro:
+                    event.target.value.trim() === ''
+                      ? ''
+                      : Number.isFinite(parsed) && parsed >= 0
+                        ? String(Math.round(parsed * 1_000_000))
+                        : filters.floatMinMicro,
+                })
+              }}
+              className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
+            />
+          </div>
+          <div>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Float max (0–1)
+            </span>
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label="Float max"
+              value={filters.floatMaxMicro ? (Number(filters.floatMaxMicro) / 1_000_000).toString() : ''}
+              placeholder="1.0000"
+              onChange={(event) => {
+                const parsed = Number.parseFloat(event.target.value)
+                onChange({
+                  floatMaxMicro:
+                    event.target.value.trim() === ''
+                      ? ''
+                      : Number.isFinite(parsed) && parsed >= 0
+                        ? String(Math.round(parsed * 1_000_000))
+                        : filters.floatMaxMicro,
+                })
+              }}
+              className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
             />
           </div>
           <div>

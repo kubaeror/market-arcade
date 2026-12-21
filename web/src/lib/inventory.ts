@@ -10,6 +10,12 @@ export type InventoryChipId =
   | 'cases_capsules'
   | 'keys'
   | 'stickers'
+  | 'charms'
+  | 'agents'
+  | 'music_kits'
+  | 'pins'
+  | 'patches'
+  | 'graffiti'
   | 'trade_up_eligible'
   | 'locked'
   | 'listed'
@@ -33,6 +39,12 @@ export const INVENTORY_CHIPS: InventoryChipDef[] = [
   },
   { id: 'keys', label: 'Keys', title: 'Keys (category: Keys)' },
   { id: 'stickers', label: 'Stickers', title: 'Stickers (category: Stickers)' },
+  { id: 'charms', label: 'Charms', title: 'Charms (category: Charms)' },
+  { id: 'agents', label: 'Agents', title: 'Agents (category: Agents)' },
+  { id: 'music_kits', label: 'Music Kits', title: 'Music Kits (category: Music Kits)' },
+  { id: 'pins', label: 'Pins', title: 'Pins (category: Pins)' },
+  { id: 'patches', label: 'Patches', title: 'Patches (category: Patches)' },
+  { id: 'graffiti', label: 'Graffiti', title: 'Graffiti (category: Graffiti)' },
   {
     id: 'trade_up_eligible',
     label: 'Trade-up eligible',
@@ -159,6 +171,18 @@ export function itemMatchesChip(
       return item.category === 'keys'
     case 'stickers':
       return item.category === 'stickers'
+    case 'charms':
+      return item.category === 'charms'
+    case 'agents':
+      return item.category === 'agents'
+    case 'music_kits':
+      return item.category === 'music_kits'
+    case 'pins':
+      return item.category === 'pins'
+    case 'patches':
+      return item.category === 'patches'
+    case 'graffiti':
+      return item.category === 'graffiti'
     case 'trade_up_eligible':
       return isTradeUpEligible(item)
     case 'locked':

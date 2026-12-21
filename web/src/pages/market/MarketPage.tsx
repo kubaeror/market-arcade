@@ -22,6 +22,7 @@ import { Drawer } from '../../components/ui/Drawer'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/ToastContext'
+import { MarketHero } from '../../components/market/MarketHero'
 import { MarketPulseBar } from '../../components/market/MarketPulseBar'
 import { FilterPanel } from '../../components/market/FilterPanel'
 import { MarketCard, MarketListRow } from '../../components/market/MarketCard'
@@ -148,10 +149,11 @@ export function MarketPage() {
 
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
-      <MarketPulseBar />
+      <MarketHero total={total > 0 ? total : undefined} />
+      <MarketPulseBar compact />
 
       <div className="flex items-start gap-4">
-        <aside className="hidden w-60 shrink-0 lg:block" aria-label="Market filters">
+        <aside className="hidden w-[250px] shrink-0 lg:block" aria-label="Market filters">
           <div className="sticky top-[112px] max-h-[calc(100vh-128px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
             {filterPanel}
           </div>
@@ -174,8 +176,8 @@ export function MarketPage() {
           />
 
           {itemsQuery.isLoading && !itemsQuery.data ? (
-            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-              {Array.from({ length: 10 }).map((_, index) => (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6">
+              {Array.from({ length: 12 }).map((_, index) => (
                 <SkeletonCard key={index} />
               ))}
             </div>
@@ -211,7 +213,7 @@ export function MarketPage() {
           ) : filters.view === 'grid' ? (
             <div
               className={cn(
-                'grid grid-cols-1 gap-3 transition-opacity min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
+                'grid grid-cols-2 gap-2.5 transition-opacity sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6',
                 itemsQuery.isFetching && 'opacity-75',
               )}
               data-testid="market-grid"

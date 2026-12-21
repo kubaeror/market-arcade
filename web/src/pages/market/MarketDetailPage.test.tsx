@@ -1,0 +1,297 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { MarketItemDetail, MarketItemSummary } from '../../api/types'
+import { BasketProvider } from '../../context/BasketContext'
+import { ToastProvider } from '../../components/ui/ToastProvider'
+import { MarketDetailPage } from './MarketDetailPage'
+
+const SKU = 'skin-x_fn_stattrak'
+
+const summary: MarketItemSummary = {
+  sku: SKU,
+  base_id: 'skin-x',
+  name: 'AK-47 | Test Skin',
+  base_name: 'AK-47 | Test Skin',
+  category: 'rifles',
+  category_name: 'Rifles',
+  rarity: 'rarity_legendary_weapon',
+  rarity_name: 'Classified',
+  rarity_color: '#d32ce6',
+  collection: 'collection-set-test',
+  collection_name: 'Test Collection',
+  wear: 'fn',
+  wear_name: 'Factory New',
+  edition: 'stattrak',
+  kind: 'unique_skin_variant',
+  stackable: false,
+  image: 'skin-x.png',
+  liquidity_tier: 'high',
+  tags: [],
+  provenance_class: 'none',
+  provenance_eligible: true,
+  min_float_micro: 0,
+  max_float_micro: 100_000,
+  seed_price_cents: 10_000,
+  reference_price_cents: 10_000,
+  fvm_cents: 9_900,
+  confidence_bps: 9_000,
+  last_price_cents: 9_800,
+  best_bid_cents: 9_400,
+  best_ask_cents: 9_500,
+  mid_cents: 9_450,
+  spread_bps: 100,
+  change_24h_bps: 120,
+  change_7d_bps: 400,
+  volume_24h_qty: 12,
+  volume_24h_gross_cents: 114_000,
+  sparkline: [9_200, 9_500],
+  discount_vs_reference_bps: 500,
+  demand: { score_bps: 10_000, label: 'steady' },
+  preview_float_micro: 42_000,
+  preview_wear: 'fn',
+  preview_edition: 'stattrak',
+  preview_stickers: [
+    { slot: 0, sticker_sku: 'sticker-34_stack', name: 'Sticker | Banana', image: 'sticker-34.png', value_cents: 33 },
+  ],
+  delivery_lock_ms: 1_800_000,
+  promo_purchase: false,
+}
+
+const detail: MarketItemDetail = {
+  ...summary,
+  description: 'A test skin description.',
+  variants: [
+    {
+      sku: SKU,
+      name: 'AK-47 | Test Skin (Factory New)',
+      wear: 'fn',
+      edition: 'stattrak',
+      image: 'skin-x.png',
+      seed_price_cents: 10_000,
+      reference_price_cents: 10_000,
+      fvm_cents: 9_900,
+      last_price_cents: 9_800,
+      best_bid_cents: 9_400,
+      best_ask_cents: 9_500,
+      provenance_eligible: true,
+    },
+    {
+      sku: 'skin-x_ft_normal',
+      name: 'AK-47 | Test Skin (Field-Tested)',
+      wear: 'ft',
+      edition: 'normal',
+      image: 'skin-x.png',
+      seed_price_cents: 6_000,
+      reference_price_cents: 6_000,
+      fvm_cents: 5_900,
+      last_price_cents: null,
+      best_bid_cents: null,
+      best_ask_cents: null,
+      provenance_eligible: true,
+    },
+  ],
+  recent_trades: [],
+  stats: {
+    sku: SKU,
+    seed_price_cents: 10_000,
+    reference_price_cents: 10_000,
+    fvm_cents: 9_900,
+    confidence_bps: 9_000,
+    best_bid_cents: 9_400,
+    best_ask_cents: 9_500,
+    mid_cents: 9_450,
+    spread_bps: 100,
+    last_price_cents: 9_800,
+    change_24h_bps: 120,
+    change_7d_bps: 400,
+    volume_24h_qty: 12,
+    volume_24h_gross_cents: 114_000,
+    sparkline: [9_200, 9_500],
+    high_24h_cents: 9_900,
+    low_24h_cents: 9_000,
+    liquidity_tier: 'high',
+  },
+  consensus: null,
+  revision: 3,
+  world_time_ms: 1_766_210_000_000,
+}
+
+const other: MarketItemSummary = {
+  ...summary,
+  sku: 'skin-y_ft_normal',
+  name: 'AK-47 | Similar Skin',
+  best_ask_cents: 7_000,
+  reference_price_cents: 8_000,
+  discount_vs_reference_bps: 1_250,
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) } as Response
+}
+
+function stubApi() {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.startsWith(`/api/market/items/${SKU}/candles`)) {
+      return jsonResponse({
+        sku: SKU,
+        interval: '5m',
+        tick_ms: 300_000,
+        items: [],
+        reference_price_cents: 10_000,
+        fvm_cents: 9_900,
+        world_time_ms: 1_766_210_000_000,
+      })
+    }
+    if (url.startsWith(`/api/market/items/${SKU}/book`)) {
+      return jsonResponse({
+        sku: SKU,
+        bids: [{ price_cents: 9_400, qty: 2, order_count: 1, cumulative_qty: 2, own_qty: 0 }],
+        asks: [{ price_cents: 9_500, qty: 1, order_count: 1, cumulative_qty: 1, own_qty: 0 }],
+        best_bid_cents: 9_400,
+        best_ask_cents: 9_500,
+        mid_cents: 9_450,
+        spread_bps: 100,
+        last_price_cents: 9_800,
+        reference_price_cents: 10_000,
+        fvm_cents: 9_900,
+        own_orders: [],
+        revision: 3,
+        world_time_ms: 1_766_210_000_000,
+      })
+    }
+    if (url.startsWith(`/api/market/items/${SKU}/trades`)) {
+      return jsonResponse({ items: [], total: 0, next_cursor: null, revision: 3, world_time_ms: 1_766_210_000_000 })
+    }
+    if (url.startsWith(`/api/market/items/${SKU}`)) {
+      return jsonResponse(detail)
+    }
+    if (url.startsWith('/api/market/items')) {
+      return jsonResponse({
+        items: [other],
+        total: 1,
+        page: 1,
+        per_page: 9,
+        total_pages: 1,
+        revision: 3,
+        world_time_ms: 1_766_210_000_000,
+      })
+    }
+    if (url.startsWith('/api/watchlist')) {
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+    }
+    if (url.startsWith('/api/world/status')) {
+      return jsonResponse({
+        world_time_ms: 1_766_210_000_000,
+        revision: 3,
+        server_time_ms: 1_766_210_000_000,
+        active_session: null,
+        active_profile_id: null,
+        active_profile_name: null,
+        speed: 1,
+        session_ended_at_ms: null,
+        catching_up: false,
+        ticks_processed: 0,
+        catalog_version: '1.0.0',
+        content_version: '1.0.0',
+        last_catchup: null,
+        week_index: 1,
+        day_index: 1,
+        active_event_kinds: [],
+        active_events: [],
+        macro_state: {},
+        macro_modifiers: {},
+        catchup_progress: null,
+        regime: 'calm',
+        regime_probabilities_bps: {},
+        index_summary: {
+          index_value_micros: 1_000_000_000,
+          change_24h_bps: 0,
+          change_7d_bps: 0,
+          breadth_bps: 5000,
+          volume_gross_cents: 0,
+          regime: 'calm',
+        },
+      })
+    }
+    return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+  })
+}
+
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <BasketProvider profileId="p_0001">
+          <MemoryRouter initialEntries={[`/market/${SKU}`]}>
+            <Routes>
+              <Route path="/market/:sku" element={<MarketDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </BasketProvider>
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
+}
+
+describe('MarketDetailPage CS.MONEY layout', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('renders the large hero, preview attributes, variants, actions, chart and similar items', async () => {
+    stubApi()
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
+    expect(screen.getByText(/Below Steam/)).toBeInTheDocument()
+    expect(screen.getByText(/\+5\.00%/)).toBeInTheDocument()
+    expect(screen.getAllByText('$95.00').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('Steam reference')).toBeInTheDocument()
+    expect(screen.getByText('0.0420')).toBeInTheDocument()
+    expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
+    expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole('link', { name: /Trade/ })).toHaveAttribute(
+      'href',
+      '/trade?search=AK-47%20%7C%20Test%20Skin',
+    )
+    expect(screen.getAllByRole('button', { name: 'Add to basket' })[0]).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'My orders' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /FT/ })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Similar items' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /View.*AK-47 \| Similar Skin/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()
+  })
+
+  it('keeps the order ticket visible by default and moves book/trades/stats into tabs below', async () => {
+    stubApi()
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByTestId('order-ticket')).toBeVisible()
+    expect(
+      screen.queryByText('Aggregated top levels · public iceberg tips only'),
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Order book' }))
+    expect(
+      await screen.findByText('Aggregated top levels · public iceberg tips only'),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Recent trades' }))
+    expect(
+      await screen.findByText('Public Global Tape prints for this SKU (newest first)'),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Stats & demand' }))
+    await waitFor(() => expect(screen.getByText('24h range')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('tab', { name: 'Order ticket' }))
+    expect(screen.getByTestId('order-ticket')).toBeVisible()
+  })
+})

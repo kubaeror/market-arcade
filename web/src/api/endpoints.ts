@@ -140,6 +140,8 @@ export interface MarketItemsParams extends QueryParams {
   float_max_micro?: number
   only_discounted?: boolean
   only_with_orders?: boolean
+  only_listed?: boolean
+  has_ask?: boolean
   sort?: string
   page?: number
   per_page?: number
@@ -168,6 +170,8 @@ export interface VaultItemsParams extends QueryParams {
   max_price_cents?: number
   min_discount_bps?: number
   only_sale?: boolean
+  below_steam?: boolean
+  only_promo?: boolean
   in_stock?: boolean
   intake_state?: string
   sort?: string
@@ -216,6 +220,10 @@ export interface InventoryParams extends QueryParams {
   min_value_cents?: number
   max_value_cents?: number
   has_stickers?: boolean
+  wear?: string
+  edition?: string
+  float_min_micro?: number
+  float_max_micro?: number
 }
 
 export const worldApi = {

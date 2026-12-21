@@ -187,6 +187,38 @@ describe('inventory chips and tiles', () => {
     expect(applyInventoryChips(entries, ['sell_candidates', 'high_value']).map((entry) => entry.id)).toEqual(['inst_3'])
   })
 
+  it('supports new dynamic category chips for charms, agents, music kits, pins, patches and graffiti', () => {
+    const cats: Array<[string, string]> = [
+      ['charms', 'Charm | Test'],
+      ['agents', 'Agent | Test'],
+      ['music_kits', 'Music Kit | Test'],
+      ['pins', 'Pin | Test'],
+      ['patches', 'Patch | Test'],
+      ['graffiti', 'Sealed Graffiti | Test'],
+    ]
+    const entries = cats.map(([category, name], index) =>
+      item({
+        id: `stk_${index}`,
+        instance_id: null,
+        stack_id: `stk_${index}`,
+        sku: `${category}-test_stack`,
+        name,
+        category,
+        category_name: category,
+        kind: 'stack',
+        qty: 1,
+        float_micro: null,
+        wear: null,
+        edition: null,
+      }),
+    )
+    for (const [category] of cats) {
+      const matched = applyInventoryChips(entries, [category as never])
+      expect(matched).toHaveLength(1)
+      expect(matched[0].category).toBe(category)
+    }
+  })
+
   it('builds stack tiles and collapses identical unique instances into a bundle', () => {
     const stack = item({
       kind: 'stack',

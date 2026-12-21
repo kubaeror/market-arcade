@@ -1,0 +1,408 @@
+import type { KeyboardEvent, ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { Check, Lock, Maximize2, Star } from 'lucide-react'
+
+import type { StickerPreview } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { formatPercentBps, formatUsd } from '../../lib/format'
+import type { SkinCardData } from '../../lib/skinCard'
+import { formatTradeLockRemaining, tradeVariantLine } from '../../lib/trade'
+import { ItemImage } from '../ui/ItemImage'
+
+export type SkinCardMode = 'trade' | 'market' | 'vault' | 'inventory'
+
+export interface SkinCardProps {
+  mode: SkinCardMode
+  item: SkinCardData
+  selected?: boolean
+  disabled?: boolean
+  worldTimeMs?: number
+  onToggle?: () => void
+  href?: string
+  openLabel?: string
+  onOpen?: () => void
+  checkbox?: boolean
+  bulkMode?: boolean
+  leadingControl?: ReactNode
+  imageTopRight?: ReactNode
+  lockLabelOverride?: string | null
+  statusLabel?: string | null
+  promoBadge?: ReactNode
+  topBadges?: ReactNode
+  cornerActions?: ReactNode
+  onInspect?: () => void
+  onInspectLabel?: string
+  favorite?: boolean
+  onToggleFavorite?: () => void
+  footer?: ReactNode
+  belowPrice?: ReactNode
+  priceText?: string
+  priceCaption?: string
+  priceSuffix?: ReactNode
+  meta?: ReactNode
+  variantLineOverride?: string
+  variantExtra?: string | null
+  showSteamLine?: boolean
+  cardClassName?: string
+  testId?: string
+  onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void
+  tabIndex?: number
+  children?: ReactNode
+}
+
+const MODE_TEST_IDS: Record<SkinCardMode, string> = {
+  trade: 'trade-item-card',
+  market: 'market-card',
+  vault: 'vault-card',
+  inventory: 'inventory-tile',
+}
+
+function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
+  if (stickers.length === 0) {
+    return null
+  }
+  const visible = stickers.slice(0, 5)
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      {visible.map((sticker) => (
+        <span
+          key={`${sticker.slot}:${sticker.sticker_sku}`}
+          title={sticker.name}
+          className="flex size-[22px] shrink-0 items-center justify-center rounded-[5px] border border-line bg-canvas/70 p-0.5"
+        >
+          {sticker.image ? (
+            <img
+              src={`/images/${encodeURIComponent(sticker.image)}`}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="max-h-full max-w-full object-contain"
+            />
+          ) : (
+            <span className="text-[9px] font-bold text-text3" aria-hidden>
+              S
+            </span>
+          )}
+        </span>
+      ))}
+      {stickers.length > visible.length && (
+        <span className="num text-[10px] text-text3">+{stickers.length - visible.length}</span>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Shared CS.MONEY-style skin card used by Trade, Market, VAULT730 and
+ * Inventory. One visual contract everywhere: `#282633` surface, 9px radius,
+ * 8px padding, lavender hover border, 4:3 image, 2-line name, compact variant
+ * line (`ST / FN / 0.0673` or `×N`), bold price and Below Steam badge.
+ */
+export function SkinCard({
+  mode,
+  item,
+  selected = false,
+  disabled = false,
+  worldTimeMs = 0,
+  onToggle,
+  href,
+  openLabel,
+  onOpen,
+  checkbox = false,
+  bulkMode = false,
+  leadingControl,
+  imageTopRight,
+  lockLabelOverride,
+  statusLabel,
+  promoBadge,
+  topBadges,
+  cornerActions,
+  onInspect,
+  onInspectLabel,
+  favorite = false,
+  onToggleFavorite,
+  footer,
+  belowPrice,
+  priceText,
+  priceCaption,
+  priceSuffix,
+  meta,
+  variantLineOverride,
+  variantExtra,
+  showSteamLine = mode !== 'inventory',
+  cardClassName,
+  testId,
+  onKeyDown,
+  tabIndex,
+  children,
+}: SkinCardProps) {
+  const remainingLock =
+    item.unlock_at_ms != null && worldTimeMs > 0
+      ? formatTradeLockRemaining(item.unlock_at_ms, worldTimeMs)
+      : ''
+  const autoLockLabel =
+    remainingLock ||
+    (item.locked ? 'Locked' : item.status === 'listed' ? 'Listed' : '')
+  const lockLabel = lockLabelOverride !== undefined ? lockLabelOverride : autoLockLabel
+  const variant =
+    variantLineOverride ??
+    tradeVariantLine({
+      kind: item.kind,
+      edition: item.edition,
+      wear: item.wear,
+      float_micro: item.float_micro,
+      qty: item.qty,
+    })
+  const discount = item.discount_vs_reference_bps ?? 0
+  const below = Boolean(
+    item.below_steam &&
+      item.reference_price_cents != null &&
+      item.price_cents < item.reference_price_cents,
+  )
+  const referenceDiffers =
+    item.reference_price_cents != null && item.reference_price_cents !== item.price_cents
+  const above =
+    referenceDiffers && !below && (item.reference_price_cents ?? 0) < item.price_cents
+  const price = priceText ?? formatUsd(item.price_cents)
+  const accessibleAction = selected ? 'Remove' : 'Add'
+  const isDisabled = disabled || Boolean(item.locked) || item.status === 'listed'
+
+  const cardBody = (
+    <>
+      <div className="flex min-h-[22px] items-center justify-between gap-1">
+        <div className="flex min-w-0 items-center gap-1">
+          {leadingControl && <span className="size-4 shrink-0" aria-hidden />}
+          {(checkbox || bulkMode) && (
+            <span
+              aria-hidden
+              data-testid={mode === 'trade' ? 'trade-card-checkbox' : 'skin-card-checkbox'}
+              className={cn(
+                'flex size-3.5 shrink-0 items-center justify-center rounded border',
+                selected
+                  ? 'border-purple-strong bg-purple-strong text-white'
+                  : 'border-line-strong bg-bg/70',
+              )}
+            >
+              {selected && <Check className="size-2.5" strokeWidth={3} />}
+            </span>
+          )}
+          <StickerRow stickers={item.stickers} />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {lockLabel && (
+            <span
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/80 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-text2"
+              aria-label={`Trade locked: ${lockLabel}`}
+            >
+              <Lock className="size-2.5" aria-hidden /> {lockLabel}
+            </span>
+          )}
+          {selected && (
+            <span
+              className="flex size-4 items-center justify-center rounded-full bg-purple-strong text-white"
+              aria-hidden
+            >
+              <Check className="size-2.5" strokeWidth={3} />
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div
+        className="relative mt-1 flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[6px]"
+        style={{
+          background: `radial-gradient(90% 80% at 50% 35%, ${item.rarity_color}24, rgba(28,26,36,0.7) 75%)`,
+        }}
+      >
+        {promoBadge && (
+          <span className="pointer-events-none absolute top-1.5 left-1.5 z-10">{promoBadge}</span>
+        )}
+        {topBadges && (
+          <span className="pointer-events-none absolute inset-x-1.5 top-1.5 z-10 flex flex-col items-start gap-1">
+            {topBadges}
+          </span>
+        )}
+        {imageTopRight && (
+          <span className="pointer-events-none absolute top-1.5 right-1.5 z-10">{imageTopRight}</span>
+        )}
+        <ItemImage
+          image={item.image}
+          alt={item.name}
+          className="size-full p-1.5"
+          imgClassName="group-hover:scale-[1.06]"
+          glowColor={item.rarity_color}
+        />
+      </div>
+
+      <div className="mt-1.5 min-w-0">
+        <p
+          className="line-clamp-2 min-h-[2.1em] text-[13px] leading-[1.08] font-semibold text-white"
+          title={item.name}
+        >
+          {item.name}
+        </p>
+        <p className="num mt-1 truncate text-[10px] font-medium tracking-wide text-text3 uppercase">
+          {variant}
+          {variantExtra ? ` · ${variantExtra}` : ''}
+          {item.pattern_tier ? ` · ${item.pattern_tier.replace(/_/g, ' ')}` : ''}
+        </p>
+        {statusLabel && (
+          <p className="mt-0.5 text-[10px] text-warn capitalize">{statusLabel}</p>
+        )}
+      </div>
+
+      <div className="mt-1.5 flex items-end justify-between gap-1">
+        <div className="min-w-0">
+          <p className="num text-[16px] leading-none font-bold tracking-tight text-white">
+            {price} {priceSuffix}
+          </p>
+          {priceCaption && (
+            <p className="mt-1 text-[10px] leading-none text-text3">{priceCaption}</p>
+          )}
+          {belowPrice}
+          {showSteamLine && (
+            <div className="mt-1 flex min-h-[14px] flex-wrap items-center gap-1">
+              {below ? (
+                <span className="num text-[10px] leading-none font-semibold text-mint">
+                  Below Steam
+                  {discount > 0
+                    ? ` · -${formatPercentBps(discount, { signed: false, decimals: 1 })}`
+                    : ''}
+                </span>
+              ) : above ? (
+                <span className="num text-[10px] leading-none font-semibold text-text2">
+                  +{formatPercentBps(Math.abs(discount), { signed: false, decimals: 1 })} over
+                  Steam
+                </span>
+              ) : null}
+              {referenceDiffers && (
+                <span
+                  className={cn(
+                    'num text-[10px] leading-none text-text3',
+                    below && 'line-through decoration-text3/60',
+                  )}
+                >
+                  Steam {formatUsd(item.reference_price_cents!)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        {meta && <div className="shrink-0 text-right text-[10px] leading-tight text-text3">{meta}</div>}
+      </div>
+    </>
+  )
+
+  const mainClass = cn(
+    'relative flex w-full min-w-0 flex-col text-left outline-none',
+    isDisabled ? 'cursor-not-allowed' : 'cursor-pointer',
+  )
+  const interactiveDisabled = Boolean(onToggle && isDisabled)
+
+  let main: ReactNode
+  if (onToggle && mode !== 'market' && mode !== 'vault') {
+    main = (
+      <button
+        type="button"
+        aria-pressed={selected}
+        disabled={interactiveDisabled}
+        onClick={onToggle}
+        className={mainClass}
+      >
+        <span className="sr-only">{accessibleAction} </span>
+        {cardBody}
+      </button>
+    )
+  } else if (href) {
+    main = (
+      <Link to={href} className={mainClass}>
+        <span className="sr-only">View </span>
+        {cardBody}
+      </Link>
+    )
+  } else if (onOpen) {
+    main = (
+      <button type="button" onClick={onOpen} className={mainClass}>
+        <span className="sr-only">{openLabel ?? `Open ${item.name} details`} </span>
+        {cardBody}
+      </button>
+    )
+  } else {
+    main = <div className={mainClass}>{cardBody}</div>
+  }
+
+  return (
+    <article
+      className={cn(
+        'group relative flex flex-col rounded-[9px] border bg-surface p-2 transition-all duration-150',
+        selected
+          ? 'border-purple shadow-[0_0_0_1px_rgba(128,108,245,0.65)]'
+          : 'border-line hover:border-lavender-dim/55 hover:shadow-card',
+        isDisabled && mode === 'trade' && 'opacity-55',
+        cardClassName,
+      )}
+      data-testid={testId ?? MODE_TEST_IDS[mode]}
+      data-mode={mode}
+      data-sku={item.sku}
+      data-kind={item.kind}
+      data-instance-id={item.instance_id ?? undefined}
+      tabIndex={tabIndex}
+      onKeyDown={onKeyDown}
+    >
+      {main}
+
+      {leadingControl && (
+        <div className="absolute top-2 left-2 z-20" data-no-open>
+          {leadingControl}
+        </div>
+      )}
+
+      {(cornerActions || onInspect || onToggleFavorite) && (
+        <div className="absolute top-[30px] right-1 z-10 flex flex-col gap-1">
+          {cornerActions}
+          {onInspect && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                onInspect()
+              }}
+              aria-label={onInspectLabel ?? `Inspect ${item.name}`}
+              title="Inspect item"
+              className="flex size-6 items-center justify-center rounded-md border border-line bg-canvas/85 text-text2 transition-colors hover:border-lavender-dim/60 hover:text-lavender"
+            >
+              <Maximize2 className="size-3" aria-hidden />
+            </button>
+          )}
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                onToggleFavorite()
+              }}
+              aria-label={
+                favorite
+                  ? `Remove ${item.name} from favorites`
+                  : `Add ${item.name} to favorites`
+              }
+              aria-pressed={favorite}
+              title={favorite ? 'Remove from favorites' : 'Add to favorites'}
+              className={cn(
+                'flex size-6 items-center justify-center rounded-md border bg-canvas/85 transition-colors',
+                favorite
+                  ? 'border-warn/50 text-warn'
+                  : 'border-line text-text2 hover:border-warn/50 hover:text-warn',
+              )}
+            >
+              <Star className="size-3" fill={favorite ? 'currentColor' : 'none'} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+
+      {footer && <div className="mt-2">{footer}</div>}
+      {children}
+    </article>
+  )
+}

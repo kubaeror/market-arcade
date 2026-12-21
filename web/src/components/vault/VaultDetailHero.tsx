@@ -13,6 +13,7 @@ import type { PromoView, VaultItemDetail } from '../../api/types'
 import { cn } from '../../lib/cn'
 import {
   formatDiscountBps,
+  formatFloatMicro,
   formatPercentBps,
   formatQty,
   formatRateBps,
@@ -118,6 +119,7 @@ export function VaultDetailHero({
           <div className="flex flex-wrap items-center gap-2">
             <RarityPill label={detail.rarity_name} color={detail.rarity_color} />
             <Badge tone="neutral">{detail.category_name}</Badge>
+            {detail.collection_name && <Badge tone="outline">{detail.collection_name}</Badge>}
             <IntakeStateBadge state={detail.intake_state} scope="SKU" />
             <IntakeStateBadge state={detail.category_state} scope="Category" />
             <Badge
@@ -140,6 +142,41 @@ export function VaultDetailHero({
                 {detail.name}
               </h1>
               {variantLine && <p className="mt-1 text-xs text-text2">{variantLine}</p>}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
+                {(detail.preview_wear ?? detail.wear) && (
+                  <span className="rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
+                    Wear <span className="text-text2">{(detail.preview_wear ?? detail.wear)?.toUpperCase()}</span>
+                  </span>
+                )}
+                {detail.preview_float_micro != null && (
+                  <span className="num rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
+                    Float <span className="text-text2">{formatFloatMicro(detail.preview_float_micro)}</span>
+                  </span>
+                )}
+                {(detail.preview_edition ?? detail.edition) && (
+                  <span className="rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
+                    Edition <span className="text-text2">{detail.preview_edition ?? detail.edition}</span>
+                  </span>
+                )}
+                {(detail.preview_stickers?.length ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
+                    {(detail.preview_stickers ?? []).slice(0, 4).map((sticker) => (
+                      <span key={`${sticker.slot}:${sticker.sticker_sku}`} title={sticker.name}>
+                        {sticker.image ? (
+                          <img
+                            src={`/images/${encodeURIComponent(sticker.image)}`}
+                            alt=""
+                            loading="lazy"
+                            className="size-4 object-contain"
+                          />
+                        ) : (
+                          <span className="text-[9px]">S</span>
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
             </div>
             <WatchlistButton
               sku={detail.sku}
@@ -284,18 +321,30 @@ export function VaultDetailHero({
                   <Button variant="primary" size="md" disabled={soldOut} onClick={onBuyStackNow}>
                     {soldOut ? 'Sold out' : `Buy now · ${formatUsd(detail.sale_cents * effectiveQty)}`}
                   </Button>
+                  <Link
+                    to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
+                    className="inline-flex h-10 items-center rounded-control border border-line bg-raised px-3 text-xs font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
+                  >
+                    Trade
+                  </Link>
                 </div>
               </div>
             </div>
           ) : (
             <div className="mt-4 flex flex-wrap items-center gap-2 rounded-card border border-line bg-bg/40 p-3 text-xs text-text2">
-              <span>
+              <span className="min-w-0 flex-1">
                 <span className="num font-semibold text-text">
                   {detail.instances.length}
                 </span>{' '}
                 unique instance{detail.instances.length === 1 ? '' : 's'} in retail stock —
                 choose float, pattern and stickers in the list below.
               </span>
+              <Link
+                to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
+                className="inline-flex h-9 shrink-0 items-center rounded-control border border-line bg-raised px-3 text-xs font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
+              >
+                Trade
+              </Link>
             </div>
           )}
 

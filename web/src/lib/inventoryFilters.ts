@@ -14,6 +14,10 @@ export interface InventoryViewFilters {
   category: string
   rarity: string
   collection: string
+  wear: string
+  edition: string
+  floatMinMicro: string
+  floatMaxMicro: string
   status: string
   source: string
   kind: string
@@ -65,6 +69,10 @@ export const DEFAULT_INVENTORY_FILTERS: InventoryViewFilters = {
   category: '',
   rarity: '',
   collection: '',
+  wear: '',
+  edition: '',
+  floatMinMicro: '',
+  floatMaxMicro: '',
   status: '',
   source: '',
   kind: '',
@@ -106,6 +114,10 @@ export function parseInventoryFilters(input: string | URLSearchParams): Inventor
     category: get('category'),
     rarity: get('rarity'),
     collection: get('collection'),
+    wear: get('wear'),
+    edition: get('edition'),
+    floatMinMicro: parseIntString(get('float_min_micro')),
+    floatMaxMicro: parseIntString(get('float_max_micro')),
     status: ['available', 'locked', 'listed'].includes(get('status')) ? get('status') : '',
     source: get('source'),
     kind: ['instance', 'stack'].includes(get('kind')) ? get('kind') : '',
@@ -127,6 +139,10 @@ export function inventoryFiltersToSearch(filters: InventoryViewFilters): URLSear
   if (filters.category) params.set('category', filters.category)
   if (filters.rarity) params.set('rarity', filters.rarity)
   if (filters.collection) params.set('collection', filters.collection)
+  if (filters.wear) params.set('wear', filters.wear)
+  if (filters.edition) params.set('edition', filters.edition)
+  if (filters.floatMinMicro) params.set('float_min_micro', filters.floatMinMicro)
+  if (filters.floatMaxMicro) params.set('float_max_micro', filters.floatMaxMicro)
   if (filters.status) params.set('status', filters.status)
   if (filters.source) params.set('source', filters.source)
   if (filters.kind) params.set('kind', filters.kind)
@@ -149,6 +165,12 @@ export function inventoryFiltersToApiParams(filters: InventoryViewFilters): Inve
   if (filters.category) params.category = filters.category
   if (filters.rarity) params.rarity = filters.rarity
   if (filters.collection) params.collection = filters.collection
+  if (filters.wear) params.wear = filters.wear
+  if (filters.edition) params.edition = filters.edition
+  const fmin = Number.parseInt(filters.floatMinMicro, 10)
+  const fmax = Number.parseInt(filters.floatMaxMicro, 10)
+  if (filters.floatMinMicro !== '' && Number.isFinite(fmin) && fmin >= 0) params.float_min_micro = fmin
+  if (filters.floatMaxMicro !== '' && Number.isFinite(fmax) && fmax >= 0) params.float_max_micro = fmax
   if (filters.status) params.status = filters.status
   if (filters.source) params.source = filters.source
   if (filters.kind) params.kind = filters.kind
@@ -171,6 +193,10 @@ export function activeInventoryFilterCount(filters: InventoryViewFilters): numbe
   if (filters.category) count += 1
   if (filters.rarity) count += 1
   if (filters.collection) count += 1
+  if (filters.wear) count += 1
+  if (filters.edition) count += 1
+  if (filters.floatMinMicro) count += 1
+  if (filters.floatMaxMicro) count += 1
   if (filters.status) count += 1
   if (filters.source) count += 1
   if (filters.kind) count += 1
