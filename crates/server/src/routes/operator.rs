@@ -93,12 +93,11 @@ pub async fn create_code(
         (world.revision, operator_code_view(&code, now))
     };
     state.persist_world().await?;
-    info!(code = %view.code, wallet = %view.wallet, amount_cents = view.amount_cents, "operator created code");
+    info!(wallet = %view.wallet, amount_cents = view.amount_cents, "operator created code");
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
         "reason": "code_created",
-        "code": view.code,
     }));
     Ok((
         StatusCode::CREATED,
@@ -126,12 +125,11 @@ pub async fn revoke_code(
         (world.revision, operator_code_view(&code, now))
     };
     state.persist_world().await?;
-    info!(code = %view.code, "operator revoked code");
+    info!("operator revoked code");
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
         "reason": "code_revoked",
-        "code": view.code,
     }));
     Ok(Json(RevokeCodeResponse {
         revision,

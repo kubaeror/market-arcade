@@ -2417,7 +2417,8 @@ Live event shapes (all include `type` and `revision`):
   inventory/items, venues, progression, Armory, predictions, credit, office,
   league, rival challenge, offline report ack, test helper mutations):
   `{ "type":"revision", "revision", "world_time_ms"?, "reason",
-  "profile_id"?, "code"? }`. `reason` is a descriptive snake_case mutation key; examples emitted by the
+  "profile_id"? }`. Voucher codes are never included in public SSE events.
+  `reason` is a descriptive snake_case mutation key; examples emitted by the
   current handlers include `profile_created`, `profile_retired`,
   `code_created`, `code_revoked`, `market_order`, `market_cancel`,
   `market_ladder`, `market_ladder_cancel`, `market_basket`, `vault_checkout`,
@@ -2451,8 +2452,8 @@ Live event shapes (all include `type` and `revision`):
 SSE privacy invariant: Quiet settlements never broadcast a price/tape/Quiet
 payload; Quiet leak newsroom data is only exposed through deterministic public
 news/rumor records after the engine consumes the leak hook (R9). SSE never
-contains Quiet Ledger details, private top-ups, protocol seeds, balances or
-Offline Report payloads.
+contains Quiet Ledger details, private top-ups, protocol seeds, voucher code
+strings, balances or Offline Report payloads.
 
 ## Static media
 

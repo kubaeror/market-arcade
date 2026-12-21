@@ -271,6 +271,42 @@ async fn code_redeem_success_and_per_profile_once() {
 }
 
 #[tokio::test]
+async fn code_events_do_not_broadcast_voucher_secret() {
+    let (app, state) = test_app(12).await;
+    let mut rx = state.events.subscribe();
+
+    let created = create_code(
+        &app,
+        json!({
+            "code": "SECRET-VAULT",
+            "wallet": "market",
+            "amount_cents": 500,
+            "max_redemptions": 1
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(created.json["code"]["code"], "SECRET-VAULT");
+    let created_event = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .expect("code_created event")
+        .expect("event channel open");
+    assert_eq!(created_event["reason"], "code_created");
+    assert!(created_event.get("code").is_none());
+    assert!(!created_event.to_string().contains("SECRET-VAULT"));
+
+    let revoked = op_post(&app, "/api/operator/codes/SECRET-VAULT/revoke", None).await;
+    assert_eq!(revoked.status, StatusCode::OK);
+    let revoked_event = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .expect("code_revoked event")
+        .expect("event channel open");
+    assert_eq!(revoked_event["reason"], "code_revoked");
+    assert!(revoked_event.get("code").is_none());
+    assert!(!revoked_event.to_string().contains("SECRET-VAULT"));
+}
+
+#[tokio::test]
 async fn repeatable_codes_expiry_revocation_and_operator_list() {
     let (app, _state) = test_app(11).await;
     let gift = create_code(

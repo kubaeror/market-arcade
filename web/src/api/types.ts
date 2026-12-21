@@ -1266,7 +1266,6 @@ export interface SseRevisionEvent extends SseEventBase {
   type: 'revision'
   reason?: string
   profile_id?: string
-  code?: string
 }
 
 export interface SseSessionEvent extends SseEventBase {

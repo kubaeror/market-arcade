@@ -466,9 +466,12 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   DTO validation reject malformed ranges, and unique single-world commands
   serialize behind the world mutex. Edge restriction remains recommended for
   a private instance.
-- **Logs:** container logs use JSON-file rotation (10 MB × 3) via compose;
-  API `RUST_LOG` never prints secrets, cookies or operator keys. Coolify
-  build/deploy logs may show env variable names but not values.
+- **Logs & SSE:** container logs use JSON-file rotation (10 MB × 3) via
+  compose; API `RUST_LOG` never prints secrets, cookies, operator keys or
+  voucher code strings. Voucher codes are returned only to the authenticated
+  operator API caller/Control Room and are never broadcast in public SSE
+  events. Coolify build/deploy logs may show env variable names but not
+  values.
 - **Shared Coolify host:** resource limits and log rotation in
   `compose.coolify.yaml` keep `api`/`db`/`web` bounded alongside other
   projects; the Rust release build is the most memory-hungry step (build
