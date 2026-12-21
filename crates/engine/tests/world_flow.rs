@@ -406,3 +406,68 @@ fn snapshot_roundtrip_preserves_revision_time_profiles_codes_and_session() {
         WorldError::Domain(domain::DomainError::UnsupportedSchema { .. })
     ));
 }
+
+#[test]
+fn session_ids_are_unique_per_session_and_deterministic() {
+    let mut world = new_world();
+    let first_profile = create(&mut world, "First", Difficulty::Standard, T0);
+    let second_profile = create(&mut world, "Second", Difficulty::Standard, T0);
+    let first = world
+        .select_session(&first_profile, false, T0 + 1_000)
+        .expect("first session");
+    world
+        .leave_session(Some(&first.session.id), T0 + 2_000)
+        .expect("leave");
+    let second = world
+        .select_session(&second_profile, false, T0 + 3_000)
+        .expect("second session");
+    assert_ne!(first.session.id, second.session.id);
+    assert_ne!(
+        first.session.id.rsplit('_').next(),
+        second.session.id.rsplit('_').next(),
+        "session suffix must be salted per serial"
+    );
+    assert!(world.rng.draws >= 2);
+
+    let mut replay = new_world();
+    let replay_first = create(&mut replay, "First", Difficulty::Standard, T0);
+    let replay_second = create(&mut replay, "Second", Difficulty::Standard, T0);
+    let replay_s1 = replay
+        .select_session(&replay_first, false, T0 + 1_000)
+        .expect("replay first");
+    replay
+        .leave_session(Some(&replay_s1.session.id), T0 + 2_000)
+        .expect("replay leave");
+    let replay_s2 = replay
+        .select_session(&replay_second, false, T0 + 3_000)
+        .expect("replay second");
+    assert_eq!(replay_s1.session.id, first.session.id);
+    assert_eq!(replay_s2.session.id, second.session.id);
+}
+
+#[test]
+fn idle_world_time_projection_is_read_only_and_paused_while_online() {
+    let mut world = new_world();
+    let profile = create(&mut world, "Clock", Difficulty::Standard, T0);
+    world.last_clock_real_ms = T0;
+    world.world_time_ms = T0;
+    assert_eq!(world.projected_world_time_ms(T0 + 60_000), T0 + 60_000);
+    assert_eq!(world.world_time_ms, T0, "projection must not mutate");
+    world
+        .select_session(&profile, false, T0 + 1_000)
+        .expect("session");
+    world.world_time_ms = T0 + 5_000;
+    assert_eq!(world.projected_world_time_ms(T0 + 60_000), T0 + 5_000);
+}
+
+#[test]
+fn config_validation_requires_offline_catchup_speed_one() {
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    let mut config = content.config.clone();
+    config.clock.offline_catchup_speed = 2;
+    let err = initialize_new_world(&catalog, &content, &config, 730, T0).unwrap_err();
+    assert!(matches!(
+        err,
+        WorldError::Domain(domain::DomainError::InvalidConfig(_))
+    ));
+}

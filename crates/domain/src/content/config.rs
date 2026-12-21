@@ -720,6 +720,11 @@ impl GameConfig {
                 "clock.speed_presets must be strictly ascending".to_string(),
             ));
         }
+        if self.clock.offline_catchup_speed != 1 {
+            return Err(DomainError::InvalidConfig(
+                "clock.offline_catchup_speed must be 1".to_string(),
+            ));
+        }
         if self.session.heartbeat_seconds == 0 {
             return Err(DomainError::InvalidConfig(
                 "session.heartbeat_seconds must be positive".to_string(),

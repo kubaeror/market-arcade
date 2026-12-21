@@ -21,7 +21,8 @@ impl World {
         let code_string = if let Some(code) = provided {
             code
         } else {
-            let mut stream = self.rng.stream("codes");
+            let salt = self.rng.draws.saturating_add(1);
+            let mut stream = self.next_salted_stream("codes", salt);
             let mut attempts = 0u32;
             loop {
                 let candidate = generate_code(&mut stream);

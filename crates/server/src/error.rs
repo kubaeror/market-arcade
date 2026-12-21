@@ -91,6 +91,17 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 
+    /// Generic client-facing 500 for internal failures (logs full detail).
+    #[must_use]
+    pub fn internal(detail: impl std::fmt::Display) -> Self {
+        tracing::error!(detail = %detail, "internal server error");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "Internal server error",
+        )
+    }
+
     /// Invalid JSON body or extractor rejection.
     #[must_use]
     pub fn from_json_status(status: StatusCode, message: impl Into<String>) -> Self {
@@ -118,9 +129,7 @@ impl From<DomainError> for ApiError {
             DomainError::Arithmetic { .. }
             | DomainError::InvalidConfig(_)
             | DomainError::Load { .. }
-            | DomainError::UnsupportedSchema { .. } => {
-                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
-            }
+            | DomainError::UnsupportedSchema { .. } => Self::internal(&message),
             DomainError::InvalidName(_) => Self::bad_request("invalid_name", message),
             DomainError::InvalidAvatar(_) => Self::bad_request("invalid_avatar", message),
             DomainError::InvalidDifficulty(_) => Self::bad_request("invalid_difficulty", message),
@@ -181,9 +190,7 @@ impl From<WorldError> for ApiError {
                 Self::bad_request("invalid_code_definition", message)
             }
             WorldError::InvalidAmount(_) => Self::bad_request("invalid_amount", message),
-            WorldError::Snapshot(_) => {
-                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "snapshot_error", message)
-            }
+            WorldError::Snapshot(_) => Self::internal(&message),
             WorldError::InvalidSku(_) => Self::new(StatusCode::NOT_FOUND, "sku_not_found", message),
             WorldError::InvalidPrice(_) => Self::bad_request("invalid_price", message),
             WorldError::InvalidQty(_) => Self::bad_request("invalid_qty", message),
@@ -540,6 +547,26 @@ mod tests {
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["error"]["code"], "not_found");
         assert_eq!(json["error"]["message"], "Route not found");
+    }
+
+    #[test]
+    fn internal_errors_hide_details_and_use_generic_code() {
+        let err = ApiError::from(domain::DomainError::InvalidConfig(
+            "secret store detail".to_string(),
+        ));
+        assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(err.envelope.error.code, "internal_error");
+        assert_eq!(err.envelope.error.message, "Internal server error");
+        assert!(!err.envelope.error.message.contains("secret"));
+
+        let err = ApiError::from(engine::WorldError::Snapshot("raw snapshot".to_string()));
+        assert_eq!(err.envelope.error.code, "internal_error");
+        assert_eq!(err.envelope.error.message, "Internal server error");
+        assert!(!err.envelope.error.message.contains("raw"));
+
+        let err = ApiError::internal("persistence detail: secret");
+        assert_eq!(err.envelope.error.code, "internal_error");
+        assert_eq!(err.envelope.error.message, "Internal server error");
     }
 
     #[test]

@@ -11,7 +11,8 @@ this file with their own route sections.
 - Requests and responses are JSON (`Content-Type: application/json`). Bodies
   are capped at **64 KiB**; larger bodies return `413 payload_too_large`
   (`code: "payload_too_large"`). Malformed JSON returns `400
-  invalid_request`; a missing/incorrect content type returns `415
+  invalid_request`; JSON that parses but fails request-field validation returns
+  `422 invalid_request`; a missing/incorrect content type returns `415
   unsupported_media_type`.
 - **Errors** always use the envelope:
 
@@ -399,9 +400,12 @@ snake_case identifiers. Extras such as `active_profile`, `required_cents`,
 `max`, `scope`, `sku`, `changed_lines`, `new_total_cents`, `ltv_bps`,
 `max_ltv_bps`, `exposure` and `resume_below` are attached where documented in
 the domain sections. FastAPI-style validation is not used; malformed/missing
-JSON bodies return `400 invalid_request`, wrong `Content-Type` returns `415
-unsupported_media_type`, and bodies over 64 KiB return `413
-payload_too_large`.
+JSON bodies return `400 invalid_request`, structurally invalid request payloads
+(required field missing or wrong type) return `422 invalid_request`, wrong
+`Content-Type` returns `415 unsupported_media_type`, and bodies over 64 KiB
+return `413 payload_too_large`. Internal 500 failures return the generic
+`internal_error` code with a generic message; full details are logged
+server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
@@ -413,7 +417,8 @@ payload_too_large`.
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
-| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error`, `persistence_failed`, `snapshot_error` |
+| 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
+| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
 
 ## Health
 
@@ -535,8 +540,13 @@ catch-up. No auth.
 }
 ```
 
-`speed` is the active session speed or `1` while idle. `last_catchup` is
-`null` until an offline catch-up has run. `catching_up` is `true` while
+`speed` is the active session speed or `1` while idle. While a session is
+active, `world_time_ms` is the stored clock; while idle (no active session),
+`world_time_ms` (along with `week_index`, `day_index`, active events and
+`index_summary`) is a read-only projection adding elapsed real time at the
+offline x1 speed since `last_clock_real_ms`, without mutating world state.
+The actual offline catch-up still runs on the next session select or restart.
+`last_catchup` is `null` until an offline catch-up has run. `catching_up` is `true` while
 deferred catch-up is running; `catchup_progress` carries
 `{profile_id, total_ticks, processed_ticks, progress_bps, world_time_ms,
 target_world_time_ms, elapsed_real_ms, game_ms, start_real_ms,
@@ -605,7 +615,7 @@ No auth.
 **Errors:** `400 invalid_name`, `400 invalid_avatar`, `400
 invalid_difficulty`, `400 invalid_request`; `409 profile_name_taken`, `409
 profile_limit` (12 non-retired profiles), `409 session_active` (+
-`active_profile`); `413 payload_too_large`; `500 persistence_failed`.
+`active_profile`); `413 payload_too_large`; `500 internal_error`.
 
 ## Sessions
 
@@ -670,7 +680,7 @@ select/leave during catch-up is rejected with `409 catching_up`; progress is
 bound to the owning session token and stale progress is cleared on restart.
 
 **Errors:** `404 profile_not_found`; `409 session_active` (+
-`active_profile`), `409 profile_retired`; `500 persistence_failed`.
+`active_profile`), `409 profile_retired`; `500 internal_error`.
 
 ### `POST /api/session/leave`
 
@@ -686,7 +696,7 @@ required and must match the active session.
 ```
 
 **Errors:** `401 unauthorized`; `409 no_active_session`, `409
-session_mismatch`, `409 profile_retired`; `500 persistence_failed`.
+session_mismatch`, `409 profile_retired`; `500 internal_error`.
 
 ### `POST /api/session/heartbeat`
 
@@ -723,7 +733,7 @@ valid active-session cookie. Allowed presets come from `config.json`:
 **200 OK:** `{ "revision": 7, "speed": 25, "world_time_ms": 1766210000000 }`
 
 **Errors:** `401 unauthorized`; `400 invalid_speed`; `409 no_active_session`,
-`409 session_mismatch`, `409 profile_retired`; `500 persistence_failed`.
+`409 session_mismatch`, `409 profile_retired`; `500 internal_error`.
 
 ### `GET /api/me`
 
@@ -843,7 +853,7 @@ never appears in public SSE events.
 | 409 | `limit_reached` | Global `max_redemptions` reached |
 | 410 | `expired` | Real UTC time reached `expires_at_ms` |
 | 410 | `code_revoked` | Operator revoked the code |
-| 500 | `persistence_failed` | Snapshot could not be saved |
+| 500 | `internal_error` | Snapshot could not be saved |
 
 ## Operator
 
@@ -913,7 +923,7 @@ ambiguous `0/O/1/I`) when `code` is omitted. Returns `201 Created`.
 **201 Created:** `{ "revision": 10, "code": CodeView }`
 
 **Errors:** `400 invalid_wallet`, `400 invalid_amount`, `400
-invalid_code_definition`; `409 code_exists`; `500 persistence_failed`.
+invalid_code_definition`; `409 code_exists`; `500 internal_error`.
 
 ### `POST /api/operator/codes/{code}/revoke`
 
@@ -923,7 +933,7 @@ with `revoked: true` and `status: "revoked"`. Broadcasts a `revision` event.
 **200 OK:** `{ "revision": 11, "code": CodeView }`
 
 **Errors:** `400 invalid` (malformed code string), `404 code_not_found`;
-`500 persistence_failed`.
+`500 internal_error`.
 
 ### `GET /api/operator/profiles`
 
@@ -984,7 +994,7 @@ otherwise a `revision` event.
 ```
 
 **Errors:** `404 profile_not_found`; `409 profile_already_retired`; `500
-persistence_failed`.
+internal_error`.
 
 ### `POST /api/operator/world/reset`
 
@@ -999,8 +1009,7 @@ is discarded.
 **200 OK:** `{ "revision": 1, "seed": 999, "world_time_ms": 1766210000000,
 "server_time_ms": 1766210000000 }`
 
-**Errors:** `400 confirmation_required`; `500 persistence_failed` /
-`invalid_config` / `internal_error`.
+**Errors:** `400 confirmation_required`; `500 internal_error`.
 
 ### `GET /api/operator/world`
 
@@ -1418,7 +1427,7 @@ flags/related ids). For `kind: "iceberg"`, `iceberg` is the group view
 **Errors:** auth/session errors; `404 sku_not_found`; `400 invalid_price`,
 `invalid_qty`, `invalid_order_kind`, `invalid_side`, `invalid_iceberg`,
 `insufficient_funds`, `insufficient_items`, `item_locked`, `self_match`,
-`no_liquidity`; `409 order_limit`; `500 persistence_failed`.
+`no_liquidity`; `409 order_limit`; `500 internal_error`.
 
 ### `DELETE /api/market/orders/{id}`
 
@@ -1443,7 +1452,7 @@ cancels that child only; use the ladder route to cancel all children.
 ```
 
 **Errors:** auth/session errors; `404 order_not_found`; `409 order_not_open`;
-`500 persistence_failed`.
+`500 internal_error`.
 
 ### `GET /api/market/orders`
 
@@ -1550,7 +1559,7 @@ returns `cancelled_orders: 0` (no state change).
 **200 OK** (flattened): `revision`, `world_time_ms`, `ladder`, `cancelled_orders`,
 `released_cents`, `released_units`.
 
-**Errors:** auth/session errors; `404 ladder_not_found`; `500 persistence_failed`.
+**Errors:** auth/session errors; `404 ladder_not_found`; `500 internal_error`.
 
 ### `POST /api/market/baskets/preview` and `POST /api/market/baskets/execute`
 
@@ -3950,7 +3959,7 @@ annotations below are joined onto those entries by the client-provided
 All routes require the active session cookie. Errors: `401 unauthorized`,
 `409 no_active_session`/`session_mismatch`/`profile_retired`,
 `400 invalid_trade_journal` (id/tag/text validation or per-profile cap),
-`500 persistence_failed`.
+`500 internal_error`.
 
 - `GET /api/trade-journal` — returns `{revision, world_time_ms, profile_id,
   items: [TradeJournalAnnotation], total}` sorted by `entry_id`. Annotation

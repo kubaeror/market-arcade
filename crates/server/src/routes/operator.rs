@@ -230,7 +230,7 @@ pub async fn world_summary(State(state): State<AppState>) -> Json<OperatorWorldR
         revision: world.revision,
         schema_version: world.schema_version,
         seed: world.seed,
-        world_time_ms: world.world_time_ms,
+        world_time_ms: world.projected_world_time_ms(now),
         created_at_ms: world.created_at_ms,
         server_time_ms: now,
         ticks_processed: world.ticks_processed,

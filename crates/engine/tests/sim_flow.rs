@@ -658,3 +658,26 @@ fn outbidding_rival_past_budget_backs_off_then_returns_or_sells_assets() {
     assert_bot_invariants(&world);
     let _ = ad;
 }
+
+#[test]
+fn tick_batch_uses_the_crossed_boundary_timestamp_at_midnight() {
+    let (mut world, _profile) = load_world_with_profile();
+    let midnight = T0;
+    let next_midnight = midnight + DAY;
+    let current_day = engine::progression::time::day_index(midnight);
+    let next_day = engine::progression::time::day_index(next_midnight);
+    assert_ne!(current_day, next_day);
+
+    // One tick ending 5 minutes before midnight must NOT trigger the next day.
+    world.world_time_ms = next_midnight - TICK;
+    world.world_events.last_day_index = Some(current_day);
+    engine::sim::advance_ticks(&mut world, 1);
+    assert_eq!(world.world_events.last_day_index, Some(current_day));
+    assert_eq!(world.world_time_ms, next_midnight - TICK);
+
+    // The tick ending exactly at midnight triggers the day boundary once.
+    world.world_time_ms = next_midnight;
+    engine::sim::advance_ticks(&mut world, 1);
+    assert_eq!(world.world_events.last_day_index, Some(next_day));
+    assert_eq!(world.world_time_ms, next_midnight);
+}

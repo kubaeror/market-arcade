@@ -109,7 +109,7 @@ pub fn advance_ticks_with_context(
     let tick_ms = world.rules.tick_ms.max(1);
     let batch_end_ms = world.world_time_ms;
     let end_tick = u64::try_from(batch_end_ms.div_euclid(tick_ms)).unwrap_or(0);
-    let first_tick = end_tick.saturating_sub(ticks.saturating_sub(1));
+    let first_tick = end_tick.saturating_sub(ticks);
     let tape_start = world.tape.next_id;
     let resolved_start = world.predictions.resolved_markets;
     let liquidations_start = world.credit.total_liquidations;

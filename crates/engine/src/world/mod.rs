@@ -231,6 +231,34 @@ impl World {
         self.profile(profile_id).map(Profile::net_worth_cents)
     }
 
+    /// Read-only projection of the effective world time at `now_ms`.
+    ///
+    /// While a session is active (including deferred catch-up), the stored
+    /// `world_time_ms` already reflects processed ticks. While idle, elapsed
+    /// real time is projected at the offline x1 speed without mutating the
+    /// world; the actual catch-up runs on the next session select/restart.
+    #[must_use]
+    pub fn projected_world_time_ms(&self, now_ms: i64) -> i64 {
+        if self.active_session.is_some() {
+            return self.world_time_ms;
+        }
+        let elapsed = now_ms.saturating_sub(self.last_clock_real_ms).max(0);
+        let speed = i64::try_from(self.rules.offline_catchup_speed.max(1)).unwrap_or(1);
+        self.world_time_ms
+            .saturating_add(elapsed.saturating_mul(speed))
+    }
+
+    /// Derives a fresh deterministic stream salted with `salt` and advances
+    /// the persisted draw counter so repeated stream derivations differ.
+    pub(crate) fn next_salted_stream(
+        &mut self,
+        label: &str,
+        salt: u64,
+    ) -> domain::rng::StreamRng {
+        self.rng.draws = self.rng.draws.saturating_add(1);
+        domain::rng::StreamRng::derive(self.rng.seed, label, salt)
+    }
+
     /// Serializes the world into a JSON snapshot value.
     ///
     /// # Errors

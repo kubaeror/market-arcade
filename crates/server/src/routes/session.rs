@@ -36,13 +36,17 @@ pub async fn select_session(
     ApiJson(request): ApiJson<SelectSessionRequest>,
 ) -> Result<Response, ApiError> {
     let now = now_ms();
-    let (start, report, revision, world_time_ms) = {
+    let (start, report, revision, world_time_ms, profile) = {
         let mut world = state.world.lock().await;
         match world.select_session_deferred(&request.profile_id, request.replace, now) {
             Ok((start, report)) => {
                 let revision = world.revision;
                 let world_time_ms = world.world_time_ms;
-                (start, report, revision, world_time_ms)
+                let profile = world
+                    .profile(&request.profile_id)
+                    .map(profile_summary)
+                    .ok_or(WorldError::ProfileNotFound)?;
+                (start, report, revision, world_time_ms, profile)
             }
             Err(WorldError::SessionActive { profile_name, .. }) => {
                 let extra = world
@@ -59,13 +63,6 @@ pub async fn select_session(
             }
             Err(err) => return Err(err.into()),
         }
-    };
-    let profile = {
-        let world = state.world.lock().await;
-        world
-            .profile(&request.profile_id)
-            .map(profile_summary)
-            .ok_or(WorldError::ProfileNotFound)?
     };
     let session = SessionInfo {
         session_id: start.session.id.clone(),

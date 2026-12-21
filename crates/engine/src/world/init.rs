@@ -171,35 +171,46 @@ const fn default_one_micro() -> i64 {
 }
 
 impl DifficultyAnchors {
-    fn from_profile(profile: &DifficultyProfile) -> Self {
-        Self {
+    fn from_profile(profile: &DifficultyProfile) -> Result<Self, DomainError> {
+        let convert = |value: u64, label: &str| {
+            i64::try_from(value).map_err(|_| {
+                DomainError::InvalidConfig(format!("{label} overflows i64"))
+            })
+        };
+        let mut promo_discount_range_bps = Vec::with_capacity(profile.promo_discount_range_bps.len());
+        for value in &profile.promo_discount_range_bps {
+            promo_discount_range_bps.push(convert(*value, "promo_discount_range_bps")?);
+        }
+        Ok(Self {
             starting_market_cents: profile.starting_market_cents,
             starting_vault_cents: profile.starting_vault_cents,
-            trust_multiplier_micro: i64::try_from(profile.trust_threshold_multiplier_micro)
-                .unwrap_or(1_000_000),
-            quest_cash_reward_multiplier_micro: i64::try_from(
+            trust_multiplier_micro: convert(
+                profile.trust_threshold_multiplier_micro,
+                "trust_threshold_multiplier_micro",
+            )?,
+            quest_cash_reward_multiplier_micro: convert(
                 profile.quest_cash_reward_multiplier_micro,
-            )
-            .unwrap_or(1_000_000),
-            vault_base_markup_bps: i64::try_from(profile.vault_base_markup_bps).unwrap_or(1_600),
-            vault_base_buyback_margin_bps: i64::try_from(profile.vault_base_buyback_margin_bps)
-                .unwrap_or(1_800),
-            promo_discount_range_bps: profile
-                .promo_discount_range_bps
-                .iter()
-                .map(|value| i64::try_from(*value).unwrap_or(1_000))
-                .collect(),
-            promo_stock_multiplier_micro: i64::try_from(profile.promo_stock_multiplier_micro)
-                .unwrap_or(1_000_000),
-            intake_capacity_multiplier_micro: i64::try_from(
+                "quest_cash_reward_multiplier_micro",
+            )?,
+            vault_base_markup_bps: convert(profile.vault_base_markup_bps, "vault_base_markup_bps")?,
+            vault_base_buyback_margin_bps: convert(
+                profile.vault_base_buyback_margin_bps,
+                "vault_base_buyback_margin_bps",
+            )?,
+            promo_discount_range_bps,
+            promo_stock_multiplier_micro: convert(
+                profile.promo_stock_multiplier_micro,
+                "promo_stock_multiplier_micro",
+            )?,
+            intake_capacity_multiplier_micro: convert(
                 profile.intake_capacity_multiplier_micro,
-            )
-            .unwrap_or(1_000_000),
-            event_frequency_multiplier_micro: i64::try_from(
+                "intake_capacity_multiplier_micro",
+            )?,
+            event_frequency_multiplier_micro: convert(
                 profile.event_frequency_multiplier_micro,
-            )
-            .unwrap_or(1_000_000),
-        }
+                "event_frequency_multiplier_micro",
+            )?,
+        })
     }
 }
 
@@ -310,7 +321,7 @@ pub fn initialize_new_world(
         let profile = config.difficulty_profile(difficulty)?;
         difficulties.insert(
             difficulty.as_str().to_string(),
-            DifficultyAnchors::from_profile(profile),
+            DifficultyAnchors::from_profile(profile)?,
         );
     }
     let default_speed = if config
@@ -331,7 +342,7 @@ pub fn initialize_new_world(
         tick_ms,
         speed_presets: config.clock.speed_presets.clone(),
         default_speed,
-        offline_catchup_speed: 1,
+        offline_catchup_speed: config.clock.offline_catchup_speed,
         heartbeat_seconds: config.session.heartbeat_seconds,
         inactive_end_seconds: config.session.inactive_end_seconds,
         purchase_lock_ms: config.locks.purchase_lock_ms,
@@ -524,5 +535,44 @@ impl World {
         let _ = crate::exchange::seed_secondary_venues(self);
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DifficultyAnchors;
+    use domain::DomainError;
+    use domain::content::config::DifficultyProfile;
+
+    fn profile_with(huge_trust: bool) -> DifficultyProfile {
+        DifficultyProfile {
+            name: "Test".to_string(),
+            description: "Test".to_string(),
+            starting_market_cents: 1_000,
+            starting_vault_cents: 1_000,
+            seller_fee_tiers: Vec::new(),
+            vault_base_markup_bps: 1_600,
+            vault_base_buyback_margin_bps: 1_800,
+            bot_activity_multiplier_micro: 1_000_000,
+            volatility_multiplier_micro: 1_000_000,
+            event_frequency_multiplier_micro: 1_000_000,
+            promo_discount_range_bps: vec![1_500, 4_500],
+            promo_stock_multiplier_micro: 1_000_000,
+            quest_cash_reward_multiplier_micro: 1_000_000,
+            trust_threshold_multiplier_micro: if huge_trust {
+                u64::MAX
+            } else {
+                1_000_000
+            },
+            intake_capacity_multiplier_micro: 1_000_000,
+        }
+    }
+
+    #[test]
+    fn difficulty_anchor_conversion_reports_overflow() {
+        let anchors = DifficultyAnchors::from_profile(&profile_with(false)).expect("anchors");
+        assert_eq!(anchors.trust_multiplier_micro, 1_000_000);
+        let err = DifficultyAnchors::from_profile(&profile_with(true)).unwrap_err();
+        assert!(matches!(err, DomainError::InvalidConfig(_)));
     }
 }

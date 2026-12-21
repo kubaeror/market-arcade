@@ -5,8 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use axum::http::StatusCode;
-
 use axum::extract::FromRef;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
@@ -53,12 +51,8 @@ pub fn snapshot_fingerprint(value: &Value) -> Result<u64, serde_json::Error> {
     Ok(hash)
 }
 
-fn persistence_failed(message: impl Into<String>) -> ApiError {
-    ApiError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "persistence_failed",
-        message,
-    )
+fn persistence_failed(message: impl std::fmt::Display) -> ApiError {
+    ApiError::internal(format!("persistence failed: {message}"))
 }
 
 /// Cloneable state shared by every request and background task.

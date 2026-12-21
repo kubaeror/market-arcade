@@ -51,13 +51,8 @@ fn sign_payload(secret: &[u8], payload: &str) -> Result<Vec<u8>, ApiError> {
 ///
 /// Returns a structured 500 when serialization or HMAC initialization fails.
 pub fn encode_cookie(secret: &[u8], claims: &SessionClaims) -> Result<String, ApiError> {
-    let json = serde_json::to_vec(claims).map_err(|err| {
-        ApiError::new(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "cookie_error",
-            err.to_string(),
-        )
-    })?;
+    let json = serde_json::to_vec(claims)
+        .map_err(|err| ApiError::internal(format!("cookie serialization failed: {err}")))?;
     let payload = URL_SAFE_NO_PAD.encode(json);
     let signature = sign_payload(secret, &payload)?;
     Ok(format!("{payload}.{}", URL_SAFE_NO_PAD.encode(signature)))

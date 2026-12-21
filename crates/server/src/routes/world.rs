@@ -68,12 +68,14 @@ pub async fn bootstrap(State(state): State<AppState>) -> Json<BootstrapResponse>
 /// versions. Public; polled by the frontend as an SSE fallback.
 pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResponse> {
     let world = state.world.lock().await;
+    let now = now_ms();
+    let effective_world_time_ms = world.projected_world_time_ms(now);
     let active_session = session_info(&world);
     let active_profile = world.active_profile();
     Json(WorldStatusResponse {
-        world_time_ms: world.world_time_ms,
+        world_time_ms: effective_world_time_ms,
         revision: world.revision,
-        server_time_ms: now_ms(),
+        server_time_ms: now,
         active_session,
         active_profile_id: active_profile.map(|profile| profile.id.clone()),
         active_profile_name: active_profile.map(|profile| profile.name.clone()),
@@ -90,10 +92,10 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
         catalog_version: world.catalog_version.clone(),
         content_version: world.content_version.clone(),
         last_catchup: catchup_dto(&world),
-        week_index: engine::progression::time::week_index(world.world_time_ms),
-        day_index: engine::progression::time::day_index(world.world_time_ms),
-        active_event_kinds: world.current_active_event_kinds(world.world_time_ms),
-        active_events: world.active_event_instances(world.world_time_ms),
+        week_index: engine::progression::time::week_index(effective_world_time_ms),
+        day_index: engine::progression::time::day_index(effective_world_time_ms),
+        active_event_kinds: world.current_active_event_kinds(effective_world_time_ms),
+        active_events: world.active_event_instances(effective_world_time_ms),
         macro_state: world.macro_state(),
         macro_modifiers: world.macro_modifiers(),
         catchup_progress: world
@@ -113,7 +115,7 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
             }),
         regime: world.sim_regime_label(),
         regime_probabilities_bps: world.bots.regime.probabilities_bps.clone(),
-        index_summary: world.market_index_summary(world.world_time_ms),
+        index_summary: world.market_index_summary(effective_world_time_ms),
     })
 }
 

@@ -221,3 +221,30 @@ fn codes_second_profile_repeatable_expiry_revocation_and_revoke_errors() {
         Err(WorldError::InvalidCode)
     ));
 }
+
+#[test]
+fn generated_codes_are_unique_deterministic_and_advance_rng_counter() {
+    let mut first_world = new_world();
+    let mut second_world = new_world();
+    let first_draws = first_world.rng.draws;
+    let first = first_world
+        .create_code(&code_for(Wallet::Market, 100), T0)
+        .expect("first generated")
+        .code;
+    let second = first_world
+        .create_code(&code_for(Wallet::Vault, 100), T0)
+        .expect("second generated")
+        .code;
+    assert_ne!(first, second, "generated codes must not replay the same stream");
+    assert!(first_world.rng.draws > first_draws, "draws counter must advance");
+    let deterministic_first = second_world
+        .create_code(&code_for(Wallet::Market, 100), T0)
+        .expect("deterministic first")
+        .code;
+    let deterministic_second = second_world
+        .create_code(&code_for(Wallet::Vault, 100), T0)
+        .expect("deterministic second")
+        .code;
+    assert_eq!(first, deterministic_first);
+    assert_eq!(second, deterministic_second);
+}

@@ -98,6 +98,17 @@ async fn request_body_limits_and_rejections_use_envelope() {
         "unsupported_media_type"
     );
 
+    let missing_field = send_raw(
+        &app,
+        Method::POST,
+        "/api/profiles",
+        Some("application/json"),
+        "{}".to_string(),
+    )
+    .await;
+    assert_eq!(missing_field.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing_field.json["error"]["code"], "invalid_request");
+
     let huge = format!("{{\"padding\":\"{}\"}}", "a".repeat(70 * 1024));
     let too_large = send_raw(
         &app,
@@ -410,4 +421,23 @@ async fn session_conflict_replace_and_leave_flow() {
     let after_leave = get_cookie(&app, "/api/me", &bob_cookie).await;
     assert_eq!(after_leave.status, StatusCode::CONFLICT);
     assert_eq!(after_leave.json["error"]["code"], "no_active_session");
+}
+
+#[tokio::test]
+async fn world_status_projects_idle_offline_time_read_only() {
+    let (app, state) = test_app(3).await;
+    let base = {
+        let mut world = state.world.lock().await;
+        world.last_clock_real_ms -= 60_000;
+        world.world_time_ms
+    };
+    let status = get(&app, "/api/world/status").await;
+    assert_eq!(status.status, StatusCode::OK);
+    let projected = status.json["world_time_ms"].as_i64().expect("world time");
+    assert!(
+        projected >= base + 60_000,
+        "idle status must project elapsed offline time ({projected} vs {base})"
+    );
+    let stored = state.world.lock().await.world_time_ms;
+    assert_eq!(stored, base, "status projection must not mutate world time");
 }

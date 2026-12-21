@@ -57,7 +57,7 @@ impl World {
         let offline = self.catch_up_offline(now_ms);
         let serial = self.next_session_serial;
         self.next_session_serial = self.next_session_serial.saturating_add(1);
-        let mut stream = self.rng.stream("session");
+        let mut stream = self.next_salted_stream("session", serial);
         let session_id = format!("s_{serial:06}_{:08x}", stream.next_u32());
         let speed = self.rules.default_speed.max(1);
         let session = ActiveSession {

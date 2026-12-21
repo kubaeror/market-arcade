@@ -18,6 +18,7 @@ use crate::views::{session_info, value_or_null};
 pub async fn events(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let receiver = state.events.subscribe();
     let initial = {
         let world = state.world.lock().await;
         let session = session_info(&world);
@@ -30,7 +31,6 @@ pub async fn events(
         })
     };
     let initial_json = initial.to_string();
-    let receiver = state.events.subscribe();
     let live = BroadcastStream::new(receiver).filter_map(|item| async move {
         item.ok()
             .map(|value| Ok::<Event, Infallible>(Event::default().data(value.to_string())))
