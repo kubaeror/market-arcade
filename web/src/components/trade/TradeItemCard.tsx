@@ -1,4 +1,4 @@
-import { Check, Lock } from 'lucide-react'
+import { Check, Lock, Maximize2, Star } from 'lucide-react'
 
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
@@ -16,6 +16,10 @@ export interface TradeItemCardProps {
   onToggle: () => void
   onQtyChange?: (qty: number) => void
   maxQty?: number
+  favorite?: boolean
+  onToggleFavorite?: () => void
+  onInspect?: () => void
+  bulkMode?: boolean
 }
 
 function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
@@ -63,6 +67,10 @@ export function TradeItemCard({
   onToggle,
   onQtyChange,
   maxQty,
+  favorite = false,
+  onToggleFavorite,
+  onInspect,
+  bulkMode = false,
 }: TradeItemCardProps) {
   const remainingLock =
     item.unlock_at_ms != null
@@ -101,6 +109,16 @@ export function TradeItemCard({
       data-sku={item.sku}
       data-kind={item.kind}
       data-instance-id={item.instance_id ?? undefined}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === 'i' || event.key === 'I') {
+          event.preventDefault()
+          onInspect?.()
+        } else if (event.key === 'Enter' && event.target === event.currentTarget) {
+          event.preventDefault()
+          onInspect?.()
+        }
+      }}
     >
       <button
         type="button"
@@ -114,7 +132,23 @@ export function TradeItemCard({
       >
         <span className="sr-only">{accessibleAction} </span>
         <div className="flex min-h-[22px] items-center justify-between gap-1">
-          <StickerRow stickers={item.stickers} />
+          <div className="flex min-w-0 items-center gap-1">
+            {bulkMode && (
+              <span
+                aria-hidden
+                data-testid="trade-card-checkbox"
+                className={cn(
+                  'flex size-3.5 shrink-0 items-center justify-center rounded border',
+                  selected
+                    ? 'border-purple-strong bg-purple-strong text-white'
+                    : 'border-line-strong bg-bg/70',
+                )}
+              >
+                {selected && <Check className="size-2.5" strokeWidth={3} />}
+              </span>
+            )}
+            <StickerRow stickers={item.stickers} />
+          </div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {lockLabel && (
               <span
@@ -204,6 +238,45 @@ export function TradeItemCard({
           </div>
         </div>
       </button>
+
+      <div className="absolute top-[30px] right-1 z-10 flex flex-col gap-1">
+        {onInspect && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation()
+              onInspect()
+            }}
+            aria-label={`Inspect ${item.name}`}
+            title="Inspect item"
+            className="flex size-6 items-center justify-center rounded-md border border-line bg-canvas/85 text-text2 transition-colors hover:border-lavender-dim/60 hover:text-lavender"
+          >
+            <Maximize2 className="size-3" aria-hidden />
+          </button>
+        )}
+        {onToggleFavorite && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggleFavorite()
+            }}
+            aria-label={
+              favorite ? `Remove ${item.name} from favorites` : `Add ${item.name} to favorites`
+            }
+            aria-pressed={favorite}
+            title={favorite ? 'Remove from favorites' : 'Add to favorites'}
+            className={cn(
+              'flex size-6 items-center justify-center rounded-md border bg-canvas/85 transition-colors',
+              favorite
+                ? 'border-warn/50 text-warn'
+                : 'border-line text-text2 hover:border-warn/50 hover:text-warn',
+            )}
+          >
+            <Star className="size-3" fill={favorite ? 'currentColor' : 'none'} aria-hidden />
+          </button>
+        )}
+      </div>
 
       {isStack && selected && onQtyChange && (
         <div className="mt-2 border-t border-line/70 pt-1.5">

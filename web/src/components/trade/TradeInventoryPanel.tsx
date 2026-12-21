@@ -4,7 +4,7 @@ import { PackageOpen } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { clearSelection, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
-import { cardFromInventoryItem } from '../../lib/trade'
+import { cardFromInventoryItem, type TradeCardData } from '../../lib/trade'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
 import { EmptyState, InlineError } from '../ui/States'
@@ -19,6 +19,10 @@ export interface TradeInventoryPanelProps {
   loading?: boolean
   error?: unknown
   onRetry?: () => void
+  favorites?: Set<string>
+  onToggleFavorite?: (sku: string) => void
+  onInspect?: (cards: TradeCardData[], index: number) => void
+  bulkMode?: boolean
 }
 
 function isInventoryCardAvailable(item: InventoryItem): boolean {
@@ -33,6 +37,10 @@ export function TradeInventoryPanel({
   loading = false,
   error,
   onRetry,
+  favorites,
+  onToggleFavorite,
+  onInspect,
+  bulkMode = false,
 }: TradeInventoryPanelProps) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -112,6 +120,25 @@ export function TradeInventoryPanel({
   const selectedUnits =
     selection.instances.length + selection.stacks.reduce((sum, line) => sum + line.qty, 0)
 
+  const selectAllVisible = () => {
+    const instances = [...selection.instances]
+    const stacks = [...selection.stacks]
+    for (const item of filtered) {
+      if (!isInventoryCardAvailable(item)) {
+        continue
+      }
+      if (item.kind === 'instance') {
+        const id = item.instance_id ?? item.id
+        if (!instances.includes(id)) {
+          instances.push(id)
+        }
+      } else if (!stacks.some((line) => line.sku === item.sku && line.qty > 0)) {
+        stacks.push({ sku: item.sku, qty: 1 })
+      }
+    }
+    onChange({ instances, stacks })
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-2.5" data-testid="trade-inventory-panel">
       <div className="flex items-baseline justify-between gap-2">
@@ -120,6 +147,25 @@ export function TradeInventoryPanel({
           <span className="num text-xs font-normal text-text3">({normalizedItems.length})</span>
         </h2>
         <span className="num text-[10px] text-text3">{selectedUnits} selected</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={selectAllVisible}
+          disabled={filtered.length === 0}
+          className="h-7 rounded-md border border-line bg-bg/50 px-2 text-[10px] font-medium text-text2 transition-colors hover:border-line-strong hover:text-text disabled:opacity-40"
+        >
+          Select all visible
+        </button>
+        {selectedUnits > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange(clearSelection())}
+            className="h-7 rounded-md border border-line px-2 text-[10px] text-text3 transition-colors hover:border-loss/40 hover:text-loss"
+          >
+            Clear
+          </button>
+        )}
       </div>
       <SearchInput
         value={search}
@@ -185,7 +231,7 @@ export function TradeInventoryPanel({
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2">
-          {filtered.map((item) => {
+          {filtered.map((item, index) => {
             const available = isInventoryCardAvailable(item)
             const instanceId = item.instance_id ?? item.id
             const isInstance = item.kind === 'instance'
@@ -223,20 +269,30 @@ export function TradeInventoryPanel({
                     onChange(setSelectionStackQty(selection, item.sku, qty, maxQty))
                   }
                   maxQty={maxQty}
+                  favorite={Boolean(favorites?.has(item.sku))}
+                  onToggleFavorite={
+                    onToggleFavorite ? () => onToggleFavorite(item.sku) : undefined
+                  }
+                  onInspect={
+                    onInspect
+                      ? () =>
+                          onInspect(
+                            filtered.map((entry) =>
+                              cardFromInventoryItem({
+                                ...entry,
+                                qty: entry.kind === 'instance' ? 1 : entry.qty,
+                              }),
+                            ),
+                            index,
+                          )
+                      : undefined
+                  }
+                  bulkMode={bulkMode}
                 />
               </div>
             )
           })}
         </div>
-      )}
-      {selectedUnits > 0 && (
-        <button
-          type="button"
-          onClick={() => onChange(clearSelection())}
-          className="self-start text-[11px] text-text3 transition-colors hover:text-lavender"
-        >
-          Clear your selection
-        </button>
       )}
     </div>
   )

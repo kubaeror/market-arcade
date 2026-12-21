@@ -38,6 +38,9 @@ pub struct StickerPreview {
     pub name: String,
     /// Catalog image filename.
     pub image: String,
+    /// Server-side FVM value of one sticker unit in cents (0 when unknown).
+    #[serde(default)]
+    pub value_cents: i64,
 }
 
 /// Builds a display preview for one applied sticker from the world catalog.
@@ -55,11 +58,17 @@ pub fn sticker_preview_for(
         .or_else(|| base.map(|base| base.name.clone()))
         .unwrap_or_else(|| sticker_sku.to_string());
     let image = meta.map(|meta| meta.image.clone()).unwrap_or_default();
+    let value_cents = if meta.is_some() {
+        world.venue_unit_fvm_cents(sticker_sku, None).max(1)
+    } else {
+        0
+    };
     StickerPreview {
         slot,
         sticker_sku: sticker_sku.to_string(),
         name,
         image,
+        value_cents,
     }
 }
 

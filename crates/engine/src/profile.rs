@@ -279,6 +279,9 @@ pub struct Profile {
     /// Watched SKUs (Task 6 R8; alerts arrive in Task 11).
     #[serde(default)]
     pub watchlist: BTreeSet<String>,
+    /// Trade page favorite SKUs (server-persisted per profile).
+    #[serde(default)]
+    pub trade_favorites: BTreeSet<String>,
     /// Game day of the certification counter.
     #[serde(default)]
     pub certification_day: u64,

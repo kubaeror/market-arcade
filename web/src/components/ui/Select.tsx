@@ -9,10 +9,16 @@ export interface SelectOption {
   disabled?: boolean
 }
 
+export interface SelectOptionGroup {
+  label: string
+  options: SelectOption[]
+}
+
 export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'onChange' | 'size'> {
   value: string
   onChange: (value: string) => void
   options: SelectOption[]
+  groups?: SelectOptionGroup[]
   placeholder?: string
   size?: 'sm' | 'md'
   containerClassName?: string
@@ -23,6 +29,7 @@ export function Select({
   value,
   onChange,
   options,
+  groups,
   placeholder,
   size = 'md',
   className,
@@ -42,11 +49,21 @@ export function Select({
         {...rest}
       >
         {placeholder && <option value="">{placeholder}</option>}
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}
-          </option>
-        ))}
+        {groups && groups.length > 0
+          ? groups.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.options.map((option) => (
+                  <option key={option.value} value={option.value} disabled={option.disabled}>
+                    {option.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))
+          : options.map((option) => (
+              <option key={option.value} value={option.value} disabled={option.disabled}>
+                {option.label}
+              </option>
+            ))}
       </select>
       <ChevronDown
         className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-text3"

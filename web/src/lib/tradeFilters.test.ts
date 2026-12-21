@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import {
   activeTradeFilterCount,
+  addRecentTradeSearch,
+  DEFAULT_SAVED_TRADE_FILTERS,
   DEFAULT_TRADE_FILTERS,
   parseTradeFilters,
+  readRecentTradeSearches,
+  recentTradeSearchesKey,
   tradeFiltersToApiParams,
   writeTradeFiltersToParams,
 } from './tradeFilters'
@@ -66,5 +70,65 @@ describe('tradeFilters', () => {
     const filters = parseTradeFilters('?sort=nope&per_page=999')
     expect(filters.sort).toBe('default')
     expect(filters.perPage).toBe(60)
+  })
+})
+
+
+describe('Trade+ filters', () => {
+  it('parses and serializes ending-soon, lock modes and favorites filters', () => {
+    const filters = parseTradeFilters(
+      '?lock=ending_soon&ending_within_ms=21600000&favorites_only=1&sort=ending_soon',
+    )
+    expect(filters.lock).toBe('ending_soon')
+    expect(filters.endingWithinMs).toBe('21600000')
+    expect(filters.favoritesOnly).toBe(true)
+    expect(filters.sort).toBe('ending_soon')
+    const params = tradeFiltersToApiParams(filters, 'bot_collector')
+    expect(params).toMatchObject({
+      partner: 'bot_collector',
+      lock: 'ending_soon',
+      ending_within_ms: 21600000,
+      favorites_only: true,
+      sort: 'ending_soon',
+    })
+    const search = writeTradeFiltersToParams(new URLSearchParams(), filters)
+    expect(search.get('lock')).toBe('ending_soon')
+    expect(search.get('ending_within_ms')).toBe('21600000')
+    expect(search.get('favorites_only')).toBe('1')
+    expect(parseTradeFilters('?lock=locked').lock).toBe('locked')
+    expect(parseTradeFilters('?lock=instant').lock).toBe('instant')
+    expect(parseTradeFilters('?ending_within_ms=abc').endingWithinMs).toBe('')
+    // A stale ending window never narrows non-ending-soon modes.
+    expect(parseTradeFilters('?lock=instant&ending_within_ms=21600000').endingWithinMs).toBe('')
+    const stale = { ...filters, lock: 'instant' as const }
+    expect(tradeFiltersToApiParams(stale, 'trade_desk').ending_within_ms).toBeUndefined()
+    expect(writeTradeFiltersToParams(new URLSearchParams(), stale).has('ending_within_ms')).toBe(false)
+  })
+
+  it('includes the Float < 0.10 preset', () => {
+    const preset = DEFAULT_SAVED_TRADE_FILTERS.find((entry) => entry.name === 'Float < 0.10')
+    expect(preset).toBeDefined()
+    expect(preset?.filters.floatMaxMicro).toBe('100000')
+    expect(preset?.preset).toBe(true)
+    expect(DEFAULT_SAVED_TRADE_FILTERS.map((entry) => entry.name)).toEqual(
+      expect.arrayContaining(['Under $5', 'Knives', 'Below Steam', 'Float < 0.10']),
+    )
+  })
+
+  it('stores recent searches per profile (deduped, newest first, capped)', () => {
+    window.localStorage.clear()
+    expect(readRecentTradeSearches('p_1')).toEqual([])
+    addRecentTradeSearch('p_1', 'banana')
+    addRecentTradeSearch('p_1', 'knife')
+    addRecentTradeSearch('p_1', 'BANANA')
+    expect(readRecentTradeSearches('p_1')).toEqual(['BANANA', 'knife'])
+    expect(readRecentTradeSearches('p_2')).toEqual([])
+    for (let index = 0; index < 12; index += 1) {
+      addRecentTradeSearch('p_1', `term-${index}`)
+    }
+    const stored = readRecentTradeSearches('p_1')
+    expect(stored).toHaveLength(8)
+    expect(stored[0]).toBe('term-11')
+    expect(window.localStorage.getItem(recentTradeSearchesKey('p_1'))).toContain('term-11')
   })
 })

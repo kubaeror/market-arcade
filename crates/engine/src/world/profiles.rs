@@ -91,6 +91,7 @@ impl World {
             lockers,
             auto_file_rules: Vec::new(),
             watchlist: BTreeSet::default(),
+            trade_favorites: BTreeSet::default(),
             certification_day: 0,
             certifications_today: 0,
             action_week: crate::progression::time::week_index(now_ms),

@@ -96,3 +96,116 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await expect(page.getByRole('dialog', { name: 'Trade filters' })).toBeHidden()
   })
 })
+
+test.describe('Trade+ extras', () => {
+  test('suggestions, inspect, bulk select, locks and favorites', async ({ ctx }) => {
+    await ctx.createTrader({
+      vaultCents: 100_000,
+      items: [{ sku: 'sticker-34_stack', quantity: 3 }],
+      goto: '/trade',
+    })
+    const { page } = ctx
+    await waitForRouteReady(page)
+    await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
+
+    // Lock filters + ending soon window + ending_soon sort sync URL/API.
+    await page.getByRole('button', { name: 'Locked', exact: true }).click()
+    await expect(page).toHaveURL(/lock=locked/)
+    await page.getByRole('button', { name: 'Ending soon', exact: true }).click()
+    await expect(page).toHaveURL(/lock=ending_soon/)
+    await page.getByLabel('Ending soon window').selectOption('21600000')
+    await expect(page).toHaveURL(/ending_within_ms=21600000/)
+    await page.getByLabel('Sort trade items').selectOption('ending_soon')
+    await expect(page).toHaveURL(/sort=ending_soon/)
+    await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
+    await expect(page).not.toHaveURL(/lock=/)
+
+    // Bulk select mode + server budget selection.
+    await page.getByRole('button', { name: 'Bulk select' }).click()
+    await expect(page.getByTestId('trade-card-checkbox').first()).toBeVisible()
+    const [budgetResponse] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().endsWith('/api/exchange/trade/select-budget') &&
+          res.request().method() === 'POST',
+      ),
+      page.getByTestId('trade-bulk-bar').getByRole('button', { name: 'Select all within budget' }).click(),
+    ])
+    expect(budgetResponse.ok()).toBeTruthy()
+    await expect(page.getByTestId('trade-bulk-bar')).toContainText('Last selection:')
+    await expect(
+      page.getByTestId('trade-grid').locator('button[aria-pressed="true"]').first(),
+    ).toBeVisible()
+    await page.getByTestId('trade-bulk-bar').getByRole('button', { name: 'Clear', exact: true }).click()
+
+    // Favorites star persists to the server and filters the book.
+    const star = page.getByTestId('trade-grid').getByRole('button', { name: /^Add .* to favorites$/ }).first()
+    const [favResponse] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().endsWith('/api/exchange/trade/favorites') &&
+          res.request().method() === 'POST',
+      ),
+      star.click(),
+    ])
+    expect(favResponse.ok()).toBeTruthy()
+    await expect(
+      page.getByTestId('trade-grid').locator('button[aria-label$="favorites"][aria-pressed="true"]').first(),
+    ).toBeVisible()
+    await page.getByRole('checkbox', { name: /Favorites only/ }).click()
+    await expect(page).toHaveURL(/favorites_only=1/)
+    await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
+    await page.getByRole('checkbox', { name: /Favorites only/ }).click()
+
+    // Inspect modal opens from the zoom button, navigates with arrows and closes on Escape.
+    const inspectButton = page.getByTestId('trade-grid').getByRole('button', { name: /^Inspect / }).first()
+    await inspectButton.click()
+    const inspectModal = page.getByRole('dialog').filter({ has: page.getByTestId('trade-inspect-modal') })
+    await expect(inspectModal).toBeVisible()
+    await expect(
+      inspectModal.getByTestId('trade-inspect-float-bar').or(inspectModal.getByText(/No individual float/)),
+    ).toBeVisible()
+    await expect(inspectModal.getByText('Stickers', { exact: true })).toBeVisible()
+    await page.keyboard.press('ArrowRight')
+    await expect(inspectModal).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(inspectModal).toBeHidden()
+
+    // Server-priced suggestions panel and one-click Apply.
+    const [suggestResponse] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().endsWith('/api/exchange/trade/suggest') &&
+          res.request().method() === 'POST',
+      ),
+      page
+        .getByTestId('trade-inventory-panel')
+        .getByTestId('trade-item-card')
+        .first()
+        .locator('button[aria-pressed]')
+        .first()
+        .click(),
+    ])
+    expect(suggestResponse.ok()).toBeTruthy()
+    const suggestionsPanel = page.getByTestId('trade-up-suggestions')
+    await expect(suggestionsPanel).toContainText('What you can get')
+    const applyButton = suggestionsPanel.getByRole('button', { name: /^Apply / }).first()
+    await expect(applyButton).toBeVisible()
+    await applyButton.click()
+    await expect(page.getByTestId('trade-grid').locator('button[aria-pressed="true"]').first()).toBeVisible()
+  })
+
+  test('Sticker Boom hub shows live boom wave, movers and trade CTAs', async ({ ctx }) => {
+    await ctx.createTrader({ vaultCents: 10_000, goto: '/sticker-boom' })
+    const { page } = ctx
+    await waitForRouteReady(page)
+    await expect(page.getByRole('heading', { name: 'Sticker Boom', level: 1 })).toBeVisible()
+    await expect(page.getByRole('link', { name: /Trade stickers below Steam/ })).toHaveAttribute(
+      'href',
+      '/trade?category=stickers&only_below_steam=1',
+    )
+    await expect(page.getByRole('heading', { name: /Active & upcoming booms/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Top gainers/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Past booms/ })).toBeVisible()
+  })
+})

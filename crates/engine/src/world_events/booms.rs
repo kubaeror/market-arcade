@@ -8,7 +8,7 @@ mod start;
 mod supply;
 mod views;
 
-pub use views::BoomView;
+pub use views::{BoomMoverView, BoomUpcomingView, BoomView, BoomsOverview};
 
 /// Maximum retained boom history records.
 pub const MAX_BOOM_HISTORY: usize = 64;

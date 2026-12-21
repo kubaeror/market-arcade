@@ -5,6 +5,7 @@ import {
   ChartSpline,
   CreditCard,
   Filter,
+  Flame,
   History,
   Landmark,
   Network,
@@ -41,6 +42,7 @@ export const PRIMARY_NAV: NavItem[] = [
 ]
 
 export const SECONDARY_NAV: NavItem[] = [
+  { label: 'Sticker Boom', to: '/sticker-boom', icon: Flame },
   { label: 'Exchange desks', to: '/exchange?tab=offers', icon: ArrowLeftRight },
   { label: 'Global Tape', to: '/news?tab=tape', icon: History },
   { label: 'Screener', to: '/screener', icon: Filter },
@@ -53,6 +55,7 @@ export const SECONDARY_NAV: NavItem[] = [
 
 export const ALL_PAGE_SHORTCUTS: Array<{ label: string; to: string; hint: string; icon: LucideIcon }> = [
   ...PRIMARY_NAV.map((item) => ({ label: item.label, to: item.to, hint: 'Page', icon: item.icon })),
+  { label: 'Sticker Boom', to: '/sticker-boom', hint: 'Booms, countdowns, movers', icon: Flame },
   { label: 'Exchange desks', to: '/exchange?tab=offers', hint: 'Offers, wanted, quiet, lots', icon: ArrowLeftRight },
   { label: 'Global Tape', to: '/news?tab=tape', hint: 'Prints & tape', icon: History },
   { label: 'Screener', to: '/screener', hint: 'Saved screens & alerts', icon: Filter },

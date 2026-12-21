@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
+import { errorMessage } from '../../api/client'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useMe } from '../../hooks/queries'
-import { useExchangePartners, useTradeItems } from '../../hooks/venueQueries'
+import {
+  useExchangePartners,
+  useToggleTradeFavorite,
+  useTradeFavorites,
+  useTradeItems,
+} from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
+import { useToast } from '../../components/ui/ToastContext'
+import { clearSelection, setSelectionStackQty, type ItemSelection } from '../../lib/items'
+import { cardFromTradeItem, type TradeCardData } from '../../lib/trade'
 import {
   activeTradeFilterCount,
   DEFAULT_TRADE_FILTERS,
@@ -22,6 +31,9 @@ import { TradeOfferBar } from '../../components/trade/TradeOfferBar'
 import { TradePageHeader } from '../../components/trade/TradePageHeader'
 import { TradeResults } from '../../components/trade/TradeResults'
 import { TradeToolbar } from '../../components/trade/TradeToolbar'
+import { TradeBulkBar } from '../../components/trade/TradeBulkBar'
+import { TradeInspectModal } from '../../components/trade/TradeInspectModal'
+import { TradeUpSuggestions } from '../../components/trade/TradeUpSuggestions'
 import { activeTradeChips } from './tradeChips'
 import { useTradeOffer } from './useTradeOffer'
 
@@ -40,6 +52,7 @@ export function TradePage() {
   const me = useMe().data
   const profileId = me?.id ?? ''
   const liveNow = useWorldNow()
+  const toast = useToast()
 
   const filters = useMemo(() => parseTradeFilters(searchParams), [searchParams])
   const updateFilters = useCallback(
@@ -109,6 +122,97 @@ export function TradePage() {
   const offer = useTradeOffer(partnerId)
   const [inventoryOpen, setInventoryOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [bulkMode, setBulkMode] = useState(false)
+  const [inspect, setInspect] = useState<{ cards: TradeCardData[]; index: number } | null>(null)
+
+  const favoritesQuery = useTradeFavorites(profileId)
+  const favoriteSet = useMemo(
+    () => new Set(favoritesQuery.data?.items ?? []),
+    [favoritesQuery.data?.items],
+  )
+  const toggleFavorite = useToggleTradeFavorite(profileId)
+  const handleToggleFavorite = (sku: string) => {
+    const nextFavorite = !favoriteSet.has(sku)
+    toggleFavorite.mutate(
+      { sku, favorite: nextFavorite },
+      {
+        onSuccess: () => {
+          toast.success(
+            nextFavorite ? 'Added to Trade favorites.' : 'Removed from Trade favorites.',
+            'Favorites',
+          )
+        },
+        onError: (error) => toast.error(errorMessage(error), 'Favorites update failed'),
+      },
+    )
+  }
+
+  const setInspectCards = useCallback(
+    (cards: TradeCardData[], index: number) => {
+      setInspect({ cards, index })
+    },
+    [],
+  )
+  const inspectFromResults = (index: number) => {
+    setInspect({ cards: items.map(cardFromTradeItem), index })
+  }
+
+  const selectAllVisibleSite = () => {
+    const instances = [...offer.receive.instances]
+    let next: ItemSelection = { instances, stacks: [...offer.receive.stacks] }
+    for (const item of items) {
+      if (item.locked) {
+        continue
+      }
+      if (item.kind === 'instance') {
+        const id = item.instance_id ?? ''
+        if (id && !instances.includes(id)) {
+          instances.push(id)
+        }
+      } else if ((next.stacks.find((line) => line.sku === item.sku)?.qty ?? 0) === 0) {
+        next = setSelectionStackQty(next, item.sku, 1, item.qty)
+      }
+    }
+    offer.setReceive({ ...next, instances })
+  }
+
+  const applySuggestion = (receive: ItemSelection, profileTopupCents: number) => {
+    offer.setReceive(receive)
+    offer.setProfileTopup(
+      profileTopupCents > 0 ? (profileTopupCents / 100).toFixed(2) : '',
+    )
+    offer.setAutoCover(false)
+  }
+
+  const applyBudgetSelection = (
+    selection: ItemSelection,
+    response: { side: string },
+  ) => {
+    if (response.side === 'give') {
+      offer.setGive(selection)
+      return
+    }
+    offer.setReceive(selection)
+    offer.setProfileTopup('')
+    offer.setAutoCover(false)
+  }
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      toast.success('Trade link copied.', 'Share')
+    } catch {
+      toast.info('Copy the URL from the address bar to share this view.', 'Share')
+    }
+  }
+
+  const selectedFilterCategories = useMemo(() => {
+    const fromList = filters.categories ? filters.categories.split(',').filter(Boolean) : []
+    if (fromList.length > 0) {
+      return fromList
+    }
+    return filters.category ? [filters.category] : []
+  }, [filters.categories, filters.category])
 
   const chips = activeTradeChips(filters)
   const activeCount = activeTradeFilterCount(filters)
@@ -136,6 +240,10 @@ export function TradePage() {
       loading={inventoryQuery.isLoading}
       error={inventoryQuery.isError ? inventoryQuery.error : undefined}
       onRetry={() => void inventoryQuery.refetch()}
+      favorites={favoriteSet}
+      onToggleFavorite={handleToggleFavorite}
+      onInspect={setInspectCards}
+      bulkMode={bulkMode}
     />
   )
 
@@ -220,12 +328,35 @@ export function TradePage() {
             onRetryPartners={() => void partnersQuery.refetch()}
             onPartnerChange={handlePartnerChange}
             onFilterChange={updateFilters}
+            onCopyLink={() => void copyLink()}
           />
           <TradeActiveChips
             chips={chips}
             activeCount={activeCount}
             onClear={updateFilters}
             onReset={resetFilters}
+          />
+          <TradeUpSuggestions
+            partnerId={partnerId}
+            give={offer.give}
+            preview={offer.preview}
+            onApply={applySuggestion}
+            onCoverCounter={offer.coverCounter}
+          />
+          <TradeBulkBar
+            partnerId={partnerId}
+            categories={selectedFilterCategories}
+            preview={offer.preview}
+            receiveCount={offer.receiveCount}
+            giveCount={offer.giveCount}
+            bulkMode={bulkMode}
+            onToggleBulkMode={setBulkMode}
+            onSelectAllVisible={selectAllVisibleSite}
+            onClear={() => {
+              offer.setGive(clearSelection())
+              offer.setReceive(clearSelection())
+            }}
+            onApplyBudgetSelection={applyBudgetSelection}
           />
           <TradeResults
             items={items}
@@ -243,6 +374,10 @@ export function TradePage() {
             totalPages={totalPages}
             onPage={(next) => updateFilters({ page: next })}
             onResetFilters={resetFilters}
+            favorites={favoriteSet}
+            onToggleFavorite={handleToggleFavorite}
+            onInspect={inspectFromResults}
+            bulkMode={bulkMode}
           />
         </div>
       </div>
@@ -265,6 +400,19 @@ export function TradePage() {
       >
         {filterPanel}
       </Drawer>
+
+      <TradeInspectModal
+        open={Boolean(inspect)}
+        item={inspect ? (inspect.cards[inspect.index] ?? null) : null}
+        items={inspect?.cards ?? []}
+        index={inspect?.index ?? 0}
+        onIndexChange={(nextIndex) =>
+          setInspect((current) =>
+            current ? { ...current, index: Math.max(0, Math.min(current.cards.length - 1, nextIndex)) } : current,
+          )
+        }
+        onClose={() => setInspect(null)}
+      />
 
       <TradeConfirmDialog
         open={offer.confirmOpen}

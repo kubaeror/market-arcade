@@ -25,6 +25,8 @@ pub enum TradeSort {
     FloatDesc,
     /// Most applied stickers first.
     StickersDesc,
+    /// Locked items ending soon first (unlock time ascending), then unlocked.
+    EndingSoon,
 }
 
 impl TradeSort {
@@ -40,6 +42,7 @@ impl TradeSort {
             "float_asc" => Some(Self::FloatAsc),
             "float_desc" => Some(Self::FloatDesc),
             "stickers_desc" => Some(Self::StickersDesc),
+            "ending_soon" => Some(Self::EndingSoon),
             _ => None,
         }
     }
@@ -56,12 +59,14 @@ impl TradeSort {
             Self::FloatAsc => "float_asc",
             Self::FloatDesc => "float_desc",
             Self::StickersDesc => "stickers_desc",
+            Self::EndingSoon => "ending_soon",
         }
     }
 }
 
 /// Normalized trade inventory query parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct TradeQuery {
     /// Free-text search over name/base/SKU/collection.
     pub search: Option<String>,
@@ -95,6 +100,13 @@ pub struct TradeQuery {
     pub min_stickers: Option<usize>,
     /// Exclude locked items (`lock=instant`).
     pub lock_instant_only: bool,
+    /// Include only locked items (`lock=locked`).
+    pub lock_locked_only: bool,
+    /// Include only locked items unlocking within this many ms
+    /// (`lock=ending_soon` / `ending_within_ms`).
+    pub ending_within_ms: Option<i64>,
+    /// Restrict to these SKUs when set (`favorites_only` filter).
+    pub favorite_skus: Option<Vec<String>>,
     /// Sort key.
     pub sort: TradeSort,
     /// 1-based page number.
@@ -122,6 +134,9 @@ impl Default for TradeQuery {
             has_stickers: false,
             min_stickers: None,
             lock_instant_only: false,
+            lock_locked_only: false,
+            ending_within_ms: None,
+            favorite_skus: None,
             sort: TradeSort::Default,
             page: 1,
             per_page: 24,
@@ -180,6 +195,12 @@ pub struct TradeInventoryItem {
     /// Pattern tier/label for unique instances.
     #[serde(default)]
     pub pattern_tier: Option<String>,
+    /// Human-readable pattern phase/label (Doppler phase, Fade %, …).
+    #[serde(default)]
+    pub pattern_label: Option<String>,
+    /// Deterministic pattern seed when present.
+    #[serde(default)]
+    pub pattern_seed: Option<u32>,
     /// Float in micro-units for unique instances.
     #[serde(default)]
     pub float_micro: Option<i64>,

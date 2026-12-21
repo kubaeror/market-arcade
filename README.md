@@ -25,6 +25,15 @@ runbook and a post-deploy smoke script are included (`compose.coolify.yaml`,
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
+- **VAULT730 Trade+:** CS.MONEY-style `/trade` workspace with server-priced
+  "What you can get / Trade up to" suggestions, item inspect modal (float bar,
+  patterns/phases, applied sticker values, pedigree, mini price chart,
+  ←/→ navigation), bulk selection with server budget/category selection,
+  live lock countdown + Locked/Ending soon filters/sorts + automatic
+  `trade_lock_expired` notifications, server-persisted Trade favorites,
+  recent searches, Float < 0.10 preset, richer deterministic bot/contact partner
+  books, and the public `/sticker-boom` hub (`GET /api/booms`) with active and
+  upcoming booms, real gainers and past boom history.
 - Curated real CS2 catalog under `data/` (550 base items across 16 categories,
   4,108 SKUs, 29 containers with explicit 10,000-bps drop tables, cached WebP images) and the
   full content data pack (config anchors, 12 contacts / 60 perks, 271 quest

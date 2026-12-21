@@ -48,6 +48,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::inventory::router())
         .merge(routes::items::router())
         .merge(routes::exchange::router())
+        .merge(routes::booms::router())
         .merge(routes::wanted::router())
         .merge(routes::quiet::router())
         .merge(routes::lots::router())

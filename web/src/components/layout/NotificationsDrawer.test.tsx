@@ -15,6 +15,7 @@ describe('notification deep links', () => {
     expect(deepLinkFor('offer_received')).toEqual({ to: '/exchange', label: 'Open Exchange' })
     expect(deepLinkFor('promo_started')).toEqual({ to: '/vault', label: 'Open VAULT730' })
     expect(deepLinkFor('market_fill')).toEqual({ to: '/market', label: 'Open Market' })
+    expect(deepLinkFor('trade_lock_expired')).toEqual({ to: '/trade', label: 'Open Trade' })
     expect(deepLinkFor('news_headline')).toEqual({ to: '/news', label: 'Open Newsroom' })
     expect(deepLinkFor('unknown_kind')).toEqual({ to: '/portfolio', label: 'Open portfolio' })
   })

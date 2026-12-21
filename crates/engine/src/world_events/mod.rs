@@ -20,7 +20,7 @@ pub mod news;
 pub mod rivals;
 pub mod state;
 
-pub use booms::BoomView;
+pub use booms::{BoomMoverView, BoomUpcomingView, BoomView, BoomsOverview};
 pub use calendar::{DIRECTOR_SLOT_MS, format_time_ms, regime_for, world_week_number};
 pub use content::{
     BoomEventTemplate, EventsContent, FirmsContent, FlashEventTemplate, MacroEventTemplate,
