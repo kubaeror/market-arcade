@@ -10,6 +10,7 @@ import { BasketDrawer } from './BasketDrawer'
 import { CatchupOverlay } from './CatchupOverlay'
 import { CategoryRail } from './CategoryRail'
 import { CommandPalette } from './CommandPalette'
+import { FirstStepsTour } from './FirstStepsTour'
 import { InstantSellModal } from './InstantSellModal'
 import { MobileNavDrawer } from './MobileNavDrawer'
 import { NotificationsDrawer } from './NotificationsDrawer'
@@ -47,6 +48,8 @@ export interface ShellContentProps {
   leaving: boolean
   onboardingOpen: boolean
   closeOnboarding: () => void
+  tourOpen: boolean
+  closeTour: () => void
   reportOpen: boolean
   reportRequested: boolean
   setReportRequested: (requested: boolean) => void
@@ -86,6 +89,8 @@ export function ShellContent({
   leaving,
   onboardingOpen,
   closeOnboarding,
+  tourOpen,
+  closeTour,
   reportOpen,
   reportRequested,
   setReportRequested,
@@ -177,6 +182,7 @@ export function ShellContent({
         }}
       />
       <OnboardingModal open={onboardingOpen} profileName={me.name} onClose={closeOnboarding} />
+      <FirstStepsTour open={tourOpen} onClose={closeTour} />
       <OfflineReportModal
         open={reportOpen}
         onClose={finishReport}

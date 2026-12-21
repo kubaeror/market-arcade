@@ -340,6 +340,56 @@ export interface CreateProfileResponse {
   profile: ProfileSummary
 }
 
+export interface PublicTitleView {
+  id: string
+  name: string
+  description: string
+  kind: string
+}
+
+export interface PublicPrintView {
+  tape_id: number
+  world_time_ms: number
+  sku: string
+  item_name: string
+  qty: number
+  unit_price_cents: number
+  gross_cents: number
+  venue: string
+  side: string
+  role: string
+}
+
+export interface PublicProfileResponse {
+  revision: number
+  world_time_ms: number
+  profile_id: string
+  name: string
+  avatar: Avatar
+  difficulty: Difficulty
+  created_at_ms: number
+  titles: PublicTitleView[]
+  achievements_count: number
+  net_worth_cents: number
+  realized_profit_cents: number
+  login_streak_days: number
+  best_login_streak_days: number
+  division_id: string | null
+  division_name: string | null
+  office_theme: string
+  office_visits: number
+  showcase: Array<{
+    slot_index: number
+    kind: string
+    id: string
+    sku: string
+    name: string
+    category: string | null
+    stickers: number
+  }>
+  recent_prints: PublicPrintView[]
+}
+
 export interface OfflineCatchup {
   elapsed_real_ms: number
   game_ms: number
@@ -489,6 +539,10 @@ export interface MeResponse {
   auto_file_rules: unknown[]
   lock_rules: LockRules
   contacts: Record<string, ContactTrust>
+  login_streak_days?: number
+  best_login_streak_days?: number
+  last_login_day?: number | null
+  price_alerts?: PriceAlert[]
   recent_notifications: NotificationItem[]
   recent_journal: JournalEntry[]
 }
@@ -1011,6 +1065,23 @@ export interface WatchlistResponse {
   toggle?: { sku: string; watched: boolean; items: string[] }
 }
 
+export interface PriceAlert {
+  sku: string
+  above_cents: number | null
+  below_cents: number | null
+  above_triggered: boolean
+  below_triggered: boolean
+}
+
+export interface PriceAlertResponse {
+  revision: number
+  world_time_ms: number
+  items: PriceAlert[]
+  total: number
+  alert?: PriceAlert | null
+  removed?: boolean | null
+}
+
 export interface AppliedSticker {
   slot: number
   sticker_sku: string
@@ -1266,6 +1337,20 @@ export interface KnownEvent {
   related_skus?: string[]
 }
 
+export interface DailyRecap {
+  day_index: number
+  world_time_ms: number
+  regime: string
+  index_value_micros: number
+  change_24h_bps: number
+  volume_gross_cents: number
+  active_events: string[]
+  active_boom_kinds: string[]
+  top_mover_sku: string | null
+  top_mover_change_bps: number
+  headline: string
+}
+
 export interface CalendarResponse {
   revision: number
   world_time_ms: number
@@ -1284,6 +1369,7 @@ export interface CalendarResponse {
   active_event_kinds: string[]
   macro_state: MacroState
   macro_modifiers: Record<string, number>
+  daily_recaps?: DailyRecap[]
   rumors?: RumorRecord[]
   prediction_schedules?: {
     next_day_ms: number
@@ -1385,6 +1471,7 @@ export interface OfflineReport {
   quiet_leaks: OfflineQuietLeak[]
   locker_events: string[]
   notifications: OfflineNotification[]
+  daily_recaps?: DailyRecap[]
   acknowledged: boolean
 }
 

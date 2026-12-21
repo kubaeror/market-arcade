@@ -106,6 +106,8 @@ import type {
   OrderRequest,
   PedigreeViewResponse,
   PlaceLadderResponse,
+  PriceAlertResponse,
+  PublicProfileResponse,
   PlaceOrderResponse,
   ProfilesResponse,
   RedeemCodeResponse,
@@ -237,6 +239,8 @@ export const worldApi = {
     api.post<NotificationReadResponse>('/me/notifications/read', body),
   markNotificationRead: (id: number) =>
     api.post<NotificationReadResponse>(`/me/notifications/${id}/read`, {}),
+  publicProfile: (id: string) =>
+    api.get<PublicProfileResponse>(`/profiles/${encodeURIComponent(id)}/public`),
 }
 
 export type MarketItemsQuery = MarketItemsParams & QueryParams
@@ -283,6 +287,15 @@ export const portfolioApi = {
   watchlist: () => api.get<WatchlistResponse>('/watchlist'),
   toggleWatchlist: (sku: string, watched?: boolean) =>
     api.post<WatchlistResponse>('/watchlist', { sku, watched }),
+  priceAlerts: () => api.get<PriceAlertResponse>('/watchlist/alerts'),
+  setPriceAlert: (sku: string, aboveCents: number | null, belowCents: number | null) =>
+    api.post<PriceAlertResponse>('/watchlist/alerts', {
+      sku,
+      above_cents: aboveCents,
+      below_cents: belowCents,
+    }),
+  removePriceAlert: (sku: string) =>
+    api.del<PriceAlertResponse>(`/watchlist/alerts/${encodeURIComponent(sku)}`),
   inventory: (params: InventoryParams = {}) =>
     api.get<InventoryResponse>('/inventory', params),
 }

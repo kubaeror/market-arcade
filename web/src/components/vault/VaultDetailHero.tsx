@@ -26,6 +26,7 @@ import { Countdown } from '../ui/Countdown'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { RarityBar } from '../ui/RarityBar'
+import { PriceFlash } from '../ui/PriceFlash'
 import { WatchlistButton } from '../market/WatchlistButton'
 import { IntakeStateBadge, StockCapsMeter } from './IntakeParts'
 
@@ -155,7 +156,13 @@ export function VaultDetailHero({
             <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Vault price</p>
               <p className={cn('num mt-0.5 text-lg font-bold', soldOut ? 'text-text3' : 'text-white')}>
-                {soldOut ? 'Sold out' : formatUsd(detail.sale_cents)}
+                {soldOut ? (
+                  'Sold out'
+                ) : (
+                  <PriceFlash valueCents={detail.sale_cents}>
+                    {formatUsd(detail.sale_cents)}
+                  </PriceFlash>
+                )}
               </p>
             </div>
             <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">

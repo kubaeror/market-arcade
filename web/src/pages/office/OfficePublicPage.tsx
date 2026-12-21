@@ -5,7 +5,7 @@ import { ArrowLeft, Briefcase, Edit3, ExternalLink, Users } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import type { OfficeCatalogView, OfficeLayout } from '../../api/types'
 import { useOffice, useOfficePublic, useVisitOffice } from '../../hooks/officeQueries'
-import { useWorldStatus } from '../../hooks/queries'
+import { usePublicProfile, useWorldStatus } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { OfficeGuestbook } from '../../components/office/OfficeGuestbook'
 import { OfficeScene } from '../../components/office/OfficeScene'
@@ -26,12 +26,14 @@ const EMPTY_CATALOG: OfficeCatalogView = {
 export function OfficePublicPage() {
   const { profileId } = useParams<{ profileId: string }>()
   const publicQuery = useOfficePublic(profileId)
+  const profileQuery = usePublicProfile(profileId, true)
   const ownOffice = useOffice(true)
   const worldStatus = useWorldStatus()
   const visitMutation = useVisitOffice()
   const toast = useToast()
 
   const view = publicQuery.data
+  const publicProfile = profileQuery.data
   const catalog = ownOffice.data?.office.catalog ?? EMPTY_CATALOG
   const displayItems = useMemo(() => view?.display_items ?? [], [view?.display_items])
   const displaySkus = useMemo(
@@ -160,6 +162,100 @@ export function OfficePublicPage() {
           </div>
         </div>
       </section>
+
+      {publicProfile && (
+        <section
+          className="panel-surface space-y-3 p-4"
+          aria-label="Public trader profile"
+          data-testid="public-profile-showcase"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="micro-label text-lavender-dim/80">Public trader profile</p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {publicProfile.titles.length === 0 ? (
+                  <span className="text-xs text-text3">No titles earned yet.</span>
+                ) : (
+                  publicProfile.titles.map((title) => (
+                    <Badge key={title.id} tone="lavender" title={title.description}>
+                      {title.name}
+                    </Badge>
+                  ))
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <Badge tone="lavender-dim">{publicProfile.difficulty}</Badge>
+              {publicProfile.division_name && (
+                <Badge tone="neutral">{publicProfile.division_name}</Badge>
+              )}
+              {publicProfile.login_streak_days > 0 && (
+                <Badge tone="mint">{publicProfile.login_streak_days}-day streak</Badge>
+              )}
+              <Badge tone="neutral">{publicProfile.achievements_count} achievements</Badge>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
+              <p className="text-[10px] tracking-wide text-text3 uppercase">Net worth</p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">
+                {new Intl.NumberFormat('en-US', {
+                  style: 'currency',
+                  currency: 'USD',
+                }).format(publicProfile.net_worth_cents / 100)}
+              </p>
+            </div>
+            <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
+              <p className="text-[10px] tracking-wide text-text3 uppercase">Realized P/L</p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">
+                {new Intl.NumberFormat('en-US', {
+                  style: 'currency',
+                  currency: 'USD',
+                }).format(publicProfile.realized_profit_cents / 100)}
+              </p>
+            </div>
+            <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
+              <p className="text-[10px] tracking-wide text-text3 uppercase">Showcase items</p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">
+                {publicProfile.showcase.length}
+              </p>
+            </div>
+            <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
+              <p className="text-[10px] tracking-wide text-text3 uppercase">Office visits</p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">
+                {publicProfile.office_visits}
+              </p>
+            </div>
+          </div>
+          {publicProfile.recent_prints.length > 0 && (
+            <div>
+              <p className="micro-label mb-1.5 text-text3">Recent public prints</p>
+              <ul className="divide-y divide-line/70 rounded-card border border-line bg-bg/30 text-[11px]">
+                {publicProfile.recent_prints.slice(0, 5).map((print) => (
+                  <li
+                    key={print.tape_id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5"
+                  >
+                    <span className="min-w-0 truncate text-text2">
+                      <span className="font-medium text-text">{print.item_name}</span>
+                      <span className="ml-1.5 text-text3">
+                        {print.role} · {print.venue.replace(/_/g, ' ')}
+                      </span>
+                    </span>
+                    <span className="num text-text3">
+                      {print.qty} ×{' '}
+                      {new Intl.NumberFormat('en-US', {
+                        style: 'currency',
+                        currency: 'USD',
+                      }).format(print.unit_price_cents / 100)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-3">

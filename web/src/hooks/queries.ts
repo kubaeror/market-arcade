@@ -102,6 +102,56 @@ export function useToggleWatchlist() {
   })
 }
 
+export function usePriceAlerts(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.priceAlerts,
+    queryFn: portfolioApi.priceAlerts,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useSetPriceAlert() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      sku,
+      aboveCents,
+      belowCents,
+    }: {
+      sku: string
+      aboveCents: number | null
+      belowCents: number | null
+    }) => portfolioApi.setPriceAlert(sku, aboveCents, belowCents),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.priceAlerts, data)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.watchlist })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+    },
+  })
+}
+
+export function useRemovePriceAlert() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (sku: string) => portfolioApi.removePriceAlert(sku),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.priceAlerts, data)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.watchlist })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+    },
+  })
+}
+
+export function usePublicProfile(profileId: string | null | undefined, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.publicProfile(profileId ?? ''),
+    queryFn: () => worldApi.publicProfile(profileId ?? ''),
+    enabled: enabled && Boolean(profileId),
+    staleTime: 10_000,
+  })
+}
+
 export function useMarketItems(params: MarketItemsQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.market.items(params),

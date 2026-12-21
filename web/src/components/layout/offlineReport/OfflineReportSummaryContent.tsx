@@ -43,6 +43,8 @@ export function OfflineReportSummaryContent({
   const autoFileEvents = report?.locker_events ?? []
   const marginEvents = report?.margin_events ?? []
   const promos = report?.promos ?? []
+  const dailyRecaps = report?.daily_recaps ?? []
+  const latestRecap = dailyRecaps.at(-1) ?? null
   const missedCount = expiredOffers.length + expiredWanted.length + endedLots.length
   const balancesBefore = report?.balances_before
   const balancesAfter = report?.balances_after ?? summary?.balances_after
@@ -215,6 +217,28 @@ export function OfflineReportSummaryContent({
             )}
             {promos.length > 0 && <Badge tone="lavender">{promos.length} promo change(s)</Badge>}
           </div>
+
+          {latestRecap && (
+            <div
+              className="rounded-card border border-lavender-dim/25 bg-lavender-dim/[0.05] p-3"
+              data-testid="offline-recap-card"
+            >
+              <p className="micro-label mb-1.5 text-lavender-dim/80">
+                Daily market recap · day {latestRecap.day_index}
+              </p>
+              <p className="text-xs font-medium text-text">{latestRecap.headline}</p>
+              <p className="num mt-1 text-[10px] text-text3">
+                V730 {latestRecap.index_value_micros / 1_000_000} · 24h volume{' '}
+                {formatUsd(latestRecap.volume_gross_cents)} · regime {latestRecap.regime}
+                {latestRecap.active_events.length > 0
+                  ? ` · events: ${latestRecap.active_events.join(', ')}`
+                  : ''}
+                {latestRecap.active_boom_kinds.length > 0
+                  ? ` · booms: ${latestRecap.active_boom_kinds.join(', ')}`
+                  : ''}
+              </p>
+            </div>
+          )}
 
           {/* Always-visible highlights */}
           <div className="grid gap-3 lg:grid-cols-2">

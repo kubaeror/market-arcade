@@ -106,6 +106,7 @@ export function CategoryRail({
 
   return (
     <nav
+      data-tour="category-rail"
       aria-label={
         variant === 'trade'
           ? 'Trade categories'

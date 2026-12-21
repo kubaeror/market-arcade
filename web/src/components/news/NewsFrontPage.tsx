@@ -10,6 +10,7 @@ import {
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { topMovers } from '../../lib/news'
 import { MarketPulseHero } from './MarketPulseHero'
+import { NewsDailyRecapCard } from './NewsDailyRecapCard'
 import { NewsAnalystPanel } from './NewsAnalystPanel'
 import { NewsHeadlinesPanel } from './NewsHeadlinesPanel'
 import { NewsMoversPanel } from './NewsMoversPanel'
@@ -58,12 +59,14 @@ export function NewsFrontPage({
     () => (calendar?.rumors ?? []).filter((rumor) => rumor.status === 'open').slice(0, 4),
     [calendar?.rumors],
   )
+  const latestRecap = calendar?.daily_recaps?.at(-1) ?? null
   const whaleAlerts = (regimeQuery.data?.whale_alerts ?? []).slice(0, 4)
   const status = statusQuery.data
 
   return (
     <div className="space-y-4">
       <MarketPulseHero status={status} regime={regimeQuery.data} />
+      <NewsDailyRecapCard recap={latestRecap} />
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_370px] xl:items-start">
         <div className="min-w-0 space-y-4">

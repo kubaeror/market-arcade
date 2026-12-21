@@ -20,20 +20,37 @@ import { queryKeys } from '../../api/queryKeys'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { readJson, writeJson } from '../../lib/storage'
 import { ALL_PAGE_SHORTCUTS } from './nav'
 import { Skeleton } from '../ui/Skeleton'
 import { useDialog } from '../ui/useDialog'
 
 interface PaletteResult {
   id: string
-  section: 'Items' | 'Contacts' | 'Pages' | 'Actions'
+  section: 'Recent' | 'Items' | 'Contacts' | 'Pages' | 'Actions'
   label: string
   sublabel: string
   to?: string
   action?: 'redeem'
   icon?: React.ReactNode
   image?: string
+  sku?: string
 }
+
+interface RecentItem {
+  sku: string
+  label: string
+}
+
+const RECENT_KEY = 'vault_recent_items'
+const MAX_RECENT = 6
+
+const SHORTCUTS: Array<{ keys: string; action: string }> = [
+  { keys: 'Ctrl / ⌘ K', action: 'Open or close the command palette' },
+  { keys: '↑ / ↓', action: 'Move through results' },
+  { keys: 'Enter', action: 'Open the selected result' },
+  { keys: 'Esc', action: 'Close palette or dialogs' },
+]
 
 export function CommandPalette({
   open,
@@ -46,6 +63,8 @@ export function CommandPalette({
 }) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [recent, setRecent] = useState<RecentItem[]>([])
+  const [showShortcuts, setShowShortcuts] = useState(false)
   const debounced = useDebouncedValue(query.trim(), 220)
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -58,6 +77,8 @@ export function CommandPalette({
     if (open) {
       setQuery('')
       setActiveIndex(0)
+      setShowShortcuts(false)
+      setRecent(readJson<RecentItem[]>(RECENT_KEY, []).slice(0, MAX_RECENT))
       window.requestAnimationFrame(() => inputRef.current?.focus())
     }
   }, [open])
@@ -79,6 +100,19 @@ export function CommandPalette({
   const results = useMemo<PaletteResult[]>(() => {
     const needle = query.trim().toLowerCase()
     const list: PaletteResult[] = []
+    if (needle.length === 0) {
+      for (const entry of recent) {
+        list.push({
+          id: `recent_${entry.sku}`,
+          section: 'Recent',
+          label: entry.label,
+          sublabel: 'Recently viewed item',
+          to: `/market/${encodeURIComponent(entry.sku)}`,
+          sku: entry.sku,
+          icon: <Package className="size-4" />,
+        })
+      }
+    }
     if (needle.length > 0 && itemsQuery.data?.items) {
       for (const item of itemsQuery.data.items as MarketItemSummary[]) {
         list.push({
@@ -88,6 +122,7 @@ export function CommandPalette({
           sublabel: `${item.wear_name ?? item.category_name} · ask ${item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'} · ref ${formatUsd(item.reference_price_cents)}`,
           to: `/market/${encodeURIComponent(item.sku)}`,
           image: `/images/${encodeURIComponent(item.image)}`,
+          sku: item.sku,
         })
       }
     }
@@ -169,7 +204,7 @@ export function CommandPalette({
       )
     }
     return list
-  }, [query, itemsQuery.data, contactsQuery.data])
+  }, [query, itemsQuery.data, contactsQuery.data, recent])
 
   useEffect(() => {
     setActiveIndex(0)
@@ -194,6 +229,14 @@ export function CommandPalette({
     if (!result) {
       return
     }
+    if (result.sku) {
+      const next = [
+        { sku: result.sku, label: result.label },
+        ...recent.filter((entry) => entry.sku !== result.sku),
+      ].slice(0, MAX_RECENT)
+      writeJson(RECENT_KEY, next)
+      setRecent(next)
+    }
     onClose()
     if (result.action === 'redeem') {
       onRedeem()
@@ -213,7 +256,7 @@ export function CommandPalette({
     },
     {},
   )
-  const sectionOrder: PaletteResult['section'][] = ['Items', 'Contacts', 'Pages', 'Actions']
+  const sectionOrder: PaletteResult['section'][] = ['Recent', 'Items', 'Contacts', 'Pages', 'Actions']
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[8vh] sm:px-4">
@@ -335,13 +378,44 @@ export function CommandPalette({
           )}
         </div>
 
+        {showShortcuts && (
+          <div
+            className="border-t border-line bg-bg/70 px-4 py-2.5"
+            aria-label="Keyboard shortcuts"
+          >
+            <p className="micro-label mb-1.5 text-text3">Shortcuts cheat-sheet</p>
+            <ul className="grid gap-1 text-[10px] text-text2 sm:grid-cols-2">
+              {SHORTCUTS.map((entry) => (
+                <li key={entry.keys} className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <kbd className="num rounded border border-line bg-raised px-1 py-0.5 text-text3">
+                      {entry.keys}
+                    </kbd>
+                    {entry.action}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="flex items-center justify-between border-t border-line bg-raised/35 px-4 py-2 text-[10px] text-text3">
           <span className="flex items-center gap-2">
             <kbd className="num rounded border border-line bg-raised px-1">↑↓</kbd> navigate
             <kbd className="num rounded border border-line bg-raised px-1">↵</kbd> open
           </span>
-          <span className="inline-flex items-center gap-1">
-            Live catalog search <ArrowRight className="size-3" aria-hidden />
+          <span className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={showShortcuts}
+              onClick={() => setShowShortcuts((value) => !value)}
+              className="rounded border border-line bg-raised px-1.5 py-0.5 text-[10px] text-text2 transition-colors hover:text-text"
+            >
+              Shortcuts
+            </button>
+            <span className="inline-flex items-center gap-1">
+              Live catalog search <ArrowRight className="size-3" aria-hidden />
+            </span>
           </span>
         </div>
       </div>

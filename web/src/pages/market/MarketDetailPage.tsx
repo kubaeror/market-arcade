@@ -39,6 +39,8 @@ import {
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
+import { PriceAlertControl } from '../../components/market/PriceAlertControl'
+import { PriceFlash } from '../../components/ui/PriceFlash'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
 import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
 import { useState, type ReactNode } from 'react'
@@ -252,7 +254,9 @@ export function MarketDetailPage() {
 
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
               <DetailStat label={bestAsk != null ? 'Best ask' : 'Reference · no asks'}>
-                <span className="text-lg font-bold text-white">{formatUsd(liveAsk)}</span>
+                <PriceFlash valueCents={liveAsk} className="text-lg font-bold text-white">
+                  {formatUsd(liveAsk)}
+                </PriceFlash>
               </DetailStat>
               <DetailStat label="Steam ref (simulated)">
                 <span className="text-text2 line-through decoration-text3/60">
@@ -260,7 +264,9 @@ export function MarketDetailPage() {
                 </span>
               </DetailStat>
               <DetailStat label="FVM">
-                <span className="text-lavender-dim">{formatUsd(detail.fvm_cents)}</span>
+                <PriceFlash valueCents={detail.fvm_cents} className="text-lavender-dim">
+                  {formatUsd(detail.fvm_cents)}
+                </PriceFlash>
               </DetailStat>
               <DetailStat label="24h change">
                 <ChangeBadge bps={detail.change_24h_bps} />
@@ -307,6 +313,7 @@ export function MarketDetailPage() {
                 withLabel
                 size="md"
               />
+              <PriceAlertControl sku={detail.sku} />
               <Link
                 to={`/tape?sku=${encodeURIComponent(detail.sku)}`}
                 className={buttonClasses('ghost', 'md')}

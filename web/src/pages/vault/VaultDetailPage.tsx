@@ -20,6 +20,7 @@ import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
 import { VaultBuyNowModal, type BuyNowTarget } from '../../components/vault/VaultBuyNowModal'
+import { PriceAlertControl } from '../../components/market/PriceAlertControl'
 import { VaultDetailHero } from '../../components/vault/VaultDetailHero'
 import { VaultDetailSidePanels } from '../../components/vault/VaultDetailSidePanels'
 import { VaultInstanceList } from '../../components/vault/VaultInstanceList'
@@ -276,6 +277,9 @@ export function VaultDetailPage() {
         </Button>
       </nav>
 
+      <div className="flex justify-end">
+        <PriceAlertControl sku={detail.sku} />
+      </div>
       <VaultDetailHero
         detail={detail}
         promo={promo}
