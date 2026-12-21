@@ -1,0 +1,111 @@
+import { Link } from 'react-router-dom'
+import { Flame } from 'lucide-react'
+
+import type { VaultItemSummary } from '../../api/types'
+import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
+import { Countdown } from '../ui/Countdown'
+import { ItemImage } from '../ui/ItemImage'
+import { Skeleton } from '../ui/Skeleton'
+
+/** Horizontal strip of active promo SKUs with stock-left bars and countdowns. */
+export function FlashDealsStrip({
+  items,
+  worldTimeMs,
+  loading,
+}: {
+  items: VaultItemSummary[]
+  worldTimeMs: number
+  loading?: boolean
+}) {
+  const deals = items.filter((item) => item.promo != null).slice(0, 12)
+
+  if (loading && deals.length === 0) {
+    return (
+      <section aria-label="Flash deals" className="space-y-2">
+        <Skeleton className="h-4 w-40" />
+        <div className="flex gap-3 overflow-hidden">
+          {Array.from({ length: 5 }).map((_, index) => (
+            <Skeleton key={index} className="h-[104px] w-[280px] shrink-0 rounded-card" />
+          ))}
+        </div>
+      </section>
+    )
+  }
+
+  if (deals.length === 0) {
+    return null
+  }
+
+  return (
+    <section aria-label="Flash deals" className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight text-text">
+          <span className="flex size-7 items-center justify-center rounded-lg border border-gold/30 bg-gold/10 text-gold">
+            <Flame className="size-3.5" aria-hidden />
+          </span>
+          Flash Deals
+          <span className="text-[11px] font-normal text-text3">
+            limited unit caps · revalidated at checkout
+          </span>
+        </h2>
+        <Link to="/vault?only_sale=1" className="text-[11px] font-semibold text-gold hover:underline">
+          View all promos
+        </Link>
+      </div>
+      <div className="flex gap-2.5 overflow-x-auto pb-1 scrollbar-none">
+        {deals.map((item) => {
+          const promo = item.promo!
+          const width =
+            promo.qty_limit > 0
+              ? Math.max(0, Math.min(100, Math.round((promo.remaining_qty / promo.qty_limit) * 100)))
+              : 0
+          return (
+            <Link
+              key={item.sku}
+              to={`/vault/${encodeURIComponent(item.sku)}`}
+              className="group card-surface flex w-[300px] shrink-0 items-center gap-3 p-2 transition-all hover:-translate-y-0.5 hover:border-gold/35"
+            >
+              <span
+                className="relative flex size-[72px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
+                style={{
+                  background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}2e, #0d1117 72%)`,
+                }}
+              >
+                <ItemImage
+                  image={item.image}
+                  alt={item.name}
+                  className="size-full p-1.5"
+                  glowColor={item.rarity_color}
+                />
+                <span className="num absolute top-1 left-1 rounded border border-gold/45 bg-black/70 px-1 text-[10px] font-bold text-gold">
+                  {formatDiscountBps(promo.discount_bps)}
+                </span>
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-display text-xs font-semibold text-text group-hover:text-gold">
+                  {item.name}
+                </span>
+                <span className="mt-0.5 flex items-center gap-1.5">
+                  <span className="num text-sm font-bold text-gold">{formatUsd(item.sale_cents)}</span>
+                  <span className="num text-[10px] text-text3 line-through decoration-text3/60">
+                    {formatUsd(item.reference_price_cents)}
+                  </span>
+                </span>
+                <span className="mt-1 block h-1 overflow-hidden rounded-full bg-white/10">
+                  <span
+                    className="block h-full rounded-full bg-gradient-to-r from-gold to-gold-dim"
+                    style={{ width: `${width}%` }}
+                  />
+                </span>
+                <span className="mt-1 flex items-center justify-between gap-2 text-[10px] text-text3">
+                  <span className="num">{formatQty(promo.remaining_qty)} left</span>
+                  <Countdown targetMs={promo.end_at_ms} nowMs={worldTimeMs} />
+                </span>
+              </span>
+            </Link>
+          )
+        })}
+      </div>
+    </section>
+  )
+}

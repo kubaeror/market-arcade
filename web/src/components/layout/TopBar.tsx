@@ -11,6 +11,7 @@ import {
   Repeat,
   Search,
   ShoppingBasket,
+  ShoppingCart,
   TerminalSquare,
 } from 'lucide-react'
 
@@ -36,6 +37,8 @@ export interface TopBarProps {
   connection: ConnectionState
   unreadCount: number
   basketCount: number
+  vaultCartCount: number
+  onOpenVaultCart: () => void
   onOpenNav: () => void
   onOpenPalette: () => void
   onOpenNotifications: () => void
@@ -52,6 +55,8 @@ export function TopBar({
   connection,
   unreadCount,
   basketCount,
+  vaultCartCount,
+  onOpenVaultCart,
   onOpenNav,
   onOpenPalette,
   onOpenNotifications,
@@ -157,6 +162,22 @@ export function TopBar({
           </div>
 
           <BalancePills me={me} onRedeem={onOpenRedeem} />
+
+          <Tooltip content="VAULT730 cart — revalidated checkout and buyback storefront">
+            <button
+              type="button"
+              onClick={onOpenVaultCart}
+              aria-label={`Open VAULT730 cart (${vaultCartCount} units)`}
+              className="relative inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/60 text-text2 transition-colors hover:border-gold/40 hover:text-gold"
+            >
+              <ShoppingCart className="size-4" aria-hidden />
+              {vaultCartCount > 0 && (
+                <span className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-gold px-1 text-[9px] font-bold text-[#1a1405]">
+                  {vaultCartCount > 99 ? '99+' : vaultCartCount}
+                </span>
+              )}
+            </button>
+          </Tooltip>
 
           <Tooltip content="Market basket — preview and execute ordered legs">
             <button

@@ -1,0 +1,127 @@
+/** Converts Container Bay opening outcomes into bulk-action payloads. */
+
+import type { ContainerOutcome } from '../api/types'
+import { rarityColor } from './catalogFacets'
+import { prettySkuName } from './skuDisplay'
+import type { SellCandidate } from './sell'
+
+export interface OutcomeLookup {
+  name: string
+  image: string
+}
+
+export function outcomeDisplayName(
+  outcome: ContainerOutcome,
+  lookup: ReadonlyMap<string, OutcomeLookup>,
+): string {
+  return lookup.get(outcome.sku)?.name ?? prettySkuName(outcome.base_id || outcome.sku)
+}
+
+export interface OutcomeMoveSource {
+  kind: string
+  id: string
+  sku: string
+  name: string
+  variantLine: string
+  availableQty: number
+  currentLockerId: string | null
+}
+
+function outcomeVariant(outcome: ContainerOutcome): string {
+  return [
+    outcome.wear,
+    outcome.edition && outcome.edition !== 'normal' ? outcome.edition : null,
+    outcome.float_micro != null ? `float ${(outcome.float_micro / 1_000_000).toFixed(4)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function sellCandidatesFromOutcomes(
+  outcomes: ContainerOutcome[],
+  lookup: ReadonlyMap<string, OutcomeLookup>,
+): SellCandidate[] {
+  const candidates: SellCandidate[] = []
+  for (const outcome of outcomes) {
+    const name = outcomeDisplayName(outcome, lookup)
+    const image = lookup.get(outcome.sku)?.image ?? ''
+    const color = rarityColor(outcome.rarity)
+    if (outcome.instance_id) {
+      candidates.push({
+        key: `outcome:instance:${outcome.instance_id}`,
+        kind: 'instance',
+        id: outcome.instance_id,
+        sku: outcome.sku,
+        name,
+        variantLine: outcomeVariant(outcome),
+        image,
+        rarityColor: color,
+        available: 1,
+        locked: false,
+        status: 'available',
+        unitValueCents: outcome.estimated_value_cents,
+      })
+    } else {
+      const existing = candidates.find(
+        (candidate) => candidate.kind === 'stack' && candidate.sku === outcome.sku,
+      )
+      if (existing) {
+        existing.available += 1
+      } else {
+        candidates.push({
+          key: `outcome:stack:${outcome.sku}`,
+          kind: 'stack',
+          id: `outcome-stack-${outcome.sku}`,
+          sku: outcome.sku,
+          name,
+          variantLine: 'Stack from container outcomes',
+          image,
+          rarityColor: color,
+          available: 1,
+          locked: false,
+          status: 'available',
+          unitValueCents: outcome.estimated_value_cents,
+        })
+      }
+    }
+  }
+  return candidates
+}
+
+export function moveSourcesFromOutcomes(
+  outcomes: ContainerOutcome[],
+  lookup: ReadonlyMap<string, OutcomeLookup>,
+): OutcomeMoveSource[] {
+  const byKey = new Map<string, OutcomeMoveSource>()
+  outcomes.forEach((outcome, index) => {
+    const isInstance = Boolean(outcome.instance_id)
+    const id = outcome.instance_id ?? outcome.stack_id ?? `outcome-${index}`
+    const kind = isInstance ? 'instance' : 'stack'
+    const key = `${kind}:${id}`
+    const existing = byKey.get(key)
+    if (existing) {
+      existing.availableQty += isInstance ? 0 : 1
+      return
+    }
+    byKey.set(key, {
+      kind,
+      id,
+      sku: outcome.sku,
+      name: outcomeDisplayName(outcome, lookup),
+      variantLine: isInstance ? outcomeVariant(outcome) : 'Container outcome stack',
+      availableQty: 1,
+      currentLockerId: null,
+    })
+  })
+  return [...byKey.values()]
+}
+
+export function marketLinksFromOutcomes(
+  outcomes: ContainerOutcome[],
+  lookup: ReadonlyMap<string, OutcomeLookup>,
+): Array<{ sku: string; name: string }> {
+  return outcomes.map((outcome) => ({
+    sku: outcome.sku,
+    name: outcomeDisplayName(outcome, lookup),
+  }))
+}

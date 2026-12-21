@@ -1,10 +1,15 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import { useBootstrap, useMe, useWorldStatus } from './hooks/queries'
 import { AppShell, FullScreenLoader } from './components/layout/AppShell'
 import { ProfilePickerPage } from './pages/profiles/ProfilePickerPage'
 import { MarketPage } from './pages/market/MarketPage'
 import { MarketDetailPage } from './pages/market/MarketDetailPage'
+import { VaultPage } from './pages/vault/VaultPage'
+import { VaultDetailPage } from './pages/vault/VaultDetailPage'
+import { InventoryPage } from './pages/inventory/InventoryPage'
+import { ContainerBayPage } from './pages/inventory/ContainerBayPage'
+import { TradeUpPage } from './pages/tradeup/TradeUpPage'
 import { PlaceholderPage } from './pages/placeholders/PlaceholderPage'
 import { OperatorPage } from './pages/placeholders/OperatorPage'
 
@@ -30,6 +35,11 @@ function HomeGate() {
   return <ProfilePickerPage />
 }
 
+function VaultLegacyRedirect() {
+  const location = useLocation()
+  return <Navigate to={{ pathname: '/vault', search: location.search }} replace />
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -39,9 +49,13 @@ export function AppRoutes() {
       <Route element={<AppShell />}>
         <Route path="/market" element={<MarketPage />} />
         <Route path="/market/:sku" element={<MarketDetailPage />} />
-        <Route path="/vault730" element={<PlaceholderPage id="vault730" />} />
+        <Route path="/vault" element={<VaultPage />} />
+        <Route path="/vault/:sku" element={<VaultDetailPage />} />
+        <Route path="/vault730" element={<VaultLegacyRedirect />} />
         <Route path="/exchange" element={<PlaceholderPage id="exchange" />} />
-        <Route path="/inventory" element={<PlaceholderPage id="inventory" />} />
+        <Route path="/inventory" element={<InventoryPage />} />
+        <Route path="/inventory/containers" element={<ContainerBayPage />} />
+        <Route path="/trade-up" element={<TradeUpPage />} />
         <Route path="/quests" element={<PlaceholderPage id="quests" />} />
         <Route path="/network" element={<PlaceholderPage id="network" />} />
         <Route path="/armory" element={<PlaceholderPage id="armory" />} />

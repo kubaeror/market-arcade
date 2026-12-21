@@ -1,0 +1,398 @@
+/**
+ * Inventory presentation helpers: chips, trade-up eligibility, bundle tiles
+ * and locker-move payload construction. All economy values come from the
+ * server; these helpers only shape selection and display.
+ */
+
+import type { InventoryItem, MoveInventoryRequest } from '../api/types'
+
+export type InventoryChipId =
+  | 'cases_capsules'
+  | 'keys'
+  | 'stickers'
+  | 'trade_up_eligible'
+  | 'locked'
+  | 'listed'
+  | 'sell_candidates'
+  | 'underwater'
+  | 'duplicates'
+  | 'high_value'
+  | 'craft_inputs'
+
+export interface InventoryChipDef {
+  id: InventoryChipId
+  label: string
+  title: string
+}
+
+export const INVENTORY_CHIPS: InventoryChipDef[] = [
+  {
+    id: 'cases_capsules',
+    label: 'Cases & Capsules',
+    title: 'Containers and capsules (category: Cases & Capsules)',
+  },
+  { id: 'keys', label: 'Keys', title: 'Keys (category: Keys)' },
+  { id: 'stickers', label: 'Stickers', title: 'Stickers (category: Stickers)' },
+  {
+    id: 'trade_up_eligible',
+    label: 'Trade-up eligible',
+    title: 'Unlocked unique weapon skins with a valid trade-up rarity',
+  },
+  { id: 'locked', label: 'Locked', title: 'Items still inside a trade or reward lock' },
+  { id: 'listed', label: 'Listed', title: 'Items escrowed in an open order' },
+  {
+    id: 'sell_candidates',
+    label: 'Sell candidates',
+    title: 'Available items currently valued above their cost basis (unrealized P/L > 0)',
+  },
+  { id: 'underwater', label: 'Underwater', title: 'Items below cost basis (unrealized P/L < 0)' },
+  {
+    id: 'duplicates',
+    label: 'Duplicates',
+    title: 'Stacks with quantity > 1 or multiple entries of the same SKU',
+  },
+  {
+    id: 'high_value',
+    label: 'High value',
+    title: 'Unit FVM of at least $50.00',
+  },
+  {
+    id: 'craft_inputs',
+    label: 'Craft inputs',
+    title: 'Unlocked sticker stacks available for sticker craft',
+  },
+]
+
+export const INVENTORY_CHIP_IDS = new Set<string>(INVENTORY_CHIPS.map((chip) => chip.id))
+
+export const HIGH_VALUE_THRESHOLD_CENTS = 5_000
+
+export const TRADE_UP_STANDARD_RARITIES = new Set([
+  'rarity_common_weapon',
+  'rarity_uncommon_weapon',
+  'rarity_rare_weapon',
+  'rarity_mythical_weapon',
+  'rarity_legendary_weapon',
+])
+
+export const TRADE_UP_COVERT_RARITIES = new Set(['rarity_ancient_weapon'])
+
+export const TRADE_UP_STANDARD_INPUTS = 10
+export const TRADE_UP_COVERT_INPUTS = 5
+
+export type TradeUpMode = 'standard' | 'covert'
+
+export function tradeUpModeForRarity(rarity: string | null | undefined): TradeUpMode | null {
+  if (!rarity) {
+    return null
+  }
+  if (TRADE_UP_STANDARD_RARITIES.has(rarity)) {
+    return 'standard'
+  }
+  if (TRADE_UP_COVERT_RARITIES.has(rarity)) {
+    return 'covert'
+  }
+  return null
+}
+
+export function tradeUpSlotCount(mode: TradeUpMode): number {
+  return mode === 'covert' ? TRADE_UP_COVERT_INPUTS : TRADE_UP_STANDARD_INPUTS
+}
+
+export function isTradeUpEligible(item: InventoryItem): boolean {
+  return (
+    item.kind === 'instance' &&
+    !item.locked &&
+    item.status === 'available' &&
+    item.edition !== 'souvenir' &&
+    item.category !== 'knives' &&
+    item.category !== 'gloves' &&
+    tradeUpModeForRarity(item.rarity) != null
+  )
+}
+
+export function statTrakOf(item: InventoryItem): boolean {
+  return item.edition === 'stattrak'
+}
+
+export function candidateMatchesMode(item: InventoryItem, mode: TradeUpMode): boolean {
+  if (!isTradeUpEligible(item)) {
+    return false
+  }
+  return tradeUpModeForRarity(item.rarity) === mode
+}
+
+export function isSellCandidate(item: InventoryItem): boolean {
+  return item.status === 'available' && !item.locked && item.pnl_cents > 0
+}
+
+export function isUnderwater(item: InventoryItem): boolean {
+  return item.pnl_cents < 0
+}
+
+export function isCraftInput(item: InventoryItem): boolean {
+  return (
+    item.category === 'stickers' &&
+    item.kind === 'stack' &&
+    item.status === 'available' &&
+    !item.locked
+  )
+}
+
+function duplicateSkuCounts(items: InventoryItem[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    counts.set(item.sku, (counts.get(item.sku) ?? 0) + 1)
+  }
+  return counts
+}
+
+export function itemMatchesChip(
+  item: InventoryItem,
+  chip: InventoryChipId,
+  duplicateCounts: Map<string, number>,
+): boolean {
+  switch (chip) {
+    case 'cases_capsules':
+      return item.category === 'cases_capsules'
+    case 'keys':
+      return item.category === 'keys'
+    case 'stickers':
+      return item.category === 'stickers'
+    case 'trade_up_eligible':
+      return isTradeUpEligible(item)
+    case 'locked':
+      return item.locked || item.status === 'locked'
+    case 'listed':
+      return item.status === 'listed' || item.escrow_order_id != null
+    case 'sell_candidates':
+      return isSellCandidate(item)
+    case 'underwater':
+      return isUnderwater(item)
+    case 'duplicates':
+      return (
+        (item.kind === 'stack' && item.qty > 1) ||
+        (duplicateCounts.get(item.sku) ?? 0) > 1
+      )
+    case 'high_value':
+      return item.unit_value_cents >= HIGH_VALUE_THRESHOLD_CENTS
+    case 'craft_inputs':
+      return isCraftInput(item)
+    default:
+      return true
+  }
+}
+
+/** Applies client-side presentation chips (AND semantics) over server entries. */
+export function applyInventoryChips(
+  items: InventoryItem[],
+  chips: InventoryChipId[],
+): InventoryItem[] {
+  if (chips.length === 0) {
+    return items
+  }
+  const counts = duplicateSkuCounts(items)
+  return items.filter((item) => chips.every((chip) => itemMatchesChip(item, chip, counts)))
+}
+
+export function summarizeInventory(items: InventoryItem[]): {
+  totalValueCents: number
+  totalPnlCents: number
+  instanceCount: number
+  stackCount: number
+  totalUnits: number
+  lockedCount: number
+  listedCount: number
+} {
+  let totalValueCents = 0
+  let totalPnlCents = 0
+  let instanceCount = 0
+  let stackCount = 0
+  let totalUnits = 0
+  let lockedCount = 0
+  let listedCount = 0
+  for (const item of items) {
+    totalValueCents += item.value_cents
+    totalPnlCents += item.pnl_cents
+    totalUnits += item.qty
+    if (item.kind === 'instance') {
+      instanceCount += 1
+    } else {
+      stackCount += 1
+    }
+    if (item.status === 'listed') {
+      listedCount += 1
+    } else if (item.locked || item.status === 'locked') {
+      lockedCount += 1
+    }
+  }
+  return {
+    totalValueCents,
+    totalPnlCents,
+    instanceCount,
+    stackCount,
+    totalUnits,
+    lockedCount,
+    listedCount,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tiles (stacks, unique instances and bundles of identical unique SKUs)
+// ---------------------------------------------------------------------------
+
+export interface InventoryTile {
+  key: string
+  kind: 'stack' | 'instance' | 'bundle'
+  entries: InventoryItem[]
+  qty: number
+  valueCents: number
+  unitValueCents: number
+  minUnitValueCents: number
+  maxUnitValueCents: number
+  pnlCents: number
+}
+
+function tileFromSingle(entry: InventoryItem): InventoryTile {
+  const kind = entry.kind === 'stack' ? 'stack' : 'instance'
+  return {
+    key: `${kind}:${entry.id}`,
+    kind,
+    entries: [entry],
+    qty: entry.qty,
+    valueCents: entry.value_cents,
+    unitValueCents: entry.unit_value_cents,
+    minUnitValueCents: entry.unit_value_cents,
+    maxUnitValueCents: entry.unit_value_cents,
+    pnlCents: entry.pnl_cents,
+  }
+}
+
+/**
+ * Collapses entries into tiles. When `flatten` is false, unique instances with
+ * the same SKU become a `bundle` tile (`×N`) while each stack row stays its own
+ * tile; when true every entry is its own tile.
+ */
+export function buildInventoryTiles(entries: InventoryItem[], flatten: boolean): InventoryTile[] {
+  if (flatten) {
+    return entries.map(tileFromSingle)
+  }
+  const tiles: InventoryTile[] = []
+  const bundleIndex = new Map<string, number>()
+  for (const entry of entries) {
+    if (entry.kind !== 'instance') {
+      tiles.push(tileFromSingle(entry))
+      continue
+    }
+    const existingIndex = bundleIndex.get(entry.sku)
+    if (existingIndex != null) {
+      const tile = tiles[existingIndex]
+      tile.key = `bundle:${entry.sku}`
+      tile.kind = 'bundle'
+      tile.entries = [...tile.entries, entry]
+      tile.qty += 1
+      tile.valueCents += entry.value_cents
+      tile.pnlCents += entry.pnl_cents
+      tile.minUnitValueCents = Math.min(tile.minUnitValueCents, entry.unit_value_cents)
+      tile.maxUnitValueCents = Math.max(tile.maxUnitValueCents, entry.unit_value_cents)
+      continue
+    }
+    bundleIndex.set(entry.sku, tiles.length)
+    tiles.push(tileFromSingle(entry))
+  }
+  return tiles
+}
+
+export function tileAllEntries(tile: InventoryTile): InventoryItem[] {
+  return tile.entries
+}
+
+// ---------------------------------------------------------------------------
+// Locker move payload
+// ---------------------------------------------------------------------------
+
+export interface MoveSource {
+  kind: string
+  id: string
+  /** Full quantity available on the source row (stack qty; 1 for instances). */
+  availableQty: number
+  /** Requested move quantity; omitted moves the entire source row. */
+  moveQty?: number | null
+}
+
+/**
+ * Builds the atomic `POST /api/inventory/move` payload. Partial stacks include
+ * an explicit `qty`; whole stacks omit it so the engine moves the entire row.
+ */
+export function buildMovePayload(
+  sources: MoveSource[],
+  lockerId: string | null,
+): MoveInventoryRequest {
+  const instanceIds: string[] = []
+  const stacks: Array<{ stack_id: string; qty?: number | null }> = []
+  for (const source of sources) {
+    if (source.kind === 'instance') {
+      instanceIds.push(source.id)
+      continue
+    }
+    const available = Math.max(1, Math.floor(source.availableQty))
+    const requested =
+      source.moveQty == null || !Number.isFinite(source.moveQty)
+        ? available
+        : Math.min(available, Math.max(1, Math.round(source.moveQty)))
+    if (requested >= available) {
+      stacks.push({ stack_id: source.id })
+    } else {
+      stacks.push({ stack_id: source.id, qty: requested })
+    }
+  }
+  return {
+    instance_ids: instanceIds,
+    stacks,
+    locker_id: lockerId,
+  }
+}
+
+export const SOURCE_LABELS: Record<string, string> = {
+  vault: 'VAULT730',
+  market: 'Market',
+  container: 'Container',
+  trade_up: 'Trade-Up',
+  sticker_craft: 'Sticker Craft',
+  armory: 'Armory',
+  quest_reward: 'Quest reward',
+  reward: 'Reward',
+  exchange: 'Exchange',
+  lot_house: 'Lot House',
+  wanted: 'Wanted Board',
+  quiet: 'Quiet Desk',
+  liquidation: 'Liquidation',
+  seed: 'Starting stock',
+}
+
+export function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? humanizeIdentifier(source)
+}
+
+/** Humanizes a snake_case or kebab identifier for display. */
+export function humanizeIdentifier(value: string): string {
+  const words = value.replace(/[_-]+/g, ' ').trim()
+  return words.length === 0 ? value : words[0].toUpperCase() + words.slice(1)
+}
+
+/** Human-readable lock/listing state used by inventory detail views. */
+export function inventoryLockStatusLabel(entry: InventoryItem, worldTimeMs: number): string {
+  if (entry.status === 'listed') {
+    return 'Listed in open order'
+  }
+  if (entry.locked) {
+    if (entry.unlock_at_ms != null && entry.unlock_at_ms > worldTimeMs) {
+      const totalSeconds = Math.floor((entry.unlock_at_ms - worldTimeMs) / 1000)
+      const hours = Math.floor(totalSeconds / 3600)
+      const minutes = Math.floor((totalSeconds % 3600) / 60)
+      return `Locked · unlocks in ${hours > 0 ? `${hours}h ` : ''}${minutes}m`
+    }
+    return 'Locked'
+  }
+  return 'Available'
+}

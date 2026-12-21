@@ -1,0 +1,409 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Award,
+  ExternalLink,
+  FolderInput,
+  ShieldCheck,
+  Store,
+  Tag,
+} from 'lucide-react'
+
+import type { InventoryItem } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { editionLabel, wearLabel } from '../../lib/catalogFacets'
+import {
+  formatFloatMicro,
+  formatRateBps,
+  formatSignedUsd,
+  formatUsd,
+  formatWorldTime,
+} from '../../lib/format'
+import { inventoryLockStatusLabel } from '../../lib/inventory'
+import { certificateTierLabel } from '../../lib/vault'
+import { Badge, RarityPill } from '../ui/Badge'
+import { Button, buttonClasses } from '../ui/Button'
+import { Drawer } from '../ui/Drawer'
+import { ItemImage } from '../ui/ItemImage'
+import { RarityBar } from '../ui/RarityBar'
+import { Tabs } from '../ui/Tabs'
+import { Tooltip } from '../ui/Tooltip'
+import { InstanceOverviewTab } from './InstanceOverviewTab'
+import { PedigreePanel, RecentTradesList } from './PedigreePanel'
+import { useQuery } from '@tanstack/react-query'
+import { marketApi } from '../../api/endpoints'
+import { queryKeys } from '../../api/queryKeys'
+
+type DrawerTab = 'overview' | 'pedigree' | 'actions'
+
+export interface InstanceDetailDrawerProps {
+  open: boolean
+  entry: InventoryItem | null
+  lockers: Array<{ id: string; name: string }>
+  worldTimeMs: number
+  onClose: () => void
+  onSell: (entry: InventoryItem) => void
+  onMove: (entry: InventoryItem) => void
+  onApplySticker: (entry: InventoryItem) => void
+  onCertify: (entry: InventoryItem) => void
+}
+
+export interface InstanceDetailDrawerProps {
+  open: boolean
+  entry: InventoryItem | null
+  lockers: Array<{ id: string; name: string }>
+  worldTimeMs: number
+  onClose: () => void
+  onSell: (entry: InventoryItem) => void
+  onMove: (entry: InventoryItem) => void
+  onApplySticker: (entry: InventoryItem) => void
+  onCertify: (entry: InventoryItem) => void
+}
+
+export function InstanceDetailDrawer({
+  open,
+  entry,
+  lockers,
+  worldTimeMs,
+  onClose,
+  onSell,
+  onMove,
+  onApplySticker,
+  onCertify,
+}: InstanceDetailDrawerProps) {
+  const [tab, setTab] = useState<DrawerTab>('overview')
+  const entryKey = entry ? `${entry.kind}:${entry.id}` : ''
+
+  useEffect(() => {
+    setTab('overview')
+  }, [entryKey])
+
+  const isInstance = entry?.kind === 'instance'
+  const instanceId = entry?.instance_id ?? (isInstance ? entry?.id : null) ?? ''
+  const isStack = entry?.kind === 'stack'
+  const blockedByLock = Boolean(entry && (entry.locked || entry.status !== 'available'))
+  const blockedReason = entry ? inventoryLockStatusLabel(entry, worldTimeMs) : ''
+  const stickerCount = entry?.stickers?.length ?? 0
+  const freeSlots = Math.max(0, 4 - stickerCount)
+  const stackTradesQuery = useQuery({
+    queryKey: queryKeys.market.trades(entry?.sku ?? '', { limit: 8 }),
+    queryFn: () => marketApi.trades(entry?.sku ?? '', { limit: 8 }),
+    enabled: open && isStack && Boolean(entry?.sku) && tab === 'pedigree',
+    staleTime: 5_000,
+  })
+
+  if (!entry) {
+    return null
+  }
+
+  const locker = lockers.find((item) => item.id === entry.effective_locker_id)
+  const variantLine = isInstance
+    ? [
+        wearLabel(entry.wear),
+        editionLabel(entry.edition),
+        entry.float_micro != null ? `float ${formatFloatMicro(entry.float_micro)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : `${entry.qty} in stack · ${entry.category_name}`
+  const pnlPositive = entry.pnl_cents > 0
+  const pnlNegative = entry.pnl_cents < 0
+  const cert = entry.certificate ?? null
+  const stickerDisabledReason = !isInstance
+    ? 'Stickers can only be applied to unique skin instances.'
+    : blockedByLock
+      ? `Cannot apply stickers while ${blockedReason.toLowerCase()}.`
+      : freeSlots <= 0
+        ? 'All 4 sticker slots are already filled — stickers cannot be scraped.'
+        : null
+  const certifyDisabledReason = !isInstance
+    ? 'Curator Certification applies to unique skin instances only.'
+    : !entry.provenance_eligible
+      ? 'Only rare, high-value instances are eligible for Pedigree and certification.'
+      : cert
+        ? `Already certified · ${certificateTierLabel(cert.tier)} (${cert.id}).`
+        : null
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      width="lg"
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          {entry.name}
+          <RarityPill
+            label={entry.rarity_name}
+            color={entry.rarity_color}
+            className="px-1.5 py-0 text-[10px]"
+          />
+        </span>
+      }
+      subtitle={
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span>{variantLine}</span>
+          {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-[9px]">Listed</Badge>}
+          {entry.locked && entry.status !== 'listed' && (
+            <Badge tone="warn" className="px-1.5 py-0 text-[9px]">Locked</Badge>
+          )}
+          {cert && (
+            <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+              <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(cert.tier)}
+            </Badge>
+          )}
+        </span>
+      }
+    >
+      <div className="space-y-4">
+        <div
+          className="relative flex flex-col gap-3 overflow-hidden rounded-panel border border-line p-3 sm:flex-row sm:items-center"
+          style={{
+            background: `radial-gradient(80% 140% at 8% 0%, ${entry.rarity_color}20 0%, transparent 60%), #0f141b`,
+          }}
+        >
+          <div
+            className="relative flex h-28 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line sm:w-36"
+            style={{
+              background: `radial-gradient(100% 100% at 50% 0%, ${entry.rarity_color}26, #0d1117 72%)`,
+            }}
+          >
+            <ItemImage
+              image={entry.image}
+              alt={entry.name}
+              className="size-full p-2"
+              glowColor={entry.rarity_color}
+            />
+            {isStack && (
+              <span className="num absolute top-1.5 right-1.5 rounded-md border border-gold/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-gold">
+                ×{entry.qty}
+              </span>
+            )}
+            <RarityBar color={entry.rarity_color} className="absolute inset-x-0 bottom-0" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone="neutral">{entry.category_name}</Badge>
+              <Badge tone={entry.provenance_eligible ? 'cyan' : 'neutral'}>
+                <ShieldCheck className="size-3" aria-hidden />
+                {entry.provenance_eligible ? 'Pedigree eligible' : 'Standard item'}
+              </Badge>
+              {cert && (
+                <Badge tone="profit">
+                  <Award className="size-3" aria-hidden /> {certificateTierLabel(cert.tier)}
+                </Badge>
+              )}
+              {entry.is_container && (
+                <Badge tone="gold">Container</Badge>
+              )}
+            </div>
+            <p className="mt-1.5 text-[11px] text-text3">
+              {isInstance
+                ? `${editionLabel(entry.edition) ?? 'Unique instance'} · ${entry.instance_id ?? entry.id}`
+                : `Stack ${entry.stack_id ?? entry.id} · ${entry.qty} unit${entry.qty === 1 ? '' : 's'}`}
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4">
+              <div>
+                <p className="text-[9px] tracking-wide text-text3 uppercase">Unit FVM</p>
+                <p className="num text-text">{formatUsd(entry.unit_value_cents)}</p>
+              </div>
+              <div>
+                <p className="text-[9px] tracking-wide text-text3 uppercase">Total value</p>
+                <p className="num font-semibold text-text">{formatUsd(entry.value_cents)}</p>
+              </div>
+              <div>
+                <p className="text-[9px] tracking-wide text-text3 uppercase">Cost basis</p>
+                <p className="num text-text2">{formatUsd(entry.cost_basis_cents)}</p>
+              </div>
+              <div>
+                <p className="text-[9px] tracking-wide text-text3 uppercase">Unrealized P&amp;L</p>
+                <p
+                  className={cn(
+                    'num font-semibold',
+                    pnlPositive ? 'text-profit' : pnlNegative ? 'text-loss' : 'text-text2',
+                  )}
+                >
+                  {formatSignedUsd(entry.pnl_cents)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <Tabs
+          ariaLabel="Instance details"
+          variant="pills"
+          value={tab}
+          onChange={(value) => setTab(value as DrawerTab)}
+          items={[
+            { id: 'overview', label: 'Overview' },
+            { id: 'pedigree', label: 'Pedigree' },
+            { id: 'actions', label: 'Actions' },
+          ]}
+        />
+
+        {tab === 'overview' && (
+          <InstanceOverviewTab entry={entry} lockerName={locker?.name ?? 'Main Shelf'} worldTimeMs={worldTimeMs} />
+        )}
+
+        {tab === 'pedigree' && (
+          <div data-testid="instance-pedigree-tab">
+            {isInstance && instanceId ? (
+              <PedigreePanel instanceId={instanceId} sku={entry.sku} />
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-card border border-line bg-bg/45 p-4">
+                  <h3 className="font-display text-sm font-semibold text-text">
+                    Not eligible for Pedigree
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-text2">
+                    Stacks (stickers, cases, keys and collectibles) do not carry Pedigree timelines or
+                    curator certificates. Their SKU history is visible on the Global Tape.
+                  </p>
+                  <Link
+                    to={`/tape?sku=${encodeURIComponent(entry.sku)}`}
+                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-cyan hover:underline"
+                  >
+                    Open SKU on Global Tape <ExternalLink className="size-3" aria-hidden />
+                  </Link>
+                </div>
+                <div>
+                  <h4 className="micro-label mb-2 text-text3">Recent public trades</h4>
+                  <RecentTradesList
+                    trades={stackTradesQuery.data?.items}
+                    loading={stackTradesQuery.isLoading}
+                    error={stackTradesQuery.isError ? stackTradesQuery.error : undefined}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'actions' && (
+          <div className="space-y-4" data-testid="instance-actions-tab">
+            <section className="rounded-card border border-line bg-bg/40 p-3">
+              <h3 className="micro-label mb-2 text-text3">Sell &amp; trade</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {blockedByLock ? (
+                  <Tooltip content={blockedReason}>
+                    <span>
+                      <Button variant="primary" size="sm" disabled>
+                        Sell to VAULT730
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Button variant="primary" size="sm" onClick={() => onSell(entry)}>
+                    Sell to VAULT730
+                  </Button>
+                )}
+                {blockedByLock ? (
+                  <Tooltip content={blockedReason}>
+                    <span>
+                      <Button variant="secondary" size="sm" disabled leftIcon={<Store className="size-3.5" />}>
+                        List on Market
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Link
+                    to={`/market/${encodeURIComponent(entry.sku)}?intent=sell`}
+                    onClick={onClose}
+                    className={buttonClasses('secondary', 'sm')}
+                  >
+                    <Store className="size-3.5" aria-hidden /> List on Market
+                  </Link>
+                )}
+                <Link
+                  to={`/exchange?give=${encodeURIComponent(`${entry.kind}:${entry.id}`)}`}
+                  onClick={onClose}
+                  className={buttonClasses('secondary', 'sm')}
+                >
+                  <ArrowLeftRight className="size-3.5" aria-hidden /> Exchange
+                </Link>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onMove(entry)}
+                  leftIcon={<FolderInput className="size-3.5" />}
+                >
+                  Move to locker
+                </Button>
+              </div>
+              {blockedByLock && (
+                <p className="mt-2 flex items-start gap-1.5 text-[11px] text-warn">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  {blockedByLock
+                    ? `${blockedReason} — selling and listing unlock when the item becomes available.`
+                    : ''}
+                </p>
+              )}
+              {isStack && (
+                <p className="mt-2 text-[11px] text-text3">
+                  Stack sales support partial quantities ({entry.qty} available) in the sell modal.
+                </p>
+              )}
+            </section>
+
+            <section className="rounded-card border border-line bg-bg/40 p-3">
+              <h3 className="micro-label mb-2 text-text3">Craft &amp; curation</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {stickerDisabledReason ? (
+                  <Tooltip content={stickerDisabledReason}>
+                    <span>
+                      <Button variant="secondary" size="sm" disabled leftIcon={<Tag className="size-3.5" />}>
+                        Apply sticker{isInstance ? ` (${freeSlots} free)` : ''}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onApplySticker(entry)}
+                    leftIcon={<Tag className="size-3.5" />}
+                  >
+                    Apply sticker ({freeSlots} free)
+                  </Button>
+                )}
+                {certifyDisabledReason ? (
+                  <Tooltip content={certifyDisabledReason}>
+                    <span>
+                      <Button variant="secondary" size="sm" disabled leftIcon={<Award className="size-3.5" />}>
+                        Curator Certification
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onCertify(entry)}
+                    leftIcon={<Award className="size-3.5" />}
+                  >
+                    Curator Certification
+                  </Button>
+                )}
+              </div>
+              {stickerDisabledReason && (
+                <p className="mt-2 text-[11px] text-text3">{stickerDisabledReason}</p>
+              )}
+              {certifyDisabledReason && (
+                <p className="mt-1 text-[11px] text-text3">{certifyDisabledReason}</p>
+              )}
+              {cert && (
+                <p className="num mt-2 text-[11px] text-profit">
+                  Certificate {cert.id} · {certificateTierLabel(cert.tier)} · +
+                  {formatRateBps(cert.premium_bps)} premium · certified{' '}
+                  {formatWorldTime(cert.certified_at_ms)}
+                </p>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </Drawer>
+  )
+}

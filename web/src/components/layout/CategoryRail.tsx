@@ -50,7 +50,7 @@ export function CategoryRail({
       nextParams.set('only_discounted', '1')
     }
     const search = nextParams.toString()
-    navigate({ pathname: '/vault730', search: search ? `?${search}` : '' })
+    navigate({ pathname: '/vault', search: search ? `?${search}` : '' })
   }
 
   if (variant === 'vault') {
@@ -60,7 +60,7 @@ export function CategoryRail({
         className="border-b border-line bg-surface/80 backdrop-blur"
       >
         <div className="mx-auto flex h-11 max-w-[1720px] items-center gap-1 overflow-x-auto px-4 scrollbar-none lg:px-6">
-          <RailLink to={{ pathname: '/vault730' }} active={!activeCategory && !onSale} tone="gold">
+          <RailLink to={{ pathname: '/vault' }} active={!activeCategory && !onSale} tone="gold">
             <Sparkles className="size-3.5" aria-hidden /> For you
           </RailLink>
           {sorted.map((category) => (

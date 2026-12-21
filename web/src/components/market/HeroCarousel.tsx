@@ -32,7 +32,7 @@ const FALLBACK_SLIDES: Array<{
     title: 'Buy the dip. Sell into the house.',
     body: 'Daily promotions, dynamic intake and instant buyback quotes — all settled in Vault Balance alongside the rest of the house services.',
     cta: 'Open VAULT730',
-    to: '/vault730',
+    to: '/vault',
     tone: 'gold',
   },
 ]
@@ -113,7 +113,7 @@ export function HeroCarousel({
                 {slide.cta} <ArrowRight className="size-4" aria-hidden />
               </Link>
               <Link
-                to="/vault730"
+                to="/vault"
                 className={buttonClasses('secondary', 'md')}
               >
                 Browse VAULT730

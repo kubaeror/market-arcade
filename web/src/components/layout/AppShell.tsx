@@ -17,10 +17,12 @@ import { useEventStreamState } from '../../hooks/useEventStream'
 import { useHeartbeat } from '../../hooks/useHeartbeat'
 import { useWorldClock } from '../../hooks/useWorldClock'
 import { BasketProvider, useBasket } from '../../context/BasketContext'
+import { VaultCartProvider, useVaultCart } from '../../context/VaultCartContext'
 import { readJson, readString, removeString, writeJson, writeString } from '../../lib/storage'
 import { ErrorState } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
 import { BasketDrawer } from './BasketDrawer'
+import { VaultCartDrawer } from '../vault/VaultCartDrawer'
 import { CategoryRail } from './CategoryRail'
 import { CatchupOverlay } from './CatchupOverlay'
 import { CommandPalette } from './CommandPalette'
@@ -83,6 +85,19 @@ export function AppShell() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [redeemOpen, setRedeemOpen] = useState(false)
   const [basketOpen, setBasketOpen] = useState(false)
+  const [vaultCartOpen, setVaultCartOpen] = useState(false)
+
+  // Storefront cart/redeem shortcuts can be triggered from pages and modals.
+  useEffect(() => {
+    const onOpenCart = () => setVaultCartOpen(true)
+    const onOpenRedeem = () => setRedeemOpen(true)
+    window.addEventListener('vault:open-cart', onOpenCart)
+    window.addEventListener('vault:open-redeem', onOpenRedeem)
+    return () => {
+      window.removeEventListener('vault:open-cart', onOpenCart)
+      window.removeEventListener('vault:open-redeem', onOpenRedeem)
+    }
+  }, [])
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [onboardingCheckedId, setOnboardingCheckedId] = useState<string | null>(null)
 
@@ -248,15 +263,16 @@ export function AppShell() {
     return <FullScreenLoader label="Loading your profile…" />
   }
 
-  const railVariant = location.pathname.startsWith('/vault730')
+  const railVariant = location.pathname.startsWith('/vault')
     ? 'vault'
     : location.pathname.startsWith('/market')
       ? 'market'
       : null
 
   return (
-    <BasketProvider profileId={me.id}>
-      <ShellContent
+    <VaultCartProvider profileId={me.id}>
+      <BasketProvider profileId={me.id}>
+        <ShellContent
         me={me}
         bootstrap={bootstrap.data}
         status={status}
@@ -289,8 +305,11 @@ export function AppShell() {
         ackReportIfNeeded={ackReportIfNeeded}
         acking={ackReport.isPending}
         catchingUp={catchingUp}
-      />
-    </BasketProvider>
+        vaultCartOpen={vaultCartOpen}
+        setVaultCartOpen={setVaultCartOpen}
+        />
+      </BasketProvider>
+    </VaultCartProvider>
   )
 }
 
@@ -327,6 +346,8 @@ interface ShellContentProps {
   ackReportIfNeeded: () => void
   acking: boolean
   catchingUp: boolean
+  vaultCartOpen: boolean
+  setVaultCartOpen: (open: boolean) => void
 }
 
 function ShellContent({
@@ -362,8 +383,11 @@ function ShellContent({
   ackReportIfNeeded,
   acking,
   catchingUp,
+  vaultCartOpen,
+  setVaultCartOpen,
 }: ShellContentProps) {
   const basket = useBasket()
+  const vaultCart = useVaultCart()
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-40">
@@ -375,6 +399,8 @@ function ShellContent({
           connection={connection}
           unreadCount={unreadCount}
           basketCount={basket.count}
+          vaultCartCount={vaultCart.totalUnits}
+          onOpenVaultCart={() => setVaultCartOpen(true)}
           onOpenNav={() => setNavOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenNotifications={() => setNotificationsOpen(true)}
@@ -423,6 +449,7 @@ function ShellContent({
       />
       <RedeemCodeModal open={redeemOpen} onClose={() => setRedeemOpen(false)} />
       <BasketDrawer open={basketOpen} onClose={() => setBasketOpen(false)} />
+      <VaultCartDrawer open={vaultCartOpen} onClose={() => setVaultCartOpen(false)} />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

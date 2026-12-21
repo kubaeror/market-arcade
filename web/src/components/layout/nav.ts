@@ -27,7 +27,7 @@ export interface NavItem {
 
 export const PRIMARY_NAV: NavItem[] = [
   { label: 'Market', to: '/market', icon: Store, tone: 'market' },
-  { label: 'VAULT730', to: '/vault730', icon: Vault, tone: 'vault' },
+  { label: 'VAULT730', to: '/vault', icon: Vault, tone: 'vault' },
   { label: 'Exchange', to: '/exchange', icon: ArrowLeftRight },
   { label: 'Inventory', to: '/inventory', icon: Package },
   { label: 'Quests', to: '/quests', icon: ScrollText },

@@ -40,12 +40,29 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
   drawer and the mode-split order ticket (`ticket/LimitTicket`,
   `MarketTicket`, `LadderTicket`, `IcebergTicket`, pure validators and shared
   preview rendering).
+- `src/components/vault/` — VAULT730 storefront cards/hero/flash deals/intake
+  bar/filters, item detail price history and instance list, global cart drawer
+  with revalidated checkout conflict modal, buy-now modal and shared
+  sell-to-VAULT730 flow (intake/quota/alternatives).
+- `src/components/inventory/` — inventory tiles/bundles, locker sidebar and
+  editor, auto-file rules panel with dry-run preview, move locker modal,
+  instance detail drawer (Overview/Pedigree/Actions), sticker craft modal,
+  curator certification modal and bulk-market links.
+- `src/components/containers/` — Container Bay tiles, odds/EV preview modal and
+  sortable/filterable results modal with HIT styling and bulk actions.
+- `src/components/tradeup/` — 10/5-slot contract builder grids, server preview
+  summary (collection shares, outcomes, EV, normalized float) and reveal modal.
 - `src/pages/` — profile picker + create/switch flows (`profiles/`), Market
-  catalog (`market/MarketPage.tsx`), item detail (`market/MarketDetailPage.tsx`)
-  and branded placeholder pages for later build waves.
-- `src/lib/` — formatting (`format.ts`), URL filter serialization
-  (`filters.ts`), static catalog facet labels (`catalogFacets.ts`), safe
-  storage wrappers and basket helpers.
+  catalog (`market/MarketPage.tsx`), item detail (`market/MarketDetailPage.tsx`),
+  VAULT730 storefront (`vault/VaultPage.tsx`, `vault/VaultDetailPage.tsx`),
+  Inventory (`inventory/InventoryPage.tsx`), Container Bay
+  (`inventory/ContainerBayPage.tsx`), Trade-Up (`tradeup/TradeUpPage.tsx`) and
+  branded placeholder pages for later build waves.
+- `src/lib/` — formatting (`format.ts`), URL filter serialization (`filters.ts`,
+  `vaultFilters.ts`, `inventoryFilters.ts`), static catalog facet labels
+  (`catalogFacets.ts`), safe storage wrappers, basket helpers, VAULT730 cart /
+  sell / intake helpers, container and trade-up eligibility helpers, auto-file
+  rule form conversions and inventory tile/move payload builders.
 
 ## Conventions
 
@@ -70,3 +87,10 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
   notification mark-read route (read state is local per profile), and "top
   movers" are selected for display from the top-volume catalog page; no game
   logic is computed client-side.
+- Task 14 UI gaps adapted without backend changes (documented in the Task 14
+  report): container odds/results carry SKU/base ids rather than display names
+  or images (the UI humanizes ids and enriches from owned inventory after
+  refetch), inventory entries expose certificate but not the `featured` flag or
+  per-item realized P&L (shown in Pedigree/drawer explanations), and the
+  buyback preview does not include the tier multiplier (loaded from the SKU
+  quote when the sell modal is opened outside the detail page).

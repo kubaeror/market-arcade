@@ -1,0 +1,180 @@
+import type { SellCandidate } from '../../lib/sell'
+import { cn } from '../../lib/cn'
+import { formatQty, formatUsd } from '../../lib/format'
+import { Badge, RarityPill } from '../ui/Badge'
+import { ItemImage } from '../ui/ItemImage'
+import { QuantityStepper } from '../ui/QuantityControls'
+import { SearchInput } from '../ui/SearchInput'
+import { IntakeStateBadge } from './IntakeParts'
+
+export function SellCandidateList({
+  candidates,
+  visibleCandidates,
+  selection,
+  selectedCount,
+  submitting,
+  search,
+  setSearch,
+  onToggle,
+  onStackQty,
+  onClear,
+  onSelectAll,
+  intakeBySku,
+}: {
+  candidates: SellCandidate[]
+  visibleCandidates: SellCandidate[]
+  selection: Record<string, number>
+  selectedCount: number
+  submitting: boolean
+  search: string
+  setSearch: (value: string) => void
+  onToggle: (candidate: SellCandidate) => void
+  onStackQty: (candidate: SellCandidate, qty: number) => void
+  onClear: () => void
+  onSelectAll: () => void
+  intakeBySku: Map<string, { intake_state: string; category_state: string }>
+}) {
+  const toggleCandidate = onToggle
+  const setStackQty = onStackQty
+  return (
+    <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[11px] text-text3">
+              <span className="micro-label">Owned items</span>
+              <span className="num">{selectedCount} selected</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onClear()}
+                disabled={selectedCount === 0 || submitting}
+                className="text-[11px] font-medium text-text3 hover:text-text disabled:opacity-40"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={onSelectAll}
+                disabled={submitting}
+                className="text-[11px] font-semibold text-gold hover:underline disabled:opacity-40"
+              >
+                Select all available
+              </button>
+            </div>
+          </div>
+
+          {candidates.length === 0 ? (
+            <p className="rounded-card border border-dashed border-line px-4 py-8 text-center text-xs text-text3">
+              You don&apos;t own any items for this SKU yet.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {candidates.length > 5 && (
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search owned items…"
+                  inputSize="sm"
+                />
+              )}
+              <div className="max-h-[min(46vh,420px)] space-y-1.5 overflow-y-auto pr-0.5">
+                {visibleCandidates.map((candidate) => {
+                  const qty = selection[candidate.key] ?? 0
+                  const selected = qty > 0
+                  const intakeStatus = intakeBySku.get(candidate.sku)
+                  return (
+                    <div
+                      key={candidate.key}
+                      className={cn(
+                        'rounded-card border p-2 transition-colors',
+                        candidate.locked
+                          ? 'border-line/70 bg-bg/30 opacity-65'
+                          : selected
+                            ? 'border-gold/35 bg-gold/[0.04]'
+                            : 'border-line bg-bg/40',
+                      )}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          disabled={candidate.locked || submitting}
+                          onChange={() => toggleCandidate(candidate)}
+                          aria-label={`Select ${candidate.name} ${candidate.id}`}
+                          className="mt-1 size-4 shrink-0 accent-gold disabled:opacity-40"
+                        />
+                        <span
+                          className="size-11 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
+                          style={{
+                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, #0d1117 72%)`,
+                          }}
+                        >
+                          <ItemImage
+                            image={candidate.image}
+                            alt={candidate.name}
+                            className="size-full p-1"
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="truncate text-xs font-semibold text-text" title={candidate.name}>
+                              {candidate.name}
+                            </span>
+                            <RarityPill
+                              label={candidate.kind === 'stack' ? 'Stack' : 'Instance'}
+                              color={candidate.rarityColor}
+                              className="px-1.5 py-0 text-[10px]"
+                            />
+                            {intakeStatus && (
+                              <span className="hidden sm:inline-flex">
+                                <IntakeStateBadge state={intakeStatus.intake_state} scope="SKU" />
+                              </span>
+                            )}
+                            {candidate.locked && (
+                              <Badge tone="warn">
+                                {candidate.status === 'listed' ? 'Listed' : 'Locked'}
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[10px] text-text3">
+                            {candidate.variantLine} · {formatUsd(candidate.unitValueCents)} FVM
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          {selected && candidate.kind === 'stack' ? (
+                            <div className="w-[148px]">
+                              <QuantityStepper
+                                value={Math.min(candidate.available, Math.max(1, qty))}
+                                min={1}
+                                max={candidate.available}
+                                onChange={(value) => setStackQty(candidate, value)}
+                                label={`Sell quantity for ${candidate.name}`}
+                                disabled={submitting}
+                                showSlider={candidate.available > 5}
+                                presets={[1, 5, 10].filter(
+                                  (preset) =>
+                                    preset < candidate.available && preset !== qty,
+                                )}
+                              />
+                              <p className="num mt-1 text-right text-[10px] text-text3">
+                                Sell {qty} of {candidate.available}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="num text-[11px] text-text3">
+                              {candidate.kind === 'stack'
+                                ? `${formatQty(candidate.available)} in stack`
+                                : 'Unique ×1'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+    </>
+  )
+}
