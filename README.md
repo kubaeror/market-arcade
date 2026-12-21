@@ -262,7 +262,7 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
+docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPLOY.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
