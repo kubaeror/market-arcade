@@ -631,6 +631,21 @@ async fn trade_suggest_select_budget_favorites_lock_filters_and_booms_flow() {
             .as_array()
             .is_some_and(|rows| rows.iter().all(|row| row["locked"] == false))
     );
+    // A stale ending window must be ignored for non-ending-soon modes.
+    let instant_with_window = get(
+        &app,
+        "/api/exchange/trade/items?lock=instant&ending_within_ms=86400000&per_page=60",
+        None,
+    )
+    .await;
+    assert_eq!(instant_with_window.status, StatusCode::OK);
+    assert!(
+        instant_with_window.json["items"]
+            .as_array()
+            .is_some_and(|rows| {
+                !rows.is_empty() && rows.iter().all(|row| row["locked"] == false)
+            })
+    );
     let bad_window = get(
         &app,
         "/api/exchange/trade/items?lock=ending_soon&ending_within_ms=0",

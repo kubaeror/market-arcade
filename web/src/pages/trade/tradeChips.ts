@@ -98,7 +98,7 @@ export function activeTradeChips(filters: TradeFilters): TradeChip[] {
   if (filters.lock === 'ending_soon') {
     chips.push({ key: 'lock', label: 'Ending soon', clear: { lock: 'any' } })
   }
-  if (filters.endingWithinMs) {
+  if (filters.lock === 'ending_soon' && filters.endingWithinMs) {
     const hours = Math.max(1, Math.round(Number(filters.endingWithinMs) / 3_600_000))
     chips.push({
       key: 'ending_window',

@@ -125,12 +125,12 @@ export function TradePage() {
   const [bulkMode, setBulkMode] = useState(false)
   const [inspect, setInspect] = useState<{ cards: TradeCardData[]; index: number } | null>(null)
 
-  const favoritesQuery = useTradeFavorites(Boolean(profileId))
+  const favoritesQuery = useTradeFavorites(profileId)
   const favoriteSet = useMemo(
     () => new Set(favoritesQuery.data?.items ?? []),
     [favoritesQuery.data?.items],
   )
-  const toggleFavorite = useToggleTradeFavorite()
+  const toggleFavorite = useToggleTradeFavorite(profileId)
   const handleToggleFavorite = (sku: string) => {
     const nextFavorite = !favoriteSet.has(sku)
     toggleFavorite.mutate(
@@ -184,8 +184,17 @@ export function TradePage() {
     offer.setAutoCover(false)
   }
 
-  const applyBudgetSelection = (selection: ItemSelection) => {
+  const applyBudgetSelection = (
+    selection: ItemSelection,
+    response: { side: string },
+  ) => {
+    if (response.side === 'give') {
+      offer.setGive(selection)
+      return
+    }
     offer.setReceive(selection)
+    offer.setProfileTopup('')
+    offer.setAutoCover(false)
   }
 
   const copyLink = async () => {

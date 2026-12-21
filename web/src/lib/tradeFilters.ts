@@ -162,7 +162,8 @@ export function parseTradeFilters(input: string | URLSearchParams): TradeFilters
     hasStickers: parseBool(get('has_stickers')),
     minStickers: parseNonNegativeInt(get('min_stickers')),
     lock,
-    endingWithinMs: parseNonNegativeInt(get('ending_within_ms')),
+    endingWithinMs:
+      lock === 'ending_soon' ? parseNonNegativeInt(get('ending_within_ms')) : '',
     favoritesOnly: parseBool(get('favorites_only')) || parseBool(get('favorites')),
     sort,
     page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1,
@@ -196,7 +197,9 @@ export function writeTradeFiltersToParams(
   if (filters.hasStickers) params.set('has_stickers', '1')
   if (filters.minStickers) params.set('min_stickers', filters.minStickers)
   if (filters.lock !== DEFAULT_TRADE_FILTERS.lock) params.set('lock', filters.lock)
-  if (filters.endingWithinMs) params.set('ending_within_ms', filters.endingWithinMs)
+  if (filters.lock === 'ending_soon' && filters.endingWithinMs) {
+    params.set('ending_within_ms', filters.endingWithinMs)
+  }
   if (filters.favoritesOnly) params.set('favorites_only', '1')
   if (filters.sort !== DEFAULT_TRADE_FILTERS.sort) params.set('sort', filters.sort)
   if (filters.page > 1) params.set('page', String(filters.page))
@@ -252,7 +255,7 @@ export function tradeFiltersToApiParams(
     params.min_stickers = minStickers
   }
   if (filters.lock !== 'any') params.lock = filters.lock
-  if (filters.endingWithinMs) {
+  if (filters.lock === 'ending_soon' && filters.endingWithinMs) {
     const ending = Number.parseInt(filters.endingWithinMs, 10)
     if (Number.isFinite(ending) && ending > 0) {
       params.ending_within_ms = ending
@@ -282,7 +285,7 @@ export function activeTradeFilterCount(filters: TradeFilters): number {
   if (filters.hasStickers) count += 1
   if (filters.minStickers) count += 1
   if (filters.lock !== 'any') count += 1
-  if (filters.endingWithinMs) count += 1
+  if (filters.lock === 'ending_soon' && filters.endingWithinMs) count += 1
   if (filters.favoritesOnly) count += 1
   return count
 }

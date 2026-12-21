@@ -107,7 +107,6 @@ export function TradeUpSuggestions({
     queryFn: () => exchangeApi.suggest(body),
     enabled: giveCount > 0,
     staleTime: 5_000,
-    placeholderData: (previous) => previous,
   })
   const data = suggestQuery.data
   const counterCents =

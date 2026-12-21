@@ -98,6 +98,11 @@ describe('Trade+ filters', () => {
     expect(parseTradeFilters('?lock=locked').lock).toBe('locked')
     expect(parseTradeFilters('?lock=instant').lock).toBe('instant')
     expect(parseTradeFilters('?ending_within_ms=abc').endingWithinMs).toBe('')
+    // A stale ending window never narrows non-ending-soon modes.
+    expect(parseTradeFilters('?lock=instant&ending_within_ms=21600000').endingWithinMs).toBe('')
+    const stale = { ...filters, lock: 'instant' as const }
+    expect(tradeFiltersToApiParams(stale, 'trade_desk').ending_within_ms).toBeUndefined()
+    expect(writeTradeFiltersToParams(new URLSearchParams(), stale).has('ending_within_ms')).toBe(false)
   })
 
   it('includes the Float < 0.10 preset', () => {

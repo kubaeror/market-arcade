@@ -99,6 +99,9 @@ export function deepLinkFor(kind: string): { to: string; label: string } {
   if (value.includes('watchlist') || value.includes('promo') || value.includes('vault')) {
     return { to: '/vault', label: 'Open VAULT730' }
   }
+  if (value.includes('trade_lock')) {
+    return { to: '/trade', label: 'Open Trade' }
+  }
   if (value.includes('market') || value.includes('order') || value.includes('trade') || value.includes('fill')) {
     return { to: '/market', label: 'Open Market' }
   }

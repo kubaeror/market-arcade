@@ -3054,7 +3054,8 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   positions; `lock=locked` returns only locked positions; `lock=ending_soon`
   returns locked positions unlocking within `ending_within_ms`; `lock=any`
   includes disabled locked cards (preview/create still reject locked
-  selections). `sort=ending_soon` orders locked rows by unlock time ascending
+  selections). `ending_within_ms` is only applied with `lock=ending_soon` and
+  ignored for other lock modes (invalid values still return `400 invalid_request`). `sort=ending_soon` orders locked rows by unlock time ascending
   first, then unlocked rows by value descending. Invalid sort/param returns `400 invalid_request`
   (`invalid_request` code); unknown partner `404 partner_not_found`. The
   deterministic Trade Desk seed/backfill stocks **307 positions** across all
@@ -3069,9 +3070,12 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   give-item ownership and viewer Vault Balance). Body: `{ partner? ("trade_desk"
   default), give_instances[], give_stacks[{sku,qty}], budget_cents?,
   include_topup? (default true), limit? (1..=20, default 6) }`. Validates the
-  give basket (`400 invalid_offer` for empty selection/duplicates/locked,
+  give basket (`400 invalid_offer` for empty selection/duplicates,
+  `400 item_locked` with `item_id`/`unlock_at_ms` for locked items,
   `404 instance_not_found`/`sku_not_found`, `400 invalid_amount` for negative
-  budget, `404 partner_not_found`). Returns flattened `{ revision,
+  budget, `404 partner_not_found`). `vault_balance_cents` reports the effective
+  budget balance (viewer Vault Balance for profiles, top-up budget for
+  anonymous callers). Returns flattened `{ revision,
   world_time_ms, partner, give_value_cents, commission_bps,
   vault_balance_cents, topup_budget_cents, total_budget_cents, include_topup,
   suggestions[], upgrade_targets[] }`. Each `TradeSuggestion` has `kind`
@@ -3101,13 +3105,18 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   toggles) returns the updated list plus `sku` and `favorite`; unknown SKU
   returns `404 sku_not_found`, invalid body/auth return standard errors.
 - **Trade lock expiry notifications:** `on_venues_tick` calls
-  `sweep_trade_lock_notifications(now_ms)`, which scans instances whose lock
-  expired and records each `(instance_id, unlock_at_ms)` once in
-  `world.trade_lock_notified` (deterministic and idempotent per tick). Owned
-  profile items notify their owner; Trade Desk locked showcase unlocks notify
-  every non-retired profile; other partner items notify profiles that track the
-  SKU via watchlist or Trade favorites. Notifications use kind
-  `trade_lock_expired`.
+  `sweep_trade_lock_notifications(now_ms)`, which scans locked instances **and
+  stacks** whose lock expired and records each `instance_id:unlock_at_ms` /
+  `stack:stack_id:unlock_at_ms` once in `world.trade_lock_notified`
+  (deterministic and idempotent per tick). Owned profile items/stacks notify
+  their owner; Trade Desk locked showcase unlocks notify every non-retired
+  profile; other Trade partner items/stacks notify profiles that track the SKU
+  via watchlist or Trade favorites. Only profiles and listed Trade partner
+  actors (Trade Desk, contacts, four legacy bot firms) are swept, avoiding
+  snapshot growth from unrelated simulation actors. Legacy hydration marks
+  already-expired locks as handled so old locks never trigger a retroactive
+  notification burst on the first tick. Notifications use kind
+  `trade_lock_expired` and deep-link to `/trade`.
 - **Partner bot/contact books:** `ensure_partner_bot_assortment` adds rich
   deterministic stock to `bot_collector|bot_flipper|bot_whale|bot_sniper`
   (18 stacks + 24 varied unique skins, 1–3 applied stickers on every other

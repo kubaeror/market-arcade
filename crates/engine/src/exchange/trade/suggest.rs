@@ -81,7 +81,8 @@ pub struct TradeSuggestResponse {
     pub give_value_cents: i64,
     /// Exchange commission rate in bps.
     pub commission_bps: i64,
-    /// Viewer Vault Balance in cents (0 when anonymous).
+    /// Effective budget balance in cents (viewer Vault Balance for profiles,
+    /// top-up budget for anonymous callers).
     pub vault_balance_cents: i64,
     /// Effective top-up budget in cents.
     pub topup_budget_cents: i64,

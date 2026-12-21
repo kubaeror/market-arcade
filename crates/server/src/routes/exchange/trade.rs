@@ -140,32 +140,35 @@ fn parse_trade_query(
         get("lock").map_or_else(|| "any".to_string(), |value| value.to_ascii_lowercase());
     let mut lock_instant_only = false;
     let mut lock_locked_only = false;
-    let mut ending_within_ms = parse_trade_int(query, "ending_within_ms")?;
-    match lock_raw.as_str() {
-        "any" => {}
-        "instant" => lock_instant_only = true,
-        "locked" => lock_locked_only = true,
-        "ending_soon" | "ending-soon" => {
-            ending_within_ms = Some(ending_within_ms.unwrap_or(86_400_000));
+    let parsed_ending = parse_trade_int(query, "ending_within_ms")?;
+    if let Some(window) = parsed_ending
+        && !(1..=30 * 86_400_000).contains(&window)
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "`ending_within_ms` must be within 1..=2592000000",
+        ));
+    }
+    // The ending window only belongs to `lock=ending_soon`; ignore it for
+    // other lock modes so a stale URL parameter cannot hide results.
+    let ending_within_ms = match lock_raw.as_str() {
+        "any" => None,
+        "instant" => {
+            lock_instant_only = true;
+            None
         }
+        "locked" => {
+            lock_locked_only = true;
+            None
+        }
+        "ending_soon" | "ending-soon" => Some(parsed_ending.unwrap_or(86_400_000)),
         other => {
             return Err(ApiError::bad_request(
                 "invalid_request",
                 format!("unknown lock filter `{other}`"),
             ));
         }
-    }
-    if let Some(window) = ending_within_ms {
-        if !(1..=30 * 86_400_000).contains(&window) {
-            return Err(ApiError::bad_request(
-                "invalid_request",
-                "`ending_within_ms` must be within 1..=2592000000",
-            ));
-        }
-        if lock_raw == "ending_soon" || lock_raw == "ending-soon" {
-            lock_locked_only = false;
-        }
-    }
+    };
     let categories = parse_categories(query, catalog_skus)?;
     let wears = parse_selection(query, "wear", "wear", &["fn", "mw", "ft", "ww", "bs"])?;
     let editions = parse_selection(

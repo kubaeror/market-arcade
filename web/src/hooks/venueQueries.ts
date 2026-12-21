@@ -171,22 +171,22 @@ export function useMyLots(enabled = true) {
 }
 
 
-export function useTradeFavorites(enabled = true) {
+export function useTradeFavorites(profileId: string) {
   return useQuery({
-    queryKey: queryKeys.tradeFavorites,
+    queryKey: queryKeys.tradeFavorites(profileId),
     queryFn: exchangeApi.favorites,
-    enabled,
+    enabled: Boolean(profileId),
     staleTime: 5_000,
   })
 }
 
-export function useToggleTradeFavorite() {
+export function useToggleTradeFavorite(profileId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ sku, favorite }: { sku: string; favorite?: boolean }) =>
       exchangeApi.toggleFavorite(sku, favorite),
     onSuccess: (data: TradeFavoritesResponse) => {
-      queryClient.setQueryData(queryKeys.tradeFavorites, data)
+      queryClient.setQueryData(queryKeys.tradeFavorites(profileId), data)
       void queryClient.invalidateQueries({ queryKey: ['exchange', 'trade'] })
     },
   })

@@ -14,7 +14,8 @@ export const queryKeys = {
   contact: (id: string) => ['contacts', id] as const,
   exchange: ['exchange'] as const,
   exchangeTrade: (params: TradeItemsParams = {}) => ['exchange', 'trade', params] as const,
-  tradeFavorites: ['exchange', 'trade', 'favorites'] as const,
+  tradeFavorites: (profileId: string) =>
+    ['exchange', 'trade', 'favorites', profileId] as const,
   booms: ['booms'] as const,
   wanted: ['wanted'] as const,
   quiet: ['quiet'] as const,

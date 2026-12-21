@@ -578,6 +578,7 @@ impl World {
         crate::exchange::seed::seed_secondary_venues(self)?;
         crate::exchange::seed::ensure_trade_desk_assortment(self)?;
         crate::exchange::seed::ensure_partner_bot_assortment(self)?;
+        self.seed_expired_trade_lock_notifications();
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
         Ok(())

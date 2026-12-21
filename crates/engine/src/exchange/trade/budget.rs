@@ -76,7 +76,7 @@ pub(crate) fn actor_trade_items(
         if instance.owner_id != actor_id {
             continue;
         }
-        if side == PartnerItemSide::PartnerReceives && instance.is_escrowed() {
+        if instance.is_escrowed() {
             continue;
         }
         let locked = instance.is_locked(now);
@@ -94,6 +94,11 @@ pub(crate) fn actor_trade_items(
         item.pattern_seed = instance.pattern_seed;
         item.float_micro = Some(instance.float_micro);
         item.wear = instance.wear.clone().or(item.wear);
+        item.wear_name = item
+            .wear
+            .as_deref()
+            .map(super::facets::wear_name)
+            .map(str::to_string);
         item.edition = instance.edition.clone().or(item.edition);
         item.stickers =
             crate::items::stickers::sticker_previews_for_instance(world, &instance.stickers);

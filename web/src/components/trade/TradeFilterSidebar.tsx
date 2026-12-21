@@ -295,7 +295,14 @@ export function TradeFilterSidebar({
               key={option.value}
               type="button"
               aria-pressed={filters.lock === option.value}
-              onClick={() => onChange({ lock: option.value, page: 1 })}
+              onClick={() =>
+                onChange({
+                  lock: option.value,
+                  endingWithinMs:
+                    option.value === 'ending_soon' ? filters.endingWithinMs : '',
+                  page: 1,
+                })
+              }
               className={cn(
                 'h-7 rounded-md border text-[11px] transition-colors',
                 filters.lock === option.value

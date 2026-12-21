@@ -482,3 +482,138 @@ fn booms_overview_exposes_active_history_and_gainers() {
     assert!(after.gainers.len() <= 8);
     assert!(after.sticker_gainers.len() <= 8);
 }
+
+#[test]
+fn lock_expiry_sweep_covers_stacks_and_tick_pipeline() {
+    let (mut world, alice) = setup("Alice");
+    let tick_ms = world.rules.tick_ms.max(1);
+    let unlock_at = world.world_time_ms + tick_ms;
+    let stack_id = world
+        .mint_stack(
+            &alice,
+            "sticker-34_stack",
+            3,
+            300,
+            "test",
+            Some(unlock_at),
+            Some(domain::enums::LockKind::Purchase),
+        )
+        .expect("mint locked stack");
+    world.advance_ticks(1);
+    let notifications = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .clone();
+    let stack_notes: Vec<_> = notifications
+        .iter()
+        .filter(|n| n.kind == "trade_lock_expired" && n.message.contains(&stack_id))
+        .collect();
+    assert_eq!(
+        stack_notes.len(),
+        1,
+        "tick sweep should notify stack unlock once"
+    );
+    assert!(stack_notes[0].message.contains("×3"));
+    world.advance_ticks(1);
+    let count = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .iter()
+        .filter(|n| n.kind == "trade_lock_expired" && n.message.contains(&stack_id))
+        .count();
+    assert_eq!(count, 1, "stack unlock notification must stay idempotent");
+}
+
+#[test]
+fn legacy_hydration_marks_expired_locks_without_notification_burst() {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let (mut world, alice) = setup("Alice");
+    let now = world.world_time_ms + 7 * 86_400_000;
+    world.world_time_ms = now;
+    let expired_stack = world
+        .mint_stack(
+            &alice,
+            "sticker-34_stack",
+            2,
+            200,
+            "test",
+            Some(now - 1_000),
+            Some(domain::enums::LockKind::Purchase),
+        )
+        .expect("expired stack");
+    let expired_instance = world
+        .mint_instance(
+            &alice,
+            "sticker-34_stack",
+            0,
+            None,
+            None,
+            100,
+            "test",
+            Some(now - 1_000),
+            Some(domain::enums::LockKind::Purchase),
+        )
+        .expect("expired instance");
+    world.trade_lock_notified.clear();
+    world
+        .hydrate_legacy_market(&catalog, &content.config)
+        .expect("hydrate legacy world");
+    assert_eq!(world.sweep_trade_lock_notifications(now), 0);
+    assert!(
+        world
+            .profile(&alice)
+            .expect("profile")
+            .notifications
+            .iter()
+            .all(|n| n.kind != "trade_lock_expired"),
+        "old expired locks must not burst notifications on hydration"
+    );
+    assert!(
+        world
+            .trade_lock_notified
+            .iter()
+            .any(|key| key.starts_with(&format!("{expired_instance}:")))
+    );
+    assert!(
+        world
+            .trade_lock_notified
+            .contains(&format!("stack:{expired_stack}:{}", now - 1_000))
+    );
+}
+
+#[test]
+fn select_budget_skips_escrowed_partner_instances() {
+    let (mut world, alice) = setup("Alice");
+    let request = TradeSelectBudgetRequest {
+        partner: Some("bot_collector".to_string()),
+        budget_cents: Some(100_000_000),
+        max_per_category: Some(50),
+        ..TradeSelectBudgetRequest::default()
+    };
+    let before = select_trade_within_budget(&world, Some(&alice), &request).expect("budget before");
+    let escrowed_id = before
+        .selected_instances
+        .first()
+        .cloned()
+        .expect("bot book should expose instance positions");
+    world
+        .inventory
+        .instances
+        .get_mut(&escrowed_id)
+        .expect("escrowed instance")
+        .escrow_order_id = Some("ord_test".to_string());
+    let after = select_trade_within_budget(&world, Some(&alice), &request).expect("budget after");
+    assert!(
+        !after.selected_instances.contains(&escrowed_id),
+        "escrowed partner item must not be selected"
+    );
+    assert!(
+        after
+            .selected_items
+            .iter()
+            .all(|item| item.instance_id.as_deref() != Some(escrowed_id.as_str()))
+    );
+}

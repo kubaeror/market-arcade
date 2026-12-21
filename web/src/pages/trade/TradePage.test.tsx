@@ -795,7 +795,8 @@ describe('TradePage', () => {
       ).toHaveAttribute('aria-pressed', 'false'),
     )
 
-    // Select all within budget calls server with category limit and applies selection.
+    // Select all within budget calls server with side, category limit and applies selection.
+    expect(screen.getByLabelText('Bulk selection side')).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Max selected per category'), '3')
     await user.click(screen.getByRole('button', { name: 'Select all within budget' }))
     await waitFor(() => expect(hoisted.selectBudget).toHaveBeenCalled())
@@ -835,6 +836,11 @@ describe('TradePage', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('ending_within_ms=21600000'))
     expect(hoisted.lastParams?.lock).toBe('ending_soon')
     expect(hoisted.lastParams?.ending_within_ms).toBe(21600000)
+    // Switching away from Ending soon clears the hidden window so results are not empty.
+    await user.click(screen.getByRole('button', { name: 'Instant only' }))
+    await waitFor(() => expect(hoisted.lastParams?.lock).toBe('instant'))
+    expect(hoisted.lastParams?.ending_within_ms).toBeUndefined()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('ending_within_ms'))
     await user.selectOptions(screen.getByLabelText('Sort trade items'), 'ending_soon')
     await waitFor(() => expect(hoisted.lastParams?.sort).toBe('ending_soon'))
 

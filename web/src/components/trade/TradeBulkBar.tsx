@@ -38,6 +38,7 @@ export function TradeBulkBar({
   onApplyBudgetSelection,
 }: TradeBulkBarProps) {
   const toast = useToast()
+  const [side, setSide] = useState<'receive' | 'give'>('receive')
   const [maxPerCategory, setMaxPerCategory] = useState('2')
   const [budget, setBudget] = useState('')
   const [lastSummary, setLastSummary] = useState('')
@@ -51,7 +52,7 @@ export function TradeBulkBar({
       }
       return exchangeApi.selectBudget({
         partner: partnerId,
-        side: 'receive',
+        side,
         budget_cents: budgetCents ?? undefined,
         max_per_category: Number.parseInt(maxPerCategory, 10) || 2,
         categories: categories.length > 0 ? categories : undefined,
@@ -123,6 +124,21 @@ export function TradeBulkBar({
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="w-[124px]">
+          <span className="mb-0.5 block text-[10px] tracking-wide text-text3 uppercase">
+            Side
+          </span>
+          <Select
+            aria-label="Bulk selection side"
+            size="sm"
+            value={side}
+            onChange={(value) => setSide(value === 'give' ? 'give' : 'receive')}
+            options={[
+              { value: 'receive', label: 'Site book' },
+              { value: 'give', label: 'My inventory' },
+            ]}
+          />
+        </label>
         <label className="w-[128px]">
           <span className="mb-0.5 block text-[10px] tracking-wide text-text3 uppercase">
             Budget ($, optional)
