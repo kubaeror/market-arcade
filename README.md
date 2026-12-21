@@ -13,13 +13,17 @@ every 5 game minutes, 24/7 — even while you are away — and can be sped up
 
 ## Status
 
-The **v1 product is feature-complete**: backend Tasks 1–12 and the React
-frontend Tasks 13–17 (Market, VAULT730, Inventory, Container Bay, Trade-Up,
-Exchange/Wanted/Quiet Desk/Lot House, Quests/Paths/Armory, Predictions,
-Credit, Office, Newsroom/Tape/Gazette, Portfolio/League/Rivals/Analyst,
-Screener/Journal/Replay, Operator Control Room, Offline Report) are in place
-with Vitest and Playwright end-to-end coverage. Task 18 handles production
-deployment verification.
+The **v1 product is feature-complete and release-ready**: backend Tasks 1–12
+and the React frontend Tasks 13–17 (Market, VAULT730, Inventory, Container
+Bay, Trade-Up, Exchange/Wanted/Quiet Desk/Lot House, Quests/Paths/Armory,
+Predictions, Credit, Office, Newsroom/Tape/Gazette,
+Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control
+Room, Offline Report) are in place with Vitest and Playwright end-to-end
+coverage. Production Compose for Coolify/Traefik, deployment/backup/restore
+runbook and a post-deploy smoke script are included (`compose.coolify.yaml`,
+[`docs/DEPLOY.md`](docs/DEPLOY.md), `scripts/post-deploy-smoke.sh`); the
+controller performs the external GitHub push and Coolify deployment at
+`market.local`.
 
 - Curated real CS2 launch catalog under `data/` (153 base items, 1,233 SKUs,
   14 containers with explicit 10,000-bps drop tables, cached images) and the
@@ -53,12 +57,20 @@ deployment verification.
   horizontal-overflow checks.
 - Tooling: `importer validate`, `validate-content`, deterministic `gen-content`,
   catalog importer, and the headless balance harness (`harness`, `--long`).
-- Documentation: [`docs/API.md`](docs/API.md) (every route, auth, error index,
-  SSE reference, test helpers, idempotency/atomicity), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+- Documentation: [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
+  Traefik/domain labels, env secrets, backups/restore, reset, upgrade/rollback,
+  security, smoke usage), [`docs/API.md`](docs/API.md) (every route, auth,
+  error index, SSE reference, test helpers, idempotency/atomicity),
+  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
   [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md).
+- Production assets: `compose.coolify.yaml` (web-only Traefik exposure,
+  private api/db, required secrets, `TEST_HELPERS=0`, healthchecks, log
+  rotation, resource limits, `pgdata` volume + read-only catalog mount) and
+  `scripts/post-deploy-smoke.sh` (health/bootstrap/SPA/catalog/image/
+  profile/code/trade checks without printing secrets).
 
-## Architecture (summary of the §0.3 rulings and R1–R13)
+## Architecture (summary of the §0.3 rulings and R1–R14)
 
 - **Modular monolith (R1):** one `api` container hosts the Axum server and the
   in-process engine behind a Tokio mutex. `crates/engine` stays a pure crate
@@ -75,8 +87,13 @@ deployment verification.
   migrations), `server` (Axum REST/SSE, sessions, operator CLI, test helpers),
   `importer` (catalog/content tooling, validators, balance harness). Frontend
   is `web/` (React 19 + TypeScript + Vite + Tailwind CSS v4).
+- **Promo-buyback guard (R14):** promo-purchased items carry a
+  `promo_purchase` marker whose Vault buyback is capped at `purchase_basis ×
+  (1 − min_buyback_margin)` for life (suspended if below the minimum),
+  preserved through lockers/splits/escrow/collateral/returns and cleared on
+  transfer to another venue buyer, closing the promo+buyback riskless loop.
 - Full decision record: `docs/ARCHITECTURE.md` and the implementation plan
-  §0.1–0.3 / SDD ledger R1–R13.
+  §0.1–0.3 / SDD ledger R1–R14.
 
 ## Prerequisites
 
@@ -180,16 +197,27 @@ docker compose up --build -d && curl -fsS localhost:8080/api/health && docker co
 ```
 
 Task 12 integration evidence lives in `crates/server/tests`:
-`api_journey_core.rs`, `api_journey_venues.rs`,
-`api_journey_progression_world.rs`, `api_journey_special.rs` (full HTTP
-journeys across every system, envelopes, 401/403/409 errors, Quiet privacy,
-non-negative balances), `api_docs_inventory.rs` (every registered route is
-documented in `docs/API.md`), and `perf.rs` (ignored release benchmark).
+`api_journey_core.rs`, `api_journey_inventory_items.rs`,
+`api_journey_venues.rs`, `api_journey_progression_world.rs`,
+`api_journey_special.rs` (full HTTP journeys across every system, envelopes,
+401/403/409 errors, Quiet privacy, non-negative balances),
+`api_docs_inventory.rs` (every registered route is documented in
+`docs/API.md`), and `perf.rs` (ignored release benchmark).
 `crates/engine/tests/riskless_loops.rs` covers targeted no-arbitrage loops
 (promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
 prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
 tests, `validate`, `validate-content`, `gen-content` determinism diff, the
-short harness, web checks and `docker compose config -q`.
+short harness, web typecheck/Vitest/lint/build, Playwright E2E (Chromium, axe
++ responsive) and `docker compose config -q` for both local and production
+compose files.
+
+```sh
+# Validate both compose manifests (production compose requires env vars to be
+# present; dummy values suffice for config validation):
+docker compose config -q
+DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
+  POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
+```
 
 ## Environment variables
 
@@ -207,6 +235,15 @@ production values (secrets) live in Coolify, never in git.
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
+| `WEB_DOMAIN`     | prod compose | Traefik host rule for `web` (default `market.local`) |
+| `TRAEFIK_ENTRYPOINT` | prod compose | Traefik entrypoint for the `web` router (default `http`) |
+| `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`) |
+
+Production-only keys (`POSTGRES_PASSWORD`, required `DATABASE_URL`,
+`OPERATOR_KEY`, `SESSION_SECRET`, `WEB_DOMAIN`, `TRAEFIK_ENTRYPOINT`,
+`COOLIFY_NETWORK`, `TEST_HELPERS=0`) are documented with secret generation
+and Coolify steps in [`docs/DEPLOY.md`](docs/DEPLOY.md); keep all real secret
+values in Coolify, never in git.
 
 ## Repository layout
 
@@ -218,21 +255,33 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md
-compose.yaml         api + db + web topology
-Caddyfile            Edge proxy: SPA, /api/*, /events, /images/*
+docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
+compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
+compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
+Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
+scripts/             post-deploy-smoke.sh (health/bootstrap/catalog/image/profile/code/trade smoke)
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
-.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web, compose)
+.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files)
 ```
 
-## Deployment intent
+## Deployment
 
-Single Docker Compose resource on the existing Coolify host (Traefik 3.8),
-domain `market.local`: only the `web` container is public; Traefik routes the
-domain to its port 80 with TLS. `api` and `db` stay on the internal network;
-`pgdata` is the persistent database volume. Production deployment, backups and
-post-deploy smoke are handled in Task 18.
+The production resource is [`compose.coolify.yaml`](compose.coolify.yaml),
+deployed as a single Docker Compose resource on the existing Coolify host
+(Traefik 3.8) at `http://market.local`: only `web` is routed by Traefik;
+`api` and `db` have no host ports and stay on the private network; `pgdata`
+is the persistent Postgres volume and `./data` is mounted read-only at
+`/data`. Production secrets live in Coolify env, `TEST_HELPERS` is pinned
+to `0`, and containers have healthchecks, restart policy, log rotation and
+resource limits.
+
+See [`docs/DEPLOY.md`](docs/DEPLOY.md) for the exact Coolify steps, env vars
+and secret generation, explicit Traefik labels/domain plus hosts-file mapping
+for `.local`, post-deploy verification and `scripts/post-deploy-smoke.sh`,
+operator key handling, backup/restore commands, world reset, upgrade/rollback
+and security notes. The controller handles GitHub push and the external
+Coolify deployment.
 
 ## Data and attribution
 

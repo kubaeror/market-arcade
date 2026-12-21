@@ -1,8 +1,9 @@
 # VAULT730 Balance Harness & Performance
 
-This document records the Task 12 headless balance evidence, riskless-loop
-tests and release performance measurements. Commands are reproducible from a
-clean checkout; all economic values are integer cents/bps/micros.
+This document records the Task 12 headless balance evidence and the Task 18
+final verification re-run, riskless-loop tests and release performance
+measurements. Commands are reproducible from a clean checkout; all economic
+values are integer cents/bps/micros.
 
 > Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) ·
 > [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/CATALOG.md`](CATALOG.md) ·
@@ -182,7 +183,7 @@ Measured with `cargo test --release -p server --test perf -- --ignored
 | Check | Measured | Budget / note |
 | --- | ---: | --- |
 | 7-day offline catch-up (2 016 ticks, x1) | **8 263 ms** | release ≤ 12 s (R11); debug guard in engine tests ≤ 20 s/day |
-| x1000 game-day tick batch (288 ticks) | **1 578 ms** | release ≤ 2.5 s (R11); debug ≤ 20 s |
+| x1000 game-day tick batch (288 ticks) | **1 578 ms** | R11 target ≤ 2.5 s; test asserts truncated `as_secs() <= 2`; debug ≤ 20 s |
 | Snapshot JSON size after 7-day world (incl. 5 000 tape entries, candles, bots) | **8 174 908 bytes (~8.17 MB)** | bounded histories; test asserts < 32 MB; harness 1-day snapshots ~6.8–7.0 MB, 14-day ~9.5–9.8 MB |
 | Snapshot encode (`serde_json::to_vec`, average of 5) | **12 ms** | small; snapshot row fits JSONB comfortably |
 | Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **87 ms** | load once at startup |
@@ -200,3 +201,52 @@ snapshots below ~10 MB without unbounded growth during long catch-ups.
 Heartbeat/catch-up SSE throttling is covered by the Task 11 server tests
 (`api_sim.rs`); the Task 12 HTTP journeys also verify deferred catch-up
 completes and produces an Offline Report.
+
+## Task 18 final balance verification (2026-12-21)
+
+The long release harness was re-run on the final branch commit:
+
+```sh
+cargo run --release -p importer -- harness --long --data-dir data
+```
+
+Result: exit 0, seed 730, 14 game days / 4 032 ticks per difficulty;
+`total_ms=68 117`, wall time 120.24 s including a 52.10 s release rebuild and
+measured while the Playwright E2E suite was running concurrently. Per-difficulty
+`sim_ms` was casual 19 108, standard 23 841, hardcore 24 120 (release). All
+deterministic agent metrics match the Task 12 long-run table above exactly:
+realized profit −256/−327/−404¢, net worth 193 806/63 978/15 745¢, 4 quiet
+deals / 0 leaks per difficulty, Armory passes 26/36/36 with theme FVM −174 bps,
+lots cleared 9 121/9 567/9 716 bps, predictions 11 resolved with volume
+3 195 384/4 635 099/6 196 592¢, credit peak outstanding 58¢ / 1 open healthy
+loan / 0 liquidations, bots active 28/34/39 with 0 bankruptcies and two-sided
+coverage 17–21%, league cohorts 24/29/29 rows with the profile score 0 by R4,
+regime `fear`, 2 Gazette issues. Stress scenarios were identical across
+difficulties: corner entry/exit impact 39 bps, flood 10 units sold reaching
+category `FULL` (`open->limited`, SKU final `limited`; the full
+`FULL->REOPENING->OPEN` cycle is covered by engine intake tests).
+
+The targeted no-arbitrage suite (`crates/engine/tests/riskless_loops.rs`) passed
+5/5, and the full workspace suite passed 367 tests (0 failed, 3 ignored) with
+the release perf test passing its release assertions. Inspection conclusion:
+no riskless loop, no bot bankruptcy avalanche, Vault flood states behave as
+designed, league scores exclude external inflows, and predictions/credit/lots
+remain within their budgets. No `data/content/config.json` or content-pack
+default was changed; the Task 12 harness-fixture observations (cheap quiet
+indications yielding a 0¢ cut, the scripted profile's 58¢ loan, and no
+scripted Armory redemption because XP/offer costs do not meet in the short
+script) remain fixture-depth notes, with positive-cut/exposure/leak behavior,
+LTV/liquidation, and Armory redemption→theme-FVM coupling covered by the
+targeted engine tests. `validate-content` and deterministic `gen-content`
+remain byte-identical.
+
+Short CI harness (`cargo run --locked -p importer -- harness --data-dir data`)
+also passed (exit 0, `total_ms=28 807`, wall 29.03 s). An isolated idle re-run
+of the release performance benchmark
+(`cargo test --release -p server --test perf -- --ignored --nocapture`,
+9.76 s test wall) measured: 7-day offline catch-up **7 994 ms** for 2 016 ticks,
+x1000 game-day tick batch **1 460 ms** for 288 ticks, snapshot **8 298 607
+bytes**, encode **10 ms**, decode **76 ms**, in-memory save+load **49 ms** —
+all within the release test budgets and consistent with the Task 12 table
+above (a concurrent-load run reported 11 911 ms / 2 158 ms; the idle run is
+the release evidence).

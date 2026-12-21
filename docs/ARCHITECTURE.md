@@ -3,9 +3,11 @@
 This document describes the v1 backend architecture: crate boundaries, module
 map, data flow, the deterministic tick pipeline, snapshot persistence and the
 decisions recorded in the implementation plan (§0.1–0.3) and SDD ledger
-(R1–R13). API contracts live in [`docs/API.md`](API.md); catalog/content
+(R1–R14). API contracts live in [`docs/API.md`](API.md); catalog/content
 schemas in [`docs/CATALOG.md`](CATALOG.md) and [`docs/CONTENT.md`](CONTENT.md);
-harness and performance evidence in [`docs/BALANCE.md`](BALANCE.md).
+harness and performance evidence in [`docs/BALANCE.md`](BALANCE.md);
+production topology, Coolify deployment, backups and operations in
+[`docs/DEPLOY.md`](DEPLOY.md).
 
 ## Crates and dependency direction
 
@@ -26,7 +28,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations. PostgreSQL is optional at runtime: without a reachable `DATABASE_URL` the server uses an in-memory store. `WorldStore` trait (`load`, optimistic `save`, `clear`, `seed`) with `PgWorldStore` and `MemoryWorldStore`. Single row `world_state(id=1, revision, saved_at, state JSONB)`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
 | `crates/server` | Thin Axum transport: bootstrap/wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, session, codes, health, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
-| `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4; renders API data only, formats USD on the client. Not changed by Task 12. | `web/src/` |
+| `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
 ## Data loading and startup
 
@@ -236,7 +238,8 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - **R5**: Task 16 may add minimal Journal/Screener endpoints with tests/docs;
   no economic rules client-side.
 - **R6**: Controller owns pushes, Coolify deployment and final verification;
-  Task 18 prepares production manifests/docs/smoke.
+  Task 18 finalized production manifests (`compose.coolify.yaml`), docs
+  (`docs/DEPLOY.md`) and smoke (`scripts/post-deploy-smoke.sh`).
 - **R7**: 5 extra quest objective kinds (`place_orders`, `read_article`,
   `witness_event`, `complete_quests`, `acquire_item`) accepted; all 29 kinds
   are implemented/validated.
@@ -253,6 +256,13 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - **R13**: Prediction resolver targets are snapshotted at market creation and
   settled against the snapshot plus real simulation `RegimeState` / house-backed
   solvency; no look-ahead or virtual bankroll.
+- **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
+  whose Vault buyback quote is capped at `floor(purchase_basis × (1 −
+  min_buyback_margin))` for life (suspended if below the minimum), preserved
+  through lockers/splits/escrow/collateral/returns and cleared on ownership
+  transfer to another venue buyer. Closes the promo+buyback riskless loop
+  after promo stock sells out or expires during the purchase lock; the marker
+  is `#[serde(default)]` for older snapshots.
 
 ### Other implementation invariants
 
@@ -277,13 +287,22 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   and simulation checks), `crates/server/tests/*` (HTTP integration per domain,
   operator/persistence/SSE, Task 12 journeys, docs route inventory, ignored
   release perf benchmark) and `crates/persistence/tests`.
-- Task 12 integration evidence: four HTTP journey suites
-  (`api_journey_core.rs`, `api_journey_venues.rs`,
-  `api_journey_progression_world.rs`, `api_journey_special.rs`) exercise the
-  complete flow from bootstrap/profile/session through every system to
-  operator retire/reset, structured 401/403/409 errors, Quiet privacy and
-  non-negative balances. `api_docs_inventory.rs` enforces that every registered
-  route has method/path/auth documentation in `docs/API.md`.
+- Task 12 integration evidence: five HTTP journey suites
+  (`api_journey_core.rs`, `api_journey_inventory_items.rs`,
+  `api_journey_venues.rs`, `api_journey_progression_world.rs`,
+  `api_journey_special.rs`) exercise the complete flow from
+  bootstrap/profile/session through every system to operator retire/reset,
+  structured 401/403/409 errors, Quiet privacy and non-negative balances.
+  `api_docs_inventory.rs` enforces that every registered route has
+  method/path/auth documentation in `docs/API.md`.
+- Frontend verification (Tasks 13–17): `web` typecheck, oxlint, Vitest
+  component/unit tests and a production Vite build; Playwright Chromium E2E
+  suite (`web/e2e/01-profiles` … `06-a11y-responsive`) runs serially against a
+  disposable in-memory API (`TEST_HELPERS=1`) + Vite dev server, covering
+  profile/session, Market orders/ladder/iceberg/basket, VAULT730 cart
+  conflict/checkout/buyback, inventory/lockers/containers/trade-up/stickers,
+  Exchange/Quests/Armory, Quiet/Lot House/Predictions/Credit/Office/Operator,
+  axe accessibility scans and 360–1680 px responsive/overflow checks.
 - Non-production test helpers under `/api/test/*` are registered only with
   `TEST_HELPERS=1`; see `docs/API.md` for the full contract and examples.
 - `vault730-importer harness --data-dir data` runs scripted profiles + bots
@@ -295,12 +314,21 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - CI/Makefile: `cargo fmt --all -- --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`, `importer validate`,
   `importer validate-content`, deterministic `gen-content` diff, short harness
-  suite, route inventory test (within server tests), web checks and `docker
-  compose config -q`. Release commands for perf/harness are documented in
-  `README.md` and `docs/BALANCE.md`.
-- Deployment topology: `compose.yaml` runs `api` (Rust multi-stage, non-root,
-  `/data` read-only mount, healthcheck `/api/health`) + `db` (PostgreSQL 18
-  alpine, persisted `pgdata`, loopback-only host port for local dev) + `web`
-  (Caddy serving SPA and proxying `/api/*`, `/events`, `/images/*`). Coolify
-  routes only the web container on `market.local` (Task 18 owns production
-  deployment/smoke).
+  suite, route inventory test (within server tests), web typecheck/Vitest/lint/
+  build, Playwright E2E (Chromium, axe responsive) and `docker compose config
+  -q` for both local `compose.yaml` and production `compose.coolify.yaml`.
+  Release commands for perf/harness are documented in `README.md` and
+  `docs/BALANCE.md`.
+- Deployment topology: `compose.yaml` is the local-dev stack — `api` (Rust
+  multi-stage, non-root, `/data` read-only mount, healthcheck `/api/health`) +
+  `db` (PostgreSQL 18 alpine, persisted `pgdata`, loopback-only host port for
+  local dev) + `web` (Caddy serving SPA and proxying `/api/*`, `/api/events`
+  SSE without buffering, `/events`, `/images/*`; CSP/security and cache
+  headers; web published on localhost:8080). `compose.coolify.yaml` is the
+  production Coolify resource: only `web` is routed by Traefik on
+  `market.local` via explicit labels on the external `coolify` network; `api`
+  and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
+  pinned to `0`, containers have healthchecks/restart/log rotation/resource
+  limits, and `pgdata` persists Postgres data. See [`docs/DEPLOY.md`](DEPLOY.md)
+  for the runbook, backups/restore, reset, upgrades/rollback and
+  `scripts/post-deploy-smoke.sh`.
