@@ -231,6 +231,14 @@ impl World {
         }
         let collection_scoped = template.target_mode == "collection" || !collections.is_empty();
         let entry_reference_cents = self.boom_targets_reference_avg(&targets);
+        let entry_target_units: std::collections::BTreeMap<String, u64> = targets
+            .iter()
+            .map(|sku| {
+                let units = u64::try_from((self.vault_target_units_micro(sku) / 1_000_000).max(1))
+                    .unwrap_or(1);
+                (sku.clone(), units)
+            })
+            .collect();
         let runtime = BoomRuntime {
             id: boom_id.clone(),
             template_id: template.id.clone(),
@@ -248,6 +256,7 @@ impl World {
             demand_rise_bps: template.demand_rise_bps,
             attention_bps: template.attention_bps,
             entry_reference_cents,
+            entry_target_units,
             posted_reference_bps: 0,
             posted_demand_bps: 0,
             posted_attention_bps: 0,

@@ -108,6 +108,9 @@ test.describe('Market', () => {
       ])
       expect(response.ok()).toBeTruthy()
       await expect(cancelDialog).toBeHidden()
+      await expect(
+        ordersDrawer.getByRole('button', { name: 'Cancel', exact: true }),
+      ).toHaveCount(1 - index)
     }
     await ordersDrawer.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(ordersDrawer).toBeHidden()

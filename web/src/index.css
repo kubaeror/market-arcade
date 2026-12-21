@@ -97,11 +97,15 @@
   html {
     color-scheme: dark;
     background-color: var(--color-canvas);
+    /* Defensive: clips accidental horizontal bleed from fixed/overflowing
+       widgets without creating a scroll container (keeps sticky working). */
+    overflow-x: clip;
   }
 
   body {
     @apply bg-bg font-body text-text antialiased;
     min-height: 100vh;
+    overflow-x: clip;
     font-feature-settings: 'cv11', 'ss01';
     background-image:
       radial-gradient(900px 440px at 12% -12%, rgb(128 108 245 / 0.1), transparent 62%),

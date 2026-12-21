@@ -66,13 +66,20 @@ impl World {
             let target_units =
                 u64::try_from((self.vault_target_units_micro(sku) / 1_000_000).max(1)).unwrap_or(1);
             // Keep at least one unit of room below the hard cap AND never
-            // inject above the present target stock: demand-driven targets can
-            // revert after the boom, so topping above target could create a
-            // later FULL state even if the instantaneous hard cap allowed it.
+            // inject above the pre-boom target stock: boom demand inflates
+            // targets during the rise, and once demand mean-reverts a wave
+            // sized to the inflated target could leave stock above the hard
+            // cap (a new FULL state).
+            let safe_target = boom
+                .entry_target_units
+                .get(sku)
+                .copied()
+                .unwrap_or(target_units)
+                .min(target_units);
             let sku_room = hard_cap
                 .saturating_sub(current_stock)
                 .saturating_sub(1)
-                .min(target_units.saturating_sub(current_stock));
+                .min(safe_target.saturating_sub(current_stock));
             if sku_room == 0 {
                 continue;
             }
