@@ -10,6 +10,7 @@ use crate::content::{
     COMMITTED_GENERATED_AT, CONTENT_SCHEMA_VERSION, CONTENT_VERSION, ContentEnvelope, Param,
 };
 
+mod events_campaigns;
 mod events_meta;
 mod events_news;
 mod events_world;
@@ -26,6 +27,8 @@ pub struct Events {
     pub world_events: Vec<WorldEvent>,
     pub flash_events: Vec<FlashEvent>,
     pub macro_events: Vec<MacroEvent>,
+    pub promo_campaigns: Vec<PromoCampaign>,
+    pub boom_events: Vec<BoomEvent>,
     pub news: NewsContent,
     pub rumors: Vec<Rumor>,
     pub titles: Vec<Title>,
@@ -66,6 +69,76 @@ pub struct FlashEvent {
     pub favored_regimes: Vec<String>,
     pub channels: Vec<String>,
     pub params: BTreeMap<String, Param>,
+}
+
+/// CS.MONEY-style storefront campaign template (Batch P).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromoCampaign {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    pub eyebrow: String,
+    pub badge: String,
+    pub cta_label: String,
+    /// Category ids this campaign draws featured SKUs from (empty = all).
+    pub categories: Vec<String>,
+    /// Collection ids this campaign restricts to (empty = any).
+    pub collections: Vec<String>,
+    pub min_price_cents: Option<i64>,
+    /// Maximum reference/sale price filter in cents (e.g. under $5).
+    pub max_price_cents: Option<i64>,
+    /// Inclusive discount range `[min, max]` in bps.
+    pub discount_range_bps: Vec<u64>,
+    /// Inclusive duration range `[min, max]` in game ms.
+    pub duration_range_ms: Vec<u64>,
+    /// Inclusive featured SKU count range `[min, max]`.
+    pub featured_skus_range: Vec<u64>,
+    pub weight_bps: u64,
+    /// Theme/style token consumed by the storefront hero banner.
+    pub theme: String,
+    /// Accent hex color (`#rrggbb`).
+    pub accent: String,
+    /// CSS gradient token.
+    pub gradient: String,
+    /// Banner artwork meta token/path.
+    pub banner_art: String,
+    /// Boom kinds that force this campaign live while active.
+    pub boom_kinds: Vec<String>,
+    /// Default CTA sort key.
+    pub sort: String,
+}
+
+/// Category/collection boom or bust template (Batch P).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoomEvent {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+    /// `category` or `collection`.
+    pub target_mode: String,
+    pub categories: Vec<String>,
+    /// Optional collection restriction; empty collection-mode rolls one.
+    pub collections: Vec<String>,
+    pub duration_range_ms: Vec<u64>,
+    pub cooldown_ms: u64,
+    pub weight_bps: u64,
+    pub favored_regimes: Vec<String>,
+    pub channels: Vec<String>,
+    /// Total reference/Steam Price move over the boom window in bps (signed).
+    pub reference_rise_bps: i64,
+    /// Total meta popularity / demand rise in bps (signed).
+    pub demand_rise_bps: i64,
+    pub attention_bps: i64,
+    /// Units of supply injected during the unwind phase to push prices back.
+    pub supply_wave_qty: u64,
+    /// Promo campaign template ids forced live while the boom is active.
+    pub promo_campaign_kinds: Vec<String>,
+    /// True for bust/correction templates.
+    pub is_bust: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +287,8 @@ pub fn build() -> ContentEnvelope<Events> {
             world_events: events_world::world_events(),
             flash_events: events_world::flash_events(),
             macro_events: events_world::macro_events(),
+            promo_campaigns: events_campaigns::promo_campaigns(),
+            boom_events: events_campaigns::boom_events(),
             news: events_news::news_content(),
             rumors: events_news::rumors(),
             titles: events_meta::titles(),

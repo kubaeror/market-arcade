@@ -40,7 +40,7 @@ pub use quests::{
 };
 pub use special_config::{CreditConfig, PredictionsConfig};
 pub use vault_config::{
-    BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
+    BoomsConfig, BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
     IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,
     VaultPricingConfig,
 };

@@ -22,7 +22,9 @@ pub use valuation_config::{
 };
 
 pub use super::special_config::{CreditConfig, PredictionsConfig};
-pub use super::vault_config::{CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig};
+pub use super::vault_config::{
+    BoomsConfig, CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig,
+};
 pub use super::venue_config::{
     LotHouseConfig, QuietDepthConfig, QuietDeskConfig, QuietExposureConfig, QuietLeakConfig,
     VenueFeesConfig,
@@ -68,9 +70,12 @@ pub struct GameConfig {
     /// VAULT730 pricing, intake and house anchors (Task 6).
     #[serde(default)]
     pub vault: VaultConfig,
-    /// Promo defaults (Task 6).
+    /// Promo defaults (Task 6) and hero campaign anchors (Batch P).
     #[serde(default)]
     pub promos: PromoConfig,
+    /// Deterministic category/collection boom scheduler anchors (Batch P).
+    #[serde(default)]
+    pub booms: BoomsConfig,
     /// Provenance eligibility, premium caps and certification (Task 6).
     #[serde(default)]
     pub provenance: ProvenanceConfig,
@@ -680,6 +685,45 @@ impl GameConfig {
         {
             return Err(DomainError::InvalidConfig(
                 "invalid Task 6 provenance/crafting anchors".to_string(),
+            ));
+        }
+        let promos = &self.promos;
+        if promos.max_concurrent == 0
+            || promos.hero_min_active == 0
+            || promos.hero_target_active < promos.hero_min_active
+            || promos.max_hero_campaigns < promos.hero_target_active
+            || promos.min_discount_bps == 0
+            || promos.max_discount_bps < promos.min_discount_bps
+            || promos.max_discount_bps >= 10_000
+            || promos.clearance_discount_bps < promos.min_discount_bps
+            || promos.clearance_discount_bps > promos.max_discount_bps
+            || promos.duration_range_ms.len() != 2
+            || promos.duration_range_ms[0] == 0
+            || promos.duration_range_ms[0] >= promos.duration_range_ms[1]
+            || promos.campaign_duration_range_ms.len() != 2
+            || promos.campaign_duration_range_ms[0] == 0
+            || promos.campaign_duration_range_ms[0] >= promos.campaign_duration_range_ms[1]
+            || promos.stock_limit_range.len() != 2
+            || promos.stock_limit_range[0] == 0
+            || promos.stock_limit_range[0] > promos.stock_limit_range[1]
+            || promos.featured_skus_range.len() != 2
+            || promos.featured_skus_range[0] == 0
+            || promos.featured_skus_range[0] > promos.featured_skus_range[1]
+        {
+            return Err(DomainError::InvalidConfig(
+                "invalid promo/campaign configuration anchors".to_string(),
+            ));
+        }
+        let booms = &self.booms;
+        if booms.cadence_ms == 0
+            || booms.max_active == 0
+            || booms.duration_range_ms.len() != 2
+            || booms.duration_range_ms[0] == 0
+            || booms.duration_range_ms[0] >= booms.duration_range_ms[1]
+            || booms.bust_chance_bps > 10_000
+        {
+            return Err(DomainError::InvalidConfig(
+                "invalid booms configuration anchors".to_string(),
             ));
         }
         Ok(())

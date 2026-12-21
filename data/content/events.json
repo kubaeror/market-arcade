@@ -577,6 +577,573 @@
       }
     }
   ],
+  "promo_campaigns": [
+    {
+      "id": "camp_sticker_boom",
+      "kind": "sticker_boom",
+      "title": "Sticker Boom",
+      "subtitle": "Up to -50% on stickers across the Vault — limited stock, gone fast.",
+      "eyebrow": "LIVE BOOM",
+      "badge": "UP TO -50%",
+      "cta_label": "Shop stickers",
+      "categories": [
+        "stickers"
+      ],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        3000,
+        5500
+      ],
+      "duration_range_ms": [
+        21600000,
+        86400000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1600,
+      "theme": "sticker_boom",
+      "accent": "#38bdf8",
+      "gradient": "linear-gradient(135deg,#0ea5e9,#6366f1)",
+      "banner_art": "campaigns/sticker-boom",
+      "boom_kinds": [
+        "sticker_boom"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_capsule_case_blowout",
+      "kind": "capsule_case_sale",
+      "title": "Capsule & Case Blowout",
+      "subtitle": "Cases and capsules at up to -50% before the next drop.",
+      "eyebrow": "CONTAINER DEALS",
+      "badge": "UP TO -50%",
+      "cta_label": "Open cases",
+      "categories": [
+        "cases_capsules"
+      ],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        2500,
+        5000
+      ],
+      "duration_range_ms": [
+        21600000,
+        129600000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1400,
+      "theme": "container_blitz",
+      "accent": "#f59e0b",
+      "gradient": "linear-gradient(135deg,#f59e0b,#ef4444)",
+      "banner_art": "campaigns/capsule-case-blowout",
+      "boom_kinds": [
+        "capsule_boom",
+        "case_opening_frenzy",
+        "container_correction"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_knife_glove_deals",
+      "kind": "knife_glove_deals",
+      "title": "Knife & Glove Deals",
+      "subtitle": "High-tier knives and gloves up to -40%, while stock lasts.",
+      "eyebrow": "HIGH ROLLER",
+      "badge": "UP TO -40%",
+      "cta_label": "Browse knives",
+      "categories": [
+        "knives",
+        "gloves"
+      ],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        2500,
+        4500
+      ],
+      "duration_range_ms": [
+        21600000,
+        86400000
+      ],
+      "featured_skus_range": [
+        4,
+        5
+      ],
+      "weight_bps": 1200,
+      "theme": "knife_edge",
+      "accent": "#e11d48",
+      "gradient": "linear-gradient(135deg,#be123c,#7c3aed)",
+      "banner_art": "campaigns/knife-glove-deals",
+      "boom_kinds": [
+        "knife_glove_fever"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_flash_sale",
+      "kind": "flash_sale",
+      "title": "Flash Sale",
+      "subtitle": "Blink and it is gone: headline cuts across the Vault for a few hours.",
+      "eyebrow": "LIMITED TIME",
+      "badge": "UP TO -65%",
+      "cta_label": "See flash deals",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        3500,
+        6500
+      ],
+      "duration_range_ms": [
+        7200000,
+        28800000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1100,
+      "theme": "flash_ember",
+      "accent": "#fb7185",
+      "gradient": "linear-gradient(135deg,#f43f5e,#f59e0b)",
+      "banner_art": "campaigns/flash-sale",
+      "boom_kinds": [],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_daily_deals",
+      "kind": "daily_deals",
+      "title": "Daily Deals",
+      "subtitle": "Fresh Vault discounts every day — check back before reset.",
+      "eyebrow": "TODAY ONLY",
+      "badge": "DAILY",
+      "cta_label": "View daily deals",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        2000,
+        4500
+      ],
+      "duration_range_ms": [
+        43200000,
+        86400000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1300,
+      "theme": "daily_gold",
+      "accent": "#facc15",
+      "gradient": "linear-gradient(135deg,#eab308,#f97316)",
+      "banner_art": "campaigns/daily-deals",
+      "boom_kinds": [],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_category_clearance",
+      "kind": "category_clearance",
+      "title": "Clearance Rack",
+      "subtitle": "Overstocked Vault lines cleared at up to -60%.",
+      "eyebrow": "CLEARANCE",
+      "badge": "UP TO -60%",
+      "cta_label": "Clear the rack",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        4000,
+        6000
+      ],
+      "duration_range_ms": [
+        43200000,
+        172800000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1000,
+      "theme": "clearance_green",
+      "accent": "#22c55e",
+      "gradient": "linear-gradient(135deg,#16a34a,#0d9488)",
+      "banner_art": "campaigns/clearance-rack",
+      "boom_kinds": [
+        "sticker_bust",
+        "container_correction"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_collection_spotlight",
+      "kind": "collection_spotlight",
+      "title": "Collection Spotlight",
+      "subtitle": "One collection in the spotlight at up to -55%.",
+      "eyebrow": "SPOTLIGHT",
+      "badge": "COLLECTION",
+      "cta_label": "Explore collection",
+      "categories": [
+        "rifles",
+        "pistols",
+        "smgs",
+        "heavy",
+        "knives"
+      ],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        3000,
+        5500
+      ],
+      "duration_range_ms": [
+        21600000,
+        129600000
+      ],
+      "featured_skus_range": [
+        4,
+        5
+      ],
+      "weight_bps": 1000,
+      "theme": "collection_prism",
+      "accent": "#a855f7",
+      "gradient": "linear-gradient(135deg,#8b5cf6,#ec4899)",
+      "banner_art": "campaigns/collection-spotlight",
+      "boom_kinds": [
+        "collection_rally"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_starter_steals",
+      "kind": "under_price",
+      "title": "Starter Steals",
+      "subtitle": "Plays and stickers under $5 to build your first loadout.",
+      "eyebrow": "UNDER $5",
+      "badge": "BUDGET",
+      "cta_label": "Shop under $5",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": 500,
+      "discount_range_bps": [
+        1500,
+        4000
+      ],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1000,
+      "theme": "starter_lime",
+      "accent": "#84cc16",
+      "gradient": "linear-gradient(135deg,#65a30d,#06b6d4)",
+      "banner_art": "campaigns/starter-steals",
+      "boom_kinds": [],
+      "sort": "price_asc"
+    },
+    {
+      "id": "camp_boomer_wave",
+      "kind": "boomer",
+      "title": "Boomer Wave",
+      "subtitle": "A storefront-wide discount wave with deep cuts and limited stock.",
+      "eyebrow": "WAVE",
+      "badge": "UP TO -65%",
+      "cta_label": "Ride the wave",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        3500,
+        6500
+      ],
+      "duration_range_ms": [
+        14400000,
+        43200000
+      ],
+      "featured_skus_range": [
+        5,
+        6
+      ],
+      "weight_bps": 900,
+      "theme": "boomer_plasma",
+      "accent": "#06b6d4",
+      "gradient": "linear-gradient(135deg,#06b6d4,#a855f7)",
+      "banner_art": "campaigns/boomer-wave",
+      "boom_kinds": [],
+      "sort": "discount"
+    }
+  ],
+  "boom_events": [
+    {
+      "id": "boom_sticker_boom",
+      "kind": "sticker_boom",
+      "name": "Sticker Boom",
+      "description": "Stickers are heating up across the board: FOMO demand, bid pressure and a storefront sticker sale.",
+      "target_mode": "category",
+      "categories": [
+        "stickers"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 1800,
+      "favored_regimes": [
+        "calm",
+        "bull",
+        "recovery",
+        "euphoria"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "capital"
+      ],
+      "reference_rise_bps": 2800,
+      "demand_rise_bps": 5000,
+      "attention_bps": 3500,
+      "supply_wave_qty": 40,
+      "promo_campaign_kinds": [
+        "camp_sticker_boom"
+      ],
+      "is_bust": false
+    },
+    {
+      "id": "boom_capsule_container",
+      "kind": "capsule_boom",
+      "name": "Capsule Boom",
+      "description": "Capsules and containers catch a wave of demand as unboxing interest surges.",
+      "target_mode": "category",
+      "categories": [
+        "cases_capsules"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 1500,
+      "favored_regimes": [
+        "bull",
+        "euphoria",
+        "recovery"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "capital"
+      ],
+      "reference_rise_bps": 2600,
+      "demand_rise_bps": 4500,
+      "attention_bps": 3200,
+      "supply_wave_qty": 30,
+      "promo_campaign_kinds": [
+        "camp_capsule_case_blowout"
+      ],
+      "is_bust": false
+    },
+    {
+      "id": "boom_case_opening_frenzy",
+      "kind": "case_opening_frenzy",
+      "name": "Case Opening Frenzy",
+      "description": "Bots and players rush to open cases: keys and containers fly, then a wave of loot hits supply.",
+      "target_mode": "category",
+      "categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 1300,
+      "favored_regimes": [
+        "bull",
+        "euphoria"
+      ],
+      "channels": [
+        "demand",
+        "supply",
+        "attention"
+      ],
+      "reference_rise_bps": 2500,
+      "demand_rise_bps": 4800,
+      "attention_bps": 3000,
+      "supply_wave_qty": 50,
+      "promo_campaign_kinds": [
+        "camp_capsule_case_blowout"
+      ],
+      "is_bust": false
+    },
+    {
+      "id": "boom_knife_glove_fever",
+      "kind": "knife_glove_fever",
+      "name": "Knife & Glove Fever",
+      "description": "High-tier knives and gloves jump as whales and collectors chase scarce floats.",
+      "target_mode": "category",
+      "categories": [
+        "knives",
+        "gloves"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 1000,
+      "favored_regimes": [
+        "bull",
+        "euphoria",
+        "recovery"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "capital"
+      ],
+      "reference_rise_bps": 2800,
+      "demand_rise_bps": 4200,
+      "attention_bps": 3400,
+      "supply_wave_qty": 12,
+      "promo_campaign_kinds": [
+        "camp_knife_glove_deals"
+      ],
+      "is_bust": false
+    },
+    {
+      "id": "boom_collection_rally",
+      "kind": "collection_rally",
+      "name": "Collection Rally",
+      "description": "One collection catches a momentum rally: its skins and stickers climb together.",
+      "target_mode": "collection",
+      "categories": [
+        "rifles",
+        "pistols",
+        "smgs",
+        "heavy",
+        "knives"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 900,
+      "favored_regimes": [
+        "bull",
+        "recovery",
+        "calm"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "capital"
+      ],
+      "reference_rise_bps": 3000,
+      "demand_rise_bps": 4600,
+      "attention_bps": 3000,
+      "supply_wave_qty": 24,
+      "promo_campaign_kinds": [
+        "camp_collection_spotlight"
+      ],
+      "is_bust": false
+    },
+    {
+      "id": "boom_sticker_bust",
+      "kind": "sticker_bust",
+      "name": "Sticker Bust",
+      "description": "Sticker hype cools fast: supply from opened capsules and profit-taking pull prices back.",
+      "target_mode": "category",
+      "categories": [
+        "stickers"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        21600000,
+        86400000
+      ],
+      "cooldown_ms": 259200000,
+      "weight_bps": 450,
+      "favored_regimes": [
+        "fear",
+        "crash"
+      ],
+      "channels": [
+        "supply",
+        "demand"
+      ],
+      "reference_rise_bps": -2400,
+      "demand_rise_bps": -2800,
+      "attention_bps": 1800,
+      "supply_wave_qty": 30,
+      "promo_campaign_kinds": [
+        "camp_category_clearance"
+      ],
+      "is_bust": true
+    },
+    {
+      "id": "boom_container_correction",
+      "kind": "container_correction",
+      "name": "Container Correction",
+      "description": "Container and key premiums correct after a frenzy as opened supply fills the books.",
+      "target_mode": "category",
+      "categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        21600000,
+        86400000
+      ],
+      "cooldown_ms": 259200000,
+      "weight_bps": 400,
+      "favored_regimes": [
+        "fear",
+        "crash",
+        "recovery"
+      ],
+      "channels": [
+        "supply",
+        "demand"
+      ],
+      "reference_rise_bps": -2200,
+      "demand_rise_bps": -2600,
+      "attention_bps": 1600,
+      "supply_wave_qty": 35,
+      "promo_campaign_kinds": [
+        "camp_category_clearance"
+      ],
+      "is_bust": true
+    }
+  ],
   "news": {
     "channels": [
       {

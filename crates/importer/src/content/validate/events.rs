@@ -6,8 +6,8 @@ use anyhow::{Result, bail};
 
 use crate::content::events::Events;
 use crate::content::{
-    ContentEnvelope, FLASH_EVENT_KINDS, MACRO_EVENT_KINDS, NEWS_CHANNELS, OBJECTIVE_KINDS, REGIMES,
-    WORLD_EVENT_KINDS,
+    BOOM_EVENT_KINDS, ContentEnvelope, FLASH_EVENT_KINDS, MACRO_EVENT_KINDS, NEWS_CHANNELS,
+    OBJECTIVE_KINDS, PROMO_CAMPAIGN_KINDS, REGIMES, WORLD_EVENT_KINDS,
 };
 use crate::model::Catalog;
 
@@ -92,6 +92,8 @@ pub(crate) fn validate(
     let event_kinds = check_world_events(events)?;
     let event_kinds = check_flash_events(events, event_kinds)?;
     let event_kinds = check_macro_events(events, event_kinds)?;
+    check_promo_campaigns(catalog, events)?;
+    check_boom_events(catalog, events)?;
     check_news(events, &event_kinds)?;
     check_rumors(events, &event_kinds)?;
     let title_ids = check_titles(events)?;
@@ -190,6 +192,219 @@ fn check_macro_events(events: &Events, event_kinds: BTreeSet<String>) -> Result<
         check_param_keys(&event.params, &event.id)?;
     }
     Ok(event_kinds.into_iter().chain(macro_kinds).collect())
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_promo_campaigns(catalog: &Catalog, events: &Events) -> Result<()> {
+    unique_ids(
+        events.promo_campaigns.iter().map(|c| c.id.as_str()),
+        "promo campaign id",
+    )?;
+    let kinds = unique_ids(
+        events.promo_campaigns.iter().map(|c| c.kind.as_str()),
+        "promo campaign kind",
+    )?;
+    if events.promo_campaigns.len() < 6 {
+        bail!("events must define at least six promo campaign templates");
+    }
+    for kind in PROMO_CAMPAIGN_KINDS {
+        if !kinds.contains(kind) {
+            bail!("missing promo campaign kind `{kind}`");
+        }
+    }
+    let collection_ids: BTreeSet<&str> =
+        catalog.collections.iter().map(|c| c.id.as_str()).collect();
+    let category_ids: BTreeSet<&str> = catalog.categories.iter().map(|c| c.id.as_str()).collect();
+    for campaign in &events.promo_campaigns {
+        if !is_safe_id(&campaign.id) || !is_safe_id(&campaign.kind) {
+            bail!("promo campaign id/kind must be safe ids");
+        }
+        check_text(&campaign.title, "promo campaign title", 80)?;
+        check_text(&campaign.subtitle, "promo campaign subtitle", 200)?;
+        check_text(&campaign.eyebrow, "promo campaign eyebrow", 40)?;
+        check_text(&campaign.badge, "promo campaign badge", 40)?;
+        check_text(&campaign.cta_label, "promo campaign cta_label", 40)?;
+        check_text(&campaign.theme, "promo campaign theme", 40)?;
+        check_text(&campaign.banner_art, "promo campaign banner_art", 120)?;
+        if !campaign.accent.starts_with('#') || campaign.accent.len() != 7 {
+            bail!("promo campaign `{}` accent must be #rrggbb", campaign.id);
+        }
+        if !campaign.gradient.starts_with("linear-gradient(") {
+            bail!(
+                "promo campaign `{}` gradient must be a linear-gradient token",
+                campaign.id
+            );
+        }
+        for category in &campaign.categories {
+            if !category_ids.contains(category.as_str()) {
+                bail!(
+                    "promo campaign `{}` references unknown category `{category}`",
+                    campaign.id
+                );
+            }
+        }
+        for collection in &campaign.collections {
+            if !collection_ids.contains(collection.as_str()) {
+                bail!(
+                    "promo campaign `{}` references unknown collection `{collection}`",
+                    campaign.id
+                );
+            }
+        }
+        if campaign.max_price_cents.is_some_and(|price| price <= 0)
+            || campaign.min_price_cents.is_some_and(|price| price <= 0)
+        {
+            bail!(
+                "promo campaign `{}` price bounds must be positive",
+                campaign.id
+            );
+        }
+        check_range(
+            &campaign.discount_range_bps,
+            9_500,
+            "discount_range_bps",
+            &campaign.id,
+        )?;
+        if campaign.discount_range_bps.first().copied().unwrap_or(0) == 0 {
+            bail!("promo campaign `{}` discount must be positive", campaign.id);
+        }
+        check_range(
+            &campaign.duration_range_ms,
+            u64::MAX,
+            "duration_range_ms",
+            &campaign.id,
+        )?;
+        check_range(
+            &campaign.featured_skus_range,
+            24,
+            "featured_skus_range",
+            &campaign.id,
+        )?;
+        if campaign.weight_bps == 0 {
+            bail!("promo campaign `{}` weight must be positive", campaign.id);
+        }
+        if !matches!(
+            campaign.sort.as_str(),
+            "discount" | "price_asc" | "price_desc" | "demand" | "name"
+        ) {
+            bail!(
+                "promo campaign `{}` has unknown sort `{}`",
+                campaign.id,
+                campaign.sort
+            );
+        }
+        for boom_kind in &campaign.boom_kinds {
+            if !BOOM_EVENT_KINDS.contains(&boom_kind.as_str()) {
+                bail!(
+                    "promo campaign `{}` references unknown boom kind `{boom_kind}`",
+                    campaign.id
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_boom_events(catalog: &Catalog, events: &Events) -> Result<()> {
+    unique_ids(
+        events.boom_events.iter().map(|b| b.id.as_str()),
+        "boom event id",
+    )?;
+    let kinds = unique_ids(
+        events.boom_events.iter().map(|b| b.kind.as_str()),
+        "boom event kind",
+    )?;
+    for kind in BOOM_EVENT_KINDS {
+        if !kinds.contains(kind) {
+            bail!("missing boom event kind `{kind}`");
+        }
+    }
+    let campaign_ids: BTreeSet<&str> = events
+        .promo_campaigns
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    let collection_ids: BTreeSet<&str> =
+        catalog.collections.iter().map(|c| c.id.as_str()).collect();
+    let category_ids: BTreeSet<&str> = catalog.categories.iter().map(|c| c.id.as_str()).collect();
+    let mut saw_boom = false;
+    let mut saw_bust = false;
+    for boom in &events.boom_events {
+        if !is_safe_id(&boom.id) || !is_safe_id(&boom.kind) {
+            bail!("boom event id/kind must be safe ids");
+        }
+        check_event_text(&boom.name, &boom.description, "boom event")?;
+        if !matches!(boom.target_mode.as_str(), "category" | "collection") {
+            bail!("boom event `{}` has unknown target_mode", boom.id);
+        }
+        if boom.reference_rise_bps == 0 || boom.demand_rise_bps == 0 {
+            bail!("boom event `{}` must move reference and demand", boom.id);
+        }
+        if boom.weight_bps == 0 || boom.cooldown_ms == 0 {
+            bail!(
+                "boom event `{}` needs positive weight and cooldown",
+                boom.id
+            );
+        }
+        check_range(
+            &boom.duration_range_ms,
+            u64::MAX,
+            "duration_range_ms",
+            &boom.id,
+        )?;
+        for category in &boom.categories {
+            if !category_ids.contains(category.as_str()) {
+                bail!(
+                    "boom event `{}` references unknown category `{category}`",
+                    boom.id
+                );
+            }
+        }
+        for collection in &boom.collections {
+            if !collection_ids.contains(collection.as_str()) {
+                bail!(
+                    "boom event `{}` references unknown collection `{collection}`",
+                    boom.id
+                );
+            }
+        }
+        if boom.target_mode == "collection"
+            && boom.collections.is_empty()
+            && boom.categories.is_empty()
+        {
+            bail!(
+                "collection boom `{}` needs categories or collections",
+                boom.id
+            );
+        }
+        for regime in &boom.favored_regimes {
+            if !REGIMES.contains(&regime.as_str()) {
+                bail!("boom event `{}` has unknown regime `{regime}`", boom.id);
+            }
+        }
+        check_channels(&boom.channels, "boom event")?;
+        for campaign_kind in &boom.promo_campaign_kinds {
+            if !campaign_ids.contains(campaign_kind.as_str()) {
+                bail!(
+                    "boom event `{}` references unknown promo campaign `{campaign_kind}`",
+                    boom.id
+                );
+            }
+        }
+        saw_bust |= boom.is_bust;
+        saw_boom |= !boom.is_bust;
+    }
+    if !saw_boom || !saw_bust {
+        bail!("boom events must include both booms and bust/correction templates");
+    }
+    Ok(())
+}
+
+fn check_range(values: &[u64], max: u64, field: &str, owner: &str) -> Result<()> {
+    if values.len() != 2 || values[0] == 0 || values[0] > values[1] || values[1] > max {
+        bail!("`{owner}` {field} must be [positive min <= max] within {max}");
+    }
+    Ok(())
 }
 
 fn check_news(events: &Events, event_kinds: &BTreeSet<String>) -> Result<()> {

@@ -54,6 +54,8 @@ fn committed_content_validates_with_required_counts() {
     assert_eq!(summary.world_events, 5);
     assert_eq!(summary.flash_events, 17);
     assert_eq!(summary.macro_events, 6);
+    assert_eq!(summary.promo_campaigns, 9);
+    assert_eq!(summary.boom_events, 7);
     assert!(summary.titles >= 15);
     assert!(summary.prediction_templates >= 6);
     assert!(summary.rival_challenges >= 4);
@@ -483,4 +485,22 @@ fn content_envelope_generated_at_must_be_rfc3339() {
     let (catalog, mut bundle) = committed();
     bundle.events.generated_at = "2026-12-20 00:00:00".to_owned();
     assert_invalid(&catalog, &bundle, "RFC 3339");
+}
+
+#[test]
+fn invalid_promo_campaign_category_is_rejected() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.promo_campaigns[0].categories = vec!["not_a_category".to_owned()];
+    assert_invalid(&catalog, &bundle, "unknown category");
+}
+
+#[test]
+fn missing_boom_bust_template_is_rejected() {
+    let (catalog, mut bundle) = committed();
+    bundle
+        .events
+        .payload
+        .boom_events
+        .retain(|template| template.kind != "sticker_bust");
+    assert_invalid(&catalog, &bundle, "missing boom event kind");
 }

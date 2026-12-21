@@ -139,6 +139,30 @@ pub const MACRO_EVENT_KINDS: [&str; 6] = [
     "liquidity_squeeze",
 ];
 
+/// Boom/correction event kinds (Batch P deterministic scheduler).
+pub const BOOM_EVENT_KINDS: [&str; 7] = [
+    "sticker_boom",
+    "capsule_boom",
+    "case_opening_frenzy",
+    "knife_glove_fever",
+    "collection_rally",
+    "sticker_bust",
+    "container_correction",
+];
+
+/// Promo campaign kinds (Batch P hero campaigns).
+pub const PROMO_CAMPAIGN_KINDS: [&str; 9] = [
+    "sticker_boom",
+    "capsule_case_sale",
+    "knife_glove_deals",
+    "flash_sale",
+    "daily_deals",
+    "category_clearance",
+    "collection_spotlight",
+    "under_price",
+    "boomer",
+];
+
 /// Firm archetypes.
 pub const FIRM_ARCHETYPES: [&str; 7] = [
     "market_maker",

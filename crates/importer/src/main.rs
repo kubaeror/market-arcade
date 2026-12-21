@@ -227,10 +227,12 @@ fn run_validate_content_command(args: &ValidateContentArgs) -> anyhow::Result<()
         summary.contacts, summary.perks, summary.paths
     );
     println!(
-        "events: {} world, {} flash, {} macro; news: {} channels, {} wire + {} headline templates, {} rumors, {} titles, {} prediction templates, {} rival challenges",
+        "events: {} world, {} flash, {} macro, {} promo campaigns, {} boom/bust templates; news: {} channels, {} wire + {} headline templates, {} rumors, {} titles, {} prediction templates, {} rival challenges",
         summary.world_events,
         summary.flash_events,
         summary.macro_events,
+        summary.promo_campaigns,
+        summary.boom_events,
         summary.news_channels,
         summary.wire_templates,
         summary.headline_templates,

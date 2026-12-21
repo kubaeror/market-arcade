@@ -29,6 +29,7 @@ pub struct Config {
     pub difficulty: BTreeMap<String, DifficultyProfile>,
     pub vault: VaultRules,
     pub promos: PromoDefaults,
+    pub booms: BoomsRules,
     pub quiet_desk: QuietDeskRules,
     pub lot_house: LotHouseRules,
     pub armory: ArmoryRules,
@@ -260,11 +261,48 @@ pub struct HouseTreasury {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromoDefaults {
+    /// Maximum concurrent active SKU promos across hero campaigns and clearance.
     pub max_concurrent: u8,
+    /// Maximum concurrent clearance promos charged after hero campaigns.
+    pub max_clearance_concurrent: u8,
+    /// Clearance promo duration range `[min, max]` in game ms.
     pub duration_range_ms: Vec<u64>,
+    /// Promo stock limit range `[min, max]`.
     pub stock_limit_range: Vec<u64>,
+    /// Minimum promo discount in bps.
     pub min_discount_bps: u64,
+    /// Maximum headline promo discount in bps.
+    pub max_discount_bps: u64,
+    /// Default clearance promo discount in bps.
     pub clearance_discount_bps: u64,
+    /// Minimum active hero campaigns maintained at all times.
+    pub hero_min_active: u8,
+    /// Target active hero campaigns maintained by the tick refresher.
+    pub hero_target_active: u8,
+    /// Maximum active hero campaigns (including boom tie-ins).
+    pub max_hero_campaigns: u8,
+    /// Featured SKU count range `[min, max]` per campaign.
+    pub featured_skus_range: Vec<u64>,
+    /// Campaign duration range `[min, max]` in game ms.
+    pub campaign_duration_range_ms: Vec<u64>,
+    /// Stock target topped up for featured unique skin variants.
+    pub campaign_restock_unique_target: u64,
+    /// Stock target topped up for featured stackable SKUs.
+    pub campaign_restock_stackable_target: u64,
+    /// Number of scheduled upcoming hero campaigns kept visible.
+    pub upcoming_campaigns: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoomsRules {
+    pub enabled: bool,
+    pub cadence_ms: u64,
+    pub duration_range_ms: Vec<u64>,
+    pub max_active: u8,
+    pub cooldown_ms: u64,
+    pub bust_chance_bps: u64,
+    pub first_boom_delay_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

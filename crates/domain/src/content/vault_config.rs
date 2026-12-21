@@ -403,47 +403,179 @@ impl Default for HouseTreasuryConfig {
     }
 }
 
-/// `promos` section.
+/// `promos` section (Batch P: CS.MONEY-style campaigns plus clearance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromoConfig {
-    /// Maximum concurrent active promos.
-    #[serde(default = "default_6_u8")]
+    /// Maximum concurrent active SKU promos across campaigns and clearance.
+    #[serde(default = "default_max_concurrent")]
     pub max_concurrent: u8,
-    /// Promo duration range in game ms `[min, max]`.
+    /// Maximum concurrent clearance promos (filled after hero campaigns).
+    #[serde(default = "default_max_clearance")]
+    pub max_clearance_concurrent: u8,
+    /// Clearance promo duration range in game ms `[min, max]`.
     #[serde(default = "default_duration_range")]
     pub duration_range_ms: Vec<u64>,
     /// Promo stock limit range `[min, max]`.
     #[serde(default = "default_stock_limit_range")]
     pub stock_limit_range: Vec<u64>,
     /// Minimum promo discount in bps.
-    #[serde(default = "default_1000")]
+    #[serde(default = "default_min_discount")]
     pub min_discount_bps: u64,
+    /// Maximum headline promo discount in bps.
+    #[serde(default = "default_6500")]
+    pub max_discount_bps: u64,
     /// Default clearance promo discount in bps.
-    #[serde(default = "default_2500")]
+    #[serde(default = "default_clearance_discount")]
     pub clearance_discount_bps: u64,
+    /// Minimum active hero campaigns maintained at all times.
+    #[serde(default = "default_hero_min")]
+    pub hero_min_active: u8,
+    /// Target active hero campaigns maintained by the tick refresher.
+    #[serde(default = "default_hero_target")]
+    pub hero_target_active: u8,
+    /// Maximum active hero campaigns (including boom tie-ins).
+    #[serde(default = "default_max_hero")]
+    pub max_hero_campaigns: u8,
+    /// Campaign featured SKU count range `[min, max]`.
+    #[serde(default = "default_featured_range")]
+    pub featured_skus_range: Vec<u64>,
+    /// Campaign duration range in game ms `[min, max]`.
+    #[serde(default = "default_campaign_duration_range")]
+    pub campaign_duration_range_ms: Vec<u64>,
+    /// Minimum stock target topped up for featured unique skin variants.
+    #[serde(default = "default_restock_unique")]
+    pub campaign_restock_unique_target: u64,
+    /// Minimum stock target topped up for featured stackable SKUs.
+    #[serde(default = "default_restock_stackable")]
+    pub campaign_restock_stackable_target: u64,
+    /// Number of scheduled upcoming hero campaigns kept visible.
+    #[serde(default = "default_upcoming_campaigns")]
+    pub upcoming_campaigns: u8,
 }
 
-const fn default_6_u8() -> u8 {
-    6
+const fn default_max_concurrent() -> u8 {
+    32
+}
+const fn default_max_clearance() -> u8 {
+    8
 }
 fn default_duration_range() -> Vec<u64> {
-    vec![3_600_000, 259_200_000]
+    vec![3_600_000, 172_800_000]
 }
 fn default_stock_limit_range() -> Vec<u64> {
-    vec![5, 200]
+    vec![5, 250]
 }
-const fn default_1000() -> u64 {
-    1_000
+const fn default_min_discount() -> u64 {
+    1_500
+}
+const fn default_6500() -> u64 {
+    6_500
+}
+const fn default_clearance_discount() -> u64 {
+    5_000
+}
+const fn default_hero_min() -> u8 {
+    4
+}
+const fn default_hero_target() -> u8 {
+    5
+}
+const fn default_max_hero() -> u8 {
+    6
+}
+fn default_featured_range() -> Vec<u64> {
+    vec![4, 5]
+}
+fn default_campaign_duration_range() -> Vec<u64> {
+    vec![21_600_000, 129_600_000]
+}
+const fn default_restock_unique() -> u64 {
+    3
+}
+const fn default_restock_stackable() -> u64 {
+    14
+}
+const fn default_upcoming_campaigns() -> u8 {
+    1
 }
 
 impl Default for PromoConfig {
     fn default() -> Self {
         Self {
-            max_concurrent: default_6_u8(),
+            max_concurrent: default_max_concurrent(),
+            max_clearance_concurrent: default_max_clearance(),
             duration_range_ms: default_duration_range(),
             stock_limit_range: default_stock_limit_range(),
-            min_discount_bps: default_1000(),
-            clearance_discount_bps: default_2500(),
+            min_discount_bps: default_min_discount(),
+            max_discount_bps: default_6500(),
+            clearance_discount_bps: default_clearance_discount(),
+            hero_min_active: default_hero_min(),
+            hero_target_active: default_hero_target(),
+            max_hero_campaigns: default_max_hero(),
+            featured_skus_range: default_featured_range(),
+            campaign_duration_range_ms: default_campaign_duration_range(),
+            campaign_restock_unique_target: default_restock_unique(),
+            campaign_restock_stackable_target: default_restock_stackable(),
+            upcoming_campaigns: default_upcoming_campaigns(),
+        }
+    }
+}
+
+/// `booms` section (Batch P deterministic category/collection boom scheduler).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoomsConfig {
+    /// Enable the deterministic boom scheduler.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Cadence between scheduled booms in game ms.
+    #[serde(default = "default_boom_cadence")]
+    pub cadence_ms: u64,
+    /// Boom duration range `[min, max]` in game ms (template bounds also apply).
+    #[serde(default = "default_boom_duration_range")]
+    pub duration_range_ms: Vec<u64>,
+    /// Maximum simultaneous active booms.
+    #[serde(default = "default_boom_max_active")]
+    pub max_active: u8,
+    /// Per-template cooldown in game ms.
+    #[serde(default = "default_boom_cooldown")]
+    pub cooldown_ms: u64,
+    /// Chance in bps that a boom is followed by a correction/bust event.
+    #[serde(default = "default_bust_chance")]
+    pub bust_chance_bps: u64,
+    /// Delay after world load before the first boom (0 = immediately).
+    #[serde(default)]
+    pub first_boom_delay_ms: u64,
+}
+
+const fn default_true() -> bool {
+    true
+}
+const fn default_boom_cadence() -> u64 {
+    21_600_000
+}
+fn default_boom_duration_range() -> Vec<u64> {
+    vec![43_200_000, 129_600_000]
+}
+const fn default_boom_max_active() -> u8 {
+    2
+}
+const fn default_boom_cooldown() -> u64 {
+    172_800_000
+}
+const fn default_bust_chance() -> u64 {
+    5_000
+}
+
+impl Default for BoomsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cadence_ms: default_boom_cadence(),
+            duration_range_ms: default_boom_duration_range(),
+            max_active: default_boom_max_active(),
+            cooldown_ms: default_boom_cooldown(),
+            bust_chance_bps: default_bust_chance(),
+            first_boom_delay_ms: 0,
         }
     }
 }

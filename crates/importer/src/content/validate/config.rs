@@ -30,6 +30,7 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_locks_and_market(config)?;
     check_difficulty(config)?;
     check_vault_and_quiet(config, catalog)?;
+    check_promos_and_booms(config)?;
     check_lot_armory_credit_predictions(config, catalog)?;
     check_leagues(config)?;
     check_provenance_lockers(config, catalog)?;
@@ -218,6 +219,54 @@ fn check_vault_and_quiet(config: &Config, catalog: &Catalog) -> Result<()> {
         || exposure.max < exposure.cooling_off_threshold
     {
         bail!("exposure thresholds must satisfy resume < cooling_off <= max");
+    }
+    Ok(())
+}
+
+fn check_promos_and_booms(config: &Config) -> Result<()> {
+    let promos = &config.promos;
+    if promos.max_concurrent == 0
+        || promos.max_clearance_concurrent == 0
+        || promos.hero_min_active < 3
+        || promos.hero_target_active < promos.hero_min_active
+        || promos.max_hero_campaigns < promos.hero_target_active
+        || promos.max_hero_campaigns > 6
+        || promos.min_discount_bps == 0
+        || promos.max_discount_bps < promos.min_discount_bps
+        || promos.max_discount_bps >= 10_000
+        || promos.clearance_discount_bps < promos.min_discount_bps
+        || promos.clearance_discount_bps > promos.max_discount_bps
+        || promos.duration_range_ms.len() != 2
+        || promos.duration_range_ms[0] == 0
+        || promos.duration_range_ms[0] >= promos.duration_range_ms[1]
+        || promos.campaign_duration_range_ms.len() != 2
+        || promos.campaign_duration_range_ms[0] == 0
+        || promos.campaign_duration_range_ms[0] >= promos.campaign_duration_range_ms[1]
+        || promos.stock_limit_range.len() != 2
+        || promos.stock_limit_range[0] == 0
+        || promos.stock_limit_range[0] > promos.stock_limit_range[1]
+        || promos.featured_skus_range.len() != 2
+        || promos.featured_skus_range[0] == 0
+        || promos.featured_skus_range[0] > promos.featured_skus_range[1]
+        || promos.campaign_restock_unique_target == 0
+        || promos.campaign_restock_stackable_target == 0
+        || promos.upcoming_campaigns > 2
+    {
+        bail!("promos configuration anchors are invalid");
+    }
+    if promos.max_clearance_concurrent >= promos.max_concurrent {
+        bail!("promos.max_clearance_concurrent must leave room for hero campaign promos");
+    }
+    let booms = &config.booms;
+    if booms.cadence_ms == 0
+        || booms.max_active == 0
+        || booms.duration_range_ms.len() != 2
+        || booms.duration_range_ms[0] == 0
+        || booms.duration_range_ms[0] >= booms.duration_range_ms[1]
+        || booms.cooldown_ms == 0
+        || booms.bust_chance_bps > 10_000
+    {
+        bail!("booms configuration anchors are invalid");
     }
     Ok(())
 }
