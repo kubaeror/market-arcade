@@ -269,7 +269,7 @@ fn campaign_rotation_countdown_determinism_and_deals_rows() {
             .all(|item| item.category == "stickers")
     );
     assert!(stickers.cta.link.contains("category=stickers"));
-    assert!(stickers.cta.filter.category.as_deref() == Some("stickers"));
+    assert_eq!(stickers.cta.filter.category.as_deref(), Some("stickers"));
     let cases = sections
         .iter()
         .find(|s| s.id == "cases_capsules")
@@ -281,7 +281,7 @@ fn campaign_rotation_countdown_determinism_and_deals_rows() {
             .all(|item| item.category == "cases_capsules")
     );
     assert!(cases.cta.link.contains("category=cases_capsules"));
-    assert!(cases.cta.filter.category.as_deref() == Some("cases_capsules"));
+    assert_eq!(cases.cta.filter.category.as_deref(), Some("cases_capsules"));
     let knives_row = sections
         .iter()
         .find(|s| s.id == "knives_gloves")

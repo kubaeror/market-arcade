@@ -10,6 +10,7 @@ use serde::Serialize;
 /// Unified inventory entry (unique instance or stack) for server-side
 /// filtering, sorting and grouping.
 #[derive(Debug, Clone, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InventoryEntryDto {
     /// `instance` or `stack`.
     pub kind: String,

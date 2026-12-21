@@ -26,6 +26,7 @@ pub struct RevisionEnvelope<T: Serialize> {
 
 /// One Vault item card returned by `GET /api/vault/items`.
 #[derive(Debug, Clone, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct VaultItemSummary {
     /// SKU id.
     pub sku: String,

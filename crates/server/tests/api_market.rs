@@ -47,6 +47,7 @@ async fn post_json(app: &Router, uri: &str, cookie: &str, body: Value) -> TestRe
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn public_market_catalog_reads_filters_and_errors() {
     let (app, _state) = test_app(7).await;
     let items = get(&app, "/api/market/items").await;
@@ -633,6 +634,7 @@ async fn basket_routes_preview_execute_and_cancel_leg() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn market_only_listed_previews_and_sort_orderings_with_seeded_asks() {
     let (app, state, alice, _bob) = fixture(23, 10).await;
     let (cookie, _) = select_profile(&app, &alice, false).await;
