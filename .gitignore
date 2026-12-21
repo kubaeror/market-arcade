@@ -15,6 +15,7 @@ test-results/
 !.env.example
 *.log
 .DS_Store
+/backups/
 
 # SDD scratch
 .superpowers/
