@@ -1347,6 +1347,7 @@ export interface DailyRecap {
   active_events: string[]
   active_boom_kinds: string[]
   top_mover_sku: string | null
+  top_mover_name?: string | null
   top_mover_change_bps: number
   headline: string
 }

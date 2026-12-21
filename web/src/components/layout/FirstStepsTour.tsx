@@ -72,7 +72,14 @@ function useTargetRect(selector: string | null, open: boolean): Rect | null {
         return
       }
       const bounds = element.getBoundingClientRect()
-      if (bounds.width === 0 && bounds.height === 0) {
+      const visible =
+        bounds.width > 0 &&
+        bounds.height > 0 &&
+        bounds.top >= 0 &&
+        bounds.left >= 0 &&
+        bounds.bottom <= window.innerHeight &&
+        bounds.right <= window.innerWidth
+      if (!visible) {
         setRect(null)
         return
       }
@@ -118,8 +125,10 @@ export function FirstStepsTour({
     }
     const cardWidth = Math.min(360, window.innerWidth - 24)
     const belowTop = rect.top + rect.height + 14
-    const placeBelow = belowTop + 220 < window.innerHeight
-    const top = placeBelow ? belowTop : Math.max(12, rect.top - 230)
+    const placeBelow = belowTop + 240 < window.innerHeight
+    const rawTop = placeBelow ? belowTop : Math.max(12, rect.top - 230)
+    const maxTop = Math.max(12, window.innerHeight - 320)
+    const top = Math.min(Math.max(12, rawTop), maxTop)
     const left = Math.min(
       Math.max(12, rect.left + rect.width / 2 - cardWidth / 2),
       Math.max(12, window.innerWidth - cardWidth - 12),
@@ -197,6 +206,12 @@ export function FirstStepsTour({
           </button>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-text2">{step.body}</p>
+        {step.target && !rect && (
+          <p className="mt-2 rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-[10px] leading-relaxed text-text3">
+            This control is not visible at your current layout width; the step still explains where
+            to find it on wider screens or in the navigation menu.
+          </p>
+        )}
         <div className="mt-3 flex items-center gap-1.5" aria-label="Tour progress">
           {STEPS.map((entry, entryIndex) => (
             <span

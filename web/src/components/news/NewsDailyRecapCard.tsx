@@ -52,7 +52,7 @@ export function NewsDailyRecapCard({ recap }: { recap: DailyRecap | null | undef
           {recap.top_mover_sku ? (
             <p className="num mt-0.5 flex items-center gap-1.5 truncate text-xs font-semibold text-text">
               <TrendingUp className="size-3.5 text-lavender-dim" aria-hidden />
-              {recap.top_mover_sku}
+              {recap.top_mover_name ?? recap.top_mover_sku}
               <ChangeBadge bps={recap.top_mover_change_bps} compact />
             </p>
           ) : (

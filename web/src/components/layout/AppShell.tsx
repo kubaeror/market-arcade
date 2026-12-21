@@ -173,9 +173,6 @@ export function AppShell() {
     setOnboardingOpen(false)
   }
   const closeTour = () => {
-    if (me) {
-      writeString(`vault_tour_done_${me.id}`, '1', 'local')
-    }
     setTourOpen(false)
   }
 

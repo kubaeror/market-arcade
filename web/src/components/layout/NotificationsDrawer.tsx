@@ -32,7 +32,10 @@ function classify(kind: string): Exclude<FilterTab, 'all'> {
     value.includes('event_started') ||
     value.includes('boom_started') ||
     value.includes('boom_bust') ||
-    value.includes('daily_streak')
+    value.includes('daily_streak') ||
+    value.includes('promo_started') ||
+    value.includes('exchange_offer') ||
+    value.includes('trade_lock')
   ) {
     return 'alerts'
   }
@@ -89,8 +92,11 @@ export function deepLinkFor(kind: string): { to: string; label: string } {
   if (value.includes('daily_streak')) {
     return { to: '/quests', label: 'Open daily contracts' }
   }
-  if (value.includes('target_alert') || value.includes('price_alert')) {
+  if (value.includes('target_alert') || value === 'price_alert') {
     return { to: '/market', label: 'Open Market' }
+  }
+  if (value === 'watchlist_price_alert') {
+    return { to: '/vault', label: 'Open VAULT730' }
   }
   if (value.includes('credit') || value.includes('margin') || value.includes('loan') || value.includes('collateral') || value.includes('liquidation')) {
     return { to: '/credit', label: 'Open Credit' }

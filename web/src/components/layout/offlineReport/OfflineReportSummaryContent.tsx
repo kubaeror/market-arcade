@@ -5,6 +5,7 @@ import type { OfflineReport, OfflineReportSummary } from '../../../api/types'
 import { cn } from '../../../lib/cn'
 import {
   formatDuration,
+  formatIndexMicros,
   formatQty,
   formatSignedUsd,
   formatUsd,
@@ -228,7 +229,7 @@ export function OfflineReportSummaryContent({
               </p>
               <p className="text-xs font-medium text-text">{latestRecap.headline}</p>
               <p className="num mt-1 text-[10px] text-text3">
-                V730 {latestRecap.index_value_micros / 1_000_000} · 24h volume{' '}
+                V730 {formatIndexMicros(latestRecap.index_value_micros)} · 24h volume{' '}
                 {formatUsd(latestRecap.volume_gross_cents)} · regime {latestRecap.regime}
                 {latestRecap.active_events.length > 0
                   ? ` · events: ${latestRecap.active_events.join(', ')}`

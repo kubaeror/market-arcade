@@ -119,6 +119,9 @@ describe('FirstStepsTour', () => {
     expect(screen.getByText('Tour 1 of 6')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText('Two separate balances')).toBeInTheDocument()
+    expect(
+      screen.getByText(/not visible at your current layout width/i),
+    ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Skip tour' }))
     expect(onClose).toHaveBeenCalledTimes(1)
 
@@ -141,6 +144,7 @@ describe('NewsDailyRecapCard', () => {
       active_events: ['Streamer Hype'],
       active_boom_kinds: ['sticker_boom'],
       top_mover_sku: 'sticker-34_stack',
+      top_mover_name: 'Sticker | Banana',
       top_mover_change_bps: 850,
       headline: 'Day 12 recap: V730 at 1045.00 (2.4%), $1,234.56 volume; Sticker | Banana leads at 8.5%.',
     }
@@ -150,7 +154,8 @@ describe('NewsDailyRecapCard', () => {
     expect(screen.getByText('Bull')).toBeInTheDocument()
     expect(screen.getByText('Streamer Hype')).toBeInTheDocument()
     expect(screen.getByText(/Boom: Sticker boom/)).toBeInTheDocument()
-    expect(screen.getByText(/sticker-34_stack/)).toBeInTheDocument()
+    expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/Sticker \| Banana/).length).toBeGreaterThan(0)
   })
 })
 
@@ -184,6 +189,15 @@ describe('NotificationsDrawer filters', () => {
         message: 'Your bid filled.',
         read: false,
       },
+      {
+        id: 4,
+        at_ms: 1_800_000_000_000,
+        world_time_ms: 1_800_000_000_000,
+        kind: 'promo_started',
+        title: 'Promo live: Sticker Boom',
+        message: 'Up to -50% on stickers.',
+        read: false,
+      },
     ]
     renderWithProviders(
       <NotificationsDrawer
@@ -199,6 +213,7 @@ describe('NotificationsDrawer filters', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Alerts/i }))
     expect(screen.getByText('Price target hit: Sticker | Banana')).toBeInTheDocument()
     expect(screen.getByText('Sticker Boom is live')).toBeInTheDocument()
+    expect(screen.getByText('Promo live: Sticker Boom')).toBeInTheDocument()
     expect(screen.queryByText('Order filled')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Unread only' }))
     expect(screen.getByText('Price target hit: Sticker | Banana')).toBeInTheDocument()
@@ -227,6 +242,14 @@ describe('notification deep links for immersion alerts', () => {
     expect(deepLinkFor('daily_streak')).toEqual({
       to: '/quests',
       label: 'Open daily contracts',
+    })
+    expect(deepLinkFor('watchlist_price_alert')).toEqual({
+      to: '/vault',
+      label: 'Open VAULT730',
+    })
+    expect(deepLinkFor('promo_started')).toEqual({
+      to: '/vault',
+      label: 'Open VAULT730',
     })
   })
 })
