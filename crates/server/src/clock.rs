@@ -228,6 +228,8 @@ mod tests {
             world_seed: Some(42),
             version: "0.1.0",
             test_helpers: false,
+            allow_memory_store: true,
+            database_connect_attempts: Some(1),
         };
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

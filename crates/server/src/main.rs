@@ -125,6 +125,10 @@ fn env_test_helpers() -> bool {
     std::env::var("TEST_HELPERS").is_ok_and(|value| value.trim() == "1")
 }
 
+fn env_allow_memory_store() -> bool {
+    std::env::var("ALLOW_MEMORY_STORE").is_ok_and(|value| value.trim() == "1")
+}
+
 async fn run_migrate(args: MigrateArgs) -> anyhow::Result<()> {
     let database_url = args
         .database_url
@@ -204,6 +208,9 @@ async fn run_serve() -> anyhow::Result<()> {
     if env_test_helpers() {
         warn!("TEST_HELPERS=1: /api/test/* helper routes are enabled (never use in production)");
     }
+    if env_allow_memory_store() {
+        warn!("ALLOW_MEMORY_STORE=1: in-memory world store allowed for local development/E2E");
+    }
     let config = ServerConfig {
         data_dir,
         database_url: std::env::var("DATABASE_URL").ok(),
@@ -212,6 +219,8 @@ async fn run_serve() -> anyhow::Result<()> {
         world_seed,
         version: env!("CARGO_PKG_VERSION"),
         test_helpers: env_test_helpers(),
+        allow_memory_store: env_allow_memory_store(),
+        database_connect_attempts: None,
     };
 
     let state = bootstrap(config)

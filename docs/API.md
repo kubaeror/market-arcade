@@ -257,6 +257,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
 | `GET` | `/api/booms` | public | `routes::booms::booms` |
 | `GET` | `/api/health` | public | `routes::health::health` |
+| `GET` | `/api/ready` | public | `routes::health::ready` |
 | `GET` | `/api/inventory` | session cookie | `list::inventory` |
 | `GET` | `/api/inventory/groups` | session cookie | `list::inventory_groups` |
 | `POST` | `/api/inventory/lockers` | session cookie | `tools::create_locker` |
@@ -464,10 +465,55 @@ Liveness, database reachability and loaded data versions/counts. No auth.
 
 `database` is `"ok"` when the last bounded `SELECT 1` probe succeeded and
 `"unavailable"` when no database is configured or the probe failed. `status`
-is `"ok"` while the process serves requests. `catalog_version`,
-`content_version`, `catalog_counts` and `content_counts` mirror the loaded
-`DATA_DIR` files; `/api/bootstrap` exposes the same versions/counts with the
-public config subset.
+is `"ok"` while the process serves requests; `/api/health` is a liveness
+probe and always returns HTTP 200 while the process is serving.
+`catalog_version`, `content_version`, `catalog_counts` and `content_counts`
+mirror the loaded `DATA_DIR` files; `/api/bootstrap` exposes the same
+versions/counts with the public config subset.
+
+### `GET /api/ready`
+
+Readiness probe for container orchestration and deploy gates. No auth.
+Returns **200 OK** only when the configured snapshot store/database is
+reachable and the most recent snapshot save has not failed; otherwise returns
+**503 Service Unavailable** with the same JSON shape and `ready: false`.
+
+**200 OK**
+
+```json
+{
+  "status": "ready",
+  "ready": true,
+  "version": "0.1.0",
+  "store": "postgres",
+  "database": "ok",
+  "persistence": "ok"
+}
+```
+
+**503 Service Unavailable** (for example database probe failed and/or the last
+snapshot save failed)
+
+```json
+{
+  "status": "not_ready",
+  "ready": false,
+  "version": "0.1.0",
+  "store": "postgres",
+  "database": "unavailable",
+  "persistence": "failed",
+  "reason": "database_unavailable,persistence_failed"
+}
+```
+
+Fields: `store` is `"postgres"` or `"memory"`; `database` is `"ok"`,
+`"unavailable"` (configured PostgreSQL probe failed) or `"not_configured"`
+(explicit memory mode); `persistence` is `"ok"` or `"failed"` (the most
+recent snapshot save failed); `reason` is omitted when ready. Production
+startup is fail-closed: when `DATABASE_URL` is set, an unreachable database or
+migration error aborts startup instead of falling back to memory. The
+in-memory store requires no `DATABASE_URL` **and** explicit
+`ALLOW_MEMORY_STORE=1` (local dev/E2E only).
 
 ## Bootstrap & world
 
@@ -2944,9 +2990,12 @@ read via `GET /api/offline-report`.
   revision check (`WHERE world_state.revision < EXCLUDED.revision`). Startup
   loads the snapshot, rejects a newer `schema_version`, recovers any persisted
   active session by clearing it and catching up elapsed real time offline at
-  x1, and saves an initialized world when no row exists. Without a reachable
-  database the API boots with an in-memory store and `/api/health` reports
-  `database: "unavailable"`. Graceful shutdown persists the final snapshot
+  x1, and saves an initialized world when no row exists. A configured but
+  unreachable database aborts startup (no silent memory fallback); the
+  in-memory store is used only without `DATABASE_URL` and with explicit
+  `ALLOW_MEMORY_STORE=1` (local dev/E2E), where `/api/health` reports
+  `database: "unavailable"` and `/api/ready` reports `store: "memory"`,
+  `database: "not_configured"`. Graceful shutdown persists the final snapshot
   when dirty.
 
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)

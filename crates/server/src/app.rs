@@ -22,6 +22,7 @@ pub fn build_router(state: AppState) -> Router {
     ));
     let mut api = Router::new()
         .route("/health", get(routes::health::health))
+        .route("/ready", get(routes::health::ready))
         .route("/bootstrap", get(routes::world::bootstrap))
         .route(
             "/profiles",

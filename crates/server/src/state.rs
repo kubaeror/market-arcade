@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use axum::extract::FromRef;
 use domain::catalog::Catalog;
@@ -55,6 +55,18 @@ fn persistence_error(message: impl std::fmt::Display) -> ApiError {
     ApiError::internal(format!("persistence failed: {message}"))
 }
 
+impl AppState {
+    /// Records a failed snapshot save so readiness probes fail closed.
+    pub(crate) fn mark_persistence_failed(&self) {
+        self.last_persistence_failed.store(true, Ordering::SeqCst);
+    }
+
+    /// Clears the failed-save marker after a successful snapshot save.
+    pub(crate) fn mark_persistence_ok(&self) {
+        self.last_persistence_failed.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Cloneable state shared by every request and background task.
 #[derive(Clone)]
 pub struct AppState {
@@ -90,6 +102,9 @@ pub struct AppState {
     pub last_saved_revision: Arc<AtomicU64>,
     /// Fingerprint of the last successfully persisted snapshot payload.
     pub last_saved_fingerprint: Arc<Mutex<Option<u64>>>,
+    /// Set when the most recent snapshot save failed; cleared after a
+    /// subsequent successful save. Drives `GET /api/ready`.
+    pub last_persistence_failed: Arc<AtomicBool>,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
 }
@@ -114,6 +129,15 @@ impl AppState {
     /// Returns a generic `500 internal_error` error when the snapshot cannot
     /// be serialized or written (detail logged server-side).
     pub async fn persist_world(&self) -> Result<u64, ApiError> {
+        let result = self.persist_world_inner().await;
+        match &result {
+            Ok(_) => self.mark_persistence_ok(),
+            Err(_) => self.mark_persistence_failed(),
+        }
+        result
+    }
+
+    async fn persist_world_inner(&self) -> Result<u64, ApiError> {
         let _guard = self.save_lock.lock().await;
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
         let last_fingerprint = *self.last_saved_fingerprint.lock().await;
@@ -161,6 +185,15 @@ impl AppState {
     /// Returns a generic `500 internal_error` error when serialization or the
     /// store fails (detail logged server-side).
     pub async fn replace_world(&self, new_world: World) -> Result<u64, ApiError> {
+        let result = self.replace_world_inner(new_world).await;
+        match &result {
+            Ok(_) => self.mark_persistence_ok(),
+            Err(_) => self.mark_persistence_failed(),
+        }
+        result
+    }
+
+    async fn replace_world_inner(&self, new_world: World) -> Result<u64, ApiError> {
         let _guard = self.save_lock.lock().await;
         let value = new_world
             .to_snapshot_value()

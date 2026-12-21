@@ -24,5 +24,5 @@ ENV PORT=8080 \
     DATA_DIR=/data
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
-    CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
+    CMD curl -fsS http://127.0.0.1:8080/api/ready || exit 1
 ENTRYPOINT ["/usr/local/bin/vault730-server"]
