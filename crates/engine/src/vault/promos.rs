@@ -38,9 +38,9 @@ pub struct PromoView {
 }
 
 impl PromoView {
-    /// Builds a view using the current world time.
+    /// Builds a view evaluated at `now_ms`.
     #[must_use]
-    pub fn from_promo(promo: &Promo) -> Self {
+    pub fn from_promo(promo: &Promo, now_ms: i64) -> Self {
         Self {
             id: promo.id.clone(),
             kind: promo.kind.clone(),
@@ -51,16 +51,14 @@ impl PromoView {
             remaining_qty: promo.remaining(),
             start_at_ms: promo.start_at_ms,
             end_at_ms: promo.end_at_ms,
-            active: promo.is_active(promo.start_at_ms),
+            active: promo.is_active(now_ms),
         }
     }
 
     /// Builds a view evaluated at `now_ms`.
     #[must_use]
     pub fn at(promo: &Promo, now_ms: i64) -> Self {
-        let mut view = Self::from_promo(promo);
-        view.active = promo.is_active(now_ms);
-        view
+        Self::from_promo(promo, now_ms)
     }
 }
 

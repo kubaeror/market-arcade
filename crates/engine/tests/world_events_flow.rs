@@ -690,3 +690,26 @@ fn whisper_placeholder_formatting_is_plain_and_usd_correct() {
     );
     assert!(!article.headline.contains('{') && !article.body.contains('{'));
 }
+
+#[test]
+fn quiet_leak_multiplier_treats_legacy_zero_as_neutral_and_honors_override() {
+    let mut world = new_world();
+    let expose = world
+        .trigger_event_template("evt_quiet_expose", "test", T0)
+        .expect("quiet expose");
+    assert_eq!(world.quiet_leak_chance_multiplier_bps(), 12_000);
+    {
+        let stored = world
+            .world_events
+            .events
+            .iter_mut()
+            .find(|event| event.id == expose.id)
+            .expect("event");
+        stored.effects.leak_chance_multiplier_bps = 0;
+    }
+    assert_eq!(
+        world.quiet_leak_chance_multiplier_bps(),
+        10_000,
+        "legacy 0 multiplier is neutral 1.0x"
+    );
+}

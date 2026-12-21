@@ -101,8 +101,9 @@ impl World {
                     return false;
                 };
                 let required = level_raw.parse::<u8>().unwrap_or(1);
-                profile.contacts.iter().any(|(contact, state)| {
-                    contact.as_str() == contact_id && state.unlocked && state.level >= required
+                domain::enums::ContactId::parse(contact_id).is_ok_and(|contact| {
+                    let (level, unlocked) = self.contact_level(profile_id, contact);
+                    unlocked && level >= required
                 })
             }
             "campaign_chapter" => {

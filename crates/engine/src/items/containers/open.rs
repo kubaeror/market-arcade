@@ -127,22 +127,6 @@ impl crate::world::World {
         {
             return Err(err);
         }
-        if container.requires_key && container_qty > 0 {
-            // Resolve exact error before mutating anything.
-            let requested = if request.all_possible.unwrap_or(false) {
-                container_qty.min(max_bulk)
-            } else {
-                request.qty.unwrap_or(1)
-            };
-            if requested > key_qty {
-                return Err(WorldError::MissingKeys {
-                    container_sku: container.sku.clone(),
-                    key_sku: container.key_sku.clone().unwrap_or_default(),
-                    required: requested,
-                    available: key_qty,
-                });
-            }
-        }
         let (opened_qty, _possible, _can, _reason) = resolve_qty(
             &ContainerOpenRequest {
                 sku: container.sku.clone(),
@@ -152,6 +136,7 @@ impl crate::world::World {
             key_qty,
             container.requires_key,
             max_bulk,
+            container.key_sku.as_deref(),
         )?;
         let serial = self.vault.next_open_serial;
         let mut rng = StreamRng::derive(self.seed, "container_open", serial);
@@ -159,8 +144,8 @@ impl crate::world::World {
         let big_pull_threshold = self.rules.crafting.containers.big_pull_threshold_cents;
         let base_name_owned = self.catalog.base(&container.id).map(|b| b.name.clone());
         let _ = base_name_owned;
-        // Roll all outcomes up front so the consume/mint steps cannot fail
-        // partially after state mutation begins.
+        // Consume the containers/keys first, then roll and mint outcomes in
+        // deterministic order (rolls happen after stock consumption).
         let container_basis = consume_stack_units(self, profile_id, &container.sku, opened_qty)?;
         let key_basis = if container.requires_key {
             match container.key_sku.as_deref() {
@@ -248,9 +233,19 @@ impl crate::world::World {
                     Some(LockKind::Container),
                 )?;
                 self.auto_file_stack(profile_id, &stack_id);
-                outcome.stack_id = Some(stack_id);
+                outcome.stack_id = Some(stack_id.clone());
                 outcome.estimated_value_cents = self.sku_fvm_cents(&output_sku).max(1);
-                outcome.big_pull = outcome.estimated_value_cents >= big_pull_threshold;
+                let big_pull = outcome.estimated_value_cents >= big_pull_threshold;
+                if big_pull {
+                    big_pulls = big_pulls.saturating_add(1);
+                    self.emit_mib(MibSignal::AttentionSignal {
+                        sku: Some(output_sku.clone()),
+                        score_bps: 9_000,
+                        reason: "big_pull".to_string(),
+                        related_id: Some(stack_id),
+                    });
+                }
+                outcome.big_pull = big_pull;
                 self.emit_mib(MibSignal::SupplyChange {
                     sku: output_sku.clone(),
                     delta_qty: 1,

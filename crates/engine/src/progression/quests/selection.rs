@@ -121,8 +121,8 @@ pub fn prerequisites_met(world: &World, profile_id: &str, quest: &QuestDef) -> b
         let Ok(contact) = ContactId::parse(&trust.contact) else {
             return false;
         };
-        let state = profile.contacts.get(&contact).copied();
-        if state.is_none_or(|state| !state.unlocked || state.level < trust.min_level) {
+        let (level, unlocked) = world.contact_level(profile_id, contact);
+        if !unlocked || level < trust.min_level {
             return false;
         }
     }

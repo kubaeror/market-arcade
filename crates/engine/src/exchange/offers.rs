@@ -167,7 +167,9 @@ impl crate::world::World {
         if offer.expires_at_ms <= self.world_time_ms {
             if let Some(stored) = self.exchange.offers.get_mut(offer_id) {
                 stored.status = OfferStatus::Expired;
+                stored.decline_reason = Some("offer expired".to_string());
             }
+            self.revision = self.revision.saturating_add(1);
             return Err(WorldError::OfferNotPending);
         }
         let actor_profile = offer.profile_id != profile_id;

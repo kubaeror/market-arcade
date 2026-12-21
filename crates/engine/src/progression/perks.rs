@@ -39,22 +39,19 @@ pub struct EffectivePerk {
 /// trust level order.
 #[must_use]
 pub fn effective_perks(world: &World, profile_id: &str) -> Vec<EffectivePerk> {
-    let Some(profile) = world.profile(profile_id) else {
+    if world.profile(profile_id).is_none() {
         return Vec::new();
-    };
+    }
     let mut perks = Vec::new();
     for contact in ContactId::ALL {
-        let Some(state) = profile.contacts.get(&contact) else {
+        let Some(level) = world.unlocked_trust_level(profile_id, contact) else {
             continue;
         };
-        if !state.unlocked {
-            continue;
-        }
         let Some(definition) = world.contacts.get(&contact) else {
             continue;
         };
         for perk in &definition.perks {
-            if perk.level <= state.level {
+            if perk.level <= level {
                 perks.push(effective_perk(contact, &definition.name, perk));
             }
         }
@@ -82,8 +79,7 @@ fn effective_perk(
 /// Effective trust level of `contact` (0 when locked).
 #[must_use]
 pub fn unlocked_contact_level(world: &World, profile_id: &str, contact: ContactId) -> Option<u8> {
-    let state = world.profile(profile_id)?.contacts.get(&contact)?;
-    state.unlocked.then_some(state.level.max(1))
+    world.unlocked_trust_level(profile_id, contact)
 }
 
 /// Whether `profile_id` has unlocked a perk with `feature_tag` on `contact`.

@@ -267,3 +267,58 @@ fn bulk_limits_all_possible_and_deterministic_rng() {
     let second = run("B");
     assert_eq!(first, second);
 }
+
+#[test]
+fn stackable_big_pull_counts_and_emits_attention_signal() {
+    let (mut world, profile) = setup("StackBigPull");
+    world.rules.crafting.containers.big_pull_threshold_cents = 1;
+    world
+        .mint_stack(&profile, KEYLESS_SKU, 1, 100, "test", None, None)
+        .expect("capsule");
+    world.mib.pending.clear();
+    let result = world
+        .open_containers(&profile, &request(KEYLESS_SKU, Some(1), false), T0)
+        .expect("open keyless");
+    let outcome = &result.results[0];
+    assert!(outcome.stack_id.is_some(), "capsule outcome is stackable");
+    assert!(outcome.big_pull);
+    assert_eq!(result.big_pulls, 1);
+    let stack_id = outcome.stack_id.clone().unwrap();
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::AttentionSignal { reason, related_id: Some(id), .. }
+            if reason == "big_pull" && id == &stack_id
+    )));
+}
+
+#[test]
+fn key_precheck_runs_after_bulk_limit_and_reports_key_sku() {
+    let (mut world, profile) = setup("KeyOrder");
+    let max_bulk = world.rules.crafting.containers.max_bulk_open;
+    world
+        .mint_stack(&profile, CASE_SKU, max_bulk + 2, 100, "test", None, None)
+        .expect("cases");
+    // No keys owned: oversized request must report invalid_qty, not missing_keys.
+    let err = world
+        .open_containers(&profile, &request(CASE_SKU, Some(max_bulk + 1), false), T0)
+        .expect_err("bulk limit first");
+    assert_eq!(err.code(), "invalid_qty");
+    // all_possible with no keys reports missing_keys including the key SKU.
+    let err = world
+        .open_containers(&profile, &request(CASE_SKU, None, true), T0)
+        .expect_err("missing keys");
+    match err {
+        engine::WorldError::MissingKeys {
+            container_sku,
+            key_sku,
+            required,
+            available,
+        } => {
+            assert_eq!(container_sku, CASE_SKU);
+            assert_eq!(key_sku, KEY_SKU);
+            assert_eq!(required, 1);
+            assert_eq!(available, 0);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}

@@ -533,3 +533,29 @@ fn buyback_never_pays_more_than_guarded_sale_price() {
         assert!(preview.lines[0].unit_price_cents <= engine::vault::buyback_guard_cap(sale, 300));
     }
 }
+
+#[test]
+fn unavailable_unique_instance_with_accept_changed_is_vault_out_of_stock() {
+    let (mut world, alice) = setup();
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: Some("inst_missing".to_string()),
+            sku: None,
+            qty: Some(1),
+            expected_unit_price_cents: None,
+        }],
+        expected_total_cents: None,
+        accept_changed: true,
+    };
+    let preview = world.preview_checkout(&alice, &request).expect("preview");
+    assert!(!preview.all_available);
+    assert_eq!(
+        preview.lines[0].reason.as_deref(),
+        Some("instance_unavailable")
+    );
+    let err = world
+        .execute_checkout(&alice, &request, T0)
+        .expect_err("unavailable instance");
+    assert_eq!(err.code(), "vault_out_of_stock");
+    assert!(matches!(err, engine::WorldError::VaultOutOfStock { .. }));
+}

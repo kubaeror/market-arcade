@@ -149,13 +149,7 @@ pub fn redeem_armory_offer(
                 rotation_redeemed,
             )
         });
-    let offer_limit = if is_profile {
-        offer.profile_limit.max(1)
-    } else {
-        offer.profile_limit.max(1).min(u64::from(
-            world.rules.armory.bot_redemption_limit_per_offer.max(1),
-        ))
-    };
+    let offer_limit = super::actor_offer_limit(world, &offer, is_profile);
     if redeemed.saturating_add(offer.qty) > offer_limit {
         return Err(WorldError::ArmoryRedeemLimit {
             offer: offer.id.clone(),

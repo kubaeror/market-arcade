@@ -6,7 +6,12 @@ mod common;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, create_profile, select_profile, send_json, test_app};
+use std::sync::Arc;
+
+use common::{
+    TestResponse, create_profile, select_profile, send_json, test_app, test_app_with_store,
+};
+use persistence::{MemoryWorldStore, WorldStore};
 use domain::enums::ContactId;
 use serde_json::{Value, json};
 use server::state::AppState;
@@ -296,4 +301,70 @@ async fn otc_desks_gating_quote_and_execute_over_http() {
     let history = get(&app, "/api/otc/history", Some(&cookie)).await;
     assert_eq!(history.status, StatusCode::OK);
     assert_eq!(history.json["total"], 1);
+}
+
+#[tokio::test]
+async fn expired_offer_accept_returns_409_persists_expired_and_bumps_revision() {
+    let store = Arc::new(MemoryWorldStore::new());
+    let (app, state) = test_app_with_store(23, Arc::clone(&store)).await;
+    let alice = create_profile(&app, "Alice", "casual").await;
+    let bob = create_profile(&app, "Bob", "casual").await;
+    let (alice_cookie, _) = select_profile(&app, &alice, false).await;
+    {
+        let mut world = state.world.lock().await;
+        world
+            .mint_stack(&alice, "sticker-34_stack", 1, 0, "test", None, None)
+            .expect("mint");
+    }
+    let sent = post(
+        &app,
+        "/api/exchange/offers",
+        Some(&alice_cookie),
+        json!({
+            "partner_id": format!("profile_{bob}"),
+            "give_stacks": [{ "sku": "sticker-34_stack", "qty": 1 }],
+            "partner_topup_cents": 10_000,
+        }),
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::OK);
+    let offer_id = sent.json["id"].as_str().expect("offer id").to_string();
+    let (bob_cookie, _) = select_profile(&app, &bob, true).await;
+    let revision_before = {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        if let Some(offer) = world.exchange.offers.get_mut(&offer_id) {
+            offer.expires_at_ms = now;
+        }
+        world.revision
+    };
+    let rejected = post(
+        &app,
+        &format!("/api/exchange/offers/{offer_id}/accept"),
+        Some(&bob_cookie),
+        json!({}),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::CONFLICT);
+    assert_eq!(rejected.json["error"]["code"], "offer_not_pending");
+    let detail = get(
+        &app,
+        &format!("/api/exchange/offers/{offer_id}"),
+        Some(&bob_cookie),
+    )
+    .await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert_eq!(detail.json["offer"]["status"], "expired");
+    assert!(detail.json["revision"].as_u64().unwrap_or(0) > revision_before);
+    // The expired status is persisted in the store snapshot.
+    let snapshot = store
+        .load()
+        .await
+        .expect("store load")
+        .expect("stored world");
+    let persisted = engine::world::World::from_snapshot_value(snapshot.state).expect("decode");
+    assert_eq!(
+        persisted.exchange.offers.get(&offer_id).map(|offer| offer.status),
+        Some(engine::exchange::OfferStatus::Expired)
+    );
 }

@@ -277,7 +277,9 @@ pub fn sku_quote(
         intake_state,
         category: meta.category.clone(),
         category_state,
-        promo: promo.as_ref().map(PromoView::from_promo),
+        promo: promo
+            .as_ref()
+            .map(|promo| PromoView::from_promo(promo, world.world_time_ms)),
         sale_cents,
         buyback_cents: buyback,
         normal_buyback_cents: Some(normal_raw),

@@ -28,17 +28,15 @@ impl crate::world::World {
         let mina_bonus_bps = if profile.is_some_and(|_| content_bonus > 0) {
             content_bonus
         } else {
-            profile.map_or(0, |profile| {
-                let Some(state) = profile.contacts.get(&ContactId::MinaPark) else {
-                    return 0;
-                };
-                if !state.unlocked {
+            profile.map_or(0, |_| {
+                let (level, unlocked) = self.contact_level(profile_id, ContactId::MinaPark);
+                if !unlocked {
                     return 0;
                 }
                 let bonuses = &quota.mina_priority_bps;
-                let index = if state.level >= 4 {
+                let index = if level >= 4 {
                     bonuses.len().saturating_sub(1)
-                } else if state.level >= 2 {
+                } else if level >= 2 {
                     0
                 } else {
                     return 0;

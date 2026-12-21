@@ -99,6 +99,25 @@ impl crate::world::World {
             .map_or((0, false), |state| (state.level, state.unlocked))
     }
 
+    /// Whether `contact` is unlocked for `profile_id`.
+    #[must_use]
+    pub fn contact_unlocked(&self, profile_id: &str, contact: ContactId) -> bool {
+        self.contact_level(profile_id, contact).1
+    }
+
+    /// Current trust level of `contact` for `profile_id` (0 when locked/unknown).
+    #[must_use]
+    pub fn trust_level(&self, profile_id: &str, contact: ContactId) -> u8 {
+        self.contact_level(profile_id, contact).0
+    }
+
+    /// Effective unlocked trust level (`Some(level)` only when unlocked).
+    #[must_use]
+    pub fn unlocked_trust_level(&self, profile_id: &str, contact: ContactId) -> Option<u8> {
+        let (level, unlocked) = self.contact_level(profile_id, contact);
+        unlocked.then_some(level.max(1))
+    }
+
     /// Requires `profile_id` to have `contact` unlocked and at the service
     /// perk level declared in `contacts.json`.
     ///

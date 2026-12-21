@@ -41,6 +41,21 @@ pub const XP_TRADE_UP: u64 = 50;
 /// XP for a sticker craft.
 pub const XP_STICKER_CRAFT: u64 = 25;
 
+/// Effective redemption limit in units for one offer and actor:
+/// profiles use `offer.profile_limit`; non-profile bot actors are additionally
+/// capped by `armory.bot_redemption_limit_per_offer`.
+#[must_use]
+pub fn actor_offer_limit(world: &World, offer: &ArmoryOffer, is_profile: bool) -> u64 {
+    let base = offer.profile_limit.max(1);
+    if is_profile {
+        base
+    } else {
+        base.min(u64::from(
+            world.rules.armory.bot_redemption_limit_per_offer.max(1),
+        ))
+    }
+}
+
 /// Current Armory rotation index for the world time.
 #[must_use]
 pub fn current_rotation_index(world: &World) -> u32 {

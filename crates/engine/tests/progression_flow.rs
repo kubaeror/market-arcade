@@ -1856,12 +1856,43 @@ fn armory_bot_actor_participation_quotas_and_profile_compat() {
             }),
         Some(bot2.to_string())
     );
-    armory::redeem_armory_offer(&mut world, bot2, &first_offer.id, T0).expect("redeem2");
+    let views = world.armory_offer_views(bot2);
+    let first_view = views
+        .iter()
+        .find(|view| view.offer.id == first_offer.id)
+        .expect("first view");
+    assert_eq!(first_view.redeemed, 1);
+    assert_eq!(first_view.remaining_limit, 1, "bot per-offer quota is 2");
+    assert!(first_view.can_redeem);
+    armory::redeem_armory_offer(&mut world, bot2, &first_view.offer.id, T0).expect("redeem2");
+    let views = world.armory_offer_views(bot2);
+    let first_view = views
+        .iter()
+        .find(|view| view.offer.id == first_offer.id)
+        .expect("first view after 2");
+    assert_eq!(first_view.remaining_limit, 0);
+    assert!(!first_view.can_redeem);
+    let second_view = views
+        .iter()
+        .find(|view| view.offer.id == second_offer.id)
+        .expect("second view");
+    assert_eq!(
+        second_view.remaining_limit, 1,
+        "bot rotation quota leaves one unit after two redemptions"
+    );
+    assert!(second_view.can_redeem);
     assert!(matches!(
         armory::redeem_armory_offer(&mut world, bot2, &first_offer.id, T0),
         Err(WorldError::ArmoryRedeemLimit { max: 2, .. })
     ));
     armory::redeem_armory_offer(&mut world, bot2, &second_offer.id, T0).expect("redeem3");
+    let views = world.armory_offer_views(bot2);
+    let second_view = views
+        .iter()
+        .find(|view| view.offer.id == second_offer.id)
+        .expect("second view after 3");
+    assert_eq!(second_view.remaining_limit, 0);
+    assert!(!second_view.can_redeem);
     match armory::redeem_armory_offer(&mut world, bot2, &second_offer.id, T0) {
         Err(WorldError::ArmoryRedeemLimit { offer, max }) => {
             assert!(

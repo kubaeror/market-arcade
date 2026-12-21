@@ -142,11 +142,32 @@ impl World {
         let rotation = current_rotation_index(self);
         let state = self.armory_state_for(actor_id);
         let credits = state.map_or(0, |state| state.credits);
+        let is_profile = self.profile(actor_id).is_some();
+        let rotation_redeemed: u64 = state.map_or(0, |state| {
+            state
+                .redemptions
+                .iter()
+                .filter(|redemption| redemption.rotation_index == rotation)
+                .map(|redemption| redemption.qty.max(1))
+                .sum()
+        });
+        let rotation_remaining = if is_profile {
+            u64::MAX
+        } else {
+            self.rules
+                .armory
+                .bot_redemption_limit_per_rotation
+                .max(1)
+                .saturating_sub(rotation_redeemed)
+        };
         armory_offers(self, rotation)
             .into_iter()
             .map(|offer| {
                 let redeemed = state.map_or(0, |state| state.redemptions_for(&offer.id));
-                let remaining_limit = offer.profile_limit.saturating_sub(redeemed);
+                let offer_limit = super::actor_offer_limit(self, &offer, is_profile);
+                let remaining_limit = offer_limit
+                    .saturating_sub(redeemed)
+                    .min(rotation_remaining);
                 let affordable = credits >= i64::try_from(offer.cost_credits).unwrap_or(i64::MAX);
                 ArmoryOfferView {
                     estimated_fvm_cents: self

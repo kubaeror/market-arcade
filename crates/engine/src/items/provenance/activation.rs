@@ -5,13 +5,15 @@
 //! 1. Newly minted provenance-candidate instances are queued in a bounded
 //!    FIFO (`VaultState.provenance_pending`, cap
 //!    `MAX_PROVENANCE_PENDING_QUEUE = 2048`, dropped-oldest overflow). Each
-//!    vault tick drains and checks at most `PROVENANCE_SCAN_BATCH` pending
-//!    ids first, so fresh player/container/trade-up items are examined on the
-//!    next tick without scanning the whole warehouse.
+//!    vault tick drains and checks at most `PROVENANCE_SCAN_BATCH = 256`
+//!    pending ids first (bounded separately), so fresh player/container/
+//!    trade-up items are examined on the next tick without scanning the whole
+//!    warehouse.
 //! 2. The remaining activation budget is filled by a deterministic
 //!    round-robin cursor over the sorted inventory map, examining at most
-//!    `PROVENANCE_SCAN_BATCH = 256` instances per tick and activating at most
-//!    `MAX_PROVENANCE_ACTIVATIONS_PER_TICK = 64` instances per tick. The
+//!    `PROVENANCE_SCAN_BATCH = 256` instances per tick (separate from the
+//!    pending drain, so up to 512 ids are examined per tick) and activating at
+//!    most `MAX_PROVENANCE_ACTIVATIONS_PER_TICK = 64` instances per tick. The
 //!    cursor advances only to the last id actually examined, so a batch cut
 //!    short by the activation limit resumes at the next unexamined id.
 //! 3. `GET /api/items/:id/pedigree` (and certification execution) lazily
@@ -27,7 +29,8 @@ use std::ops::Bound;
 
 /// Maximum provenance activations performed per vault tick.
 pub const MAX_PROVENANCE_ACTIVATIONS_PER_TICK: usize = 64;
-/// Maximum instances examined per tick (pending drain + cursor slice).
+/// Maximum instances examined per tick for the pending drain and, separately,
+/// for the cursor scan (so each bounds its own slice).
 pub const PROVENANCE_SCAN_BATCH: usize = 256;
 /// Maximum queued newly minted candidate instance ids retained in state.
 pub const MAX_PROVENANCE_PENDING_QUEUE: usize = 2048;

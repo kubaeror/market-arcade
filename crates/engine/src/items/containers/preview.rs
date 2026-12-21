@@ -159,6 +159,7 @@ impl crate::world::World {
                 key_qty,
                 container.requires_key,
                 max_bulk,
+                container.key_sku.as_deref(),
             ) {
                 Ok((qty, possible, _, _)) => (qty, possible, true, None),
                 Err(err) => (0, possible_opens, false, Some(err.code().to_string())),

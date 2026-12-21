@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::inventory::AppliedSticker;
 use crate::items::provenance::InstanceProvenance;
-use crate::valuation::mul_div_sat;
 use crate::vault::pricing;
 
 /// One unique instance with cost basis, FVM value and P&L.
@@ -140,7 +139,7 @@ pub struct LockerSummaryView {
 /// Full inventory snapshot for server grouping/sorting/filtering.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InventorySnapshot {
-    /// Owned non-escrowed? — all owned instances (ordered by id).
+    /// All owned non-escrowed instances (ordered by id).
     pub instances: Vec<InventoryInstanceView>,
     /// Owned stacks (ordered by id).
     pub stacks: Vec<InventoryStackView>,
@@ -353,16 +352,16 @@ impl crate::world::World {
         }
     }
 
-    /// Returns the unit average cost helper (half-up) for analytics.
+    /// Returns the unit average cost (half-up) for analytics.
     #[must_use]
     pub fn stack_unit_cost_half_up(total_cents: i64, qty: u64) -> i64 {
         if qty == 0 {
             return 0;
         }
         let q = i64::try_from(qty).unwrap_or(i64::MAX).max(1);
-        let rounded = mul_div_sat(total_cents, 1, 1);
-        // Simple floor average is used for views; helper kept for tests.
-        rounded / q
+        domain::money::mul_div_half_up(total_cents, 1, q)
+            .unwrap_or(0)
+            .max(0)
     }
 
     /// Returns per-locker unit counts as a map (helper for tests/analytics).
@@ -373,5 +372,17 @@ impl crate::world::World {
             .into_iter()
             .map(|locker| (locker.id, locker.total_value_cents))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod stack_cost_tests {
+    use crate::world::World;
+
+    #[test]
+    fn stack_unit_cost_rounds_half_up() {
+        assert_eq!(World::stack_unit_cost_half_up(5, 2), 3);
+        assert_eq!(World::stack_unit_cost_half_up(4, 2), 2);
+        assert_eq!(World::stack_unit_cost_half_up(5, 0), 0);
     }
 }

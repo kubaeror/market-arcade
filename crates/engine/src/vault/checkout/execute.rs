@@ -37,13 +37,6 @@ impl crate::world::World {
         if !preview.all_available
             && let Some(line) = preview.lines.iter().find(|line| !line.valid)
         {
-            if line.reason.as_deref() == Some("instance_unavailable") {
-                return Err(WorldError::InsufficientItems {
-                    sku: line.sku.clone(),
-                    requested: 1,
-                    available: 0,
-                });
-            }
             return Err(WorldError::VaultOutOfStock {
                 sku: line.sku.clone(),
                 requested: line.qty,

@@ -142,6 +142,7 @@ fn resolve_qty(
     key_qty: u64,
     requires_key: bool,
     max_bulk: u64,
+    key_sku: Option<&str>,
 ) -> Result<(u64, u64, bool, Option<String>), WorldError> {
     let possible_without_cap = if requires_key {
         container_qty.min(key_qty)
@@ -159,7 +160,7 @@ fn resolve_qty(
             return Err(if reason == "missing_keys" {
                 WorldError::MissingKeys {
                     container_sku: request.sku.clone(),
-                    key_sku: String::new(),
+                    key_sku: key_sku.unwrap_or_default().to_string(),
                     required: 1,
                     available: key_qty,
                 }
@@ -194,7 +195,7 @@ fn resolve_qty(
     if requires_key && key_qty < qty {
         return Err(WorldError::MissingKeys {
             container_sku: request.sku.clone(),
-            key_sku: String::new(),
+            key_sku: key_sku.unwrap_or_default().to_string(),
             required: qty,
             available: key_qty,
         });

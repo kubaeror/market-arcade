@@ -180,15 +180,17 @@ impl World {
     #[must_use]
     pub fn quiet_leak_chance_multiplier_bps(&self) -> i64 {
         let mut acc = 10_000i64;
-        for event in self.world_events.events.iter().filter(|event| {
-            event.is_active(self.world_time_ms) && event.effects.leak_chance_multiplier_bps > 0
-        }) {
-            acc = crate::valuation::mul_div_sat(
-                acc,
-                event.effects.leak_chance_multiplier_bps,
-                10_000,
-            )
-            .clamp(10_000, 50_000);
+        for event in self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| event.is_active(self.world_time_ms))
+        {
+            let multiplier = event
+                .effects
+                .effective_leak_chance_multiplier_bps()
+                .max(10_000);
+            acc = crate::valuation::mul_div_sat(acc, multiplier, 10_000).clamp(10_000, 50_000);
         }
         acc
     }

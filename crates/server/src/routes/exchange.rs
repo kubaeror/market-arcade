@@ -171,13 +171,28 @@ async fn accept_offer(
 ) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
+    let (result, mutated, revision, world_time_ms) = {
         let mut world = state.world.lock().await;
         let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .accept_exchange_offer(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
+        let before = world.revision;
+        let result = world.accept_exchange_offer(&owner, &id, now);
+        (
+            result,
+            world.revision != before,
+            world.revision,
+            world.world_time_ms,
+        )
+    };
+    let result = match result {
+        Ok(result) => result,
+        Err(err) => {
+            if mutated {
+                if let Err(persist_err) = state.persist_world().await {
+                    tracing::warn!(?persist_err, "failed to persist expired offer transition");
+                }
+            }
+            return Err(err.into());
+        }
     };
     state.persist_world().await?;
     {

@@ -163,3 +163,53 @@ fn limited_state_applies_tiered_stepdown_and_expired_promos_are_inactive() {
     assert!(world.vault_active_promo(STICKER).is_none());
     assert!(world.create_vault_promo(STICKER, "x", 0, 1, 0, 10).is_err());
 }
+
+#[test]
+fn promo_views_evaluate_active_window_at_given_time() {
+    let (mut world, _) = common::market_world(T0);
+    let start = T0 + 60_000;
+    let end = T0 + 120_000;
+    let promo = world
+        .create_vault_promo(STICKER, "scheduled", 2_000, 5, start, end)
+        .expect("promo");
+    let future = engine::vault::PromoView::from_promo(&promo, T0);
+    assert!(!future.active);
+    let active = engine::vault::PromoView::from_promo(&promo, start + 1);
+    assert!(active.active);
+    let expired = engine::vault::PromoView::from_promo(&promo, end + 1);
+    assert!(!expired.active);
+    // Quote promo view honors current world time: inactive while future.
+    let quote = sku_quote(&world, STICKER, None).expect("quote while future");
+    assert_eq!(quote.promo.as_ref().map(|p| p.active), None);
+    world.world_time_ms = start + 1;
+    let quote = sku_quote(&world, STICKER, None).expect("quote while active");
+    assert_eq!(quote.promo.as_ref().map(|p| p.active), Some(true));
+    world.world_time_ms = end + 1;
+    let quote = sku_quote(&world, STICKER, None).expect("quote after expiry");
+    assert_eq!(quote.promo.as_ref().map(|p| p.active), None);
+}
+
+#[test]
+fn clearance_selection_scans_past_candidates_on_cooldown() {
+    let (mut world, _) = common::market_world(T0);
+    let candidates = world.vault_clearance_candidates();
+    assert!(
+        candidates.len() >= 2,
+        "expected at least two clearance candidates, got {}",
+        candidates.len()
+    );
+    let now = world.world_time_ms;
+    let target = candidates.last().expect("target candidate").sku.clone();
+    for candidate in candidates.iter().filter(|candidate| candidate.sku != target) {
+        world
+            .vault
+            .skus
+            .entry(candidate.sku.clone())
+            .or_default()
+            .last_promo_at_ms = Some(now);
+    }
+    let promo = world
+        .refresh_vault_promos_tick()
+        .expect("later eligible candidate selected");
+    assert_eq!(promo.sku, target);
+}
