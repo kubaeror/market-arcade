@@ -162,4 +162,68 @@ fn every_registered_route_is_documented_with_method_path_and_auth() {
     assert!(docs.contains("`catchup_progress`"));
     assert!(docs.contains("`offline_report`"));
     assert!(docs.contains("/api/test/fast-forward"));
+
+    // Auth-column sanity: operator and TEST_HELPERS routes must carry their
+    // documented auth class, and core public/session routes must match.
+    let allowed_auth = [
+        "public",
+        "optional cookie",
+        "session cookie",
+        "Bearer operator",
+        "TEST_HELPERS=1",
+    ];
+    let mut checked = 0usize;
+    for line in docs.lines() {
+        if !line.starts_with("| `") {
+            continue;
+        }
+        let columns: Vec<&str> = line.split('|').map(str::trim).collect();
+        if columns.len() < 6 {
+            continue;
+        }
+        let method = columns[1].trim_matches('`');
+        let path = columns[2].trim_matches('`');
+        let auth = columns[3];
+        if !allowed_auth.iter().any(|allowed| auth.contains(allowed)) {
+            panic!("unrecognized auth class `{auth}` for {method} {path}");
+        }
+        checked += 1;
+        if path.starts_with("/api/operator/") {
+            assert!(
+                auth.contains("Bearer operator"),
+                "operator route {method} {path} must be Bearer operator, got `{auth}`"
+            );
+        }
+        if path.starts_with("/api/test/") {
+            assert!(
+                auth.contains("TEST_HELPERS=1"),
+                "test route {method} {path} must be TEST_HELPERS=1, got `{auth}`"
+            );
+        }
+        let public_routes = [
+            ("GET", "/api/health"),
+            ("GET", "/api/bootstrap"),
+            ("GET", "/api/world/status"),
+            ("GET", "/api/profiles"),
+        ];
+        if public_routes.contains(&(method, path)) {
+            assert_eq!(auth, "public", "{method} {path} should be public");
+        }
+        let public_post_routes = [("POST", "/api/session/select")];
+        if public_post_routes.contains(&(method, path)) {
+            assert_eq!(auth, "public", "{method} {path} should be public");
+        }
+        let session_routes = [
+            ("POST", "/api/session/leave"),
+            ("POST", "/api/session/heartbeat"),
+            ("POST", "/api/codes/redeem"),
+        ];
+        if session_routes.contains(&(method, path)) {
+            assert_eq!(
+                auth, "session cookie",
+                "{method} {path} should require session cookie"
+            );
+        }
+    }
+    assert!(checked >= 180, "route inventory table parsed too few rows: {checked}");
 }

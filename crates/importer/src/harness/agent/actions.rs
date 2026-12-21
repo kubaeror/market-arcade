@@ -9,7 +9,7 @@ use crate::harness::HARNESS_SEED;
 use domain::content::ContentBundle;
 use domain::enums::{ContactId, Difficulty};
 use engine::contacts::ContactTrustState;
-use engine::credit::{CreditBorrowRequest, CreditCollateralRequest};
+use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
 use engine::lots::CreateBundleRequest;
 use engine::market::requests::OrderRequest;
 use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRequest};
@@ -28,6 +28,7 @@ pub(super) struct ScriptProfile {
     pub(super) stack_collateral: Option<String>,
     pub(super) stack_lot: Option<String>,
     pub(super) credit_attempted: bool,
+    pub(super) credit_repay_attempted: bool,
     pub(super) bundle_attempted: bool,
     pub(super) prediction_buys: u32,
     pub(super) quiet_deals_target: u32,
@@ -93,6 +94,36 @@ pub(super) fn cheapest_stacks(world: &World, profile: &str) -> Vec<(String, i64)
         }
     }
     out
+}
+
+/// Moderate-priced stackables suitable for a meaningful credit collateral
+/// fixture (avoids the cheapest-stack 1-2c loan that rounds utilization to 0).
+pub(super) fn collateral_stacks(world: &World, profile: &str) -> Vec<(String, i64)> {
+    let mut candidates: Vec<(i64, String)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| {
+            meta.stackable && (200..=900).contains(&meta.seed_price_cents)
+        })
+        .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
+        .collect();
+    candidates.sort();
+    let mut out = Vec::new();
+    for (_, sku) in candidates {
+        if world.vault_stock_units(&sku) < 4 {
+            continue;
+        }
+        if let Ok(quote) = engine::vault::sku_quote(world, &sku, Some(profile))
+            && quote.sale_cents > 0
+        {
+            out.push((sku, quote.sale_cents));
+            if out.len() >= 2 {
+                break;
+            }
+        }
+    }
+    if out.is_empty() { cheapest_stacks(world, profile) } else { out }
 }
 
 pub(super) fn buy_stack(
@@ -202,6 +233,19 @@ pub(super) fn quiet_buy_indication(world: &mut World, profile: &str, now_ms: i64
             give_instances: Vec::new(),
             give_stacks: Vec::new(),
         };
+        // Seeded indications target cheap variants where the percentage cut
+        // rounds to 0c. Raise the mark (bounded by the profile's balance) so the
+        // harness exercises material Quiet volume and a non-zero cut.
+        let target_mark = (balance.saturating_sub(500).saturating_mul(60) / 100)
+            .clamp(1_000, 50_000);
+        if let Ok(state) = world.market.ensure_state(&indication.sku)
+            && state.fvm_cents < target_mark
+        {
+            state.reference_price_cents = target_mark;
+            state.reference_anchor_cents = target_mark;
+            state.fvm_cents = target_mark;
+            state.fvm_tick_start_cents = target_mark;
+        }
         let Ok(preview) = world.preview_quiet_indication(profile, &request) else {
             continue;
         };
@@ -323,6 +367,11 @@ pub(super) fn setup_world(
     set_contact_level(&mut world, &primary, ContactId::MiraOkafor, 4);
     let _ = world.join_league(&primary, T0);
     let _ = armory::buy_armory_pass(&mut world, &primary, T0);
+    // Seed realistic pass XP (within the daily quest cap) so the scripted
+    // profile completes the pass and can attempt Armory redemptions.
+    let pass_xp = u64::from(world.rules.armory.credits_per_pass)
+        .saturating_mul(world.rules.armory.xp_per_credit);
+    let _ = armory::earn_profile_xp(&mut world, &primary, "quest", pass_xp, T0);
     let _ = world.ensure_prediction_markets(T0);
     let mut state = ScriptProfile {
         primary: primary.clone(),
@@ -330,6 +379,7 @@ pub(super) fn setup_world(
         stack_collateral: None,
         stack_lot: None,
         credit_attempted: false,
+        credit_repay_attempted: false,
         bundle_attempted: false,
         prediction_buys: 0,
         quiet_deals_target: 4,
@@ -349,18 +399,42 @@ pub(super) fn setup_world(
         state.theme_skus.insert(offer.sku);
     }
     state.initial_theme_fvm = theme_average_fvm(&world, &state.theme_skus);
-    let stacks = cheapest_stacks(&world, &primary);
-    if let Some((first_sku, _)) = stacks.first()
-        && let Ok(id) = buy_stack(&mut world, &primary, first_sku, T0)
-    {
-        state.stack_collateral = Some(id);
-    }
+    let stacks = collateral_stacks(&world, &primary);
     if let Some((first_sku, _)) = stacks.first() {
-        // Hold several more cheap units so collateral can back a small loan.
-        for _ in 0..8 {
-            if buy_stack(&mut world, &primary, first_sku, T0).is_err() {
-                break;
+        // Hold moderate-priced units from the Vault as part of the scripted
+        // purchases, and seed a larger collateral stack fixture (keys have the
+        // lowest haircut) so the loan is meaningful against the $1M house
+        // credit budget and utilization is non-zero even on hardcore.
+        for _ in 0..2 {
+            match buy_stack(&mut world, &primary, first_sku, T0) {
+                Ok(id) => {
+                    if state.stack_collateral.is_none() {
+                        state.stack_collateral = Some(id);
+                    }
+                }
+                Err(_) => break,
             }
+        }
+        let fixture_sku = "key-1385_stack";
+        let fixture_qty = 400u64;
+        let basis = world
+            .catalog
+            .sku(fixture_sku)
+            .map_or(10_000, |meta| {
+                meta.seed_price_cents
+                    .max(1)
+                    .saturating_mul(i64::try_from(fixture_qty).unwrap_or(1))
+            });
+        if let Ok(id) = world.mint_stack(
+            &primary,
+            fixture_sku,
+            fixture_qty,
+            basis,
+            "harness_collateral",
+            None,
+            None,
+        ) {
+            state.stack_collateral = Some(id);
         }
     }
     if let Some((second_sku, _)) = stacks.get(1)
@@ -420,6 +494,17 @@ pub(super) fn attempt_credit_and_bundle(world: &mut World, state: &mut ScriptPro
                         .max(world.credit.house_credit_outstanding_cents);
                 }
             }
+        }
+    }
+    if state.credit_attempted && !state.credit_repay_attempted {
+        let summary = world.credit_summary(&state.primary);
+        if summary.loan.is_some() && world.world_time_ms >= T0 + 20 * 3_600_000 {
+            state.credit_repay_attempted = true;
+            let _ = world.repay_credit(
+                &state.primary,
+                &CreditRepayRequest { amount_cents: None },
+                now,
+            );
         }
     }
     if !state.bundle_attempted {

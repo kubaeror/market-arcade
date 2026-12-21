@@ -6,7 +6,7 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty, ObjectiveKind, Venue, Wallet};
+use domain::enums::{ContactId, Difficulty, Venue};
 use engine::WorldError;
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
 use engine::items::{ContainerOpenRequest, TradeUpRequest};
@@ -148,6 +148,10 @@ fn promo_plus_immediate_buyback_is_always_a_loss_and_guard_holds() {
 #[test]
 fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
     let (mut world, alice) = setup("Quiet");
+    let bob = world
+        .create_profile("Quiet Buyers", Difficulty::Casual, None, T0)
+        .expect("bob")
+        .id;
     unlock(&mut world, &alice, ContactId::CipherNowak, 1);
     let indications = world.quiet_indications(&alice).expect("indications");
     let ask = indications
@@ -196,6 +200,22 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
     assert_eq!(history.len(), 1);
     assert!(!deal.id.is_empty());
 
+    // Provide a resting public bid so the Market exit route always exists.
+    world
+        .place_order(
+            &bob,
+            &OrderRequest {
+                kind: "limit".to_string(),
+                side: "buy".to_string(),
+                sku: ask.sku.clone(),
+                price_cents: Some(50_000),
+                qty: 1,
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("resting public bid fixture");
+
     // Wait out the 30-minute lock and check every immediate exit route.
     world.advance_ticks(7);
     let received_instance = (!ask.stackable).then(|| {
@@ -214,14 +234,15 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
             qty: Some(1),
         }],
     };
-    if let Ok(preview) = world.preview_buyback(&alice, &buyback_request) {
-        assert!(
-            preview.total_cents <= paid,
-            "quiet buyback payout {} must not exceed quiet cost {}",
-            preview.total_cents,
-            paid
-        );
-    }
+    let buyback_preview = world
+        .preview_buyback(&alice, &buyback_request)
+        .expect("quiet buyback route must exist in fixture");
+    assert!(
+        buyback_preview.total_cents <= paid,
+        "quiet buyback payout {} must not exceed quiet cost {}",
+        buyback_preview.total_cents,
+        paid
+    );
     let sell_request = OrderRequest {
         kind: "market".to_string(),
         side: "sell".to_string(),
@@ -230,16 +251,19 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
         instance_ids: received_instance.map(|id| vec![id]),
         ..OrderRequest::default()
     };
-    if let Ok(preview) = world.preview_order(&alice, &sell_request)
-        && preview.immediate_fill_qty > 0
-    {
-        assert!(
-            preview.net_proceeds_cents <= paid,
-            "quiet market sale proceeds {} must not exceed quiet cost {}",
-            preview.net_proceeds_cents,
-            paid
-        );
-    }
+    let sell_preview = world
+        .preview_order(&alice, &sell_request)
+        .expect("quiet market exit route must exist in fixture");
+    assert!(
+        sell_preview.immediate_fill_qty > 0,
+        "resting bid fixture must give the quiet item an immediate market exit"
+    );
+    assert!(
+        sell_preview.net_proceeds_cents <= paid,
+        "quiet market sale proceeds {} must not exceed quiet cost {}",
+        sell_preview.net_proceeds_cents,
+        paid
+    );
     // No explicit top-up or free item created by the quiet deal itself; no
     // public tape entry ever carries the Quiet venue.
     assert!(
@@ -663,8 +687,4 @@ fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
             .filter(|instance| instance.owner_id == alice)
             .count();
     assert!(owned < 11, "consumed inputs cannot be reused infinitely");
-    // The smoke objective kind remains wired for progression tracking.
-    let _ = ObjectiveKind::TradeUp;
-    let _ = Wallet::Vault;
-    let _: Option<&StackLine> = None;
 }

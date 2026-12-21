@@ -103,8 +103,8 @@ fn perf_snapshot_catchup_and_x1000_ticks() {
             "7-day catch-up exceeded 12 s release budget ({catchup_elapsed:?})"
         );
         assert!(
-            day_elapsed.as_secs() <= 2,
-            "one-day tick batch exceeded 2 s release budget ({day_elapsed:?})"
+            day_elapsed <= std::time::Duration::from_millis(2_500),
+            "one-day tick batch exceeded 2.5 s release budget ({day_elapsed:?})"
         );
     }
     assert!(
