@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use domain::enums::ContactId;
 use domain::rng::StreamRng;
 
+use super::books_state::{QuietCounterpartyInventoryView, QuietCounterpartyItemView};
 use super::state::{QuietArchetype, QuietCounterparty, QuietIndication, QuietIndicationSide};
 use crate::error::WorldError;
 
@@ -374,6 +375,82 @@ impl crate::world::World {
                 .then_with(|| a.id.cmp(&b.id))
         });
         Ok(items)
+    }
+
+    /// Lists the private counterparties and their available inventory for a
+    /// Cipher-unlocked profile so the Quiet deal builder can pick received
+    /// items. Requires the Quiet Desk gate.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured contact gate errors.
+    pub fn quiet_counterparty_inventories(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<QuietCounterpartyInventoryView>, WorldError> {
+        self.require_quiet_access(profile_id)?;
+        let now = self.world_time_ms;
+        let mut views = Vec::new();
+        for counterparty in self.quiet.counterparties.values() {
+            let mut items = Vec::new();
+            for instance in self.inventory.instances.values() {
+                if instance.owner_id != counterparty.actor_id
+                    || instance.is_escrowed()
+                    || instance.is_locked(now)
+                    || instance.is_collateral()
+                {
+                    continue;
+                }
+                let fvm = self.venue_unit_fvm_cents(&instance.sku, Some(&instance.id));
+                items.push(QuietCounterpartyItemView {
+                    kind: "instance".to_string(),
+                    instance_id: Some(instance.id.clone()),
+                    sku: instance.sku.clone(),
+                    qty: 1,
+                    float_micro: Some(instance.float_micro),
+                    wear: instance.wear.clone(),
+                    edition: instance.edition.clone(),
+                    pattern_tier: instance.pattern_tier.clone(),
+                    sticker_count: instance.stickers.len(),
+                    fvm_cents: fvm,
+                });
+            }
+            let mut stacks = BTreeMap::<String, u64>::new();
+            for stack in self.inventory.stacks.values() {
+                if stack.owner_id == counterparty.actor_id
+                    && stack.qty > 0
+                    && !stack.is_locked(now)
+                    && !stack.is_collateral()
+                {
+                    *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;
+                }
+            }
+            for (sku, qty) in stacks {
+                let fvm = self.venue_unit_fvm_cents(&sku, None);
+                items.push(QuietCounterpartyItemView {
+                    kind: "stack".to_string(),
+                    instance_id: None,
+                    sku: sku.clone(),
+                    qty,
+                    float_micro: None,
+                    wear: None,
+                    edition: None,
+                    pattern_tier: None,
+                    sticker_count: 0,
+                    fvm_cents: fvm,
+                });
+            }
+            items.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.sku.cmp(&b.sku)));
+            views.push(QuietCounterpartyInventoryView {
+                id: counterparty.id.clone(),
+                label: counterparty.label.clone(),
+                archetype: counterparty.archetype,
+                capital_cents: counterparty.capital_cents,
+                items,
+            });
+        }
+        views.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(views)
     }
 
     /// Counterparty order-book helper used by test/tooling to find desk

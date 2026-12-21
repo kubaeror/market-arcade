@@ -262,3 +262,47 @@ async fn quiet_http_flow_privacy_no_tape_or_sse_and_structured_errors() {
     assert_eq!(tape_after_leak.json["total"], 0);
     assert!(rx.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn quiet_counterparty_inventories_gate_and_shape() {
+    let (app, state) = test_app(42).await;
+    let unauth = get(&app, "/api/quiet/counterparties", None).await;
+    assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+    let alice = create_profile(&app, "Alice", "casual").await;
+    let (alice_cookie, _) = select_profile(&app, &alice, false).await;
+    let locked = get(&app, "/api/quiet/counterparties", Some(&alice_cookie)).await;
+    assert_eq!(locked.status, StatusCode::FORBIDDEN);
+    assert_eq!(locked.json["error"]["code"], "contact_locked");
+
+    unlock_cipher(&state, &alice, 1).await;
+    let response = get(&app, "/api/quiet/counterparties", Some(&alice_cookie)).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let items = response.json["items"].as_array().expect("items array");
+    assert_eq!(items.len(), 5);
+    let first = &items[0];
+    assert!(first["id"].as_str().is_some_and(|id| id.starts_with("qc_")));
+    assert!(first["label"].as_str().is_some());
+    assert!(first["archetype"].as_str().is_some());
+    assert!(first["capital_cents"].as_i64().is_some());
+    let positions = first["items"].as_array().expect("inventory items");
+    assert!(!positions.is_empty());
+    for position in positions {
+        assert!(position["sku"].as_str().is_some());
+        assert!(position["fvm_cents"].as_i64().is_some_and(|fvm| fvm >= 0));
+        assert!(position["qty"].as_u64().is_some_and(|qty| qty > 0));
+        match position["kind"].as_str() {
+            Some("instance") => assert!(position["instance_id"].as_str().is_some()),
+            Some("stack") => assert!(position["instance_id"].is_null()),
+            other => panic!("unexpected kind: {other:?}"),
+        }
+    }
+
+    let foreign = get(
+        &app,
+        &format!("/api/quiet/counterparties?profile_id={}", "p_9999"),
+        Some(&alice_cookie),
+    )
+    .await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN);
+    assert_eq!(foreign.json["error"]["code"], "forbidden");
+}

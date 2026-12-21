@@ -77,7 +77,7 @@ export function useMe(enabled = true) {
 export function useContacts() {
   return useQuery({
     queryKey: queryKeys.contacts,
-    queryFn: contactsApi.list,
+    queryFn: () => contactsApi.list(),
     staleTime: 30_000,
   })
 }
@@ -103,10 +103,11 @@ export function useToggleWatchlist() {
   })
 }
 
-export function useMarketItems(params: MarketItemsQuery) {
+export function useMarketItems(params: MarketItemsQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.market.items(params),
     queryFn: () => marketApi.items(params),
+    enabled,
     placeholderData: (previous) => previous,
     staleTime: 1_500,
   })

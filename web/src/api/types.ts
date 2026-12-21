@@ -1033,6 +1033,32 @@ export interface InventoryResponse {
   world_time_ms: number
 }
 
+export interface ContactAvatarView {
+  initials: string
+  color: string
+  accent: string
+}
+
+export interface TrustThresholdView {
+  level: number
+  xp_required: number
+}
+
+export interface ContactPerk {
+  level: number
+  id: string
+  name: string
+  description: string
+  feature_tags: string[]
+  params: Record<string, number>
+  unlocked: boolean
+}
+
+export interface ContactVoice {
+  tone: string
+  greeting: string
+}
+
 export interface Contact {
   id: string
   name: string
@@ -1040,14 +1066,46 @@ export interface Contact {
   role: string
   firm: string
   bio: string
-  avatar: { initials: string; color: string; accent: string }
+  avatar: ContactAvatarView
   services: string[]
+  voice: ContactVoice | null
   patron_of: string[]
   ally_of: string[]
+  protected: boolean
   unlocked: boolean
   level: number
   xp: number
+  next_level_xp: number | null
+  trust_thresholds: TrustThresholdView[]
+  perks: ContactPerk[]
+  active_features: string[]
+  messages_count: number
   unread_count: number
+}
+
+export interface ContactMessage {
+  id: number
+  at_ms: number
+  world_time_ms: number
+  subject: string
+  body: string
+  read: boolean
+}
+
+export interface EffectivePerk {
+  contact: string
+  contact_name: string
+  perk_id: string
+  name: string
+  description: string
+  level: number
+  feature_tags: string[]
+  params: Record<string, number>
+}
+
+export interface ContactDetail extends Contact {
+  messages: ContactMessage[]
+  effective_perks: EffectivePerk[]
 }
 
 export interface ContactsResponse {
@@ -1862,4 +1920,1024 @@ export interface CertificationResultResponse {
   pedigree_entries: number
   sku_attribute_premium_bps: number
   message: string
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Task 15 — Exchange, Wanted, Quiet Desk, Lot House                         */
+/* -------------------------------------------------------------------------- */
+
+export interface StackLine {
+  sku: string
+  qty: number
+}
+
+export type PartnerModel =
+  | 'trade_desk'
+  | 'collector'
+  | 'flipper'
+  | 'sniper'
+  | 'whale'
+  | 'fair_value'
+  | 'generic'
+  | 'profile'
+
+export interface PartnerRef {
+  id: string
+  actor_id: string
+  kind: string
+  model: PartnerModel
+  contact: string | null
+  profile_id: string | null
+  unlocked: boolean
+}
+
+export interface PartnerInfo extends PartnerRef {
+  name: string
+  margin_bps: number
+  counter_max_shortfall_bps: number
+  vault_balance_cents: number
+  inventory_positions: number
+}
+
+export interface ExchangePartnersResponse {
+  items: PartnerInfo[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface PartnerInventoryItem {
+  kind: 'instance' | 'stack' | string
+  instance_id: string | null
+  sku: string
+  qty: number
+  float_micro: number | null
+  wear: string | null
+  edition: string | null
+  pattern_tier: string | null
+  sticker_count: number
+  fvm_cents: number
+  partner_value_cents: number
+}
+
+export interface PartnerDetailResponse {
+  partner: PartnerInfo
+  inventory: PartnerInventoryItem[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface ExchangeOfferRequest {
+  partner_id: string
+  give_instances: string[]
+  give_stacks: StackLine[]
+  receive_instances: string[]
+  receive_stacks: StackLine[]
+  profile_topup_cents: number
+  partner_topup_cents: number
+  message: string
+}
+
+export type PartnerDecision = 'accept' | 'counter' | 'decline' | 'manual'
+
+export interface ExchangeLineQuote {
+  side: 'give' | 'receive' | string
+  instance_id: string | null
+  sku: string
+  qty: number
+  fvm_cents: number
+  partner_value_cents: number
+}
+
+export interface ExchangePreview {
+  partner: PartnerRef
+  give_lines: ExchangeLineQuote[]
+  receive_lines: ExchangeLineQuote[]
+  profile_gives_value_cents: number
+  partner_gives_value_cents: number
+  commission_bps: number
+  commission_cents: number
+  profile_topup_cents: number
+  partner_topup_cents: number
+  profile_required_vault_cents: number
+  partner_required_vault_cents: number
+  profile_vault_balance_cents: number
+  partner_vault_balance_cents: number
+  profile_can_afford: boolean
+  partner_can_afford: boolean
+  items_valid: boolean
+  decision: PartnerDecision
+  counter_profile_topup_cents: number | null
+  reason: string | null
+  expires_at_ms: number
+}
+
+export interface ExchangeSettlement {
+  offer_id: string
+  given_value_cents: number
+  partner_gives_value_cents: number
+  commission_cents: number
+  profile_topup_cents: number
+  partner_topup_cents: number
+  realized_pnl_cents: number
+  cash_income_cents: number
+  received_cost_basis_cents: number
+  tape_ids: number[]
+  ledger_ids: number[]
+  settled_at_ms: number
+}
+
+export type ExchangeOfferStatus =
+  | 'pending'
+  | 'accepted'
+  | 'countered'
+  | 'declined'
+  | 'cancelled'
+  | 'expired'
+
+export interface ExchangeOffer {
+  id: string
+  profile_id: string
+  partner_id: string
+  partner_actor: string
+  model: PartnerModel
+  initiator: 'profile' | 'partner'
+  status: ExchangeOfferStatus
+  profile_gives_instances: string[]
+  profile_gives_stacks: StackLine[]
+  profile_receives_instances: string[]
+  profile_receives_stacks: StackLine[]
+  profile_topup_cents: number
+  partner_topup_cents: number
+  commission_bps: number
+  commission_cents: number
+  profile_gives_value_cents: number
+  partner_gives_value_cents: number
+  message: string
+  decline_reason: string | null
+  counter_profile_topup_cents: number | null
+  counter_of: string | null
+  created_at_ms: number
+  expires_at_ms: number
+  settlement: ExchangeSettlement | null
+}
+
+export interface ExchangeOffersResponse {
+  items: ExchangeOffer[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface WantedCriteria {
+  sku?: string | null
+  base_id?: string | null
+  wear?: string | null
+  edition?: string | null
+  float_min_micro?: number | null
+  float_max_micro?: number | null
+  pattern_tier?: string | null
+  min_stickers?: number | null
+  required_sticker_sku?: string | null
+  certified_only?: boolean
+  featured_only?: boolean
+  crafted_only?: boolean
+}
+
+export type WantedStatus = 'open' | 'filled' | 'cancelled' | 'expired'
+
+export interface WantedFill {
+  id: string
+  seller_id: string
+  qty: number
+  total_cents: number
+  instance_ids: string[]
+  stacks: StackLine[]
+  at_ms: number
+}
+
+export interface WantedAd {
+  id: string
+  poster_id: string
+  poster_kind: 'profile' | 'contact' | 'bot' | string
+  poster_profile_id: string | null
+  title: string
+  criteria: WantedCriteria
+  quantity: number
+  remaining: number
+  filled_units: number
+  price_per_unit_cents: number
+  partial_fill: boolean
+  escrow_remaining_cents: number
+  status: WantedStatus
+  created_at_ms: number
+  expires_at_ms: number
+  fills: WantedFill[]
+}
+
+export interface WantedAdView extends WantedAd {
+  match_units: number
+  for_you: boolean
+}
+
+export interface WantedAdsResponse {
+  items: WantedAdView[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface WantedMatchesResponse {
+  ad_id: string
+  matches: Array<{
+    kind: 'instance' | 'stack' | string
+    instance_id: string | null
+    sku: string
+    qty: number
+  }>
+  total_matches: number
+  total_units: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface WantedAdRequest {
+  criteria: WantedCriteria
+  quantity: number
+  price_per_unit_cents: number
+  partial_fill: boolean
+  duration_ms?: number | null
+  title: string
+}
+
+export interface WantedFulfillRequest {
+  instance_ids: string[]
+  stacks: StackLine[]
+}
+
+export interface WantedFulfillResult {
+  ad_id: string
+  qty: number
+  payout_cents: number
+  commission_cents: number
+  realized_pnl_cents: number
+  buyer_id: string
+  seller_id: string
+  tape_ids: number[]
+  remaining_units: number
+  status: WantedStatus
+  delivered_instance_ids: string[]
+  message: string
+}
+
+export type QuietArchetype =
+  | 'impatient_fund'
+  | 'discreet_collector'
+  | 'stealth_accumulator'
+  | 'liquidity_seeker'
+  | 'rebalancing_desk'
+
+export interface QuietIndication {
+  id: string
+  counterparty_id: string
+  label: string
+  side: 'bid' | 'ask'
+  sku: string
+  stackable: boolean
+  qty_total: number
+  qty_remaining: number
+  pct_bps: number
+  created_at_ms: number
+  expires_at_ms: number
+}
+
+export interface QuietIndicationsResponse {
+  items: QuietIndication[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface QuietExposureView {
+  profile_id: string
+  exposure: number
+  cooling_off: boolean
+  cooling_off_threshold: number
+  resume_threshold: number
+  penalty_bps: number
+  leak_count: number
+  last_leak_tier: string | null
+}
+
+export interface QuietDealRequest {
+  counterparty_id?: string | null
+  give_instances: string[]
+  give_stacks: StackLine[]
+  receive_instances: string[]
+  receive_stacks: StackLine[]
+  give_pct_bps?: number | null
+  receive_pct_bps?: number | null
+  profile_topup_cents: number
+  counterparty_topup_cents: number
+  message?: string | null
+}
+
+export interface QuietIndicationRequest {
+  indication_id: string
+  qty: number
+  give_instances: string[]
+  give_stacks: StackLine[]
+}
+
+export type QuietRequest = QuietDealRequest | QuietIndicationRequest
+
+export interface QuietQuotePreview {
+  counterparty_id: string
+  label: string
+  archetype: string
+  give_fvm_cents: number
+  receive_fvm_cents: number
+  give_pct_bps: number
+  receive_pct_bps: number
+  give_value_cents: number
+  receive_value_cents: number
+  cut_bps: number
+  cut_cents: number
+  profile_topup_cents: number
+  counterparty_topup_cents: number
+  profile_required_vault_cents: number
+  profile_vault_balance_cents: number
+  counterparty_vault_balance_cents: number
+  cost_basis_pool_cents: number
+  decision: 'accept' | 'counter' | 'decline'
+  counter_profile_topup_cents: number | null
+  exposure_before: number
+  exposure_after: number
+  leak_chance_bps: number
+  cooling_off: boolean
+  penalty_bps: number
+  depth_limit_units: number
+  ticket_limit_units: number
+  expires_at_ms: number
+  reason: string | null
+}
+
+export interface QuietBasisStackLot {
+  sku: string
+  qty: number
+  cost_basis_cents: number
+  origin_source: string
+  promo_purchase: boolean
+}
+
+export interface QuietDealEscrow {
+  instance_ids: string[]
+  stack_lots: QuietBasisStackLot[]
+  locked_cash_cents: number
+}
+
+export interface QuietDealSettlement {
+  deal_id: string
+  give_fvm_cents: number
+  receive_fvm_cents: number
+  give_value_cents: number
+  receive_value_cents: number
+  cut_cents: number
+  profile_topup_cents: number
+  counterparty_topup_cents: number
+  realized_pnl_cents: number
+  cash_income_cents: number
+  received_cost_basis_cents: number
+  exposure_after: number
+  leak_id: string | null
+  settled_at_ms: number
+}
+
+export type QuietDealStatus =
+  | 'pending_partner'
+  | 'countered'
+  | 'pending_profile'
+  | 'settled'
+  | 'declined'
+  | 'cancelled'
+  | 'expired'
+
+export interface QuietDeal {
+  id: string
+  serial: number
+  profile_id: string
+  counterparty_id: string
+  label: string
+  archetype: QuietArchetype
+  initiator: string
+  status: QuietDealStatus
+  indication_id: string | null
+  give_instances: string[]
+  give_stacks: StackLine[]
+  receive_instances: string[]
+  receive_stacks: StackLine[]
+  give_pct_bps: number
+  receive_pct_bps: number
+  profile_topup_cents: number
+  counterparty_topup_cents: number
+  counter_profile_topup_cents: number | null
+  give_fvm_cents: number
+  receive_fvm_cents: number
+  give_value_cents: number
+  receive_value_cents: number
+  cut_bps: number
+  cut_cents: number
+  expires_at_ms: number
+  created_at_ms: number
+  message: string | null
+  decline_reason: string | null
+  escrow: QuietDealEscrow | null
+  settlement: QuietDealSettlement | null
+}
+
+export interface QuietDealsResponse {
+  items: QuietDeal[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface QuietLedgerEntry {
+  id: string
+  deal_id: string
+  profile_id: string
+  counterparty_id: string
+  label: string
+  archetype: QuietArchetype
+  initiator: string
+  give_instances: string[]
+  give_stacks: StackLine[]
+  receive_instances: string[]
+  receive_stacks: StackLine[]
+  give_fvm_cents: number
+  receive_fvm_cents: number
+  give_value_cents: number
+  receive_value_cents: number
+  give_pct_bps: number
+  receive_pct_bps: number
+  cut_bps: number
+  cut_cents: number
+  profile_topup_cents: number
+  counterparty_topup_cents: number
+  realized_pnl_cents: number
+  cash_income_cents: number
+  received_cost_basis_cents: number
+  exposure_before: number
+  exposure_after: number
+  leaked: boolean
+  leak_tier: string | null
+  leaked_at_ms: number | null
+  at_ms: number
+}
+
+export interface QuietHistoryResponse {
+  items: QuietLedgerEntry[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface QuietCounterpartyItem {
+  kind: string
+  instance_id: string | null
+  sku: string
+  qty: number
+  float_micro: number | null
+  wear: string | null
+  edition: string | null
+  pattern_tier: string | null
+  sticker_count: number
+  fvm_cents: number
+}
+
+export interface QuietCounterpartyInventory {
+  id: string
+  label: string
+  archetype: QuietArchetype
+  capital_cents: number
+  items: QuietCounterpartyItem[]
+}
+
+export interface QuietCounterpartiesResponse {
+  items: QuietCounterpartyInventory[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export type LotKind = 'bundle_buy_now' | 'collector_auction' | 'liquidation'
+export type LotStatus = 'live' | 'settled' | 'unsold' | 'cancelled'
+export type LotBidStatus = 'active' | 'outbid' | 'won' | 'refunded'
+
+export interface LotItemView {
+  kind: string
+  instance_id: string | null
+  sku: string
+  qty: number
+  fvm_cents: number
+}
+
+export interface LotBid {
+  id: string
+  bidder_id: string
+  amount_cents: number
+  at_ms: number
+  status: LotBidStatus
+}
+
+export interface LotAllocation {
+  instance_id: string | null
+  sku: string
+  qty: number
+  price_cents: number
+}
+
+export interface LotSettlement {
+  lot_id: string
+  buyer_id: string
+  seller_id: string
+  hammer_cents: number
+  commission_cents: number
+  seller_proceeds_cents: number
+  listing_fee_cents: number
+  allocations: LotAllocation[]
+  tape_ids: number[]
+  at_ms: number
+}
+
+export interface LotView {
+  id: string
+  kind: LotKind
+  status: LotStatus
+  owner_id: string
+  owner_profile_id: string | null
+  title: string
+  description: string
+  item_count: number
+  unit_count: number
+  items: LotItemView[]
+  preview_locked: boolean
+  preview_requires_trust: number | null
+  bid_requires_trust: number | null
+  can_preview: boolean
+  price_cents: number | null
+  start_price_cents: number
+  reserve_price_cents: number | null
+  buy_now_cents: number | null
+  current_price_cents: number
+  min_increment_cents: number
+  min_next_bid_cents: number | null
+  highest_bidder_id: string | null
+  highest_bid_cents: number | null
+  created_at_ms: number
+  end_at_ms: number
+  extensions: number
+  bid_count: number
+  bids: LotBid[]
+  watcher_count: number
+  watching: boolean
+  listing_fee_cents: number
+  source: string
+  reason: string | null
+  settlement: LotSettlement | null
+  closed_at_ms: number | null
+}
+
+export interface LotsResponse {
+  items: LotView[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface BundlePreview {
+  fvm_total_cents: number
+  suggested_price_cents: number
+  suggested_discount_bps: number
+  item_count: number
+  unit_count: number
+  duration_ms: number
+  price_warning: string | null
+}
+
+export interface CreateBundleRequest {
+  instances: string[]
+  stacks: StackLine[]
+  price_cents: number
+  duration_days: number
+  title?: string
+  description?: string
+}
+
+export interface CreateAuctionRequest {
+  title: string
+  description: string
+  instances: string[]
+  stacks: StackLine[]
+  start_price_cents: number
+  reserve_price_cents?: number | null
+  buy_now_cents?: number | null
+  duration_ms: number
+}
+
+export interface MyBidView {
+  lot_id: string
+  bid_id: string
+  amount_cents: number
+  status: LotBidStatus
+  at_ms: number
+  kind: LotKind
+  title: string
+  lot_status: LotStatus
+  current_price_cents: number
+  end_at_ms: number
+}
+
+export interface MyLotsResponse {
+  lots: LotView[]
+  bids: MyBidView[]
+  watching: LotView[]
+  total_lots: number
+  total_bids: number
+  total_watching: number
+  revision: number
+  world_time_ms: number
+}
+
+/* -------------------------------------------------------------------------- */
+/* Task 15 — Quests, paths, journal and Armory                               */
+/* -------------------------------------------------------------------------- */
+
+export type QuestCategory =
+  | 'campaign'
+  | 'contact'
+  | 'weekly'
+  | 'daily'
+  | 'job'
+  | 'armory'
+  | 'legacy'
+  | string
+
+export type QuestStatus =
+  | 'available'
+  | 'active'
+  | 'choice_required'
+  | 'completed'
+  | 'claimed'
+  | 'expired'
+  | 'declined'
+
+export interface ObjectiveFilters {
+  venue?: string[] | null
+  category?: string | null
+  rarity?: string | null
+  base_id?: string | null
+  sku?: string | null
+  wear?: string | null
+  edition?: string | null
+  promo?: boolean | null
+  contact?: string | null
+  event_kinds?: string[] | null
+  source?: string | null
+  quest_category?: string | null
+  min_sticker_count?: number | null
+  container_kind?: string | null
+  article_channel?: string | null
+  min_float_micro?: number | null
+  max_float_micro?: number | null
+}
+
+export interface ObjectiveView {
+  kind: string
+  target_count: number
+  current_count: number
+  target_value_cents: number | null
+  current_value_cents: number
+  completed: boolean
+  description: string | null
+  filters: ObjectiveFilters | null
+}
+
+export interface LootSpec {
+  category?: string | null
+  rarity?: string | null
+  base_id?: string | null
+  sku?: string | null
+  quantity: number
+  note?: string | null
+}
+
+export interface RewardDef {
+  kind: string
+  wallet?: string | null
+  amount_cents?: number | null
+  xp?: number | null
+  trust_amount?: number | null
+  contact?: string | null
+  loot?: LootSpec | null
+  title_id?: string | null
+  credits?: number | null
+}
+
+export interface ChoiceEffectDef {
+  kind: string
+  contact?: string | null
+  delta?: number | null
+  flag?: string | null
+  reward?: RewardDef | null
+}
+
+export interface ChoiceDef {
+  id: string
+  prompt: string
+  effects: ChoiceEffectDef[]
+  journal: string
+}
+
+export interface Prerequisites {
+  quests?: string[]
+  flags?: string[]
+  trust?: Array<{ contact?: string; min_level?: number }>
+}
+
+export interface QuestView {
+  id: string
+  category: QuestCategory
+  path: string | null
+  title: string
+  description: string
+  giver: string
+  chapter: number | null
+  act: number | null
+  status: QuestStatus
+  visibility: string
+  reset_group: string | null
+  period_key: string | null
+  accepted_at_ms: number | null
+  completed_at_ms: number | null
+  claimed_at_ms: number | null
+  expires_at_ms: number | null
+  chosen_choice: string | null
+  objectives: ObjectiveView[]
+  optional_objectives: ObjectiveView[]
+  choices: ChoiceDef[]
+  rewards: RewardDef[]
+  prerequisites: Prerequisites
+  time_limit_ms: number | null
+  repeatable: boolean
+  precomplete_on_activate: boolean
+  requires_active_path: boolean
+  contact_questline: string | null
+  milestone: number | null
+  journal: string
+  tags: string[]
+  tracked: boolean
+  optional_done: boolean
+  in_current_pool: boolean
+}
+
+export interface QuestActiveLimits {
+  daily_active: number
+  daily_max: number
+  jobs_active: number
+  jobs_max: number
+}
+
+export interface CampaignProgress {
+  current_chapter: number
+  current_act: number
+  completed_chapters: number[]
+  paths_unlocked: boolean
+  legacy_unlocked: boolean
+}
+
+export interface QuestsResponse {
+  items: QuestView[]
+  total: number
+  profile_xp?: number
+  groups: Partial<Record<QuestCategory, QuestView[]>>
+  tracked: string[]
+  active_limits: QuestActiveLimits
+  campaign: CampaignProgress
+  active_path: string | null
+  revision: number
+  world_time_ms: number
+}
+
+export interface QuestClaimRewards {
+  cash: Array<{ wallet: string; base_cents: number; amount_cents: number }>
+  xp: number
+  trust: Array<{ contact: string; amount: number; old_level: number; new_level: number }>
+  armory_credits: number
+  titles: string[]
+  unlocked_contacts: string[]
+  loot: Array<{
+    sku: string
+    qty: number
+    instance_id: string | null
+    stack_id: string | null
+    cost_basis_cents: number
+    unlock_at_ms: number
+  }>
+}
+
+export interface QuestClaimOutcome {
+  quest: QuestView
+  rewards: QuestClaimRewards
+}
+
+export interface QuestChooseOutcome {
+  quest: QuestView
+  rewards: QuestClaimRewards
+}
+
+export interface TrackQuestResult {
+  quest_id: string
+  tracked: string[]
+}
+
+export interface PathView {
+  id: string
+  name: string
+  description: string
+  fantasy: string
+  title_reward: string
+  patrons: string[]
+  allies: string[]
+  capstone_quest: string
+  active: boolean
+  capstone_completed: boolean
+  unlockable: boolean
+}
+
+export interface PathsResponse {
+  items: PathView[]
+  total: number
+  active_path: string | null
+  campaign: CampaignProgress
+  revision: number
+  world_time_ms: number
+}
+
+export interface FlagView {
+  id: string
+  description: string
+  set: boolean
+}
+
+export interface StoryEntry {
+  id: number
+  at_ms: number
+  world_time_ms: number
+  kind: string
+  quest_id: string | null
+  choice_id: string | null
+  flag: string | null
+  title_id: string | null
+  text: string
+}
+
+export interface JournalView {
+  campaign: CampaignProgress
+  active_path: string | null
+  paths: PathView[]
+  flags: FlagView[]
+  story: StoryEntry[]
+  titles: string[]
+  legacy_unlocked: boolean
+}
+
+export interface ArmoryOffer {
+  id: string
+  rotation_index: number
+  theme: string
+  sku: string
+  base_id: string
+  name: string
+  category: string
+  rarity: string
+  collection: string | null
+  item_type: string
+  stackable: boolean
+  qty: number
+  cost_credits: number
+  profile_limit: number
+}
+
+export interface ArmoryOfferView extends ArmoryOffer {
+  estimated_fvm_cents: number
+  redeemed: number
+  remaining_limit: number
+  affordable: boolean
+  can_redeem: boolean
+}
+
+export interface ArmoryRotationView {
+  rotation_index: number
+  theme: string
+  started_at_ms: number
+  ends_at_ms: number
+  rotation_weeks: number
+  remaining_ms: number
+}
+
+export interface ArmoryPass {
+  id: string
+  activated_at_ms: number
+  xp_credit_progress: number
+  completed: boolean
+  completed_at_ms: number | null
+  rotation_index: number
+  credits_earned: number
+}
+
+export interface ArmoryPassesView {
+  max_active_passes: number
+  active_count: number
+  free_slots: number
+  pass_price_cents: number
+  credits_per_pass: number
+  xp_per_credit: number
+  xp_target: number
+  passes: ArmoryPass[]
+}
+
+export interface ArmoryStatusView {
+  rotation: ArmoryRotationView
+  passes: ArmoryPassesView
+  credits: number
+  xp_event_caps_per_day: Record<string, number>
+  preview_lead_days: number
+  offers: ArmoryOfferView[]
+  offer_count: number
+}
+
+export interface ArmoryOffersResponse {
+  items: ArmoryOfferView[]
+  total: number
+  rotation: ArmoryRotationView
+  revision: number
+  world_time_ms: number
+}
+
+export interface ArmoryPassesResponse {
+  passes: ArmoryPassesView
+  credits: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface ArmoryChallengesResponse {
+  items: QuestView[]
+  total: number
+  rotation: ArmoryRotationView
+  revision: number
+  world_time_ms: number
+}
+
+export interface ArmoryRedemption {
+  id: string
+  offer_id: string
+  rotation_index: number
+  sku: string
+  qty: number
+  cost_credits: number
+  instance_id: string | null
+  stack_id: string | null
+  world_time_ms: number
+  unlock_at_ms: number
+}
+
+export interface ArmoryRotationRecord {
+  rotation_index: number
+  observed_at_ms: number
+  ends_at_ms: number
+}
+
+export interface ArmoryHistoryView {
+  credits: number
+  lifetime_credits_earned: number
+  lifetime_credits_spent: number
+  lifetime_redemptions: number
+  redemptions: ArmoryRedemption[]
+  rotations: ArmoryRotationRecord[]
+}
+
+export interface ArmoryRedeemResult {
+  offer: ArmoryOffer
+  redemption: ArmoryRedemption
+  credits_after: number
+  cost_basis_cents: number
+}
+
+export interface BuyPassResult {
+  pass: ArmoryPass
+  passes: ArmoryPassesView
+  credits: number
 }

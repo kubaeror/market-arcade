@@ -10,6 +10,10 @@ import { VaultDetailPage } from './pages/vault/VaultDetailPage'
 import { InventoryPage } from './pages/inventory/InventoryPage'
 import { ContainerBayPage } from './pages/inventory/ContainerBayPage'
 import { TradeUpPage } from './pages/tradeup/TradeUpPage'
+import { ExchangePage } from './pages/exchange/ExchangePage'
+import { NetworkPage } from './pages/network/NetworkPage'
+import { QuestsPage } from './pages/quests/QuestsPage'
+import { ArmoryPage } from './pages/armory/ArmoryPage'
 import { PlaceholderPage } from './pages/placeholders/PlaceholderPage'
 import { OperatorPage } from './pages/placeholders/OperatorPage'
 
@@ -52,13 +56,13 @@ export function AppRoutes() {
         <Route path="/vault" element={<VaultPage />} />
         <Route path="/vault/:sku" element={<VaultDetailPage />} />
         <Route path="/vault730" element={<VaultLegacyRedirect />} />
-        <Route path="/exchange" element={<PlaceholderPage id="exchange" />} />
+        <Route path="/exchange" element={<ExchangePage />} />
         <Route path="/inventory" element={<InventoryPage />} />
         <Route path="/inventory/containers" element={<ContainerBayPage />} />
         <Route path="/trade-up" element={<TradeUpPage />} />
-        <Route path="/quests" element={<PlaceholderPage id="quests" />} />
-        <Route path="/network" element={<PlaceholderPage id="network" />} />
-        <Route path="/armory" element={<PlaceholderPage id="armory" />} />
+        <Route path="/quests" element={<QuestsPage />} />
+        <Route path="/network" element={<NetworkPage />} />
+        <Route path="/armory" element={<ArmoryPage />} />
         <Route path="/predictions" element={<PlaceholderPage id="predictions" />} />
         <Route path="/news" element={<PlaceholderPage id="news" />} />
         <Route path="/portfolio" element={<PlaceholderPage id="portfolio" />} />

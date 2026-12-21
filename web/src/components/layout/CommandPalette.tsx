@@ -71,7 +71,7 @@ export function CommandPalette({
 
   const contactsQuery = useQuery({
     queryKey: queryKeys.contacts,
-    queryFn: contactsApi.list,
+    queryFn: () => contactsApi.list(),
     enabled: open,
     staleTime: 60_000,
   })

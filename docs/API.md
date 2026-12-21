@@ -329,6 +329,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/quests/{id}/claim` | session cookie | `claim_quest` |
 | `POST` | `/api/quests/{id}/decline` | session cookie | `decline_quest` |
 | `POST` | `/api/quests/{id}/track` | session cookie | `track_quest` |
+| `GET` | `/api/quiet/counterparties` | session cookie | `counterparties` |
 | `GET` | `/api/quiet/deals` | session cookie | `deals` |
 | `GET` | `/api/quiet/deals/{id}` | session cookie | `deal_detail` |
 | `POST` | `/api/quiet/deals/{id}/accept` | session cookie | `accept_deal` |
@@ -2793,6 +2794,13 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   QuietIndication[], total, revision, world_time_ms }` (`id`,
   `counterparty_id`, anonymous `label`, `side: "bid"|"ask"`, `sku`,
   `stackable`, `qty_total`, `qty_remaining`, `pct_bps`, timestamps).
+- `GET /api/quiet/counterparties` — auth; Cipher-gated private book list for the
+  Quiet deal builder `{ items: QuietCounterpartyInventoryView[], total, revision,
+  world_time_ms }`. Each row exposes opaque `id`, anonymous `label`, `archetype`,
+  finite `capital_cents` and available `items` (`kind`, `instance_id?`, `sku`,
+  `qty`, `float_micro?`, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
+  `fvm_cents`). Own-profile only; `?profile_id=` for another profile returns
+  `403 forbidden`.
 - `GET /api/quiet/exposure` — auth; `QuietExposureView` (`profile_id`,
   `exposure` 0–100, `cooling_off`, `cooling_off_threshold` 85,
   `resume_threshold` 70, `penalty_bps`, `leak_count`, `last_leak_tier?`).
@@ -3133,8 +3141,9 @@ Objective filter semantics:
 
 - `GET /api/quests?group=campaign|contact|weekly|daily|job|armory|legacy&status=active,completed&giver=&path=&chapter=&tracked=true`
   — auth; returns `{ items, total, groups: { category: [QuestView] },
-  tracked[], active_limits: { daily_active, daily_max, jobs_active, jobs_max },
-  campaign, active_path, revision, world_time_ms }`.
+  tracked[], profile_xp (lifetime quest/contract XP earned), active_limits: {
+  daily_active, daily_max, jobs_active, jobs_max }, campaign, active_path,
+  revision, world_time_ms }`.
 - `GET /api/quests/{id}` — auth; `RevisionEnvelope<QuestView>`; unknown id
   `404 quest_not_found`.
 - `POST /api/quests/{id}/accept` — auth; accepts a board quest; aliases

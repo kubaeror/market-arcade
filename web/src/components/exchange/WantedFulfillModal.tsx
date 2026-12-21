@@ -1,0 +1,385 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { CheckCircle2, PackageSearch } from 'lucide-react'
+
+import { errorMessage } from '../../api/client'
+import { wantedApi } from '../../api/endpoints'
+import type { InventoryItem, StackLine, WantedAdView, WantedFulfillResult } from '../../api/types'
+import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useWantedMatches } from '../../hooks/venueQueries'
+import { cn } from '../../lib/cn'
+import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
+import { invalidateVenues } from '../../lib/invalidation'
+import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import { formatWantedCriteria } from '../../lib/wanted'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { Modal } from '../ui/Modal'
+import { QuantityStepper } from '../ui/QuantityControls'
+import { EmptyState, ErrorState, InlineError } from '../ui/States'
+import { useToast } from '../ui/ToastContext'
+
+function stackUnitCount(stacks: StackLine[]): number {
+  return stacks.reduce((total, line) => total + line.qty, 0)
+}
+
+export interface WantedFulfillModalProps {
+  ad: WantedAdView | null
+  open: boolean
+  onClose: () => void
+}
+
+export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProps) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const matchesQuery = useWantedMatches(open && ad ? ad.id : null)
+  const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
+  const [selection, setSelection] = useState<ItemSelection>({ instances: [], stacks: [] })
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [submitError, setSubmitError] = useState<unknown>(null)
+  const [result, setResult] = useState<WantedFulfillResult | null>(null)
+  const initKeyRef = useRef('')
+
+  const matches = useMemo(() => matchesQuery.data?.matches ?? [], [matchesQuery.data?.matches])
+  const inventoryById = useMemo(() => {
+    const map = new Map<string, InventoryItem>()
+    for (const item of inventoryQuery.data?.items ?? []) {
+      if (item.instance_id) {
+        map.set(item.instance_id, item)
+      }
+    }
+    return map
+  }, [inventoryQuery.data?.items])
+  const inventoryBySku = useMemo(() => {
+    const map = new Map<string, InventoryItem>()
+    for (const item of inventoryQuery.data?.items ?? []) {
+      if (item.kind === 'stack' && !map.has(item.sku)) {
+        map.set(item.sku, item)
+      }
+    }
+    return map
+  }, [inventoryQuery.data?.items])
+
+  // Prefill the maximum matching selection whenever a new ad is opened.
+  useEffect(() => {
+    if (!open || !ad || !matchesQuery.data) {
+      return
+    }
+    const key = `${ad.id}:${matchesQuery.data.total_units}:${matches.length}`
+    if (initKeyRef.current === key) {
+      return
+    }
+    initKeyRef.current = key
+    let budget = ad.remaining
+    const instances: string[] = []
+    const stacks: StackLine[] = []
+    for (const match of matches) {
+      if (budget <= 0) {
+        break
+      }
+      if (match.kind === 'instance' && match.instance_id) {
+        instances.push(match.instance_id)
+        budget -= 1
+      } else if (match.kind === 'stack') {
+        const take = Math.min(match.qty, budget)
+        if (take > 0) {
+          stacks.push({ sku: match.sku, qty: take })
+          budget -= take
+        }
+      }
+    }
+    setSelection({ instances, stacks })
+    setResult(null)
+    setSubmitError(null)
+  }, [ad, matches, matchesQuery.data, open])
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmOpen(false)
+      setSubmitError(null)
+      setResult(null)
+      initKeyRef.current = ''
+    }
+  }, [open])
+
+  const mutation = useMutation({
+    mutationFn: async (payload: ItemSelection) => {
+      if (!ad) {
+        throw new Error('No wanted ad selected')
+      }
+      return wantedApi.fulfill(ad.id, {
+        instance_ids: payload.instances,
+        stacks: payload.stacks,
+      })
+    },
+    onSuccess: (fulfillResult) => {
+      invalidateVenues(queryClient)
+      setResult(fulfillResult)
+      setConfirmOpen(false)
+      setSubmitError(null)
+      toast.success(
+        `Delivered ${fulfillResult.qty} unit${fulfillResult.qty === 1 ? '' : 's'} · payout ${formatUsd(fulfillResult.payout_cents)}.`,
+        'Wanted ad fulfilled',
+      )
+    },
+    onError: (error) => {
+      setSubmitError(error)
+      toast.error(errorMessage(error), 'Could not fulfill ad')
+    },
+  })
+
+  if (!ad) {
+    return null
+  }
+
+  const selectedUnits = selection.instances.length + stackUnitCount(selection.stacks)
+  const requiredUnits = ad.remaining
+  const partialOk = ad.partial_fill
+  const countValid = selectedUnits > 0 && selectedUnits <= requiredUnits
+  const fullFillValid = partialOk || selectedUnits === requiredUnits
+  const canSubmit = countValid && fullFillValid && !mutation.isPending && !result
+  const estimatedPayoutCents = selectedUnits * ad.price_per_unit_cents
+  const criteriaChips = formatWantedCriteria(ad.criteria)
+
+  const resetAndClose = () => {
+    if (mutation.isPending) {
+      return
+    }
+    setConfirmOpen(false)
+    onClose()
+  }
+
+  return (
+    <>
+      <Modal
+        open={open}
+        onClose={resetAndClose}
+        title={result ? 'Fulfillment complete' : `Fulfill wanted ad${ad.title ? ` · ${ad.title}` : ''}`}
+        description={
+          result
+            ? 'Items were delivered atomically and escrow paid to your Vault Balance.'
+            : `${ad.partial_fill ? 'Partial fills allowed' : 'Full fill required'} · ${formatUsd(ad.price_per_unit_cents)} per unit · ${requiredUnits} unit${requiredUnits === 1 ? '' : 's'} still open`
+        }
+        size="lg"
+        footer={
+          result ? (
+            <Button variant="primary" onClick={resetAndClose}>
+              Done
+            </Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={resetAndClose} disabled={mutation.isPending}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!canSubmit}
+                loading={mutation.isPending}
+                onClick={() => {
+                  if (selection.instances.length === 0 && selection.stacks.length === 0) {
+                    setSubmitError(new Error('Select at least one matching item.'))
+                    return
+                  }
+                  setSubmitError(null)
+                  setConfirmOpen(true)
+                }}
+              >
+                Fulfill {selectedUnits > 0 ? `${selectedUnits} unit${selectedUnits === 1 ? '' : 's'}` : 'ad'}
+              </Button>
+            </>
+          )
+        }
+      >
+        {result ? (
+          <div className="space-y-3">
+            <div className="flex items-start gap-3 rounded-xl border border-profit/30 bg-profit/8 p-4">
+              <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-profit" aria-hidden />
+              <div className="space-y-1 text-xs">
+                <p className="font-display text-sm font-semibold text-text">{result.message}</p>
+                <p className="text-text2">
+                  Delivered <span className="num text-text">{result.qty}</span> unit{result.qty === 1 ? '' : 's'} ·
+                  payout <span className="num text-profit">{formatUsd(result.payout_cents)}</span> · commission{' '}
+                  <span className="num text-text2">{formatUsd(result.commission_cents)}</span>
+                </p>
+                <p className="text-text2">
+                  Realized P&amp;L{' '}
+                  <span className={cn('num', result.realized_pnl_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                    {formatSignedUsd(result.realized_pnl_cents)}
+                  </span>{' '}
+                  · {result.tape_ids.length} public print(s)
+                </p>
+                <p className="text-text3">
+                  Remaining on ad: <span className="num">{result.remaining_units}</span> · status{' '}
+                  {result.status}
+                </p>
+              </div>
+            </div>
+            <div className="rounded-xl border border-line bg-bg/50 p-3 text-[11px] text-text3">
+              Received items are delivered to the buyer with a 30-minute purchase lock; your Vault Balance payout
+              is available immediately after settlement.
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-1.5">
+              {criteriaChips.map((chip) => (
+                <Badge key={chip} tone="neutral" className="font-normal">
+                  {chip}
+                </Badge>
+              ))}
+            </div>
+
+            {matchesQuery.isLoading ? (
+              <p className="py-8 text-center text-xs text-text3">Scanning your inventory for matches…</p>
+            ) : matchesQuery.isError ? (
+              <ErrorState
+                error={matchesQuery.error}
+                compact
+                onRetry={() => void matchesQuery.refetch()}
+              />
+            ) : matches.length === 0 ? (
+              <EmptyState
+                icon={<PackageSearch className="size-5" />}
+                title="No matching items"
+                description="None of your unlocked, unescrowed items satisfy this ad's criteria right now."
+              />
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-text3">
+                  <span>
+                    Matches in your inventory: <span className="num text-text2">{matchesQuery.data?.total_units ?? 0}</span>{' '}
+                    units
+                  </span>
+                  <span className="num text-text2">
+                    Selected {selectedUnits} / {requiredUnits}
+                  </span>
+                </div>
+                <div className="max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
+                  {matches.map((match) => {
+                    const isInstance = match.kind === 'instance' && Boolean(match.instance_id)
+                    if (isInstance) {
+                      const id = match.instance_id ?? ''
+                      const item = inventoryById.get(id)
+                      const selected = selection.instances.includes(id)
+                      return (
+                        <button
+                          key={`i:${id}`}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setSelection(toggleSelectionInstance(selection, id))}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-3 rounded-[10px] border p-2.5 text-left transition-colors',
+                            selected ? 'border-cyan/40 bg-cyan/6' : 'border-line bg-bg/40 hover:border-line-strong',
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-display text-xs font-semibold text-text">
+                              {item?.name ?? match.sku}
+                            </p>
+                            <p className="mt-0.5 truncate text-[10px] text-text3">
+                              Unique instance {id}
+                              {item?.wear ? ` · ${item.wear.toUpperCase()}` : ''}
+                              {item?.float_micro != null ? ` · float ${(item.float_micro / 1_000_000).toFixed(4)}` : ''}
+                            </p>
+                          </div>
+                          <Badge tone={selected ? 'cyan' : 'outline'}>{selected ? 'Selected' : 'Select'}</Badge>
+                        </button>
+                      )
+                    }
+                    const item = inventoryBySku.get(match.sku)
+                    const selectedQty = selection.stacks.find((line) => line.sku === match.sku)?.qty ?? 0
+                    return (
+                      <div key={`s:${match.sku}`} className="rounded-[10px] border border-line bg-bg/40 p-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="truncate font-display text-xs font-semibold text-text">
+                              {item?.name ?? match.sku}
+                            </p>
+                            <p className="mt-0.5 text-[10px] text-text3">
+                              Stackable · {match.qty} matching of {item?.qty ?? match.qty} owned
+                            </p>
+                          </div>
+                          <Badge tone={selectedQty > 0 ? 'cyan' : 'outline'}>×{formatQty(selectedQty)}</Badge>
+                        </div>
+                        <div className="mt-2 flex justify-end">
+                          <QuantityStepper
+                            value={selectedQty}
+                            min={0}
+                            max={match.qty}
+                            onChange={(next) =>
+                              setSelection(setSelectionStackQty(selection, match.sku, next, match.qty))
+                            }
+                            label={`${item?.name ?? match.sku} quantity`}
+                            className="[&_button]:size-7 [&_button]:text-xs [&_input]:h-7 [&_input]:w-12 [&_input]:text-xs"
+                          />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-line bg-bg/50 p-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-text3">Estimated payout (server finalizes)</span>
+                <span className="num font-semibold text-gold">{formatUsd(estimatedPayoutCents)}</span>
+              </div>
+              <div className="mt-1 flex items-center justify-between text-[11px] text-text3">
+                <span>Deposit: your Vault Balance · no seller commission in v1</span>
+                <span className="num">
+                  {selectedUnits} × {formatUsd(ad.price_per_unit_cents)}
+                </span>
+              </div>
+            </div>
+
+            {!fullFillValid && selectedUnits > 0 && (
+              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+                This ad requires a full fill of {requiredUnits} unit{requiredUnits === 1 ? '' : 's'}. Select{' '}
+                {requiredUnits - selectedUnits} more or deselect items.
+              </p>
+            )}
+            {selectedUnits > requiredUnits && (
+              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-[11px] text-loss">
+                Only {requiredUnits} unit{requiredUnits === 1 ? '' : 's'} remain on this ad.
+              </p>
+            )}
+            {submitError != null && <InlineError error={submitError} />}
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmOpen && !result}
+        onClose={() => {
+          if (!mutation.isPending) {
+            setConfirmOpen(false)
+          }
+        }}
+        title={`Deliver ${selectedUnits} unit${selectedUnits === 1 ? '' : 's'} to fulfill this ad?`}
+        description="Delivery is atomic: matching items leave your inventory, the buyer receives them with a 30-minute lock, and escrow pays your Vault Balance."
+        confirmLabel={`Fulfill for ${formatUsd(estimatedPayoutCents)}`}
+        variant="primary"
+        loading={mutation.isPending}
+        onConfirm={() => mutation.mutate(selection)}
+      >
+        <div className="space-y-1 text-xs text-text2">
+          <div className="flex justify-between">
+            <span>Units delivered</span>
+            <span className="num text-text">{selectedUnits}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Price per unit</span>
+            <span className="num text-text">{formatUsd(ad.price_per_unit_cents)}</span>
+          </div>
+          <div className="flex justify-between border-t border-line pt-1">
+            <span>Escrow payout to Vault Balance</span>
+            <span className="num font-semibold text-gold">{formatUsd(estimatedPayoutCents)}</span>
+          </div>
+          {submitError != null && <InlineError error={submitError} />}
+        </div>
+      </ConfirmDialog>
+    </>
+  )
+}

@@ -3,6 +3,51 @@
 import { api, type QueryParams } from './client'
 import type {
   ApplyRulesResponse,
+  ArmoryChallengesResponse,
+  ArmoryHistoryView,
+  ArmoryOffersResponse,
+  ArmoryPassesResponse,
+  ArmoryRedeemResult,
+  ArmoryStatusView,
+  BundlePreview,
+  BuyPassResult,
+  ContactDetail,
+  CreateAuctionRequest,
+  CreateBundleRequest,
+  ExchangeOffer,
+  ExchangeOfferRequest,
+  ExchangeOffersResponse,
+  ExchangePartnersResponse,
+  ExchangePreview,
+  JournalView,
+  LotView,
+  LotsResponse,
+  MyLotsResponse,
+  PartnerDetailResponse,
+  PathView,
+  PathsResponse,
+  QuietCounterpartiesResponse,
+  QuietDeal,
+  QuietDealRequest,
+  QuietDealsResponse,
+  QuietExposureView,
+  QuietHistoryResponse,
+  QuietIndicationRequest,
+  QuietIndicationsResponse,
+  QuietQuotePreview,
+  QuietRequest,
+  QuestChooseOutcome,
+  QuestClaimOutcome,
+  QuestView,
+  QuestsResponse,
+  TrackQuestResult,
+  WantedAd,
+  WantedAdRequest,
+  WantedAdsResponse,
+  WantedFulfillRequest,
+  WantedFulfillResult,
+  WantedMatchesResponse,
+
   AutoFileRule,
   AutoFileRuleInput,
   AutoFileRuleUpdate,
@@ -196,7 +241,15 @@ export const portfolioApi = {
 }
 
 export const contactsApi = {
-  list: () => api.get<ContactsResponse>('/contacts'),
+  list: (params: { unlocked?: boolean; path?: string; service?: string } = {}) =>
+    api.get<ContactsResponse>('/contacts', params),
+  detail: (id: string) =>
+    api.get<ContactDetail>(`/contacts/${encodeURIComponent(id)}`),
+  markMessageRead: (id: string, messageId: number) =>
+    api.post<{ revision: number; world_time_ms: number; contact_id: string; message_id: number; marked: boolean }>(
+      `/contacts/${encodeURIComponent(id)}/messages/${messageId}/read`,
+      {},
+    ),
 }
 
 export const vaultApi = {
@@ -279,3 +332,169 @@ export const itemSystemsApi = {
 }
 
 export type { AutoFileRule }
+
+export const exchangeApi = {
+  partners: () => api.get<ExchangePartnersResponse>('/exchange/partners'),
+  partner: (id: string) =>
+    api.get<PartnerDetailResponse>(`/exchange/partners/${encodeURIComponent(id)}`),
+  preview: (body: ExchangeOfferRequest) =>
+    api.post<ExchangePreview>('/exchange/preview', body),
+  createOffer: (body: ExchangeOfferRequest) =>
+    api.post<ExchangeOffer>('/exchange/offers', body),
+  offers: (filter: 'all' | 'incoming' | 'outgoing' | 'open' = 'all') =>
+    api.get<ExchangeOffersResponse>('/exchange/offers', { filter }),
+  offer: (id: string) =>
+    api.get<ExchangeOffer>(`/exchange/offers/${encodeURIComponent(id)}`),
+  acceptOffer: (id: string) =>
+    api.post<ExchangeOffer>(`/exchange/offers/${encodeURIComponent(id)}/accept`, {}),
+  declineOffer: (id: string, reason?: string) =>
+    api.post<ExchangeOffer>(
+      `/exchange/offers/${encodeURIComponent(id)}/decline`,
+      { reason: reason ?? null },
+    ),
+  counterOffer: (id: string, body: ExchangeOfferRequest) =>
+    api.post<ExchangeOffer>(
+      `/exchange/offers/${encodeURIComponent(id)}/counter`,
+      body,
+    ),
+  cancelOffer: (id: string) =>
+    api.post<ExchangeOffer>(`/exchange/offers/${encodeURIComponent(id)}/cancel`, {}),
+}
+
+export const wantedApi = {
+  list: (
+    params: {
+      status?: string
+      sku?: string
+      base_id?: string
+      poster?: string
+      for_you?: boolean
+      mine?: boolean
+    } = {},
+  ) => api.get<WantedAdsResponse>('/wanted', params),
+  my: (params: { status?: string } = {}) => api.get<WantedAdsResponse>('/wanted/my', params),
+  detail: (id: string) =>
+    api.get<{ ad: WantedAdsResponse['items'][number]; revision: number; world_time_ms: number }>(
+      `/wanted/${encodeURIComponent(id)}`,
+    ),
+  matches: (id: string) =>
+    api.get<WantedMatchesResponse>(`/wanted/${encodeURIComponent(id)}/matches`),
+  create: (body: WantedAdRequest) =>
+    api.post<WantedAd>('/wanted', body),
+  fulfill: (id: string, body: WantedFulfillRequest) =>
+    api.post<WantedFulfillResult>(
+      `/wanted/${encodeURIComponent(id)}/fulfill`,
+      body,
+    ),
+  cancel: (id: string) =>
+    api.post<WantedAd>(`/wanted/${encodeURIComponent(id)}/cancel`, {}),
+}
+
+export const quietApi = {
+  indications: () => api.get<QuietIndicationsResponse>('/quiet/indications'),
+  counterparties: () => api.get<QuietCounterpartiesResponse>('/quiet/counterparties'),
+  exposure: () => api.get<QuietExposureView>('/quiet/exposure'),
+  history: () => api.get<QuietHistoryResponse>('/quiet/history'),
+  deals: (status?: string) =>
+    api.get<QuietDealsResponse>('/quiet/deals', status ? { status } : {}),
+  deal: (id: string) =>
+    api.get<QuietDeal>(`/quiet/deals/${encodeURIComponent(id)}`),
+  quote: (body: QuietRequest) =>
+    api.post<QuietQuotePreview>('/quiet/quote', body),
+  execute: (body: QuietRequest) =>
+    api.post<QuietDeal>('/quiet/execute', body),
+  offer: (body: QuietDealRequest) =>
+    api.post<QuietDeal>('/quiet/offers', body),
+  acceptDeal: (id: string) =>
+    api.post<QuietDeal>(`/quiet/deals/${encodeURIComponent(id)}/accept`, {}),
+  declineDeal: (id: string, reason?: string) =>
+    api.post<QuietDeal>(`/quiet/deals/${encodeURIComponent(id)}/decline`, {
+      reason: reason ?? null,
+    }),
+  cancelDeal: (id: string) =>
+    api.post<QuietDeal>(`/quiet/deals/${encodeURIComponent(id)}/cancel`, {}),
+  counterDeal: (id: string, body: QuietDealRequest) =>
+    api.post<QuietDeal>(`/quiet/deals/${encodeURIComponent(id)}/counter`, body),
+  indicationQuote: (body: QuietIndicationRequest) =>
+    api.post<QuietQuotePreview>('/quiet/quote', body),
+  indicationExecute: (body: QuietIndicationRequest) =>
+    api.post<QuietDeal>('/quiet/execute', body),
+}
+
+export const lotsApi = {
+  list: (
+    params: {
+      kind?: string
+      status?: string
+      owner?: string
+      watching?: boolean
+      search?: string
+    } = {},
+  ) => api.get<LotsResponse>('/lots', params),
+  detail: (id: string) =>
+    api.get<LotView>(`/lots/${encodeURIComponent(id)}`),
+  previewBundle: (body: Partial<CreateBundleRequest> & Pick<CreateBundleRequest, 'instances' | 'stacks'>) =>
+    api.post<BundlePreview>('/lots/preview', body),
+  createBundle: (body: CreateBundleRequest) =>
+    api.post<LotView>('/lots/bundles', body),
+  createAuction: (body: CreateAuctionRequest) =>
+    api.post<LotView>('/lots/auctions', body),
+  placeBid: (id: string, amountCents: number) =>
+    api.post<LotView>(`/lots/${encodeURIComponent(id)}/bids`, {
+      amount_cents: amountCents,
+    }),
+  buyNow: (id: string) =>
+    api.post<LotView>(`/lots/${encodeURIComponent(id)}/buy-now`, {}),
+  cancel: (id: string) =>
+    api.post<LotView>(`/lots/${encodeURIComponent(id)}/cancel`, {}),
+  watch: (id: string, watching: boolean) =>
+    api.post<LotView>(`/lots/${encodeURIComponent(id)}/watch`, { watching }),
+  my: () => api.get<MyLotsResponse>('/lots/my'),
+}
+
+export const questsApi = {
+  list: (
+    params: {
+      group?: string
+      status?: string
+      giver?: string
+      path?: string
+      chapter?: number
+      tracked?: boolean
+    } = {},
+  ) => api.get<QuestsResponse>('/quests', params),
+  detail: (id: string) =>
+    api.get<QuestView>(`/quests/${encodeURIComponent(id)}`),
+  accept: (id: string) =>
+    api.post<QuestView>(`/quests/${encodeURIComponent(id)}/accept`, {}),
+  claim: (id: string) =>
+    api.post<QuestClaimOutcome>(`/quests/${encodeURIComponent(id)}/claim`, {}),
+  choose: (id: string, choice: string) =>
+    api.post<QuestChooseOutcome>(`/quests/${encodeURIComponent(id)}/choose`, {
+      choice,
+    }),
+  decline: (id: string) =>
+    api.post<QuestView>(`/quests/${encodeURIComponent(id)}/decline`, {}),
+  track: (id: string, tracked: boolean) =>
+    api.post<TrackQuestResult>(`/quests/${encodeURIComponent(id)}/track`, {
+      tracked,
+    }),
+  paths: () => api.get<PathsResponse>('/paths'),
+  declarePath: (path: string) =>
+    api.post<PathView>('/paths/declare', { path }),
+  journal: () => api.get<JournalView>('/journal'),
+}
+
+export const armoryApi = {
+  status: () => api.get<ArmoryStatusView>('/armory'),
+  offers: () => api.get<ArmoryOffersResponse>('/armory/offers'),
+  passes: () => api.get<ArmoryPassesResponse>('/armory/passes'),
+  challenges: () => api.get<ArmoryChallengesResponse>('/armory/challenges'),
+  history: () => api.get<ArmoryHistoryView>('/armory/history'),
+  buyPass: () => api.post<BuyPassResult>('/armory/passes', {}),
+  redeem: (offerId: string) =>
+    api.post<ArmoryRedeemResult>(
+      `/armory/offers/${encodeURIComponent(offerId)}/redeem`,
+      {},
+    ),
+}

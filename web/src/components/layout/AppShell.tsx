@@ -33,6 +33,7 @@ import { OnboardingModal } from './OnboardingModal'
 import { RedeemCodeModal } from './RedeemCodeModal'
 import { TickerStrip } from './TickerStrip'
 import { TopBar } from './TopBar'
+import { QuestTracker } from '../quests/QuestTracker'
 
 export function FullScreenLoader({ label }: { label: string }) {
   return (
@@ -414,6 +415,8 @@ function ShellContent({
       </header>
 
       <TickerStrip status={status} worldTime={worldTime} />
+
+      <QuestTracker />
 
       <main className="min-h-[60vh] flex-1">
         <Outlet />

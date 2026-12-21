@@ -180,9 +180,11 @@ async fn list_quests(
             .count()
     });
     let campaign = paths::campaign_progress(&world, &owner);
+    let profile_xp = progression.as_ref().map_or(0, |state| state.xp);
     Ok(Json(json!({
         "items": items,
         "total": items.len(),
+        "profile_xp": profile_xp,
         "groups": groups,
         "tracked": tracked,
         "active_limits": {

@@ -148,3 +148,49 @@ pub struct QuietIndication {
     /// Expiry game time.
     pub expires_at_ms: i64,
 }
+
+/// One item available in a Quiet counterparty's private book (builder view).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuietCounterpartyItemView {
+    /// `instance` or `stack`.
+    pub kind: String,
+    /// Unique instance id when applicable.
+    #[serde(default)]
+    pub instance_id: Option<String>,
+    /// SKU id.
+    pub sku: String,
+    /// Units available.
+    pub qty: u64,
+    /// Float in micro-units for unique instances.
+    #[serde(default)]
+    pub float_micro: Option<i64>,
+    /// Wear code for unique instances.
+    #[serde(default)]
+    pub wear: Option<String>,
+    /// Edition for unique instances.
+    #[serde(default)]
+    pub edition: Option<String>,
+    /// Pattern tier/label for unique instances.
+    #[serde(default)]
+    pub pattern_tier: Option<String>,
+    /// Number of applied stickers.
+    #[serde(default)]
+    pub sticker_count: usize,
+    /// Fair value per unit in cents.
+    pub fvm_cents: i64,
+}
+
+/// One Quiet Desk counterparty with its private inventory for the builder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuietCounterpartyInventoryView {
+    /// Opaque counterparty id (`qc_1`).
+    pub id: String,
+    /// Anonymous label shown in indications (`Q-A1`).
+    pub label: String,
+    /// Archetype key.
+    pub archetype: QuietArchetype,
+    /// Finite Vault Balance in cents.
+    pub capital_cents: i64,
+    /// Available private inventory positions.
+    pub items: Vec<QuietCounterpartyItemView>,
+}

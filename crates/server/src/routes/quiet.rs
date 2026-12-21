@@ -26,6 +26,7 @@ pub fn router() -> axum::Router<AppState> {
     use axum::routing::{get, post};
     axum::Router::new()
         .route("/quiet/indications", get(indications))
+        .route("/quiet/counterparties", get(counterparties))
         .route("/quiet/exposure", get(exposure))
         .route("/quiet/history", get(history))
         .route("/quiet/deals", get(deals))
@@ -74,6 +75,26 @@ fn parse_indication_or_deal(body: &Value) -> Result<QuietAction, ApiError> {
 enum QuietAction {
     Indication(QuietIndicationRequest),
     Deal(QuietDealRequest),
+}
+
+async fn counterparties(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    check_foreign_query(&query, &owner)?;
+    let items = world
+        .quiet_counterparty_inventories(&owner)
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({
+        "items": items,
+        "total": items.len(),
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+    })))
 }
 
 async fn indications(

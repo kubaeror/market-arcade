@@ -15,6 +15,7 @@ mod state_requests;
 mod tick;
 
 pub use books::{QUIET_CONTACT, QUIET_PERK};
+pub use books_state::{QuietCounterpartyInventoryView, QuietCounterpartyItemView};
 pub use state::{
     QuietArchetype, QuietCounterparty, QuietDeal, QuietDealEscrow, QuietDealRequest,
     QuietDealSettlement, QuietDealStatus, QuietDecision, QuietExposureState, QuietExposureView,

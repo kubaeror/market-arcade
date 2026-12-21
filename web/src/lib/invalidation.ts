@@ -27,3 +27,37 @@ export function invalidateItemSystems(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['pedigree'] })
   void queryClient.invalidateQueries({ queryKey: ['tape'] })
 }
+
+/** Invalidate secondary venues after Exchange, Wanted, Quiet or Lot House mutations. */
+export function invalidateVenues(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: ['exchange'] })
+  void queryClient.invalidateQueries({ queryKey: ['wanted'] })
+  void queryClient.invalidateQueries({ queryKey: ['quiet'] })
+  void queryClient.invalidateQueries({ queryKey: ['lots'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+  void queryClient.invalidateQueries({ queryKey: ['tape'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
+}
+
+/** Invalidate progression + contacts after quest/path/journal/trust mutations. */
+export function invalidateProgression(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.paths })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.journal })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.contacts })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.armory })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+}
+
+/** Invalidate Armory state after pass purchases and redemptions. */
+export function invalidateArmory(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.armory })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+}
