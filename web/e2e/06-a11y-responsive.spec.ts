@@ -22,7 +22,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     // Respect reduced motion so fade-in animations finish instantly; scanning
     // mid-animation produces false contrast failures on translucent ancestors.
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    const routes = ['/market', '/vault', '/inventory', '/exchange', '/quests', '/news', '/portfolio', '/armory', '/credit']
+    const routes = ['/market', '/vault', '/inventory', '/trade', '/exchange', '/quests', '/news', '/portfolio', '/armory', '/credit']
     const serious: string[] = []
     const critical: string[] = []
     for (const route of routes) {
@@ -106,6 +106,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
       '/vault',
       '/inventory',
       '/inventory/containers',
+      '/trade',
       '/exchange',
       '/quests',
       '/network',
@@ -129,7 +130,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
       await expectNoHorizontalOverflow(page, `${route} @ 360px`)
     }
 
-    const keyRoutes = ['/market', '/vault', '/exchange', '/quests', '/news', '/portfolio']
+    const keyRoutes = ['/market', '/vault', '/trade', '/exchange', '/quests', '/news', '/portfolio']
     for (const width of [390, 768, 1024, 1280, 1440, 1680]) {
       await page.setViewportSize({ width, height: 900 })
       for (const route of keyRoutes) {

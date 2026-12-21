@@ -24,8 +24,35 @@ const CATEGORY_ORDER = [
   'graffiti',
 ]
 
-function orderIndex(id: string): number {
-  const found = CATEGORY_ORDER.indexOf(id)
+/** CS.MONEY Trade rail order (unavailable catalog categories are omitted). */
+const TRADE_CATEGORY_ORDER = [
+  'knives',
+  'gloves',
+  'pistols',
+  'rifles',
+  'smgs',
+  'charms',
+  'agents',
+  'stickers',
+  'cases_capsules',
+  'heavy',
+  'keys',
+  'music_kits',
+  'pins',
+  'patches',
+  'graffiti',
+  'collectibles',
+]
+
+const TRADE_CATEGORY_LABELS: Record<string, string> = {
+  smgs: 'SMGs',
+  cases_capsules: 'Cases & Capsules',
+  collectibles: 'Collectibles',
+}
+
+function orderIndex(id: string, trade = false): number {
+  const order = trade ? TRADE_CATEGORY_ORDER : CATEGORY_ORDER
+  const found = order.indexOf(id)
   return found === -1 ? 99 : found
 }
 
@@ -39,7 +66,7 @@ export function CategoryRail({
   variant,
 }: {
   categories: Category[] | undefined
-  variant: 'market' | 'vault'
+  variant: 'market' | 'vault' | 'trade'
 }) {
   const location = useLocation()
   const navigate = useNavigate()
@@ -49,9 +76,9 @@ export function CategoryRail({
     variant === 'vault'
       ? params.get('only_sale') === '1' || params.get('promo_only') === 'true'
       : params.get('only_discounted') === '1'
-  const basePath = variant === 'vault' ? '/vault' : '/market'
+  const basePath = variant === 'trade' ? '/trade' : variant === 'vault' ? '/vault' : '/market'
   const sorted = [...(categories ?? [])].sort(
-    (a, b) => orderIndex(a.id) - orderIndex(b.id) || a.order - b.order,
+    (a, b) => orderIndex(a.id, variant === 'trade') - orderIndex(b.id, variant === 'trade') || a.order - b.order,
   )
 
   const go = (next: { category?: string; sale?: boolean }) => {
@@ -64,6 +91,9 @@ export function CategoryRail({
     nextParams.delete('campaign')
     nextParams.delete('campaign_applied')
     nextParams.delete('page')
+    if (variant === 'trade') {
+      nextParams.delete('below_steam')
+    }
     if (next.category) {
       nextParams.set('category', next.category)
     }
@@ -76,7 +106,13 @@ export function CategoryRail({
 
   return (
     <nav
-      aria-label={variant === 'vault' ? 'VAULT730 categories' : 'Market categories'}
+      aria-label={
+        variant === 'trade'
+          ? 'Trade categories'
+          : variant === 'vault'
+            ? 'VAULT730 categories'
+            : 'Market categories'
+      }
       className="border-b border-line bg-canvas/90 backdrop-blur"
     >
       <div className="mx-auto flex h-10 max-w-[1720px] items-center gap-0.5 overflow-x-auto px-3 scrollbar-none lg:px-5">
@@ -89,12 +125,16 @@ export function CategoryRail({
             active={activeCategory === category.id}
             onClick={() => go({ category: category.id })}
           >
-            {category.name}
+            {variant === 'trade'
+              ? (TRADE_CATEGORY_LABELS[category.id] ?? category.name)
+              : category.name}
           </RailButton>
         ))}
-        <RailButton active={onSale} onClick={() => go({ sale: true })} className="ml-auto">
-          <Flame className="size-3.5" aria-hidden /> On sale
-        </RailButton>
+        {variant !== 'trade' && (
+          <RailButton active={onSale} onClick={() => go({ sale: true })} className="ml-auto">
+            <Flame className="size-3.5" aria-hidden /> On sale
+          </RailButton>
+        )}
       </div>
     </nav>
   )

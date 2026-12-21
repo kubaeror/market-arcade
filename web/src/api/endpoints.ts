@@ -24,6 +24,8 @@ import type {
   MyLotsResponse,
   PartnerDetailResponse,
   PathView,
+  TradeItemsResponse,
+  TradeSort,
   PathsResponse,
   QuietCounterpartiesResponse,
   QuietDeal,
@@ -162,6 +164,30 @@ export interface VaultItemsParams extends QueryParams {
   in_stock?: boolean
   intake_state?: string
   sort?: string
+  page?: number
+  per_page?: number
+}
+
+export interface TradeItemsParams extends QueryParams {
+  partner?: string
+  search?: string
+  category?: string
+  categories?: string
+  wear?: string
+  edition?: string
+  rarity?: string
+  collection?: string
+  pattern_tier?: string
+  min_price_cents?: number
+  max_price_cents?: number
+  min_discount_bps?: number
+  only_below_steam?: boolean
+  float_min_micro?: number
+  float_max_micro?: number
+  has_stickers?: boolean
+  min_stickers?: number
+  lock?: 'any' | 'instant'
+  sort?: TradeSort
   page?: number
   per_page?: number
 }
@@ -351,6 +377,8 @@ export const exchangeApi = {
   partners: () => api.get<ExchangePartnersResponse>('/exchange/partners'),
   partner: (id: string) =>
     api.get<PartnerDetailResponse>(`/exchange/partners/${encodeURIComponent(id)}`),
+  tradeItems: (params: TradeItemsParams = {}) =>
+    api.get<TradeItemsResponse>('/exchange/trade/items', params),
   preview: (body: ExchangeOfferRequest) =>
     api.post<ExchangePreview>('/exchange/preview', body),
   createOffer: (body: ExchangeOfferRequest) =>

@@ -6,6 +6,7 @@ import {
   quietApi,
   wantedApi,
 } from '../api/endpoints'
+import type { TradeItemsParams } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
 
 export function useExchangePartners() {
@@ -13,6 +14,16 @@ export function useExchangePartners() {
     queryKey: [...queryKeys.exchange, 'partners'] as const,
     queryFn: exchangeApi.partners,
     staleTime: 5_000,
+  })
+}
+
+export function useTradeItems(params: TradeItemsParams = {}, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.exchangeTrade(params),
+    queryFn: () => exchangeApi.tradeItems(params),
+    enabled,
+    placeholderData: (previous) => previous,
+    staleTime: 2_000,
   })
 }
 

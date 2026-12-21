@@ -32,7 +32,7 @@ export interface ShellContentProps {
   readIds: number[]
   onMarkRead: (id: number) => void
   onMarkAllRead: (ids: number[]) => void
-  railVariant: 'market' | 'vault' | null
+  railVariant: 'market' | 'vault' | 'trade' | null
   navOpen: boolean
   setNavOpen: (open: boolean) => void
   paletteOpen: boolean

@@ -1,6 +1,6 @@
 /** Central TanStack Query key factory. */
 
-import type { InventoryParams, MarketItemsParams, TapeParams, VaultItemsParams } from './endpoints'
+import type { InventoryParams, MarketItemsParams, TapeParams, TradeItemsParams, VaultItemsParams } from './endpoints'
 
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
@@ -12,6 +12,7 @@ export const queryKeys = {
   contacts: ['contacts'] as const,
   contact: (id: string) => ['contacts', id] as const,
   exchange: ['exchange'] as const,
+  exchangeTrade: (params: TradeItemsParams = {}) => ['exchange', 'trade', params] as const,
   wanted: ['wanted'] as const,
   quiet: ['quiet'] as const,
   lots: ['lots'] as const,

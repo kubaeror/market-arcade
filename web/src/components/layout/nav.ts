@@ -30,7 +30,7 @@ export interface NavItem {
 export const PRIMARY_NAV: NavItem[] = [
   { label: 'Market', to: '/market', icon: Store, tone: 'market' },
   { label: 'VAULT730', to: '/vault', icon: Vault, tone: 'vault' },
-  { label: 'Exchange', to: '/exchange', icon: ArrowLeftRight },
+  { label: 'Trade', to: '/trade', icon: ArrowLeftRight },
   { label: 'Inventory', to: '/inventory', icon: Package },
   { label: 'Quests', to: '/quests', icon: ScrollText },
   { label: 'Network', to: '/network', icon: Network },
@@ -41,6 +41,7 @@ export const PRIMARY_NAV: NavItem[] = [
 ]
 
 export const SECONDARY_NAV: NavItem[] = [
+  { label: 'Exchange desks', to: '/exchange?tab=offers', icon: ArrowLeftRight },
   { label: 'Global Tape', to: '/news?tab=tape', icon: History },
   { label: 'Screener', to: '/screener', icon: Filter },
   { label: 'Replay', to: '/replay', icon: PlayCircle },
@@ -61,6 +62,7 @@ export const EXTRA_PAGE_NAV: NavItem[] = [
 
 export const ALL_PAGE_SHORTCUTS: Array<{ label: string; to: string; hint: string; icon: LucideIcon }> = [
   ...PRIMARY_NAV.map((item) => ({ label: item.label, to: item.to, hint: 'Page', icon: item.icon })),
+  { label: 'Exchange desks', to: '/exchange?tab=offers', hint: 'Offers, wanted, quiet, lots', icon: ArrowLeftRight },
   { label: 'Global Tape', to: '/news?tab=tape', hint: 'Prints & tape', icon: History },
   { label: 'Screener', to: '/screener', hint: 'Saved screens & alerts', icon: Filter },
   { label: 'Replay', to: '/replay', hint: 'Scrub the tape', icon: PlayCircle },

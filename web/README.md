@@ -50,7 +50,11 @@ profiles in teardown so the fresh seed stays bounded. Test artifacts
 (`playwright-report/`, `test-results/`) are gitignored; open the HTML report
 with `npx playwright show-report`.
 
-Spec groups cover: profiles/onboarding/409 switch; Market search/filter,
+Primary navigation uses `Trade` (`/trade`); the legacy secondary desks stay at
+`/exchange` and are linked as `Exchange desks` in secondary navigation and the
+command palette. Spec groups cover: profiles/onboarding/409 switch; Trade page
+(`/trade`, 1:1 CS.MONEY trade UI, filters/sorts/saved filters/offer flow);
+Market search/filter,
 limit buy/sell/cancel, ladder, iceberg and basket; VAULT730 cart conflict
 revalidation + checkout, partial buyback, lockers, Container Bay, Trade-Up
 and sticker craft; Exchange Trade Desk offer + Wanted fulfillment; Quiet Desk
@@ -103,14 +107,17 @@ suite in the optional `e2e` job (see `.github/workflows/ci.yml`).
   VAULT730 storefront (`vault/VaultPage.tsx`, `vault/VaultDetailPage.tsx`),
   Inventory (`inventory/InventoryPage.tsx`), Container Bay
   (`inventory/ContainerBayPage.tsx`), Trade-Up (`tradeup/TradeUpPage.tsx`) and
-  lazy-loaded route pages for Exchange/Wanted/Quiet/Lot House, Quests/Paths/
-  Journal, Network, Armory, Predictions, Credit, Office, Newsroom/Tape/Gazette,
+  lazy-loaded route pages for Trade (`pages/trade/TradePage.tsx`, CS.MONEY 1:1
+  workspace with `components/trade/*`), Exchange/Wanted/Quiet/Lot House,
+  Quests/Paths/Journal, Network, Armory, Predictions, Credit, Office,
+  Newsroom/Tape/Gazette,
   Portfolio/League/Rivals/Analyst, Screener, Replay and Operator. Route-level
   code splitting is configured in `src/routes.tsx` with `RouteSkeleton`
   fallbacks; charts expose `role="img"` text summaries and dialogs share
   focus-trap/scroll-lock/Escape behaviour via `useDialog`.
 - `src/lib/` — formatting (`format.ts`), URL filter serialization (`filters.ts`,
-  `vaultFilters.ts`, `inventoryFilters.ts`), static catalog facet labels
+  `vaultFilters.ts`, `inventoryFilters.ts`, `tradeFilters.ts`), Trade helpers
+  (`trade.ts`: card adapters, variant line, lock countdown, top-ups), static catalog facet labels
   (`catalogFacets.ts`), safe storage wrappers, basket helpers, VAULT730 cart /
   sell / intake helpers, container and trade-up eligibility helpers, auto-file
   rule form conversions and inventory tile/move payload builders.

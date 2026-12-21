@@ -1,0 +1,216 @@
+import { useMemo, useState } from 'react'
+import { PackageOpen } from 'lucide-react'
+
+import type { InventoryItem } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { clearSelection, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import { cardFromInventoryItem } from '../../lib/trade'
+import { SearchInput } from '../ui/SearchInput'
+import { Select } from '../ui/Select'
+import { EmptyState, InlineError } from '../ui/States'
+import { Skeleton } from '../ui/Skeleton'
+import { TradeItemCard } from './TradeItemCard'
+
+export interface TradeInventoryPanelProps {
+  items: InventoryItem[]
+  selection: ItemSelection
+  onChange: (next: ItemSelection) => void
+  worldTimeMs: number
+  loading?: boolean
+  error?: unknown
+  onRetry?: () => void
+}
+
+export function isInventoryCardAvailable(item: InventoryItem): boolean {
+  return !item.locked && item.status === 'available' && !item.escrow_order_id
+}
+
+export function TradeInventoryPanel({
+  items,
+  selection,
+  onChange,
+  worldTimeMs,
+  loading = false,
+  error,
+  onRetry,
+}: TradeInventoryPanelProps) {
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [sort, setSort] = useState('value_desc')
+
+  const availableStackQty = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const item of items) {
+      if (item.kind === 'stack' && isInventoryCardAvailable(item)) {
+        map.set(item.sku, (map.get(item.sku) ?? 0) + item.qty)
+      }
+    }
+    return map
+  }, [items])
+
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase()
+    const list = items.filter((item) => {
+      if (statusFilter === 'available' && !isInventoryCardAvailable(item)) {
+        return false
+      }
+      if (statusFilter === 'locked' && !item.locked) {
+        return false
+      }
+      if (
+        statusFilter === 'listed' &&
+        item.status !== 'listed' &&
+        !item.escrow_order_id
+      ) {
+        return false
+      }
+      if (!needle) {
+        return true
+      }
+      return `${item.name} ${item.base_name} ${item.sku} ${item.category_name} ${item.collection_name ?? ''} ${item.wear ?? ''} ${item.edition ?? ''}`
+        .toLowerCase()
+        .includes(needle)
+    })
+    return [...list].sort((a, b) => {
+      if (sort === 'name') {
+        return a.name.localeCompare(b.name)
+      }
+      if (sort === 'value_asc') {
+        return a.unit_value_cents - b.unit_value_cents
+      }
+      return b.unit_value_cents - a.unit_value_cents
+    })
+  }, [items, search, statusFilter, sort])
+
+  const selectedUnits =
+    selection.instances.length + selection.stacks.reduce((sum, line) => sum + line.qty, 0)
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5" data-testid="trade-inventory-panel">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="font-display text-sm font-semibold text-white">
+          Your inventory{' '}
+          <span className="num text-xs font-normal text-text3">({items.length})</span>
+        </h2>
+        <span className="num text-[10px] text-text3">{selectedUnits} selected</span>
+      </div>
+      <SearchInput
+        value={search}
+        onChange={setSearch}
+        placeholder="Search inventory…"
+        aria-label="Search your inventory"
+        inputSize="sm"
+      />
+      <div className="grid grid-cols-2 gap-1.5">
+        <Select
+          aria-label="Filter inventory status"
+          size="sm"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { value: 'all', label: 'All items' },
+            { value: 'available', label: 'Available' },
+            { value: 'locked', label: 'Locked' },
+            { value: 'listed', label: 'Listed' },
+          ]}
+        />
+        <Select
+          aria-label="Sort inventory"
+          size="sm"
+          value={sort}
+          onChange={setSort}
+          options={[
+            { value: 'value_desc', label: 'Value high → low' },
+            { value: 'value_asc', label: 'Value low → high' },
+            { value: 'name', label: 'Name A–Z' },
+          ]}
+        />
+      </div>
+
+      {loading && items.length === 0 ? (
+        <div className="grid grid-cols-2 gap-2">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Skeleton key={index} className="h-40 rounded-[9px]" />
+          ))}
+        </div>
+      ) : error && items.length === 0 ? (
+        <InlineError error={error} onRetry={onRetry} />
+      ) : items.length === 0 ? (
+        <EmptyState
+          title="Your inventory is empty"
+          description="Buy items on the Market or VAULT730 to start trading."
+          icon={<PackageOpen className="size-5" />}
+          className="py-6"
+        />
+      ) : filtered.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-line px-3 py-6 text-center">
+          <p className="text-xs text-text3">No inventory items match this view.</p>
+          <button
+            type="button"
+            className="mt-2 text-[11px] font-semibold text-lavender hover:underline"
+            onClick={() => {
+              setSearch('')
+              setStatusFilter('all')
+            }}
+          >
+            Clear inventory filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {filtered.map((item) => {
+            const available = isInventoryCardAvailable(item)
+            const instanceId = item.instance_id ?? item.id
+            const isInstance = item.kind === 'instance'
+            const selected = isInstance
+              ? selection.instances.includes(instanceId)
+              : (selection.stacks.find((line) => line.sku === item.sku)?.qty ?? 0) > 0
+            const maxQty = isInstance ? 1 : Math.max(1, availableStackQty.get(item.sku) ?? item.qty)
+            const selectedQty = isInstance
+              ? 1
+              : (selection.stacks.find((line) => line.sku === item.sku)?.qty ?? 0)
+            return (
+              <div key={`${item.kind}:${item.id}`} className={cn(!available && 'select-none')}>
+                <TradeItemCard
+                  item={cardFromInventoryItem({
+                    ...item,
+                    qty: isInstance ? 1 : Math.max(item.qty, selectedQty),
+                  })}
+                  mode="inventory"
+                  selected={selected}
+                  disabled={!available}
+                  worldTimeMs={worldTimeMs}
+                  onToggle={() => {
+                    if (!available) {
+                      return
+                    }
+                    if (isInstance) {
+                      onChange(toggleSelectionInstance(selection, instanceId))
+                    } else if (selected) {
+                      onChange(setSelectionStackQty(selection, item.sku, 0, maxQty))
+                    } else {
+                      onChange(setSelectionStackQty(selection, item.sku, 1, maxQty))
+                    }
+                  }}
+                  onQtyChange={(qty) =>
+                    onChange(setSelectionStackQty(selection, item.sku, qty, maxQty))
+                  }
+                  maxQty={maxQty}
+                />
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {selectedUnits > 0 && (
+        <button
+          type="button"
+          onClick={() => onChange(clearSelection())}
+          className="self-start text-[11px] text-text3 transition-colors hover:text-lavender"
+        >
+          Clear your selection
+        </button>
+      )}
+    </div>
+  )
+}

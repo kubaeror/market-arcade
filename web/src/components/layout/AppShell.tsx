@@ -265,7 +265,9 @@ export function AppShell() {
     ? 'vault'
     : location.pathname.startsWith('/market')
       ? 'market'
-      : null
+      : location.pathname.startsWith('/trade')
+        ? 'trade'
+        : null
 
   return (
     <VaultCartProvider profileId={me.id}>

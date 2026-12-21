@@ -1003,6 +1003,13 @@ export interface AppliedSticker {
   cost_basis_cents: number
 }
 
+export interface StickerPreview {
+  slot: number
+  sticker_sku: string
+  name: string
+  image: string
+}
+
 export interface InventoryItem {
   kind: 'stack' | 'instance' | string
   id: string
@@ -1028,6 +1035,7 @@ export interface InventoryItem {
   pattern_label: string | null
   pattern_tier: string | null
   stickers: AppliedSticker[]
+  sticker_previews?: StickerPreview[]
   locked: boolean
   lock_kind: string | null
   unlock_at_ms: number | null
@@ -2269,6 +2277,91 @@ export interface PartnerInventoryItem {
   sticker_count: number
   fvm_cents: number
   partner_value_cents: number
+  name?: string
+  base_name?: string
+  image?: string
+  category?: string
+  category_name?: string
+  rarity?: string
+  rarity_name?: string
+  rarity_color?: string
+  collection?: string | null
+  collection_name?: string | null
+  wear_name?: string | null
+  stickers?: StickerPreview[]
+  reference_price_cents?: number
+  discount_vs_reference_bps?: number
+  unlock_at_ms?: number | null
+}
+
+export type TradeSort =
+  | 'default'
+  | 'below_steam'
+  | 'price_to_steam_asc'
+  | 'price_asc'
+  | 'price_desc'
+  | 'float_asc'
+  | 'float_desc'
+  | 'stickers_desc'
+
+export interface TradeInventoryItem {
+  kind: 'instance' | 'stack' | string
+  instance_id: string | null
+  base_id: string
+  sku: string
+  qty: number
+  name: string
+  base_name: string
+  image: string
+  category: string
+  category_name: string
+  rarity: string
+  rarity_name: string
+  rarity_color: string
+  collection: string | null
+  collection_name: string | null
+  wear: string | null
+  wear_name: string | null
+  edition: string | null
+  pattern_tier: string | null
+  float_micro: number | null
+  stickers: StickerPreview[]
+  sticker_count: number
+  fvm_cents: number
+  reference_price_cents: number
+  partner_value_cents: number
+  discount_vs_reference_bps: number
+  below_steam: boolean
+  unlock_at_ms: number | null
+  locked: boolean
+}
+
+export interface TradeFacetCount {
+  id: string
+  name: string
+  count: number
+}
+
+export interface TradeFacets {
+  categories: TradeFacetCount[]
+  wears: TradeFacetCount[]
+  editions: TradeFacetCount[]
+  rarities: TradeFacetCount[]
+  collections: TradeFacetCount[]
+  pattern_tiers: TradeFacetCount[]
+  below_steam_count: number
+}
+
+export interface TradeItemsResponse {
+  partner: PartnerInfo
+  items: TradeInventoryItem[]
+  total: number
+  page: number
+  per_page: number
+  total_pages: number
+  facets: TradeFacets
+  revision: number
+  world_time_ms: number
 }
 
 export interface PartnerDetailResponse {
