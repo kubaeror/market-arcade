@@ -35,7 +35,7 @@ async fn market_facets_and_movers_are_public_and_stable() {
     assert_eq!(facets.json["total_skus"], 4108);
     assert_eq!(facets.json["catalog_version"], "1.0.0");
     let categories = facets.json["categories"].as_array().expect("categories");
-    assert_eq!(categories.len(), 10);
+    assert_eq!(categories.len(), 16);
     let rifles = categories
         .iter()
         .find(|row| row["id"] == "rifles")
@@ -58,7 +58,7 @@ async fn market_facets_and_movers_are_public_and_stable() {
     assert!(editions.iter().any(|row| row["name"] == "StatTrak™"));
     assert_eq!(
         facets.json["collections"].as_array().map(Vec::len),
-        Some(19)
+        Some(42)
     );
 
     // Fresh world has no 24h history: empty-safe response.

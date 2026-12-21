@@ -26,12 +26,13 @@ values are integer cents/bps/micros.
   Because 8,500 < Trade Desk give-side 9,000, buying from the desk and selling
   to Collector/Whale/FairValue/Generic is never profitable; Collector
   give-side premiums remain unchanged. R14/promo-aware guards are untouched.
-- **Trade Desk seed:** deterministic assortment is **109 total positions**:
-  **53 stackables** (stickers/cases/keys/collectibles) + **56 unique skin
-  variants** (knives/gloves/pistols/rifles/SMGs/heavy; varied
-  floats/editions/patterns, some with 1–4 real applied stickers whose seed
-  cost is added to cost basis, 4 trade-locked showcase instances) = **105
-  available + 4 locked** (expanded from the old 12 starter stacks). Fresh
+- **Trade Desk seed:** deterministic assortment is **307 total positions** at the current expanded
+  catalog: **251 stackables** (stickers/cases/keys/collectibles/charms/agents/
+  music kits/pins/patches/graffiti) + **56 unique skin variants**
+  (knives/gloves/pistols/rifles/SMGs/heavy; varied floats/editions/patterns,
+  some with 1–4 real applied stickers whose seed cost is added to cost basis,
+  4 trade-locked showcase instances) = **303 available + 4 locked** (expanded
+  from the old 12 starter stacks; stackable count follows catalog expansion). Fresh
   worlds seed it directly; legacy worlds backfill idempotently via
   `ensure_trade_desk_assortment` without resetting state, duplicating
   instances on retry after world time advances, or minting to profiles.

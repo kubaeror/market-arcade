@@ -33,11 +33,7 @@ fn fresh_trade_desk_has_rich_below_steam_book_and_previews() {
     let (world, alice) = setup();
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
     let page = query_trade_inventory(&world, &partner, Some(&alice), &query());
-    assert!(
-        page.total >= 60 && page.total <= 120,
-        "total {}",
-        page.total
-    );
+    assert!((250..=400).contains(&page.total), "total {}", page.total);
     let facets = &page.facets;
     assert!(
         facets.categories.len() >= 8,
@@ -56,7 +52,7 @@ fn fresh_trade_desk_has_rich_below_steam_book_and_previews() {
     assert!(!stickered.stickers[0].image.is_empty());
     assert!(!stickered.name.is_empty());
     assert_eq!(stickered.stickers.len(), stickered.sticker_count);
-    // Below-Steam pricing: partner gives 9,700 bps of FVM vs reference.
+    // Below-Steam pricing: partner gives 9,000 bps of FVM vs reference.
     let below = query_trade_inventory(
         &world,
         &partner,
@@ -381,10 +377,6 @@ fn trade_desk_pricing_is_all_in_below_steam_on_fresh_world() {
         )
         .expect("preview");
     assert_eq!(preview.decision, engine::exchange::PartnerDecision::Accept);
-    let all_in = preview
-        .profile_required_vault_cents
-        .saturating_sub(preview.partner_topup_cents)
-        .max(preview.profile_topup_cents);
     // Cheapest acceptance is topup + commission; re-preview at exact margin topup.
     let cheapest_topup =
         engine::valuation::mul_div_sat(preview.partner_gives_value_cents, 10_100, 10_000);
@@ -402,7 +394,6 @@ fn trade_desk_pricing_is_all_in_below_steam_on_fresh_world() {
     assert_eq!(preview2.decision, engine::exchange::PartnerDecision::Accept);
     let cost = preview2.profile_topup_cents + preview2.commission_cents;
     assert!(cost < reference, "all-in {cost} < reference {reference}");
-    let _ = all_in;
 }
 
 #[test]

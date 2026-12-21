@@ -37,7 +37,7 @@ fn assert_bootstrap_body(bootstrap: &Value) {
     assert_eq!(bootstrap["catalog_counts"]["skus"], 4108);
     assert_eq!(bootstrap["content_counts"]["contacts"], 12);
     assert_eq!(bootstrap["content_counts"]["quests"], 271);
-    assert_eq!(bootstrap["categories"].as_array().map(Vec::len), Some(10));
+    assert_eq!(bootstrap["categories"].as_array().map(Vec::len), Some(16));
     assert_eq!(bootstrap["difficulties"].as_array().map(Vec::len), Some(3));
     let casual = &bootstrap["difficulties"][0];
     assert_eq!(casual["id"], "casual");

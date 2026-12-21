@@ -122,7 +122,7 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
 
     let intake = get(&app, "/api/vault/intake").await;
     assert_eq!(intake.status, StatusCode::OK);
-    assert_eq!(intake.json["categories"].as_array().map(Vec::len), Some(10));
+    assert_eq!(intake.json["categories"].as_array().map(Vec::len), Some(16));
     assert_eq!(intake.json["total"], 4108);
     assert!(intake.json["user_quota"].is_null());
     let promos = get(&app, "/api/vault/promos").await;

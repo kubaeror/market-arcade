@@ -1272,7 +1272,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "edition": null,
       "kind": "stackable",
       "stackable": true,
-      "image": "sticker-34.png",
+      "image": "sticker-34.webp",
       "liquidity_tier": "high",
       "tags": ["stickers", "rarity_common", "stackable"],
       "provenance_class": "none",
@@ -1300,7 +1300,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
   "total": 4108,
   "page": 1,
   "per_page": 24,
-  "total_pages": 52,
+  "total_pages": 172,
   "revision": 12,
   "world_time_ms": 1766210000000
 }
@@ -1328,7 +1328,7 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
       "name": "AK-47 | Black Laminate (Factory New)",
       "wear": "fn",
       "edition": "normal",
-      "image": "skin-24736fc09703.png",
+      "image": "skin-24736fc09703.webp",
       "seed_price_cents": 143,
       "reference_price_cents": 143,
       "fvm_cents": 143,
@@ -1863,11 +1863,10 @@ include viewer-scoped fields.
   owns the Exchange Trade Desk assortment, and `vault_treasury` accounts for
   the shared house reserve. Seeded initial stock is deterministic from the
   world seed: 1–6 unique instances per skin variant and 10–60 units per
-  stackable SKU, plus the rich deterministic Trade Desk assortment (109 total
-  positions: 53 stackables + 56 unique variants; 105 immediately available and
+  stackable SKU, plus the rich deterministic Trade Desk assortment (307 total
+  positions: 251 stackables + 56 unique variants; 303 immediately available and
   4 trade-locked showcase instances; legacy worlds backfilled idempotently).
-  The
-  initial category caps in `config.json` are calibrated to the curated catalog
+  The initial category caps in `config.json` are calibrated to the curated catalog
   variant counts so the storefront starts open rather than immediately FULL.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
@@ -2005,7 +2004,7 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "edition": null,
     "kind": "stackable",
     "stackable": true,
-    "image": "sticker-34.png",
+    "image": "sticker-34.webp",
     "liquidity_tier": "high",
     "tags": ["stickers"],
     "provenance_class": "none",
@@ -2031,7 +2030,7 @@ validated against the catalog — empty, blank-token or unknown categories retur
   "total": 4108,
   "page": 1,
   "per_page": 24,
-  "total_pages": 52,
+  "total_pages": 172,
   "revision": 12,
   "world_time_ms": 1766210000000
 }
@@ -2247,7 +2246,7 @@ sale), `sale_price_cents` (real promo sale), `discount_bps`, `promo_id`,
     "category": "stickers", "collection": null, "categories": ["stickers"], "collections": [],
     "stock_total": 132, "stock_left": 128, "featured_skus": ["sticker-34_stack"],
     "items": [{"sku": "sticker-34_stack", "base_id": "sticker-34", "name": "Sticker | ...",
-      "image": "sticker-34.png", "reference_price_cents": 99, "price_cents": 115,
+      "image": "sticker-34.webp", "reference_price_cents": 99, "price_cents": 115,
       "sale_price_cents": 48, "discount_bps": 5151, "promo_id": "promo_00000001",
       "promo_discount_bps": 5151, "stock_units": 12, "promo_remaining": 12}],
     "boom_kinds": ["sticker_boom"]
@@ -2339,7 +2338,7 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
     "base_id": "sticker-34",
     "name": "Sticker | ...",
     "base_name": "Sticker | ...",
-    "image": "sticker-34.png",
+    "image": "sticker-34.webp",
     "category": "stickers",
     "category_name": "Stickers",
     "rarity": "rarity_rare",
@@ -2406,7 +2405,7 @@ unique instance entries include float/wear/pattern/stickers/provenance and
 certificate fields. `stickers` keeps the raw `AppliedSticker[]` contract
 (`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
 `sticker_previews` adds display previews
-`[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.png" }]`
+`[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
 (empty for stacks) so Trade/Inventory cards render sticker thumbnails without
 N+1 lookups. Container stacks include key SKU, owned matching keys, available
 opens and EV per open. Lockers are not restrictions: moving items never
@@ -2687,13 +2686,12 @@ rejected; the daily cap resets per game day.
 
 - **Category cap calibration:** Task 3's initial category `max_units` anchors
   were much smaller than the deterministic initial stock produced by the
-  1–6-per-variant / 10–60-per-stackable seeding rule across the curated 1 233
-  SKUs (for example 40 knife units vs. 225 seeded knife units), which made
-  every category FULL on world creation. Config generation was updated to
-  calibrated unit caps (knives 320, gloves 190, rifles 2 200, pistols 1 000,
-  SMGs 1 100, heavy 650, stickers 1 100, cases/capsules 750, keys 450,
-  collectibles 400; FVM/share caps and `max_lockers`/rule semantics unchanged)
-  so initial intake is open while flood/category caps still trigger.
+  1–6-per-variant / 10–60-per-stackable seeding rule across the curated 4 108
+  SKUs across 16 categories, which made categories FULL on world creation.
+  Config generation was updated to calibrated unit/FVM/share caps for every
+  category in `data/content/config.json` (see `docs/CONTENT.md`; FVM/share caps
+  and `max_lockers`/rule semantics unchanged) so initial intake is open while
+  flood/category caps still trigger.
 - **Curated Covert trade-up collection fallback:** knife/glove base items in
   the curated catalog carry no collection id; Covert contracts use the shared
   knife/glove pool when all blade/glove bases lack collection metadata, while
@@ -2988,8 +2986,8 @@ from the desk and selling to Collector/Whale/FairValue/Generic cannot yield a
 guaranteed arbitrage profit; give-side premium pricing is unchanged. All
 partner/desk inventory and finite accounts — including `bot_sniper` — are
 seeded at world initialization and listed by the partners endpoint. The Trade
-Desk inventory is a rich deterministic 109-position assortment (53 stackables
-+ 56 unique variants = 105 available + 4 locked; see
+Desk inventory is a rich deterministic 307-position assortment (251 stackables
++ 56 unique variants = 303 available + 4 locked; see
 `/api/exchange/trade/items`).
 
 - `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
@@ -3029,11 +3027,12 @@ Desk inventory is a rich deterministic 109-position assortment (53 stackables
   positions; `lock=any` includes disabled locked cards (preview/create still
   reject locked selections). Invalid sort/param returns `400 invalid_request`
   (`invalid_request` code); unknown partner `404 partner_not_found`. The
-  deterministic Trade Desk seed/backfill stocks **109 positions** across all
-  categories: 53 stackables (stickers, cases/capsules, keys, collectibles) +
-  56 unique variants (52 unlocked + 4 locked showcase instances; some with
-  1–4 applied stickers and cost-basis-accounted seed stickers), i.e. **105
-  available + 4 locked**. Legacy worlds are backfilled idempotently without
+  deterministic Trade Desk seed/backfill stocks **307 positions** across all
+  current catalog categories: 251 stackables (stickers, cases/capsules, keys,
+  collectibles, charms, agents, music kits, pins, patches, graffiti) + 56 unique
+  variants (52 unlocked + 4 locked showcase instances; some with 1–4 applied
+  stickers and cost-basis-accounted seed stickers), i.e. **303 available + 4
+  locked** (counts grow with new stackable catalog SKUs). Legacy worlds are backfilled idempotently without
   resetting state, duplicating items, or minting to profiles; hydration
   propagates seed errors instead of ignoring them.
 - `POST /api/exchange/preview` — auth. Body `ExchangeOfferRequest`:

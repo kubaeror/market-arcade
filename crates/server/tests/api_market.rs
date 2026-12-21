@@ -54,7 +54,7 @@ async fn public_market_catalog_reads_filters_and_errors() {
     assert_eq!(items.json["total"], 4108);
     assert_eq!(items.json["page"], 1);
     assert_eq!(items.json["per_page"], 24);
-    assert_eq!(items.json["total_pages"], 52);
+    assert_eq!(items.json["total_pages"], 172);
     assert_eq!(items.json["items"].as_array().map(Vec::len), Some(24));
     let first = &items.json["items"][0];
     assert!(first["sku"].is_string());
@@ -88,7 +88,7 @@ async fn public_market_catalog_reads_filters_and_errors() {
         .expect("sticker sku present");
     assert_eq!(stack["category_name"], "Stickers");
     assert_eq!(stack["stackable"], true);
-    assert!(stack["image"].as_str().is_some_and(|s| s.ends_with("png")));
+    assert!(stack["image"].as_str().is_some_and(|s| s.ends_with("webp")));
 
     let detail = get(&app, &format!("/api/market/items/{UNIQUE}")).await;
     assert_eq!(detail.status, StatusCode::OK);
