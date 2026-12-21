@@ -77,7 +77,7 @@ values are integer cents/bps/micros.
 ## Faza 4 immersion refresh (short harness, seed 730, 1 game day / 288 ticks)
 
 Command: `cargo run --locked -p importer -- harness --data-dir data`
-(debug, `total_ms=43 698`; all invariants pass — non-negative profile/venue/bot
+(debug, `total_ms=38 692`; all invariants pass — non-negative profile/venue/bot
 balances, bot budgets, buyback guard, promo-aware caps and Quiet off-tape
 privacy). Faza 4 adds 2 flash event kinds (`armory_drop`, `vault_flash_sale`),
 2 boom templates (`charm_agent_boom`, `rifle_meta_boom`), 4 hero campaign
@@ -87,13 +87,18 @@ Campaign/event promo creation is bounded by the global promo cap and clearance
 cap, and hero campaign templates skip SKUs already in Vault `FULL` intake so
 they remain purchasable/buyback-eligible. Bounded moves remain: booms keep the
 same climb/unwind caps, flash events keep clamped reference shocks, and daily
-streaks award cosmetic titles only (no cash stipend).
+streaks award cosmetic titles only (no cash stipend). Fix round 1 also keeps
+public SSE notification frames redacted to generic invalidation hints (private
+inbox via `/api/me`), caps price-alert rules at 60/profile, prunes bounded
+idempotency sets, and adds deterministic autonomous incoming partner offers
+(one per profile/day, ≤8/tick) with no new money creation paths; public
+broadcast and notification caps remain bounded on long worlds/catch-up.
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 6 739 | 7 431 | 7 536 |
-| `catchup_7d_est_ms` | 47 173 | 52 017 | 52 752 |
-| `snapshot_bytes` | 19 104 685 | 19 364 662 | 19 457 576 |
+| `sim_ms` | 5 909 | 6 506 | 6 900 |
+| `catchup_7d_est_ms` | 41 363 | 45 542 | 48 300 |
+| `snapshot_bytes` | 19 105 501 | 19 364 975 | 19 458 195 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
 | `realized_profit_cents` | 16 | 2 | -11 |
 | `net_worth_cents` (excl. fixture) | 198 752 | 68 677 | 18 597 |

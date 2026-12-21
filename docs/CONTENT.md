@@ -370,9 +370,11 @@ window length and must be positive.
 `whale_liquidation`, `trade_up_craze`, `market_panic`, `relief_rally`,
 `bankruptcy_wave`, `wholesale_shock`, `quiet_desk_expose`, `armory_reveal`,
 `vault_awards`, `vault_anniversary`, `armory_drop`, `vault_flash_sale`.
-`armory_drop` lifts attention and demand for live Armory rotation offer
-categories; `vault_flash_sale` creates bounded short storefront promos on
-selected stocked SKUs and links them into the event's `promo_ids`.
+`armory_drop` spotlights the live Armory rotation: it lifts attention and
+demand for the categories of currently offered rotation SKUs (it does not mint
+new offers); `vault_flash_sale` creates bounded short storefront promos on
+selected stocked SKUs (respecting global/clearance promo caps) and links them
+into the event's `promo_ids`.
 
 Duration semantics: every flash template carries `duration_range_ms`
 `[min_ms, max_ms]` with `0 < min_ms < max_ms`; the director rolls a concrete
@@ -473,7 +475,10 @@ one bust template.
   action kinds (`container_open`, `container_open_batch`, `armory_pass`,
   `armory_redeem`, `armory_rotation`, `lot_sold`, `big_print`,
   `market_comment`, `firm_bankrupt`, `record_break`) or event kinds
-  (including `armory_drop` and `vault_flash_sale`). 13 committed templates.
+  (including `armory_drop` and `vault_flash_sale`, published as event wires on
+  event start). 13 committed templates. `head_boom`,
+  `head_rumor_verdict` and `head_vault_today` are rendered by boom articles,
+  rumor verdict articles and daily recap cards respectively.
 - `news.headline_templates`: sections `movers`, `whale_watch`, `calendar`,
   `rumor_mill`, `in_the_vault`, `market_pulse`.
 - `news.gazette_sections`: Cover Story, Biggest Prints, Firm Reports,

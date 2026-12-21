@@ -40,12 +40,15 @@ controller performs the external GitHub push and Coolify deployment at
   flash/macro activity every game day alongside the 6-hour boom cadence and
   4–6 rotating hero campaigns (no operator required, catch-up/restart safe,
   legacy hydration backfills templates/campaigns without reset). Profile price
-  target alerts (above/below, idempotent per crossing), promo/boom/event start
-  alerts, trade-lock/auction-ending/incoming-offer notifications, daily
+  target alerts (above/below, idempotent per crossing, capped at 60/profile),
+  promo/boom/event start alerts, trade-lock/auction-ending/incoming-offer
+  notifications (including deterministic autonomous partner offers), daily
   market recap cards (Newsroom + Offline Report), cosmetic check-in streak
   titles, public profile/showcase endpoint, guided replayable first-steps
   tour, notification unread filters/deep links, command-palette recents +
-  shortcuts and reduced-motion-aware live price flash.
+  shortcuts and reduced-motion-aware live price flash. Public SSE
+  `notification` frames carry only generic invalidation hints; private inbox
+  content stays behind authenticated `/api/me`.
 - Curated real CS2 catalog under `data/` (550 base items across 16 categories,
   4,108 SKUs, 29 containers with explicit 10,000-bps drop tables, cached WebP images) and the
   full content data pack (config anchors, 12 contacts / 60 perks, 271 quest
@@ -101,8 +104,9 @@ controller performs the external GitHub push and Coolify deployment at
   optimistic revision checks and migrations via SQLx; bounded history windows
   keep snapshots compact.
 - **REST + SSE:** REST mutations/queries plus SSE `/api/events` carrying
-  revision/tick/session/notification/catch-up events; clients refresh through
-  TanStack Query and poll `/api/world/status` while catching up.
+  revision/tick/session/redacted-notification/catch-up events; clients
+  refresh through TanStack Query and poll `/api/world/status` while catching
+  up.
 - **Rust workspace:** `domain` (pure types/config/schemas, zero I/O), `engine`
   (pure deterministic game systems), `persistence` (Postgres snapshot store and
   migrations), `server` (Axum REST/SSE, sessions, operator CLI, test helpers),

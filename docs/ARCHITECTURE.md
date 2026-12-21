@@ -298,22 +298,33 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   deterministic flash event — or a macro policy with 25% chance when free —
   on every game day with no flash/macro start yet. Flash/macro/boom/promo
   starts push bounded `event_started` / `boom_started` / `boom_bust_started` /
-  `promo_started` profile notifications (suppressed on legacy hydration and
-  manual/test triggers); `GET /api/events` also emits tick-time `notification`
-  frames. Watchlists gain user-set `price_alerts` (above/below targets, once
-  per crossing with re-arm, idempotent per tick, bounded ≤12 alerts/profile/
-  tick); auction/liquidation lots alert owners/watchers/active bidders once in
-  the final 30 game minutes (`lots.ending_notified`); incoming Exchange offers
-  notify the profile. Session selects record a daily check-in streak
-  (`login_streak_days` / `best_login_streak_days` / `last_login_day`, cosmetic
-  titles at 7/30 days, no cash stipend). Day boundaries write bounded
-  `daily_recaps` (14) surfaced via `/api/calendar`, the Newsroom recap card and
-  Offline Reports. `GET /api/profiles/{id}/public` exposes a public profile/
-  showcase (titles, live stats, cosmetic showcase, recent public tape prints
-  only). Legacy hydration refreshes stale event templates and titles/backfills
-  campaigns/boom without bumping the row revision or bursting notifications.
-  Web adds price-alert controls, notification unread/filter improvements,
-  deep links, a dismissible/replayable first-steps tour, command-palette
+  `promo_started` profile notifications at most once per profile/kind/game day
+  (suppressed on legacy hydration and `manual`/`test` triggers); scheduled
+  `major`/`content_update` starts notify from the schedule path too. Public
+  `GET /api/events` emits only generic `notification` invalidation frames
+  (`{type, revision, world_time_ms}`); private titles/messages stay behind
+  authenticated `/api/me`. Watchlists gain user-set `price_alerts` (above/below
+  targets, once per crossing with re-arm, idempotent per tick, capped at 60
+  rules/profile matching the tick scan, bounded ≤12 alerts/profile/tick);
+  auction/liquidation lots alert owners/watchers/active bidders once in the
+  final 30 game minutes (`lots.ending_notified`, pruned to live lots and
+  capped per profile/tick); incoming Exchange offers notify the profile on
+  both manual PvP offers and a deterministic autonomous midday partner-offer
+  hook (one per profile/day, ≤8 offers/tick, idempotent per offer id).
+  `campaign_start_notified` is pruned to retained campaigns. Event starts
+  publish their event-kind wires and use `head_boom` / `head_rumor_verdict` /
+  `head_vault_today` in newsroom/recap generation. The deterministic tick
+  pipeline records the daily check-in streak (`login_streak_days` /
+  `best_login_streak_days` / `last_login_day`, cosmetic titles at 7/30 days,
+  no cash stipend; first-ever check-in silent). Day boundaries write bounded
+  `daily_recaps` (14, with `top_mover_name`) surfaced via `/api/calendar`,
+  the Newsroom recap card and Offline Reports. `GET /api/profiles/{id}/public`
+  exposes a public profile/showcase (titles, live stats, cosmetic showcase,
+  recent public tape prints only). Legacy hydration refreshes stale event
+  templates and titles/backfills campaigns/boom without bumping the row
+  revision or bursting notifications. Web adds price-alert controls,
+  notification Alerts/unread filters and deep links, a dismissible/replayable
+  first-steps tour (launched from onboarding/Profile menu), command-palette
   recents + shortcuts cheat-sheet and reduced-motion-aware price flash.
 - **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
   whose Vault buyback quote is capped at `floor(purchase_basis × (1 −

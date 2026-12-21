@@ -490,7 +490,10 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   voucher code strings (debug request spans redact the operator revoke code
   path). Voucher codes are returned only to the authenticated operator API
   caller/Control Room and redeemer HTTP response, and are never broadcast in
-  public SSE events or stored in profile notification/journal text. Coolify
+  public SSE events or stored in profile notification/journal text. Public
+  `/api/events` notification frames are generic invalidation hints only (no
+  private title/message/target/item content); private inbox data is fetched
+  through authenticated `/api/me`. Coolify
   build/deploy logs may show env variable names but not values.
 - **Shared Coolify host:** resource limits and log rotation in
   `compose.coolify.yaml` keep `api`/`db`/`web` bounded alongside other
