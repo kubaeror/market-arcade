@@ -18,7 +18,7 @@ use crate::error::ApiError;
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
-use super::read_list::{CatalogIndex, summary_for};
+use super::read_list::{CatalogIndex, cheapest_asks_by_sku, summary_for};
 
 /// `GET /api/market/items/{sku}` — full item detail with variants, stats and
 /// recent public prints.
@@ -37,7 +37,9 @@ pub async fn item_detail(
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let index = CatalogIndex::new(&state.catalog);
-    let item = summary_for(&index, &world, sku, viewer.as_deref())?;
+    let cheapest_asks = cheapest_asks_by_sku(&world);
+    let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
+    let item = summary_for(&index, &world, sku, viewer.as_deref(), cheapest_ask)?;
     let quote = world
         .quote(&sku.id, viewer.as_deref())
         .map_err(ApiError::from)?;

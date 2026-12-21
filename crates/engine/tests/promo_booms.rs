@@ -221,6 +221,7 @@ fn campaign_rotation_countdown_determinism_and_deals_rows() {
     assert!(sections.iter().any(|s| s.id == "best_deals"));
     assert!(sections.iter().any(|s| s.id == "knives_gloves"));
     assert!(sections.iter().any(|s| s.id == "stickers"));
+    assert!(sections.iter().any(|s| s.id == "cases_capsules"));
     assert!(sections.iter().any(|s| s.id == "under_5"));
     for section in &sections {
         assert!(section.items.len() <= 5);
@@ -267,11 +268,57 @@ fn campaign_rotation_countdown_determinism_and_deals_rows() {
             .iter()
             .all(|item| item.category == "stickers")
     );
+    assert!(stickers.cta.link.contains("category=stickers"));
+    assert!(stickers.cta.filter.category.as_deref() == Some("stickers"));
+    let cases = sections
+        .iter()
+        .find(|s| s.id == "cases_capsules")
+        .expect("cases row");
+    assert!(
+        cases
+            .items
+            .iter()
+            .all(|item| item.category == "cases_capsules")
+    );
+    assert!(cases.cta.link.contains("category=cases_capsules"));
+    assert!(cases.cta.filter.category.as_deref() == Some("cases_capsules"));
+    let knives_row = sections
+        .iter()
+        .find(|s| s.id == "knives_gloves")
+        .expect("knives row");
+    assert!(knives_row.cta.link.contains("categories=knives,gloves"));
+    assert_eq!(
+        knives_row.cta.filter.categories,
+        vec!["knives".to_string(), "gloves".to_string()]
+    );
+    let ceiling_dollars: i64 = knives_row
+        .title
+        .strip_prefix("Knives below $")
+        .expect("knives title prefix")
+        .parse()
+        .expect("knives ceiling dollars");
+    assert!(ceiling_dollars > 0);
+    assert!(
+        knives_row
+            .items
+            .iter()
+            .all(|item| item.sale_price_cents < ceiling_dollars * 100),
+        "title ceiling must be strictly above every returned knife/glove price"
+    );
+    if let Some(max_cents) = knives_row
+        .items
+        .iter()
+        .map(|item| item.sale_price_cents)
+        .max()
+    {
+        assert_eq!(ceiling_dollars, max_cents / 100 + 1);
+    }
     let under = sections
         .iter()
         .find(|s| s.id == "under_5")
         .expect("under 5 row");
     assert!(under.items.iter().all(|item| item.sale_price_cents <= 500));
+    assert!(!under.cta.link.contains("category="));
 }
 
 #[test]

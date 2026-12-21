@@ -8,7 +8,7 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use domain::catalog::{BaseItem, Catalog, Category, Collection, Rarity, Sku};
 use engine::items::stickers::sticker_previews_for_instance;
-use engine::market::OrderSide;
+use engine::market::{Order, OrderSide};
 use engine::valuation::mul_div_sat;
 use engine::world::World;
 
@@ -51,11 +51,42 @@ impl<'a> CatalogIndex<'a> {
     }
 }
 
+/// Precomputes the cheapest open ask order per SKU in one pass over the book.
+/// `summary_for` then derives card previews from this map instead of rescanning
+/// all orders for every catalog row.
+pub(super) fn cheapest_asks_by_sku(world: &World) -> BTreeMap<&str, &Order> {
+    let mut cheapest: BTreeMap<&str, &Order> = BTreeMap::new();
+    for order in world.market.orders.values() {
+        if order.side != OrderSide::Sell
+            || !order.status.is_open()
+            || order.remaining_qty == 0
+            || order.price_cents.is_none()
+        {
+            continue;
+        }
+        cheapest
+            .entry(order.sku.as_str())
+            .and_modify(|current| {
+                let better = order
+                    .price_cents
+                    .cmp(&current.price_cents)
+                    .then_with(|| order.seq.cmp(&current.seq))
+                    .is_lt();
+                if better {
+                    *current = order;
+                }
+            })
+            .or_insert(order);
+    }
+    cheapest
+}
+
 pub(super) fn summary_for(
     index: &CatalogIndex<'_>,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
+    cheapest_ask: Option<&Order>,
 ) -> Result<MarketItemSummary, ApiError> {
     let quote = world.quote(&sku.id, viewer).map_err(ApiError::from)?;
     let base = index.bases.get(sku.base_id.as_str());
@@ -77,22 +108,6 @@ pub(super) fn summary_for(
             None
         }
     });
-    let cheapest_ask = world
-        .market
-        .orders
-        .values()
-        .filter(|order| {
-            order.sku == sku.id
-                && order.side == OrderSide::Sell
-                && order.status.is_open()
-                && order.remaining_qty > 0
-                && order.price_cents.is_some()
-        })
-        .min_by(|a, b| {
-            a.price_cents
-                .cmp(&b.price_cents)
-                .then_with(|| a.seq.cmp(&b.seq))
-        });
     let preview_instance = cheapest_ask
         .and_then(|order| order.escrow.instance_ids.first())
         .and_then(|instance_id| world.inventory.instances.get(instance_id));
@@ -414,12 +429,14 @@ pub(super) async fn list_items(
     let viewer = optional_viewer(&state, &headers, &world);
     let index = CatalogIndex::new(&state.catalog);
     let newest_listed = newest_listed_by_sku(&world);
+    let cheapest_asks = cheapest_asks_by_sku(&world);
     let mut rows: Vec<(MarketItemSummary, i64)> = Vec::new();
     for sku in &state.catalog.skus {
         if !static_filters_match(&index, sku, &filters) {
             continue;
         }
-        let summary = summary_for(&index, &world, sku, viewer.as_deref())?;
+        let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
+        let summary = summary_for(&index, &world, sku, viewer.as_deref(), cheapest_ask)?;
         if !summary_filters_match(&summary, &filters) {
             continue;
         }

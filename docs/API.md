@@ -2298,18 +2298,23 @@ Public CS.MONEY-style deals rows/carousels for the storefront, evaluated at
 effective projected idle time. Query: `limit` per section (default 8, clamp
 1–20). **200 OK**: `sections` (one `DealSectionView` per active hero campaign
 with id `campaign:<id>` plus generic rows `best_deals`, `knives_gloves`,
-`stickers`, `under_5`), top-level `total` (number of sections returned),
-`revision`, `world_time_ms` (effective projected time). Every section carries
-`id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`, `gradient`,
-`campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own `total`
-(number of matching items in that section before `limit` truncation). Only
-real discounted stock is returned (`stock_units > 0` and
+`stickers`, `cases_capsules`, `under_5`), top-level `total` (number of sections
+returned), `revision`, `world_time_ms` (effective projected time). Every
+section carries `id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`,
+`gradient`, `campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own
+`total` (number of matching items in that section before `limit` truncation).
+Only real discounted stock is returned (`stock_units > 0` and
 `sale_price_cents < reference_price_cents`, scanning each SKU with one quote).
 Campaign rows delegate to the active campaign items. Generic rows resolve the
 active promo per SKU: `best_deals` contains only rows with an active promo
-(`promo_id` set), while `knives_gloves`/`stickers`/`under_5` include any real
-discount and carry active promo metadata (`promo_id`, `promo_discount_bps`,
-`promo_remaining`) when the SKU is on promo.
+(`promo_id` set), while `knives_gloves`/`stickers`/`cases_capsules`/`under_5`
+include any real discount and carry active promo metadata (`promo_id`,
+`promo_discount_bps`, `promo_remaining`) when the SKU is on promo. CTA links
+start from `/vault?promo_only=true&sort=<sort>` and append the row's
+`category=<id>` (or `categories=<id,id>` for the knives/gloves row) so “See
+all” preserves the same category scope as `cta.filter`. The `knives_gloves`
+title is `Knives below $X` where `X` is the whole-dollar ceiling strictly above
+the priciest returned knife/glove sale price (fallback `$150` when empty).
 **Errors:** `400 invalid_request` for malformed `limit`.
 
 ### Sticker / category booms (Batch P)

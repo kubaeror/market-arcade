@@ -144,6 +144,12 @@ impl World {
                    sort: &str,
                    items: Vec<CampaignItemView>| {
             let total = items.len();
+            let mut link = format!("/vault?promo_only=true&sort={sort}");
+            if let Some(category_id) = &category {
+                link.push_str(&format!("&category={category_id}"));
+            } else if !categories.is_empty() {
+                link.push_str(&format!("&categories={}", categories.join(",")));
+            }
             DealSectionView {
                 id: id.to_string(),
                 title: title.to_string(),
@@ -156,7 +162,7 @@ impl World {
                 campaign_id: None,
                 cta: CampaignCtaView {
                     label: "View all".to_string(),
-                    link: format!("/vault?promo_only=true&sort={sort}"),
+                    link,
                     filter: CampaignFilterView {
                         categories: categories.clone(),
                         category,
@@ -195,12 +201,15 @@ impl World {
             .filter(|item| matches!(item.category.as_str(), "knives" | "gloves"))
             .cloned()
             .collect();
-        let knife_ceiling_cents = knives
+        // Strictly above the priciest returned knife/glove so the "below $X"
+        // wording never includes an item priced exactly at the stated ceiling
+        // (and cents never round down into an off-by-one ceiling).
+        let knife_ceiling_dollars = knives
             .iter()
             .map(|item| item.sale_price_cents)
             .max()
-            .map_or(150_00, |max| max.saturating_add(99) / 100 * 100);
-        let knives_title = format!("Knives below ${}", knife_ceiling_cents / 100);
+            .map_or(150, |max| max / 100 + 1);
+        let knives_title = format!("Knives below ${knife_ceiling_dollars}");
         sections.push(row(
             "knives_gloves",
             &knives_title,
