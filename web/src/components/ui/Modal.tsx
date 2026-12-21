@@ -20,6 +20,8 @@ export interface ModalProps {
   open: boolean
   onClose: () => void
   title?: ReactNode
+  /** Accessible name when no visible `title` is rendered. */
+  ariaLabel?: string
   description?: ReactNode
   children: ReactNode
   footer?: ReactNode
@@ -35,6 +37,7 @@ export function Modal({
   open,
   onClose,
   title,
+  ariaLabel,
   description,
   children,
   footer,
@@ -65,6 +68,7 @@ export function Modal({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        aria-label={title ? undefined : ariaLabel}
         aria-labelledby={title ? titleId : undefined}
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}

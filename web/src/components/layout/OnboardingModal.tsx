@@ -20,6 +20,7 @@ export function OnboardingModal({
       onClose={onClose}
       size="lg"
       title={null}
+      ariaLabel="Welcome to VAULT730 onboarding"
       hideClose
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -102,10 +103,11 @@ export function OnboardingModal({
 
         <div className="rounded-card border border-line bg-bg/50 px-4 py-3 text-xs leading-relaxed text-text3">
           <strong className="text-text2">First steps:</strong> check the Market for discounted
-          asks, place a limit bid, open the Daily Contracts, trade world outcomes on Vault
-          Predictions and say hello to Mara Voss at the Liquidity Desk. Credit / Lombard, the
-          Newsroom, Office and Screener are all one click away from your avatar menu. You can
-          reopen this guide or switch profiles at any time.
+          asks, place a limit bid, open the Daily Contracts and job board under Quests, trade world
+          outcomes on Vault Predictions and say hello to Mara Voss at the Liquidity Desk. The
+          category rail and ticker stay above every storefront page; your live Market and Vault
+          balances sit in the top bar. Reopen this guide from the profile menu at any time, or
+          switch profiles when you want to try another difficulty.
         </div>
       </div>
     </Modal>

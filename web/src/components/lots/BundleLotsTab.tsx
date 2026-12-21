@@ -139,7 +139,7 @@ export function BundleLotsTab({
           description={
             debouncedSearch
               ? 'Try a different SKU, title or clear the search and status filters.'
-              : 'Bundle any mix of unlocked items into a whole-lot buy-now listing. Bots and other profiles can buy the entire bundle at once.'
+              : 'Fresh worlds start with no lots — other profiles and firms create bundle lots as the world ticks. Bundle any mix of your unlocked items into a whole-lot buy-now listing, or create the first lot now.'
           }
           action={
             debouncedSearch ? (

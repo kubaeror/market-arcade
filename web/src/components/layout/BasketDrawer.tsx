@@ -34,6 +34,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
   const [stopOnFailure, setStopOnFailure] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [previewResult, setPreviewResult] = useState<BasketPreviewResponse | null>(null)
+  const [previewFor, setPreviewFor] = useState<string | null>(null)
   const [executeResult, setExecuteResult] = useState<BasketExecuteResponse | null>(null)
   const [resultMeta, setResultMeta] = useState<Array<{ name: string; description: string }>>([])
   const queryClient = useQueryClient()
@@ -42,6 +43,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => {
     if (!open) {
       setPreviewResult(null)
+      setPreviewFor(null)
       setExecuteResult(null)
       setResultMeta([])
       setConfirmOpen(false)
@@ -52,6 +54,9 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
     stop_on_failure: stopOnFailure,
     legs: basket.items.map((item): BasketLeg => cleanBasketLeg(item.leg)),
   })
+  const requestSignature = JSON.stringify(buildRequest())
+  // A preview only describes the exact current legs + Stop-on-failure setting.
+  const activePreview = previewFor === requestSignature ? previewResult : null
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.market.myOrdersPrefix })
@@ -63,9 +68,13 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
   }
 
   const preview = useMutation({
-    mutationFn: () => marketApi.previewBasket(buildRequest()),
-    onSuccess: (data) => {
+    mutationFn: (signature: string) => {
+      void signature
+      return marketApi.previewBasket(buildRequest())
+    },
+    onSuccess: (data, signature) => {
       setPreviewResult(data)
+      setPreviewFor(signature)
       setExecuteResult(null)
       if (data.all_ok) {
         toast.success(`All ${data.legs.length} leg(s) would execute.`, 'Basket preview ready')
@@ -78,6 +87,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
     },
     onError: (error) => {
       setPreviewResult(null)
+      setPreviewFor(null)
       toast.error(isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error), 'Preview failed')
     },
   })
@@ -159,7 +169,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                 fullWidth
                 loading={preview.isPending}
                 disabled={basket.count === 0 || pending}
-                onClick={() => preview.mutate()}
+                onClick={() => preview.mutate(requestSignature)}
                 leftIcon={<ListChecks className="size-4" />}
               >
                 Preview
@@ -180,7 +190,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
       >
         {preview.isError && (
           <div className="mb-3">
-            <InlineError error={preview.error} onRetry={() => preview.mutate()} />
+            <InlineError error={preview.error} onRetry={() => preview.mutate(requestSignature)} />
           </div>
         )}
 
@@ -215,7 +225,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
             )}
 
             {basket.items.map((item, index) => {
-              const legPreview = previewResult?.legs.find((leg) => leg.index === index)
+              const legPreview = activePreview?.legs.find((leg) => leg.index === index)
               const legResult = executeResult?.legs.find((leg) => leg.index === index)
               return (
                 <div
@@ -340,22 +350,22 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
               )
             })}
 
-            {previewResult && (
+            {activePreview && (
               <div className="rounded-card border border-cyan/25 bg-cyan/[0.04] p-3 text-xs">
                 <p className="micro-label mb-2 flex items-center gap-1.5 text-cyan">
                   <ListChecks className="size-3.5" aria-hidden /> Sequential preview
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <Metric label="Est. cost" value={formatUsd(previewResult.total_estimated_cost_cents)} />
-                  <Metric label="Est. proceeds" value={formatUsd(previewResult.total_estimated_proceeds_cents)} />
-                  <Metric label="Fees" value={formatUsd(previewResult.total_fees_cents)} />
+                  <Metric label="Est. cost" value={formatUsd(activePreview.total_estimated_cost_cents)} />
+                  <Metric label="Est. proceeds" value={formatUsd(activePreview.total_estimated_proceeds_cents)} />
+                  <Metric label="Fees" value={formatUsd(activePreview.total_fees_cents)} />
                   <Metric
                     label="Failures"
-                    value={String(previewResult.failure_count)}
-                    tone={previewResult.failure_count > 0 ? 'loss' : 'profit'}
+                    value={String(activePreview.failure_count)}
+                    tone={activePreview.failure_count > 0 ? 'loss' : 'profit'}
                   />
                 </div>
-                {!previewResult.all_ok && (
+                {!activePreview.all_ok && (
                   <p className="mt-2 flex items-start gap-1.5 text-[11px] text-warn">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                     Preview is sequential: later legs see the cash, inventory and book left by earlier

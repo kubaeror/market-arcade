@@ -1,0 +1,193 @@
+import { expect, request, test as base, type APIRequestContext, type Page } from '@playwright/test'
+
+export const API_BASE = 'http://127.0.0.1:8080'
+export const OPERATOR_KEY = process.env.E2E_OPERATOR_KEY ?? 'e2e-operator-key'
+
+let nameCounter = 0
+
+export function uniqueName(prefix = 'T'): string {
+  nameCounter += 1
+  const stamp = Date.now().toString(36).slice(-4)
+  return `${prefix}-${stamp}${nameCounter}`.slice(0, 24)
+}
+
+export interface Trader {
+  id: string
+  name: string
+  difficulty: 'casual' | 'standard' | 'hardcore'
+}
+
+export interface TraderOptions {
+  name?: string
+  difficulty?: 'casual' | 'standard' | 'hardcore'
+  /** Seed starting funds via /api/test/funds (cents). */
+  marketCents?: number
+  vaultCents?: number
+  /** Seed items via /api/test/items. */
+  items?: Array<{ sku: string; quantity?: number; costBasisCents?: number; locked?: boolean }>
+  /** Leave onboarding modal visible (default: mark it done for the profile). */
+  onboarding?: boolean
+  /** Initial route after selecting the profile (default `/market`; empty string = do not navigate). */
+  goto?: string
+}
+
+export interface TestCtx {
+  page: Page
+  operator: APIRequestContext
+  created: string[]
+  createTrader: (options?: TraderOptions) => Promise<Trader>
+  post: <T = unknown>(path: string, data?: unknown) => Promise<T>
+  get: <T = unknown>(path: string) => Promise<T>
+  testHelper: <T = unknown>(path: string, data: unknown) => Promise<T>
+}
+
+async function jsonOf<T>(response: { ok: () => boolean; status: () => number; text: () => Promise<string> }): Promise<T> {
+  const text = await response.text()
+  let body: unknown = null
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    body = text
+  }
+  if (!response.ok()) {
+    throw new Error(`HTTP ${response.status()}: ${typeof body === 'string' ? body : JSON.stringify(body)}`)
+  }
+  return body as T
+}
+
+export const test = base.extend<{ ctx: TestCtx }>({
+  ctx: async ({ page }, provide) => {
+    const operator = await request.newContext({
+      baseURL: API_BASE,
+      extraHTTPHeaders: { Authorization: `Bearer ${OPERATOR_KEY}` },
+    })
+    const created: string[] = []
+
+    // Clean up any active session left behind by an interrupted run so a new
+    // profile can be created (only one active session is allowed per world).
+    try {
+      const profilesRes = await operator.get('/api/profiles')
+      if (profilesRes.ok()) {
+        const data = (await profilesRes.json()) as { active_session?: { profile_id?: string } | null }
+        const activeId = data.active_session?.profile_id
+        if (activeId) {
+          await operator.post(`/api/operator/profiles/${activeId}/retire`, { data: {} })
+        }
+      }
+    } catch {
+      // Best-effort cleanup; the freshly started server normally has no session.
+    }
+
+    const post = async <T,>(path: string, data: unknown = {}) => {
+      const response = await page.request.post(path, { data })
+      return jsonOf<T>(response)
+    }
+    const get = async <T,>(path: string) => {
+      const response = await page.request.get(path)
+      return jsonOf<T>(response)
+    }
+    const testHelper = async <T,>(path: string, data: unknown) => {
+      const body = (await post<T>(`/api/test${path}`, data)) as T
+      return body
+    }
+
+    const createTrader = async (options: TraderOptions = {}): Promise<Trader> => {
+      const opts = options
+      const name = opts.name ?? uniqueName('T')
+      const difficulty = opts.difficulty ?? 'casual'
+      // End any active session in this browser context first (profile creation
+      // is rejected while another session is active).
+      try {
+        await page.request.post('/api/session/leave', { data: {} })
+      } catch {
+        // ignore (no active session / 409)
+      }
+      const createdRes = await post<{ profile: Trader }>('/api/profiles', { name, difficulty })
+      const profile = createdRes.profile
+      created.push(profile.id)
+      await post('/api/session/select', { profile_id: profile.id, replace: true })
+      if (opts.marketCents) {
+        await testHelper('/funds', {
+          profile_id: profile.id,
+          wallet: 'market',
+          amount_cents: opts.marketCents,
+        })
+      }
+      if (opts.vaultCents) {
+        await testHelper('/funds', {
+          profile_id: profile.id,
+          wallet: 'vault',
+          amount_cents: opts.vaultCents,
+        })
+      }
+      for (const item of opts.items ?? []) {
+        await testHelper('/items', {
+          profile_id: profile.id,
+          sku: item.sku,
+          quantity: item.quantity ?? 1,
+          ...(item.costBasisCents != null ? { cost_basis_cents: item.costBasisCents } : {}),
+          ...(item.locked ? { locked: true } : {}),
+        })
+      }
+      if (!opts.onboarding) {
+        await page.addInitScript((profileId: string) => {
+          try {
+            window.localStorage.setItem(`vault_onboarding_done_${profileId}`, '1')
+          } catch {
+            // ignore storage failures
+          }
+        }, profile.id)
+      }
+      if (opts.goto !== '') {
+        await page.goto(opts.goto ?? '/market')
+        if (!opts.onboarding) {
+          await expect(page.locator('header a[href="/market"]').first()).toBeVisible()
+        }
+      }
+      return { id: profile.id, name: profile.name, difficulty: profile.difficulty }
+    }
+
+    const ctx: TestCtx = {
+      page,
+      operator,
+      created,
+      createTrader,
+      post,
+      get,
+      testHelper,
+    }
+
+    await provide(ctx)
+
+    for (const id of created) {
+      try {
+        await operator.post(`/api/operator/profiles/${id}/retire`, { data: {} })
+      } catch {
+        // Best-effort teardown.
+      }
+    }
+    await operator.dispose()
+  },
+})
+
+export { expect }
+
+/** Navigate inside the authenticated app shell and wait for the header. */
+export async function gotoShell(page: Page, path: string): Promise<void> {
+  await page.goto(path)
+  await expect(page.locator('header a[href="/market"]').first()).toBeVisible()
+}
+
+/** Dismiss a toast by title if present (keeps click targets unobstructed). */
+export async function waitForToast(page: Page, text: string | RegExp): Promise<void> {
+  await expect(page.getByRole('status').filter({ hasText: text }).first()).toBeVisible()
+}
+
+/** Waits until the page has no horizontal document overflow (+1px tolerance). */
+export async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const doc = document.documentElement
+    return doc.scrollWidth - doc.clientWidth
+  })
+  expect(overflow, `${label} overflows horizontally by ${overflow}px`).toBeLessThanOrEqual(1)
+}

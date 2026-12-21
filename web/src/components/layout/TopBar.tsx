@@ -5,6 +5,7 @@ import {
   BookOpen,
   Briefcase,
   Clock3,
+  Compass,
   CreditCard,
   Gift,
   LogOut,
@@ -82,11 +83,7 @@ export function TopBar({
             <Menu className="size-4.5" />
           </button>
 
-          <Link
-            to="/market"
-            className="flex shrink-0 items-center gap-2.5"
-            aria-label="VAULT730 Market home"
-          >
+          <Link to="/market" className="flex shrink-0 items-center gap-2.5">
             <span className="relative flex size-9 items-center justify-center rounded-[11px] border border-gold/35 bg-gradient-to-br from-[#1b2029] to-[#0b0e12] shadow-[0_0_24px_-8px_rgba(245,196,81,0.6)]">
               <img src="/vault-mark.svg" alt="" className="size-7" />
             </span>
@@ -139,7 +136,6 @@ export function TopBar({
             type="button"
             onClick={onOpenPalette}
             className="ml-auto hidden h-9 shrink-0 items-center gap-2 rounded-control border border-line bg-bg/60 px-3 text-left text-xs text-text3 transition-colors hover:border-line-strong hover:text-text2 lg:inline-flex lg:w-36 xl:ml-0 xl:w-40"
-            aria-label="Open command palette and search"
           >
             <Search className="size-3.5 shrink-0" aria-hidden />
             <span className="flex-1 truncate">Search skins…</span>
@@ -168,12 +164,17 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenVaultCart}
-              aria-label={`Open VAULT730 cart (${vaultCartCount} units)`}
               className="relative inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/60 text-text2 transition-colors hover:border-gold/40 hover:text-gold"
             >
               <ShoppingCart className="size-4" aria-hidden />
+              <span className="sr-only">
+                Open VAULT730 cart{vaultCartCount > 0 ? ` (${vaultCartCount} units)` : ''}
+              </span>
               {vaultCartCount > 0 && (
-                <span className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-gold px-1 text-[9px] font-bold text-[#1a1405]">
+                <span
+                  aria-hidden
+                  className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-gold px-1 text-[9px] font-bold text-[#1a1405]"
+                >
                   {vaultCartCount > 99 ? '99+' : vaultCartCount}
                 </span>
               )}
@@ -184,12 +185,17 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenBasket}
-              aria-label={`Open basket (${basketCount} legs)`}
               className="relative inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/60 text-text2 transition-colors hover:border-cyan/40 hover:text-cyan"
             >
               <ShoppingBasket className="size-4" aria-hidden />
+              <span className="sr-only">
+                Open basket{basketCount > 0 ? ` (${basketCount} legs)` : ''}
+              </span>
               {basketCount > 0 && (
-                <span className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-cyan px-1 text-[9px] font-bold text-[#04211f]">
+                <span
+                  aria-hidden
+                  className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-cyan px-1 text-[9px] font-bold text-[#04211f]"
+                >
                   {basketCount}
                 </span>
               )}
@@ -199,12 +205,17 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenNotifications}
-            aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
             className="relative inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/60 text-text2 transition-colors hover:border-gold/40 hover:text-gold"
           >
             <Bell className="size-4" aria-hidden />
+            <span className="sr-only">
+              Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
+            </span>
             {unreadCount > 0 && (
-              <span className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-gold px-1 text-[9px] font-bold text-[#1a1405]">
+              <span
+                aria-hidden
+                className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-gold px-1 text-[9px] font-bold text-[#1a1405]"
+              >
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
@@ -255,7 +266,11 @@ function ProfileMenu({
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
+    const raf = window.requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+    })
     return () => {
+      window.cancelAnimationFrame(raf)
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
@@ -284,9 +299,9 @@ function ProfileMenu({
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Profile menu for ${me.name}`}
         className="flex items-center gap-2 rounded-full border border-line bg-raised/70 py-1 pr-2 pl-1 transition-colors hover:border-gold/40"
       >
+        <span className="sr-only">Profile menu for {me.name}</span>
         <span
           className="flex size-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
           style={{ backgroundColor: me.avatar.color }}
@@ -294,13 +309,37 @@ function ProfileMenu({
         >
           {me.avatar.initials}
         </span>
-        <span className="hidden max-w-[96px] truncate text-xs font-medium text-text lg:inline">
+        <span
+          className="hidden max-w-[96px] truncate text-xs font-medium text-text lg:inline"
+          aria-hidden
+        >
           {me.name}
         </span>
       </button>
       {open && (
         <div
           role="menu"
+          aria-label="Profile menu"
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') {
+              return
+            }
+            const items = Array.from(
+              menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+            ).filter((node) => !(node as HTMLButtonElement).disabled)
+            if (items.length === 0) {
+              return
+            }
+            event.preventDefault()
+            const current = items.indexOf(document.activeElement as HTMLElement)
+            const next =
+              event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? items.length - 1
+                  : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+            items[next]?.focus()
+          }}
           className="absolute top-full right-0 z-50 mt-2 w-64 animate-slide-up rounded-card border border-line-strong bg-[#12171f] p-1.5 shadow-pop"
         >
           <div className="mb-1 flex items-center gap-3 rounded-lg bg-raised/60 px-2.5 py-2">
@@ -335,6 +374,15 @@ function ProfileMenu({
             }}
           >
             Offline report
+          </MenuButton>
+          <MenuButton
+            icon={<Compass className="size-3.5" />}
+            onClick={() => {
+              setOpen(false)
+              window.dispatchEvent(new CustomEvent('vault:open-onboarding'))
+            }}
+          >
+            Onboarding guide
           </MenuButton>
           <MenuButton
             icon={<Gift className="size-3.5" />}

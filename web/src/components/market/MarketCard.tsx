@@ -221,12 +221,9 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
         </div>
 
         <div className="mt-2.5 flex items-center gap-1.5">
-          <Link
-            to={`${detailPath}?intent=buy`}
-            className={cn(buttonClasses('market', 'sm'), 'min-w-0 flex-1')}
-            aria-label={`Buy ${item.name}`}
-          >
+          <Link to={`${detailPath}?intent=buy`} className={cn(buttonClasses('market', 'sm'), 'min-w-0 flex-1')}>
             {item.best_ask_cents != null ? `Buy · ${formatUsd(item.best_ask_cents)}` : 'Place bid'}
+            <span className="sr-only"> {item.name}</span>
           </Link>
           <Tooltip content="Add limit buy to basket">
             <IconButton

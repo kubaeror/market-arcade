@@ -240,11 +240,10 @@ export function VaultHero({
             style={{
               background: `radial-gradient(90% 90% at 50% 32%, ${item.rarity_color}30 0%, #0b0e12 74%)`,
             }}
-            aria-label={`Open ${item.name}`}
           >
             <ItemImage
               image={item.image}
-              alt={item.name}
+              alt={`${item.name} — open promo`}
               className="size-full p-5"
               glowColor={item.rarity_color}
               eager

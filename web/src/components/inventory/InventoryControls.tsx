@@ -91,7 +91,6 @@ export function InventoryControls({
         <button
           type="button"
           onClick={() => onChange({ sortDir: filters.sortDir === 'asc' ? 'desc' : 'asc' })}
-          aria-label={`Sort direction: ${filters.sortDir === 'desc' ? 'descending' : 'ascending'}`}
           title={filters.sortDir === 'desc' ? 'Descending — click for ascending' : 'Ascending — click for descending'}
           className="inline-flex h-8 items-center gap-1 rounded-control border border-line bg-bg/60 px-2.5 text-[11px] text-text2 transition-colors hover:border-gold/40 hover:text-gold"
         >
@@ -100,7 +99,10 @@ export function InventoryControls({
           ) : (
             <ArrowUp className="size-3.5" aria-hidden />
           )}
-          {filters.sortDir === 'desc' ? 'Desc' : 'Asc'}
+          <span className="sr-only">
+            Sort direction: {filters.sortDir === 'desc' ? 'descending' : 'ascending'}
+          </span>
+          <span aria-hidden>{filters.sortDir === 'desc' ? 'Desc' : 'Asc'}</span>
         </button>
 
         <div

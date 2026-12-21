@@ -13,7 +13,9 @@
   --color-line-strong: rgb(255 255 255 / 0.14);
   --color-text: #f2f5f7;
   --color-text2: #98a2b3;
-  --color-text3: #667085;
+  /* §13.1 specifies #667085, but on raised/tinted dark surfaces that fails
+     WCAG AA for small text (3.25:1); #909cae keeps the muted hierarchy at ≥4.5:1. */
+  --color-text3: #909cae;
   --color-gold: #f5c451;
   --color-gold-dim: #c89b2b;
   --color-cyan: #39d0c3;
@@ -105,8 +107,14 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-cyan);
+    outline: 2px solid var(--color-cyan) !important;
     outline-offset: 2px;
+  }
+
+  /* Inputs often carry `outline-none`; keep a visible focus ring for keyboard users. */
+  :where(input, select, textarea):focus-visible {
+    outline: 2px solid var(--color-cyan) !important;
+    outline-offset: 1px;
   }
 
   ::selection {

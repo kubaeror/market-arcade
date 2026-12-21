@@ -10,6 +10,7 @@ export interface DrawerProps {
   open: boolean
   onClose: () => void
   title?: ReactNode
+  ariaLabel?: string
   subtitle?: ReactNode
   children: ReactNode
   footer?: ReactNode
@@ -30,6 +31,7 @@ export function Drawer({
   open,
   onClose,
   title,
+  ariaLabel,
   subtitle,
   children,
   footer,
@@ -64,6 +66,7 @@ export function Drawer({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        aria-label={title ? undefined : ariaLabel}
         aria-labelledby={title ? titleId : undefined}
         tabIndex={-1}
         className={cn(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -34,6 +34,7 @@ import { RedeemCodeModal } from './RedeemCodeModal'
 import { TickerStrip } from './TickerStrip'
 import { TopBar } from './TopBar'
 import { QuestTracker } from '../quests/QuestTracker'
+import { RouteSkeleton } from './RouteSkeleton'
 
 export function FullScreenLoader({ label }: { label: string }) {
   return (
@@ -89,17 +90,20 @@ export function AppShell() {
   const [vaultCartOpen, setVaultCartOpen] = useState(false)
 
   // Storefront cart/redeem shortcuts can be triggered from pages and modals.
+  const [onboardingOpen, setOnboardingOpen] = useState(false)
   useEffect(() => {
     const onOpenCart = () => setVaultCartOpen(true)
     const onOpenRedeem = () => setRedeemOpen(true)
+    const onOpenOnboarding = () => setOnboardingOpen(true)
     window.addEventListener('vault:open-cart', onOpenCart)
     window.addEventListener('vault:open-redeem', onOpenRedeem)
+    window.addEventListener('vault:open-onboarding', onOpenOnboarding)
     return () => {
       window.removeEventListener('vault:open-cart', onOpenCart)
       window.removeEventListener('vault:open-redeem', onOpenRedeem)
+      window.removeEventListener('vault:open-onboarding', onOpenOnboarding)
     }
   }, [])
-  const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [onboardingCheckedId, setOnboardingCheckedId] = useState<string | null>(null)
 
   // Notification read state is local (the API exposes recent notifications but
@@ -419,7 +423,9 @@ function ShellContent({
       <QuestTracker />
 
       <main className="min-h-[60vh] flex-1">
-        <Outlet />
+        <Suspense fallback={<RouteSkeleton />}>
+          <Outlet />
+        </Suspense>
       </main>
 
       <footer className="mt-8 border-t border-line px-4 py-6 lg:px-6">

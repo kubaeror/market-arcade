@@ -88,7 +88,7 @@ export function InventoryTileCard({
 
       <div
         className={cn(
-          'relative shrink-0 overflow-hidden rounded-xl border border-line/80',
+          'pointer-events-none relative shrink-0 overflow-hidden rounded-xl border border-line/80',
           layout === 'grid' ? 'aspect-[4/3] w-full' : 'h-24 w-full sm:w-32',
         )}
         style={{

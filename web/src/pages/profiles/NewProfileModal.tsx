@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Shield, Sparkles, UserPlus } from 'lucide-react'
 
 import type { Avatar, BootstrapResponse, Difficulty, DifficultyInfo } from '../../api/types'
@@ -75,6 +75,9 @@ export function NewProfileModal({
   const [color, setColor] = useState(AVATAR_COLORS[0])
   const [difficulty, setDifficulty] = useState<Difficulty>('standard')
   const [submitted, setSubmitted] = useState(false)
+  // Synchronous guard against rapid double Enter/click before the parent's
+  // `loading` prop has re-rendered; reset on close or when an error surfaces.
+  const submitLock = useRef(false)
 
   useEffect(() => {
     if (open) {
@@ -84,8 +87,15 @@ export function NewProfileModal({
       setColor(AVATAR_COLORS[0])
       setDifficulty('standard')
       setSubmitted(false)
+      submitLock.current = false
     }
   }, [open])
+
+  useEffect(() => {
+    if (error) {
+      submitLock.current = false
+    }
+  }, [error])
 
   const nameError = submitted || name.length > 0 ? validateName(name) : null
   const derivedInitials = initialsTouched ? initials : initialsFor(name)
@@ -105,9 +115,10 @@ export function NewProfileModal({
 
   const submit = () => {
     setSubmitted(true)
-    if (validateName(name) != null) {
+    if (loading || submitLock.current || validateName(name) != null) {
       return
     }
+    submitLock.current = true
     onSubmit({
       name: name.trim(),
       difficulty,
@@ -166,6 +177,7 @@ export function NewProfileModal({
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
+                    event.preventDefault()
                     submit()
                   }
                 }}
@@ -244,7 +256,7 @@ export function NewProfileModal({
           </div>
           {difficulties.length === 0 ? (
             <p className="rounded-card border border-dashed border-line px-4 py-5 text-center text-xs text-text3">
-              Difficulty data is loading from /api/bootstrap…
+              Loading difficulty options…
             </p>
           ) : (
             <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Difficulty">

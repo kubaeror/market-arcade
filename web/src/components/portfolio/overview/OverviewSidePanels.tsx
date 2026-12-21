@@ -23,7 +23,7 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
   }, [items])
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
           <Panel
             title="Credit & Lombard"
             subtitle="Borrow Vault Balance against pledged inventory"

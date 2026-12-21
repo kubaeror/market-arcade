@@ -15,6 +15,46 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
 | `npm run typecheck` | `tsc -b` (strict)                                                     |
 | `npm test -- --run` | Vitest (+ Testing Library), one-shot                                  |
 | `npm run lint`      | oxlint                                                                |
+| `npm run e2e`       | Playwright Chromium E2E suite (starts isolated API + Vite dev stack)  |
+| `npm run e2e:headed`| Same suite with a visible browser                                     |
+| `npm run e2e:ui`    | Playwright interactive UI mode                                        |
+
+## End-to-end tests (Playwright)
+
+The suite lives in `e2e/` and is configured by `playwright.config.ts`. It
+requires a Rust toolchain (the first run builds `vault730-server` in debug
+mode) and Playwright Chromium (`npx playwright install chromium`, or
+`npx playwright install --with-deps chromium` on CI/Linux).
+
+`npm run e2e` starts two disposable local web servers and stops them after the
+run:
+
+1. `e2e/start-api.sh` launches `target/debug/vault730-server` with an in-memory
+   world store (`DATABASE_URL` unset), fixed `WORLD_SEED=730`, and
+   `TEST_HELPERS=1` on `127.0.0.1:8080`. The `/api/test/*` helper routes are
+   **non-production only**; they are absent unless `TEST_HELPERS=1` and must
+   never be enabled on a shared/public deployment.
+2. Vite dev server on `127.0.0.1:5173`, proxying `/api` and `/images` to the
+   API.
+
+Because the world is a single active-session server, specs run serially
+(`workers: 1`). Each test creates deterministic trader profiles through the
+API, seeds funds/items/progression through the test helpers, and retires the
+profiles in teardown so the fresh seed stays bounded. Test artifacts
+(`playwright-report/`, `test-results/`) are gitignored; open the HTML report
+with `npx playwright show-report`.
+
+Spec groups cover: profiles/onboarding/409 switch; Market search/filter,
+limit buy/sell/cancel, ladder, iceberg and basket; VAULT730 cart conflict
+revalidation + checkout, partial buyback, lockers, Container Bay, Trade-Up
+and sticker craft; Exchange Trade Desk offer + Wanted fulfillment; Quiet Desk
+locked/unlocked and private deal; Lot House bundle creation/purchase; quest
+claim/choice and path declaration/switch; Armory pass + redeem; Predictions;
+Credit borrow/repay; Office save; Newsroom/Tape/Gazette; world speed,
+fast-forward Offline Report details; operator code generation → redeem; plus
+axe WCAG 2 A/AA scans of key routes, dialog scroll-lock/focus/keyboard/mobile
+nav checks, and horizontal-overflow checks at 360–1680 px. CI runs the same
+suite in the optional `e2e` job (see `.github/workflows/ci.yml`).
 
 ## Architecture
 
@@ -57,7 +97,12 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
   VAULT730 storefront (`vault/VaultPage.tsx`, `vault/VaultDetailPage.tsx`),
   Inventory (`inventory/InventoryPage.tsx`), Container Bay
   (`inventory/ContainerBayPage.tsx`), Trade-Up (`tradeup/TradeUpPage.tsx`) and
-  branded placeholder pages for later build waves.
+  lazy-loaded route pages for Exchange/Wanted/Quiet/Lot House, Quests/Paths/
+  Journal, Network, Armory, Predictions, Credit, Office, Newsroom/Tape/Gazette,
+  Portfolio/League/Rivals/Analyst, Screener, Replay and Operator. Route-level
+  code splitting is configured in `src/routes.tsx` with `RouteSkeleton`
+  fallbacks; charts expose `role="img"` text summaries and dialogs share
+  focus-trap/scroll-lock/Escape behaviour via `useDialog`.
 - `src/lib/` — formatting (`format.ts`), URL filter serialization (`filters.ts`,
   `vaultFilters.ts`, `inventoryFilters.ts`), static catalog facet labels
   (`catalogFacets.ts`), safe storage wrappers, basket helpers, VAULT730 cart /

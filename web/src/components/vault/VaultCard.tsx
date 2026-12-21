@@ -294,7 +294,7 @@ export function VaultCard({
               <Link
                 to={detailPath}
                 className={cn(buttonClasses('primary', 'sm'), 'min-w-0 flex-1')}
-                aria-label={`Choose an available instance of ${item.name}`}
+                aria-label={`${soldOut ? 'Sold out' : 'Choose instance'} — ${item.name}`}
               >
                 {soldOut ? 'Sold out' : 'Choose instance'}
               </Link>

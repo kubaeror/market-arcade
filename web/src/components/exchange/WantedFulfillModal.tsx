@@ -62,8 +62,10 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
   }, [inventoryQuery.data?.items])
 
   // Prefill the maximum matching selection whenever a new ad is opened.
+  // Never reset the completed result view when the post-fulfill refetch
+  // changes the remaining matches.
   useEffect(() => {
-    if (!open || !ad || !matchesQuery.data) {
+    if (!open || !ad || !matchesQuery.data || result) {
       return
     }
     const key = `${ad.id}:${matchesQuery.data.total_units}:${matches.length}`
@@ -92,7 +94,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     setSelection({ instances, stacks })
     setResult(null)
     setSubmitError(null)
-  }, [ad, matches, matchesQuery.data, open])
+  }, [ad, matches, matchesQuery.data, open, result])
 
   useEffect(() => {
     if (!open) {

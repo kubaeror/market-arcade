@@ -81,6 +81,8 @@ export function OfflineReportModal({
         <Button
           variant="secondary"
           size="sm"
+          aria-expanded={showDetails}
+          aria-controls="offline-report-details"
           onClick={() => setShowDetails((value) => !value)}
           rightIcon={
             showDetails ? (
@@ -132,11 +134,17 @@ export function OfflineReportModal({
             dismiss={dismiss}
           />
 
-          {showDetails && report && <OfflineReportDetails report={report} />}
+          {showDetails && report && (
+            <div id="offline-report-details">
+              <OfflineReportDetails report={report} />
+            </div>
+          )}
 
           {!showDetails && report && (
             <button
               type="button"
+              aria-expanded={showDetails}
+              aria-controls="offline-report-details"
               onClick={() => setShowDetails(true)}
               className={cn(
                 'flex w-full items-center justify-center gap-1.5 rounded-control border border-line bg-bg/40 py-2 text-[11px] font-medium text-text2 transition-colors hover:border-line-strong hover:text-text',

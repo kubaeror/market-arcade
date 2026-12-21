@@ -175,7 +175,7 @@ export function CampaignView({
                           className={cn(
                             'relative flex w-full items-center gap-2.5 rounded-xl border px-2 py-1.5 text-left transition-colors',
                             selected
-                              ? 'border-gold/55 bg-gold/10'
+                              ? 'border-gold/55 bg-gold/[0.06]'
                               : 'border-transparent hover:border-line-strong hover:bg-white/[0.02]',
                           )}
                         >

@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web test e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -26,6 +26,11 @@ test:
 	cargo run -p importer -- validate-content --data-dir data
 	cargo run -p importer -- harness --data-dir data
 	npm --prefix web test -- --run
+
+# Playwright E2E against a disposable in-memory API with TEST_HELPERS=1.
+# Requires Chromium once: `cd web && npx playwright install chromium`.
+e2e:
+	npm --prefix web run e2e
 
 # Validate the committed catalog JSON and cached images.
 validate-catalog:

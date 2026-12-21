@@ -116,8 +116,8 @@ export function OverviewTab() {
         externalInflows={externalInflows}
       />
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] xl:items-start">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] xl:items-start">
+        <div className="min-w-0 space-y-4">
           <Panel
             title="Allocation by category"
             subtitle="Current inventory FVM distribution (no historical net-worth series is stored in v1)"

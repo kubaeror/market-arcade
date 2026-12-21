@@ -18,6 +18,7 @@ import {
   useProfiles,
   useSelectSession,
 } from '../../hooks/queries'
+import { formatUsd } from '../../lib/format'
 import { removeString, writeString } from '../../lib/storage'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -75,12 +76,14 @@ export function ProfilePickerPage() {
     setSwitchState(null)
     setPlayError(null)
     const profileId = data.profile.id
-    if (data.offline_report || data.offline_report_pending) {
-      writeString(
-        `vault_report_pending_${profileId}`,
-        data.offline_report_pending ? 'pending' : 'ready',
-        'session',
-      )
+    // A select response always includes a zero-tick offline summary; only flag
+    // the Offline Report when catch-up actually replayed ticks (or is deferred)
+    // so a first visit never stacks the report on top of the onboarding modal.
+    const replayedTicks = data.offline_report?.ticks ?? 0
+    if (data.offline_report_pending) {
+      writeString(`vault_report_pending_${profileId}`, 'pending', 'session')
+    } else if (replayedTicks > 0) {
+      writeString(`vault_report_pending_${profileId}`, 'ready', 'session')
     } else {
       removeString(`vault_report_pending_${profileId}`, 'session')
     }
@@ -121,7 +124,7 @@ export function ProfilePickerPage() {
   }
 
   const confirmSwitch = () => {
-    if (!switchState) {
+    if (!switchState || selectSession.isPending) {
       return
     }
     const target = switchState.target
@@ -136,6 +139,9 @@ export function ProfilePickerPage() {
   }
 
   const handleCreate = (payload: NewProfilePayload) => {
+    if (createProfile.isPending || selectSession.isPending) {
+      return
+    }
     createProfile.mutate(payload, {
       onSuccess: (data) => {
         setNewOpen(false)
@@ -188,6 +194,16 @@ export function ProfilePickerPage() {
   const serverDown =
     (profiles.isError && !profiles.data) || (bootstrap.isError && !bootstrap.data)
   const selectPending = selectSession.isPending && pendingId != null
+  const difficulties = bootstrap.data?.difficulties ?? []
+  const startingBalancesCopy =
+    difficulties.length > 0
+      ? `Create your first profile to enter the world. ${difficulties
+          .map(
+            (entry) =>
+              `${entry.name} starts with ${formatUsd(entry.starting_market_cents)} Market and ${formatUsd(entry.starting_vault_cents)} Vault.`,
+          )
+          .join(' ')}`
+      : 'Create your first profile to enter the world. Each difficulty starts with its own Market and Vault balances.'
 
   return (
     <div className="min-h-screen">
@@ -313,7 +329,7 @@ export function ProfilePickerPage() {
                   className="sm:col-span-2 xl:col-span-2"
                   icon={<UserRound className="size-5" />}
                   title="No trader profiles yet"
-                  description="Create your first profile to enter the world. Casual starts with $1,000 in each balance, Standard with $350, Hardcore with $100."
+                  description={startingBalancesCopy}
                   action={
                     <Button
                       variant="primary"

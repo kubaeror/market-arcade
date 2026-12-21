@@ -5,7 +5,6 @@ import {
   ChartSpline,
   CreditCard,
   Filter,
-  Gem,
   History,
   Landmark,
   Network,
@@ -70,5 +69,4 @@ export const ALL_PAGE_SHORTCUTS: Array<{ label: string; to: string; hint: string
   { label: 'Journal', to: '/journal', hint: 'Trade notes', icon: BookOpen },
   { label: 'Trader Profiles', to: '/profiles', hint: 'Switch profile', icon: Landmark },
   { label: 'Vault Gazette', to: '/news?tab=gazette', hint: 'Weekly issues', icon: Newspaper },
-  { label: 'Gem Vault', to: '/portfolio', hint: 'Leaderboard', icon: Gem },
 ]

@@ -178,8 +178,8 @@ export function NotificationsDrawer({
       </div>
 
       <p className="mb-2.5 text-[10px] leading-relaxed text-text3">
-        Read state is stored per profile in this browser (the API exposes recent notifications but
-        no server mark-read route in v1). Click a notification to open its destination.
+        Read state is saved locally in this browser for this profile — v1 has no server mark-read
+        route. Click a notification to mark it read and open its destination.
       </p>
 
       {filtered.length === 0 ? (

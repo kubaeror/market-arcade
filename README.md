@@ -13,9 +13,13 @@ every 5 game minutes, 24/7 — even while you are away — and can be sped up
 
 ## Status
 
-The **backend is complete for v1 (Tasks 1–12)** and the frontend integration
-(Tasks 13–17) is next; `web/` currently still shows the branded design-token
-placeholder. Backend capabilities:
+The **v1 product is feature-complete**: backend Tasks 1–12 and the React
+frontend Tasks 13–17 (Market, VAULT730, Inventory, Container Bay, Trade-Up,
+Exchange/Wanted/Quiet Desk/Lot House, Quests/Paths/Armory, Predictions,
+Credit, Office, Newsroom/Tape/Gazette, Portfolio/League/Rivals/Analyst,
+Screener/Journal/Replay, Operator Control Room, Offline Report) are in place
+with Vitest and Playwright end-to-end coverage. Task 18 handles production
+deployment verification.
 
 - Curated real CS2 launch catalog under `data/` (153 base items, 1,233 SKUs,
   14 containers with explicit 10,000-bps drop tables, cached images) and the
@@ -41,6 +45,12 @@ placeholder. Backend capabilities:
   helpers (`serve`, `migrate`, `reset`), `/api/health` + `/api/bootstrap` data
   version/count reporting, and non-production `/api/test/*` helpers gated by
   `TEST_HELPERS=1`.
+- Frontend (`web/`): React 19 + TypeScript + Vite + Tailwind v4 storefront and
+  trading terminal (dense dark CS2 skin-market styling, route-level code
+  splitting, accessible dialogs/forms, responsive 360–1680 px layouts),
+  TanStack Query server state, SSE live updates, and a Playwright Chromium E2E
+  suite against the deterministic test stack with axe accessibility and
+  horizontal-overflow checks.
 - Tooling: `importer validate`, `validate-content`, deterministic `gen-content`,
   catalog importer, and the headless balance harness (`harness`, `--long`).
 - Documentation: [`docs/API.md`](docs/API.md) (every route, auth, error index,
@@ -132,8 +142,9 @@ env `TEST_HELPERS=1` to enable `/api/test/*` routes; when unset/0 every
 registered. Never enable in production. Helpers: `GET /api/test/status`,
 `POST /api/test/funds`, `/api/test/items`, `/api/test/ticks`,
 `/api/test/contacts`, `/api/test/events`, `/api/test/armory`,
-`/api/test/fast-forward` (backdates the clock for offline catch-up tests).
-Full request/response contracts and examples are in `docs/API.md`.
+`/api/test/campaign`, `/api/test/quests`, `/api/test/fast-forward` (backdates
+the clock for offline catch-up tests). Full request/response contracts and
+examples are in `docs/API.md`.
 
 ## Verification and data tooling
 
@@ -157,6 +168,11 @@ cargo run -p importer -- harness --data-dir data [--long] [--days N]
 
 # Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
 make perf
+
+# Frontend E2E (Playwright Chromium against an isolated in-memory API with TEST_HELPERS=1)
+cd web && npx playwright install chromium   # first run only
+npm run e2e
+npm run e2e:ui                              # interactive mode (optional)
 
 # Compose checks
 docker compose config -q
@@ -200,7 +216,7 @@ crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
 crates/persistence   Postgres snapshot store, migrations, in-memory store
 crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CLI, test helpers
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
-web/                 React 19 + TypeScript + Vite + Tailwind v4 (placeholder until Tasks 13–17)
+web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
 docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md
 compose.yaml         api + db + web topology

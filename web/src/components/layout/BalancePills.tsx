@@ -71,7 +71,7 @@ export function BalancePills({
         to="/credit"
         title="VAULT730 Credit / Lombard"
         aria-label="Open Credit / Lombard"
-        className="inline-flex h-8 items-center gap-1 rounded-full border border-line px-2 text-[11px] font-medium text-text2 transition-colors hover:border-gold/40 hover:text-gold"
+        className="hidden h-8 items-center gap-1 rounded-full border border-line px-2 text-[11px] font-medium text-text2 transition-colors hover:border-gold/40 hover:text-gold sm:inline-flex"
       >
         <CreditCard className="size-3.5" aria-hidden />
         <span className="hidden 2xl:inline">Credit</span>

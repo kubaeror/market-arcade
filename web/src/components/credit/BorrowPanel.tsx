@@ -16,7 +16,7 @@ import {
   formatLtvPercent,
 } from '../../lib/credit'
 import { formatRateBps, formatUsd, parseUsdToCents } from '../../lib/format'
-import { Badge } from '../ui/Badge'
+import { Badge, readableAccentText } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
 import { EmptyState } from '../ui/States'
@@ -216,7 +216,7 @@ export function BorrowPanel({
                           <span
                             className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5"
                             style={{
-                              color: item.rarity_color,
+                              color: readableAccentText(item.rarity_color),
                               backgroundColor: `${item.rarity_color}18`,
                             }}
                           >

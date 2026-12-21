@@ -1,10 +1,11 @@
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, Radio, Sparkles, Tag, TrendingUp } from 'lucide-react'
+import { ArrowUpRight, Flame, Radio, Sparkles, Tag, TrendingUp } from 'lucide-react'
 
 import type { TapeEntry, WorldStatusResponse } from '../../api/types'
 import { useCalendar, useMarketTape, useTickerMovers } from '../../hooks/queries'
+import { useVaultPromos } from '../../hooks/vaultQueries'
 import { cn } from '../../lib/cn'
-import { formatIndexMicros, formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { formatDiscountBps, formatIndexMicros, formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { ChangeBadge } from '../ui/Usd'
 import { Countdown } from '../ui/Countdown'
 import { Badge } from '../ui/Badge'
@@ -41,6 +42,7 @@ export function TickerStrip({
   const tape = useMarketTape({ limit: 8 }, true)
   const moversQuery = useTickerMovers()
   const calendar = useCalendar()
+  const promosQuery = useVaultPromos()
 
   const index = status.index_summary
   const regime = status.regime || index.regime
@@ -60,9 +62,17 @@ export function TickerStrip({
     .filter((event) => event.end_at_ms > worldTime)
     .sort((a, b) => a.end_at_ms - b.end_at_ms)[0]
   const progress = status.catchup_progress
+  const promos = promosQuery.data?.items ?? []
+  const activePromo = [...promos]
+    .filter((promo) => promo.active && promo.end_at_ms > worldTime)
+    .sort((a, b) => a.end_at_ms - b.end_at_ms)[0]
+  const upcomingPromo = [...promos]
+    .filter((promo) => !promo.active && promo.start_at_ms > worldTime)
+    .sort((a, b) => a.start_at_ms - b.start_at_ms)[0]
+  const promo = activePromo ?? upcomingPromo ?? null
 
   return (
-    <div className="relative border-b border-line bg-[#0d1117]/95">
+    <div className="relative overflow-x-clip border-b border-line bg-[#0d1117]/95">
       <div className="mx-auto flex h-9 max-w-[1720px] items-center gap-4 overflow-x-auto px-4 text-[11px] scrollbar-none lg:px-6">
         {status.catching_up ? (
           <div className="flex min-w-[260px] shrink-0 items-center gap-2.5">
@@ -149,6 +159,27 @@ export function TickerStrip({
                 </Badge>
               ))}
             </div>
+          </>
+        )}
+
+        {promo && (
+          <>
+            <span className="h-4 w-px shrink-0 bg-line" aria-hidden />
+            <Link
+              to={`/vault/${encodeURIComponent(promo.sku)}`}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-text3 transition-colors hover:bg-gold/10 hover:text-gold"
+              title={`VAULT730 promo · ${promo.sku}`}
+            >
+              <Flame className="size-3.5 text-gold" aria-hidden />
+              <span className="text-gold">Promo {formatDiscountBps(promo.discount_bps)}</span>
+              <span className="max-w-[110px] truncate text-text2">{promo.sku}</span>
+              <span>{activePromo ? 'ends in' : 'starts in'}</span>
+              <Countdown
+                targetMs={activePromo ? promo.end_at_ms : promo.start_at_ms}
+                nowMs={worldTime}
+                className="text-gold"
+              />
+            </Link>
           </>
         )}
 
