@@ -559,7 +559,9 @@ mod tests {
         assert_eq!(err.envelope.error.message, "Internal server error");
         assert!(!err.envelope.error.message.contains("secret"));
 
-        let err = ApiError::from(engine::WorldError::Snapshot("raw snapshot".to_string()));
+        let snapshot = engine::WorldError::Snapshot("raw snapshot".to_string());
+        assert_eq!(snapshot.code(), "internal_error");
+        let err = ApiError::from(snapshot);
         assert_eq!(err.envelope.error.code, "internal_error");
         assert_eq!(err.envelope.error.message, "Internal server error");
         assert!(!err.envelope.error.message.contains("raw"));

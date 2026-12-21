@@ -3190,7 +3190,10 @@ unit capped 200 bps), where mid is book mid or FVM. Execution accepts a
 negotiated `unit_price_cents` within ±500 bps of the desk quote; on sells the
 upper band edge (`max_unit_price_cents`) is additionally capped at the
 promo-aware bot max buy price so promo stock cannot bypass the floor via
-negotiation. Fee bps is
+negotiation. The normal +5% band edge is computed from the uncapped desk quote
+and passed through the promo-aware cap once, so active promos cap it at the
+promo sale price and post-promo cooling keeps a proportional slice of the
+negotiated headroom within the cooling cap. Fee bps is
 read from the contact perk chain (`commission_bps`, clamped to configured OTC
 range; Mara L3 250 / L4 175 / L5 100, Viktor L4 200 / L5 100, fallback
 midpoint 300 at L3). Min ticket = perk `min_volume_cents` (Mara $200, Viktor

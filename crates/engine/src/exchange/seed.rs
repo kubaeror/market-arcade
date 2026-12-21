@@ -1,6 +1,6 @@
 //! Deterministic partner/desk inventory and finite-account seeding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::enums::ContactId;
 use domain::rng::StreamRng;
@@ -32,6 +32,7 @@ type PartnerUniqueCandidate = (
     Option<i64>,
     Option<i64>,
 );
+type ExistingUniqueKey = (String, i64, Option<String>, Option<String>, u32);
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
@@ -477,6 +478,13 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
     for (actor, stack_count, unique_count, base_qty, lock_count) in actors {
         world.ensure_venue_account(&actor);
         let mut rng = StreamRng::derive(world.seed, "partner_bots_v1", fnv1a(actor.as_bytes()));
+        let existing_stack_skus: BTreeSet<String> = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == actor && stack.qty > 0)
+            .map(|stack| stack.sku.clone())
+            .collect();
         let s_len = u64::try_from(stackables.len()).unwrap_or(1).max(1);
         let mut seen_skus = BTreeSet::new();
         for _ in 0..stack_count {
@@ -500,6 +508,12 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                 .map_or(100, |meta| meta.seed_price_cents.max(1));
             let qty = base_qty + rng.below(40);
             let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(meta_price);
+            // Content-key idempotence: a retry after a partial seed failure or
+            // a reset flag must not add a second stack for the same SKU. All
+            // RNG draws still happen so fresh-world output is unchanged.
+            if existing_stack_skus.contains(&sku) {
+                continue;
+            }
             world.mint_stack(
                 &actor,
                 &sku,
@@ -510,11 +524,31 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                 None,
             )?;
         }
+        let existing_unique_ids: BTreeMap<ExistingUniqueKey, String> = world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == actor)
+            .filter_map(|instance| {
+                instance.pattern_seed.map(|pattern_seed| {
+                    (
+                        (
+                            instance.sku.clone(),
+                            instance.float_micro,
+                            instance.wear.clone(),
+                            instance.edition.clone(),
+                            pattern_seed,
+                        ),
+                        instance.id.clone(),
+                    )
+                })
+            })
+            .collect();
         let u_len = unique_meta.len();
         let offset =
             usize::try_from(rng.below(u64::try_from(u_len).unwrap_or(1).max(1))).unwrap_or(0);
         let mut seen_unique = BTreeSet::new();
-        let mut minted_ids: Vec<String> = Vec::with_capacity(unique_count);
+        let mut instance_ids: Vec<String> = Vec::with_capacity(unique_count);
         for index in 0..unique_count {
             let raw = index.saturating_mul(u_len) / unique_count.max(1);
             let mut pick = (raw + offset) % u_len;
@@ -545,28 +579,43 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             } else {
                 None
             };
-            let cost = meta.seed_price_cents.max(1);
-            let id = world.mint_instance(
-                &actor,
-                &sku,
+            let content_key = (
+                sku.clone(),
                 float_micro,
-                wear,
-                edition,
-                cost,
-                "partner_bot_assortment",
-                unlock_at_ms,
-                locked.then_some(LockKind::Purchase),
-            )?;
-            let (tier, label) = crate::vault::pricing::pattern_for(world, &sku, pattern_seed);
-            if let Some(instance) = world.inventory.instances.get_mut(&id) {
-                instance.pattern_seed = Some(pattern_seed);
-                instance.pattern_tier = tier;
-                instance.pattern_label = label;
-            }
-            minted_ids.push(id);
+                wear.clone(),
+                edition.clone(),
+                pattern_seed,
+            );
+            let id = if let Some(existing_id) = existing_unique_ids.get(&content_key) {
+                existing_id.clone()
+            } else {
+                let cost = meta.seed_price_cents.max(1);
+                let id = world.mint_instance(
+                    &actor,
+                    &sku,
+                    float_micro,
+                    wear,
+                    edition,
+                    cost,
+                    "partner_bot_assortment",
+                    unlock_at_ms,
+                    locked.then_some(LockKind::Purchase),
+                )?;
+                let (tier, label) = crate::vault::pricing::pattern_for(world, &sku, pattern_seed);
+                if let Some(instance) = world.inventory.instances.get_mut(&id) {
+                    instance.pattern_seed = Some(pattern_seed);
+                    instance.pattern_tier = tier;
+                    instance.pattern_label = label;
+                }
+                id
+            };
+            instance_ids.push(id);
         }
         if !sticker_skus.is_empty() {
-            for (index, id) in minted_ids.iter().enumerate() {
+            // Draw sticker plans for every position in the original order even
+            // when an instance already exists, so retries keep the same RNG
+            // sequence and only fill an existing instance that has none yet.
+            for (index, id) in instance_ids.iter().enumerate() {
                 if index % 2 == 1 {
                     continue;
                 }
@@ -579,7 +628,15 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                         chosen.push(sticker_sku.clone());
                     }
                 }
-                if !chosen.is_empty() {
+                if chosen.is_empty() {
+                    continue;
+                }
+                let needs_stickers = world
+                    .inventory
+                    .instances
+                    .get(id)
+                    .is_some_and(|instance| instance.stickers.is_empty());
+                if needs_stickers {
                     let applied_at_ms = world.world_time_ms;
                     crate::items::stickers::apply_seed_stickers(world, id, &chosen, applied_at_ms)?;
                 }

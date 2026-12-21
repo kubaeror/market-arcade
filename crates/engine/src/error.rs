@@ -586,7 +586,7 @@ impl WorldError {
             Self::CodeExists => "code_exists",
             Self::InvalidCodeDefinition(_) => "invalid_code_definition",
             Self::InvalidAmount(_) => "invalid_amount",
-            Self::Snapshot(_) => "snapshot_error",
+            Self::Snapshot(_) => "internal_error",
             Self::InvalidSku(_) => "sku_not_found",
             Self::InvalidPrice(_) => "invalid_price",
             Self::InvalidQty(_) => "invalid_qty",
