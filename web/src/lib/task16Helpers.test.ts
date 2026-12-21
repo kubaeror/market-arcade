@@ -6,6 +6,7 @@ import type {
   InventoryItem,
   LeaderboardItem,
   MarketItemSummary,
+  OfficeLayout,
   NewsArticle,
   OrderView,
   QuietLedgerEntry,
@@ -43,7 +44,6 @@ import { splitPlainTextParagraphs, tapeTimeRangeFromMs, topMovers } from './news
 import {
   applyThemeToLayout,
   clearSlot,
-  emptyOfficeLayout,
   placeDecorAt,
   placeDisplayAt,
   placeFurniture,
@@ -96,7 +96,8 @@ describe('prediction helpers', () => {
     expect(formatSharesMicro(999_999)).toBe('1')
     expect(formatPredictionPercent(62)).toBe('62%')
     expect(predictionStatusTone('closed')).toBe('warn')
-    expect(predictionOutcomeLabel('void', null)).toContain('50¢')
+    expect(predictionOutcomeLabel('void', null)).toContain('configured payout')
+    expect(predictionOutcomeLabel('void', null, 50)).toContain('50¢')
   })
 
   it('computes buy scenario payoff from server preview values', () => {
@@ -603,7 +604,7 @@ describe('journal helpers', () => {
           'quiet-qled_000002',
           {
             entry_id: 'quiet-qled_000002',
-            tags: ['+cmd'],
+            tags: ['+cmd', '-flip'],
             note: '=SUM(A1:A2)',
             thesis: '@import',
             updated_at_ms: 1,
@@ -613,10 +614,42 @@ describe('journal helpers', () => {
     )
     const csv = journalEntriesToCsv(entries)
     const dataLine = csv.split('\r\n')[1]
-    expect(dataLine).toContain("'+cmd")
+    expect(dataLine).toContain("'+cmd; -flip")
     expect(dataLine).toContain("'=SUM(A1:A2)")
     expect(dataLine).toContain("'@import")
     expect(dataLine).not.toMatch(/(^|,)=SUM/)
+  })
+
+  it('guards leading minus cells in CSV export', () => {
+    const entries = annotateEntries(
+      buildJournalEntries('p_1', [], [
+        {
+          ...quiet[0],
+          id: 'qled_000003',
+          label: 'profit',
+          at_ms: 3_200_000,
+        },
+      ]),
+      new Map([
+        [
+          'quiet-qled_000003',
+          {
+            entry_id: 'quiet-qled_000003',
+            tags: ['-cmd'],
+            note: '-2+3',
+            thesis: '-thesis',
+            updated_at_ms: 2,
+          },
+        ],
+      ]),
+    )
+    const csv = journalEntriesToCsv(entries)
+    const dataLine = csv.split('\r\n')[1]
+    expect(dataLine).toContain("'-cmd")
+    expect(dataLine).toContain("'-2+3")
+    expect(dataLine).toContain("'-thesis")
+    expect(dataLine).not.toMatch(/,-2\+3/)
+    expect(dataLine).not.toMatch(/,-thesis/)
   })
 })
 
@@ -832,7 +865,14 @@ describe('news / office helpers', () => {
   })
 
   it('places and clears office layout pieces', () => {
-    let layout = emptyOfficeLayout()
+    let layout: OfficeLayout = {
+      theme: 'theme_default',
+      furniture: {},
+      wall: [null, null, null, null],
+      floor: [null, null, null, null],
+      trophies: Array.from({ length: 12 }, () => null),
+      display: Array.from({ length: 12 }, () => null),
+    }
     layout = applyThemeToLayout(layout, 'theme_curator')
     expect(layout.theme).toBe('theme_curator')
     layout = placeFurniture(layout, { id: 'desk_oak', slot: 'desk' })

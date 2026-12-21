@@ -9,7 +9,6 @@ import {
   objectiveKindLabel,
   prerequisiteSummary,
   questCategoryLabel,
-  questIsBoardCategory,
   questStatusMeta,
   romanAct,
 } from './quests'
@@ -194,10 +193,6 @@ describe('quest metadata helpers', () => {
     expect(romanAct(1)).toBe('I')
     expect(romanAct(4)).toBe('IV')
     expect(romanAct(9)).toBe('9')
-    expect(questIsBoardCategory('weekly')).toBe(false)
-    expect(questIsBoardCategory('daily')).toBe(true)
-    expect(questIsBoardCategory('job')).toBe(true)
-    expect(questIsBoardCategory('legacy')).toBe(true)
   })
 
   it('summarizes prerequisites', () => {

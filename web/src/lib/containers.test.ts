@@ -71,6 +71,7 @@ describe('container constraints', () => {
     expect(containerOpenMax(10, 3, true, 50)).toBe(3)
     expect(containerOpenMax(10, 99, true, 50)).toBe(10)
     expect(containerOpenMax(120, 200, true, 50)).toBe(50)
+    expect(containerOpenMax(120, 200, true, 10)).toBe(10)
     expect(containerOpenMax(4, 0, true)).toBe(0)
   })
 
@@ -86,6 +87,11 @@ describe('container constraints', () => {
     expect(buildContainerOpenRequest('crate-1_stack', 'n', 9, 5)).toEqual({
       sku: 'crate-1_stack',
       qty: 5,
+      all_possible: false,
+    })
+    expect(buildContainerOpenRequest('crate-1_stack', 'n', 99, 10)).toEqual({
+      sku: 'crate-1_stack',
+      qty: 10,
       all_possible: false,
     })
     expect(buildContainerOpenRequest('crate-1_stack', 'all', 2, 5)).toEqual({

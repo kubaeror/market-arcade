@@ -88,4 +88,28 @@ describe('ContainerTileCard', () => {
       all_possible: false,
     })
   })
+
+  it('uses server preview max_bulk_open and max_opens limits for the stepper and requests', () => {
+    const onOpen = vi.fn()
+    render(
+      <MemoryRouter>
+        <ContainerTileCard
+          tile={makeTile({ requiresKey: false, keySku: null, keysOwned: 0, qty: 120, opensAvailable: 120 })}
+          serverLimits={{ maxBulkOpen: 10, maxOpens: 7 }}
+          onOpen={onOpen}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Open quantity \(1–7\)/)).toBeInTheDocument()
+    const input = screen.getByRole('textbox', { name: /Open quantity for CS20 Case/i })
+    fireEvent.change(input, { target: { value: '50' } })
+    fireEvent.blur(input)
+    expect((input as HTMLInputElement).value).toBe('7')
+    fireEvent.click(screen.getByRole('button', { name: 'Open N' }))
+    expect(onOpen).toHaveBeenLastCalledWith({
+      sku: 'crate-4669_stack',
+      qty: 7,
+      all_possible: false,
+    })
+  })
 })

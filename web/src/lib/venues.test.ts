@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import type { ExchangeOffer, QuietDeal } from '../api/types'
 import {
-  countOfferUnits,
   exchangePreviewDecisionMeta,
   isIncomingOffer,
   isOfferOpen,
   offerCanAccept,
-  offerCanCounter,
   offerExpiryDuration,
   offerStatusMeta,
   partnerKindLabel,
@@ -15,7 +13,6 @@ import {
 } from './exchange'
 import {
   auctionTimeState,
-  fallbackMinIncrementCents,
   lotDiscountBps,
   lotFvmTotalCents,
   lotKindLabel,
@@ -119,10 +116,8 @@ describe('exchange helpers', () => {
     const outgoing = offer({ profile_id: 'p_001', partner_id: 'trade_desk' })
     expect(isIncomingOffer(outgoing, 'p_001')).toBe(false)
     expect(offerCanAccept(outgoing, 'p_001')).toBe(false)
-    expect(offerCanCounter(outgoing, 'p_001')).toBe(true)
     const closed = offer({ status: 'declined' })
     expect(isOfferOpen(closed)).toBe(false)
-    expect(offerCanCounter(closed, 'p_001')).toBe(false)
   })
 
   it('formats offer expiry countdown as zero-padded or expired-ready time', () => {
@@ -133,7 +128,7 @@ describe('exchange helpers', () => {
   it('maps partner models, statuses and preview decisions', () => {
     expect(partnerModelMeta('collector').label).toBe('Collector')
     expect(partnerKindLabel('trade_desk')).toBe('House desk')
-    expect(offerStatusMeta('countered').tone).toBe('gold')
+    expect(offerStatusMeta('countered').tone).toBe('lavender')
     expect(offerStatusMeta('unknown').label).toBe('unknown')
     expect(exchangePreviewDecisionMeta('accept').tone).toBe('profit')
     expect(exchangePreviewDecisionMeta('counter').label).toContain('counter')
@@ -141,9 +136,6 @@ describe('exchange helpers', () => {
     expect(exchangePreviewDecisionMeta('manual').label).toBe('Manual review')
   })
 
-  it('counts offer units across instances and stacks', () => {
-    expect(countOfferUnits(['i1', 'i2'], [{ qty: 3 }, { qty: 4 }])).toBe(9)
-  })
 })
 
 describe('wanted board helpers', () => {
@@ -202,9 +194,7 @@ describe('lot house helpers', () => {
     expect(ended.label).toBe('Ended')
   })
 
-  it('computes minimum next bid and fallback increment', () => {
-    expect(fallbackMinIncrementCents(1_000)).toBe(50)
-    expect(fallbackMinIncrementCents(5_000)).toBe(100)
+  it('computes minimum next bid', () => {
     expect(
       minNextBidCents({
         status: 'live',
@@ -284,7 +274,7 @@ describe('quiet desk helpers', () => {
     expect(quietPctLabel(9_800)).toBe('98% FVM')
     expect(quietArchetypeLabel('rebalancing_desk')).toBe('Rebalancing desk')
     expect(quietDecisionMeta('accept').tone).toBe('profit')
-    expect(quietDecisionMeta('counter').tone).toBe('gold')
+    expect(quietDecisionMeta('counter').tone).toBe('lavender')
     expect(exposureDeltaLabel(20, 27)).toBe('+7 exposure')
     expect(exposureDeltaLabel(20, 20)).toBe('No exposure change')
   })

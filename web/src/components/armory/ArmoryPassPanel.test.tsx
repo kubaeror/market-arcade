@@ -111,6 +111,7 @@ describe('RotationHero', () => {
     expect(screen.getByText(/every 250 XP you earn/i)).toBeInTheDocument()
     expect(screen.getByText(/up to 25 credits per pass/i)).toBeInTheDocument()
     expect(screen.getByText('4-week cycle')).toBeInTheDocument()
+    expect(screen.getByText('12 themed offers')).toBeInTheDocument()
     rerender(
       <MemoryRouter>
         <RotationHero
@@ -125,5 +126,30 @@ describe('RotationHero', () => {
     )
     expect(screen.getByText(/Rotation preview active/i)).toBeInTheDocument()
     expect(screen.getByText(/up to 3 days before rollover/i)).toBeInTheDocument()
+  })
+
+  it('renders a zero offer count honestly instead of falling back to 12', () => {
+    const rotation = {
+      rotation_index: 2,
+      theme: 'Edge & Grip',
+      started_at_ms: 0,
+      ends_at_ms: 10_000,
+      rotation_weeks: 4,
+      remaining_ms: 5_000,
+    }
+    render(
+      <MemoryRouter>
+        <RotationHero
+          rotation={rotation}
+          credits={0}
+          passes={passesView()}
+          offerCount={0}
+          previewLeadDays={0}
+          worldTimeMs={5_000}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('0 themed offers')).toBeInTheDocument()
+    expect(screen.queryByText('12 themed offers')).not.toBeInTheDocument()
   })
 })
