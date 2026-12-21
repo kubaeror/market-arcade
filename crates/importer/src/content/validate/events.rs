@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
 
+use crate::content::config::Config;
 use crate::content::events::Events;
 use crate::content::{
     BOOM_EVENT_KINDS, ContentEnvelope, FLASH_EVENT_KINDS, MACRO_EVENT_KINDS, NEWS_CHANNELS,
@@ -85,6 +86,7 @@ pub(crate) fn validate(
     catalog: &Catalog,
     envelope: &ContentEnvelope<Events>,
     contact_ids: &BTreeSet<String>,
+    config: &Config,
 ) -> Result<EventsContext> {
     check_envelope(envelope, "events.json")?;
     let events = &envelope.payload;
@@ -92,8 +94,8 @@ pub(crate) fn validate(
     let event_kinds = check_world_events(events)?;
     let event_kinds = check_flash_events(events, event_kinds)?;
     let event_kinds = check_macro_events(events, event_kinds)?;
-    check_promo_campaigns(catalog, events)?;
-    check_boom_events(catalog, events)?;
+    check_promo_campaigns(catalog, events, config)?;
+    check_boom_events(catalog, events, config)?;
     check_news(events, &event_kinds)?;
     check_rumors(events, &event_kinds)?;
     let title_ids = check_titles(events)?;
@@ -195,7 +197,7 @@ fn check_macro_events(events: &Events, event_kinds: BTreeSet<String>) -> Result<
 }
 
 #[allow(clippy::too_many_lines)]
-fn check_promo_campaigns(catalog: &Catalog, events: &Events) -> Result<()> {
+fn check_promo_campaigns(catalog: &Catalog, events: &Events, config: &Config) -> Result<()> {
     unique_ids(
         events.promo_campaigns.iter().map(|c| c.id.as_str()),
         "promo campaign id",
@@ -259,6 +261,14 @@ fn check_promo_campaigns(catalog: &Catalog, events: &Events) -> Result<()> {
                 campaign.id
             );
         }
+        if let (Some(min), Some(max)) = (campaign.min_price_cents, campaign.max_price_cents)
+            && min > max
+        {
+            bail!(
+                "promo campaign `{}` min_price_cents must be <= max_price_cents",
+                campaign.id
+            );
+        }
         check_range(
             &campaign.discount_range_bps,
             9_500,
@@ -280,6 +290,36 @@ fn check_promo_campaigns(catalog: &Catalog, events: &Events) -> Result<()> {
             "featured_skus_range",
             &campaign.id,
         )?;
+        let discounts = [
+            campaign.discount_range_bps[0].max(config.promos.min_discount_bps),
+            campaign.discount_range_bps[1].min(config.promos.max_discount_bps),
+        ];
+        if discounts[0] > discounts[1] {
+            bail!(
+                "promo campaign `{}` discount_range_bps does not intersect promos config min/max",
+                campaign.id
+            );
+        }
+        let durations = [
+            campaign.duration_range_ms[0].max(config.promos.campaign_duration_range_ms[0]),
+            campaign.duration_range_ms[1].min(config.promos.campaign_duration_range_ms[1]),
+        ];
+        if durations[0] > durations[1] {
+            bail!(
+                "promo campaign `{}` duration_range_ms does not intersect campaign config range",
+                campaign.id
+            );
+        }
+        let featured = [
+            campaign.featured_skus_range[0].max(config.promos.featured_skus_range[0]),
+            campaign.featured_skus_range[1].min(config.promos.featured_skus_range[1]),
+        ];
+        if featured[0] > featured[1] {
+            bail!(
+                "promo campaign `{}` featured_skus_range does not intersect promos config range",
+                campaign.id
+            );
+        }
         if campaign.weight_bps == 0 {
             bail!("promo campaign `{}` weight must be positive", campaign.id);
         }
@@ -305,7 +345,7 @@ fn check_promo_campaigns(catalog: &Catalog, events: &Events) -> Result<()> {
     Ok(())
 }
 
-fn check_boom_events(catalog: &Catalog, events: &Events) -> Result<()> {
+fn check_boom_events(catalog: &Catalog, events: &Events, config: &Config) -> Result<()> {
     unique_ids(
         events.boom_events.iter().map(|b| b.id.as_str()),
         "boom event id",
@@ -352,6 +392,16 @@ fn check_boom_events(catalog: &Catalog, events: &Events) -> Result<()> {
             "duration_range_ms",
             &boom.id,
         )?;
+        let boom_durations = [
+            boom.duration_range_ms[0].max(config.booms.duration_range_ms[0]),
+            boom.duration_range_ms[1].min(config.booms.duration_range_ms[1]),
+        ];
+        if boom_durations[0] > boom_durations[1] {
+            bail!(
+                "boom event `{}` duration_range_ms does not intersect booms config range",
+                boom.id
+            );
+        }
         for category in &boom.categories {
             if !category_ids.contains(category.as_str()) {
                 bail!(
@@ -368,14 +418,8 @@ fn check_boom_events(catalog: &Catalog, events: &Events) -> Result<()> {
                 );
             }
         }
-        if boom.target_mode == "collection"
-            && boom.collections.is_empty()
-            && boom.categories.is_empty()
-        {
-            bail!(
-                "collection boom `{}` needs categories or collections",
-                boom.id
-            );
+        if boom.target_mode == "collection" && catalog.collections.is_empty() {
+            bail!("collection boom `{}` requires catalog collections", boom.id);
         }
         for regime in &boom.favored_regimes {
             if !REGIMES.contains(&regime.as_str()) {

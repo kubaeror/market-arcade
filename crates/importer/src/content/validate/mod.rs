@@ -143,7 +143,12 @@ pub fn validate_content_dir(data_dir: &Path) -> Result<ContentSummary> {
 pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<ContentSummary> {
     config::validate(catalog, &bundle.config)?;
     let contact_ids = contacts::validate(&bundle.contacts)?;
-    let events_ctx = events::validate(catalog, &bundle.events, &contact_ids)?;
+    let events_ctx = events::validate(
+        catalog,
+        &bundle.events,
+        &contact_ids,
+        &bundle.config.payload,
+    )?;
     let quest_ctx = quests::validate(catalog, &bundle.quests, &contact_ids, &events_ctx)?;
     office::validate(&bundle.office, &contact_ids, &events_ctx)?;
     firms::validate(catalog, &bundle.firms, &bundle.config)?;

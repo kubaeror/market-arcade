@@ -5,17 +5,9 @@ use domain::catalog::Catalog;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
+use crate::util::fnv1a;
 use crate::vault::pricing::{pattern_for, wear_band};
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, IntakeState, SkuVaultState};
-
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    hash
-}
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
     let lo = low.min(high);

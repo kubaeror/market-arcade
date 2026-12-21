@@ -504,3 +504,39 @@ fn missing_boom_bust_template_is_rejected() {
         .retain(|template| template.kind != "sticker_bust");
     assert_invalid(&catalog, &bundle, "missing boom event kind");
 }
+
+#[test]
+fn promo_campaign_price_bounds_order_is_validated() {
+    let (catalog, mut bundle) = committed();
+    let campaign = &mut bundle.events.payload.promo_campaigns[0];
+    campaign.min_price_cents = Some(600);
+    campaign.max_price_cents = Some(500);
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "min_price_cents must be <= max_price_cents",
+    );
+}
+
+#[test]
+fn template_and_config_ranges_must_intersect() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.promo_campaigns[0].duration_range_ms = vec![1_000, 2_000];
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "does not intersect campaign config range",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.promo_campaigns[0].discount_range_bps = vec![8_000, 9_000];
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "does not intersect promos config min/max",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.boom_events[0].duration_range_ms = vec![1_000, 2_000];
+    assert_invalid(&catalog, &bundle, "does not intersect booms config range");
+}

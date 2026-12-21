@@ -131,9 +131,9 @@ impl Default for SkuVaultState {
 /// One active or historical promotion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Promo {
-    /// Stable promo id (`promo_000001`).
+    /// Stable promo id (`promo_00000001`).
     pub id: String,
-    /// Kind: `clearance`, `scheduled`, `config`.
+    /// Kind: `clearance`, `scheduled`, or a hero campaign template kind.
     pub kind: String,
     /// Target SKU.
     pub sku: String,
@@ -176,7 +176,7 @@ impl Promo {
 /// One hero promotion campaign backed by real per-SKU promo records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PromoCampaign {
-    /// Stable campaign id (`camp_000001`).
+    /// Stable campaign id (`camp_00000001`).
     #[serde(default)]
     pub id: String,
     /// Content template id.

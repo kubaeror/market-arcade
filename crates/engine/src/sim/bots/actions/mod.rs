@@ -174,6 +174,19 @@ impl World {
         }
     }
 
+    /// Caps bot buy prices at the active Vault promo sale price so bots never
+    /// pay more for a SKU than the storefront's own promo quote (suppresses
+    /// guaranteed promo→market/wanted flips while promos remain attractive).
+    pub(crate) fn bot_promo_aware_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
+        let desired = desired_max_cents.max(0);
+        if self.vault_active_promo(sku).is_some()
+            && let Ok(quote) = crate::vault::pricing::sku_quote(self, sku, None)
+        {
+            return desired.min(quote.sale_cents.max(1));
+        }
+        desired
+    }
+
     /// Taker IOC order with a strict weekly budget pre-check.
     pub(crate) fn bot_market_take(
         &mut self,
@@ -188,6 +201,14 @@ impl World {
             return false;
         };
         if !firm.is_active() || qty == 0 || limit_price_cents <= 0 {
+            return false;
+        }
+        let limit_price_cents = if side == "buy" {
+            self.bot_promo_aware_max_buy_price(sku, limit_price_cents)
+        } else {
+            limit_price_cents
+        };
+        if limit_price_cents <= 0 {
             return false;
         }
         let qty_i64 = i64::try_from(qty).unwrap_or(i64::MAX);

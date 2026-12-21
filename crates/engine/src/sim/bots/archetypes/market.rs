@@ -24,6 +24,10 @@ impl World {
         if !firm.is_active() || price_cents <= 0 {
             return false;
         }
+        let price_cents = self.bot_promo_aware_max_buy_price(sku, price_cents);
+        if price_cents <= 0 {
+            return false;
+        }
         let remaining = self.bot_budget_remaining_fresh(firm_id, now_ms);
         if remaining < price_cents || !self.bot_charge_budget(firm_id, price_cents) {
             return false;

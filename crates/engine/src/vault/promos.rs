@@ -7,6 +7,7 @@ use domain::rng::splitmix64;
 
 use crate::error::WorldError;
 use crate::mib::MibSignal;
+use crate::util::fnv1a;
 use crate::vault::state::Promo;
 
 /// Maximum promo records retained (active + bounded recent history).
@@ -70,24 +71,20 @@ impl PromoView {
     }
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    hash
-}
-
 impl crate::world::World {
-    /// Returns the active promo for a SKU, if any (first by start/id).
+    /// Returns the active promo for a SKU at the stored world time.
     #[must_use]
     pub fn vault_active_promo(&self, sku: &str) -> Option<Promo> {
-        let now = self.world_time_ms;
+        self.vault_active_promo_at(sku, self.world_time_ms)
+    }
+
+    /// Returns the active promo for a SKU evaluated at an explicit time.
+    #[must_use]
+    pub fn vault_active_promo_at(&self, sku: &str, now_ms: i64) -> Option<Promo> {
         self.vault
             .promos
             .iter()
-            .filter(|promo| promo.sku == sku && promo.is_active(now))
+            .filter(|promo| promo.sku == sku && promo.is_active(now_ms))
             .min_by(|a, b| {
                 a.start_at_ms
                     .cmp(&b.start_at_ms)
@@ -96,35 +93,50 @@ impl crate::world::World {
             .cloned()
     }
 
-    /// Returns all active promos at the current world time (sorted by id).
+    /// Returns all active promos at the stored world time (sorted by sku/id).
     #[must_use]
     pub fn vault_active_promos(&self) -> Vec<Promo> {
-        let now = self.world_time_ms;
+        self.vault_active_promos_at(self.world_time_ms)
+    }
+
+    /// Returns all active promos evaluated at an explicit time.
+    #[must_use]
+    pub fn vault_active_promos_at(&self, now_ms: i64) -> Vec<Promo> {
         let mut promos: Vec<Promo> = self
             .vault
             .promos
             .iter()
-            .filter(|promo| promo.is_active(now))
+            .filter(|promo| promo.is_active(now_ms))
             .cloned()
             .collect();
         promos.sort_by(|a, b| a.sku.cmp(&b.sku).then_with(|| a.id.cmp(&b.id)));
         promos
     }
 
-    /// Returns active promo views for the read API.
+    /// Returns active promo views at the stored world time.
     #[must_use]
     pub fn vault_active_promo_views(&self) -> Vec<PromoView> {
-        let now = self.world_time_ms;
-        self.vault_active_promos()
+        self.vault_active_promo_views_at(self.world_time_ms)
+    }
+
+    /// Returns active promo views evaluated at an explicit time.
+    #[must_use]
+    pub fn vault_active_promo_views_at(&self, now_ms: i64) -> Vec<PromoView> {
+        self.vault_active_promos_at(now_ms)
             .iter()
-            .map(|promo| PromoView::at(promo, now))
+            .map(|promo| PromoView::at(promo, now_ms))
             .collect()
     }
 
-    /// Returns all promo records (active and recent) as views.
+    /// Returns all promo record views at the stored world time.
     #[must_use]
     pub fn vault_all_promo_views(&self) -> Vec<PromoView> {
-        let now = self.world_time_ms;
+        self.vault_all_promo_views_at(self.world_time_ms)
+    }
+
+    /// Returns all promo record views evaluated at an explicit time.
+    #[must_use]
+    pub fn vault_all_promo_views_at(&self, now_ms: i64) -> Vec<PromoView> {
         let mut promos = self.vault.promos.clone();
         promos.sort_by(|a, b| {
             b.start_at_ms
@@ -133,7 +145,7 @@ impl crate::world::World {
         });
         promos
             .iter()
-            .map(|promo| PromoView::at(promo, now))
+            .map(|promo| PromoView::at(promo, now_ms))
             .collect()
     }
 
@@ -264,12 +276,7 @@ impl crate::world::World {
     #[allow(clippy::too_many_lines)]
     pub fn refresh_vault_promos_tick(&mut self) -> Option<Promo> {
         let now = self.world_time_ms;
-        let active_count = self
-            .vault
-            .promos
-            .iter()
-            .filter(|promo| promo.is_active(now))
-            .count();
+        let live_count = self.vault_live_promo_count(now);
         let active_clearance = self
             .vault
             .promos
@@ -278,7 +285,7 @@ impl crate::world::World {
             .count();
         let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
         let max_clearance = usize::from(self.rules.promos.max_clearance_concurrent.max(1));
-        if active_count >= max_concurrent || active_clearance >= max_clearance {
+        if live_count >= max_concurrent || active_clearance >= max_clearance {
             return None;
         }
         let candidates = self.vault_clearance_candidates();
@@ -382,6 +389,11 @@ impl crate::world::World {
             reason: "vault_clearance".to_string(),
             related_id: Some(promo.id.clone()),
         });
+        if let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None) {
+            let limit = quote.sale_cents.max(1);
+            self.cancel_bot_wanted_ads_above_price(&promo.sku, limit, now);
+            self.cancel_bot_buy_orders_above_price(&promo.sku, limit, now);
+        }
         Some(promo)
     }
 }

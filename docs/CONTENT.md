@@ -61,8 +61,9 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   `recent_trades_limit` 100, `tape_history_entries` 5000 (bounded Global Tape
   retention), `iceberg_default_tip_bps` 2000 (20% default visible tip),
   `iceberg_min_tip_qty` 1. `promos` (Batch P CS.MONEY-style promotions)
-  carries `max_concurrent` 32 total active SKU promos,
-  `max_clearance_concurrent` 8, clearance `duration_range_ms`
+  carries `max_concurrent` 32 (global cap across live active and scheduled
+  campaign/clearance promo records), `max_clearance_concurrent` 8 (live
+  clearance cap), clearance `duration_range_ms`
   [3600000, 172800000] (1h–48h), `stock_limit_range` [5, 250],
   `min_discount_bps` 1500, `max_discount_bps` 6500,
   `clearance_discount_bps` 5000, hero campaign controls
@@ -73,8 +74,9 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   and `upcoming_campaigns` 1. `booms` controls the deterministic
   category/collection boom scheduler: `enabled` true, `cadence_ms` 21600000
   (6 game hours), `duration_range_ms` [43200000, 129600000] (12h–36h),
-  `max_active` 2, `cooldown_ms` 172800000 (2 days), `bust_chance_bps` 5000
-  and `first_boom_delay_ms` 0 (bootstrap immediately).
+  `max_active` 2, `cooldown_ms` 172800000 (2 days; effective per-template
+  cooldown is `max(template.cooldown_ms, booms.cooldown_ms)`),
+  `bust_chance_bps` 5000 and `first_boom_delay_ms` 0 (bootstrap immediately).
   `vault.pricing` summarizes Vault quote
   pressure terms: `supply_pressure_max_bps` 3000,
   `demand_pressure_max_bps` 4000, `volatility_premium_max_bps` 2500,
@@ -401,10 +403,19 @@ banner_art, boom_kinds, sort }`. Kinds: `sticker_boom`, `capsule_case_sale`,
 `[min, max]`; discounts are bps vs Steam reference (up to 65% headline /
 50–60% category campaigns); `accent` is `#rrggbb`; `gradient` is a
 `linear-gradient(...)` token; categories/collections must exist in the
-catalog; `boom_kinds` reference boom event kinds and force that campaign live
-while the boom is active. `max_price_cents` powers budget rows (Starter Steals
-under $5). `sort` is one of `discount`, `price_asc`, `price_desc`, `demand`,
-`name`. The engine maps every template to real per-SKU promo records/stock.
+catalog; `min_price_cents`/`max_price_cents` (when both present) must satisfy
+`min <= max`; template duration/discount/featured ranges must intersect the
+corresponding `promos` config ranges; `boom_kinds` reference boom event kinds
+and force that campaign live while the boom is active. `max_price_cents`
+powers budget rows (Starter Steals under $5). `sort` is one of `discount`,
+`price_asc`, `price_desc`, `demand`, `name`. The engine maps every template to
+real per-SKU promo records/stock (IDs use 8-digit serials:
+`camp_00000001`/`promo_00000001`). `promos.max_concurrent` is enforced across
+all live active+scheduled campaign/clearance records, rotation retries the
+next template when generation fails, natural upcoming→active activation sets
+`last_promo_at_ms` and emits MIB signals, and bots/wanted/market-maker prices
+are capped at the active Vault promo sale quote (bot wanted ads above it are
+cancelled on activation).
 
 ### Boom / bust events (Batch P: 7 templates)
 
@@ -413,17 +424,31 @@ under $5). `sort` is one of `discount`, `price_asc`, `price_desc`, `demand`,
 duration_range_ms, cooldown_ms, weight_bps, favored_regimes, channels,
 reference_rise_bps, demand_rise_bps, attention_bps, supply_wave_qty,
 promo_campaign_kinds, is_bust }`. `target_mode` is `category` or `collection`
-(collection booms roll a deterministic collection from the listed categories);
+(collection booms roll a deterministic collection from the listed
+`collections` or the collections belonging to their listed `categories`; the
+shipped `collection_rally` template lists no `categories` and rolls from
+catalog collections). Collection booms strictly scope FOMO, meta popularity,
+demand, opening frenzy, bot activity and the unwind supply wave to SKUs of
+the rolled collection; meta bumps touch only collection/family keys (never
+category popularity) and attention/demand signals avoid category keys.
 `reference_rise_bps` and `demand_rise_bps` are signed total moves applied
-gradually over the boom window (60% growth, full unwind over the final 40%;
-busts retain a 40% net correction); `supply_wave_qty` units of House supply
-are injected during unwind;
+gradually during the 60% growth phase and are suppressed during the final 40%
+unwind: non-bust booms only apply bounded downward reference cooling toward
+the entry reference (never upward shocks), busts apply no unwind reference
+shocks and keep their negative correction, and meta/demand stop growing and
+mean-revert through the normal path. `supply_wave_qty` units of House supply
+are injected during unwind, hard-capped strictly below each SKU hard cap (at
+least one unit of room), at the current target stock, and within category
+unit/FVM/house-share caps so the wave never creates a new `FULL` state;
 `promo_campaign_kinds` reference promo campaign template ids forced live;
 `is_bust` marks correction templates. Kinds: `sticker_boom`, `capsule_boom`,
 `case_opening_frenzy`, `knife_glove_fever`, `collection_rally`,
 `sticker_bust`, `container_correction`. Validation requires unique ids/kinds,
-catalog-valid categories/collections, positive ranges/weights/cooldowns,
-known promo campaign references, and at least one boom and one bust template.
+catalog-valid categories/collections (including at least one catalog
+collection for collection-mode booms), positive ordered ranges, positive
+weights/cooldowns, template duration/reference/demand ranges intersecting
+config where applicable, known promo campaign references, and at least one
+boom and one bust template.
 
 ### News
 
@@ -533,7 +558,10 @@ the office emits zero economic signals by contract, design §22.3).
 - timing anchors: world `duration_ms` > 0, flash `cooldown_ms` > 0, flash and
   macro `duration_range_ms` `[min, max]` with `0 < min < max`, promo campaign
   and boom duration ranges, discount ranges and featured SKU ranges with
-  positive ordered bounds, boom reference/demand moves non-zero, prediction
+  positive ordered bounds; template duration/discount ranges must intersect
+  the corresponding `promos`/`booms` config ranges, promo campaign
+  `min_price_cents <= max_price_cents` when both are present, boom
+  reference/demand moves non-zero, prediction
   `duration_range_days` in `1..=7`, `close_before_resolve_ms` positive and
   shorter than the minimum window;
 - uniqueness/range anchors: contacts define trust levels exactly 1..=5 in
@@ -729,11 +757,17 @@ performance results are documented in `docs/BALANCE.md`.
 Batch P adds the `promos`/`booms` config fields above and `events.json`
 `promo_campaigns` (9 templates) / `boom_events` (7 templates). The engine
 generates hero campaigns deterministically from `promo_campaigns` with real
-featured stock and per-SKU promo records, and schedules booms/busts from
-`boom_events` with gradual meta/demand/reference/FVM moves, bot FOMO,
-promo tie-ins and unwind supply waves. Existing production snapshots hydrate
-the new templates/state via serde defaults and a hydration pass without
-resetting the world or changing the stored revision. `validate-content`
-checks template schema, catalog references, ranges, boom/promo cross
+featured stock and per-SKU promo records, enforces the global
+`max_concurrent` promo cap and effective template/config cooldowns, and
+schedules booms/busts from `boom_events` with gradual
+meta/demand/reference/FVM moves, collection-scoped channels, bot FOMO,
+promo tie-ins, capped unwind supply waves and natural
+(downward-only/mean-reverting) unwind. Existing production snapshots hydrate
+the new templates/state via serde defaults and a revision-free hydration pass
+that preserves existing state/MIB/rules without resetting the world or
+changing the stored revision; fresh bootstrap exposes the initial Sticker Boom
+in active event kinds and pending MIB signals. `validate-content` checks
+template schema, catalog references, ordered ranges and config intersections,
+`min <= max` prices, collection-mode catalog collections, boom/promo cross
 references and minimum counts; `gen-content` remains byte-for-byte
 deterministic.

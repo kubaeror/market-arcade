@@ -10,6 +10,7 @@ use crate::content::{
     COMMITTED_GENERATED_AT, CONTENT_SCHEMA_VERSION, CONTENT_VERSION, ContentEnvelope, Param,
 };
 
+mod events_booms;
 mod events_campaigns;
 mod events_meta;
 mod events_news;
@@ -288,7 +289,7 @@ pub fn build() -> ContentEnvelope<Events> {
             flash_events: events_world::flash_events(),
             macro_events: events_world::macro_events(),
             promo_campaigns: events_campaigns::promo_campaigns(),
-            boom_events: events_campaigns::boom_events(),
+            boom_events: events_booms::boom_events(),
             news: events_news::news_content(),
             rumors: events_news::rumors(),
             titles: events_meta::titles(),

@@ -5,8 +5,15 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use domain::enums::Difficulty;
-use engine::vault::{buyback_guard_cap, sku_quote};
+use engine::inventory::{MoveInventoryRequest, StackMoveRequest};
+use engine::mib::MibSignal;
+use engine::vault::{
+    BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest, buyback_guard_cap,
+    sku_quote,
+};
 use engine::world::{World, initialize_new_world};
 use engine::world_events::BoomView;
 
@@ -78,6 +85,23 @@ fn change_bps(before: i64, after: i64) -> i64 {
 #[test]
 fn hero_campaigns_exist_fresh_with_real_discounted_stock() {
     let world = new_world();
+    assert_eq!(world.revision, 1, "fresh seed must not bump revision");
+    assert!(
+        world
+            .active_event_kinds()
+            .iter()
+            .any(|kind| kind == "sticker_boom"),
+        "fresh world must expose the bootstrap boom kind immediately: {:?}",
+        world.active_event_kinds()
+    );
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::AttentionSignal { reason, .. } if reason == "boom_sticker_boom"
+    )));
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::DemandSignal { source, .. } if source.starts_with("vault_campaign_")
+    )));
     let active = world.vault_active_campaign_views(None).expect("views");
     assert!(
         (4..=6).contains(&active.len()),
@@ -204,8 +228,35 @@ fn campaign_rotation_countdown_determinism_and_deals_rows() {
             assert!(item.stock_units > 0);
             assert!(item.sale_price_cents < item.reference_price_cents);
             assert!(item.discount_bps > 0);
+            if item.promo_id.is_some() {
+                assert!(item.promo_discount_bps.is_some());
+                assert!(item.promo_remaining > 0);
+            }
         }
     }
+    let best = sections
+        .iter()
+        .find(|s| s.id == "best_deals")
+        .expect("best deals");
+    assert!(
+        !best.items.is_empty(),
+        "best_deals must contain promo deals"
+    );
+    assert!(
+        best.items
+            .iter()
+            .all(|item| item.promo_id.is_some() && item.promo_discount_bps.is_some())
+    );
+    let generic_with_promo = sections
+        .iter()
+        .filter(|s| s.campaign_id.is_none() && s.id != "best_deals")
+        .flat_map(|s| s.items.iter())
+        .filter(|item| item.promo_id.is_some())
+        .count();
+    assert!(
+        generic_with_promo > 0,
+        "generic deals rows must carry active promo metadata"
+    );
     let stickers = sections
         .iter()
         .find(|s| s.id == "stickers")
@@ -314,6 +365,13 @@ fn legacy_snapshot_hydrates_campaigns_and_boom_without_reset() {
             .active_boom_kinds()
             .iter()
             .any(|kind| kind == "sticker_boom")
+    );
+    assert!(
+        decoded
+            .active_event_kinds()
+            .iter()
+            .any(|kind| kind == "sticker_boom"),
+        "hydrated legacy world must expose the bootstrap boom kind"
     );
     assert_eq!(decoded.world_events.content.promo_campaigns.len(), 9);
     assert_eq!(decoded.world_events.content.boom_events.len(), 7);
@@ -615,7 +673,7 @@ fn boom_scheduler_guarantees_regular_sticker_capsule_case_booms() {
 }
 
 #[test]
-fn bust_correction_event_negative_rise_and_partial_recovery() {
+fn bust_correction_event_negative_rise_and_no_forced_upward_shock() {
     let mut world = new_world_at(900, T0);
     clear_booms_for_test(&mut world);
     let event = world
@@ -642,21 +700,849 @@ fn bust_correction_event_negative_rise_and_partial_recovery() {
         low < pre,
         "bust must pull reference down: pre {pre} low {low}"
     );
+    let posted_mid = world
+        .world_events
+        .active_booms
+        .iter()
+        .find(|boom| boom.kind == "sticker_bust")
+        .map_or(0, |boom| boom.posted_reference_bps);
+    assert!(
+        posted_mid < 0,
+        "bust applied reference shock must be negative"
+    );
     let rest = u64::try_from((runtime.ends_at_ms - world.world_time_ms) / world.rules.tick_ms)
         .unwrap_or(1)
         .max(1)
         + 1;
     world.advance_ticks(rest);
-    let recovered = average_reference(&world, &targets);
+    let record = world
+        .world_events
+        .boom_history
+        .iter()
+        .find(|record| record.kind == "sticker_bust")
+        .expect("bust record");
     assert!(
-        recovered > low,
-        "bust unwind should partially recover: low {low} recovered {recovered}"
+        record.reference_applied_bps <= posted_mid,
+        "bust unwind must not force reference up: mid {posted_mid} final {}",
+        record.reference_applied_bps
     );
-    assert!(recovered < pre, "net correction remains after unwind");
+    let end_ref = average_reference(&world, &targets);
+    assert!(
+        end_ref < pre,
+        "net correction remains after bust: pre {pre} end {end_ref}"
+    );
     let view = BoomView {
         kind: "sticker_bust".to_string(),
         is_bust: true,
         ..BoomView::default()
     };
     assert!(view.is_bust);
+}
+
+#[test]
+fn collection_rally_scopes_meta_fomo_and_opening_to_collection_only() {
+    let mut world = new_world_at(830, T0);
+    clear_booms_for_test(&mut world);
+    world.mib.pending.clear();
+    world
+        .trigger_boom_template("boom_collection_rally", "test", world.world_time_ms)
+        .expect("collection rally");
+    let runtime = world
+        .world_events
+        .active_booms
+        .iter()
+        .find(|boom| boom.kind == "collection_rally")
+        .cloned()
+        .expect("runtime");
+    assert_eq!(runtime.target_mode, "collection");
+    assert!(!runtime.collections.is_empty());
+    let collection = runtime.collections[0].clone();
+    let inside = runtime
+        .targets
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(sku)
+                .and_then(|meta| meta.collection.as_ref())
+                == Some(&collection)
+        })
+        .cloned()
+        .expect("inside target");
+    let inside_meta = world.catalog.sku(&inside).cloned().expect("meta");
+    let outside = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| {
+            meta.category == inside_meta.category
+                && meta.collection.as_deref() != Some(collection.as_str())
+                && !runtime.targets.contains(sku)
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("same-category outside SKU");
+    let now = world.world_time_ms;
+    assert_eq!(world.boom_fomo_bps_for_sku_at(&outside, now), 0);
+    assert!(world.active_boom_for_sku_at(&outside, now).is_none());
+    assert!(!world.boom_opening_frenzy_for_at(&outside, now));
+    assert!(world.boom_fomo_bps_for_sku_at(&inside, now) > 0);
+    assert!(world.active_boom_for_sku_at(&inside, now).is_some());
+    let outside_keys = world.vault_meta_keys_for_sku(&outside);
+    let outside_before: Vec<(String, i64)> = outside_keys
+        .iter()
+        .map(|key| (key.clone(), world.vault_popularity_bps(key)))
+        .collect();
+    let category_key = format!("category:{}", inside_meta.category);
+    let category_before = world.vault_popularity_bps(&category_key);
+    let collection_before = world.vault_popularity_bps(&format!("collection:{collection}"));
+    world.advance_ticks(36);
+    let outside_after: Vec<(String, i64)> = outside_keys
+        .iter()
+        .map(|key| (key.clone(), world.vault_popularity_bps(key)))
+        .collect();
+    assert_eq!(
+        outside_after, outside_before,
+        "collection boom must not bump meta keys of SKUs outside the collection"
+    );
+    assert_eq!(
+        world.vault_popularity_bps(&category_key),
+        category_before,
+        "collection boom must not bump the whole category popularity"
+    );
+    assert!(
+        world.vault_popularity_bps(&format!("collection:{collection}")) > collection_before,
+        "inside collection popularity must rise"
+    );
+    assert_eq!(
+        world.boom_fomo_bps_for_sku_at(&outside, world.world_time_ms),
+        0
+    );
+    assert!(
+        world
+            .active_boom_for_sku_at(&outside, world.world_time_ms)
+            .is_none()
+    );
+    assert!(world.boom_fomo_bps_for_sku_at(&inside, world.world_time_ms) > 0);
+}
+
+#[test]
+fn projected_time_views_are_consistent_and_non_mutating() {
+    let world = new_world();
+    let stored = world.world_time_ms;
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let shown = world
+        .vault_active_campaign_views(None)
+        .expect("views")
+        .into_iter()
+        .next()
+        .expect("active campaign");
+    let future = shown.ends_at_ms + 1;
+    let active_future = world
+        .vault_active_campaign_views_at(None, future)
+        .expect("future views");
+    assert!(!active_future.iter().any(|view| view.id == shown.id));
+    let all_future = world
+        .vault_campaign_views_at(true, None, future)
+        .expect("all future");
+    let stale = all_future
+        .iter()
+        .find(|view| view.id == shown.id)
+        .expect("campaign history");
+    assert_eq!(stale.state, "ended");
+    assert_eq!(stale.countdown_ms, 0);
+    let later_shown = world
+        .vault_campaign_views_at(false, None, stored + 60_000)
+        .expect("later")
+        .into_iter()
+        .find(|view| view.id == shown.id);
+    if let Some(later) = later_shown {
+        assert!(later.countdown_ms < shown.countdown_ms);
+    }
+    let boom = world
+        .active_boom_views()
+        .into_iter()
+        .next()
+        .expect("active boom");
+    let boom_future = boom.ends_at_ms + 1;
+    assert!(
+        world
+            .active_boom_views_at(boom_future)
+            .iter()
+            .all(|view| view.id != boom.id)
+    );
+    assert!(!world.active_boom_kinds_at(boom_future).contains(&boom.kind));
+    let summary = world.vault_campaign_summary_at(boom_future);
+    assert!(
+        !summary
+            .active_boom_kinds
+            .iter()
+            .any(|kind| kind == &boom.kind)
+    );
+    assert_eq!(
+        summary.active_campaigns,
+        world
+            .vault_active_campaign_views_at(None, boom_future)
+            .expect("active future")
+            .len()
+    );
+    let deals = world
+        .vault_deal_sections_at(None, 4, boom_future)
+        .expect("deals future");
+    for section in &deals {
+        for item in &section.items {
+            assert!(item.sale_price_cents < item.reference_price_cents);
+            assert!(item.stock_units > 0);
+        }
+    }
+    assert_eq!(
+        world.to_snapshot_value().expect("snapshot"),
+        snapshot,
+        "projected-time reads must not mutate world state"
+    );
+}
+
+#[test]
+fn boom_supply_wave_respects_hard_and_category_caps_without_new_full() {
+    let mut world = new_world_at(730, T0);
+    clear_booms_for_test(&mut world);
+    let event = world
+        .trigger_boom_template("boom_sticker_boom", "test", world.world_time_ms)
+        .expect("sticker boom");
+    let runtime = world
+        .world_events
+        .active_booms
+        .iter()
+        .find(|boom| boom.kind == "sticker_boom")
+        .cloned()
+        .expect("runtime");
+    let targets = runtime.targets.clone();
+    // Pre-load one target far over its hard cap to verify the wave leaves it
+    // untouched even as demand-driven targets grow during the boom.
+    let near_cap_sku = targets[0].clone();
+    let near_hard = world.vault_hard_cap_units(&near_cap_sku);
+    let near_pre = near_hard.saturating_mul(4).max(1);
+    world
+        .vault
+        .stock_units
+        .insert(near_cap_sku.clone(), near_pre);
+    let pre_stocks: BTreeMap<String, u64> = targets
+        .iter()
+        .map(|sku| (sku.clone(), world.vault_stock_units(sku)))
+        .collect();
+    let pre_states: BTreeMap<String, engine::vault::IntakeState> = targets
+        .iter()
+        .filter_map(|sku| {
+            world
+                .vault
+                .skus
+                .get(sku)
+                .map(|state| (sku.clone(), state.intake_state))
+        })
+        .collect();
+    let pre_category = world
+        .catalog
+        .sku(&targets[0])
+        .map(|meta| world.vault_category_cap_status(&meta.category));
+    let duration = runtime.ends_at_ms - runtime.started_at_ms;
+    let ticks = u64::try_from(duration / world.rules.tick_ms.max(1)).unwrap_or(1) + 2;
+    world.advance_ticks(ticks);
+    let record = world
+        .world_events
+        .boom_history
+        .iter()
+        .find(|record| record.kind == "sticker_boom")
+        .expect("boom record");
+    assert!(
+        record.supply_injected_qty > 0,
+        "wave should inject where room exists"
+    );
+    assert_eq!(
+        world.vault_stock_units(&near_cap_sku),
+        near_pre,
+        "over-cap SKU must not receive supply"
+    );
+    for sku in &targets {
+        let after = world.vault_stock_units(sku);
+        let hard = world.vault_hard_cap_units(sku);
+        let before = pre_stocks.get(sku).copied().unwrap_or(0);
+        if after > before {
+            assert!(
+                after <= hard.saturating_sub(1),
+                "{sku} supply wave pushed stock {after} to/over hard cap {hard}"
+            );
+        } else {
+            assert_eq!(after, before, "{sku} unexpected stock change");
+        }
+        if let (Some(pre), Some(state)) = (
+            pre_states.get(sku),
+            world.vault.skus.get(sku).map(|s| s.intake_state),
+        ) && *pre != engine::vault::IntakeState::Full
+        {
+            assert_ne!(
+                state,
+                engine::vault::IntakeState::Full,
+                "{sku} supply wave created a new FULL state"
+            );
+        }
+    }
+    if let Some(pre) = pre_category {
+        let after = world.vault_category_cap_status(&pre.category);
+        if !pre.at_cap {
+            assert!(
+                !after.at_cap,
+                "supply wave pushed category {} to cap",
+                pre.category
+            );
+        }
+    }
+    let stored = world
+        .world_events
+        .events
+        .iter()
+        .find(|evt| evt.id == event.id)
+        .expect("event");
+    assert!(stored.effects.supply_injected_qty <= record.supply_injected_qty);
+}
+
+#[test]
+fn hydration_preserves_snapshot_rules_and_existing_state() {
+    let (catalog, content) = load();
+    let config = content.config.clone();
+    let mut old = new_world_at(731, T0);
+    let now = old.world_time_ms;
+    old.vault.promo_campaigns.clear();
+    old.vault.promos.clear();
+    old.vault.next_campaign_serial = 1;
+    old.vault.next_promo_serial = 1;
+    old.world_events.content.promo_campaigns.clear();
+    old.world_events.content.boom_events.clear();
+    old.world_events.active_booms.clear();
+    old.world_events.boom_history.clear();
+    old.world_events.next_boom_serial = 1;
+    old.world_events.last_boom_started_ms = None;
+    old.world_events.next_boom_due_ms = None;
+    old.world_events.boom_cooldowns.clear();
+    old.world_events.boom_bootstrapped = false;
+    old.world_events.events.retain(|event| event.tier != "boom");
+    old.rules.promos.max_concurrent = 17;
+    old.rules.promos.hero_min_active = 3;
+    old.rules.promos.hero_target_active = 4;
+    old.rules.promos.max_hero_campaigns = 5;
+    old.rules.promos.max_clearance_concurrent = 4;
+    old.rules.booms.cadence_ms = 12_345_678;
+    old.rules.booms.cooldown_ms = 555_000_000;
+    old.rules.booms.max_active = 1;
+    old.progression.active_event_kinds = vec!["major".to_string()];
+    old.mib.pending.push(MibSignal::AttentionSignal {
+        sku: None,
+        score_bps: 1_234,
+        reason: "legacy_pending".to_string(),
+        related_id: None,
+    });
+    let revision_before = old.revision;
+    let value = old.to_snapshot_value().expect("snapshot");
+    let mut decoded = World::from_snapshot_value(value).expect("decode");
+    decoded.hydrate_legacy_market(&catalog, &config);
+    decoded.hydrate_world_content(&content);
+    assert_eq!(decoded.revision, revision_before);
+    assert_eq!(decoded.rules.promos.max_concurrent, 17);
+    assert_eq!(decoded.rules.promos.hero_min_active, 3);
+    assert_eq!(decoded.rules.promos.hero_target_active, 4);
+    assert_eq!(decoded.rules.promos.max_hero_campaigns, 5);
+    assert_eq!(decoded.rules.booms.cadence_ms, 12_345_678);
+    assert_eq!(decoded.rules.booms.cooldown_ms, 555_000_000);
+    assert_eq!(decoded.rules.booms.max_active, 1);
+    let kinds = decoded.active_event_kinds();
+    assert!(kinds.contains(&"major".to_string()));
+    assert!(kinds.contains(&"sticker_boom".to_string()));
+    assert!(decoded.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::AttentionSignal { reason, .. } if reason == "legacy_pending"
+    )));
+    assert!(decoded.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::AttentionSignal { reason, .. } if reason == "boom_sticker_boom"
+    )));
+    let active = decoded.vault_active_campaign_views(None).expect("views");
+    assert!((3..=5).contains(&active.len()));
+    assert!(decoded.vault_live_promo_count(now) <= 17);
+    assert!(!decoded.active_boom_views().is_empty());
+}
+
+#[test]
+fn legacy_default_promos_migrate_but_custom_rules_are_preserved() {
+    let (catalog, content) = load();
+    let config = content.config.clone();
+    let mut old = new_world_at(732, T0);
+    old.vault.promo_campaigns.clear();
+    old.vault.promos.clear();
+    old.world_events.content.promo_campaigns.clear();
+    old.world_events.content.boom_events.clear();
+    old.world_events.active_booms.clear();
+    old.world_events.boom_history.clear();
+    old.world_events.last_boom_started_ms = None;
+    old.world_events.next_boom_due_ms = None;
+    old.world_events.boom_bootstrapped = false;
+    old.rules.promos.max_concurrent = 6;
+    old.rules.promos.max_clearance_concurrent = config.promos.max_clearance_concurrent;
+    old.rules.promos.duration_range_ms = vec![3_600_000, 259_200_000];
+    old.rules.promos.stock_limit_range = vec![5, 200];
+    old.rules.promos.min_discount_bps = 1_000;
+    old.rules.promos.max_discount_bps = config.promos.max_discount_bps;
+    old.rules.promos.clearance_discount_bps = 2_500;
+    let value = old.to_snapshot_value().expect("snapshot");
+    let mut decoded = World::from_snapshot_value(value).expect("decode");
+    decoded.hydrate_legacy_market(&catalog, &config);
+    assert_eq!(
+        decoded.rules.promos.max_concurrent, config.promos.max_concurrent,
+        "pre-Batch-P default promo config migrates to shipped config"
+    );
+}
+
+#[test]
+fn campaign_global_promo_cap_hero_min_and_clearance_cap_enforced() {
+    let mut world = new_world_at(730, T0);
+    clear_booms_for_test(&mut world);
+    world.rules.promos.max_concurrent = 8;
+    world.rules.promos.max_clearance_concurrent = 8;
+    world.rules.promos.hero_min_active = 3;
+    world.rules.promos.hero_target_active = 4;
+    world.rules.promos.max_hero_campaigns = 5;
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world.mib.pending.clear();
+    world.ensure_vault_campaigns();
+    let now = world.world_time_ms;
+    let active = world.vault_active_campaign_views(None).expect("views");
+    assert!(
+        (3..=5).contains(&active.len()),
+        "hero_min must be preserved under tight cap, got {}",
+        active.len()
+    );
+    assert!(active.iter().all(|campaign| !campaign.items.is_empty()));
+    assert!(world.vault_live_promo_count(now) <= 8);
+    assert!(world.vault_active_promo_count(now) <= 8);
+    for _ in 0..12 {
+        world.advance_ticks(1);
+        let now = world.world_time_ms;
+        assert!(
+            world.vault_live_promo_count(now) <= 8,
+            "global promo cap exceeded: {} > 8 (promos {:?})",
+            world.vault_live_promo_count(now),
+            world
+                .vault
+                .promos
+                .iter()
+                .filter(|p| p.end_at_ms > now && p.remaining() > 0)
+                .map(|p| (&p.id, &p.kind, p.start_at_ms, p.end_at_ms))
+                .collect::<Vec<_>>()
+        );
+        assert!(world.vault_active_promos_at(now).len() <= 8);
+        assert!(
+            world
+                .vault
+                .promos
+                .iter()
+                .filter(|promo| promo.is_active(now) && promo.kind == "clearance")
+                .count()
+                <= 8
+        );
+    }
+    // Separate clearance cap with enough global capacity.
+    world.rules.promos.max_concurrent = 40;
+    world.rules.promos.max_clearance_concurrent = 2;
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world.ensure_vault_campaigns();
+    for _ in 0..12 {
+        world.advance_ticks(1);
+        let now = world.world_time_ms;
+        let clearance_active = world
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now) && promo.kind == "clearance")
+            .count();
+        assert!(
+            clearance_active <= 2,
+            "clearance cap exceeded: {clearance_active}"
+        );
+        assert!(world.vault_live_promo_count(now) <= 40);
+    }
+}
+
+#[test]
+fn boom_cooldown_honors_config_and_natural_campaign_activation_marks_last_promo() {
+    let mut world = new_world_at(730, T0);
+    clear_booms_for_test(&mut world);
+    world.rules.booms.cadence_ms = 10_000_000_000;
+    world.rules.booms.cooldown_ms = 555_000_000;
+    world.world_events.boom_bootstrapped = false;
+    world.world_events.last_boom_started_ms = None;
+    world.world_events.next_boom_due_ms = None;
+    world.world_events.active_booms.clear();
+    world.world_events.boom_history.clear();
+    world.world_events.boom_cooldowns.clear();
+    world.world_events.cooldowns.clear();
+    world.ensure_boom_bootstrap();
+    let started = world
+        .active_boom_views()
+        .into_iter()
+        .next()
+        .expect("bootstrap boom");
+    let cooldown_until = world
+        .world_events
+        .boom_cooldowns
+        .get(&started.template_id)
+        .copied()
+        .expect("cooldown entry");
+    assert_eq!(cooldown_until, world.world_time_ms + 555_000_000);
+    // Before the effective (max template/config) cooldown expires, scheduler
+    // must not restart the same template even after the old boom is cleared.
+    world.world_events.active_booms.clear();
+    world.world_events.next_boom_due_ms = Some(cooldown_until - 1);
+    world.world_time_ms = cooldown_until - 1;
+    world.world_events.last_tick_index = None;
+    world.on_world_events_tick(world.world_time_ms);
+    assert!(
+        world
+            .active_boom_views()
+            .iter()
+            .all(|view| view.template_id != started.template_id),
+        "template restarted before configured cooldown"
+    );
+
+    // Natural activation of the scheduled upcoming campaign sets
+    // last_promo_at_ms on its featured SKUs.
+    let mut world = new_world_at(730, T0);
+    let upcoming = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| world.vault_campaign_state(campaign, world.world_time_ms) == "upcoming")
+        .cloned()
+        .expect("upcoming campaign");
+    let start = upcoming.starts_at_ms;
+    for sku in &upcoming.featured_skus {
+        let last = world
+            .vault
+            .skus
+            .get(sku)
+            .and_then(|state| state.last_promo_at_ms);
+        assert!(last.is_none_or(|last| last < start));
+    }
+    world.world_time_ms = start.saturating_add(1);
+    world.ensure_vault_campaigns();
+    let stored = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| campaign.id == upcoming.id)
+        .cloned()
+        .expect("upcoming stored");
+    assert_eq!(
+        world.vault_campaign_state(&stored, world.world_time_ms),
+        "active"
+    );
+    for sku in &stored.featured_skus {
+        assert_eq!(
+            world
+                .vault
+                .skus
+                .get(sku)
+                .and_then(|state| state.last_promo_at_ms),
+            Some(world.world_time_ms),
+            "naturally activated promo must set last_promo_at_ms for {sku}"
+        );
+    }
+}
+
+#[test]
+fn r14_promo_purchase_marker_survives_locker_move_and_caps_buyback() {
+    let mut world = new_world_at(730, T0);
+    let alice = world
+        .create_profile("Promo Marker", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    let campaign = world
+        .vault_active_campaign_views(Some(&alice))
+        .expect("campaigns")
+        .into_iter()
+        .find(|campaign| {
+            campaign.items.iter().any(|item| {
+                item.stackable && item.stock_units > 0 && item.sale_price_cents <= 20_000
+            })
+        })
+        .expect("campaign with affordable stackable");
+    let item = campaign
+        .items
+        .iter()
+        .find(|item| item.stackable && item.stock_units > 0 && item.sale_price_cents <= 20_000)
+        .expect("item");
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(item.sku.clone()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(item.sale_price_cents),
+        }],
+        expected_total_cents: Some(item.sale_price_cents),
+        accept_changed: true,
+    };
+    let purchased = world
+        .execute_checkout(&alice, &request, world.world_time_ms)
+        .expect("promo checkout");
+    let stack = purchased.purchased_stacks[0].clone();
+    assert_eq!(purchased.total_cents, item.sale_price_cents);
+    assert!(
+        world
+            .inventory
+            .stacks
+            .get(&stack.stack_id)
+            .is_some_and(|stack| stack.promo_purchase),
+        "promo purchase must set promo_purchase marker"
+    );
+    world
+        .move_inventory(
+            &alice,
+            &MoveInventoryRequest {
+                instance_ids: Vec::new(),
+                stacks: vec![StackMoveRequest {
+                    stack_id: stack.stack_id.clone(),
+                    qty: None,
+                }],
+                locker_id: Some("locker_2".to_string()),
+            },
+        )
+        .expect("move stack to locker");
+    let moved = world
+        .inventory
+        .stacks
+        .get(&stack.stack_id)
+        .expect("moved stack");
+    assert_eq!(moved.locker_id.as_deref(), Some("locker_2"));
+    assert!(moved.promo_purchase, "marker must survive locker move");
+    let margin = i64::try_from(world.rules.vault.min_buyback_margin_bps).unwrap_or(300);
+    world.advance_ticks(7);
+    let buyback_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(item.sku.clone()),
+            qty: Some(1),
+        }],
+    };
+    let preview = world
+        .preview_buyback(&alice, &buyback_request)
+        .expect("buyback preview");
+    assert!(
+        preview.total_cents <= buyback_guard_cap(purchased.total_cents, margin),
+        "promo-purchased stack payout must be capped by purchase basis guard"
+    );
+    assert!(
+        preview.total_cents < purchased.total_cents,
+        "promo-buy then buyback must lose money"
+    );
+}
+
+#[test]
+fn promo_to_market_and_wanted_loop_is_not_guaranteed_profit() {
+    let mut world = new_world_at(730, T0);
+    let alice = world
+        .create_profile("Promo Loop", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let _ = world.advance_ticks(12);
+    // Pick the deepest active stackable campaign promo within balance.
+    let balance = world.profile(&alice).expect("profile").balances.vault_cents;
+    let mut chosen: Option<(String, String, i64, u64)> = None;
+    for promo in world.vault_active_promos_at(world.world_time_ms) {
+        let Some(meta) = world.catalog.sku(&promo.sku) else {
+            continue;
+        };
+        if !meta.stackable
+            || promo.campaign_id.is_none()
+            || world.vault_stock_units(&promo.sku) == 0
+        {
+            continue;
+        }
+        let Ok(quote) = sku_quote(&world, &promo.sku, Some(&alice)) else {
+            continue;
+        };
+        if quote.sale_cents <= balance / 2
+            && quote.sale_cents > 0
+            && chosen
+                .as_ref()
+                .is_none_or(|(_, _, _, disc)| promo.discount_bps > *disc)
+        {
+            chosen = Some((
+                promo.sku.clone(),
+                promo.id.clone(),
+                quote.sale_cents,
+                promo.discount_bps,
+            ));
+        }
+    }
+    let (sku, promo_id, sale_price, discount_bps) = chosen.expect("promo candidate");
+    assert!(discount_bps >= 2_000);
+    // Invariant: no resting bot buy order / bot wanted ad on active promo SKUs
+    // is priced above the Vault promo sale quote.
+    for promo in world.vault_active_promos_at(world.world_time_ms) {
+        let Ok(quote) = sku_quote(&world, &promo.sku, None) else {
+            continue;
+        };
+        for order in world.market.orders.values().filter(|order| {
+            order.status.is_open()
+                && order.sku == promo.sku
+                && order.side == engine::market::OrderSide::Buy
+        }) {
+            assert!(
+                order.price_cents.unwrap_or(0) <= quote.sale_cents,
+                "bot buy order {} above promo sale on {}",
+                order.id,
+                promo.sku
+            );
+        }
+        for ad in world.wanted.ads.values().filter(|ad| {
+            ad.status == engine::wanted::WantedStatus::Open
+                && ad.poster_kind == "bot"
+                && ad.criteria.sku.as_deref() == Some(promo.sku.as_str())
+        }) {
+            assert!(
+                ad.price_per_unit_cents <= quote.sale_cents,
+                "bot wanted ad {} above promo sale on {}",
+                ad.id,
+                promo.sku
+            );
+        }
+    }
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(sale_price),
+        }],
+        expected_total_cents: Some(sale_price),
+        accept_changed: true,
+    };
+    let purchased = world
+        .execute_checkout(&alice, &request, world.world_time_ms)
+        .expect("promo checkout");
+    assert_eq!(purchased.total_cents, sale_price);
+    let market_before = world
+        .profile(&alice)
+        .expect("profile")
+        .balances
+        .market_cents;
+    world.advance_ticks(7);
+    let still_active = world
+        .vault_active_promo_at(&sku, world.world_time_ms)
+        .is_some_and(|promo| promo.id == promo_id);
+    if still_active {
+        let sell_request = engine::market::requests::OrderRequest {
+            kind: "market".to_string(),
+            side: "sell".to_string(),
+            sku: sku.clone(),
+            qty: 1,
+            ..Default::default()
+        };
+        if let Ok(preview) = world.preview_order(&alice, &sell_request)
+            && preview.immediate_fill_qty > 0
+            && let Some(confirm) = preview.confirm_price_cents
+        {
+            let sell_request = engine::market::requests::OrderRequest {
+                min_price_per_unit_cents: Some(confirm),
+                ..sell_request
+            };
+            let _ = world.place_order(&alice, &sell_request, world.world_time_ms);
+        }
+        let market_net = world
+            .profile(&alice)
+            .expect("profile")
+            .balances
+            .market_cents
+            - market_before;
+        assert!(
+            market_net <= 0,
+            "immediate market resale of active promo must not be guaranteed profit (sale {sale_price}, net {market_net})"
+        );
+    }
+    let buyback_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+        }],
+    };
+    if let Ok(preview) = world.preview_buyback(&alice, &buyback_request) {
+        assert!(
+            preview.total_cents < purchased.total_cents,
+            "buyback after promo purchase must lose money"
+        );
+    }
+}
+
+#[test]
+fn upcoming_campaign_activation_cancels_overpriced_bot_wanted_ads() {
+    use engine::wanted::{WantedAdRequest, WantedCriteria, WantedStatus};
+
+    let mut world = new_world_at(730, T0);
+    let upcoming = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| world.vault_campaign_state(campaign, world.world_time_ms) == "upcoming")
+        .cloned()
+        .expect("upcoming campaign");
+    let sku = upcoming
+        .featured_skus
+        .first()
+        .cloned()
+        .expect("featured sku");
+    let reference = world
+        .quote(&sku, None)
+        .expect("quote")
+        .reference_price_cents;
+    let poster = "bot_promo_poster";
+    world.credit_venue_wallet(
+        poster,
+        domain::enums::Wallet::Vault,
+        reference.saturating_mul(4),
+        engine::ledger::LedgerKind::ExternalFlow,
+        None,
+        "test funding",
+        T0,
+    );
+    let ad = world
+        .create_actor_wanted_ad(
+            poster,
+            &WantedAdRequest {
+                criteria: WantedCriteria {
+                    sku: Some(sku.clone()),
+                    ..WantedCriteria::default()
+                },
+                quantity: 2,
+                price_per_unit_cents: reference.max(1),
+                partial_fill: true,
+                duration_ms: Some(86_400_000),
+                title: "Bot over promo".to_string(),
+            },
+            world.world_time_ms,
+        )
+        .expect("bot wanted ad");
+    assert_eq!(ad.poster_kind, "bot");
+    assert_eq!(ad.status, WantedStatus::Open);
+    world.world_time_ms = upcoming.starts_at_ms.saturating_add(1);
+    world.ensure_vault_campaigns();
+    let stored = world.wanted.ads.get(&ad.id).expect("ad stored");
+    assert_eq!(
+        stored.status,
+        WantedStatus::Cancelled,
+        "activation must cancel bot wanted ads priced above the promo sale"
+    );
+    assert_eq!(stored.escrow_remaining_cents, 0);
 }

@@ -437,6 +437,25 @@ pub fn initialize_new_world(
     Ok(world)
 }
 
+fn is_legacy_default_promo_config(promos: &PromoConfig) -> bool {
+    let defaults = PromoConfig::default();
+    promos.max_concurrent == 6
+        && promos.max_clearance_concurrent == defaults.max_clearance_concurrent
+        && promos.duration_range_ms == [3_600_000, 259_200_000]
+        && promos.stock_limit_range == [5, 200]
+        && promos.min_discount_bps == 1_000
+        && promos.max_discount_bps == defaults.max_discount_bps
+        && promos.clearance_discount_bps == 2_500
+        && promos.hero_min_active == defaults.hero_min_active
+        && promos.hero_target_active == defaults.hero_target_active
+        && promos.max_hero_campaigns == defaults.max_hero_campaigns
+        && promos.featured_skus_range == defaults.featured_skus_range
+        && promos.campaign_duration_range_ms == defaults.campaign_duration_range_ms
+        && promos.campaign_restock_unique_target == defaults.campaign_restock_unique_target
+        && promos.campaign_restock_stackable_target == defaults.campaign_restock_stackable_target
+        && promos.upcoming_campaigns == defaults.upcoming_campaigns
+}
+
 impl World {
     /// Hydrates market/valuation anchors missing from a legacy snapshot
     /// (for example a Task 4 snapshot whose `market` and `tape` fields were
@@ -463,13 +482,13 @@ impl World {
         if self.rules.vault == VaultConfig::default() {
             self.rules.vault = config.vault.clone();
         }
-        // Batch P: promo/campaign and boom anchors are upgraded from the
-        // shipped config so existing production snapshots pick up deeper
-        // campaigns and the boom scheduler without a world reset.
-        if self.rules.promos != config.promos {
+        // Batch P migration: preserve snapshot-tuned rules. Only snapshots
+        // still carrying the pre-Batch-P default promos block migrate to the
+        // shipped config; booms fill only when the field was missing/default.
+        if is_legacy_default_promo_config(&self.rules.promos) {
             self.rules.promos = config.promos.clone();
         }
-        if self.rules.booms != config.booms {
+        if self.rules.booms == BoomsConfig::default() && config.booms != BoomsConfig::default() {
             self.rules.booms = config.booms.clone();
         }
         if self.rules.provenance == ProvenanceConfig::default() {

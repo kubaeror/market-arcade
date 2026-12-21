@@ -1,0 +1,73 @@
+//! VAULT730 item list query parsing.
+
+use std::collections::BTreeMap;
+
+use crate::error::ApiError;
+use crate::routes::market::{query_bool, query_i64, query_u64};
+
+pub(super) struct ListFilters {
+    pub(super) category: Option<String>,
+    pub(super) rarity: Option<String>,
+    pub(super) collection: Option<String>,
+    pub(super) wear: Option<String>,
+    pub(super) edition: Option<String>,
+    pub(super) search: Option<String>,
+    pub(super) min_price: Option<i64>,
+    pub(super) max_price: Option<i64>,
+    pub(super) min_discount_bps: Option<i64>,
+    pub(super) only_sale: bool,
+    pub(super) in_stock: bool,
+    pub(super) intake_state: Option<String>,
+    pub(super) sort: String,
+    pub(super) page: usize,
+    pub(super) per_page: usize,
+}
+
+pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilters, ApiError> {
+    let get = |key: &str| {
+        query
+            .get(key)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let sort = get("sort")
+        .unwrap_or_else(|| "name".to_string())
+        .to_ascii_lowercase();
+    if !matches!(
+        sort.as_str(),
+        "name" | "price_asc" | "price_desc" | "discount" | "demand" | "stock" | "buyback"
+    ) {
+        return Err(ApiError::bad_request(
+            "invalid_sort",
+            format!("unknown vault sort `{sort}`"),
+        ));
+    }
+    let intake_state = get("intake_state").map(|value| value.to_ascii_lowercase());
+    if let Some(state) = &intake_state
+        && !matches!(state.as_str(), "open" | "limited" | "full" | "reopening")
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            format!("unknown intake state `{state}`"),
+        ));
+    }
+    let page = query_u64(query, "page")?.unwrap_or(1).max(1);
+    let per_page = query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100);
+    Ok(ListFilters {
+        category: get("category"),
+        rarity: get("rarity"),
+        collection: get("collection"),
+        wear: get("wear"),
+        edition: get("edition"),
+        search: get("search").map(|value| value.to_lowercase()),
+        min_price: query_i64(query, "min_price_cents")?,
+        max_price: query_i64(query, "max_price_cents")?,
+        min_discount_bps: query_i64(query, "min_discount_bps")?,
+        only_sale: query_bool(query, "only_sale")?,
+        in_stock: query_bool(query, "in_stock")?,
+        intake_state,
+        sort,
+        page: usize::try_from(page).unwrap_or(1),
+        per_page: usize::try_from(per_page).unwrap_or(24),
+    })
+}

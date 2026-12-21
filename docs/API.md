@@ -38,6 +38,15 @@ this file with their own route sections.
   }
   ```
 - Lists return an object with `items` and `total`.
+- **Projected idle time:** public promotion/campaign reads (`GET /api/vault/promos`,
+  `/api/vault/campaigns`, `/api/vault/deals`), `/api/world/status`, its
+  `campaign_summary` and `active_booms`/`active_event_kinds`, and
+  `/api/bootstrap.campaign_summary` are evaluated at the effective projected
+  world time (stored `world_time_ms` plus idle elapsed real time at x1 when no
+  session is active) and report that same `world_time_ms`. Projection is
+  read-only: it never mutates or persists world state, and expired campaigns,
+  promos or booms disappear from the projected responses as soon as their
+  `ends_at_ms` passes.
 - Mutations return at least `revision` plus their result.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
@@ -516,7 +525,7 @@ Public config subset for the app shell and profile picker. No auth.
     "active_promos": 29,
     "active_boom_kinds": ["sticker_boom"],
     "headline": {
-      "id": "camp_000001", "kind": "sticker_boom", "title": "Sticker Boom",
+      "id": "camp_00000001", "kind": "sticker_boom", "title": "Sticker Boom",
       "badge": "UP TO -50%", "theme": "sticker_boom", "accent": "#38bdf8",
       "discount_bps": 5120, "ends_at_ms": 604886400000, "countdown_ms": 43200000
     }
@@ -569,7 +578,10 @@ Batch P adds `active_boom_kinds` (e.g. `["sticker_boom"]`), `active_booms`
 `supply_wave_qty`, `supply_injected_qty`, `promo_campaign_id`, `is_bust`,
 `active`) and `campaign_summary` (same shape as `/api/bootstrap`). Active boom
 events also appear in `active_events` (tier `boom`) and their kinds appear in
-`active_event_kinds`.
+`active_event_kinds`. `active_boom_kinds`, `active_booms`, `active_event_kinds`,
+`active_events`, `campaign_summary`, `week_index`, `day_index` and
+`index_summary` are all computed at the effective projected time; an ended
+boom drops out of every one of them immediately.
 
 `speed` is the active session speed or `1` while idle. While a session is
 active, `world_time_ms` is the stored clock; while idle (no active session),
@@ -1898,24 +1910,35 @@ include viewer-scoped fields.
   an explicit `ExternalFlow`/`CapitalFlow` MIB signal. Retail sales and
   buybacks append `vault_retail` / `vault_buyback` Global Tape prints through
   the shared valuation path and emit MIB signals.
-- **Promos & hero campaigns (Batch P):** promos have `id`, `kind`
-  (`clearance`, `scheduled`, `config` or a campaign kind such as `sticker_boom`,
-  `capsule_case_sale`, `knife_glove_deals`, `flash_sale`, `daily_deals`,
-  `category_clearance`, `collection_spotlight`, `under_price`, `boomer`),
-  `sku`, `discount_bps` vs reference, `qty_limit`, `qty_sold`, `remaining_qty`,
-  `start_at_ms`, `end_at_ms`, `active`, plus `campaign_id`/`campaign_kind` when
-  owned by a hero campaign. Expired or exhausted promos are inactive.
+- **Promos & hero campaigns (Batch P):** promos have `id` (`promo_00000001`,
+  8-digit serial), `kind` — `clearance` for clearance promos, `scheduled` for
+  director-scheduled promos, or the owning hero campaign template kind for
+  campaign promos (`sticker_boom`, `capsule_case_sale`, `knife_glove_deals`,
+  `flash_sale`, `daily_deals`, `category_clearance`, `collection_spotlight`,
+  `under_price`, `boomer`) — `sku`, `discount_bps` vs reference, `qty_limit`,
+  `qty_sold`, `remaining_qty`, `start_at_ms`, `end_at_ms`, `active`, plus
+  `campaign_id` (`camp_00000001`, 8-digit serial) / `campaign_kind` when owned
+  by a hero campaign. Expired or exhausted promos are inactive.
   Fresh and hydrated legacy worlds auto-seed 4–6 active hero campaigns and 1
   upcoming campaign from `events.json` `promo_campaigns` templates (weighted,
   deterministic by seed/serial, duration 6–36 game hours, countdowns, real
   per-SKU promo records, featured stock topped up via normal House supply
-  bounded below the soft intake cap). Campaign rotation marks sold-out/expired
-  campaigns ended and creates replacements on the next vault tick; boom tie-in
-  campaigns are forced live while a matching boom is active. Clearance promos
-  fill remaining capacity (up to `promos.max_clearance_concurrent`, overall
-  `promos.max_concurrent` 32) with deeper discounts (`clearance_discount_bps`
-  5000) from overstock/flood candidates. Every promo still obeys the R14
-  buyback guard and `promo_purchase` marker.
+  bounded below the soft intake cap). Hydration seeds these structures without
+  bumping or rolling back `revision`; already active/pending state and MIB
+  signals are preserved, snapshot-tuned rules are kept, and only legacy-default
+  promo config migrates to the shipped defaults. Campaign rotation marks
+  sold-out/expired campaigns ended and creates replacements on the next vault
+  tick, retrying the next template when a candidate cannot be generated; boom
+  tie-in campaigns are forced live while a matching boom is active. Campaign
+  activation (including natural upcoming → active transitions) sets
+  `last_promo_at_ms` on featured SKUs and emits demand/attention MIB signals.
+  `promos.max_concurrent` (32) is a global cap across live active and scheduled
+  campaign/clearance promo records; clearance fills remaining capacity using
+  the live count, bounded by `promos.max_clearance_concurrent` (8), with deeper
+  discounts (`clearance_discount_bps` 5000) from overstock/flood candidates.
+  Active Vault promos cap bot buy/wanted/market-maker prices at the promo sale
+  quote, and bot wanted ads priced above a newly activated promo are cancelled.
+  Every promo still obeys the R14 buyback guard and `promo_purchase` marker.
 - **Tick hook:** `World::on_vault_tick(tick_end_ms)` runs before
   `World::on_market_tick` in `sim::advance_ticks`. It is pure and idempotent
   per tick index (`VaultState::last_tick_index`), reads pending MIB signals
@@ -2144,24 +2167,29 @@ Public intake summary; optional session cookie adds viewer quota. **200 OK**:
 
 ### `GET /api/vault/promos`
 
-Public active promo views; `?include_history=true` returns bounded history
-(newest start first). **200 OK**: `items` (`PromoView` fields above plus
-`campaign_id`/`campaign_kind`), `total`, `revision`, `world_time_ms`.
-**Errors:** `400 invalid_request` for bad boolean.
+Public promo views evaluated at effective projected idle time;
+`?include_history=true` returns bounded history (newest start first).
+**200 OK**: `items` (`PromoView` fields described above plus
+`campaign_id`/`campaign_kind`), `total`, `revision`, `world_time_ms` (the
+effective projected time used for `active`). **Errors:** `400 invalid_request`
+for bad boolean.
 
 ### `GET /api/vault/campaigns`
 
 Public hero campaign API (no session required; optional session cookie selects
 viewer difficulty pricing for the item cards). Query: `include_ended` boolean
-(default false). **200 OK**: `active` (active campaigns sorted by actual
-discount desc), `upcoming` (scheduled campaigns by start time), `items`
-(active + upcoming, optionally ended history), `total`, `active_boom_kinds`,
-`active_booms` (`BoomView` rows), `revision`, `world_time_ms`.
+(default false). All state/countdowns/booms are evaluated at effective projected
+idle time and the response returns that `world_time_ms`. **200 OK**: `active`
+(active campaigns sorted by actual discount desc), `upcoming` (scheduled
+campaigns by start time), `items` (active + upcoming, optionally ended history;
+campaigns past `ends_at_ms` report `state: "ended"`, `countdown_ms: 0`), `total`
+(count of `items`), `active_boom_kinds`, `active_booms` (`BoomView` rows at the
+same effective time), `revision`, `world_time_ms`.
 **Errors:** `400 invalid_request` for malformed boolean.
 
 Each campaign (`PromoCampaignView`) carries `id`, `template_id`, `kind`,
 `state` (`active|upcoming|ended`), `title`, `subtitle`, `eyebrow`, `badge`,
-`cta` (`label`, `link` like `/vault?campaign=camp_000001&promo_only=true`,
+`cta` (`label`, `link` like `/vault?campaign=camp_00000001&promo_only=true`,
 `filter`: `categories`, `category`, `collection`, `promo_only`,
 `max_price_cents`, `sort`), `discount_bps` (`min_bps`, `max_bps`,
 `actual_bps` = max discount across featured promos), `starts_at_ms`,
@@ -2176,11 +2204,11 @@ sale), `sale_price_cents` (real promo sale), `discount_bps`, `promo_id`,
 ```json
 {
   "active": [{
-    "id": "camp_000001", "template_id": "camp_sticker_boom", "kind": "sticker_boom",
+    "id": "camp_00000001", "template_id": "camp_sticker_boom", "kind": "sticker_boom",
     "state": "active", "title": "Sticker Boom",
     "subtitle": "Up to -50% on stickers across the Vault — limited stock, gone fast.",
     "eyebrow": "LIVE BOOM", "badge": "UP TO -50%",
-    "cta": {"label": "Shop stickers", "link": "/vault?campaign=camp_000001&promo_only=true",
+    "cta": {"label": "Shop stickers", "link": "/vault?campaign=camp_00000001&promo_only=true",
       "filter": {"categories": ["stickers"], "category": "stickers", "collection": null,
         "promo_only": true, "max_price_cents": null, "sort": "discount"}},
     "discount_bps": {"min_bps": 3000, "max_bps": 5500, "actual_bps": 5120},
@@ -2204,36 +2232,59 @@ sale), `sale_price_cents` (real promo sale), `discount_bps`, `promo_id`,
 
 ### `GET /api/vault/deals`
 
-Public CS.MONEY-style deals rows/carousels for the storefront. Query: `limit`
-per section (default 8, clamp 1–20). **200 OK**: `sections` (one
-`DealSectionView` per active hero campaign with id `campaign:<id>` plus generic
-rows `best_deals`, `knives_gloves`, `stickers`, `under_5`), `total` (section
-count), `revision`, `world_time_ms`. Every section carries `id`, `title`,
-`subtitle`, `badge`, `kind`, `theme`, `accent`, `gradient`, `campaign_id`,
-`cta` and `items` (`CampaignItemView` rows). Only real discounted stock is
-returned (`stock_units > 0` and `sale_price_cents < reference_price_cents`).
+Public CS.MONEY-style deals rows/carousels for the storefront, evaluated at
+effective projected idle time. Query: `limit` per section (default 8, clamp
+1–20). **200 OK**: `sections` (one `DealSectionView` per active hero campaign
+with id `campaign:<id>` plus generic rows `best_deals`, `knives_gloves`,
+`stickers`, `under_5`), top-level `total` (number of sections returned),
+`revision`, `world_time_ms` (effective projected time). Every section carries
+`id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`, `gradient`,
+`campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own `total`
+(number of matching items in that section before `limit` truncation). Only
+real discounted stock is returned (`stock_units > 0` and
+`sale_price_cents < reference_price_cents`, scanning each SKU with one quote).
+Campaign rows delegate to the active campaign items. Generic rows resolve the
+active promo per SKU: `best_deals` contains only rows with an active promo
+(`promo_id` set), while `knives_gloves`/`stickers`/`under_5` include any real
+discount and carry active promo metadata (`promo_id`, `promo_discount_bps`,
+`promo_remaining`) when the SKU is on promo.
 **Errors:** `400 invalid_request` for malformed `limit`.
 
 ### Sticker / category booms (Batch P)
 
 Booms are deterministic world events scheduled every `booms.cadence_ms` (6
-game hours by default, active cap 2, per-template cooldown 2 days) and
+game hours by default, active cap 2, effective per-template cooldown
+`max(template.cooldown_ms, booms.cooldown_ms)` = 2 days by default) and
 bootstrapped immediately on fresh/hydrated worlds with a Sticker Boom if none
-is active or past-due. Booms start a tier-`boom` `WorldEvent`, publish a
+is active or past-due. Bootstrap on a fresh world exposes the boom in
+`active_event_kinds` and emits pending MIB signals immediately; legacy
+hydration preserves existing active kinds/state/MIB and seeds without bumping
+or rolling back `revision`. Booms start a tier-`boom` `WorldEvent`, publish a
 newsroom article (plus an end article), emit MIB attention/demand/supply
-signals, bump category/collection/family popularity gradually, drive
-reference/FVM on targeted SKUs, trigger bot FOMO/volume, force their tied
-promo campaign live and inject a supply wave during the final 40% unwind.
-`boom_kinds` values: `sticker_boom`, `capsule_boom`, `case_opening_frenzy`,
-`knife_glove_fever`, `collection_rally`, plus deterministic correction/bust
-templates `sticker_bust`, `container_correction` (chance
-`booms.bust_chance_bps` after a boom ends). Active boom state is exposed in
-`/api/world/status`, `/api/bootstrap.campaign_summary`, `/api/vault/campaigns`
-and `/api/calendar.active_events`/`active_event_kinds`. Boom effects are
-bounded (growth over 60% of the window, full unwind of the scheduled target
-over the final 40% plus a supply wave; busts retain a 40% net correction),
-keeping post-boom prices near baseline while preserving liquidity and the R14
-guard.
+signals, bump popularity gradually, drive reference/FVM on targeted SKUs,
+trigger bot FOMO/volume, force their tied promo campaign live and inject a
+supply wave during the final 40% unwind. `boom_kinds` values: `sticker_boom`,
+`capsule_boom`, `case_opening_frenzy`, `knife_glove_fever`,
+`collection_rally`, plus deterministic correction/bust templates `sticker_bust`,
+`container_correction` (chance `booms.bust_chance_bps` after a boom ends).
+`target_mode: "collection"` (or non-empty `collections`) booms strictly scope
+all channels — FOMO, meta popularity, demand, opening frenzy, bot activity
+and the supply wave — to SKUs in the rolled collection; their meta bumps touch
+only collection/family keys and never the whole category popularity, and
+attention/demand signals do not leak category keys. Active boom state is
+exposed in `/api/world/status`, `/api/bootstrap.campaign_summary`,
+`/api/vault/campaigns` and `/api/calendar.active_events`/`active_event_kinds`.
+Boom effects are bounded and unwind naturally: growth shocks run for 60% of the
+window; during the final 40% no growth shocks are applied and non-bust booms
+only apply bounded downward cooling toward the entry reference (never positive
+shocks), while bust templates apply no unwind reference shocks at all so their
+net correction persists with market mean reversion. Meta popularity and demand
+stop growing and rely on the existing mean-reversion path. The unwind supply
+wave is hard-capped strictly below each SKU hard cap (at least one unit of
+room), at the current target stock, and within the category unit, FVM and
+house-share caps, so it never creates a new `FULL` state; it is also emitted
+as supply signals. Boom activity therefore fades back near baseline while
+preserving liquidity and the R14 guard.
 
 ### `GET /api/inventory` and `GET /api/inventory/groups`
 

@@ -20,9 +20,14 @@ use crate::views::{catchup_dto, lock_rules, me_response, session_info, value_or_
 /// `GET /api/bootstrap` — public config subset for the frontend shell and
 /// profile picker.
 pub async fn bootstrap(State(state): State<AppState>) -> Json<BootstrapResponse> {
+    let now = now_ms();
     let (active_session, campaign_summary) = {
         let world = state.world.lock().await;
-        (session_info(&world), world.vault_campaign_summary())
+        let effective_now = world.projected_world_time_ms(now);
+        (
+            session_info(&world),
+            world.vault_campaign_summary_at(effective_now),
+        )
     };
     let mut difficulties = Vec::with_capacity(Difficulty::ALL.len());
     for difficulty in Difficulty::ALL {
@@ -61,7 +66,7 @@ pub async fn bootstrap(State(state): State<AppState>) -> Json<BootstrapResponse>
             inactive_end_seconds: state.config.session.inactive_end_seconds,
         },
         active_session,
-        server_time_ms: now_ms(),
+        server_time_ms: now,
         campaign_summary,
     })
 }
@@ -97,10 +102,10 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
         week_index: engine::progression::time::week_index(effective_world_time_ms),
         day_index: engine::progression::time::day_index(effective_world_time_ms),
         active_event_kinds: world.current_active_event_kinds(effective_world_time_ms),
-        active_boom_kinds: world.active_boom_kinds(),
-        active_booms: world.active_boom_views(),
+        active_boom_kinds: world.active_boom_kinds_at(effective_world_time_ms),
+        active_booms: world.active_boom_views_at(effective_world_time_ms),
         active_events: world.active_event_instances(effective_world_time_ms),
-        campaign_summary: world.vault_campaign_summary(),
+        campaign_summary: world.vault_campaign_summary_at(effective_world_time_ms),
         macro_state: world.macro_state(),
         macro_modifiers: world.macro_modifiers(),
         catchup_progress: world

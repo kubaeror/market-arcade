@@ -1042,13 +1042,7 @@
       "name": "Collection Rally",
       "description": "One collection catches a momentum rally: its skins and stickers climb together.",
       "target_mode": "collection",
-      "categories": [
-        "rifles",
-        "pistols",
-        "smgs",
-        "heavy",
-        "knives"
-      ],
+      "categories": [],
       "collections": [],
       "duration_range_ms": [
         43200000,

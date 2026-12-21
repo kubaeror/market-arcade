@@ -188,6 +188,22 @@ impl World {
         }
     }
 
+    /// Merges event kinds during world hydration/seeding without bumping the
+    /// persisted world revision (existing kinds are preserved).
+    pub(crate) fn merge_active_event_kinds_seeded(&mut self, kinds: &[String]) {
+        let mut next: Vec<String> = self
+            .progression
+            .active_event_kinds
+            .iter()
+            .cloned()
+            .chain(kinds.iter().map(|kind| kind.trim().to_string()))
+            .filter(|kind| !kind.is_empty())
+            .collect();
+        next.sort();
+        next.dedup();
+        self.progression.active_event_kinds = next;
+    }
+
     /// Activates one event kind while preserving other active kinds.
     pub fn activate_event_kind(&mut self, kind: &str) {
         let trimmed = kind.trim();

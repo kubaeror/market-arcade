@@ -106,6 +106,197 @@ fn bps_change(before: i64, after: i64) -> i64 {
     }
 }
 
+/// Measured promo→market/buyback round-trip scenario metrics.
+#[derive(Debug, Clone, Serialize)]
+pub struct PromoLoopMetrics {
+    /// Chosen promo SKU.
+    pub sku: String,
+    /// Chosen promo id.
+    pub promo_id: String,
+    /// Promo discount in bps.
+    pub discount_bps: u64,
+    /// Purchase cost in cents.
+    pub cost_cents: i64,
+    /// Net Market proceeds after seller fee in cents.
+    pub market_proceeds_cents: i64,
+    /// Vault buyback preview payout in cents (0 when unavailable).
+    pub buyback_proceeds_cents: i64,
+    /// Best net result (max proceeds − cost) in cents.
+    pub best_net_cents: i64,
+    /// Open bot buy orders priced above the active promo sale.
+    pub bot_orders_above_promo: usize,
+    /// Open bot wanted ads priced above the active promo sale.
+    pub bot_wanted_above_promo: usize,
+    /// Whether the promo was still active after the purchase lock.
+    pub promo_active_after_lock: bool,
+}
+
+/// Runs a deterministic promo purchase → lock → market/buyback resale probe
+/// and verifies no guaranteed promo→market or promo→wanted arbitrage.
+///
+/// # Errors
+///
+/// Returns an error when world setup, checkout or invariants fail.
+#[allow(clippy::too_many_lines)]
+pub fn run_promo_loop_scenario(
+    catalog: &Catalog,
+    content: &ContentBundle,
+    seed: u64,
+) -> Result<PromoLoopMetrics, String> {
+    let config = content.config.clone();
+    let mut world =
+        initialize_new_world(catalog, content, &config, seed, T0).map_err(|e| e.to_string())?;
+    let alice = world
+        .create_profile("Promo Loop Harness", Difficulty::Standard, None, T0)
+        .map_err(|e| e.to_string())?
+        .id;
+    let _ = world.advance_ticks(12);
+    let balance = world
+        .profile(&alice)
+        .map_or(0, |profile| profile.balances.vault_cents);
+    let active_promos = world.vault_active_promos_at(world.world_time_ms);
+    let mut chosen: Option<(u64, u64, String, String, i64)> = None;
+    for promo in &active_promos {
+        let Some(meta) = world.catalog.sku(&promo.sku) else {
+            continue;
+        };
+        if !meta.stackable
+            || promo.campaign_id.is_none()
+            || promo.remaining() < 2
+            || world.vault_stock_units(&promo.sku) == 0
+        {
+            continue;
+        }
+        let Ok(quote) = engine::vault::sku_quote(&world, &promo.sku, Some(&alice)) else {
+            continue;
+        };
+        if quote.sale_cents <= 0 || quote.sale_cents > balance / 2 {
+            continue;
+        }
+        let candidate = (
+            promo.discount_bps,
+            promo.remaining(),
+            promo.sku.clone(),
+            promo.id.clone(),
+            quote.sale_cents,
+        );
+        if chosen
+            .as_ref()
+            .is_none_or(|current| (candidate.0, candidate.1) > (current.0, current.1))
+        {
+            chosen = Some(candidate);
+        }
+    }
+    let (discount_bps, _, sku, promo_id, sale_cents) = chosen
+        .ok_or_else(|| "no stackable active campaign promo with remaining stock".to_string())?;
+    let mut bot_orders_above_promo = 0usize;
+    let mut bot_wanted_above_promo = 0usize;
+    for promo in &active_promos {
+        let Ok(quote) = engine::vault::sku_quote(&world, &promo.sku, None) else {
+            continue;
+        };
+        bot_orders_above_promo += world
+            .market
+            .orders
+            .values()
+            .filter(|order| {
+                order.status.is_open()
+                    && order.sku == promo.sku
+                    && order.side == engine::market::OrderSide::Buy
+                    && order.price_cents.unwrap_or(0) > quote.sale_cents
+            })
+            .count();
+        bot_wanted_above_promo += world
+            .wanted
+            .ads
+            .values()
+            .filter(|ad| {
+                ad.status == engine::wanted::WantedStatus::Open
+                    && ad.poster_kind == "bot"
+                    && ad.criteria.sku.as_deref() == Some(promo.sku.as_str())
+                    && ad.price_per_unit_cents > quote.sale_cents
+            })
+            .count();
+    }
+    if bot_orders_above_promo > 0 || bot_wanted_above_promo > 0 {
+        return Err(format!(
+            "bots priced above active promo: orders {bot_orders_above_promo}, wanted {bot_wanted_above_promo}"
+        ));
+    }
+    let request = engine::vault::CheckoutRequest {
+        items: vec![engine::vault::CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(sale_cents),
+        }],
+        expected_total_cents: Some(sale_cents),
+        accept_changed: true,
+    };
+    let purchased = world
+        .execute_checkout(&alice, &request, world.world_time_ms)
+        .map_err(|e| e.to_string())?;
+    let cost_cents = purchased.total_cents;
+    let _ = world.advance_ticks(7);
+    let promo_active_after_lock = world
+        .vault_active_promo_at(&sku, world.world_time_ms)
+        .is_some_and(|promo| promo.id == promo_id);
+    let buyback_request = engine::vault::BuybackRequest {
+        items: vec![engine::vault::BuybackLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+        }],
+    };
+    let buyback_proceeds_cents = world
+        .preview_buyback(&alice, &buyback_request)
+        .map_or(0, |preview| preview.total_cents);
+    let market_before = world
+        .profile(&alice)
+        .map_or(0, |profile| profile.balances.market_cents);
+    let sell_request = engine::market::requests::OrderRequest {
+        kind: "market".to_string(),
+        side: "sell".to_string(),
+        sku: sku.clone(),
+        qty: 1,
+        ..Default::default()
+    };
+    if let Ok(preview) = world.preview_order(&alice, &sell_request)
+        && preview.immediate_fill_qty > 0
+        && let Some(confirm) = preview.confirm_price_cents
+    {
+        let sell_request = engine::market::requests::OrderRequest {
+            min_price_per_unit_cents: Some(confirm),
+            ..sell_request
+        };
+        let _ = world.place_order(&alice, &sell_request, world.world_time_ms);
+    }
+    let market_after = world
+        .profile(&alice)
+        .map_or(0, |profile| profile.balances.market_cents);
+    let market_proceeds_cents = market_after.saturating_sub(market_before);
+    let best_net_cents = market_proceeds_cents
+        .max(buyback_proceeds_cents)
+        .saturating_sub(cost_cents);
+    if promo_active_after_lock && best_net_cents > 0 {
+        return Err(format!(
+            "promo resale guaranteed profit: cost {cost_cents}, market {market_proceeds_cents}, buyback {buyback_proceeds_cents}"
+        ));
+    }
+    Ok(PromoLoopMetrics {
+        sku,
+        promo_id,
+        discount_bps,
+        cost_cents,
+        market_proceeds_cents,
+        buyback_proceeds_cents,
+        best_net_cents,
+        bot_orders_above_promo,
+        bot_wanted_above_promo,
+        promo_active_after_lock,
+    })
+}
+
 /// Runs the deterministic Sticker Boom lifecycle scenario and asserts the
 /// core boom invariants.
 ///
@@ -165,7 +356,7 @@ pub fn run_boom_scenario(
         .into_iter()
         .find(|campaign| campaign.kind == "sticker_boom");
     let promo_campaign_active = promo_meta.is_some();
-    let promo_discount_max_bps = promo_meta.map_or(0, |campaign| campaign.discount_bps.max_bps);
+    let promo_discount_max_bps = promo_meta.map_or(0, |campaign| campaign.discount_bps.actual_bps);
     if !promo_campaign_active {
         return Err("sticker boom promo campaign tie-in missing".to_string());
     }
@@ -207,6 +398,34 @@ pub fn run_boom_scenario(
     if end_reference >= peak_reference {
         return Err(format!(
             "sticker boom reference failed to revert: peak {peak_reference} end {end_reference}"
+        ));
+    }
+    if end_reference_move_bps.abs() > 1_000 {
+        return Err(format!(
+            "sticker boom reference did not return near baseline: move {end_reference_move_bps} bps"
+        ));
+    }
+    let fvm_move = {
+        let pre = pre_fvm;
+        if pre <= 0 {
+            0
+        } else {
+            engine::valuation::mul_div_sat(end_fvm.saturating_sub(pre), 10_000, pre)
+        }
+    };
+    if fvm_move.abs() > 1_000 {
+        return Err(format!(
+            "sticker boom FVM did not return near baseline: move {fvm_move} bps"
+        ));
+    }
+    if (end_pop - pre_pop).abs() > 1_500 {
+        return Err(format!(
+            "sticker boom category popularity did not fade near baseline: pre {pre_pop} end {end_pop}"
+        ));
+    }
+    if (end_demand - pre_demand).abs() > 1_500 {
+        return Err(format!(
+            "sticker boom demand did not fade near baseline: pre {pre_demand} end {end_demand}"
         ));
     }
     if supply_injected_qty == 0 {

@@ -235,6 +235,9 @@ fn prompt_stepdown_tiers_and_reserve_multipliers_are_monotonic() {
 fn meta_popularity_mean_reverts_and_demand_smooths_with_event_hooks() {
     let mut world = world();
     world.ensure_vault_meta_initialized();
+    // Isolate the controlled meta assertions from the fresh-world campaign
+    // and bootstrap-boom MIB signals (covered by promo_booms tests).
+    world.mib.pending.clear();
     let initial_demand = world
         .vault
         .skus

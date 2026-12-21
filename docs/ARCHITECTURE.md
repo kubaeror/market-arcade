@@ -264,12 +264,26 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   settled against the snapshot plus real simulation `RegimeState` / house-backed
   solvency; no look-ahead or virtual bankroll.
 - **Batch P (promotions & booms)**: VAULT730 auto-seeds 4–6 deterministic
-  hero campaigns (plus 1 upcoming) from `events.json` `promo_campaigns` with
-  real per-SKU promo records/stock, and a deterministic boom scheduler drives
-  category/collection booms/busts (`events.json` `boom_events`) through
-  meta/demand/reference/FVM, bots, newsroom and promo tie-ins; both hydrate
-  legacy production snapshots without reset or revision drift. See
-  `docs/API.md` and `docs/BALANCE.md`.
+  hero campaigns (plus 1 upcoming, 8-digit `camp_`/`promo_` serials) from
+  `events.json` `promo_campaigns` with real per-SKU promo records/stock and
+  enforces `promos.max_concurrent` globally across live active/scheduled
+  campaign+clearance records (clearance also bounded by
+  `max_clearance_concurrent`, using the live promo count). A deterministic
+  boom scheduler drives category/collection booms/busts (`events.json`
+  `boom_events`, effective cooldown `max(template, config cooldown)`,
+  collection booms scoped strictly to collection SKUs/keys) through
+  meta/demand/reference/FVM, bots (with bot/wanted/market-maker prices capped
+  at active promo sale quotes and over-promo wanted ads cancelled on
+  activation), newsroom and promo tie-ins. Unwind is natural: growth stops,
+  non-bust booms only apply bounded downward reference cooling, busts apply no
+  unwind reference shocks, meta/demand mean-revert, and supply waves are
+  hard-capped strictly below SKU hard caps and category unit/FVM/house-share
+  caps (never creating a new `FULL` state). Public promo/campaign/deals and
+  world-status/bootstrap campaign/boom reads evaluate at effective projected
+  idle time without mutating state. Both fresh bootstrap and hydration expose
+  the bootstrap Sticker Boom in active event kinds/pending MIB signals; legacy
+  hydration preserves existing state/MIB/rules and does not bump or roll back
+  revision. See `docs/API.md` and `docs/BALANCE.md`.
 - **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
   whose Vault buyback quote is capped at `floor(purchase_basis × (1 −
   min_buyback_margin))` for life (suspended if below the minimum), preserved

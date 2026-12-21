@@ -317,3 +317,123 @@ async fn legacy_snapshot_bootstraps_campaigns_and_boom_without_reset() {
     );
     assert!(store.peek().await.is_some());
 }
+
+#[tokio::test]
+async fn idle_projection_advances_campaign_and_boom_views_consistently() {
+    let (app, state) = test_app(704).await;
+    let (boom_id, boom_kind, boom_end, campaign_id, campaign_end) = {
+        let world = state.world.lock().await;
+        let boom = world
+            .active_boom_views()
+            .into_iter()
+            .next()
+            .expect("active boom");
+        let campaign = world
+            .vault_active_campaign_views(None)
+            .expect("campaigns")
+            .into_iter()
+            .next()
+            .expect("active campaign");
+        (
+            boom.id,
+            boom.kind,
+            boom.ends_at_ms,
+            campaign.id,
+            campaign.ends_at_ms,
+        )
+    };
+    let stored_snapshot;
+    let projected_expected;
+    {
+        let mut world = state.world.lock().await;
+        let max_end = boom_end.max(campaign_end);
+        let stored_time = max_end.saturating_sub(1_000);
+        let delta = max_end.saturating_add(5_000).saturating_sub(stored_time);
+        let real_now = server::state::now_ms();
+        world.world_time_ms = stored_time;
+        world.last_clock_real_ms = real_now.saturating_sub(delta);
+        world.active_session = None;
+        projected_expected = stored_time.saturating_add(delta);
+        stored_snapshot = world.to_snapshot_value().expect("snapshot");
+    }
+    let status = get(&app, "/api/world/status").await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert!(
+        status.json["world_time_ms"].as_i64().unwrap_or(0) >= projected_expected,
+        "status must project idle time"
+    );
+    assert!(
+        !status.json["active_boom_kinds"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == &json!(boom_kind))),
+        "expired boom must not be active in projected status"
+    );
+    assert!(
+        !status.json["active_booms"]
+            .as_array()
+            .is_some_and(|booms| booms.iter().any(|boom| boom["id"] == boom_id)),
+        "expired boom view must not be listed"
+    );
+    assert!(
+        !status.json["active_event_kinds"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == &json!(boom_kind))),
+        "projected active_event_kinds must drop the ended boom"
+    );
+    assert!(
+        !status.json["active_events"]
+            .as_array()
+            .is_some_and(|events| events.iter().any(|event| event["boom_id"] == boom_id)),
+        "projected active_events must drop the ended boom event"
+    );
+    assert_eq!(
+        status.json["campaign_summary"]["active_boom_kinds"],
+        json!([]),
+        "campaign summary boom kinds must follow projected time"
+    );
+    let campaigns = get(&app, "/api/vault/campaigns").await;
+    assert_eq!(campaigns.status, StatusCode::OK);
+    assert!(
+        campaigns.json["world_time_ms"].as_i64().unwrap_or(0) >= projected_expected,
+        "campaign endpoint must report projected world time"
+    );
+    assert!(
+        !campaigns.json["active"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["id"] == campaign_id))
+    );
+    assert!(
+        campaigns.json["active_booms"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert_eq!(
+        status.json["campaign_summary"]["active_campaigns"],
+        campaigns.json["active"].as_array().map_or(0, Vec::len)
+    );
+    let all = get(&app, "/api/vault/campaigns?include_ended=true").await;
+    let ended = all.json["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == campaign_id))
+        .expect("ended campaign history");
+    assert_eq!(ended["state"], "ended");
+    assert_eq!(ended["countdown_ms"], 0);
+    let deals = get(&app, "/api/vault/deals?limit=4").await;
+    assert_eq!(deals.status, StatusCode::OK);
+    assert!(
+        deals.json["world_time_ms"].as_i64().unwrap_or(0) >= projected_expected,
+        "deals endpoint must report projected world time"
+    );
+    assert!(!deals.json["sections"].as_array().is_some_and(|sections| {
+        sections
+            .iter()
+            .any(|section| section["campaign_id"] == campaign_id)
+    }));
+    let bootstrap = get(&app, "/api/bootstrap").await;
+    assert_eq!(bootstrap.status, StatusCode::OK);
+    assert_eq!(
+        bootstrap.json["campaign_summary"]["active_boom_kinds"],
+        json!([])
+    );
+    let _ = stored_snapshot;
+}

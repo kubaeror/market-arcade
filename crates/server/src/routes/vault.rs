@@ -1,6 +1,7 @@
 //! Task 6 VAULT730 route registration. Read handlers live in `read`, trade
 //! (checkout/buyback) handlers in `trade`.
 
+mod campaigns;
 mod read;
 mod trade;
 
@@ -20,7 +21,7 @@ pub fn router() -> Router<AppState> {
         .route("/vault/buyback/preview", post(trade::buyback_preview))
         .route("/vault/buyback", post(trade::buyback_execute))
         .route("/vault/intake", get(read::intake))
-        .route("/vault/promos", get(read::promos))
-        .route("/vault/campaigns", get(read::campaigns))
-        .route("/vault/deals", get(read::deals))
+        .route("/vault/promos", get(campaigns::promos))
+        .route("/vault/campaigns", get(campaigns::campaigns))
+        .route("/vault/deals", get(campaigns::deals))
 }

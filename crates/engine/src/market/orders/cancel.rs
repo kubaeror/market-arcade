@@ -43,6 +43,16 @@ impl crate::world::World {
         order_id: &str,
         now_ms: i64,
     ) -> Result<CancelOrderOutcome, WorldError> {
+        self.cancel_order_internal(owner_id, order_id, now_ms, true)
+    }
+
+    fn cancel_order_internal(
+        &mut self,
+        owner_id: &str,
+        order_id: &str,
+        now_ms: i64,
+        bump_revision: bool,
+    ) -> Result<CancelOrderOutcome, WorldError> {
         let Some(order) = self.market.orders.get(order_id).cloned() else {
             return Err(WorldError::OrderNotFound);
         };
@@ -53,6 +63,9 @@ impl crate::world::World {
             return Err(WorldError::OrderNotOpen);
         }
         if let Some(iceberg_id) = order.iceberg_id.clone() {
+            if !bump_revision {
+                return Err(WorldError::OrderNotOpen);
+            }
             return self.cancel_iceberg_group(owner_id, &iceberg_id, Some(order_id), now_ms);
         }
         let mut escrow = order.escrow.clone();
@@ -80,7 +93,9 @@ impl crate::world::World {
             return Err(WorldError::OrderNotFound);
         };
         self.prune_terminal_orders();
-        self.revision = self.revision.saturating_add(1);
+        if bump_revision {
+            self.revision = self.revision.saturating_add(1);
+        }
         Ok(CancelOrderOutcome {
             order: order_view(&cancelled),
             cancelled: true,
@@ -88,6 +103,40 @@ impl crate::world::World {
             released_units,
             iceberg: None,
         })
+    }
+
+    /// Cancels open bot buy orders for `sku` priced above a newly active
+    /// Vault promo sale quote, releasing their escrowed cash without bumping
+    /// the world revision (safe during hydration seeding).
+    pub(crate) fn cancel_bot_buy_orders_above_price(
+        &mut self,
+        sku: &str,
+        max_price_cents: i64,
+        now_ms: i64,
+    ) {
+        let bot_actors: std::collections::BTreeSet<String> = self
+            .bots
+            .bots
+            .values()
+            .map(|bot| bot.actor_id.clone())
+            .collect();
+        let ids: Vec<(String, String)> = self
+            .market
+            .orders
+            .values()
+            .filter(|order| {
+                order.status.is_open()
+                    && order.sku == sku
+                    && order.side == crate::market::OrderSide::Buy
+                    && order.iceberg_id.is_none()
+                    && order.price_cents.unwrap_or(0) > max_price_cents
+                    && bot_actors.contains(&order.owner_id)
+            })
+            .map(|order| (order.owner_id.clone(), order.id.clone()))
+            .collect();
+        for (owner_id, order_id) in ids {
+            let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+        }
     }
 
     /// Cancels every open order/iceberg/ladder of `owner_id`.

@@ -245,6 +245,65 @@ impl crate::world::World {
         }
     }
 
+    /// Conservative headroom (in units) for an extra supply injection that
+    /// must never breach SKU hard caps, category unit/FVM caps or the house
+    /// capital-share cap. Stays strictly below each configured cap.
+    #[must_use]
+    pub fn vault_category_supply_headroom_units(
+        &self,
+        category: &str,
+        unit_value_cents: i64,
+    ) -> u64 {
+        let status = self.vault_category_cap_status(category);
+        let cap = self
+            .rules
+            .vault
+            .intake
+            .category_caps
+            .get(category)
+            .cloned()
+            .unwrap_or_default();
+        let unit = unit_value_cents.max(1);
+        let units_room = cap.max_units.saturating_sub(status.units).saturating_sub(1);
+        let fvm_room = u64::try_from(
+            cap.max_fvm_cents
+                .saturating_sub(status.fvm_cents)
+                .saturating_sub(1)
+                .max(0)
+                / unit,
+        )
+        .unwrap_or(0);
+        let total_stock_fvm: i64 = self
+            .vault
+            .stock_units
+            .iter()
+            .map(|(sku, qty)| {
+                let unit = self.sku_fvm_cents(sku).max(1);
+                i64::try_from(*qty).unwrap_or(i64::MAX).saturating_mul(unit)
+            })
+            .fold(0i64, i64::saturating_add);
+        let house_capital = self
+            .vault
+            .house
+            .treasury
+            .reserve_cents
+            .max(0)
+            .saturating_add(total_stock_fvm)
+            .max(1);
+        let share = i128::from(cap.max_share_house_bps.min(10_000));
+        let share_room = if share >= 10_000 {
+            u64::MAX
+        } else {
+            let head_cents = ((share * i128::from(house_capital)) / 10_000
+                - i128::from(status.fvm_cents))
+            .saturating_sub(1)
+            .max(0);
+            let add_cents = head_cents * 10_000 / (10_000 - share);
+            u64::try_from(add_cents / i128::from(unit)).unwrap_or(0)
+        };
+        units_room.min(fvm_room).min(share_room)
+    }
+
     /// Aggregated category intake state.
     #[must_use]
     pub fn vault_category_state(&self, category: &str) -> IntakeState {

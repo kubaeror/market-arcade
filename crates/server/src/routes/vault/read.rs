@@ -8,17 +8,19 @@ use axum::http::HeaderMap;
 use domain::catalog::Sku;
 use engine::tape::TapeFilter;
 use engine::valuation::mul_div_sat;
-use engine::vault::{PromoView, sku_quote};
+use engine::vault::sku_quote;
 use engine::world::World;
 
 use crate::dto::vault::{
-    VaultCampaignsResponse, VaultCategorySummary, VaultDealsResponse, VaultInstanceSummary,
-    VaultIntakeResponse, VaultIntakeSkuSummary, VaultItemDetail, VaultItemSummary,
-    VaultItemsResponse, VaultPromosResponse, VaultVariantSummary,
+    VaultCategorySummary, VaultInstanceSummary, VaultIntakeResponse, VaultIntakeSkuSummary,
+    VaultItemDetail, VaultItemSummary, VaultItemsResponse, VaultVariantSummary,
 };
 use crate::error::ApiError;
-use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64, sku_not_found};
+use crate::routes::market::{optional_viewer, sku_not_found};
 use crate::state::AppState;
+
+mod filters;
+use filters::parse_filters;
 
 fn summary_for(
     state: &AppState,
@@ -94,73 +96,6 @@ fn summary_for(
         demand_label: World::demand_label(vault_quote.demand_score_bps).to_string(),
         promo: vault_quote.promo.clone(),
         discount_vs_reference_bps,
-    })
-}
-
-struct ListFilters {
-    category: Option<String>,
-    rarity: Option<String>,
-    collection: Option<String>,
-    wear: Option<String>,
-    edition: Option<String>,
-    search: Option<String>,
-    min_price: Option<i64>,
-    max_price: Option<i64>,
-    min_discount_bps: Option<i64>,
-    only_sale: bool,
-    in_stock: bool,
-    intake_state: Option<String>,
-    sort: String,
-    page: usize,
-    per_page: usize,
-}
-
-fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilters, ApiError> {
-    let get = |key: &str| {
-        query
-            .get(key)
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-    };
-    let sort = get("sort")
-        .unwrap_or_else(|| "name".to_string())
-        .to_ascii_lowercase();
-    if !matches!(
-        sort.as_str(),
-        "name" | "price_asc" | "price_desc" | "discount" | "demand" | "stock" | "buyback"
-    ) {
-        return Err(ApiError::bad_request(
-            "invalid_sort",
-            format!("unknown vault sort `{sort}`"),
-        ));
-    }
-    let intake_state = get("intake_state").map(|value| value.to_ascii_lowercase());
-    if let Some(state) = &intake_state
-        && !matches!(state.as_str(), "open" | "limited" | "full" | "reopening")
-    {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            format!("unknown intake state `{state}`"),
-        ));
-    }
-    let page = query_u64(query, "page")?.unwrap_or(1).max(1);
-    let per_page = query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100);
-    Ok(ListFilters {
-        category: get("category"),
-        rarity: get("rarity"),
-        collection: get("collection"),
-        wear: get("wear"),
-        edition: get("edition"),
-        search: get("search").map(|value| value.to_lowercase()),
-        min_price: query_i64(query, "min_price_cents")?,
-        max_price: query_i64(query, "max_price_cents")?,
-        min_discount_bps: query_i64(query, "min_discount_bps")?,
-        only_sale: query_bool(query, "only_sale")?,
-        in_stock: query_bool(query, "in_stock")?,
-        intake_state,
-        sort,
-        page: usize::try_from(page).unwrap_or(1),
-        per_page: usize::try_from(per_page).unwrap_or(24),
     })
 }
 
@@ -460,91 +395,4 @@ pub async fn intake(
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     })
-}
-
-/// `GET /api/vault/promos` — active promos (or full bounded history with
-/// `include_history=true`).
-///
-/// # Errors
-///
-/// Returns `400 invalid_request` for malformed query flags.
-pub async fn promos(
-    State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<VaultPromosResponse>, ApiError> {
-    let include_history = query_bool(&query, "include_history")?;
-    let world = state.world.lock().await;
-    let views: Vec<PromoView> = if include_history {
-        world.vault_all_promo_views()
-    } else {
-        world.vault_active_promo_views()
-    };
-    Ok(Json(VaultPromosResponse {
-        total: views.len(),
-        items: views,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
-}
-
-/// `GET /api/vault/campaigns` — public active + upcoming hero campaigns with
-/// real featured stock/promos, plus active boom state.
-///
-/// # Errors
-///
-/// Returns `400 invalid_request` for malformed query flags or pricing errors.
-#[allow(clippy::too_many_lines)]
-pub async fn campaigns(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<VaultCampaignsResponse>, ApiError> {
-    let include_ended = query_bool(&query, "include_ended")?;
-    let world = state.world.lock().await;
-    let viewer = optional_viewer(&state, &headers, &world);
-    let active = world
-        .vault_active_campaign_views(viewer.as_deref())
-        .map_err(ApiError::from)?;
-    let upcoming = world
-        .vault_upcoming_campaign_views(viewer.as_deref())
-        .map_err(ApiError::from)?;
-    let items = world
-        .vault_campaign_views(include_ended, viewer.as_deref())
-        .map_err(ApiError::from)?;
-    Ok(Json(VaultCampaignsResponse {
-        active,
-        upcoming,
-        total: items.len(),
-        items,
-        active_boom_kinds: world.active_boom_kinds(),
-        active_booms: world.active_boom_views(),
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
-}
-
-/// `GET /api/vault/deals` — CS.MONEY-style public deals rows/sections with
-/// real discounted stock only.
-///
-/// # Errors
-///
-/// Returns `400 invalid_request` for malformed query params or pricing errors.
-pub async fn deals(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<VaultDealsResponse>, ApiError> {
-    let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(8).clamp(1, 20)).unwrap_or(8);
-    let world = state.world.lock().await;
-    let viewer = optional_viewer(&state, &headers, &world);
-    let sections = world
-        .vault_deal_sections(viewer.as_deref(), limit)
-        .map_err(ApiError::from)?;
-    let total = sections.len();
-    Ok(Json(VaultDealsResponse {
-        sections,
-        total,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
 }

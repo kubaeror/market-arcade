@@ -53,6 +53,50 @@ impl crate::world::World {
         Ok(result)
     }
 
+    /// Cancels open bot wanted ads for `sku` priced above a newly active
+    /// Vault promo sale price, refunding their escrow to the bot's venue
+    /// wallet. Called on promo activation to keep promo→wanted arbitrage away.
+    pub(crate) fn cancel_bot_wanted_ads_above_price(
+        &mut self,
+        sku: &str,
+        max_price_cents: i64,
+        now_ms: i64,
+    ) {
+        let ids: Vec<String> = self
+            .wanted
+            .ads
+            .values()
+            .filter(|ad| {
+                ad.status == WantedStatus::Open
+                    && ad.poster_kind == "bot"
+                    && ad.criteria.sku.as_deref() == Some(sku)
+                    && ad.price_per_unit_cents > max_price_cents
+            })
+            .map(|ad| ad.id.clone())
+            .collect();
+        for id in ids {
+            let Some(ad) = self.wanted.ads.get(&id).cloned() else {
+                continue;
+            };
+            let refund = ad.escrow_remaining_cents;
+            if refund > 0 {
+                self.credit_venue_wallet(
+                    &ad.poster_id,
+                    Wallet::Vault,
+                    refund,
+                    LedgerKind::WantedSettlement,
+                    Some(ad.id.clone()),
+                    "Wanted ad cancelled for Vault promo",
+                    now_ms,
+                );
+            }
+            if let Some(stored) = self.wanted.ads.get_mut(&id) {
+                stored.escrow_remaining_cents = 0;
+                stored.status = WantedStatus::Cancelled;
+            }
+        }
+    }
+
     /// Tick hook: expires open ads and refunds remaining escrow.
     pub(crate) fn expire_wanted_ads(&mut self, tick_end_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);

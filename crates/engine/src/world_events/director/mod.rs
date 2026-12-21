@@ -58,18 +58,13 @@ impl World {
         self.hydrate_office_content(content);
         self.ensure_world_events_initialized();
         self.ensure_leagues_initialized();
-        // Batch P hydration: seed hero campaigns + first boom deterministically
-        // without bumping the persisted world revision (existing production
-        // snapshots must hydrate cleanly against the stored row revision).
-        let revision_before_hydration = self.revision;
-        let active_kinds_before = self.progression.active_event_kinds.clone();
-        let pending_mib_before = self.mib.pending.clone();
+        // Batch P hydration/seeding: campaigns and the bootstrap boom are
+        // seeded with revision-free helpers (no article/revision writes), merge
+        // active event kinds without clearing existing state, and preserve
+        // pending MIB signals.
         self.ensure_vault_campaigns();
         self.ensure_boom_bootstrap();
         self.ensure_vault_campaigns();
-        self.revision = revision_before_hydration;
-        self.progression.active_event_kinds = active_kinds_before;
-        self.mib.pending = pending_mib_before;
     }
 
     fn ensure_world_events_initialized(&mut self) {

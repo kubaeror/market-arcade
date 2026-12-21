@@ -1,0 +1,422 @@
+//! Campaign rotation, boom tie-ins, natural promo activation and cap
+//! enforcement for the deterministic vault tick.
+
+use std::collections::BTreeSet;
+
+use domain::rng::StreamRng;
+
+use crate::mib::MibSignal;
+use crate::world::World;
+use crate::world_events::content::PromoCampaignTemplate;
+
+impl World {
+    /// Counts promo records that are live now or scheduled in the future
+    /// (not ended/exhausted) — used to enforce the global `max_concurrent` cap.
+    #[must_use]
+    pub fn vault_live_promo_count(&self, now_ms: i64) -> usize {
+        self.vault
+            .promos
+            .iter()
+            .filter(|promo| promo.end_at_ms > now_ms && promo.remaining() > 0)
+            .count()
+    }
+
+    /// Counts currently active promo records at `now_ms`.
+    #[must_use]
+    pub fn vault_active_promo_count(&self, now_ms: i64) -> usize {
+        self.vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now_ms))
+            .count()
+    }
+
+    /// Marks naturally activated scheduled campaign promos with
+    /// `last_promo_at_ms` and emits their demand/attention signals once.
+    fn activate_scheduled_campaign_promos(&mut self, now_ms: i64) {
+        let active_campaign_ids: BTreeSet<String> = self
+            .vault
+            .promo_campaigns
+            .iter()
+            .filter(|campaign| self.vault_campaign_state(campaign, now_ms) == "active")
+            .map(|campaign| campaign.id.clone())
+            .collect();
+        let mut activated = Vec::new();
+        for promo in &self.vault.promos {
+            if !promo.is_active(now_ms) {
+                continue;
+            }
+            let Some(campaign_id) = promo.campaign_id.as_deref() else {
+                continue;
+            };
+            if !active_campaign_ids.contains(campaign_id) {
+                continue;
+            }
+            let last = self
+                .vault
+                .skus
+                .get(&promo.sku)
+                .and_then(|state| state.last_promo_at_ms);
+            if last.is_none_or(|last| last < promo.start_at_ms) {
+                activated.push(promo.clone());
+            }
+        }
+        for promo in activated {
+            if let Some(state) = self.vault.skus.get_mut(&promo.sku) {
+                state.last_promo_at_ms = Some(now_ms);
+            }
+            if let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None) {
+                let limit = quote.sale_cents.max(1);
+                self.cancel_bot_wanted_ads_above_price(&promo.sku, limit, now_ms);
+                self.cancel_bot_buy_orders_above_price(&promo.sku, limit, now_ms);
+            }
+            self.emit_mib(MibSignal::DemandSignal {
+                sku: Some(promo.sku.clone()),
+                qty: 0,
+                gross_cents: 0,
+                side: None,
+                source: format!("vault_campaign_{}", promo.kind),
+                strength_bps: i64::try_from(promo.discount_bps / 5)
+                    .unwrap_or(0)
+                    .min(2_000),
+            });
+            self.emit_mib(MibSignal::AttentionSignal {
+                sku: Some(promo.sku.clone()),
+                score_bps: 5_000,
+                reason: "vault_campaign".to_string(),
+                related_id: Some(promo.id.clone()),
+            });
+        }
+    }
+
+    /// Attempts weighted campaign templates (excluding already active kinds)
+    /// until one has candidates and promo capacity, instead of stopping at the
+    /// first failed template.
+    fn try_create_campaign_with_templates(
+        &mut self,
+        templates: &[PromoCampaignTemplate],
+        excluded_kinds: &mut BTreeSet<String>,
+        start_at_ms: i64,
+        now_ms: i64,
+        excluded_skus: &BTreeSet<String>,
+        max_promos: usize,
+    ) -> bool {
+        let label = if start_at_ms <= now_ms {
+            "vault_campaign_schedule"
+        } else {
+            "vault_campaign_upcoming"
+        };
+        for attempt in 0..templates.len() {
+            let salt = self
+                .vault
+                .next_campaign_serial
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(
+                    u64::try_from(attempt)
+                        .unwrap_or(0)
+                        .wrapping_mul(0x517C_C1B7_2722_0A95),
+                );
+            let mut rng = StreamRng::derive(self.seed, label, salt);
+            let Some(template) = Self::pick_campaign_template(&mut rng, templates, excluded_kinds)
+            else {
+                return false;
+            };
+            excluded_kinds.insert(template.kind.clone());
+            if self
+                .create_campaign_from_template(
+                    &template,
+                    start_at_ms,
+                    now_ms,
+                    excluded_skus,
+                    max_promos,
+                )
+                .is_some()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ensures a hero campaign is live for an active boom; returns its id.
+    pub fn ensure_campaign_for_boom(&mut self, boom_kind: &str, now_ms: i64) -> Option<String> {
+        let templates = self.vault_promo_templates();
+        if templates.is_empty() {
+            return None;
+        }
+        if let Some(campaign) = self.vault.promo_campaigns.iter().find(|campaign| {
+            campaign.boom_kinds.iter().any(|kind| kind == boom_kind)
+                && self.vault_campaign_state(campaign, now_ms) == "active"
+        }) {
+            return Some(campaign.id.clone());
+        }
+        if let Some(upcoming) = self
+            .vault
+            .promo_campaigns
+            .iter()
+            .find(|campaign| {
+                campaign.boom_kinds.iter().any(|kind| kind == boom_kind)
+                    && self.vault_campaign_state(campaign, now_ms) == "upcoming"
+            })
+            .cloned()
+        {
+            let duration = upcoming
+                .ends_at_ms
+                .saturating_sub(upcoming.starts_at_ms)
+                .max(self.rules.tick_ms.max(1));
+            let new_start = now_ms;
+            let new_end = now_ms.saturating_add(duration);
+            if let Some(stored) = self
+                .vault
+                .promo_campaigns
+                .iter_mut()
+                .find(|campaign| campaign.id == upcoming.id)
+            {
+                stored.starts_at_ms = new_start;
+                stored.ends_at_ms = new_end;
+                stored.created_at_ms = now_ms;
+            }
+            for promo in &mut self.vault.promos {
+                if promo.campaign_id.as_deref() == Some(upcoming.id.as_str()) {
+                    promo.start_at_ms = new_start;
+                    promo.end_at_ms = new_end;
+                }
+            }
+            self.activate_scheduled_campaign_promos(now_ms);
+            return Some(upcoming.id);
+        }
+        let template = templates
+            .iter()
+            .find(|template| template.boom_kinds.iter().any(|kind| kind == boom_kind))
+            .cloned()?;
+        let active_boom_kinds: BTreeSet<String> = self
+            .world_events
+            .active_booms
+            .iter()
+            .filter(|boom| boom.is_active_at(now_ms))
+            .map(|boom| boom.kind.clone())
+            .collect();
+        let max_hero = usize::from(self.rules.promos.max_hero_campaigns.max(1));
+        let mut active: Vec<(String, i64, Vec<String>)> = self
+            .vault
+            .promo_campaigns
+            .iter()
+            .filter(|campaign| self.vault_campaign_state(campaign, now_ms) == "active")
+            .map(|campaign| {
+                (
+                    campaign.id.clone(),
+                    campaign.ends_at_ms,
+                    campaign.boom_kinds.clone(),
+                )
+            })
+            .collect();
+        while active.len() >= max_hero {
+            let victim = active
+                .iter()
+                .filter(|(_, _, boom_kinds)| {
+                    !boom_kinds
+                        .iter()
+                        .any(|kind| active_boom_kinds.contains(kind))
+                })
+                .min_by_key(|(id, ends, _)| (*ends, id.clone()))
+                .or_else(|| {
+                    active
+                        .iter()
+                        .min_by_key(|(id, ends, _)| (*ends, id.clone()))
+                })
+                .map(|(id, _, _)| id.clone());
+            let victim = victim?;
+            self.end_campaign_early(&victim, now_ms);
+            active.retain(|(id, _, _)| id != &victim);
+        }
+        let mut excluded_skus = BTreeSet::new();
+        for campaign in &self.vault.promo_campaigns {
+            if self.vault_campaign_state(campaign, now_ms) != "ended" {
+                for sku in &campaign.featured_skus {
+                    excluded_skus.insert(sku.clone());
+                }
+            }
+        }
+        self.create_campaign_from_template(&template, now_ms, now_ms, &excluded_skus, usize::MAX)
+    }
+
+    /// Deterministic campaign maintenance: marks exhausted campaigns ended,
+    /// activates scheduled promos naturally, maintains 4–6 active hero
+    /// campaigns, boom tie-ins and one upcoming campaign within the global
+    /// `max_concurrent` promo cap. Pure and safe to call on hydration/ticks.
+    #[allow(clippy::too_many_lines)]
+    pub fn ensure_vault_campaigns(&mut self) {
+        let now = self.world_time_ms;
+        let exhausted: Vec<String> = self
+            .vault
+            .promo_campaigns
+            .iter()
+            .filter(|campaign| campaign.window_active(now))
+            .filter(|campaign| self.vault_campaign_stock(campaign).1 == 0)
+            .map(|campaign| campaign.id.clone())
+            .collect();
+        for campaign_id in exhausted {
+            if let Some(campaign) = self
+                .vault
+                .promo_campaigns
+                .iter_mut()
+                .find(|campaign| campaign.id == campaign_id)
+            {
+                campaign.ended_early_ms = Some(now);
+            }
+        }
+        self.activate_scheduled_campaign_promos(now);
+        let templates = self.vault_promo_templates();
+        if templates.is_empty() {
+            return;
+        }
+        let active_boom_kinds: Vec<String> = self
+            .world_events
+            .active_booms
+            .iter()
+            .filter(|boom| boom.is_active_at(now))
+            .map(|boom| boom.kind.clone())
+            .collect();
+        for boom_kind in active_boom_kinds {
+            let _ = self.ensure_campaign_for_boom(&boom_kind, now);
+        }
+        let promos_cfg = self.rules.promos.clone();
+        let max_concurrent = usize::from(promos_cfg.max_concurrent.max(1));
+        let hero_min = usize::from(promos_cfg.hero_min_active.max(1));
+        let hero_target = usize::from(
+            promos_cfg
+                .hero_target_active
+                .max(promos_cfg.hero_min_active)
+                .min(promos_cfg.max_hero_campaigns.max(1)),
+        );
+        let target = hero_target.max(hero_min);
+        loop {
+            let active = self
+                .vault
+                .promo_campaigns
+                .iter()
+                .filter(|campaign| self.vault_campaign_state(campaign, now) == "active")
+                .count();
+            let live_promos = self.vault_live_promo_count(now);
+            if active >= target || live_promos >= max_concurrent {
+                break;
+            }
+            let available_slots = max_concurrent.saturating_sub(live_promos);
+            let needed_after = hero_min.saturating_sub(active.saturating_add(1));
+            let max_promos_this = available_slots.saturating_sub(needed_after).max(1);
+            let mut excluded = self.active_campaign_kinds(now);
+            let excluded_skus: BTreeSet<String> = self
+                .vault
+                .promo_campaigns
+                .iter()
+                .filter(|campaign| self.vault_campaign_state(campaign, now) != "ended")
+                .flat_map(|campaign| campaign.featured_skus.iter().cloned())
+                .collect();
+            if !self.try_create_campaign_with_templates(
+                &templates,
+                &mut excluded,
+                now,
+                now,
+                &excluded_skus,
+                max_promos_this,
+            ) {
+                break;
+            }
+        }
+        let desired_upcoming = usize::from(promos_cfg.upcoming_campaigns.min(2));
+        if desired_upcoming > 0 {
+            loop {
+                let upcoming = self
+                    .vault
+                    .promo_campaigns
+                    .iter()
+                    .filter(|campaign| self.vault_campaign_state(campaign, now) == "upcoming")
+                    .count();
+                if upcoming >= desired_upcoming
+                    || self.vault_live_promo_count(now) >= max_concurrent
+                {
+                    break;
+                }
+                let active_end = self
+                    .vault
+                    .promo_campaigns
+                    .iter()
+                    .filter(|campaign| self.vault_campaign_state(campaign, now) == "active")
+                    .map(|campaign| campaign.ends_at_ms)
+                    .min();
+                let Some(start_at) = active_end else {
+                    break;
+                };
+                let mut excluded = self.active_campaign_kinds(now);
+                for campaign in &self.vault.promo_campaigns {
+                    if self.vault_campaign_state(campaign, now) == "upcoming" {
+                        excluded.insert(campaign.kind.clone());
+                    }
+                }
+                let excluded_skus: BTreeSet<String> = self
+                    .vault
+                    .promo_campaigns
+                    .iter()
+                    .filter(|campaign| self.vault_campaign_state(campaign, now) != "ended")
+                    .flat_map(|campaign| campaign.featured_skus.iter().cloned())
+                    .collect();
+                if !self.try_create_campaign_with_templates(
+                    &templates,
+                    &mut excluded,
+                    start_at.max(now),
+                    now,
+                    &excluded_skus,
+                    usize::MAX,
+                ) {
+                    break;
+                }
+            }
+        }
+        let max_hero = usize::from(self.rules.promos.max_hero_campaigns.max(1));
+        loop {
+            let active: Vec<(String, i64, Vec<String>)> = self
+                .vault
+                .promo_campaigns
+                .iter()
+                .filter(|campaign| self.vault_campaign_state(campaign, now) == "active")
+                .map(|campaign| {
+                    (
+                        campaign.id.clone(),
+                        campaign.ends_at_ms,
+                        campaign.boom_kinds.clone(),
+                    )
+                })
+                .collect();
+            if active.len() <= max_hero {
+                break;
+            }
+            let active_boom_kinds: BTreeSet<String> = self
+                .world_events
+                .active_booms
+                .iter()
+                .filter(|boom| boom.is_active_at(now))
+                .map(|boom| boom.kind.clone())
+                .collect();
+            let victim = active
+                .iter()
+                .filter(|(_, _, boom_kinds)| {
+                    !boom_kinds
+                        .iter()
+                        .any(|kind| active_boom_kinds.contains(kind))
+                })
+                .min_by_key(|(id, ends, _)| (*ends, id.clone()))
+                .or_else(|| {
+                    active
+                        .iter()
+                        .min_by_key(|(id, ends, _)| (*ends, id.clone()))
+                })
+                .map(|(id, _, _)| id.clone());
+            if let Some(victim) = victim {
+                self.end_campaign_early(&victim, now);
+            } else {
+                break;
+            }
+        }
+        self.prune_campaign_records();
+    }
+}

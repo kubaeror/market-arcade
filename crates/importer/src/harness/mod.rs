@@ -7,7 +7,7 @@ mod agent;
 mod boom;
 mod stress;
 
-pub use boom::BoomMetrics;
+pub use boom::{BoomMetrics, PromoLoopMetrics};
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -178,6 +178,8 @@ pub struct HarnessReport {
     pub stress: Vec<StressMetrics>,
     /// Deterministic Sticker Boom lifecycle metrics (seed `HARNESS_SEED`).
     pub boom: BoomMetrics,
+    /// Deterministic promo→market/buyback round-trip metrics.
+    pub promo_loop: PromoLoopMetrics,
     /// Total wall-clock duration.
     pub total_ms: u128,
 }
@@ -301,6 +303,22 @@ impl HarnessReport {
             b.promo_campaign_active,
             b.promo_discount_max_bps
         );
+        let p = &self.promo_loop;
+        println!("[promo_loop {}]", p.sku);
+        println!(
+            "  promo={} discount_bps={} cost={} market_proceeds={} buyback_proceeds={} best_net={} active_after_lock={}",
+            p.promo_id,
+            p.discount_bps,
+            p.cost_cents,
+            p.market_proceeds_cents,
+            p.buyback_proceeds_cents,
+            p.best_net_cents,
+            p.promo_active_after_lock
+        );
+        println!(
+            "  bot_orders_above_promo={} bot_wanted_above_promo={}",
+            p.bot_orders_above_promo, p.bot_wanted_above_promo
+        );
         println!("total_ms={}", self.total_ms);
     }
 }
@@ -361,6 +379,8 @@ pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
     }
     let boom = boom::run_boom_scenario(&catalog, &content, HARNESS_SEED)
         .map_err(|err| anyhow::anyhow!("boom scenario failed: {err}"))?;
+    let promo_loop = boom::run_promo_loop_scenario(&catalog, &content, HARNESS_SEED)
+        .map_err(|err| anyhow::anyhow!("promo loop scenario failed: {err}"))?;
     let report = HarnessReport {
         long: options.long,
         seed: HARNESS_SEED,
@@ -368,6 +388,7 @@ pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
         agents,
         stress,
         boom,
+        promo_loop,
         total_ms: start.elapsed().as_millis(),
     };
     report.print();

@@ -46,6 +46,10 @@ impl World {
             let skew = (-(i64::try_from(owned).unwrap_or(0) - target_units) * 120).clamp(-450, 450);
             let mut bid =
                 mul_div_sat(fvm, (10_000 - spread + skew).clamp(1_000, 11_500), 10_000).max(1);
+            bid = self.bot_promo_aware_max_buy_price(&sku, bid);
+            if bid <= 0 {
+                continue;
+            }
             let mut ask = mul_div_sat(fvm, (10_000 + spread + skew).clamp(1_000, 19_000), 10_000)
                 .max(bid + 1);
             // Never cross the current public book.

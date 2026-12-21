@@ -1,0 +1,160 @@
+//! Boom meta key scoping and hard-cap-aware supply wave injection.
+
+use std::collections::BTreeSet;
+
+use super::super::state::BoomRuntime;
+use crate::mib::MibSignal;
+use crate::vault::state::HOUSE_RETAIL_ACTOR;
+use crate::world::World;
+
+impl World {
+    /// Meta popularity keys targeted by a boom. Collection-scoped booms only
+    /// bump their collection/family keys (never global category or weapon keys
+    /// that would leak demand to SKUs outside the collection).
+    pub(super) fn boom_meta_keys(&self, boom: &BoomRuntime) -> Vec<String> {
+        let collection_scoped = boom.target_mode == "collection" || !boom.collections.is_empty();
+        let mut keys: BTreeSet<String> = BTreeSet::new();
+        if collection_scoped {
+            for collection in &boom.collections {
+                keys.insert(Self::meta_collection_key(collection));
+            }
+            for sku in &boom.targets {
+                if let Some(meta) = self.catalog.sku(sku) {
+                    keys.insert(Self::meta_family_key(&meta.base_id));
+                }
+            }
+            return keys.into_iter().collect();
+        }
+        for category in &boom.categories {
+            keys.insert(Self::meta_category_key(category));
+        }
+        for collection in &boom.collections {
+            keys.insert(Self::meta_collection_key(collection));
+        }
+        for sku in &boom.targets {
+            for key in self.vault_meta_keys_for_sku(sku) {
+                keys.insert(key);
+            }
+        }
+        keys.into_iter().collect()
+    }
+
+    /// Injects the bounded supply wave while never breaching SKU hard caps,
+    /// category unit/FVM caps or the house capital-share cap. Stays strictly
+    /// below caps so the wave cannot itself trigger a new FULL intake state.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn inject_boom_supply_wave(&mut self, boom: &mut BoomRuntime, now_ms: i64) {
+        let remaining = boom
+            .supply_wave_qty
+            .saturating_sub(boom.supply_injected_qty);
+        if remaining == 0 || boom.targets.is_empty() {
+            return;
+        }
+        let mut left = remaining;
+        let mut injected_total = 0u64;
+        let mut targets = boom.targets.clone();
+        targets.sort();
+        for (index, sku) in targets.iter().enumerate() {
+            if left == 0 {
+                break;
+            }
+            let Some(meta) = self.catalog.sku(sku).cloned() else {
+                continue;
+            };
+            let current_stock = self.vault_stock_units(sku);
+            let hard_cap = self.vault_hard_cap_units(sku);
+            let target_units =
+                u64::try_from((self.vault_target_units_micro(sku) / 1_000_000).max(1)).unwrap_or(1);
+            // Keep at least one unit of room below the hard cap AND never
+            // inject above the present target stock: demand-driven targets can
+            // revert after the boom, so topping above target could create a
+            // later FULL state even if the instantaneous hard cap allowed it.
+            let sku_room = hard_cap
+                .saturating_sub(current_stock)
+                .saturating_sub(1)
+                .min(target_units.saturating_sub(current_stock));
+            if sku_room == 0 {
+                continue;
+            }
+            let unit_value = self.sku_fvm_cents(sku).max(1);
+            let category_room =
+                self.vault_category_supply_headroom_units(&meta.category, unit_value);
+            if category_room == 0 {
+                continue;
+            }
+            let targets_left = u64::try_from(targets.len().saturating_sub(index))
+                .unwrap_or(1)
+                .max(1);
+            let share = left
+                .div_ceil(targets_left)
+                .max(1)
+                .min(left)
+                .min(sku_room)
+                .min(category_room);
+            if share == 0 {
+                continue;
+            }
+            let seed_price = meta.seed_price_cents.max(1);
+            let mut injected = 0u64;
+            if meta.stackable {
+                let basis = seed_price.saturating_mul(i64::try_from(share).unwrap_or(i64::MAX));
+                if self
+                    .mint_stack(
+                        HOUSE_RETAIL_ACTOR,
+                        sku,
+                        share,
+                        basis,
+                        "boom_supply_wave",
+                        None,
+                        None,
+                    )
+                    .is_ok()
+                {
+                    self.vault_adjust_stock(sku, i64::try_from(share).unwrap_or(0));
+                    injected = share;
+                }
+            } else if self
+                .mint_instance(
+                    HOUSE_RETAIL_ACTOR,
+                    sku,
+                    meta.min_float_micro.unwrap_or(100_000).clamp(0, 1_000_000),
+                    meta.wear.clone(),
+                    meta.edition.clone(),
+                    seed_price,
+                    "boom_supply_wave",
+                    None,
+                    None,
+                )
+                .is_ok()
+            {
+                self.vault_adjust_stock(sku, 1);
+                injected = 1;
+            }
+            if injected > 0 {
+                let _ = self.refresh_vault_intake_sku(sku, now_ms);
+                let _ = self.refresh_vault_category_state(&meta.category);
+                self.emit_mib(MibSignal::SupplyChange {
+                    sku: sku.clone(),
+                    delta_qty: i64::try_from(injected).unwrap_or(0),
+                    source: "boom_supply_wave".to_string(),
+                    related_id: Some(boom.id.clone()),
+                });
+                left = left.saturating_sub(injected);
+                injected_total = injected_total.saturating_add(injected);
+            }
+        }
+        boom.supply_injected_qty = boom.supply_injected_qty.saturating_add(injected_total);
+        if injected_total > 0
+            && let Some(event) = self
+                .world_events
+                .events
+                .iter_mut()
+                .find(|event| event.id == boom.event_id)
+        {
+            event.effects.supply_injected_qty = event
+                .effects
+                .supply_injected_qty
+                .saturating_add(injected_total);
+        }
+    }
+}
