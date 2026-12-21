@@ -41,10 +41,13 @@ Networking notes:
   deployments and as a rollback reference; the standalone split resources are
   the production default after 2026-12-22.
 - The 2026-12-22 split started from a fresh `vault730-db` (project not yet in
-  real use; no data migration required). Keep `WORLD_SEED` stable if
-  reproducible initial worlds are desired. Postgres data lives on Coolify's
-  database volume; use Coolify database backups (`manage_backup` / UI) and
-  verify restores regularly.
+  real use; no data migration required); the legacy single compose
+  application and its volume were retired after the split smoke passed. Keep
+  `WORLD_SEED` stable if reproducible initial worlds are desired. Postgres
+  data lives on Coolify's database volume; a daily local Coolify backup
+  schedule (`0 3 * * *`, 7 backups retained) is configured on `vault730-db` —
+  add S3/offsite storage and run restore drills before relying on it for
+  disaster recovery.
 - Container images can also be built/pushed to GHCR by the repository's
   GitHub Actions image workflow (see `.github/workflows/images.yml`). To
   deploy those images, create/update the Coolify applications with build pack
