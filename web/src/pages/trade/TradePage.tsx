@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { useInventoryList } from '../../hooks/inventoryQueries'
@@ -27,6 +27,16 @@ import { useTradeOffer } from './useTradeOffer'
 
 export function TradePage() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const latestParamsRef = useRef<URLSearchParams>(new URLSearchParams(searchParams))
+  latestParamsRef.current = searchParams
+  const applyParams = useCallback(
+    (mutate: (prev: URLSearchParams) => URLSearchParams) => {
+      const next = mutate(new URLSearchParams(latestParamsRef.current))
+      latestParamsRef.current = next
+      setSearchParams(next, { replace: true })
+    },
+    [setSearchParams],
+  )
   const me = useMe().data
   const profileId = me?.id ?? ''
   const liveNow = useWorldNow()
@@ -34,20 +44,16 @@ export function TradePage() {
   const filters = useMemo(() => parseTradeFilters(searchParams), [searchParams])
   const updateFilters = useCallback(
     (patch: Partial<TradeFilters>) => {
-      const current = parseTradeFilters(searchParams)
-      setSearchParams(
-        writeTradeFiltersToParams(searchParams, { ...current, ...patch }),
-        { replace: true },
-      )
+      applyParams((prev) => {
+        const current = parseTradeFilters(prev)
+        return writeTradeFiltersToParams(prev, { ...current, ...patch })
+      })
     },
-    [searchParams, setSearchParams],
+    [applyParams],
   )
   const resetFilters = useCallback(() => {
-    setSearchParams(
-      writeTradeFiltersToParams(searchParams, DEFAULT_TRADE_FILTERS),
-      { replace: true },
-    )
-  }, [searchParams, setSearchParams])
+    applyParams((prev) => writeTradeFiltersToParams(prev, DEFAULT_TRADE_FILTERS))
+  }, [applyParams])
 
   const partnersQuery = useExchangePartners()
   const partners = useMemo(() => partnersQuery.data?.items ?? [], [partnersQuery.data?.items])
@@ -76,13 +82,15 @@ export function TradePage() {
 
   const handlePartnerChange = (nextId: string) => {
     setPartnerId(nextId)
-    const params = new URLSearchParams(searchParams)
-    if (nextId === 'trade_desk') {
-      params.delete('partner')
-    } else {
-      params.set('partner', nextId)
-    }
-    setSearchParams(params, { replace: true })
+    applyParams((prev) => {
+      const params = new URLSearchParams(prev)
+      if (nextId === 'trade_desk') {
+        params.delete('partner')
+      } else {
+        params.set('partner', nextId)
+      }
+      return params
+    })
   }
 
   const apiParams = useMemo(

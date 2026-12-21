@@ -34,8 +34,10 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
 
     // Reset filters to under $5 below-Steam and select a card + your item.
     await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
+    await expect(page).not.toHaveURL(/category=knives/)
     await page.getByRole('button', { name: 'Only below Steam' }).click()
     await page.getByRole('button', { name: 'Under $5' }).click()
+    await expect(page).toHaveURL(/max_price_cents=500/)
 
     // Partner change resets the offer state; switch back to the Trade Desk.
     await page.getByLabel('Trade partner').selectOption('bot_collector')
@@ -43,10 +45,12 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await page.getByLabel('Trade partner').selectOption('trade_desk')
     await expect(page).not.toHaveURL(/partner=/)
 
+    await page.getByLabel('Search Trade inventory').fill('Banana')
+    await expect(page).toHaveURL(/search=Banana/)
     const siteCard = page
       .getByTestId('trade-grid')
       .getByTestId('trade-item-card')
-      .filter({ hasText: /\$0\./ })
+      .filter({ hasText: 'Sticker | Banana' })
       .filter({ has: page.locator('button[aria-pressed]:not([disabled])') })
       .first()
     await expect(siteCard).toBeVisible()
