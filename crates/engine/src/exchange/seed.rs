@@ -482,7 +482,9 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             .inventory
             .stacks
             .values()
-            .filter(|stack| stack.owner_id == actor && stack.qty > 0)
+            .filter(|stack| {
+                stack.owner_id == actor && stack.source == "partner_bot_assortment" && stack.qty > 0
+            })
             .map(|stack| stack.sku.clone())
             .collect();
         let s_len = u64::try_from(stackables.len()).unwrap_or(1).max(1);
@@ -508,9 +510,11 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                 .map_or(100, |meta| meta.seed_price_cents.max(1));
             let qty = base_qty + rng.below(40);
             let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(meta_price);
-            // Content-key idempotence: a retry after a partial seed failure or
-            // a reset flag must not add a second stack for the same SKU. All
-            // RNG draws still happen so fresh-world output is unchanged.
+            // Content-key idempotence scoped to this seeder: a retry after a
+            // partial seed failure or a reset flag must not add a second stack
+            // for the same SKU, while legacy/venue_initial stock is preserved
+            // and the fresh-world plan (176 stacks) is unchanged. All RNG
+            // draws still happen so fresh-world output is unchanged.
             if existing_stack_skus.contains(&sku) {
                 continue;
             }
@@ -528,7 +532,9 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             .inventory
             .instances
             .values()
-            .filter(|instance| instance.owner_id == actor)
+            .filter(|instance| {
+                instance.owner_id == actor && instance.source == "partner_bot_assortment"
+            })
             .filter_map(|instance| {
                 instance.pattern_seed.map(|pattern_seed| {
                     (

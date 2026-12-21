@@ -406,6 +406,30 @@ fn partner_bot_assortment_retry_restores_partial_seed_without_duplicates() {
         .values()
         .filter(|instance| instance.source == "partner_bot_assortment")
         .count();
+    assert_eq!(
+        seeded_stacks, 176,
+        "fresh world must contain all 176 planned partner-bot seeded stacks"
+    );
+    assert_eq!(
+        seeded_instances, 176,
+        "fresh world must contain all 176 planned partner-bot seeded instances"
+    );
+    // Planned stacks that overlap venue_initial seeding must still be minted by
+    // the partner-bot seeder rather than skipped by the dedupe lookup.
+    for (owner, sku) in [
+        ("bot_collector", "sticker-1642_stack"),
+        ("contact_mara_voss", "agent-4680_stack"),
+        ("contact_viktor_orlov", "agent-4751_stack"),
+    ] {
+        assert!(
+            world.inventory.stacks.values().any(|stack| {
+                stack.owner_id == owner
+                    && stack.sku == sku
+                    && stack.source == "partner_bot_assortment"
+            }),
+            "{owner} should retain partner_bot_assortment stack {sku}"
+        );
+    }
     let stack_before = world
         .inventory
         .stacks
