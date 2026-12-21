@@ -4,7 +4,10 @@
 //! difficulty. Results are reported in `docs/BALANCE.md`.
 
 mod agent;
+mod boom;
 mod stress;
+
+pub use boom::BoomMetrics;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -121,6 +124,18 @@ pub struct AgentMetrics {
     pub news_articles: usize,
     /// Gazette issue count.
     pub gazette_issues: usize,
+    /// Active hero campaigns at end.
+    pub campaigns_active: usize,
+    /// Campaign records retained (active + upcoming + history).
+    pub campaigns_total: usize,
+    /// Peak active promo records observed during the run.
+    pub promos_active_peak: u64,
+    /// Active promo records at end.
+    pub promos_active_end: usize,
+    /// Booms scheduled/triggered during the run.
+    pub booms_seen: u64,
+    /// Active boom kinds at end.
+    pub active_boom_kinds: Vec<String>,
     /// Serialized world snapshot size in bytes.
     pub snapshot_bytes: usize,
 }
@@ -161,12 +176,15 @@ pub struct HarnessReport {
     pub agents: Vec<AgentMetrics>,
     /// Per-difficulty stress metrics.
     pub stress: Vec<StressMetrics>,
+    /// Deterministic Sticker Boom lifecycle metrics (seed `HARNESS_SEED`).
+    pub boom: BoomMetrics,
     /// Total wall-clock duration.
     pub total_ms: u128,
 }
 
 impl HarnessReport {
     /// Prints a compact human-readable metric table.
+    #[allow(clippy::too_many_lines)]
     pub fn print(&self) {
         println!(
             "VAULT730 balance harness — {} mode, seed {}, {} game day(s)",
@@ -226,6 +244,15 @@ impl HarnessReport {
                 "  regime={} active_events={} news_articles={} gazette_issues={}",
                 m.regime, m.active_events, m.news_articles, m.gazette_issues
             );
+            println!(
+                "  campaigns_active={} campaigns_total={} promos_active_peak={} promos_active_end={} booms_seen={} active_boom_kinds={}",
+                m.campaigns_active,
+                m.campaigns_total,
+                m.promos_active_peak,
+                m.promos_active_end,
+                m.booms_seen,
+                m.active_boom_kinds.join(",")
+            );
         }
         for s in &self.stress {
             println!("[stress {}]", s.difficulty);
@@ -242,6 +269,38 @@ impl HarnessReport {
                 s.flood_final_state
             );
         }
+        let b = &self.boom;
+        println!("[boom {}]", b.kind);
+        println!(
+            "  targets={} pre_ref={} peak_ref={} end_ref={} peak_rise_bps={} end_move_bps={}",
+            b.targets,
+            b.pre_reference_cents,
+            b.peak_reference_cents,
+            b.end_reference_cents,
+            b.peak_reference_rise_bps,
+            b.end_reference_move_bps
+        );
+        println!(
+            "  pre_fvm={} peak_fvm={} end_fvm={} peak_fvm_rise_bps={}",
+            b.pre_fvm_cents, b.peak_fvm_cents, b.end_fvm_cents, b.peak_fvm_rise_bps
+        );
+        println!(
+            "  category_popularity={}->{}->{} demand={}->{}->{}",
+            b.pre_category_popularity_bps,
+            b.peak_category_popularity_bps,
+            b.end_category_popularity_bps,
+            b.pre_demand_bps,
+            b.peak_demand_bps,
+            b.end_demand_bps
+        );
+        println!(
+            "  tape_prints={} bot_actions={} supply_injected={} promo_campaign={} promo_max_discount_bps={}",
+            b.tape_prints_during_boom,
+            b.bot_actions_during_boom,
+            b.supply_injected_qty,
+            b.promo_campaign_active,
+            b.promo_discount_max_bps
+        );
         println!("total_ms={}", self.total_ms);
     }
 }
@@ -300,12 +359,15 @@ pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
             )?;
         stress.push(stress_metrics);
     }
+    let boom = boom::run_boom_scenario(&catalog, &content, HARNESS_SEED)
+        .map_err(|err| anyhow::anyhow!("boom scenario failed: {err}"))?;
     let report = HarnessReport {
         long: options.long,
         seed: HARNESS_SEED,
         days,
         agents,
         stress,
+        boom,
         total_ms: start.elapsed().as_millis(),
     };
     report.print();

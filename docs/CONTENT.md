@@ -49,9 +49,9 @@ timestamp the output is byte-for-byte reproducible (asserted by a test).
 ## `config.json` — global rules and anchors
 
 Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
-`market`, `difficulty`, `vault`, `promos`, `quiet_desk`, `lot_house`, `armory`,
-`credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`, `fees`,
-`risk_caps`, `valuation`, `crafting`, `comments`.
+`market`, `difficulty`, `vault`, `promos`, `booms`, `quiet_desk`, `lot_house`,
+`armory`, `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`,
+`fees`, `risk_caps`, `valuation`, `crafting`, `comments`.
 
 ### `market` / `valuation` (Task 5)
 
@@ -60,10 +60,21 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   active SKU), `ladder_min_steps` 2, `ladder_max_steps` 10,
   `recent_trades_limit` 100, `tape_history_entries` 5000 (bounded Global Tape
   retention), `iceberg_default_tip_bps` 2000 (20% default visible tip),
-  `iceberg_min_tip_qty` 1. `promos` summarizes promotion scheduling:
-  `max_concurrent` 6, `duration_range_ms` [3600000, 259200000] ms (1h–72h)
-  inclusive roll bounds, `stock_limit_range` [5, 200] units,
-  `min_discount_bps` 1000 and `clearance_discount_bps` 2500.
+  `iceberg_min_tip_qty` 1. `promos` (Batch P CS.MONEY-style promotions)
+  carries `max_concurrent` 32 total active SKU promos,
+  `max_clearance_concurrent` 8, clearance `duration_range_ms`
+  [3600000, 172800000] (1h–48h), `stock_limit_range` [5, 250],
+  `min_discount_bps` 1500, `max_discount_bps` 6500,
+  `clearance_discount_bps` 5000, hero campaign controls
+  `hero_min_active` 4, `hero_target_active` 5, `max_hero_campaigns` 6,
+  `featured_skus_range` [4, 5], `campaign_duration_range_ms`
+  [21600000, 129600000] (6h–36h), `campaign_restock_unique_target` 3,
+  `campaign_restock_stackable_target` 14 (top-ups stay below the soft cap),
+  and `upcoming_campaigns` 1. `booms` controls the deterministic
+  category/collection boom scheduler: `enabled` true, `cadence_ms` 21600000
+  (6 game hours), `duration_range_ms` [43200000, 129600000] (12h–36h),
+  `max_active` 2, `cooldown_ms` 172800000 (2 days), `bust_chance_bps` 5000
+  and `first_boom_delay_ms` 0 (bootstrap immediately).
   `vault.pricing` summarizes Vault quote
   pressure terms: `supply_pressure_max_bps` 3000,
   `demand_pressure_max_bps` 4000, `volatility_premium_max_bps` 2500,
@@ -378,6 +389,42 @@ These are the **fixed event kinds Task 9 consumes**; news templates,
 prediction resolvers and quest `event_kinds` filters reference exactly this
 vocabulary (validator-enforced).
 
+### Promo campaigns (Batch P: 9 hero templates)
+
+`promo_campaigns` is a list of storefront hero campaign templates:
+`{ id, kind, title, subtitle, eyebrow, badge, cta_label, categories,
+collections, min_price_cents, max_price_cents, discount_range_bps,
+duration_range_ms, featured_skus_range, weight_bps, theme, accent, gradient,
+banner_art, boom_kinds, sort }`. Kinds: `sticker_boom`, `capsule_case_sale`,
+`knife_glove_deals`, `flash_sale`, `daily_deals`, `category_clearance`,
+`collection_spotlight`, `under_price`, `boomer`. Ranges are inclusive
+`[min, max]`; discounts are bps vs Steam reference (up to 65% headline /
+50–60% category campaigns); `accent` is `#rrggbb`; `gradient` is a
+`linear-gradient(...)` token; categories/collections must exist in the
+catalog; `boom_kinds` reference boom event kinds and force that campaign live
+while the boom is active. `max_price_cents` powers budget rows (Starter Steals
+under $5). `sort` is one of `discount`, `price_asc`, `price_desc`, `demand`,
+`name`. The engine maps every template to real per-SKU promo records/stock.
+
+### Boom / bust events (Batch P: 7 templates)
+
+`boom_events` is a list of deterministic category/collection boom templates:
+`{ id, kind, name, description, target_mode, categories, collections,
+duration_range_ms, cooldown_ms, weight_bps, favored_regimes, channels,
+reference_rise_bps, demand_rise_bps, attention_bps, supply_wave_qty,
+promo_campaign_kinds, is_bust }`. `target_mode` is `category` or `collection`
+(collection booms roll a deterministic collection from the listed categories);
+`reference_rise_bps` and `demand_rise_bps` are signed total moves applied
+gradually over the boom window (60% growth, full unwind over the final 40%;
+busts retain a 40% net correction); `supply_wave_qty` units of House supply
+are injected during unwind;
+`promo_campaign_kinds` reference promo campaign template ids forced live;
+`is_bust` marks correction templates. Kinds: `sticker_boom`, `capsule_boom`,
+`case_opening_frenzy`, `knife_glove_fever`, `collection_rally`,
+`sticker_bust`, `container_correction`. Validation requires unique ids/kinds,
+catalog-valid categories/collections, positive ranges/weights/cooldowns,
+known promo campaign references, and at least one boom and one bust template.
+
 ### News
 
 - `news.channels`: `unboxing_wire`, `armory_wire`, `liquidation_wire`,
@@ -484,7 +531,9 @@ the office emits zero economic signals by contract, design §22.3).
   titles; office unlock rules → paths/titles/divisions/contacts; rival
   sponsors → contacts; league divisions ↔ config;
 - timing anchors: world `duration_ms` > 0, flash `cooldown_ms` > 0, flash and
-  macro `duration_range_ms` `[min, max]` with `0 < min < max`, prediction
+  macro `duration_range_ms` `[min, max]` with `0 < min < max`, promo campaign
+  and boom duration ranges, discount ranges and featured SKU ranges with
+  positive ordered bounds, boom reference/demand moves non-zero, prediction
   `duration_range_days` in `1..=7`, `close_before_resolve_ms` positive and
   shorter than the minimum window;
 - uniqueness/range anchors: contacts define trust levels exactly 1..=5 in
@@ -673,3 +722,18 @@ promo-buy-now/wait-out-stock/buyback-later loop discovered by the Task 12
 harness/tests without adding config fields. Existing `validate-content` and
 deterministic `gen-content` checks remain unchanged and passing; harness and
 performance results are documented in `docs/BALANCE.md`.
+
+
+### Batch P consumption note (promotions & booms)
+
+Batch P adds the `promos`/`booms` config fields above and `events.json`
+`promo_campaigns` (9 templates) / `boom_events` (7 templates). The engine
+generates hero campaigns deterministically from `promo_campaigns` with real
+featured stock and per-SKU promo records, and schedules booms/busts from
+`boom_events` with gradual meta/demand/reference/FVM moves, bot FOMO,
+promo tie-ins and unwind supply waves. Existing production snapshots hydrate
+the new templates/state via serde defaults and a hydration pass without
+resetting the world or changing the stored revision. `validate-content`
+checks template schema, catalog references, ranges, boom/promo cross
+references and minimum counts; `gen-content` remains byte-for-byte
+deterministic.

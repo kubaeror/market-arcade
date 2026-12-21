@@ -75,6 +75,9 @@ pub fn run_agent_simulation(
         state.peak_credit_outstanding = state
             .peak_credit_outstanding
             .max(world.credit.house_credit_outstanding_cents);
+        state.peak_active_promos = state
+            .peak_active_promos
+            .max(u64::try_from(world.vault_active_promos().len()).unwrap_or(u64::MAX));
         if state.first_profit_tick.is_none()
             && world
                 .player_progression(&state.primary)
@@ -282,6 +285,13 @@ fn collect_metrics(
         .map_err(|err| err.to_string())?
         .len();
     let active_events = world.active_event_instances(world.world_time_ms).len();
+    let campaigns_active = world
+        .vault_active_campaign_views(None)
+        .map_or(0, |views| views.len());
+    let campaigns_total = world.vault.promo_campaigns.len();
+    let promos_active_end = world.vault_active_promos().len();
+    let booms_seen = world.world_events.next_boom_serial.saturating_sub(1);
+    let active_boom_kinds = world.active_boom_kinds();
     Ok(AgentMetrics {
         difficulty: difficulty.as_str().to_string(),
         seed,
@@ -327,6 +337,12 @@ fn collect_metrics(
         active_events,
         news_articles: world.world_events.articles.len(),
         gazette_issues: world.world_events.gazette_issues.len(),
+        campaigns_active,
+        campaigns_total,
+        promos_active_peak: state.peak_active_promos,
+        promos_active_end,
+        booms_seen,
+        active_boom_kinds,
         snapshot_bytes,
     })
 }

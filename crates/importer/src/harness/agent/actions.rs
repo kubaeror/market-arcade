@@ -43,6 +43,7 @@ pub(super) struct ScriptProfile {
     pub(super) first_profit_tick: Option<u64>,
     pub(super) peak_credit_util: i64,
     pub(super) peak_credit_outstanding: i64,
+    pub(super) peak_active_promos: u64,
     pub(super) theme_skus: BTreeSet<String>,
     pub(super) initial_theme_fvm: i64,
 }
@@ -410,6 +411,7 @@ pub(super) fn setup_world(
         first_profit_tick: None,
         peak_credit_util: 0,
         peak_credit_outstanding: 0,
+        peak_active_promos: 0,
         theme_skus: BTreeSet::new(),
         initial_theme_fvm: 0,
     };

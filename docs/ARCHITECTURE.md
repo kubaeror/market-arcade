@@ -263,6 +263,13 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - **R13**: Prediction resolver targets are snapshotted at market creation and
   settled against the snapshot plus real simulation `RegimeState` / house-backed
   solvency; no look-ahead or virtual bankroll.
+- **Batch P (promotions & booms)**: VAULT730 auto-seeds 4–6 deterministic
+  hero campaigns (plus 1 upcoming) from `events.json` `promo_campaigns` with
+  real per-SKU promo records/stock, and a deterministic boom scheduler drives
+  category/collection booms/busts (`events.json` `boom_events`) through
+  meta/demand/reference/FVM, bots, newsroom and promo tie-ins; both hydrate
+  legacy production snapshots without reset or revision drift. See
+  `docs/API.md` and `docs/BALANCE.md`.
 - **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
   whose Vault buyback quote is capped at `floor(purchase_basis × (1 −
   min_buyback_margin))` for life (suspended if below the minimum), preserved
