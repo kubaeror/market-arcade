@@ -424,8 +424,8 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "database": "ok",
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
-  "catalog_counts": { "categories": 10, "rarities": 10, "collections": 18, "base_items": 153, "skus": 1233, "containers": 14 },
-  "content_counts": { "contacts": 12, "quests": 271, "titles": 26, "world_events": 10, "flash_events": 16, "macro_events": 5, "predictions": 6, "rival_challenges": 8, "firms": 28, "office_items": 30 }
+  "catalog_counts": { "categories": 10, "rarities": 13, "collections": 19, "base_items": 153, "skus": 1233, "containers": 14 },
+  "content_counts": { "contacts": 12, "quests": 271, "titles": 26, "world_events": 5, "flash_events": 17, "macro_events": 6, "predictions": 9, "rival_challenges": 6, "firms": 28, "office_items": 28 }
 }
 ```
 
@@ -450,8 +450,8 @@ Public config subset for the app shell and profile picker. No auth.
   "content_version": "1.0.0",
   "catalog_counts": {
     "categories": 10,
-    "rarities": 10,
-    "collections": 18,
+    "rarities": 13,
+    "collections": 19,
     "base_items": 153,
     "skus": 1233,
     "containers": 14
@@ -460,13 +460,13 @@ Public config subset for the app shell and profile picker. No auth.
     "contacts": 12,
     "quests": 271,
     "titles": 26,
-    "world_events": 10,
-    "flash_events": 16,
-    "macro_events": 5,
-    "predictions": 6,
-    "rival_challenges": 8,
+    "world_events": 5,
+    "flash_events": 17,
+    "macro_events": 6,
+    "predictions": 9,
+    "rival_challenges": 6,
     "firms": 28,
-    "office_items": 30
+    "office_items": 28
   },
   "categories": [
     { "id": "knives", "name": "Knives", "slug": "knives", "order": 1 }
