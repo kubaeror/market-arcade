@@ -55,7 +55,8 @@ export function TradeBulkBar({
         side,
         budget_cents: budgetCents ?? undefined,
         max_per_category: Number.parseInt(maxPerCategory, 10) || 2,
-        categories: categories.length > 0 ? categories : undefined,
+        categories:
+          side === 'receive' && categories.length > 0 ? categories : undefined,
         qty: 1,
       })
     },
