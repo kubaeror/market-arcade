@@ -63,7 +63,7 @@ describe('TradeItemCard', () => {
       />,
     )
     expect(screen.getByText('FN / 0.0673')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /Add AK-47 \| Test Skin/ }))
+    await user.click(screen.getByRole('button', { name: /Add.*AK-47 \| Test Skin/ }))
     expect(onToggle).toHaveBeenCalledTimes(1)
 
     rerender(
@@ -105,7 +105,7 @@ describe('TradeItemCard', () => {
         onToggle={vi.fn()}
       />,
     )
-    expect(screen.getByRole('button', { name: /Add AK-47/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Add.*AK-47/ })).toBeDisabled()
     expect(screen.getByLabelText(/Trade locked/)).toBeInTheDocument()
   })
 })

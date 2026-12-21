@@ -17,7 +17,7 @@ import {
 import { useVaultCampaigns, useVaultDeals } from '../../hooks/vaultQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatUsd } from '../../lib/format'
-import { removeString, writeString } from '../../lib/storage'
+import { readString, removeString, writeString } from '../../lib/storage'
 import {
   dealSectionsFromSources,
   landingFallbackSlides,
@@ -117,7 +117,11 @@ export function ProfilePickerPage() {
     // the Offline Report when catch-up actually replayed ticks (or is deferred)
     // so a first visit never stacks the report on top of the onboarding modal.
     const replayedTicks = data.offline_report?.ticks ?? 0
-    if (data.offline_report_pending) {
+    const onboardingDone = readString(`vault_onboarding_done_${profileId}`, 'local') === '1'
+    if (!onboardingDone) {
+      // Onboarding owns the first visit; never stack the Offline Report on it.
+      removeString(`vault_report_pending_${profileId}`, 'session')
+    } else if (data.offline_report_pending) {
       writeString(`vault_report_pending_${profileId}`, 'pending', 'session')
     } else if (replayedTicks > 0) {
       writeString(`vault_report_pending_${profileId}`, 'ready', 'session')

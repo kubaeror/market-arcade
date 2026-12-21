@@ -169,7 +169,7 @@ export function TradeFilterSidebar({
               Max {formatUsd(Math.max(0, vaultBalanceCents))} · Vault balance
             </span>
           </span>
-          <span className="text-[10px] font-semibold">{fitsFunds ? 'On' : 'Apply'}</span>
+          <span className="text-[10px] font-semibold">{fitsFunds ? 'On' : 'Use'}</span>
         </button>
         <ToggleRow
           checked={filters.onlyBelowSteam}

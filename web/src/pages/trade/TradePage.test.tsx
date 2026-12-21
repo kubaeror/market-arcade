@@ -378,7 +378,7 @@ describe('TradePage', () => {
     expect(screen.getByText('Discount ≥ 5%')).toBeInTheDocument()
 
     // Select bot item.
-    await user.click(screen.getByRole('button', { name: /Add Sticker \| Banana — \$0\.32/ }))
+    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ }))
     await waitFor(() => expect(hoisted.preview).toHaveBeenCalled())
     await screen.findByText('Partner will counter')
     expect(within(screen.getByTestId('trade-offer-bar')).getByRole('button', { name: 'Trade' })).toBeDisabled()
@@ -397,7 +397,7 @@ describe('TradePage', () => {
     expect(screen.getByTestId('offer-balance-after')).toHaveTextContent('$989.99')
 
     // Select your inventory item too.
-    await user.click(screen.getByRole('button', { name: /Add Sticker \| Banana — \$0\.33/ }))
+    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.33/ }))
     await waitFor(() => expect(hoisted.preview.mock.calls.length).toBeGreaterThanOrEqual(3))
 
     const offerBar = screen.getByTestId('trade-offer-bar')
@@ -447,7 +447,7 @@ describe('TradePage', () => {
     expect(hoisted.lastParams?.partner).toBe('trade_desk')
     expect(screen.getByRole('option', { name: 'Locked Contact (locked)' })).toBeDisabled()
 
-    await user.click(screen.getByRole('button', { name: /Add Sticker \| Banana — \$0\.32/ }))
+    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ }))
     await user.type(screen.getByLabelText('Your Vault top-up'), '5.00')
     await screen.findByText('Partner will accept')
     await user.selectOptions(screen.getByLabelText('Trade partner'), 'bot_collector')
@@ -455,7 +455,7 @@ describe('TradePage', () => {
     await waitFor(() => expect(hoisted.lastParams?.partner).toBe('bot_collector'))
     expect(screen.getByLabelText('Your Vault top-up')).toHaveValue('')
     const siteCard = within(screen.getByTestId('trade-grid')).getByRole('button', {
-      name: /Add Sticker \| Banana — \$0\.32/,
+      name: /Add.*Sticker \| Banana.*\$0\.32/,
     })
     expect(siteCard).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByText('Partner will accept')).not.toBeInTheDocument()
@@ -464,7 +464,7 @@ describe('TradePage', () => {
   it('supports partial stack quantities in the offer request', async () => {
     const user = userEvent.setup()
     renderPage('/trade')
-    await user.click(screen.getByRole('button', { name: /Add Sticker \| Banana — \$0\.32/ }))
+    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ }))
     const qtyInput = await screen.findByLabelText('Sticker | Banana quantity')
     await user.clear(qtyInput)
     await user.type(qtyInput, '3')
@@ -486,7 +486,7 @@ describe('TradePage', () => {
       }),
     )
     renderPage('/trade')
-    await user.click(screen.getByRole('button', { name: /Add Sticker \| Banana — \$0\.32/ }))
+    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ }))
     await screen.findByText('Partner will decline')
     expect(within(screen.getByTestId('trade-offer-bar')).getByRole('button', { name: 'Trade' })).toBeDisabled()
 
@@ -535,7 +535,7 @@ describe('TradePage', () => {
     expect(inventoryAside?.className).toContain('hidden')
     expect(inventoryAside?.className).toContain('xl:block')
 
-    const cardButton = screen.getByRole('button', { name: /Add Sticker \| Banana — \$0\.32/ })
+    const cardButton = screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ })
     cardButton.focus()
     expect(cardButton).toHaveFocus()
     await user.keyboard(' ')

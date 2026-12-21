@@ -24,10 +24,7 @@ function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
   }
   const visible = stickers.slice(0, 5)
   return (
-    <div
-      className="flex min-w-0 items-center gap-1"
-      aria-label={`${stickers.length} applied sticker${stickers.length === 1 ? '' : 's'}`}
-    >
+    <div className="flex min-w-0 items-center gap-1">
       {visible.map((sticker) => (
         <span
           key={`${sticker.slot}:${sticker.sticker_sku}`}
@@ -108,7 +105,6 @@ export function TradeItemCard({
       <button
         type="button"
         aria-pressed={selected}
-        aria-label={`${accessibleAction} ${item.name} — ${price}`}
         disabled={isDisabled}
         onClick={onToggle}
         className={cn(
@@ -116,6 +112,7 @@ export function TradeItemCard({
           isDisabled ? 'cursor-not-allowed' : 'cursor-pointer',
         )}
       >
+        <span className="sr-only">{accessibleAction} </span>
         <div className="flex min-h-[22px] items-center justify-between gap-1">
           <StickerRow stickers={item.stickers} />
           <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -129,7 +126,7 @@ export function TradeItemCard({
             )}
             {selected && (
               <span
-                className="flex size-4 items-center justify-center rounded-full bg-purple text-white"
+                className="flex size-4 items-center justify-center rounded-full bg-purple-strong text-white"
                 aria-hidden
               >
                 <Check className="size-2.5" strokeWidth={3} />

@@ -547,19 +547,21 @@ fn interest_accrual_is_deterministic_and_catchup_equals_live() {
     );
     assert_eq!(catchup.world_time_ms, live.world_time_ms);
     // Partial repayment pays interest first then principal and cancels penalty.
+    let partial_principal = (principal / 2).max(1);
+    assert!(partial_principal < principal, "principal {principal}");
     let repay = catchup
         .repay_credit(
             &actor,
             &CreditRepayRequest {
-                amount_cents: Some(expected_interest + 1_000),
+                amount_cents: Some(expected_interest + partial_principal),
             },
             T0 + DAY,
         )
         .expect("partial repay");
     assert_eq!(repay.interest_paid_cents, expected_interest);
-    assert_eq!(repay.principal_paid_cents, 1_000);
+    assert_eq!(repay.principal_paid_cents, partial_principal);
     assert!(!repay.loan_closed);
-    assert_eq!(repay.payoff_after_cents, principal - 1_000);
+    assert_eq!(repay.payoff_after_cents, principal - partial_principal);
 }
 
 #[test]

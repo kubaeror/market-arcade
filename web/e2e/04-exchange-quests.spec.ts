@@ -27,7 +27,10 @@ test.describe('Exchange, Quiet Desk, Lot House and progression', () => {
 
     // Trade builder: pick the Trade Desk, give 1 sticker, ask $0.10 partner top-up.
     await page.getByRole('button', { name: /VAULT730 Trade Desk/ }).first().click()
-    const giveQty = page.getByRole('textbox', { name: 'Sticker | Banana quantity' })
+    const giveQty = page
+      .locator('section')
+      .filter({ hasText: 'You give' })
+      .getByRole('textbox', { name: 'Sticker | Banana quantity' })
     await giveQty.fill('1')
     await giveQty.blur()
     await page.getByLabel('Partner Vault top-up amount').fill('0.10')

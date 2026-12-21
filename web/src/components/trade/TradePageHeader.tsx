@@ -29,7 +29,7 @@ export function TradePageHeader({
           <button
             type="button"
             aria-current="page"
-            className="rounded-full bg-purple px-3 py-1 text-xs font-semibold text-white"
+            className="rounded-full bg-purple-strong px-3 py-1 text-xs font-semibold text-white"
           >
             Trade
           </button>

@@ -692,7 +692,7 @@ pub const SELECTED_AGENTS: &[&str] = &[
     "Bio-Haz Specialist | SWAT",
 ];
 
-/// 20 music kits (normal and StatTrak variants).
+/// 20 music kits (normal and `StatTrak` variants).
 pub const SELECTED_MUSIC_KITS: &[&str] = &[
     "Valve, Counter-Strike 2",
     "StatTrak™ Music Kit | Feed Me, High Noon",

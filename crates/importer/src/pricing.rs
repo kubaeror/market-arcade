@@ -122,7 +122,6 @@ pub fn skin_seed_price_cents(
 fn character_rarity_base_cents(rarity: &str) -> i64 {
     match rarity {
         "rarity_common" => 150,
-        "rarity_rare_character" => 400,
         "rarity_mythical_character" => 900,
         "rarity_legendary_character" => 2_200,
         "rarity_ancient_character" => 5_000,
@@ -132,7 +131,6 @@ fn character_rarity_base_cents(rarity: &str) -> i64 {
 
 fn charm_rarity_base_cents(rarity: &str) -> i64 {
     match rarity {
-        "rarity_rare" => 250,
         "rarity_mythical" => 650,
         "rarity_legendary" => 1_800,
         "rarity_ancient" => 4_500,
@@ -146,7 +144,6 @@ fn music_kit_base_cents(kind: Option<&str>) -> i64 {
 
 fn patch_rarity_base_cents(rarity: &str) -> i64 {
     match rarity {
-        "rarity_rare" => 100,
         "rarity_mythical" => 300,
         "rarity_legendary" => 1_200,
         "rarity_ancient" => 2_800,
@@ -156,7 +153,6 @@ fn patch_rarity_base_cents(rarity: &str) -> i64 {
 
 fn graffiti_rarity_base_cents(rarity: &str) -> i64 {
     match rarity {
-        "rarity_common" => 50,
         "rarity_rare" => 150,
         "rarity_mythical" => 600,
         "rarity_legendary" => 1_800,
@@ -168,7 +164,6 @@ fn graffiti_rarity_base_cents(rarity: &str) -> i64 {
 fn pin_rarity_base_cents(rarity: &str) -> i64 {
     match rarity {
         "rarity_common" => 100,
-        "rarity_rare" => 220,
         "rarity_mythical" => 520,
         "rarity_legendary" => 1_400,
         "rarity_ancient" => 3_200,
@@ -276,7 +271,6 @@ pub fn liquidity_tier(category: &str, rarity: &str, kind: Option<&str>) -> &'sta
             "rarity_legendary_character" => "medium",
             _ => "low",
         },
-        "music_kits" => "medium",
         "pins" => match rarity {
             "rarity_rare" | "rarity_mythical" => "medium",
             _ => "low",

@@ -58,7 +58,7 @@ export function Tabs<T extends string = string>({
       aria-label={ariaLabel}
       onKeyDown={handleKeyDown}
       className={cn(
-        'flex items-center gap-1 overflow-x-auto scrollbar-none',
+        'flex min-w-0 max-w-full items-center gap-1 overflow-x-auto scrollbar-none',
         variant === 'underline' && 'border-b border-line',
         fullWidth && 'w-full',
         className,

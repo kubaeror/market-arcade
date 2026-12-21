@@ -46,8 +46,10 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     const siteCard = page
       .getByTestId('trade-grid')
       .getByTestId('trade-item-card')
+      .filter({ hasText: /\$0\./ })
       .filter({ has: page.locator('button[aria-pressed]:not([disabled])') })
       .first()
+    await expect(siteCard).toBeVisible()
     await siteCard.locator('button[aria-pressed]').first().click()
     const inventoryCard = page
       .getByTestId('trade-inventory-panel')

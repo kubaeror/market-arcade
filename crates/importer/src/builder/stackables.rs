@@ -29,10 +29,10 @@ fn normalize_kind(raw: &str) -> Option<String> {
 }
 
 fn collectible_kind(item: &SourceCollectible) -> Option<String> {
-    if let Some(kind) = &item.collectible_type {
-        if let Some(normalized) = normalize_kind(kind) {
-            return Some(normalized);
-        }
+    if let Some(kind) = &item.collectible_type
+        && let Some(normalized) = normalize_kind(kind)
+    {
+        return Some(normalized);
     }
     item.name
         .to_ascii_lowercase()

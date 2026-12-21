@@ -185,10 +185,21 @@ export function AppShell() {
   const reportQuery = useOfflineReport(reportRequested && !catchingUp && Boolean(me))
   const [reportOpen, setReportOpen] = useState(false)
   useEffect(() => {
-    if (reportRequested && !catchingUp && (reportQuery.isSuccess || reportQuery.isError)) {
+    if (
+      reportRequested &&
+      !catchingUp &&
+      !onboardingOpen &&
+      (reportQuery.isSuccess || reportQuery.isError)
+    ) {
       setReportOpen(true)
     }
-  }, [reportRequested, catchingUp, reportQuery.isSuccess, reportQuery.isError])
+  }, [
+    reportRequested,
+    catchingUp,
+    onboardingOpen,
+    reportQuery.isSuccess,
+    reportQuery.isError,
+  ])
   const ackReport = useMutation({
     mutationFn: () => worldApi.ackOfflineReport(),
     onSuccess: () => {

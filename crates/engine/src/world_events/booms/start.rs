@@ -147,6 +147,22 @@ impl World {
         if candidates.is_empty() {
             return None;
         }
+        // Prefer meaningful, non-dust items when a category has grown large:
+        // cheap 25-35 cent stickers make percentage moves noisy from cent
+        // rounding, so pick from the upper price band when enough candidates
+        // exist (fallback to all candidates for tiny catalogs/collections).
+        let priced: Vec<String> = candidates
+            .iter()
+            .filter(|sku| {
+                self.catalog
+                    .sku(sku)
+                    .is_some_and(|meta| meta.seed_price_cents >= 100)
+            })
+            .cloned()
+            .collect();
+        if priced.len() >= MAX_BOOM_TARGETS {
+            candidates = priced;
+        }
         target_rng.shuffle(&mut candidates);
         candidates.truncate(MAX_BOOM_TARGETS);
         candidates.sort();
