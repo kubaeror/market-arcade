@@ -40,6 +40,7 @@ impl World {
                 if let Some(event) = event {
                     self.apply_event_instance(&event.id);
                     let _ = self.publish_event_article(&event, now_ms);
+                    self.notify_world_event_start(&event, "schedule", now_ms);
                 }
             }
         }
@@ -127,7 +128,9 @@ impl World {
             if event.tier != "macro" {
                 continue;
             }
-            active_ids.push(event.id.clone());
+            if !active_ids.contains(&event.id) {
+                active_ids.push(event.id.clone());
+            }
             let effect = &event.effects;
             if effect.external_demand_multiplier_bps > 10_000 {
                 external_uplift =
@@ -166,6 +169,8 @@ impl World {
                 liquidity = Some(condition.clone());
             }
         }
+        active_ids.sort();
+        active_ids.dedup();
         state.active_macro_ids = active_ids;
         state.external_demand_multiplier_bps = 10_000i64
             .saturating_add(external_uplift)

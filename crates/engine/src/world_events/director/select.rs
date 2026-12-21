@@ -72,7 +72,7 @@ impl World {
         self.apply_event_instance(&event.id);
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
-        if !self.seed_only && source != "manual" {
+        if !self.seed_only && !matches!(source, "manual" | "test") {
             let _ = self.notify_all_profiles(
                 "event_started",
                 &format!("Event live: {}", event.name),
@@ -128,7 +128,7 @@ impl World {
         self.apply_event_instance(&event.id);
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
-        if !self.seed_only && source != "manual" {
+        if !self.seed_only && !matches!(source, "manual" | "test") {
             let _ = self.notify_all_profiles(
                 "event_started",
                 &format!("Policy live: {}", event.name),
@@ -178,17 +178,7 @@ impl World {
             if let Some(updated) = self.world_events.active_event(&event.id).cloned() {
                 let _ = self.publish_event_article(&updated, now_ms);
             }
-            if !self.seed_only
-                && source != "manual"
-                && matches!(template.kind.as_str(), "major" | "content_update")
-            {
-                let _ = self.notify_all_profiles(
-                    "event_started",
-                    &format!("World event: {}", event.name),
-                    &event.description,
-                    now_ms,
-                );
-            }
+            self.notify_world_event_start(&event, source, now_ms);
         }
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
@@ -196,6 +186,30 @@ impl World {
             .active_event(&event.id)
             .cloned()
             .ok_or(WorldError::EventNotFound(event.id))
+    }
+
+    /// Notifies profiles when a scheduled Major / Operation (Content Update)
+    /// event starts. Shared by direct triggers (`announce = true`) and the
+    /// scheduled `process_event_schedule` path; hidden for seed/migration and
+    /// manual/test triggers.
+    pub(super) fn notify_world_event_start(
+        &mut self,
+        event: &WorldEvent,
+        source: &str,
+        now_ms: i64,
+    ) {
+        if self.seed_only
+            || matches!(source, "manual" | "test")
+            || !matches!(event.kind.as_str(), "major" | "content_update")
+        {
+            return;
+        }
+        let _ = self.notify_all_profiles(
+            "event_started",
+            &format!("World event: {}", event.name),
+            &event.description,
+            now_ms,
+        );
     }
 
     /// Guaranteed daily market beat: ensures every game day gets at least one

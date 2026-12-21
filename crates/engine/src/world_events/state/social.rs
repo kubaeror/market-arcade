@@ -116,6 +116,12 @@ pub struct ChallengeBaseline {
     pub auction_win_count: u64,
     #[serde(default)]
     pub max_float_share_bps: i64,
+    /// Lifetime newsroom/Gazette articles read at baseline.
+    #[serde(default)]
+    pub read_article_count: u64,
+    /// Lifetime Armory Passes activated at baseline.
+    #[serde(default)]
+    pub armory_pass_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

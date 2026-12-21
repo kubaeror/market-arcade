@@ -514,5 +514,6 @@ impl crate::world::World {
         self.tick_quiet(tick_end_ms);
         self.tick_lots(tick_end_ms);
         self.sweep_trade_lock_notifications(tick_end_ms);
+        self.autonomous_incoming_offers_tick(tick_end_ms);
     }
 }

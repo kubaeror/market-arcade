@@ -118,8 +118,17 @@ impl World {
             || "the basket".to_string(),
             |sku| self.item_display_name(sku),
         );
+        let mut recap_ctx = BTreeMap::new();
+        recap_ctx.insert("regime".to_string(), summary.regime.clone());
+        recap_ctx.insert("item".to_string(), mover_label.clone());
+        recap_ctx.insert("day".to_string(), day.to_string());
+        let recap_headline = self.render_headline_template(
+            "head_vault_today",
+            "Daily Vault recap: {regime} tape with {item} leading.",
+            &recap_ctx,
+        );
         let headline = format!(
-            "Day {day} recap: V730 at {} ({}), {} volume; {mover_label} leads at {}.",
+            "Day {day}: {recap_headline} V730 {} ({}), {} volume; {mover_label} leads at {}.",
             format_index_micros(summary.index_value_micros),
             format_pct_bps(summary.change_24h_bps),
             format_usd(summary.volume_gross_cents),
@@ -135,6 +144,7 @@ impl World {
             active_events,
             active_boom_kinds,
             top_mover_sku: top_sku,
+            top_mover_name: top.as_ref().map(|(_, sku)| self.item_display_name(sku)),
             top_mover_change_bps: top_change,
             headline: sanitize_plain(&headline),
         };

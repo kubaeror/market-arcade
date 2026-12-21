@@ -269,7 +269,7 @@ impl World {
                 offered.truncate(3);
                 categories = offered;
                 targets = self.pick_skus(rng, &categories, 4, None);
-                summary = "A mid-rotation Armory drop added fresh offers and lifted themed demand."
+                summary = "A mid-rotation Armory spotlight lifted attention and demand for live rotation offer categories."
                     .to_string();
             }
             "vault_flash_sale" => {

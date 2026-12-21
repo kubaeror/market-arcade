@@ -6,8 +6,10 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty};
+use domain::enums::{ContactId, Difficulty, ObjectiveKind};
+use engine::exchange::{ExchangeOfferRequest, OfferInitiator, OfferStatus};
 use engine::lots::{CreateAuctionRequest, LotKind};
+use engine::progression::events::ProgressEvent;
 use engine::progression::time::{DAY_MS, day_index};
 use engine::venues::StackLine;
 use engine::world::{World, initialize_new_world};
@@ -531,6 +533,11 @@ fn auction_ending_soon_and_incoming_exchange_offer_notifications() {
             .count(),
         1
     );
+    // Settling the lot prunes its id from the bounded ending-notified set.
+    let after_end = auction.end_at_ms + TICK;
+    world.world_time_ms = after_end;
+    world.on_venues_tick(after_end);
+    assert!(!world.lots.ending_notified.contains(&auction.id));
 
     // Incoming Exchange offer creates one notification.
     let carol = profile(&mut world, "Offer Carol");
@@ -646,4 +653,371 @@ fn legacy_hydration_backfills_new_templates_campaigns_and_fields_without_reset()
     decoded.world_time_ms = next_now;
     decoded.on_world_events_tick(next_now);
     assert!(decoded.world_events.last_daily_beat_day.is_some());
+}
+
+#[test]
+fn scheduled_major_and_content_update_notify_autonomously_and_dedupe_daily() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "World Alert");
+
+    // Content Update becomes due after its active bootstrap window ends.
+    let content_day = T0 + 4 * DAY_MS;
+    world.world_time_ms = content_day;
+    world.on_world_events_tick(content_day);
+    assert!(
+        world
+            .world_events
+            .events
+            .iter()
+            .any(|event| event.kind == "content_update" && event.source == "schedule"),
+        "scheduled content update must start autonomously"
+    );
+    assert!(
+        world
+            .profile(&alice)
+            .expect("profile")
+            .notifications
+            .iter()
+            .any(|note| { note.kind == "event_started" && note.title.contains("Content Update") }),
+        "scheduled content update must notify profiles"
+    );
+
+    // Major starts on its next 56-day period boundary.
+    let major_day = T0 + 35 * DAY_MS;
+    world.world_time_ms = major_day;
+    world.on_world_events_tick(major_day);
+    assert!(
+        world
+            .world_events
+            .events
+            .iter()
+            .any(|event| event.kind == "major" && event.source == "schedule"),
+        "scheduled major must start autonomously"
+    );
+    let major_notifications = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "event_started" && note.title.contains("Major Tournament"))
+        .count();
+    assert_eq!(major_notifications, 1);
+    // Another event_started on the same game day is deduped per profile/kind.
+    let total_event_started = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "event_started")
+        .count();
+    world
+        .trigger_event_template("evt_streamer_hype", "operator", major_day)
+        .expect("manual flash event");
+    let after = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "event_started")
+        .count();
+    assert_eq!(
+        after, total_event_started,
+        "same-day event_started alerts are bounded/deduped"
+    );
+}
+
+#[test]
+fn event_wires_and_new_headline_templates_are_rendered() {
+    let mut world = new_world();
+    let armory = world
+        .trigger_event_template("evt_armory_drop", "test", T0)
+        .expect("armory drop");
+    let sale = world
+        .trigger_event_template("evt_vault_flash_sale", "test", T0)
+        .expect("vault flash sale");
+    let armory_wire = world
+        .world_events
+        .wires
+        .iter()
+        .find(|wire| wire.trigger == "armory_drop")
+        .expect("armory_drop wire published");
+    assert_eq!(armory_wire.event_id.as_deref(), Some(armory.id.as_str()));
+    assert!(armory_wire.body.contains(&armory.name));
+    assert!(!armory_wire.body.contains("{event}"));
+    let sale_wire = world
+        .world_events
+        .wires
+        .iter()
+        .find(|wire| wire.trigger == "vault_flash_sale")
+        .expect("vault_flash_sale wire published");
+    assert_eq!(sale_wire.event_id.as_deref(), Some(sale.id.as_str()));
+    assert!(sale_wire.body.contains(&sale.name));
+
+    // Boom start uses the head_boom template.
+    let charm = world
+        .trigger_event_template("charm_agent_boom", "test", T0)
+        .expect("charm boom");
+    let boom_article = world
+        .world_events
+        .articles
+        .iter()
+        .find(|article| article.event_id.as_deref() == Some(charm.id.as_str()))
+        .expect("boom article");
+    assert!(
+        boom_article.headline.contains("sweeps"),
+        "boom headline should use head_boom: {}",
+        boom_article.headline
+    );
+
+    // Rumor verdict uses head_rumor_verdict.
+    let rumor = world
+        .publish_rumor(Some("rumor_price_target"), T0)
+        .expect("rumor");
+    let confirmed = world
+        .trigger_event_template("evt_rumor_confirmed", "test", T0)
+        .expect("rumor confirmed");
+    let verdict_article = world
+        .world_events
+        .articles
+        .iter()
+        .find(|article| {
+            article.rumor_id.as_deref() == Some(rumor.id.as_str())
+                && article.event_id.as_deref() == Some(confirmed.id.as_str())
+        })
+        .expect("verdict article");
+    assert!(
+        verdict_article.headline.contains("verdict on")
+            && verdict_article.headline.contains(&rumor.headline),
+        "verdict headline should use head_rumor_verdict: {}",
+        verdict_article.headline
+    );
+
+    // Daily recap uses head_vault_today.
+    let mut recap_world = new_world();
+    let _ = profile(&mut recap_world, "Recap Writer");
+    recap_world.record_daily_recap(T0 + DAY_MS);
+    let recap = recap_world.daily_recaps().pop().expect("recap");
+    assert!(recap.headline.contains("Daily Vault recap"));
+    assert!(recap.headline.contains("recap"));
+}
+
+#[test]
+fn new_rival_challenges_progress_from_real_stats() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Challenge Alice");
+    let firm_ids: Vec<String> = world
+        .leagues
+        .content
+        .firms
+        .iter()
+        .map(|firm| firm.id.clone())
+        .collect();
+    assert!(firm_ids.len() >= 2);
+    let offered_ids: Vec<String> = world
+        .leagues
+        .rival_challenges
+        .iter()
+        .filter(|challenge| challenge.profile_id == alice && challenge.status == "offered")
+        .map(|challenge| challenge.id.clone())
+        .collect();
+    for id in offered_ids {
+        let _ = world.decline_rival_challenge(&alice, &id, T0);
+    }
+
+    let news_offer = world
+        .offer_rival_challenge(&alice, &firm_ids[0], "rival_newsroom_sprint", T0)
+        .expect("newsroom offer");
+    let news = world
+        .accept_rival_challenge(&alice, &news_offer.id, T0)
+        .expect("accept newsroom challenge");
+    let initial = world.challenge_progress_view(&news, T0 + TICK);
+    assert_eq!(initial.current_value, 0);
+    assert!(!initial.can_claim);
+    for _ in 0..5 {
+        world.record_article_read(&alice, "newsroom_headlines", false);
+    }
+    let progress = world.challenge_progress_view(&news, T0 + TICK);
+    assert!(
+        progress.current_value >= progress.required_value && progress.can_claim,
+        "newsroom challenge must complete: {progress:?}"
+    );
+    let claimed = world
+        .claim_rival_challenge(&alice, &news_offer.id, T0 + TICK)
+        .expect("claim newsroom challenge");
+    assert_eq!(claimed.status, "claimed");
+
+    let armory_offer = world
+        .offer_rival_challenge(&alice, &firm_ids[1], "rival_armory_push", T0 + TICK)
+        .expect("armory offer");
+    let armory = world
+        .accept_rival_challenge(&alice, &armory_offer.id, T0 + TICK)
+        .expect("accept armory challenge");
+    assert!(!world.challenge_progress_view(&armory, T0 + TICK).can_claim);
+    world.record_progress_event(&alice, ProgressEvent::new(ObjectiveKind::ArmoryPass, 2));
+    let progress = world.challenge_progress_view(&armory, T0 + TICK);
+    assert!(
+        progress.current_value >= progress.required_value && progress.can_claim,
+        "armory challenge must complete: {progress:?}"
+    );
+    assert_eq!(
+        world
+            .claim_rival_challenge(&alice, &armory_offer.id, T0 + TICK)
+            .expect("claim armory challenge")
+            .status,
+        "claimed"
+    );
+}
+
+#[test]
+fn price_alert_cap_matches_tick_scan_limit() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Capped Alice");
+    let skus: Vec<String> = world.catalog.skus.keys().take(61).cloned().collect();
+    assert_eq!(skus.len(), 61);
+    for sku in &skus[..60] {
+        world
+            .set_price_alert(&alice, sku, Some(100_000), None)
+            .expect("within cap");
+    }
+    assert_eq!(
+        world.profile_price_alerts(&alice).expect("alerts").len(),
+        60
+    );
+    let err = world
+        .set_price_alert(&alice, &skus[60], Some(100_000), None)
+        .expect_err("61st alert rejected");
+    assert!(matches!(err, engine::WorldError::InvalidPrice(_)));
+    // Replacing an existing rule at the cap is allowed.
+    world
+        .set_price_alert(&alice, &skus[0], Some(120_000), Some(50))
+        .expect("replace existing alert");
+    assert_eq!(
+        world.profile_price_alerts(&alice).expect("alerts").len(),
+        60
+    );
+}
+
+#[test]
+fn manual_pvp_and_autonomous_incoming_offers_notify_recipients() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "PvP Alice");
+    let bob = profile(&mut world, "PvP Bob");
+    let dave = profile(&mut world, "Auto Dave");
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(_, meta)| meta.stackable)
+        .map(|(sku, _)| sku.clone())
+        .expect("stackable sku");
+    for owner in [&alice, &bob] {
+        world
+            .mint_stack(owner, &sku, 2, 200, "test", None, None)
+            .expect("mint stack");
+    }
+    let request = ExchangeOfferRequest {
+        partner_id: format!("profile_{bob}"),
+        give_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        receive_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        ..ExchangeOfferRequest::default()
+    };
+    let offer = world
+        .create_exchange_offer(&alice, &request, world.world_time_ms)
+        .expect("pvp offer");
+    assert_eq!(offer.status, OfferStatus::Pending);
+    let bob_notes: Vec<_> = world
+        .profile(&bob)
+        .expect("bob")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "exchange_offer_received" && note.message.contains(&offer.id))
+        .collect();
+    assert_eq!(bob_notes.len(), 1, "PvP recipient must be notified");
+    assert!(bob_notes[0].message.contains("PvP Alice"));
+    assert!(
+        world
+            .profile(&alice)
+            .expect("alice")
+            .notifications
+            .iter()
+            .all(|note| note.kind != "exchange_offer_received"
+                || !note.message.contains(&offer.id)),
+        "sender is not notified about their own outgoing offer"
+    );
+
+    // Autonomous midday tick creates an incoming partner offer for Dave.
+    let tick_end = T0 + 144 * TICK;
+    world.world_time_ms = tick_end;
+    world.on_venues_tick(tick_end);
+    let incoming: Vec<_> = world
+        .exchange
+        .offers
+        .values()
+        .filter(|offer| {
+            offer.profile_id == dave
+                && offer.initiator == OfferInitiator::Partner
+                && offer.status.is_open()
+        })
+        .collect();
+    assert!(!incoming.is_empty(), "autonomous incoming offer expected");
+    let dave_notes: Vec<_> = world
+        .profile(&dave)
+        .expect("dave")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "exchange_offer_received")
+        .collect();
+    assert_eq!(dave_notes.len(), 1);
+    assert!(dave_notes[0].message.contains(&incoming[0].id));
+    // Repeating the same tick does not duplicate offers or notifications.
+    let offers_before = world.exchange.offers.len();
+    world.on_venues_tick(tick_end);
+    assert_eq!(world.exchange.offers.len(), offers_before);
+    assert_eq!(
+        world
+            .profile(&dave)
+            .expect("dave")
+            .notifications
+            .iter()
+            .filter(|note| note.kind == "exchange_offer_received")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn campaign_start_notified_set_is_pruned_to_retained_campaigns() {
+    let mut world = new_world();
+    let _ = profile(&mut world, "Campaign Prune");
+    world
+        .world_events
+        .campaign_start_notified
+        .insert("camp_missing".to_string());
+    world.ensure_vault_campaigns();
+    assert!(
+        !world
+            .world_events
+            .campaign_start_notified
+            .contains("camp_missing")
+    );
+    let retained: BTreeSet<String> = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .map(|campaign| campaign.id.clone())
+        .collect();
+    assert!(
+        world
+            .world_events
+            .campaign_start_notified
+            .iter()
+            .all(|id| retained.contains(id)),
+        "notified set must stay bounded to retained campaigns"
+    );
 }

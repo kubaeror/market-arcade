@@ -320,6 +320,13 @@ impl crate::world::World {
         for lot_id in due {
             let _ = self.settle_due_lot(&lot_id, now);
         }
+        // Keep the idempotency set bounded to currently live lots.
+        self.lots.ending_notified.retain(|id| {
+            self.lots
+                .lots
+                .get(id)
+                .is_some_and(|lot| lot.status == LotStatus::Live)
+        });
     }
 
     /// Notifies owners, watchers and active bidders once per lot when an
@@ -364,7 +371,12 @@ impl crate::world::World {
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         let world_time_ms = self.world_time_ms;
         let mut created = 0usize;
+        let mut per_profile: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
         for (lot_id, kind_label, title, end_at_ms, recipients) in candidates {
+            if created >= 24 {
+                break;
+            }
             if !self.lots.ending_notified.insert(lot_id.clone()) {
                 continue;
             }
@@ -378,6 +390,10 @@ impl crate::world::World {
                 "{title} ends in about {minutes} game minute(s). Review your bid or watchlist before settlement."
             );
             for profile_id in recipients {
+                let count = per_profile.entry(profile_id.clone()).or_insert(0);
+                if *count >= 3 {
+                    continue;
+                }
                 if let Some(profile) = self.profile_mut(&profile_id) {
                     profile.push_notification(
                         now_ms,
@@ -386,6 +402,7 @@ impl crate::world::World {
                         "Auction ending soon",
                         &message,
                     );
+                    *count += 1;
                     created += 1;
                 }
             }

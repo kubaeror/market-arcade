@@ -283,7 +283,7 @@ impl World {
         if announce {
             let _ = self.publish_event_article(&event, now_ms);
             self.sync_active_event_kinds(now_ms);
-            if !self.seed_only {
+            if !self.seed_only && !matches!(source, "manual" | "test") {
                 let _ = self.notify_all_profiles(
                     if template.is_bust {
                         "boom_bust_started"

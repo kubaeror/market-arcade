@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::WorldError;
 use crate::profile::PriceAlert;
 
+/// Maximum user-set price alert targets per profile (matches tick scan cap).
+pub const MAX_PRICE_ALERTS_PER_PROFILE: usize = 60;
+
 /// Watchlist toggle result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchlistToggleResult {
@@ -114,6 +117,23 @@ impl crate::world::World {
             return Err(WorldError::InvalidPrice(
                 "above_cents must be greater than below_cents".to_string(),
             ));
+        }
+        let already_present = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .price_alerts
+            .contains_key(sku);
+        if !already_present
+            && self
+                .profile(profile_id)
+                .ok_or(WorldError::ProfileNotFound)?
+                .price_alerts
+                .len()
+                >= MAX_PRICE_ALERTS_PER_PROFILE
+        {
+            return Err(WorldError::InvalidPrice(format!(
+                "at most {MAX_PRICE_ALERTS_PER_PROFILE} price alerts per profile"
+            )));
         }
         let alert = PriceAlert {
             sku: sku.to_string(),

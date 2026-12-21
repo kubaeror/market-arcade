@@ -70,6 +70,9 @@ pub struct DailyRecap {
     /// Top absolute mover SKU, when any.
     #[serde(default)]
     pub top_mover_sku: Option<String>,
+    /// Top absolute mover display name, when any.
+    #[serde(default)]
+    pub top_mover_name: Option<String>,
     /// Top mover 24h change in bps.
     #[serde(default)]
     pub top_mover_change_bps: i64,
