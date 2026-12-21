@@ -159,6 +159,12 @@ pub struct SourceSkin {
     /// Collections containing this skin.
     #[serde(default)]
     pub collections: Vec<SourceNamed>,
+    /// Source finish/pattern descriptor.
+    #[serde(default)]
+    pub pattern: Option<SourceNamed>,
+    /// Source phase for phased finishes (`Ruby`, `Phase 1`, …).
+    #[serde(default)]
+    pub phase: Option<String>,
     /// Source image URL.
     #[serde(default)]
     pub image: String,
@@ -192,6 +198,12 @@ pub struct SourceVariant {
     pub souvenir: bool,
     /// Rarity object.
     pub rarity: SourceRarity,
+    /// Source finish/pattern descriptor.
+    #[serde(default)]
+    pub pattern: Option<SourceNamed>,
+    /// Source phase for phased finishes (`Ruby`, `Phase 1`, …).
+    #[serde(default)]
+    pub phase: Option<String>,
     /// Steam market hash name, when available.
     #[serde(default)]
     pub market_hash_name: Option<String>,
@@ -304,6 +316,124 @@ pub struct SourceCollectible {
     pub image: String,
 }
 
+/// Entry in `keychains.json` (weapon charms).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SourceKeychain {
+    /// Source charm id.
+    pub id: String,
+    /// English charm name (`Charm | …`).
+    pub name: String,
+    /// Description (may contain HTML markup).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Source rarity object.
+    pub rarity: SourceRarity,
+    /// Collections containing this charm.
+    #[serde(default)]
+    pub collections: Vec<SourceNamed>,
+    /// Steam market hash name, when available.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
+    /// Source image URL.
+    #[serde(default)]
+    pub image: String,
+}
+
+/// Entry in `agents.json` (player agents).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SourceAgent {
+    /// Source agent id.
+    pub id: String,
+    /// English agent name.
+    pub name: String,
+    /// Description (may contain HTML markup).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Source rarity object.
+    pub rarity: SourceRarity,
+    /// Source collections containing this agent.
+    #[serde(default)]
+    pub collections: Vec<SourceNamed>,
+    /// Team object (`Counter-Terrorist` / `Terrorist`).
+    #[serde(default)]
+    pub team: Option<SourceNamed>,
+    /// Steam market hash name, when available.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
+    /// Source image URL.
+    #[serde(default)]
+    pub image: String,
+}
+
+/// Entry in `music_kits.json`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SourceMusicKit {
+    /// Source music kit id.
+    pub id: String,
+    /// English music kit name.
+    pub name: String,
+    /// Description (may contain HTML markup).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Source rarity object.
+    pub rarity: SourceRarity,
+    /// Whether the source marks the kit as exclusive.
+    #[serde(default)]
+    pub exclusive: bool,
+    /// Steam market hash name, when available.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
+    /// Source image URL.
+    #[serde(default)]
+    pub image: String,
+}
+
+/// Entry in `patches.json`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SourcePatch {
+    /// Source patch id.
+    pub id: String,
+    /// English patch name (`Patch | …`).
+    pub name: String,
+    /// Description (may contain HTML markup).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Source rarity object.
+    pub rarity: SourceRarity,
+    /// Steam market hash name, when available.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
+    /// Source image URL.
+    #[serde(default)]
+    pub image: String,
+}
+
+/// Entry in `graffiti.json` (sealed graffiti patterns).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SourceGraffiti {
+    /// Source graffiti id.
+    pub id: String,
+    /// English graffiti name (`Sealed Graffiti | …`).
+    pub name: String,
+    /// Description (may contain HTML markup).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Source rarity object.
+    pub rarity: SourceRarity,
+    /// Optional color tint descriptor from the source.
+    #[serde(default)]
+    pub tint: Option<serde_json::Value>,
+    /// Source crates containing this graffiti.
+    #[serde(default)]
+    pub crates: Vec<SourceNamed>,
+    /// Steam market hash name, when available.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
+    /// Source image URL.
+    #[serde(default)]
+    pub image: String,
+}
+
 /// Entry in `collections.json`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SourceCollection {
@@ -336,6 +466,16 @@ pub struct SourceBundle {
     pub collectibles: Vec<SourceCollectible>,
     /// `collections.json`.
     pub collections: Vec<SourceCollection>,
+    /// `keychains.json`.
+    pub keychains: Vec<SourceKeychain>,
+    /// `agents.json`.
+    pub agents: Vec<SourceAgent>,
+    /// `music_kits.json`.
+    pub music_kits: Vec<SourceMusicKit>,
+    /// `patches.json`.
+    pub patches: Vec<SourcePatch>,
+    /// `graffiti.json`.
+    pub graffiti: Vec<SourceGraffiti>,
     /// SHA-256 over the raw source file bytes.
     pub snapshot_sha256: String,
 }

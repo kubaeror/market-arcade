@@ -18,11 +18,11 @@ fn validate_drop_entry_kind(
     match container.kind.as_str() {
         "case" => validate_case_entry(container, entry, base, sku, skus, rare_count),
         "sticker_capsule" => {
-            require_stackable_target(entry, base, "sticker", &container.id)?;
+            require_stackable_target(entry, base, &["sticker"], &container.id)?;
             require_no_st(container, entry)
         }
         "pins_capsule" => {
-            require_stackable_target(entry, base, "collectible", &container.id)?;
+            require_stackable_target(entry, base, &["collectible", "pin"], &container.id)?;
             require_no_st(container, entry)
         }
         "souvenir_package" => {
@@ -145,14 +145,17 @@ pub(super) fn validate_drop_table<'a>(
 fn require_stackable_target(
     entry: &DropEntry,
     base: &BaseItem,
-    expected_type: &str,
+    expected_types: &[&str],
     container_id: &str,
 ) -> Result<()> {
-    if entry.is_rare_special || base.item_type != expected_type || entry.target_kind != "stackable"
+    if entry.is_rare_special
+        || !expected_types.contains(&base.item_type.as_str())
+        || entry.target_kind != "stackable"
     {
         bail!(
-            "container `{container_id}` entry `{}` must target a stackable {expected_type}",
-            entry.target_sku
+            "container `{container_id}` entry `{}` must target a stackable {}",
+            entry.target_sku,
+            expected_types.join("/")
         );
     }
     Ok(())

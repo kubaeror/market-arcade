@@ -55,8 +55,9 @@ fn push_header(
         out,
         "# VAULT730 Catalog (`data/catalog.json`)\n\n\
          Real Counter-Strike 2 item names, rarities, images, container odds and deterministic seed prices\n\
-         for the curated VAULT730 launch catalog. Everything here is simulated game data for a private,\n\
-         non-commercial fan project with no affiliation to Valve or CS.MONEY.\n"
+         for the curated VAULT730 catalog (skins, stickers, cases, keys, collectibles, charms, agents,\n\
+         music kits, pins, patches and sealed graffiti). Everything here is simulated game data for a\n\
+         private, non-commercial fan project with no affiliation to Valve or CS.MONEY.\n"
     );
     let _ = writeln!(
         out,
@@ -145,8 +146,8 @@ fn push_schema(out: &mut String, catalog: &Catalog) {
          - **Floats:** integer micro-units; `1_000_000` = `1.0`. Range bounds come from the source.\n\
          - **Wear codes:** `fn` Factory New, `mw` Minimal Wear, `ft` Field-Tested, `ww` Well-Worn,\n  `bs` Battle-Scarred.\n\
          - **Editions:** `normal`, `stattrak`, `souvenir`.\n\
-         - **SKU kinds:** `unique_skin_variant` (one instance per unit, bound to `wear`/`edition`)\n  or `stackable` (quantity-based stickers, containers, keys, collectibles).\n\
-         - **IDs:** base ids use the source id (`skin-…`, `sticker-…`, `crate-…`, `key-…`,\n  `collectible-…`); SKU ids are `<base>_<wear>_<edition>` for skins and `<base>_stack`\n  for stackables. Container `id` equals its container base item id.\n\n\
+         - **SKU kinds:** `unique_skin_variant` (one instance per unit, bound to `wear`/`edition`)\n  or `stackable` (quantity-based stickers, containers, keys, collectibles, charms, agents,\n  music kits, pins, patches and sealed graffiti — none of these carry wear or float).\n\
+         - **IDs:** base ids use the source id (`skin-…`, `sticker-…`, `crate-…`, `key-…`,\n  `collectible-…`, `keychain-…`, `agent-…`, `music_kit-…`, `patch-…`, `graffiti-…`);\n  SKU ids are `<base>_<wear>_<edition>` for skins and `<base>_stack` for stackables.\n  Container `id` equals its container base item id.\n\n\
          ### `source`\n\n\
          `name`, `repository_url`, `license`, `data_base_url`, `files` (array),\n\
          `snapshot_sha256` (SHA-256 of sorted source file names + bytes), `attribution`.\n\n\
@@ -155,25 +156,31 @@ fn push_schema(out: &mut String, catalog: &Catalog) {
          - Rarity: `id` (source rarity id), `name`, `color` (`#rrggbb`), `tier` (global sort axis:\n  0 Base Grade, 1 Consumer, 2 Industrial, 3 Mil-Spec/High Grade, 4 Restricted/Remarkable,\n  5 Classified/Exotic, 6 Covert/Extraordinary, 7 Contraband).\n\
          - Collection: `id`, `name`, `release_date` (nullable `YYYY-MM-DD`).\n\n\
          ### `base_items[]`\n\n\
-         `id`, `name`, `type` (`skin`, `sticker`, `container`, `key`, `collectible`), `weapon`\n\
-         (skins only), `kind` (container kind / collectible subtype, nullable), `category`,\n\
+         `id`, `name`, `type` (`skin`, `sticker`, `container`, `key`, `collectible`, `charm`,\n\
+         `agent`, `music_kit`, `pin`, `patch`, `graffiti`), `weapon` (skins only), `kind`\n\
+         (container kind / collectible or stackable subtype / agent team, nullable), `category`,\n\
          `rarity`, `collection` (nullable id), `image` (filename inside `data/images/`),\n\
          `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`\n\
          (skins only), `wear_available[]`, `editions_available[]`, `stackable`,\n\
-         `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`.\n\n\
+         `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,\n\
+         optional `pattern` (source finish name) and optional `phase` (source Doppler/Gamma\n\
+         Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`).\n\
+         Optional metadata fields are omitted when absent and serde-defaulted for older snapshots.\n\n\
          ### `skus[]`\n\n\
          `id`, `base_id`, `kind`, `category`, `rarity`, `wear`/`wear_name` (unique variants),\n\
          `edition`, `min_float_micro`/`max_float_micro` (unique variants, source range),\n\
          `display_name` (full English variant name), `market_hash_name` (nullable),\n\
          `image`, `seed_price_cents`, `liquidity_tier` (`high`, `medium`, `low`), `tags[]`,\n\
-         `stackable`, `provenance_class`, `provenance_eligible`.\n\n\
+         `stackable`, `provenance_class`, `provenance_eligible`, optional `phase` mirrored from\n\
+         the base item (skins only).\n\n\
          ### `containers[]`\n\n\
          `id`, `base_id`, `sku`, `name`, `kind` (`case`, `sticker_capsule`, `souvenir_package`,\n\
          `pins_capsule`), `rarity`, `image`, `requires_key`, `key_base_id`, `key_sku`, `key_name`\n\
          (all null for keyless containers), `stat_trak_chance_bps` (1000 for weapon cases, 0\n\
          otherwise), `drop_table[]`.\n\n\
          Each `drop_table[]` row: `target_base_id`, `target_sku`, `target_kind`\n\
-         (`unique_skin_variant` or `stackable`), `target_type` (`skin`, `sticker`, `collectible`),\n\
+         (`unique_skin_variant` or `stackable`), `target_type` (`skin`, `sticker`, `collectible`,\n\
+         `pin`),\n\
          `rarity`, `group` (rarity id, or `rare_special`), `probability_bps`, `is_rare_special`,\n\
          `stat_trak_chance_bps` (0 or 1000), `stat_trak_sku` (nullable matching StatTrak SKU at the\n\
          same wear).\n",
@@ -234,7 +241,13 @@ fn push_pricing(out: &mut String) {
          | Sticker rarity base: High Grade 30, Remarkable 120, Exotic 480, Extraordinary 1400, Contraband 2000 | hash jitter | 8000–12000 | 5–3000 |\n\
          | Keys | 249 | 9600–10400 | 30–3000 |\n\
          | Containers: Case 900, Sticker capsule 300, Pins capsule 600, Souvenir package 800 | hash jitter (case 4000–24000, sticker capsule 7000–18000, pins 8000–16000, package 5000–22000) | 30–3000 |\n\
-         | Collectibles rarity base: High Grade 80, Remarkable 180, Exotic 450, Extraordinary 1600, Contraband 2000 | hash jitter | 7500–12500 | 30–3000 |\n\n\
+         | Collectibles rarity base: High Grade 80, Remarkable 180, Exotic 450, Extraordinary 1600, Contraband 2000 | hash jitter | 7500–12500 | 30–3000 |\n\
+         | Charms rarity base: High Grade 250, Remarkable 650, Exotic 1800, Extraordinary 4500 | hash jitter 7500–12500 | 50–8000 |\n\
+         | Agents rarity base: Distinguished 400, Exceptional 900, Superior 2200, Master 5000 | hash jitter 7500–12500 | 100–12000 |\n\
+         | Music kits: standard 320, StatTrak 520 | hash jitter 7500–12500 | 100–3000 |\n\
+         | Pins rarity base: Base Grade 100, High Grade 220, Remarkable 520, Exotic 1400, Extraordinary 3200 | hash jitter 7500–12500 | 50–8000 |\n\
+         | Patches rarity base: High Grade 100, Remarkable 300, Exotic 1200, Extraordinary 2800 | hash jitter 7500–12500 | 30–5000 |\n\
+         | Graffiti rarity base: Base Grade 50, High Grade 150, Remarkable 600, Exotic 1800, Extraordinary 3000 | hash jitter 7500–12500 | 25–5000 |\n\n\
          Wear multipliers (unique skins): Factory New 1.00; Minimal Wear 0.82 (knives/gloves) or\n\
          0.80 (weapons); Field-Tested 0.62 (knives/gloves) or 0.60 (weapons); Well-Worn 0.48;\n\
          Battle-Scarred 0.30 (knives/gloves) or 0.35 (weapons). Edition multipliers: Normal 1.00,\n\
@@ -243,8 +256,10 @@ fn push_pricing(out: &mut String) {
          Liquidity tiers and provenance classes are deterministic tables in `crates/importer/src/pricing.rs`\n\
          (knives/gloves/Covert/Contraband are low-liquidity and provenance-eligible; common items are\n\
          high-liquidity; only non-stackable knives, gloves, Covert, Contraband and Classified skins\n\
-         are marked provenance-eligible). Pattern families are optional for later expansion and are\n\
-         not present in this curated v1 catalog.\n"
+         are marked provenance-eligible). Skin `pattern` and `phase` metadata comes directly from\n\
+         the ByMykel source (`pattern.name` / `phase`); Doppler and Gamma Doppler\n\
+         phases are real source values, not heuristics. Paint-seed-derived Fade/Case Hardened\n\
+         percentages are intentionally not fabricated here and remain a follow-up.\n"
     );
 }
 
@@ -260,33 +275,37 @@ fn push_images_and_validation(out: &mut String) {
            references). Missing, invalid, oversized, or failed downloads fall back to it gracefully;\n\
            the validator accepts the placeholder wherever an image file exists.\n\
          - All images are committed and served locally (`/images/<filename>`); runtime never hotlinks\n\
-           or depends on the network. Files are cached under `data/` and reused on re-import.\n\n\
+           or depends on the network. Files are cached under `data/` and reused on re-import.\n\
+         - Committed images are downscaled/optimized to WebP to keep the repository and Docker image\n\
+           compact; the importer reuses existing PNG/JPEG/WebP files by base id on offline imports.\n\n\
          ## Validation and CI\n\n\
          ```sh\n\
          cargo run -p importer -- validate --data-dir data\n\
          ```\n\n\
          The validator checks: schema/top-level unit constants and source attribution; unique\n\
          categories/rarities/collections/base items/SKUs/containers; safe ids and filenames; base\n\
-         references and minimum counts per category plus total 120–160; SKU-to-base/category/rarity\n\
+         references and minimum counts per category plus total 350–550; SKU-to-base/category/rarity\n\
          references; positive integer seed prices; SKU kind/stackable consistency; wear/edition/\n\
-         float ranges and per-base availability; image files exist and match extension magic (or\n\
-         placeholder SVG); container/key SKU references; drop-table probabilities sum to exactly\n\
-         10000 bps, are positive, group-uniform within 1 bps, and obey kind/edition/StatTrak rules;\n\
-         at least one keyless container and one key-required case. Negative tests mutate a valid\n\
-         catalog to prove each corruption fails (`crates/importer/tests/catalog_validation.rs`).\n\
-         CI runs the validator as a dedicated step; `cargo test --workspace` also validates the\n\
-         committed catalog.\n\n\
+         float ranges and per-base availability; optional phase values; image files exist and match\n\
+         extension magic (or placeholder SVG); container/key SKU references; drop-table\n\
+         probabilities sum to exactly 10000 bps, are positive, group-uniform within 1 bps, and\n\
+         obey kind/edition/StatTrak rules; at least one keyless container and one key-required case.\n\
+         Negative tests mutate a valid catalog to prove each corruption fails\n\
+         (`crates/importer/tests/catalog_validation.rs`). CI runs the validator as a dedicated step;\n\
+         `cargo test --workspace` also validates the committed catalog.\n\n\
          Minimum per-category counts enforced: {}.\n\n\
          ## Regenerating\n\n\
          ```sh\n\
          # Use cached downloads when present; pass --refresh to fetch the latest upstream data\n\
          cargo run -p importer -- import-catalog --data-dir data --docs-dir docs --refresh \\\n\
            --generated-at 2026-12-20T00:00:00Z\n\
-         # Reproducible offline build from a local directory of the seven source JSON files\n\
+         # Reproducible offline build from a local directory of the source JSON files\n\
          cargo run -p importer -- import-catalog --source-dir /path/to/csgo-api/en --offline\n\
          ```\n\n\
          `generated_at` is the only time-varying field; pass `--generated-at` to reproduce byte-for-byte\n\
-         identical JSON and docs. Transient download caches live under `data/.cache/` (gitignored).\n\n\
+         identical JSON and docs. Transient download caches live under `data/.cache/` (gitignored).\n\
+         Newer optional source files (`agents.json`, `graffiti.json`, `keychains.json`,\n\
+         `music_kits.json`, `patches.json`) are tolerated as missing (treated as empty lists).\n\n\
          ## Attribution and licence\n\n\
          - CS2 item names, rarities, categories and images © **Valve Corporation**. Used in a\n\
            private, non-commercial fan project with no affiliation to Valve or CS.MONEY.\n\

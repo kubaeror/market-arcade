@@ -19,10 +19,10 @@ use time::format_description::well_known::Rfc3339;
 use crate::model::{Catalog, SCHEMA_VERSION, rarity_tier};
 use crate::selection::CATEGORIES;
 
-/// Minimum required base items in the curated launch catalog.
-pub const MIN_BASE_ITEMS: usize = 120;
-/// Maximum allowed base items in the curated launch catalog.
-pub const MAX_BASE_ITEMS: usize = 160;
+/// Minimum required base items in the curated catalog.
+pub const MIN_BASE_ITEMS: usize = 350;
+/// Maximum allowed base items in the curated catalog.
+pub const MAX_BASE_ITEMS: usize = 550;
 /// Minimum base item counts per category.
 pub const MIN_CATEGORY_COUNTS: &[(&str, usize)] = &[
     ("knives", 10),
@@ -35,6 +35,12 @@ pub const MIN_CATEGORY_COUNTS: &[(&str, usize)] = &[
     ("cases_capsules", 8),
     ("keys", 5),
     ("collectibles", 5),
+    ("charms", 12),
+    ("agents", 10),
+    ("music_kits", 10),
+    ("pins", 12),
+    ("patches", 10),
+    ("graffiti", 10),
 ];
 pub(super) const CATEGORY_TYPES: &[(&str, &str)] = &[
     ("knives", "skin"),
@@ -47,6 +53,12 @@ pub(super) const CATEGORY_TYPES: &[(&str, &str)] = &[
     ("cases_capsules", "container"),
     ("keys", "key"),
     ("collectibles", "collectible"),
+    ("charms", "charm"),
+    ("agents", "agent"),
+    ("music_kits", "music_kit"),
+    ("pins", "pin"),
+    ("patches", "patch"),
+    ("graffiti", "graffiti"),
 ];
 pub(super) const CONTAINER_KINDS: [&str; 4] = [
     "case",

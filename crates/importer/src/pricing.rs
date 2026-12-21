@@ -119,6 +119,63 @@ pub fn skin_seed_price_cents(
     clamp_price(price.max(1), min_price, max_price)
 }
 
+fn character_rarity_base_cents(rarity: &str) -> i64 {
+    match rarity {
+        "rarity_common" => 150,
+        "rarity_rare_character" => 400,
+        "rarity_mythical_character" => 900,
+        "rarity_legendary_character" => 2_200,
+        "rarity_ancient_character" => 5_000,
+        _ => 400,
+    }
+}
+
+fn charm_rarity_base_cents(rarity: &str) -> i64 {
+    match rarity {
+        "rarity_rare" => 250,
+        "rarity_mythical" => 650,
+        "rarity_legendary" => 1_800,
+        "rarity_ancient" => 4_500,
+        _ => 250,
+    }
+}
+
+fn music_kit_base_cents(kind: Option<&str>) -> i64 {
+    if kind == Some("stattrak") { 520 } else { 320 }
+}
+
+fn patch_rarity_base_cents(rarity: &str) -> i64 {
+    match rarity {
+        "rarity_rare" => 100,
+        "rarity_mythical" => 300,
+        "rarity_legendary" => 1_200,
+        "rarity_ancient" => 2_800,
+        _ => 100,
+    }
+}
+
+fn graffiti_rarity_base_cents(rarity: &str) -> i64 {
+    match rarity {
+        "rarity_common" => 50,
+        "rarity_rare" => 150,
+        "rarity_mythical" => 600,
+        "rarity_legendary" => 1_800,
+        "rarity_ancient" => 3_000,
+        _ => 50,
+    }
+}
+
+fn pin_rarity_base_cents(rarity: &str) -> i64 {
+    match rarity {
+        "rarity_common" => 100,
+        "rarity_rare" => 220,
+        "rarity_mythical" => 520,
+        "rarity_legendary" => 1_400,
+        "rarity_ancient" => 3_200,
+        _ => 220,
+    }
+}
+
 /// Deterministic seed price (USD cents) for a stackable base item SKU.
 #[must_use]
 pub fn stackable_seed_price_cents(
@@ -153,6 +210,36 @@ pub fn stackable_seed_price_cents(
             let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
             clamp_price(priced.max(1), 30, 3_000)
         }
+        "charms" => {
+            let base = charm_rarity_base_cents(rarity);
+            let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
+            clamp_price(priced.max(1), 50, 8_000)
+        }
+        "agents" => {
+            let base = character_rarity_base_cents(rarity);
+            let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
+            clamp_price(priced.max(1), 100, 12_000)
+        }
+        "music_kits" => {
+            let base = music_kit_base_cents(kind);
+            let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
+            clamp_price(priced.max(1), 100, 3_000)
+        }
+        "pins" => {
+            let base = pin_rarity_base_cents(rarity);
+            let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
+            clamp_price(priced.max(1), 50, 8_000)
+        }
+        "patches" => {
+            let base = patch_rarity_base_cents(rarity);
+            let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
+            clamp_price(priced.max(1), 30, 5_000)
+        }
+        "graffiti" => {
+            let base = graffiti_rarity_base_cents(rarity);
+            let priced = mul_bps_round(base, jitter_bps(key, 7_500, 12_500));
+            clamp_price(priced.max(1), 25, 5_000)
+        }
         _ => {
             let priced = mul_bps_round(100, jitter_bps(key, 8_000, 12_000));
             clamp_price(priced.max(1), 30, 3_000)
@@ -177,6 +264,31 @@ pub fn liquidity_tier(category: &str, rarity: &str, kind: Option<&str>) -> &'sta
         },
         "collectibles" => match rarity {
             "rarity_rare" | "rarity_mythical" => "medium",
+            _ => "low",
+        },
+        "charms" => match rarity {
+            "rarity_rare" | "rarity_mythical" => "high",
+            "rarity_legendary" => "medium",
+            _ => "low",
+        },
+        "agents" => match rarity {
+            "rarity_rare_character" | "rarity_mythical_character" => "high",
+            "rarity_legendary_character" => "medium",
+            _ => "low",
+        },
+        "music_kits" => "medium",
+        "pins" => match rarity {
+            "rarity_rare" | "rarity_mythical" => "medium",
+            _ => "low",
+        },
+        "patches" => match rarity {
+            "rarity_rare" | "rarity_mythical" => "high",
+            "rarity_legendary" => "medium",
+            _ => "low",
+        },
+        "graffiti" => match rarity {
+            "rarity_common" | "rarity_rare" => "high",
+            "rarity_mythical" => "medium",
             _ => "low",
         },
         "rifles" | "pistols" | "smgs" | "heavy" => match rarity {

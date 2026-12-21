@@ -232,8 +232,8 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   in-process engine behind a Tokio mutex; `engine` remains a pure crate with no
   HTTP/DB dependencies so a later process split is mechanical. PostgreSQL 18
   JSONB snapshot + single service (no TimescaleDB/Valkey). REST + SSE instead of
-  WebSocket. Curated launch catalog (~120–160 base items, 1 233 SKUs) with
-  cached images.
+  WebSocket. Curated catalog (550 base items across 16 categories, 4 108 SKUs, 29
+  containers) with cached WebP images.
 - **R2**: Task 5 owns inventory instance/stack primitives, escrow and locks;
   Task 6 extends with lockers/containers/trade-up/stickers/provenance without
   breaking contracts.

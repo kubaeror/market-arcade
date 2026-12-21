@@ -451,7 +451,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "database": "ok",
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
-  "catalog_counts": { "categories": 10, "rarities": 13, "collections": 19, "base_items": 153, "skus": 1233, "containers": 14 },
+  "catalog_counts": { "categories": 16, "rarities": 17, "collections": 42, "base_items": 550, "skus": 4108, "containers": 29 },
   "content_counts": { "contacts": 12, "quests": 271, "titles": 26, "world_events": 5, "flash_events": 17, "macro_events": 6, "predictions": 9, "rival_challenges": 6, "firms": 28, "office_items": 28 }
 }
 ```
@@ -476,12 +476,12 @@ Public config subset for the app shell and profile picker. No auth.
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
   "catalog_counts": {
-    "categories": 10,
-    "rarities": 13,
-    "collections": 19,
-    "base_items": 153,
-    "skus": 1233,
-    "containers": 14
+    "categories": 16,
+    "rarities": 17,
+    "collections": 42,
+    "base_items": 550,
+    "skus": 4108,
+    "containers": 29
   },
   "content_counts": {
     "contacts": 12,
@@ -1182,7 +1182,7 @@ snapshot, broadcast a public `revision` SSE event, and include `revision` and
 `world_time_ms` alongside their result. Preview routes do not mutate or persist.
 
 Amounts are integer USD cents; prices/quantities are validated server-side
-(no floats). After the catalog loads, all 1,233 SKUs already report seed,
+(no floats). After the catalog loads, all 4,108 SKUs already report seed,
 reference and FVM prices even with an empty book.
 
 ### Market error codes
@@ -1296,7 +1296,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "demand": { "score_bps": 10000, "label": "steady" }
     }
   ],
-  "total": 1233,
+  "total": 4108,
   "page": 1,
   "per_page": 24,
   "total_pages": 52,
@@ -2024,7 +2024,7 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "promo": null,
     "discount_vs_reference_bps": -1212
   }],
-  "total": 1233,
+  "total": 4108,
   "page": 1,
   "per_page": 24,
   "total_pages": 52,

@@ -9,6 +9,7 @@ use importer::source::{
 
 const SELECTION: Selection = Selection {
     skin_names: &["AK-47 | Test Redline"],
+    skin_ids: &[],
     case_names: &["Test Case"],
     sticker_capsule_names: &["Test Capsule"],
     souvenir_package_names: &[],
@@ -16,6 +17,12 @@ const SELECTION: Selection = Selection {
     sticker_names: &["Sticker | Banana"],
     key_names: &["Test Case Key"],
     collectible_names: &[],
+    charm_names: &[],
+    agent_names: &[],
+    music_kit_names: &[],
+    pin_names: &[],
+    patch_names: &[],
+    graffiti_names: &[],
 };
 
 fn fixture() -> SourceBundle {
@@ -104,6 +111,11 @@ fn fixture() -> SourceBundle {
         keys,
         collectibles,
         collections,
+        keychains: Vec::new(),
+        agents: Vec::new(),
+        music_kits: Vec::new(),
+        patches: Vec::new(),
+        graffiti: Vec::new(),
         snapshot_sha256: "a".repeat(64),
     }
 }

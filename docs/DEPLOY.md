@@ -221,7 +221,7 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    ```
 
    Expect `"status": "ok"`, `"database": "ok"`, `catalog_counts.base_items`
-   153, `skus` 1233, and `content_counts.quests` 271. If `database` is
+   550, `skus` 4108, and `content_counts.quests` 271. If `database` is
    `"unavailable"`, check `db` health/logs and `DATABASE_URL` /
    `POSTGRES_PASSWORD` consistency.
 

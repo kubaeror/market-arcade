@@ -11,9 +11,9 @@ const bootstrap: BootstrapResponse = {
     categories: 10,
     rarities: 13,
     collections: 19,
-    base_items: 153,
-    skus: 1233,
-    containers: 14,
+    base_items: 550,
+    skus: 4108,
+    containers: 29,
   },
   content_counts: {
     contacts: 12,
@@ -278,7 +278,7 @@ describe('VAULT730 app smoke', () => {
     render(<App />)
 
     expect(await screen.findByText('Catalog SKUs')).toBeInTheDocument()
-    expect(screen.getByText('1,233')).toBeInTheDocument()
+    expect(screen.getByText('4,108')).toBeInTheDocument()
     expect(screen.getByText(/no affiliation with Valve or CS\.MONEY/i)).toBeInTheDocument()
     expect(screen.getByText(/simulated reference price/i)).toBeInTheDocument()
   })

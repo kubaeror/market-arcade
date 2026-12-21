@@ -17,7 +17,7 @@ import { ProfilePickerPage } from './ProfilePickerPage'
 const bootstrap: BootstrapResponse = {
   catalog_version: '1.0.0',
   content_version: '1.0.0',
-  catalog_counts: { categories: 10, rarities: 13, collections: 19, base_items: 153, skus: 1233, containers: 14 },
+  catalog_counts: { categories: 16, rarities: 17, collections: 42, base_items: 550, skus: 4108, containers: 29 },
   content_counts: {
     contacts: 12,
     quests: 271,

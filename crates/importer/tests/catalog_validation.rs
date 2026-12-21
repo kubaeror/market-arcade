@@ -28,7 +28,7 @@ fn assert_invalid(catalog: &Catalog, dir: &Path, needle: &str) {
 #[test]
 fn committed_catalog_validates_with_required_counts() {
     let summary = validate_data_dir(&data_dir()).unwrap();
-    assert!((120..=160).contains(&summary.base_items));
+    assert!((350..=550).contains(&summary.base_items));
     assert!(summary.skus > 500);
     assert!(summary.containers >= 8);
     assert!(summary.keyless_containers >= 1);
@@ -49,11 +49,76 @@ fn committed_catalog_validates_with_required_counts() {
         summary.container_kinds.values().sum::<usize>(),
         summary.containers
     );
-    assert_eq!(summary.base_items, 153);
-    assert_eq!(summary.containers, 14);
+    assert_eq!(summary.base_items, 550);
+    assert_eq!(summary.containers, 29);
     let (catalog, dir) = committed();
     let err = validate_catalog(&catalog, &dir.join("images")).err();
     assert!(err.is_none());
+}
+
+#[test]
+fn committed_catalog_includes_new_authored_categories_as_stackables() {
+    let (catalog, _) = committed();
+    for category in [
+        "charms",
+        "agents",
+        "music_kits",
+        "pins",
+        "patches",
+        "graffiti",
+    ] {
+        let bases: Vec<_> = catalog
+            .base_items
+            .iter()
+            .filter(|base| base.category == category)
+            .collect();
+        assert!(!bases.is_empty(), "category {category} has items");
+        for base in bases {
+            assert!(base.stackable, "{} must be stackable", base.id);
+            assert!(base.weapon.is_none());
+            assert!(base.min_float_micro.is_none() && base.max_float_micro.is_none());
+            assert!(base.wear_available.is_empty() && base.editions_available.is_empty());
+            let skus: Vec<_> = catalog
+                .skus
+                .iter()
+                .filter(|sku| sku.base_id == base.id)
+                .collect();
+            assert_eq!(skus.len(), 1);
+            assert_eq!(skus[0].kind, "stackable");
+            assert!(skus[0].wear.is_none() && skus[0].min_float_micro.is_none());
+        }
+    }
+    let phases: Vec<_> = catalog
+        .base_items
+        .iter()
+        .filter(|base| base.phase.is_some())
+        .collect();
+    assert_eq!(phases.len(), 4);
+    for base in phases {
+        assert_eq!(base.pattern.as_deref(), Some("Doppler"));
+        for sku in catalog.skus.iter().filter(|sku| sku.base_id == base.id) {
+            assert_eq!(sku.phase, base.phase);
+        }
+    }
+}
+
+#[test]
+fn unknown_phase_value_is_rejected() {
+    let (mut catalog, dir) = committed();
+    let target = catalog
+        .base_items
+        .iter()
+        .position(|base| base.phase.is_some())
+        .unwrap();
+    let id = catalog.base_items[target].id.clone();
+    let bad = "Imaginary Phase".to_owned();
+    catalog.base_items[target].phase = Some(bad.clone());
+    for sku in &mut catalog.skus {
+        if sku.base_id == id {
+            sku.phase = Some(bad.clone());
+        }
+    }
+    assert_invalid(&catalog, &dir, "unknown phase");
 }
 
 #[test]

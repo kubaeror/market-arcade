@@ -81,6 +81,12 @@ fn default_haircuts() -> BTreeMap<String, u64> {
         ("rifles".to_string(), 1_500),
         ("smgs".to_string(), 1_500),
         ("stickers".to_string(), 2_500),
+        ("charms".to_string(), 2_500),
+        ("agents".to_string(), 2_000),
+        ("music_kits".to_string(), 2_000),
+        ("pins".to_string(), 2_500),
+        ("patches".to_string(), 3_000),
+        ("graffiti".to_string(), 3_000),
     ])
 }
 fn default_liquidation_discount() -> u64 {

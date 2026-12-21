@@ -44,12 +44,12 @@ mod tests {
             catalog_version: "1.0.0".to_string(),
             content_version: "1.0.0".to_string(),
             catalog_counts: domain::catalog::CatalogCounts {
-                categories: 10,
-                rarities: 10,
-                collections: 18,
-                base_items: 153,
-                skus: 1233,
-                containers: 14,
+                categories: 16,
+                rarities: 17,
+                collections: 42,
+                base_items: 550,
+                skus: 4108,
+                containers: 29,
             },
             content_counts: domain::content::ContentCounts::default(),
         };
@@ -59,7 +59,7 @@ mod tests {
         assert_eq!(json["database"], "ok");
         assert_eq!(json["catalog_version"], "1.0.0");
         assert_eq!(json["content_version"], "1.0.0");
-        assert_eq!(json["catalog_counts"]["base_items"], 153);
+        assert_eq!(json["catalog_counts"]["base_items"], 550);
         let unavailable = HealthResponse {
             status: "ok",
             version: "0.1.0",

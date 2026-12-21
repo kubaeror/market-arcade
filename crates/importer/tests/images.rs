@@ -32,6 +32,8 @@ fn minimal_catalog() -> Catalog {
         stackable: false,
         provenance_class: "none".to_owned(),
         provenance_eligible: false,
+        pattern: None,
+        phase: None,
     };
     let sku = Sku {
         id: "skin-test_fn_normal".to_owned(),
@@ -53,6 +55,7 @@ fn minimal_catalog() -> Catalog {
         stackable: false,
         provenance_class: "none".to_owned(),
         provenance_eligible: false,
+        phase: None,
     };
     Catalog {
         schema_version: SCHEMA_VERSION,
