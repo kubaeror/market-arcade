@@ -1,0 +1,324 @@
+# Backup and restore runbook
+
+Operator runbook for VAULT730 PostgreSQL backups and restores. The deployment
+topology and general Coolify operations live in [`docs/DEPLOY.md`](DEPLOY.md);
+this document covers the `scripts/backup-db.sh` and `scripts/restore-db.sh`
+tooling, retention, offsite copies, and restore drills.
+
+## What is backed up
+
+Only PostgreSQL holds mutable world state: a single JSONB `world_state`
+snapshot plus the SQLx migrations table. The catalog, content pack, and images
+under `data/` are committed in git and rebuilt into the API image, and runtime
+secrets live in Coolify environment variables (they are not in the dump).
+
+As of the expanded catalog and Trade+ content, the logical world snapshot is
+approximately **19–24 MB** (JSONB). A compressed custom-format dump is
+therefore small and fast enough for a daily schedule.
+
+## Current production setup (2026-12-22)
+
+- Coolify standalone resource **`vault730-db`** has a daily scheduled backup at
+  **03:00 UTC** with **local retention 7 days**.
+- Keep that schedule enabled and verify that the scheduled output is a valid
+  archive (not just a non-empty file). The scripts below are the canonical
+  implementation for manual runs, host cron, or replacing the scheduled
+  command with checksum/offsite verification.
+- Only one API process may write the world at a time. Stop `api` before any
+  restore (see [Single-writer constraint](#single-writer-constraint)).
+
+## Requirements
+
+- `bash`, `pg_dump`, `pg_restore` (matching the PostgreSQL server major
+  version, currently PostgreSQL 18), `sha256sum`, `mktemp`, `date`, `sed`, and
+  `env`.
+- Connection credentials via `DATABASE_URL` or libpq `PG*` environment
+  variables. Never bake credentials into scripts, cron command lines, or logs;
+  prefer Coolify env or a root-readable env file (`chmod 600`).
+
+## Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | unset | `postgres://` or `postgresql://` URL with host and database. Parsed into `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` (and common query params such as `sslmode`) in the child environment so the URL/password never appear in argv or logs. |
+| `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`, `PGPASSFILE` | libpq defaults | Used when `DATABASE_URL` is unset. The scripts require an explicit `DATABASE_URL` or `PG*` target and do not fall back to local defaults on their own. |
+| `BACKUP_DIR` | `./backups` | Backup output directory. Production recommendation: `/var/backups/vault730` outside the repo. Created with `0700` (umask `077`) if missing; files are `0600`. |
+| `BACKUP_RETENTION_DAYS` | `7` | Delete own dumps older than N days (UTC filename timestamp). Positive integer. |
+| `BACKUP_RETENTION_COUNT` | unset | If set, keep only the newest N own dumps (overrides days). Positive integer. |
+| `BACKUP_OFFSITE_CMD` | unset | Optional shell hook run after local verification and before retention (see [Offsite copies](#offsite-copies-s3-rclone)); receives `$1`=dump path, `$2`=checksum path and `BACKUP_FILE` / `BACKUP_SHA256_FILE`. The command itself is never echoed. |
+| `PGCONNECT_TIMEOUT` | `10` | libpq connect timeout (overridden by URL `connect_timeout` query parameter). |
+
+### File naming and checksums
+
+Backups are written as:
+
+```text
+vault730-db-YYYYMMDDTHHMMSSZ.dump
+vault730-db-YYYYMMDDTHHMMSSZ.dump.sha256
+```
+
+The UTC timestamp is captured once per run. `backup-db.sh` dumps to a hidden
+temporary file in `BACKUP_DIR`, verifies it with `pg_restore --list`, computes
+its SHA-256, then atomically publishes the dump and checksum with `mv`. Any
+failure before publication removes the temp files; no partial `.dump` is left
+behind. The checksum file contains the basename only, so the pair can be moved
+together and verified with `sha256sum -c`.
+
+## Backup
+
+### Manual / host run
+
+```sh
+umask 077
+export BACKUP_DIR=/var/backups/vault730
+export DATABASE_URL='postgres://vault:<password>@db:5432/vault'   # or export PG* vars
+export BACKUP_RETENTION_DAYS=7
+# optional: export BACKUP_OFFSITE_CMD='...'
+
+scripts/backup-db.sh --dry-run      # validate target/config, write nothing
+scripts/backup-db.sh                # dump, verify, checksum, offsite hook, prune
+```
+
+For local development compose, `DATABASE_URL=postgres://vault:vault@localhost:5432/vault`
+and the default `BACKUP_DIR=./backups` work. `.gitignore` excludes the usual
+local runtime artifacts; still keep backups outside the repo in production.
+
+Do not pass the password on the command line. When using cron or a Coolify
+scheduled task, load the connection target from a `0600` env file or the
+platform's injected environment, and point `BACKUP_DIR` at persistent storage.
+If the host does not have PostgreSQL client tools installed, run the script
+inside a matching `postgres:<major>-alpine` container on the database network
+with `BACKUP_DIR` bind-mounted to `/var/backups/vault730`; do not copy the
+database image's credentials into command arguments.
+
+A successful run prints the final dump path, size, and SHA-256 (no secrets or
+URLs) and exits `0`.
+
+### Scheduling
+
+The production `vault730-db` daily 03:00 UTC schedule with 7-day local
+retention is already configured in Coolify. If the backup job is moved to host
+cron, for example:
+
+```cron
+15 3 * * * /home/ubuntu/market-arcade/scripts/backup-db.sh >>/var/log/vault730-backup.log 2>&1
+```
+
+(cron strips most environment variables; load the target and `BACKUP_DIR` from
+a root-owned `0600` env file rather than putting `DATABASE_URL` in the crontab
+line). Keep logs free of secrets; the script only prints redacted errors and
+metadata.
+
+### Retention safety
+
+Pruning only considers **regular files directly inside `BACKUP_DIR`** whose
+names match exactly:
+
+```text
+^vault730-db-[0-9]{8}T[0-9]{6}Z\.dump$
+```
+
+The matching `.dump.sha256` is deleted with its dump. Other files, non-UTC or
+manual names, nested directories, symlinks, and anything outside `BACKUP_DIR`
+are never touched. There are no wildcard deletes on arbitrary paths.
+
+## Offsite copies (S3/rclone)
+
+A backup on the same host/volume does not survive host or volume loss. Copy
+each verified dump and its checksum off-host after every run, for example with
+`rclone` (configure the remote in a root-only config file, not in the hook
+string) or the AWS CLI:
+
+```sh
+export BACKUP_OFFSITE_CMD='
+  set -eu
+  rclone copy "$1" vault730-offsite:vault730-backups/
+  rclone copy "$2" vault730-offsite:vault730-backups/
+'
+```
+
+or:
+
+```sh
+export BACKUP_OFFSITE_CMD='
+  set -eu
+  aws s3 cp "$1" "s3://<bucket>/vault730/$(basename "$1")" --sse AES256
+  aws s3 cp "$2" "s3://<bucket>/vault730/$(basename "$2")" --sse AES256
+'
+```
+
+The hook runs with `$1`=dump, `$2`=checksum, and `BACKUP_FILE` /
+`BACKUP_SHA256_FILE` exported. It is invoked via `sh -c` after local
+verification and before local retention. A non-zero hook exit code makes the
+backup command exit `7` while keeping the verified local dump in place; hook
+output and the command string are not printed.
+
+Recommendations:
+
+- Use a separate bucket/account or credentials scoped to write-only uploads,
+  and enable versioning/object lock or a lifecycle rule matching your offsite
+  retention (e.g. 30–90 days; longer than local 7 days).
+- If the dump itself must be encrypted at rest beyond provider SSE, encrypt in
+  the hook (e.g. `age -r <recipient> "$1" > "$1.age"`) and store the key
+  outside the backup host; make sure the restore drill can decrypt.
+- Alert on backup job failure (exit code ≠ 0) and on missing daily objects.
+- Periodically restore **from the offsite copy**, not just from local disk.
+
+## Restore
+
+### Preconditions
+
+1. **Stop the API first.** Stop the Coolify `api` resource or container (and
+   leave `web` up or stop it too; it may return 502 briefly). Writes racing a
+   restore can be lost or leave mixed state.
+2. Confirm the dump matches the release you are running. Snapshot/schema
+   changes are forward-only: restore a pre-upgrade dump before rolling back to
+   an older image.
+3. Confirm the target database exists and you are pointed at the intended one.
+   The script refuses to run without an explicit target and requires `--yes`
+   (or an interactive typed confirmation) before modifying anything. Reserved
+   maintenance database names (`postgres`, `template0`, `template1`) trigger a
+   loud warning and require confirmation/`--yes`.
+4. Keep the dump and its `.sha256` file together (the checksum is verified
+   when present; a missing checksum is a warning, not a failure).
+
+### Verify before restoring
+
+```sh
+# Verify checksum (if present) and list the archive contents; no DB target needed
+scripts/restore-db.sh --verify-only /var/backups/vault730/vault730-db-YYYYMMDDTHHMMSSZ.dump
+
+# Validate target/plan without changing the database
+DATABASE_URL='postgres://vault:<password>@db:5432/vault' \
+  scripts/restore-db.sh --dry-run /var/backups/vault730/vault730-db-YYYYMMDDTHHMMSSZ.dump
+```
+
+### Restore command
+
+```sh
+export DATABASE_URL='postgres://vault:<password>@db:5432/vault'
+# or use --database-url ... (prefer env so the URL is not in shell history)
+
+scripts/restore-db.sh --yes /var/backups/vault730/vault730-db-YYYYMMDDTHHMMSSZ.dump
+```
+
+The restore runs:
+
+```text
+pg_restore --clean --if-exists --no-owner --exit-on-error --no-password <dump>
+```
+
+with the URL-derived `PG*` variables applied only to the child process
+environment. The target database must already exist; if you are recovering
+into a fresh empty database, create it first (for example with `createdb` or
+the container's `POSTGRES_DB` initialization). `--clean --if-exists` drops and
+recreates objects present in the dump; extra objects not in the dump are not
+removed automatically. If you need a clean database, recreate it while the API
+is stopped before running the restore.
+
+After a successful restore:
+
+1. Start exactly **one** `api` replica. Startup applies pending migrations,
+   loads the restored snapshot, clears stale active sessions, catches up
+   offline time, and persists recovery.
+2. Check `/api/health` (`database: "ok"`, expected counts) and API logs for
+   migration/load errors.
+3. Run the read-only/full smoke (`docs/DEPLOY.md`, `scripts/post-deploy-smoke.sh`).
+4. If `pg_restore` fails partway, do not start the API; the database may be
+   partially restored. Recreate the target database and retry from a verified
+   dump, or restore a different backup.
+
+## Single-writer constraint
+
+VAULT730's engine keeps the authoritative world in API process memory and
+persists a single JSONB snapshot. Only one API process may run against a
+database at a time; horizontal API replicas are unsafe. During backup the
+database remains readable/writable and `pg_dump` takes a consistent snapshot;
+during restore the API **must be stopped** before `pg_restore` runs and kept at
+one replica when restarted. See `docs/ARCHITECTURE.md` and `docs/DEPLOY.md`.
+
+## Restore drill
+
+Run a restore drill at least monthly and after backup/restore script or
+PostgreSQL image changes. Never point a drill at production. Use a disposable
+local/scratch PostgreSQL container:
+
+```sh
+# 1. Copy the dump + checksum to a scratch location (example)
+mkdir -p /tmp/vault730-drill && cp /var/backups/vault730/vault730-db-*.dump* /tmp/vault730-drill/
+
+# 2. Start a disposable scratch Postgres (matching major version)
+docker run --rm -d --name vault730-restore-drill \
+  -e POSTGRES_USER=vault -e POSTGRES_PASSWORD=drill-only-password -e POSTGRES_DB=vault \
+  -p 127.0.0.1:55432:5432 postgres:18-alpine
+
+# 3. Wait for readiness, verify, and restore into scratch only
+DUMP=/tmp/vault730-drill/vault730-db-YYYYMMDDTHHMMSSZ.dump
+scripts/restore-db.sh --verify-only "$DUMP"
+scripts/restore-db.sh --yes --database-url \
+  'postgres://vault:drill-only-password@127.0.0.1:55432/vault' "$DUMP"
+
+# 4. Sanity-check restored schema/snapshot (do not print secrets)
+PGPASSWORD=drill-only-password psql -h 127.0.0.1 -p 55432 -U vault -d vault \
+  -c 'select count(*) from world_state; select version from _sqlx_migrations order by version;'
+
+# 5. Clean up the disposable scratch container and files
+docker rm -f vault730-restore-drill
+rm -f "$DUMP" "$DUMP.sha256"
+rmdir /tmp/vault730-drill
+```
+
+For a fuller drill, start the API with `TEST_HELPERS=0` against the scratch
+database, confirm `/api/health` and a read-only smoke, then tear down. Record
+the date, backup filename, checksum result, and restore duration in the ops
+log. Also test a restore from an offsite copy on a regular cadence.
+
+## Automated tests
+
+Script tests use stub `pg_dump`/`pg_restore` binaries and real
+`sha256sum`/`date`/`mktemp`; they require no database or Docker:
+
+```sh
+bash scripts/tests/test-backup-restore.sh
+make test-scripts
+```
+
+Coverage includes backup success + checksum + `pg_restore --list` verify,
+percent-encoded URL parsing and secret redaction, failure cleanup (no partial
+final file), retention days/count pruning only inside `BACKUP_DIR`, offsite
+hook invocation/failure, restore checksum mismatch refusal, verify-only,
+dry-run, target/confirmation guards, and restore flag/env checks.
+
+## Exit codes
+
+`scripts/backup-db.sh`:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Backup verified, checksummed, offsite hook (if any) succeeded, retention done. |
+| `2` | Usage/config error (missing target, invalid URL, bad retention value, existing timestamp). |
+| `3` | Required command missing. |
+| `4` | `pg_dump` failed or produced an empty dump; no backup written. |
+| `5` | `pg_restore --list` verification failed; no backup written. |
+| `6` | Checksum computation/publication verification failed; backup removed. |
+| `7` | Offsite hook failed; verified local backup kept. |
+| `8` | Retention pruning failed; new backup kept. |
+
+`scripts/restore-db.sh`:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success (restore, dry-run, or verify-only). |
+| `2` | Usage/config error, missing/invalid dump or missing target. |
+| `3` | Required command missing. |
+| `5` | Dump verification (`pg_restore --list`) failed. |
+| `6` | Checksum mismatch; restore refused before touching the database. |
+| `8` | Confirmation refused or reserved target without `--yes`. |
+| `9` | `pg_restore` failed; database may be partially restored. |
+
+## Related documentation
+
+- [`docs/DEPLOY.md`](DEPLOY.md) — Coolify topology, env vars, deploy/rollback,
+  reset command, smoke script.
+- [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) — single API writer and durable
+  snapshot model.

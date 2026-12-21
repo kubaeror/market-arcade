@@ -20,8 +20,10 @@ Predictions, Credit, Office, Newsroom/Tape/Gazette,
 Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control
 Room, Offline Report) are in place with Vitest and Playwright end-to-end
 coverage. Production Compose for Coolify/Traefik, deployment/backup/restore
-runbook and a post-deploy smoke script are included (`compose.coolify.yaml`,
-[`docs/DEPLOY.md`](docs/DEPLOY.md), `scripts/post-deploy-smoke.sh`); the
+runbook, backup/restore tooling and a post-deploy smoke script are included
+(`compose.coolify.yaml`, [`docs/DEPLOY.md`](docs/DEPLOY.md),
+[`docs/BACKUP.md`](docs/BACKUP.md), `scripts/post-deploy-smoke.sh`,
+`scripts/backup-db.sh`, `scripts/restore-db.sh`); the
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
@@ -68,7 +70,8 @@ controller performs the external GitHub push and Coolify deployment at
   catalog importer, and the headless balance harness (`harness`, `--long`).
 - Documentation: [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
   Traefik/domain labels, env secrets, backups/restore, reset, upgrade/rollback,
-  security, smoke usage), [`docs/API.md`](docs/API.md) (every route, auth,
+  security, smoke usage), [`docs/BACKUP.md`](docs/BACKUP.md) (backup/restore
+  scripts, retention, offsite hook, restore drills), [`docs/API.md`](docs/API.md) (every route, auth,
   error index, SSE reference, test helpers, idempotency/atomicity),
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
@@ -262,11 +265,11 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
+docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
-scripts/             post-deploy-smoke.sh (health/bootstrap/catalog/image/profile/code/trade smoke)
+scripts/             post-deploy-smoke.sh, backup-db.sh, restore-db.sh, tests/test-backup-restore.sh
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
 .github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files)
