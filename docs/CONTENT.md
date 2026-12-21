@@ -60,7 +60,13 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   active SKU), `ladder_min_steps` 2, `ladder_max_steps` 10,
   `recent_trades_limit` 100, `tape_history_entries` 5000 (bounded Global Tape
   retention), `iceberg_default_tip_bps` 2000 (20% default visible tip),
-  `iceberg_min_tip_qty` 1.
+  `iceberg_min_tip_qty` 1. `promos` summarizes promotion scheduling:
+  `max_concurrent` 3, `duration_range_ms` [6h, 24h] inclusive roll bounds,
+  `stock_limit_range` [1, 10] units, `min_discount_bps` 1500 and
+  `clearance_discount_bps` 3000. `vault.pricing` summarizes Vault quote
+  pressure terms: `supply_pressure_max_bps` 3000,
+  `demand_pressure_max_bps` 4000, `volatility_premium_max_bps` 2500,
+  `min_sale_cents` 1 and `min_buyback_cents` 1.
 - `valuation.reference`: `min_price_cents` 1; `daily_drift_max_bps` 150,
   `daily_mean_reversion_bps` 100 (anchor pulled toward catalog seed per game
   day), `tick_mean_reversion_bps` 5 (reference pulled toward anchor per tick),
@@ -315,7 +321,7 @@ implement them — see "Engine requirements").
 
 | Family | Count (committed) | Minimum | Notes |
 | --- | ---: | ---: | --- |
-| Campaign "The Vault Files" | 80 | 60 | acts 1–4; chapters 1–12 shared (4 quests each), 13–15 with 4 path variants (2 quests × 4 paths each), finale 16 with 4 variants; 14 quests carry branching choices (min 8) |
+| Campaign "The Vault Files" | 80 | 60 | acts 1–4; chapters 1–12 shared (4 quests each, path-free), 13–15 with 4 path variants (2 quests × 4 paths each), finale 16 with 4 variants; 14 quests carry choices (10 branching with ≥2 options, 4 single-option epilogues; minimum 8 branching) |
 | Contact questlines | 84 | 72 | per contact: intro (milestone 0) + milestones 1–5 + one side quest |
 | Weekly missions | 21 | 18 | families Trading / Market Work / Wildcard, `reset_group` weekly |
 | Daily contracts | 30 | 24 | `reset_group` daily, 24 h `time_limit_ms` |
@@ -355,8 +361,9 @@ duration inside that inclusive range each time the event fires. There is no
 zero-length flash event: `case_discontinued` is a permanent removal of a case
 or capsule from the drop pool, so its event window is the announcement and
 initial repricing period (30 minutes to 6 hours) during which the removal
-takes effect, and the supply stop itself persists afterwards. The macro-level
-reuse cadence is `cooldown_ms`.
+takes effect, and the supply stop itself persists afterwards. Each flash template carries a positive
+`cooldown_ms` (minimum per-kind reuse cadence in game ms); the director never
+re-fires the same flash event kind inside that window.
 
 ### Macro events (6 kinds)
 
@@ -387,11 +394,11 @@ vocabulary (validator-enforced).
   any template to its rendering rule (what value Task 9 substitutes). The
   contract is bidirectional and validator-enforced: every token found in
   wire templates, headline templates, rumor headline templates, prediction
-  question templates, firm voice lines and office guestbook templates must
-  be declared here with a note, and every declared token must be used by at
-  least one of those templates (no dead vocabulary entries). Tokens use
-  `{lower_snake_case}` syntax; mixed-case or malformed braces are not
-  placeholders.
+  question templates, rival challenge descriptions, firm voice lines and
+  office guestbook templates must be declared here with a note, and every
+  declared token must be used by at least one of those templates (no dead
+  vocabulary entries). Tokens use `{lower_snake_case}` syntax; mixed-case or
+  malformed braces are not placeholders.
 
 ### Rumors, titles, predictions, rival challenges
 
@@ -411,7 +418,8 @@ vocabulary (validator-enforced).
   long before resolve; it must be positive and strictly shorter than the
   minimum window, i.e. `< min days × 86,400,000`).
 - `rival_challenges`: 6 seven-day challenge templates with objectives, sponsor
-  (`house` or contact id) and cash/title rewards. `objective.category` is
+  (`house` or contact id) and cash/title rewards (cash amounts must be
+  positive; optional reward notes are plain text). `objective.category` is
   either the literal sentinel `any` (no category filter — any catalog
   category counts) or an existing catalog category id; other values are
   rejected.
@@ -459,7 +467,10 @@ the office emits zero economic signals by contract, design §22.3).
 
 - JSON shape (unknown fields rejected), shared envelope, safe lowercase ids,
   uniqueness everywhere;
-- text hygiene (non-empty, length caps, no HTML, no placeholder markers);
+- text hygiene (non-empty, length caps, no HTML, no placeholder markers) on
+  every user-facing string including notes, journals (non-empty for
+  campaign/contact quests, optional elsewhere), templates, names, tags and
+  comments;
 - vocabulary membership for every enum-like field (objective/reward/effect
   kinds, venues, event kinds, news channels/triggers/sections, resolver
   kinds, unlock kinds, perk feature tags, firm archetypes, risk profiles,
@@ -471,10 +482,17 @@ the office emits zero economic signals by contract, design §22.3).
   contacts/flags/quests/titles; path capstones and title rewards → events
   titles; office unlock rules → paths/titles/divisions/contacts; rival
   sponsors → contacts; league divisions ↔ config;
-- timing anchors: world `duration_ms` > 0, flash and macro `duration_range_ms`
-  `[min, max]` with `0 < min < max`, prediction `duration_range_days` in
-  `1..=7`, `close_before_resolve_ms` positive and shorter than the minimum
-  window;
+- timing anchors: world `duration_ms` > 0, flash `cooldown_ms` > 0, flash and
+  macro `duration_range_ms` `[min, max]` with `0 < min < max`, prediction
+  `duration_range_days` in `1..=7`, `close_before_resolve_ms` positive and
+  shorter than the minimum window;
+- uniqueness/range anchors: contacts define trust levels exactly 1..=5 in
+  order and perk levels covering exactly 1..=5 with unique ids; firm
+  league-division, analyst, newsroom-author and external-flow ids are unique
+  (and safe); objective `min_float_micro`/`max_float_micro` are within
+  `0..=1_000_000` micro with `min <= max`, and the `promo` filter is only
+  valid on `vault_purchase` objectives; shared campaign chapters 1–12 are
+  path-free; rival challenge cash rewards are positive;
 - quest lifecycle: category ↔ `reset_group` contract (weekly/job → `weekly`,
   daily → `daily`, armory → `armory_rotation`, everything else none);
 - template placeholder contract: every `{token}` used in the covered
@@ -484,7 +502,8 @@ the office emits zero economic signals by contract, design §22.3).
   category id; news channel `name`/`cadence`/`tone` are non-empty plain
   text;
 - count minimums (table above) and structural coverage (16 chapters, 4 path
-  variants for 13–16, contact milestone coverage, ≥8 campaign choices);
+  variants for 13–16, contact milestone coverage, ≥8 campaign quests with
+  branching choices of ≥2 options);
 - config anchors: tick, speed presets, heartbeat/inactivity, starting
   balances, seller fee tiers per difficulty, locks, Quiet Desk cut tiers,
   Armory pass price/credits/XP, credit LTV ladder/grace, prediction fees,

@@ -142,6 +142,9 @@ fn check_flash_events(events: &Events, event_kinds: BTreeSet<String>) -> Result<
         if event.weight_bps == 0 {
             bail!("flash event `{}` must have a positive weight", event.kind);
         }
+        if event.cooldown_ms == 0 {
+            bail!("flash event `{}` must have a positive cooldown", event.kind);
+        }
         if event.duration_range_ms.len() != 2
             || event.duration_range_ms[0] == 0
             || event.duration_range_ms[0] >= event.duration_range_ms[1]
@@ -373,6 +376,12 @@ fn check_challenges(
                             challenge.id
                         );
                     }
+                    if reward.amount_cents.is_none_or(|amount| amount <= 0) {
+                        bail!(
+                            "challenge `{}` cash reward amount must be positive",
+                            challenge.id
+                        );
+                    }
                 }
                 "title" => {
                     let title_ok = reward
@@ -384,6 +393,9 @@ fn check_challenges(
                     }
                 }
                 _ => bail!("challenge `{}` has unknown reward kind", challenge.id),
+            }
+            if let Some(note) = &reward.note {
+                check_text(note, "challenge reward note", 160)?;
             }
         }
     }

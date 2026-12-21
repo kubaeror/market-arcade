@@ -218,7 +218,7 @@ fn run_validate_content_command(args: &ValidateContentArgs) -> anyhow::Result<()
         counts.legacy
     );
     println!(
-        "campaign quests with choices: {} (minimum {})",
+        "campaign quests with branching choices: {} (minimum {})",
         summary.campaign_quests_with_choices,
         importer::content::validate::MIN_CAMPAIGN_CHOICES
     );

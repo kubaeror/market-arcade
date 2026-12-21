@@ -9,7 +9,7 @@ use crate::content::{
     CHOICE_EFFECT_KINDS, ContentEnvelope, DIFFICULTIES, NEWS_CHANNELS, OBJECTIVE_KINDS, PATHS,
     QUEST_CATEGORIES, REWARD_KINDS, VENUES,
 };
-use crate::model::Catalog;
+use crate::model::{Catalog, FLOAT_MICRO_MAX};
 
 use super::common::{
     MAX_DESCRIPTION_LEN, MAX_JOURNAL_LEN, MAX_TITLE_LEN, check_envelope, check_text, is_safe_id,
@@ -52,7 +52,8 @@ const CONTAINER_KINDS: [&str; 4] = [
 ];
 const VISIBILITIES: [&str; 2] = ["auto", "board"];
 
-/// Result context: quest counts plus the number of campaign quests with choices.
+/// Result context: quest counts plus the number of campaign quests with
+/// branching choices (two or more options).
 #[derive(Debug, Clone)]
 pub(crate) struct QuestContext {
     pub counts: QuestCounts,
@@ -99,7 +100,7 @@ pub(crate) fn validate(
             "legacy" => &mut counts.legacy,
             _ => unreachable!("category vocabulary checked in validate_quest_structure"),
         } += 1;
-        if quest.category == "campaign" && !quest.choices.is_empty() {
+        if quest.category == "campaign" && quest.choices.len() >= 2 {
             campaign_choices += 1;
         }
         if quest.category == "campaign" {
@@ -212,7 +213,7 @@ fn check_minimums(counts: &QuestCounts, campaign_choices: usize) -> Result<()> {
     }
     if campaign_choices < MIN_CAMPAIGN_CHOICES {
         bail!(
-            "campaign quests with choices {campaign_choices} below minimum {MIN_CAMPAIGN_CHOICES}"
+            "campaign quests with branching choices {campaign_choices} below minimum {MIN_CAMPAIGN_CHOICES}"
         );
     }
     Ok(())
@@ -335,8 +336,8 @@ fn validate_quest_structure(quest: &Quest) -> Result<()> {
     check_text(&quest.description, "quest description", MAX_DESCRIPTION_LEN)?;
     if quest.category == "campaign" || quest.category == "contact" {
         check_text(&quest.journal, "quest journal", MAX_JOURNAL_LEN)?;
-    } else if quest.journal.chars().count() > MAX_JOURNAL_LEN {
-        bail!("quest `{}` journal too long", quest.id);
+    } else if !quest.journal.trim().is_empty() {
+        check_text(&quest.journal, "quest journal", MAX_JOURNAL_LEN)?;
     }
     if !BOARDS.contains(&quest.giver.as_str()) && !REQUIRED_CONTACTS.contains(&quest.giver.as_str())
     {
@@ -399,6 +400,12 @@ fn check_quest_scope(quest: &Quest) -> Result<()> {
             }
         }
         "campaign" => {
+            if quest.chapter.is_some_and(|chapter| chapter <= 12) && quest.path.is_some() {
+                bail!(
+                    "shared campaign quest `{}` (chapters 1-12) must not set a path",
+                    quest.id
+                );
+            }
             if quest.chapter.is_some_and(|chapter| chapter >= 13)
                 && (quest.path.is_none() || !quest.requires_active_path)
             {
@@ -616,7 +623,14 @@ fn validate_quest_refs(
         .chain(quest.optional_objectives.iter())
     {
         if let Some(filters) = &objective.filters {
-            validate_filters(catalog, filters, contact_ids, events, &quest.id)?;
+            validate_filters(
+                catalog,
+                filters,
+                &objective.kind,
+                contact_ids,
+                events,
+                &quest.id,
+            )?;
         }
     }
     for choice in &quest.choices {
@@ -662,6 +676,7 @@ fn validate_quest_refs(
 fn validate_filters(
     catalog: &Catalog,
     filters: &crate::content::quests::ObjectiveFilters,
+    objective_kind: &str,
     contact_ids: &BTreeSet<String>,
     events: &EventsContext,
     owner: &str,
@@ -755,6 +770,27 @@ fn validate_filters(
     }
     if filters.min_sticker_count.is_some_and(|count| count > 4) {
         bail!("quest `{owner}` sticker count filter exceeds four slots");
+    }
+    let max_float = u64::try_from(FLOAT_MICRO_MAX).unwrap_or(1_000_000);
+    if let Some(min) = filters.min_float_micro
+        && min > max_float
+    {
+        bail!("quest `{owner}` min_float_micro must not exceed 1000000 micro");
+    }
+    if let Some(max) = filters.max_float_micro
+        && max > max_float
+    {
+        bail!("quest `{owner}` max_float_micro must not exceed 1000000 micro");
+    }
+    if let (Some(min), Some(max)) = (filters.min_float_micro, filters.max_float_micro)
+        && min > max
+    {
+        bail!("quest `{owner}` min_float_micro must not exceed max_float_micro");
+    }
+    if filters.promo == Some(true) && objective_kind != "vault_purchase" {
+        bail!(
+            "quest `{owner}` promo filter is only valid on vault_purchase objectives"
+        );
     }
     Ok(())
 }

@@ -111,6 +111,12 @@ pub(crate) const UNLOCK_KINDS: [&str; 15] = [
 /// Validates the contacts payload and returns the set of contact ids.
 pub(crate) fn validate(envelope: &ContentEnvelope<Contacts>) -> Result<BTreeSet<String>> {
     check_envelope(envelope, "contacts.json")?;
+    check_text(&envelope.payload.note, "contacts.note", 400)?;
+    check_text(
+        &envelope.payload.trust_ladder_note,
+        "contacts.trust_ladder_note",
+        400,
+    )?;
     let contacts = &envelope.payload.contacts;
     let ids = unique_ids(
         contacts.iter().map(|contact| contact.id.as_str()),
@@ -171,14 +177,18 @@ fn check_trust_and_perks(contact: &Contact) -> Result<()> {
         bail!("contact `{}` must define five trust levels", contact.id);
     }
     let mut previous_xp = 0_u64;
+    let trust_levels: Vec<u8> = contact
+        .trust_levels
+        .iter()
+        .map(|level| level.level)
+        .collect();
+    if trust_levels != vec![1, 2, 3, 4, 5] {
+        bail!(
+            "contact `{}` trust levels must be exactly 1..=5 in order",
+            contact.id
+        );
+    }
     for level in &contact.trust_levels {
-        if level.level == 0 || level.level > 5 {
-            bail!(
-                "contact `{}` has invalid trust level {}",
-                contact.id,
-                level.level
-            );
-        }
         if level.xp_required < previous_xp {
             bail!("contact `{}` trust XP must not decrease", contact.id);
         }
@@ -188,9 +198,16 @@ fn check_trust_and_perks(contact: &Contact) -> Result<()> {
         bail!("contact `{}` must define five perks", contact.id);
     }
     unique_ids(contact.perks.iter().map(|perk| perk.id.as_str()), "perk")?;
+    let mut perk_levels = BTreeSet::new();
     for perk in &contact.perks {
-        if perk.level == 0 || perk.level > 5 {
+        if !(1..=5).contains(&perk.level) {
             bail!("perk `{}` has invalid level", perk.id);
+        }
+        if !perk_levels.insert(perk.level) {
+            bail!("contact `{}` has duplicate perk level {}", contact.id, perk.level);
+        }
+        if !is_safe_id(&perk.id) {
+            bail!("perk id `{}` is not safe", perk.id);
         }
         check_text(&perk.name, "perk name", 80)?;
         check_text(&perk.description, "perk description", 240)?;
@@ -204,6 +221,9 @@ fn check_trust_and_perks(contact: &Contact) -> Result<()> {
                 bail!("perk `{}` param key `{key}` is not safe", perk.id);
             }
         }
+    }
+    if perk_levels != BTreeSet::from([1, 2, 3, 4, 5]) {
+        bail!("contact `{}` perk levels must cover exactly 1..=5", contact.id);
     }
     Ok(())
 }

@@ -63,6 +63,7 @@ fn committed_content_validates_with_required_counts() {
     let firm_total: usize = summary.firms.values().sum();
     assert!((20..=40).contains(&firm_total));
     assert!(summary.campaign_quests_with_choices >= 8);
+    assert_eq!(summary.campaign_quests_with_choices, 10);
 }
 
 #[test]
@@ -310,6 +311,165 @@ fn news_channel_metadata_is_checked() {
 }
 
 #[test]
+fn rival_challenge_description_placeholders_are_scanned() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.rival_challenges[0].description =
+        "Highest realized P&L on {not_a_declared_token} this week wins.".to_owned();
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "missing from news.placeholder_vocabulary",
+    );
+}
+
+#[test]
+fn non_campaign_journal_text_hygiene_is_checked() {
+    let (catalog, mut bundle) = committed();
+    let quest = bundle
+        .quests
+        .payload
+        .quests
+        .iter_mut()
+        .find(|quest| quest.category == "weekly")
+        .unwrap();
+    quest.journal = "Buy the <b>dip</b> today.".to_owned();
+    assert_invalid(&catalog, &bundle, "must not contain HTML");
+}
+
+#[test]
+fn contact_trust_and_perk_levels_must_be_exactly_1_to_5() {
+    let (catalog, mut bundle) = committed();
+    bundle.contacts.payload.contacts[0].trust_levels[1].level = 1;
+    assert_invalid(&catalog, &bundle, "trust levels must be exactly 1..=5");
+
+    let (catalog, mut bundle) = committed();
+    bundle.contacts.payload.contacts[0].perks[0].level = 2;
+    assert_invalid(&catalog, &bundle, "duplicate perk level");
+}
+
+#[test]
+fn firm_metadata_ids_must_be_unique() {
+    let (catalog, mut bundle) = committed();
+    bundle.firms.payload.newsroom_authors[1].id =
+        bundle.firms.payload.newsroom_authors[0].id.clone();
+    assert_invalid(&catalog, &bundle, "duplicate newsroom author id");
+
+    let (catalog, mut bundle) = committed();
+    bundle.firms.payload.league_divisions[1].id =
+        bundle.firms.payload.league_divisions[0].id.clone();
+    assert_invalid(&catalog, &bundle, "duplicate league division id");
+
+    let (catalog, mut bundle) = committed();
+    bundle.firms.payload.external_flows.standard[0].id =
+        bundle.firms.payload.external_flows.casual[0].id.clone();
+    assert_invalid(&catalog, &bundle, "duplicate external flow id");
+}
+
+#[test]
+fn objective_float_filters_must_be_bounded_and_ordered() {
+    let (catalog, mut bundle) = committed();
+    let objective = bundle
+        .quests
+        .payload
+        .quests
+        .iter_mut()
+        .flat_map(|quest| quest.objectives.iter_mut())
+        .find(|objective| {
+            objective.filters.as_ref().is_some_and(|filters| {
+                filters.max_float_micro.is_some() || filters.min_float_micro.is_some()
+            })
+        })
+        .unwrap();
+    let filters = objective.filters.as_mut().unwrap();
+    filters.min_float_micro = Some(500_000);
+    filters.max_float_micro = Some(100_000);
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "min_float_micro must not exceed max_float_micro",
+    );
+
+    let (catalog, mut bundle) = committed();
+    let objective = bundle
+        .quests
+        .payload
+        .quests
+        .iter_mut()
+        .flat_map(|quest| quest.objectives.iter_mut())
+        .find(|objective| {
+            objective.filters.as_ref().is_some_and(|filters| {
+                filters.max_float_micro.is_some() || filters.min_float_micro.is_some()
+            })
+        })
+        .unwrap();
+    objective
+        .filters
+        .as_mut()
+        .unwrap()
+        .max_float_micro = Some(2_000_000);
+    assert_invalid(&catalog, &bundle, "must not exceed 1000000 micro");
+}
+
+#[test]
+fn promo_filter_requires_vault_purchase_objective() {
+    let (catalog, mut bundle) = committed();
+    let objective = bundle
+        .quests
+        .payload
+        .quests
+        .iter_mut()
+        .flat_map(|quest| quest.objectives.iter_mut())
+        .find(|objective| objective.kind == "trade_count")
+        .unwrap();
+    objective.filters = Some(importer::content::quests::ObjectiveFilters {
+        promo: Some(true),
+        ..Default::default()
+    });
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "promo filter is only valid on vault_purchase",
+    );
+}
+
+#[test]
+fn rival_reward_amount_must_be_positive() {
+    let (catalog, mut bundle) = committed();
+    let reward = bundle.events.payload.rival_challenges[0]
+        .rewards
+        .iter_mut()
+        .find(|reward| reward.kind == "cash")
+        .unwrap();
+    reward.amount_cents = Some(0);
+    assert_invalid(&catalog, &bundle, "cash reward amount must be positive");
+}
+
+#[test]
+fn shared_campaign_chapters_1_to_12_must_be_path_free() {
+    let (catalog, mut bundle) = committed();
+    let quest = bundle
+        .quests
+        .payload
+        .quests
+        .iter_mut()
+        .find(|quest| quest.category == "campaign" && quest.chapter == Some(1))
+        .unwrap();
+    quest.path = Some("architect".to_owned());
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "shared campaign quest",
+    );
+}
+
+#[test]
+fn prediction_duration_range_must_be_within_one_to_seven_days() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.predictions[0].duration_range_days = vec![0, 8];
+    assert_invalid(&catalog, &bundle, "duration_range_days");
+}
+
+#[test]
 fn generation_is_deterministic_and_matches_committed_files() {
     let dir = data_dir();
     let temp = tempfile::tempdir().unwrap();
@@ -324,4 +484,11 @@ fn generation_is_deterministic_and_matches_committed_files() {
             "generated `{name}` differs from the committed file"
         );
     }
+}
+
+#[test]
+fn content_envelope_generated_at_must_be_rfc3339() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.generated_at = "2026-12-20 00:00:00".to_owned();
+    assert_invalid(&catalog, &bundle, "RFC 3339");
 }

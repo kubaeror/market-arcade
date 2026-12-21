@@ -36,10 +36,11 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_bots_and_risk(config)?;
     check_valuation(config)?;
     check_crafting(config)?;
-    for key in config.comments.keys() {
+    for (key, value) in &config.comments {
         if !is_safe_id(key) {
             bail!("config comment key `{key}` is not a safe id");
         }
+        check_text(value, "config comment", 400)?;
     }
     Ok(())
 }

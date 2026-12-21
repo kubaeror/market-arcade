@@ -11,9 +11,8 @@ use crate::model::Catalog;
 
 use super::common::{
     MAX_BIO_LEN, MAX_TAGLINE_LEN, MAX_TEMPLATE_LEN, check_envelope, check_text, is_hex_color,
-    unique_ids,
+    is_safe_id, unique_ids,
 };
-use super::events::EventsContext;
 use super::{MAX_FIRMS, MIN_FIRMS};
 
 const RISK_PROFILES: [&str; 3] = ["conservative", "balanced", "aggressive"];
@@ -33,7 +32,6 @@ pub(crate) fn validate(
     catalog: &Catalog,
     envelope: &ContentEnvelope<Firms>,
     config: &ContentEnvelope<Config>,
-    events: &EventsContext,
 ) -> Result<()> {
     check_envelope(envelope, "firms.json")?;
     let firms = &envelope.payload;
@@ -49,7 +47,7 @@ pub(crate) fn validate(
     check_rival_pools(firms, &firm_ids)?;
     check_analysts(catalog, firms)?;
     check_league_divisions(config, firms)?;
-    check_authors_voices_flows(catalog, firms, events)?;
+    check_authors_voices_flows(catalog, firms)?;
     Ok(())
 }
 
@@ -174,6 +172,12 @@ fn check_analysts(catalog: &Catalog, firms: &Firms) -> Result<()> {
     }
     unique_ids(firms.analysts.iter().map(|a| a.id.as_str()), "analyst")?;
     for analyst in &firms.analysts {
+        if !is_safe_id(&analyst.id) {
+            bail!("analyst id `{}` is not safe", analyst.id);
+        }
+        if analyst.initials.chars().count() > 4 {
+            bail!("analyst `{}` initials too long", analyst.id);
+        }
         check_text(&analyst.name, "analyst name", 60)?;
         check_text(&analyst.tagline, "analyst tagline", MAX_TAGLINE_LEN)?;
         if !ANALYST_STYLES.contains(&analyst.style.as_str()) {
@@ -195,7 +199,17 @@ fn check_league_divisions(config: &ContentEnvelope<Config>, firms: &Firms) -> Re
     if firms.league_divisions.len() != 6 {
         bail!("firms must define six league divisions");
     }
+    unique_ids(
+        firms
+            .league_divisions
+            .iter()
+            .map(|division| division.id.as_str()),
+        "league division",
+    )?;
     for division in &firms.league_divisions {
+        if !is_safe_id(&division.id) {
+            bail!("league division id `{}` is not safe", division.id);
+        }
         let config_division = config
             .payload
             .leagues
@@ -229,21 +243,36 @@ fn check_league_divisions(config: &ContentEnvelope<Config>, firms: &Firms) -> Re
             if !REWARD_TIERS.contains(&reward.tier.as_str()) {
                 bail!("division `{}` has unknown reward tier", division.id);
             }
+            for text in &reward.rewards {
+                check_text(text, "division reward text", 80)?;
+            }
         }
     }
     Ok(())
 }
 
-fn check_authors_voices_flows(
-    catalog: &Catalog,
-    firms: &Firms,
-    events: &EventsContext,
-) -> Result<()> {
+fn check_authors_voices_flows(catalog: &Catalog, firms: &Firms) -> Result<()> {
     if firms.newsroom_authors.len() < 4 {
         bail!("firms must define at least four newsroom authors");
     }
+    unique_ids(
+        firms
+            .newsroom_authors
+            .iter()
+            .map(|author| author.id.as_str()),
+        "newsroom author",
+    )?;
     for author in &firms.newsroom_authors {
+        if !is_safe_id(&author.id) {
+            bail!("author id `{}` is not safe", author.id);
+        }
         check_text(&author.name, "author name", 60)?;
+        if author.initials.chars().count() > 4 {
+            bail!("author `{}` initials too long", author.id);
+        }
+        if !is_hex_color(&author.avatar_color) {
+            bail!("author `{}` avatar color must be #rrggbb", author.id);
+        }
         if !NEWS_CHANNELS.contains(&author.desk.as_str()) {
             bail!("author `{}` has unknown desk `{}`", author.id, author.desk);
         }
@@ -261,6 +290,16 @@ fn check_authors_voices_flows(
             check_text(line, "voice snippet", MAX_TEMPLATE_LEN)?;
         }
     }
+    unique_ids(
+        firms
+            .external_flows
+            .casual
+            .iter()
+            .chain(firms.external_flows.standard.iter())
+            .chain(firms.external_flows.hardcore.iter())
+            .map(|flow| flow.id.as_str()),
+        "external flow",
+    )?;
     for (difficulty, flows) in [
         ("casual", &firms.external_flows.casual),
         ("standard", &firms.external_flows.standard),
@@ -270,6 +309,9 @@ fn check_authors_voices_flows(
             bail!("external flows for `{difficulty}` need at least four entries");
         }
         for flow in flows {
+            if !is_safe_id(&flow.id) {
+                bail!("external flow id `{}` is not safe", flow.id);
+            }
             if !FLOW_KINDS.contains(&flow.kind.as_str()) {
                 bail!("external flow `{}` has unknown kind", flow.id);
             }
@@ -291,7 +333,5 @@ fn check_authors_voices_flows(
             check_text(&flow.description, "external flow description", 240)?;
         }
     }
-    // Events context proves cross-file wiring of division reward titles.
-    let _ = events;
     Ok(())
 }

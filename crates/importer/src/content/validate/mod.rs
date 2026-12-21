@@ -144,15 +144,15 @@ pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<Cont
     let events_ctx = events::validate(catalog, &bundle.events, &contact_ids)?;
     let quest_ctx = quests::validate(catalog, &bundle.quests, &contact_ids, &events_ctx)?;
     office::validate(&bundle.office, &contact_ids, &events_ctx)?;
-    firms::validate(catalog, &bundle.firms, &bundle.config, &events_ctx)?;
+    firms::validate(catalog, &bundle.firms, &bundle.config)?;
     check_placeholder_coverage(bundle)?;
     Ok(build_summary(bundle, &quest_ctx))
 }
 
 /// Cross-checks the news placeholder vocabulary: every `{placeholder}` used in
-/// any template (events wires/headlines/rumors/predictions, firm voices,
-/// office guestbook) must be declared with a rendering rule, and every
-/// declared entry must actually be used by at least one template.
+/// any template (events wires/headlines/rumors/predictions/rival challenges,
+/// firm voices, office guestbook) must be declared with a rendering rule, and
+/// every declared entry must actually be used by at least one template.
 fn check_placeholder_coverage(bundle: &ContentBundle) -> Result<()> {
     let mut used = BTreeSet::new();
     for template in &bundle.events.payload.news.wire_templates {
@@ -183,6 +183,9 @@ fn check_placeholder_coverage(bundle: &ContentBundle) -> Result<()> {
     }
     for template in &bundle.office.payload.guestbook.comment_templates {
         used.extend(common::placeholders_in(&template.template));
+    }
+    for challenge in &bundle.events.payload.rival_challenges {
+        used.extend(common::placeholders_in(&challenge.description));
     }
     let declared: BTreeSet<String> = bundle
         .events
