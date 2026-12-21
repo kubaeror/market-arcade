@@ -234,15 +234,25 @@ pub(super) fn quiet_buy_indication(world: &mut World, profile: &str, now_ms: i64
         if indication.side != QuietIndicationSide::Ask || indication.qty_remaining == 0 {
             continue;
         }
-        // Use the existing indication/contrahent pricing as-is (never rewrite
-        // market marks in the harness); verify the mark is in a realistic range.
+        // Use the existing indication/counterparty pricing as-is (never
+        // rewrite market marks in the harness); verify the mark is positive
+        // and bounded by the live catalog price ceiling.
         let fvm_cents = world
             .quote(&indication.sku, Some(profile))
             .map_or(0, |quote| quote.fvm_cents);
+        let max_seed_price = world
+            .catalog
+            .skus
+            .values()
+            .map(|meta| meta.seed_price_cents)
+            .max()
+            .unwrap_or(0)
+            .max(1);
         assert!(
-            fvm_cents > 0 && fvm_cents <= 50_000,
-            "quiet indication `{}` FVM {fvm_cents} outside realistic range",
-            indication.id
+            fvm_cents > 0 && fvm_cents <= max_seed_price.saturating_mul(2),
+            "quiet indication `{}` FVM {fvm_cents} outside catalog-backed range (<= {})",
+            indication.id,
+            max_seed_price.saturating_mul(2)
         );
         let request = QuietIndicationRequest {
             indication_id: indication.id.clone(),
@@ -553,7 +563,7 @@ pub(super) fn attempt_credit_and_bundle(
                 || world.credit.house_credit_outstanding_cents >= outstanding_before
             {
                 return Err(format!(
-                    "scripted credit repayment did not close reduce debt (before {debt_before}, after {debt_after}, closed {})",
+                    "scripted credit repayment did not close and zero debt (before {debt_before}, after {debt_after}, closed {})",
                     repaid.loan_closed
                 ));
             }
@@ -658,7 +668,16 @@ mod tests {
                 .external_inflow_cents
                 >= state.injected_external_inflow_cents
         );
-        // Move to the repayment window so the same helper borrows and repays.
+        // Borrow at T0, then advance into the repayment window so the test
+        // exercises a real elapsed-time lifecycle rather than borrowing and
+        // repaying at the same instant.
+        attempt_credit_and_bundle(&mut world, &mut state).expect("credit borrow");
+        assert!(state.credit_attempted);
+        assert!(!state.credit_repaid, "repayment must wait for its window");
+        let opened = world.credit_summary(&state.primary);
+        assert!(opened.loan.is_some(), "scripted loan must open at T0");
+        let outstanding_opened = world.credit.house_credit_outstanding_cents;
+        assert!(outstanding_opened > 0);
         world.world_time_ms = T0 + 20 * 3_600_000;
         attempt_credit_and_bundle(&mut world, &mut state).expect("credit lifecycle");
         assert!(state.credit_repaid, "scripted repayment must execute");
@@ -670,6 +689,10 @@ mod tests {
         assert_eq!(
             world.profile(&state.primary).expect("profile").debt_cents,
             0
+        );
+        assert!(
+            world.credit.house_credit_outstanding_cents < outstanding_opened,
+            "house outstanding must fall after repayment"
         );
         assert_eq!(world.credit.house_credit_outstanding_cents, 0);
     }
