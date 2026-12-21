@@ -33,6 +33,15 @@ pub fn router() -> axum::Router<AppState> {
         .route("/exchange/partners", get(list_partners))
         .route("/exchange/partners/{id}", get(partner_detail))
         .route("/exchange/trade/items", get(trade::trade_items))
+        .route("/exchange/trade/suggest", post(trade::trade_suggest))
+        .route(
+            "/exchange/trade/select-budget",
+            post(trade::trade_select_budget),
+        )
+        .route(
+            "/exchange/trade/favorites",
+            get(trade::trade_favorites).post(trade::toggle_trade_favorite),
+        )
         .route("/exchange/preview", post(preview_offer))
         .route("/exchange/offers", get(list_offers).post(create_offer))
         .route("/exchange/offers/{id}", get(offer_detail))

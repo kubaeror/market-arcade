@@ -7,11 +7,20 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use domain::catalog::Sku;
-use engine::exchange::{TradeQuery, TradeSort, query_trade_inventory};
+use engine::exchange::{
+    TradeQuery, TradeSelectBudgetRequest, TradeSort, TradeSuggestRequest, query_trade_inventory,
+    select_trade_within_budget, suggest_trade_offers,
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
+use crate::extract::ApiJson;
+use crate::routes::market::{
+    broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64, query_u64,
+    verified_owner, verified_read_owner,
+};
 use crate::state::AppState;
 
 fn parse_trade_int(query: &BTreeMap<String, String>, key: &str) -> Result<Option<i64>, ApiError> {
@@ -129,16 +138,34 @@ fn parse_trade_query(
     })?;
     let lock_raw =
         get("lock").map_or_else(|| "any".to_string(), |value| value.to_ascii_lowercase());
-    let lock_instant_only = match lock_raw.as_str() {
-        "any" => false,
-        "instant" => true,
+    let mut lock_instant_only = false;
+    let mut lock_locked_only = false;
+    let mut ending_within_ms = parse_trade_int(query, "ending_within_ms")?;
+    match lock_raw.as_str() {
+        "any" => {}
+        "instant" => lock_instant_only = true,
+        "locked" => lock_locked_only = true,
+        "ending_soon" | "ending-soon" => {
+            ending_within_ms = Some(ending_within_ms.unwrap_or(86_400_000));
+        }
         other => {
             return Err(ApiError::bad_request(
                 "invalid_request",
                 format!("unknown lock filter `{other}`"),
             ));
         }
-    };
+    }
+    if let Some(window) = ending_within_ms {
+        if !(1..=30 * 86_400_000).contains(&window) {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "`ending_within_ms` must be within 1..=2592000000",
+            ));
+        }
+        if lock_raw == "ending_soon" || lock_raw == "ending-soon" {
+            lock_locked_only = false;
+        }
+    }
     let categories = parse_categories(query, catalog_skus)?;
     let wears = parse_selection(query, "wear", "wear", &["fn", "mw", "ft", "ww", "bs"])?;
     let editions = parse_selection(
@@ -205,6 +232,9 @@ fn parse_trade_query(
         has_stickers,
         min_stickers: min_stickers.map(|value| usize::try_from(value).unwrap_or(usize::MAX)),
         lock_instant_only,
+        lock_locked_only,
+        ending_within_ms,
+        favorite_skus: None,
         sort,
         page,
         per_page,
@@ -225,6 +255,17 @@ pub(super) async fn trade_items(
         .to_string();
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let mut parsed = parsed;
+    let favorites_only = query_bool(&query, "favorites_only")? || query_bool(&query, "favorites")?;
+    if favorites_only {
+        let favorites = match viewer.as_deref() {
+            Some(profile_id) => world
+                .profile_trade_favorites(profile_id)
+                .map_err(ApiError::from)?,
+            None => Vec::new(),
+        };
+        parsed.favorite_skus = Some(favorites);
+    }
     let partner = engine::exchange::resolve_partner(&world, &partner_id, viewer.as_deref())
         .map_err(ApiError::from)?;
     let page = query_trade_inventory(&world, &partner, viewer.as_deref(), &parsed);
@@ -240,4 +281,128 @@ pub(super) async fn trade_items(
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
+}
+
+/// `POST /api/exchange/trade/suggest` — server-authoritative Trade upgrade
+/// suggestions for a give basket + Vault top-up budget. Public; an optional
+/// session cookie supplies viewer ownership and Vault balance.
+///
+/// # Errors
+///
+/// Returns structured partner/item/validation errors.
+pub(super) async fn trade_suggest(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<TradeSuggestRequest>,
+) -> Result<Json<RevisionEnvelope<engine::exchange::TradeSuggestResponse>>, ApiError> {
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    let data = suggest_trade_offers(&world, viewer.as_deref(), &request).map_err(ApiError::from)?;
+    Ok(Json(RevisionEnvelope {
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+        data,
+    }))
+}
+
+/// `POST /api/exchange/trade/select-budget` — deterministic budget/category
+/// capped selection for the partner book (`receive`) or your inventory (`give`).
+///
+/// # Errors
+///
+/// Returns structured partner/item/validation errors.
+pub(super) async fn trade_select_budget(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<TradeSelectBudgetRequest>,
+) -> Result<Json<RevisionEnvelope<engine::exchange::TradeSelectBudgetResponse>>, ApiError> {
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    let data =
+        select_trade_within_budget(&world, viewer.as_deref(), &request).map_err(ApiError::from)?;
+    Ok(Json(RevisionEnvelope {
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+        data,
+    }))
+}
+
+/// Request body for favoriting a Trade SKU.
+#[derive(Debug, Deserialize)]
+pub(super) struct TradeFavoriteRequest {
+    /// SKU id.
+    pub sku: String,
+    /// Explicit desired state; omitted toggles.
+    #[serde(default)]
+    pub favorite: Option<bool>,
+}
+
+fn favorites_response(
+    world: &engine::world::World,
+    items: &[String],
+    sku: Option<&str>,
+    favorite: Option<bool>,
+) -> Value {
+    json!({
+        "items": items,
+        "total": items.len(),
+        "sku": sku,
+        "favorite": favorite,
+        "revision": world.revision,
+        "world_time_ms": world.world_time_ms,
+    })
+}
+
+/// `GET /api/exchange/trade/favorites` — requires active session cookie.
+///
+/// # Errors
+///
+/// Returns structured auth errors.
+pub(super) async fn trade_favorites(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    let items = world
+        .profile_trade_favorites(&owner)
+        .map_err(ApiError::from)?;
+    Ok(Json(favorites_response(&world, &items, None, None)))
+}
+
+/// `POST /api/exchange/trade/favorites` — toggle/set a Trade favorite SKU.
+///
+/// # Errors
+///
+/// Returns structured auth/SKU/persistence errors.
+pub(super) async fn toggle_trade_favorite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<TradeFavoriteRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let (result, revision, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        let owner = verified_owner(&mut world, &claims)?;
+        let result = world
+            .set_trade_favorite(&owner, &request.sku, request.favorite)
+            .map_err(ApiError::from)?;
+        (result, world.revision, world.world_time_ms)
+    };
+    state.persist_world().await?;
+    let response = {
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "trade_favorites");
+        let mut body = favorites_response(
+            &world,
+            &result.items,
+            Some(&result.sku),
+            Some(result.favorite),
+        );
+        body["revision"] = json!(revision);
+        body["world_time_ms"] = json!(world_time_ms);
+        body
+    };
+    Ok(Json(response))
 }

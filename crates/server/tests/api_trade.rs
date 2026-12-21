@@ -357,3 +357,294 @@ async fn locked_trade_item_is_rejected_by_preview_and_create_and_params_validate
         assert_eq!(bad.json["error"]["code"], "invalid_request", "{uri}");
     }
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn trade_suggest_select_budget_favorites_lock_filters_and_booms_flow() {
+    let (app, _state) = test_app_with_helpers(733).await;
+    // Public boom hub API works without session/operator.
+    let booms = get(&app, "/api/booms?limit=5", None).await;
+    assert_eq!(booms.status, StatusCode::OK);
+    assert!(
+        booms.json["active"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+    assert!(booms.json["history"].is_array());
+    assert!(booms.json["gainers"].is_array());
+    assert!(booms.json["upcoming"].is_array());
+    assert!(booms.json["world_time_ms"].as_i64().is_some());
+    let bad_booms = get(&app, "/api/booms?limit=abc", None).await;
+    assert_eq!(bad_booms.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_booms.json["error"]["code"], "invalid_request");
+
+    // Favorites require a session.
+    let unauth = get(&app, "/api/exchange/trade/favorites", None).await;
+    assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+
+    let alice = create_profile(&app, "Trade Plus Alice", "casual").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let funds = post(
+        &app,
+        "/api/test/funds",
+        Some(&cookie),
+        json!({ "profile_id": alice, "wallet": "vault", "amount_cents": 1_000_000 }),
+    )
+    .await;
+    assert_eq!(funds.status, StatusCode::OK);
+    let granted = post(
+        &app,
+        "/api/test/items",
+        Some(&cookie),
+        json!({ "profile_id": alice, "sku": "sticker-34_stack", "quantity": 3 }),
+    )
+    .await;
+    assert_eq!(granted.status, StatusCode::OK);
+
+    // Suggestions: server preview math, auto-cover top-up, errors.
+    let suggest = post(
+        &app,
+        "/api/exchange/trade/suggest",
+        Some(&cookie),
+        json!({
+            "partner": "trade_desk",
+            "give_stacks": [{ "sku": "sticker-34_stack", "qty": 1 }],
+            "limit": 4
+        }),
+    )
+    .await;
+    assert_eq!(suggest.status, StatusCode::OK, "{:?}", suggest.json);
+    assert_eq!(suggest.json["partner"]["id"], "trade_desk");
+    assert!(suggest.json["give_value_cents"].as_i64().unwrap_or(0) > 0);
+    let suggestions = suggest.json["suggestions"].as_array().expect("suggestions");
+    assert!(!suggestions.is_empty());
+    assert!(suggestions.len() <= 4);
+    let first = &suggestions[0];
+    for field in [
+        "receive_instances",
+        "receive_stacks",
+        "receive_lines",
+        "receive_items",
+        "partner_value_cents",
+        "commission_cents",
+        "profile_topup_cents",
+        "profile_required_vault_cents",
+        "vault_balance_after_cents",
+        "decision",
+        "fit_bps",
+        "score",
+    ] {
+        assert!(!first[field].is_null(), "missing suggestion field {field}");
+    }
+    assert_eq!(first["decision"], "accept");
+    let preview = post(
+        &app,
+        "/api/exchange/preview",
+        Some(&cookie),
+        json!({
+            "partner_id": "trade_desk",
+            "give_stacks": [{ "sku": "sticker-34_stack", "qty": 1 }],
+            "receive_instances": first["receive_instances"],
+            "receive_stacks": first["receive_stacks"],
+            "profile_topup_cents": first["profile_topup_cents"],
+            "partner_topup_cents": 0
+        }),
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK);
+    assert_eq!(preview.json["decision"], "accept");
+    assert_eq!(
+        preview.json["partner_gives_value_cents"],
+        first["partner_value_cents"]
+    );
+    assert_eq!(preview.json["commission_cents"], first["commission_cents"]);
+    assert_eq!(
+        preview.json["profile_required_vault_cents"],
+        first["profile_required_vault_cents"]
+    );
+    assert_eq!(
+        preview.json["profile_vault_balance_cents"]
+            .as_i64()
+            .unwrap_or(0)
+            - preview.json["profile_required_vault_cents"]
+                .as_i64()
+                .unwrap_or(0),
+        first["vault_balance_after_cents"].as_i64().unwrap_or(0)
+    );
+    let empty_suggest = post(
+        &app,
+        "/api/exchange/trade/suggest",
+        Some(&cookie),
+        json!({}),
+    )
+    .await;
+    assert_eq!(empty_suggest.status, StatusCode::BAD_REQUEST);
+    assert_eq!(empty_suggest.json["error"]["code"], "invalid_offer");
+    let bad_partner = post(
+        &app,
+        "/api/exchange/trade/suggest",
+        Some(&cookie),
+        json!({
+            "partner": "missing_partner",
+            "give_stacks": [{ "sku": "sticker-34_stack", "qty": 1 }]
+        }),
+    )
+    .await;
+    assert_eq!(bad_partner.status, StatusCode::NOT_FOUND);
+    assert_eq!(bad_partner.json["error"]["code"], "partner_not_found");
+
+    // Select all within budget respects budget, category limit and category.
+    let select = post(
+        &app,
+        "/api/exchange/trade/select-budget",
+        Some(&cookie),
+        json!({
+            "partner": "trade_desk",
+            "side": "receive",
+            "budget_cents": 10_000,
+            "max_per_category": 1,
+            "categories": ["stickers"],
+            "qty": 1
+        }),
+    )
+    .await;
+    assert_eq!(select.status, StatusCode::OK, "{:?}", select.json);
+    assert_eq!(select.json["side"], "receive");
+    assert_eq!(select.json["max_per_category"], 1);
+    assert_eq!(select.json["budget_cents"], 10_000);
+    assert!(
+        select.json["total_value_cents"]
+            .as_i64()
+            .unwrap_or(i64::MAX)
+            <= 10_000
+    );
+    assert!(
+        select.json["per_category"]
+            .as_object()
+            .is_some_and(|map| map.values().all(|v| v.as_u64().unwrap_or(0) <= 1))
+    );
+    assert!(
+        select.json["selected_items"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|row| row["category"] == "stickers" && row["locked"] == false))
+    );
+    let bad_select = post(
+        &app,
+        "/api/exchange/trade/select-budget",
+        Some(&cookie),
+        json!({ "budget_cents": -5 }),
+    )
+    .await;
+    assert_eq!(bad_select.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_select.json["error"]["code"], "invalid_amount");
+
+    // Favorites persist and filter the inventory; cross-profile isolation.
+    let initial = get(&app, "/api/exchange/trade/favorites", Some(&cookie)).await;
+    assert_eq!(initial.status, StatusCode::OK);
+    assert_eq!(initial.json["total"], 0);
+    let favorited = post(
+        &app,
+        "/api/exchange/trade/favorites",
+        Some(&cookie),
+        json!({ "sku": "sticker-34_stack", "favorite": true }),
+    )
+    .await;
+    assert_eq!(favorited.status, StatusCode::OK);
+    assert_eq!(favorited.json["favorite"], true);
+    let fav_items = get(&app, "/api/exchange/trade/favorites", Some(&cookie)).await;
+    assert_eq!(fav_items.json["items"], json!(["sticker-34_stack"]));
+    let fav_filtered = get(
+        &app,
+        "/api/exchange/trade/items?favorites_only=true&per_page=60",
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(fav_filtered.status, StatusCode::OK);
+    let fav_rows = fav_filtered.json["items"].as_array().expect("items");
+    assert!(!fav_rows.is_empty());
+    assert!(fav_rows.iter().all(|row| row["sku"] == "sticker-34_stack"));
+    let unfavorited = post(
+        &app,
+        "/api/exchange/trade/favorites",
+        Some(&cookie),
+        json!({ "sku": "sticker-34_stack", "favorite": false }),
+    )
+    .await;
+    assert_eq!(unfavorited.json["favorite"], false);
+    assert_eq!(unfavorited.json["total"], 0);
+    let unknown = post(
+        &app,
+        "/api/exchange/trade/favorites",
+        Some(&cookie),
+        json!({ "sku": "nope", "favorite": true }),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.json["error"]["code"], "sku_not_found");
+
+    // Lock filters: locked only, ending soon window/sort, instant only.
+    let locked = get(
+        &app,
+        "/api/exchange/trade/items?lock=locked&per_page=60",
+        None,
+    )
+    .await;
+    assert_eq!(locked.status, StatusCode::OK);
+    assert!(
+        locked.json["items"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row| row["locked"] == true))
+    );
+    let ending = get(
+        &app,
+        "/api/exchange/trade/items?lock=ending_soon&ending_within_ms=86400000&sort=ending_soon&per_page=60",
+        None,
+    )
+    .await;
+    assert_eq!(ending.status, StatusCode::OK);
+    let ending_rows = ending.json["items"].as_array().expect("ending rows");
+    assert!(!ending_rows.is_empty());
+    let world_now = ending.json["world_time_ms"].as_i64().expect("world now");
+    assert!(ending_rows.iter().all(|row| {
+        row["locked"] == true
+            && row["unlock_at_ms"]
+                .as_i64()
+                .is_some_and(|ms| ms > world_now && ms <= world_now + 86_400_000)
+    }));
+    let unlocks: Vec<i64> = ending_rows
+        .iter()
+        .map(|row| row["unlock_at_ms"].as_i64().unwrap_or(0))
+        .collect();
+    assert!(unlocks.windows(2).all(|w| w[0] <= w[1]));
+    let instant = get(
+        &app,
+        "/api/exchange/trade/items?lock=instant&per_page=60",
+        None,
+    )
+    .await;
+    assert_eq!(instant.status, StatusCode::OK);
+    assert!(
+        instant.json["items"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(|row| row["locked"] == false))
+    );
+    let bad_window = get(
+        &app,
+        "/api/exchange/trade/items?lock=ending_soon&ending_within_ms=0",
+        None,
+    )
+    .await;
+    assert_eq!(bad_window.status, StatusCode::BAD_REQUEST);
+
+    // Another profile sees no Alice favorites.
+    let leave = post(&app, "/api/session/leave", Some(&cookie), json!({})).await;
+    assert_eq!(leave.status, StatusCode::OK);
+    let bob = create_profile(&app, "Trade Plus Bob", "casual").await;
+    let (bob_cookie, _) = select_profile(&app, &bob, false).await;
+    let bob_favs = get(&app, "/api/exchange/trade/favorites", Some(&bob_cookie)).await;
+    assert_eq!(bob_favs.status, StatusCode::OK);
+    assert_eq!(bob_favs.json["total"], 0);
+}
