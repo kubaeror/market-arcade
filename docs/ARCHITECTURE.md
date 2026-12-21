@@ -37,7 +37,9 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    compose): `catalog.json` through `domain::catalog::parse_catalog` and the
    six `content/*.json` files through `domain::content::parse_content`.
    `GameConfig` is embedded in the content bundle.
-2. `persistence::db::connect` acquires a SQLx pool when `DATABASE_URL` is set;
+2. `persistence::db::connect` acquires a SQLx pool when `DATABASE_URL` is set
+   (bounded startup retry: up to 5 attempts with 0.5s→4s exponential backoff
+   and warning logs before falling back);
    migrations run automatically on `serve` and explicitly via
    `vault730-server migrate`. A reachable database uses `PgWorldStore`;
    otherwise the server logs a warning and boots with `MemoryWorldStore`

@@ -173,11 +173,23 @@ async fn run_reset(args: ResetArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Parses `PORT` with a warning when the value is present but unparseable.
+fn parse_port(raw: Option<&str>) -> u16 {
+    match raw.map(str::trim) {
+        None | Some("") => DEFAULT_PORT,
+        Some(value) => value.parse().unwrap_or_else(|_| {
+            warn!(
+                port = %value,
+                default = DEFAULT_PORT,
+                "invalid PORT value; falling back to default port"
+            );
+            DEFAULT_PORT
+        }),
+    }
+}
+
 async fn run_serve() -> anyhow::Result<()> {
-    let port: u16 = std::env::var("PORT")
-        .ok()
-        .and_then(|raw| raw.parse().ok())
-        .unwrap_or(DEFAULT_PORT);
+    let port = parse_port(std::env::var("PORT").ok().as_deref());
     let addr: std::net::SocketAddr = format!("0.0.0.0:{port}")
         .parse()
         .context("invalid listen address")?;
@@ -241,5 +253,19 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Migrate(args) => run_migrate(args).await,
         Command::Reset(args) => run_reset(args).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_PORT, parse_port};
+
+    #[test]
+    fn port_defaults_and_warns_on_invalid_values() {
+        assert_eq!(parse_port(None), DEFAULT_PORT);
+        assert_eq!(parse_port(Some("  ")), DEFAULT_PORT);
+        assert_eq!(parse_port(Some(" 9090 ")), 9090);
+        assert_eq!(parse_port(Some("not-a-port")), DEFAULT_PORT);
+        assert_eq!(parse_port(Some("70000")), DEFAULT_PORT);
     }
 }

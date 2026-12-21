@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::time::Duration;
 
 use domain::DomainError;
 use domain::catalog::Catalog;
@@ -17,6 +18,38 @@ use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
 use crate::state::{AppState, now_ms, snapshot_fingerprint};
+
+/// Attempts made when connecting to PostgreSQL at startup before falling back
+/// to the in-memory store.
+const DB_CONNECT_ATTEMPTS: u32 = 5;
+/// Initial retry backoff; doubled after every failed attempt.
+const DB_CONNECT_BASE_DELAY_MS: u64 = 500;
+
+/// Retries an async fallible operation with bounded exponential backoff.
+async fn retry_async<T, E, Fut, F>(
+    attempts: u32,
+    base_delay: Duration,
+    mut operation: F,
+) -> Result<T, E>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    let attempts = attempts.max(1);
+    let mut delay = base_delay;
+    let mut attempt = 1;
+    loop {
+        match operation().await {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt >= attempts => return Err(err),
+            Err(_) => {
+                tokio::time::sleep(delay).await;
+                delay = delay.saturating_mul(2);
+                attempt += 1;
+            }
+        }
+    }
+}
 
 /// Environment/CLI configuration needed to boot the API server.
 #[derive(Debug, Clone)]
@@ -133,14 +166,49 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         .map(str::trim)
         .filter(|url| !url.is_empty())
     {
-        match persistence::db::connect(url).await {
+        let url = url.to_owned();
+        let mut attempt_number = 0_u32;
+        let connected = retry_async(
+            DB_CONNECT_ATTEMPTS,
+            Duration::from_millis(DB_CONNECT_BASE_DELAY_MS),
+            move || {
+                let url = url.clone();
+                attempt_number = attempt_number.saturating_add(1);
+                let attempt = attempt_number;
+                async move {
+                    match persistence::db::connect(&url).await {
+                        Ok(pool) => Ok(pool),
+                        Err(err) => {
+                            if attempt < DB_CONNECT_ATTEMPTS {
+                                let delay_ms = DB_CONNECT_BASE_DELAY_MS
+                                    .saturating_mul(1_u64 << (attempt - 1).min(20));
+                                warn!(
+                                    attempt,
+                                    attempts = DB_CONNECT_ATTEMPTS,
+                                    delay_ms,
+                                    %err,
+                                    "database connection failed; retrying"
+                                );
+                            }
+                            Err(err)
+                        }
+                    }
+                }
+            },
+        )
+        .await;
+        match connected {
             Ok(pool) => {
                 persistence::run_migrations(&pool).await?;
                 info!("connected to PostgreSQL and ran migrations");
                 Some(pool)
             }
             Err(err) => {
-                warn!(%err, "database unavailable at startup; using in-memory world store");
+                warn!(
+                    %err,
+                    attempts = DB_CONNECT_ATTEMPTS,
+                    "database unavailable at startup; using in-memory world store"
+                );
                 None
             }
         }
@@ -262,4 +330,48 @@ async fn bootstrap_inner(
 #[must_use]
 pub fn default_data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::retry_async;
+
+    #[tokio::test]
+    async fn retry_async_succeeds_after_transient_failures() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&calls);
+        let result: Result<u32, &'static str> =
+            retry_async(4, Duration::from_millis(1), move || {
+                let seen = Arc::clone(&seen);
+                let attempt = seen.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    if attempt < 3 {
+                        Err("transient")
+                    } else {
+                        Ok(attempt)
+                    }
+                }
+            })
+            .await;
+        assert_eq!(result, Ok(3));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn retry_async_is_bounded_on_persistent_failure() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&calls);
+        let result: Result<(), &'static str> = retry_async(3, Duration::from_millis(1), move || {
+            let seen = Arc::clone(&seen);
+            seen.fetch_add(1, Ordering::SeqCst);
+            async { Err("down") }
+        })
+        .await;
+        assert_eq!(result, Err("down"));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
 }
