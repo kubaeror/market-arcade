@@ -27,6 +27,7 @@ import { Badge } from '../../components/ui/Badge'
 import { buttonClasses } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
+import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
 
 type PortfolioTab = 'overview' | 'leaderboard' | 'rivals' | 'analyst' | 'league' | 'journal'
 
@@ -101,21 +102,22 @@ export function PortfolioPage() {
                   label={`${me.name} avatar`}
                 />
                 <div>
-                  <p className="micro-label flex items-center gap-1.5 text-gold/80">
+                  <p className="micro-label flex items-center gap-1.5 text-lavender/80">
                     <PieChart className="size-3.5" aria-hidden /> Portfolio &amp; rankings
                   </p>
                   <h1 className="mt-1 flex flex-wrap items-center gap-2 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                     {me.name}
-                    <Badge tone="cyan">{humanizeKey(me.difficulty)}</Badge>
+                    <Badge tone="lavender-dim">{humanizeKey(me.difficulty)}</Badge>
                   </h1>
                   <p className="num mt-1 text-xs text-text2">
-                    Net worth <span className="font-semibold text-gold">{formatUsd(me.net_worth_cents)}</span>
+                    Net worth <span className="font-semibold text-lavender">{formatUsd(me.net_worth_cents)}</span>
                     {' · '}World time {formatWorldTime(worldNow)}
                   </p>
+                  <CampaignBoomBadges className="mt-2" />
                   {me.titles.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {me.titles.slice(0, 4).map((title) => (
-                        <Badge key={title} tone="gold" className="text-[9px]">
+                        <Badge key={title} tone="lavender" className="text-[9px]">
                           {humanizeKey(title)}
                         </Badge>
                       ))}

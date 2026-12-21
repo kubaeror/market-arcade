@@ -7,14 +7,8 @@ export interface ItemSelection {
   stacks: StackLine[]
 }
 
-export const EMPTY_SELECTION: ItemSelection = { instances: [], stacks: [] }
-
 export function isInventoryAvailable(item: InventoryItem): boolean {
   return !item.locked && item.status === 'available' && !item.escrow_order_id
-}
-
-export function availableInventoryItems(items: InventoryItem[]): InventoryItem[] {
-  return items.filter(isInventoryAvailable)
 }
 
 export function filterInventoryItems(items: InventoryItem[], query: string): InventoryItem[] {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Minus, Plus, Sparkles, Tag } from 'lucide-react'
+import { Minus, Plus, Tag } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { itemSystemsApi } from '../../api/endpoints'
@@ -12,10 +12,10 @@ import type {
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { cn } from '../../lib/cn'
-import { formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { formatQty, formatUsd } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
-import { prettySkuName } from '../../lib/skuDisplay'
-import { Badge } from '../ui/Badge'
+import { StickerCraftSummary } from './StickerCraftSummary'
+import { StickerSlotPreview } from './StickerSlotPreview'
 import { StickerSuccessView } from './StickerSuccessView'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -215,8 +215,6 @@ export function StickerCraftModal({
     )
   })
 
-  const slotIndexes = Array.from({ length: TOTAL_SLOTS }, (_, index) => index)
-
   return (
     <Modal
       open={open}
@@ -226,7 +224,7 @@ export function StickerCraftModal({
           'Stickers applied'
         ) : (
           <span className="flex items-center gap-2">
-            <Tag className="size-4 text-gold" aria-hidden /> Sticker craft
+            <Tag className="size-4 text-lavender" aria-hidden /> Sticker craft
           </span>
         )
       }
@@ -270,68 +268,14 @@ export function StickerCraftModal({
         <StickerSuccessView result={success} existingStickers={existingStickers} slotsTotal={slotsTotal} />
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center gap-3 rounded-card border border-line bg-bg/45 p-3">
-            <span
-              className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
-              style={{
-                background: `radial-gradient(100% 100% at 50% 0%, ${instance.rarity_color}30, #16141d 72%)`,
-              }}
-            >
-              <ItemImage
-                image={instance.image}
-                alt={instance.name}
-                className="size-full p-1"
-                glowColor={instance.rarity_color}
-              />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-display text-sm font-semibold text-text">
-                {instance.name}
-              </p>
-              <p className="mt-0.5 text-[11px] text-text3">
-                {existingStickers.length}/{slotsTotal} slots used · {freeSlots} free
-              </p>
-              <div className="mt-1.5">
-                <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
-                  <Sparkles className="size-2.5" aria-hidden /> {totalSelected} / {freeSlots} picked
-                </Badge>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-2" aria-label="Sticker slot preview">
-            {slotIndexes.map((slot) => {
-              const existing = existingStickers.find((sticker) => sticker.slot === slot)
-              const planned = activePreview?.planned.find((plan) => plan.slot === slot)
-              return (
-                <div
-                  key={slot}
-                  className={cn(
-                    'flex min-h-[72px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
-                    existing
-                      ? 'border-line bg-bg/45 text-text2'
-                      : planned
-                        ? 'border-gold/45 bg-gold/10 text-gold'
-                        : 'border-dashed border-line text-text3',
-                  )}
-                >
-                  <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
-                  <span className="mt-1 line-clamp-2 break-all">
-                    {existing
-                      ? prettySkuName(existing.sticker_sku)
-                      : planned
-                        ? prettySkuName(planned.sticker_sku)
-                        : 'Open slot'}
-                  </span>
-                  {planned && (
-                    <span className="num mt-0.5 text-[9px] text-text3">
-                      basis {formatUsd(planned.cost_basis_cents)}
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+          <StickerSlotPreview
+            instance={instance}
+            existingStickers={existingStickers}
+            planned={activePreview?.planned}
+            totalSelected={totalSelected}
+            freeSlots={freeSlots}
+            slotsTotal={slotsTotal}
+          />
 
           {freeSlots <= 0 ? (
             <p className="rounded-card border border-warn/25 bg-warn/8 p-3 text-xs text-warn">
@@ -362,7 +306,7 @@ export function StickerCraftModal({
                       <Link
                         to="/vault?category=stickers"
                         onClick={onClose}
-                        className="text-xs font-semibold text-gold hover:underline"
+                        className="text-xs font-semibold text-lavender hover:underline"
                       >
                         Browse stickers
                       </Link>
@@ -383,7 +327,7 @@ export function StickerCraftModal({
                           key={stack.id}
                           className={cn(
                             'flex items-center gap-2 rounded-card border p-2 transition-colors',
-                            picked > 0 ? 'border-gold/35 bg-gold/[0.04]' : 'border-line bg-bg/40',
+                            picked > 0 ? 'border-lavender/35 bg-lavender/[0.04]' : 'border-line bg-bg/40',
                           )}
                         >
                           <span
@@ -412,11 +356,11 @@ export function StickerCraftModal({
                                 type="button"
                                 onClick={() => removeSticker(stack.sku)}
                                 aria-label={`Remove one ${stack.name}`}
-                                className="flex size-7 items-center justify-center rounded-lg border border-line bg-raised text-text2 hover:border-gold/40 hover:text-gold"
+                                className="flex size-7 items-center justify-center rounded-lg border border-line bg-raised text-text2 hover:border-lavender/40 hover:text-lavender"
                               >
                                 <Minus className="size-3.5" />
                               </button>
-                              <span className="num w-6 text-center text-xs font-semibold text-gold">
+                              <span className="num w-6 text-center text-xs font-semibold text-lavender">
                                 {picked}
                               </span>
                             </div>
@@ -426,7 +370,7 @@ export function StickerCraftModal({
                             onClick={() => addSticker(stack)}
                             disabled={atLimit}
                             aria-label={`Add ${stack.name} to next slot`}
-                            className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-text2 transition-colors hover:border-gold/40 hover:text-gold disabled:pointer-events-none disabled:opacity-35"
+                            className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-text2 transition-colors hover:border-lavender/40 hover:text-lavender disabled:pointer-events-none disabled:opacity-35"
                           >
                             <Plus className="size-3.5" />
                           </button>
@@ -437,90 +381,13 @@ export function StickerCraftModal({
                 )}
               </div>
 
-              <div className="space-y-2.5">
-                <div className="rounded-card border border-gold/25 bg-gold/[0.035] p-3 text-[11px]">
-                  <p className="micro-label mb-2 flex items-center gap-1.5 text-gold">
-                    <Sparkles className="size-3.5" aria-hidden /> Craft preview
-                  </p>
-                  {totalSelected === 0 ? (
-                    <p className="leading-relaxed text-text3">
-                      Pick up to {freeSlots} sticker{freeSlots === 1 ? '' : 's'} from your stacks to
-                      preview slot placement, cost basis and collector uplift.
-                    </p>
-                  ) : previewLoading && !activePreview ? (
-                    <SkeletonRows rows={4} />
-                  ) : previewError != null ? (
-                    <InlineError error={previewError} />
-                  ) : activePreview ? (
-                    <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
-                      <div>
-                        <dt className="text-[10px] tracking-wide text-text3 uppercase">Planned stickers</dt>
-                        <dd className="num mt-0.5 text-text">
-                          {activePreview.requested_qty} · slots {activePreview.slots_used} →{' '}
-                          {activePreview.slots_used + activePreview.requested_qty}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] tracking-wide text-text3 uppercase">Sticker basis</dt>
-                        <dd className="num mt-0.5 text-text">
-                          {formatUsd(activePreview.sticker_cost_basis_cents)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] tracking-wide text-text3 uppercase">Cost basis</dt>
-                        <dd className="num mt-0.5 text-text">
-                          {formatUsd(activePreview.current_basis_cents)} →{' '}
-                          <span className="text-gold">{formatUsd(activePreview.new_basis_cents)}</span>
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] tracking-wide text-text3 uppercase">Estimated value</dt>
-                        <dd className="num mt-0.5 text-text">
-                          {formatUsd(activePreview.current_value_cents)} →{' '}
-                          <span className="text-profit">{formatUsd(activePreview.new_value_cents)}</span>
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] tracking-wide text-text3 uppercase">
-                          Collector uplift
-                        </dt>
-                        <dd className="num mt-0.5 font-semibold text-gold">
-                          {formatUsd(activePreview.sticker_uplift_cents)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] tracking-wide text-text3 uppercase">
-                          Sticker premium
-                        </dt>
-                        <dd className="num mt-0.5 text-text">
-                          {formatPercentBps(activePreview.sticker_premium_bps, { signed: false, decimals: 2 })}
-                        </dd>
-                      </div>
-                      {activePreview.planned.length > 0 && (
-                        <div className="col-span-2 border-t border-line pt-2">
-                          <dt className="text-[10px] tracking-wide text-text3 uppercase">
-                            Slot plan
-                          </dt>
-                          <dd className="mt-1 space-y-0.5">
-                            {activePreview.planned.map((plan) => (
-                              <p key={`${plan.slot}-${plan.sticker_sku}`} className="text-[11px] text-text2">
-                                Slot {plan.slot + 1}: {humanizeKey(plan.sticker_sku.replace(/[-_]/g, ' '))}
-                              </p>
-                            ))}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  ) : null}
-                </div>
-
-                <p className="flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.04] p-2.5 text-[11px] text-warn">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  Irreversible: stickers are consumed from stacks and cannot be removed or scraped.
-                  Cost basis increases by the consumed sticker bases; uplift is not guaranteed at
-                  resale.
-                </p>
-              </div>
+              <StickerCraftSummary
+                freeSlots={freeSlots}
+                totalSelected={totalSelected}
+                previewLoading={previewLoading}
+                activePreview={activePreview}
+                previewError={previewError}
+              />
             </div>
           )}
 

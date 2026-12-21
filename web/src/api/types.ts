@@ -18,14 +18,6 @@ export type MarketSort =
   | 'newly_listed'
   | 'top_volume'
 
-export interface ErrorEnvelope {
-  error: {
-    code: string
-    message: string
-    [key: string]: unknown
-  }
-}
-
 export interface Avatar {
   initials: string
   color: string
@@ -374,11 +366,6 @@ export interface OfflineReportSummary {
   acknowledged: boolean
 }
 
-export interface SelectSessionRequest {
-  profile_id: string
-  replace?: boolean
-}
-
 export interface SelectSessionResponse {
   revision: number
   session: SessionInfo
@@ -422,6 +409,7 @@ export interface NotificationItem {
   title: string
   message: string
   read: boolean
+  read_at_ms?: number | null
 }
 
 export interface JournalEntry {
@@ -452,6 +440,30 @@ export interface LockRules {
   trade_lock_multiplier_default_bps: number
 }
 
+export interface PortfolioHistorySample {
+  world_time_ms: number
+  net_worth_cents: number
+  market_balance_cents: number
+  vault_balance_cents: number
+  inventory_value_cents: number
+  prediction_value_cents: number
+  liabilities_cents: number
+  realized_pnl_cents: number
+}
+
+export interface PortfolioHistoryResponse {
+  profile_id: string
+  items: PortfolioHistorySample[]
+  count: number
+  limit: number
+  realized_profit_cents: number
+  inventory_cost_basis_cents: number
+  inventory_value_cents: number
+  unrealized_pnl_cents: number
+  revision: number
+  world_time_ms: number
+}
+
 export interface MeResponse {
   id: string
   name: string
@@ -465,6 +477,9 @@ export interface MeResponse {
   net_worth_cents: number
   external_inflow_cents: number
   inventory_fvm_cents: number
+  inventory_cost_basis_cents: number
+  unrealized_pnl_cents: number
+  realized_profit_cents: number
   debt_cents: number
   settings: Record<string, unknown>
   flags: string[]
@@ -1261,6 +1276,9 @@ export interface CalendarResponse {
   macro_state: MacroState
   macro_modifiers: Record<string, number>
   rumors?: RumorRecord[]
+  active_boom_kinds?: string[]
+  active_booms?: BoomView[]
+  campaign_summary?: CampaignSummary
   prediction_schedules?: {
     next_day_ms: number
     next_week_ms: number
@@ -2167,10 +2185,6 @@ export interface PedigreeViewResponse {
   featured: boolean
   premium_bps: number
   entries: PedigreeEntry[]
-}
-
-export interface CertifyRequest {
-  instance_id: string
 }
 
 export interface CertificationPreviewResponse {

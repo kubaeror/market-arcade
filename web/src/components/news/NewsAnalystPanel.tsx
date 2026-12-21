@@ -22,11 +22,11 @@ export function NewsAnalystPanel({
       title="Analyst Desk"
       subtitle="Consensus targets & daily sentiment poll"
       icon={<BarChart3 className="size-4" aria-hidden />}
-      tone="cyan"
+      tone="lavender-dim"
       action={
         <Link
           to="/portfolio?tab=analyst"
-          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
         >
           Full desk <ArrowRight className="size-3" aria-hidden />
         </Link>
@@ -47,7 +47,7 @@ export function NewsAnalystPanel({
               <div className="mt-2 space-y-1.5">
                 <SentimentBar label="Bullish" bps={sentiment.bullish_bps} tone="profit" />
                 <SentimentBar label="Bearish" bps={sentiment.bearish_bps} tone="loss" />
-                <SentimentBar label="Neutral" bps={sentiment.neutral_bps} tone="cyan" />
+                <SentimentBar label="Neutral" bps={sentiment.neutral_bps} tone="lavender-dim" />
               </div>
             </div>
           )}
@@ -68,7 +68,7 @@ export function NewsAnalystPanel({
                       <td className="max-w-[130px] truncate py-1.5 pr-2">
                         <Link
                           to={`/market/${encodeURIComponent(row.sku)}`}
-                          className="text-text hover:text-cyan"
+                          className="text-text hover:text-lavender-dim"
                         >
                           {row.sku}
                         </Link>
@@ -105,7 +105,7 @@ function SentimentBar({
 }: {
   label: string
   bps: number
-  tone: 'profit' | 'loss' | 'cyan'
+  tone: 'profit' | 'loss' | 'lavender-dim'
 }) {
   return (
     <div className="flex items-center gap-2 text-[10px]">

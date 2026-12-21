@@ -56,25 +56,10 @@ export function formatWantedCriteria(criteria: WantedCriteria): string[] {
   return chips
 }
 
-export function wantedStatusLabel(status: string): string {
+export function wantedStatusTone(status: string): 'profit' | 'lavender-dim' | 'neutral' | 'outline' | 'loss' {
   switch (status) {
     case 'open':
-      return 'Open'
-    case 'filled':
-      return 'Filled'
-    case 'cancelled':
-      return 'Cancelled'
-    case 'expired':
-      return 'Expired'
-    default:
-      return status
-  }
-}
-
-export function wantedStatusTone(status: string): 'profit' | 'cyan' | 'neutral' | 'outline' | 'loss' {
-  switch (status) {
-    case 'open':
-      return 'cyan'
+      return 'lavender-dim'
     case 'filled':
       return 'profit'
     case 'cancelled':

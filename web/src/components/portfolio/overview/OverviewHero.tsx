@@ -9,8 +9,6 @@ export function OverviewHero({
   me,
   inventory,
   items,
-  inventoryValue,
-  unrealized,
   predictionValue,
   openPositions,
   roiBps,
@@ -19,8 +17,6 @@ export function OverviewHero({
   me: MeResponse
   inventory: InventoryResponse | undefined
   items: InventoryResponse['items']
-  inventoryValue: number
-  unrealized: number
   predictionValue: number
   openPositions: number
   roiBps: number | null
@@ -39,7 +35,7 @@ export function OverviewHero({
         />
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:items-center lg:p-5">
           <div>
-            <p className="micro-label text-gold/80">Net worth</p>
+            <p className="micro-label text-lavender/80">Net worth</p>
             <p className="num mt-1.5 font-display text-4xl leading-none font-bold tracking-tight text-text">
               {formatUsd(me.net_worth_cents)}
             </p>
@@ -52,7 +48,7 @@ export function OverviewHero({
                 External inflows {formatUsd(externalInflows)}
               </Badge>
               {me.titles.length > 0 && (
-                <Badge tone="gold">{me.titles.length} title{me.titles.length === 1 ? '' : 's'}</Badge>
+                <Badge tone="lavender">{me.titles.length} title{me.titles.length === 1 ? '' : 's'}</Badge>
               )}
             </div>
             <p className="mt-2 max-w-2xl text-[11px] leading-relaxed text-text3">
@@ -62,9 +58,9 @@ export function OverviewHero({
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <MiniKpi label="Market Balance" value={formatUsd(me.balances.market_cents)} tone="cyan" />
-            <MiniKpi label="Vault Balance" value={formatUsd(me.balances.vault_cents)} tone="gold" />
-            <MiniKpi label="Inventory FVM" value={formatUsd(inventoryValue || me.inventory_fvm_cents)} />
+            <MiniKpi label="Market Balance" value={formatUsd(me.balances.market_cents)} tone="lavender-dim" />
+            <MiniKpi label="Vault Balance" value={formatUsd(me.balances.vault_cents)} tone="lavender" />
+            <MiniKpi label="Inventory FVM" value={formatUsd(me.inventory_fvm_cents)} />
             <MiniKpi
               label="Liabilities"
               value={formatUsd(me.debt_cents)}
@@ -78,21 +74,22 @@ export function OverviewHero({
         <KpiCard
           icon={<PieIcon className="size-4" aria-hidden />}
           label="Inventory value (FVM)"
-          value={formatUsd(inventoryValue || me.inventory_fvm_cents)}
-          caption={`${inventory?.instance_count ?? items.filter((i) => i.kind === 'instance').length} instances · ${inventory?.stack_count ?? items.filter((i) => i.kind === 'stack').length} stacks`}
+          value={formatUsd(me.inventory_fvm_cents)}
+          caption={`${inventory?.instance_count ?? items.filter((i) => i.kind === 'instance').length} instances · ${inventory?.stack_count ?? items.filter((i) => i.kind === 'stack').length} stacks · cost basis ${formatUsd(me.inventory_cost_basis_cents)}`}
         />
         <KpiCard
           icon={<TrendingUp className="size-4" aria-hidden />}
           label="Unrealized P&L"
-          value={formatSignedUsd(unrealized)}
-          tone={unrealized >= 0 ? 'profit' : 'loss'}
-          caption="Inventory marks vs cost basis"
+          value={formatSignedUsd(me.unrealized_pnl_cents)}
+          tone={me.unrealized_pnl_cents >= 0 ? 'profit' : 'loss'}
+          caption="Live inventory marks vs cost basis"
         />
         <KpiCard
           icon={<BarChart3 className="size-4" aria-hidden />}
           label="Realized P&L"
-          value="—"
-          caption="Not exposed by v1 portfolio read API"
+          value={formatSignedUsd(me.realized_profit_cents)}
+          tone={me.realized_profit_cents >= 0 ? 'profit' : 'loss'}
+          caption="Lifetime realized trading P&L"
         />
         <KpiCard
           icon={<Wallet className="size-4" aria-hidden />}

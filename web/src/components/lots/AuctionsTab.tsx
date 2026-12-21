@@ -173,7 +173,7 @@ export function AuctionsTab({
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
                   filter === item.id
-                    ? 'border-cyan/45 bg-cyan/12 text-cyan'
+                    ? 'border-lavender-dim/45 bg-lavender-dim/12 text-lavender-dim'
                     : 'border-line bg-white/3 text-text2 hover:border-line-strong hover:text-text',
                 )}
               >
@@ -255,7 +255,7 @@ export function AuctionsTab({
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    {own && <Badge tone="gold">Your lot</Badge>}
+                    {own && <Badge tone="lavender">Your lot</Badge>}
                     <Button
                       variant={lot.watching ? 'secondary' : 'ghost'}
                       size="xs"
@@ -283,7 +283,7 @@ export function AuctionsTab({
                     <Badge tone="outline">Reserve {formatUsd(lot.reserve_price_cents)}</Badge>
                   )}
                   {lot.buy_now_cents != null ? (
-                    <Badge tone="gold">Buy now {formatUsd(lot.buy_now_cents)}</Badge>
+                    <Badge tone="lavender">Buy now {formatUsd(lot.buy_now_cents)}</Badge>
                   ) : (
                     <Badge tone="outline">No buy now</Badge>
                   )}
@@ -297,7 +297,7 @@ export function AuctionsTab({
                     <p className="text-[9px] tracking-wide text-text3 uppercase">
                       {lot.bid_count > 0 ? 'Current bid' : 'Start price'}
                     </p>
-                    <p className="num mt-0.5 text-sm font-semibold text-cyan">{formatUsd(currentBid)}</p>
+                    <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">{formatUsd(currentBid)}</p>
                     <p className="num mt-0.5 text-[10px] text-text3">
                       min bid {formatUsd(minNextBidCents(lot))}
                     </p>
@@ -402,7 +402,7 @@ function AuctionHighlights({
             >
               <ItemImage image={detail?.image} alt={detail?.name ?? item.sku} className="size-full p-1" />
               {item.qty > 1 && (
-                <span className="num absolute right-0.5 bottom-0.5 rounded bg-black/75 px-1 text-[9px] font-bold text-gold">
+                <span className="num absolute right-0.5 bottom-0.5 rounded bg-black/75 px-1 text-[9px] font-bold text-lavender">
                   ×{item.qty}
                 </span>
               )}

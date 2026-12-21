@@ -52,7 +52,7 @@ export function OnboardingModal({
             <div>
               <p className="micro-label text-lavender-dim">Welcome to VAULT730</p>
               <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">
-                {profileName}, the world is already <span className="text-gradient-cyan">live</span>.
+                {profileName}, the world is already <span className="text-gradient-brand">live</span>.
               </h2>
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-text2">
                 Trade real CS2 skins against a real order book, shop the VAULT730 storefront and
@@ -66,7 +66,7 @@ export function OnboardingModal({
         <div className="grid gap-3 md:grid-cols-3">
           <InfoCard
             icon={<Wallet className="size-4" />}
-            tone="cyan"
+            tone="lavender-dim"
             title="Two separate balances"
             text={
               <>
@@ -78,7 +78,7 @@ export function OnboardingModal({
           />
           <InfoCard
             icon={<Clock3 className="size-4" />}
-            tone="gold"
+            tone="lavender"
             title="One living world clock"
             text={
               <>
@@ -90,7 +90,7 @@ export function OnboardingModal({
           />
           <InfoCard
             icon={<ShieldCheck className="size-4" />}
-            tone="cyan"
+            tone="lavender-dim"
             title="Server-authoritative"
             text={
               <>
@@ -122,13 +122,13 @@ function InfoCard({
   icon: ReactNode
   title: string
   text: ReactNode
-  tone: 'cyan' | 'gold'
+  tone: 'lavender-dim' | 'lavender'
 }) {
   return (
     <div className="rounded-card border border-line bg-raised/40 p-3.5">
       <div
         className={`mb-2 flex size-8 items-center justify-center rounded-[9px] border ${
-          tone === 'cyan'
+          tone === 'lavender-dim'
             ? 'border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim'
             : 'border-purple/35 bg-purple/15 text-lavender-dim'
         }`}

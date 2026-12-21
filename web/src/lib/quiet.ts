@@ -21,7 +21,7 @@ export function quietArchetypeLabel(archetype: string): string {
 
 export interface ExposureBand {
   label: string
-  tone: 'profit' | 'cyan' | 'gold' | 'warn' | 'loss'
+  tone: 'profit' | 'lavender-dim' | 'lavender' | 'warn' | 'loss'
   description: string
 }
 
@@ -50,7 +50,7 @@ export function exposureBand(exposure: number, coolingThreshold = 85): ExposureB
   if (exposure >= 15) {
     return {
       label: 'Guarded',
-      tone: 'gold',
+      tone: 'lavender',
       description: 'Moderate exposure: quiet trades stay anonymous, leaks read as rumors.',
     }
   }
@@ -63,7 +63,7 @@ export function exposureBand(exposure: number, coolingThreshold = 85): ExposureB
 
 export interface LeakRisk {
   label: string
-  tone: 'profit' | 'cyan' | 'gold' | 'warn' | 'loss'
+  tone: 'profit' | 'lavender-dim' | 'lavender' | 'warn' | 'loss'
   percentLabel: string
 }
 
@@ -74,10 +74,10 @@ export function leakRiskIndicator(leakChanceBps: number): LeakRisk {
     return { label: 'Minimal', tone: 'profit', percentLabel }
   }
   if (leakChanceBps <= 400) {
-    return { label: 'Low', tone: 'cyan', percentLabel }
+    return { label: 'Low', tone: 'lavender-dim', percentLabel }
   }
   if (leakChanceBps <= 1_000) {
-    return { label: 'Moderate', tone: 'gold', percentLabel }
+    return { label: 'Moderate', tone: 'lavender', percentLabel }
   }
   if (leakChanceBps <= 2_500) {
     return { label: 'Elevated', tone: 'warn', percentLabel }
@@ -117,7 +117,7 @@ export function quietPctLabel(bps: number): string {
 
 export function quietDecisionMeta(decision: string): {
   label: string
-  tone: 'profit' | 'gold' | 'loss'
+  tone: 'profit' | 'lavender' | 'loss'
   note: string
 } {
   switch (decision) {
@@ -130,7 +130,7 @@ export function quietDecisionMeta(decision: string): {
     case 'counter':
       return {
         label: 'Counterparty will counter',
-        tone: 'gold',
+        tone: 'lavender',
         note: 'They will request an adjusted Vault top-up before settling.',
       }
     default:
@@ -163,14 +163,14 @@ export function quietDealStatusLabel(status: string): string {
   }
 }
 
-export function quietDealStatusTone(status: string): 'profit' | 'cyan' | 'gold' | 'loss' | 'neutral' | 'outline' {
+export function quietDealStatusTone(status: string): 'profit' | 'lavender-dim' | 'lavender' | 'loss' | 'neutral' | 'outline' {
   switch (status) {
     case 'settled':
       return 'profit'
     case 'pending_profile':
-      return 'cyan'
+      return 'lavender-dim'
     case 'countered':
-      return 'gold'
+      return 'lavender'
     case 'pending_partner':
       return 'neutral'
     case 'declined':

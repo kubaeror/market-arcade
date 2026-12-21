@@ -78,7 +78,7 @@ export function ItemPicker({
                 key={item.id}
                 className={cn(
                   'rounded-[10px] border bg-bg/50 transition-colors',
-                  rowSelected ? 'border-cyan/40 bg-cyan/6' : 'border-line hover:border-line-strong',
+                  rowSelected ? 'border-lavender-dim/40 bg-lavender-dim/6' : 'border-line hover:border-line-strong',
                 )}
               >
                 <div className="flex items-center gap-2.5 p-2">
@@ -90,13 +90,13 @@ export function ItemPicker({
                       onClick={() => onChange(toggleSelectionInstance(selection, instanceId))}
                       className={cn(
                         'relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border',
-                        selectedInstance ? 'border-cyan' : 'border-line',
+                        selectedInstance ? 'border-lavender-dim' : 'border-line',
                       )}
                       style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #16141d 80%)` }}
                     >
                       <ItemImage image={item.image} alt={item.name} className="size-full p-1" />
                       {selectedInstance && (
-                        <span className="absolute inset-0 flex items-center justify-center bg-cyan/35">
+                        <span className="absolute inset-0 flex items-center justify-center bg-lavender-dim/35">
                           <Check className="size-4 text-white" aria-hidden />
                         </span>
                       )}

@@ -272,7 +272,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                           onClick={() => setSelection(toggleSelectionInstance(selection, id))}
                           className={cn(
                             'flex w-full items-center justify-between gap-3 rounded-[10px] border p-2.5 text-left transition-colors',
-                            selected ? 'border-cyan/40 bg-cyan/6' : 'border-line bg-bg/40 hover:border-line-strong',
+                            selected ? 'border-lavender-dim/40 bg-lavender-dim/6' : 'border-line bg-bg/40 hover:border-line-strong',
                           )}
                         >
                           <div className="min-w-0">
@@ -285,7 +285,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>
                           </div>
-                          <Badge tone={selected ? 'cyan' : 'outline'}>{selected ? 'Selected' : 'Select'}</Badge>
+                          <Badge tone={selected ? 'lavender-dim' : 'outline'}>{selected ? 'Selected' : 'Select'}</Badge>
                         </button>
                       )
                     }
@@ -302,7 +302,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                               Stackable · {match.qty} matching of {item?.qty ?? match.qty} owned
                             </p>
                           </div>
-                          <Badge tone={selectedQty > 0 ? 'cyan' : 'outline'}>×{formatQty(selectedQty)}</Badge>
+                          <Badge tone={selectedQty > 0 ? 'lavender-dim' : 'outline'}>×{formatQty(selectedQty)}</Badge>
                         </div>
                         <div className="mt-2 flex justify-end">
                           <QuantityStepper
@@ -326,7 +326,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
             <div className="rounded-xl border border-line bg-bg/50 p-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-text3">Estimated payout (server finalizes)</span>
-                <span className="num font-semibold text-gold">{formatUsd(estimatedPayoutCents)}</span>
+                <span className="num font-semibold text-lavender">{formatUsd(estimatedPayoutCents)}</span>
               </div>
               <div className="mt-1 flex items-center justify-between text-[11px] text-text3">
                 <span>Deposit: your Vault Balance · no seller commission in v1</span>
@@ -377,7 +377,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
           </div>
           <div className="flex justify-between border-t border-line pt-1">
             <span>Escrow payout to Vault Balance</span>
-            <span className="num font-semibold text-gold">{formatUsd(estimatedPayoutCents)}</span>
+            <span className="num font-semibold text-lavender">{formatUsd(estimatedPayoutCents)}</span>
           </div>
           {submitError != null && <InlineError error={submitError} />}
         </div>

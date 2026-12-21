@@ -9,12 +9,10 @@ import { useInventoryActions } from '../../hooks/useInventoryActions'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
 import {
   applyInventoryChips,
   buildInventoryTiles,
   summarizeInventory,
-  uniqueEscrowOrderIds,
 } from '../../lib/inventory'
 import {
   DEFAULT_INVENTORY_FILTERS,
@@ -23,21 +21,15 @@ import {
   parseInventoryFilters,
   type InventoryViewFilters,
 } from '../../lib/inventoryFilters'
-import { AutoFileRulesPanel } from '../../components/inventory/AutoFileRulesPanel'
-import { BulkMarketLinksModal } from '../../components/inventory/BulkMarketLinksModal'
-import { CuratorCertifyModal } from '../../components/inventory/CuratorCertifyModal'
-import { InstanceDetailDrawer } from '../../components/inventory/InstanceDetailDrawer'
 import { InventoryBulkBar } from '../../components/inventory/InventoryBulkBar'
 import { InventoryControls } from '../../components/inventory/InventoryControls'
-import { InventoryFilterDrawer } from '../../components/inventory/InventoryFilterDrawer'
+import { InventoryGroupedSections } from '../../components/inventory/InventoryGroupedSections'
+import { InventoryPageHeader } from '../../components/inventory/InventoryPageHeader'
+import { InventoryModals } from '../../components/inventory/InventoryModals'
 import { InventorySummaryCards } from '../../components/inventory/InventorySummaryCards'
 import { InventoryTileGrid } from '../../components/inventory/InventoryTiles'
 import { LockerSidebar } from '../../components/inventory/Lockers'
-import { MoveToLockerModal } from '../../components/inventory/MoveToLockerModal'
-import { StickerCraftModal } from '../../components/inventory/StickerCraftModal'
-import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
 import { Button } from '../../components/ui/Button'
-import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 
@@ -235,41 +227,13 @@ export function InventoryPage() {
 
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-2xl font-bold tracking-tight text-text">Inventory</h1>
-            <span className="rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-gold uppercase">
-              Stacks · instances · lockers
-            </span>
-            {inventoryQuery.isFetching && (
-              <span className="text-[11px] text-text3">Syncing valuations…</span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-text2">
-            {data ? (
-              <>
-                <span className="num font-semibold text-text">{filteredEntries.length}</span> entr
-                {filteredEntries.length === 1 ? 'y' : 'ies'} shown ·{' '}
-                <span className="num">{summary.totalUnits}</span> units · FVM{' '}
-                <span className="num text-gold">{formatUsd(summary.totalValueCents)}</span>
-                {filters.lockerId && (
-                  <>
-                    {' '}
-                    · locker{' '}
-                    <span className="text-text2">
-                      {data.lockers?.find((locker) => locker.id === filters.lockerId)?.name ??
-                        filters.lockerId}
-                    </span>
-                  </>
-                )}
-              </>
-            ) : (
-              'Every stack, bundle and unique instance you own — grouped, sortable and ready for vault, market and crafting actions.'
-            )}
-          </p>
-        </div>
-      </div>
+      <InventoryPageHeader
+        data={data}
+        filters={filters}
+        filteredCount={filteredEntries.length}
+        summary={summary}
+        fetching={inventoryQuery.isFetching}
+      />
 
       <InventorySummaryCards summary={summary} />
 
@@ -372,37 +336,16 @@ export function InventoryPage() {
                   worldTimeMs={worldTimeMs}
                 />
               ) : (
-                groupedSections.map((section) => {
-                  const tiles = buildInventoryTiles(section.entries, false)
-                  const sectionUnits = section.entries.reduce((sum, entry) => sum + entry.qty, 0)
-                  const sectionValue = section.entries.reduce((sum, entry) => sum + entry.value_cents, 0)
-                  return (
-                    <section key={section.key} className="space-y-2">
-                      <header className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-surface/60 px-3 py-2">
-                        <h2 className="font-display text-sm font-semibold text-text">
-                          {section.label}
-                          <span className="num ml-2 text-[11px] font-normal text-text3">
-                            {section.entries.length} entr
-                            {section.entries.length === 1 ? 'y' : 'ies'} · {sectionUnits} units
-                          </span>
-                        </h2>
-                        <span className="num text-[11px] text-gold">
-                          {formatUsd(sectionValue)}
-                        </span>
-                      </header>
-                      <InventoryTileGrid
-                        tiles={tiles}
-                        layout={filters.view}
-                        selectMode={selectMode}
-                        selectedIds={selectedIds}
-                        onToggleEntry={toggleEntry}
-                        onToggleTile={toggleTile}
-                        onOpenEntry={setDetailEntry}
-                        worldTimeMs={worldTimeMs}
-                      />
-                    </section>
-                  )
-                })
+                <InventoryGroupedSections
+                  sections={groupedSections}
+                  view={filters.view}
+                  selectMode={selectMode}
+                  selectedIds={selectedIds}
+                  onToggleEntry={toggleEntry}
+                  onToggleTile={toggleTile}
+                  onOpenEntry={setDetailEntry}
+                  worldTimeMs={worldTimeMs}
+                />
               )}
             </div>
           )}
@@ -452,78 +395,44 @@ export function InventoryPage() {
         </div>
       </div>
 
-      <InventoryFilterDrawer
-        open={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
+      <InventoryModals
+        filtersOpen={filtersOpen}
+        onCloseFilters={() => setFiltersOpen(false)}
         filters={filters}
         categories={categories}
-        onChange={updateFilters}
-      />
-
-      <InstanceDetailDrawer
-        open={detailEntry != null}
-        entry={detailEntry}
-        lockers={(data?.lockers ?? []).map((locker) => ({ id: locker.id, name: locker.name }))}
-        worldTimeMs={worldTimeMs}
-        onClose={() => setDetailEntry(null)}
-        onSell={openSellFromDrawer}
-        onMove={openMoveFromDrawer}
-        onApplySticker={openStickerFromDrawer}
-        onCertify={openCertifyFromDrawer}
-      />
-
-      <SellToVaultModal
-        open={sellOpen}
-        onClose={() => setSellOpen(false)}
-        candidates={sellCandidates}
-        initialSelection={sellInitial}
-        worldTimeMs={worldTimeMs}
-      />
-
-      <MoveToLockerModal
-        open={moveOpen}
-        onClose={() => setMoveOpen(false)}
-        sources={moveSources}
+        onFiltersChange={updateFilters}
+        detailEntry={detailEntry}
+        onCloseDetail={() => setDetailEntry(null)}
         lockers={data?.lockers ?? []}
-      />
-
-      <StickerCraftModal
-        open={stickerOpen}
-        onClose={() => setStickerOpen(false)}
-        instance={stickerEntry}
-      />
-
-      <CuratorCertifyModal
-        open={certifyOpen}
-        onClose={() => setCertifyOpen(false)}
-        instance={certifyEntry}
-      />
-
-      <AutoFileRulesPanel
-        open={rulesOpen}
-        onClose={() => setRulesOpen(false)}
-        categories={categories}
-        lockers={data?.lockers ?? []}
-        inventoryItems={items}
-      />
-
-      <BulkMarketLinksModal
-        open={bulkLinksOpen}
-        onClose={() => setBulkLinksOpen(false)}
-        entries={bulkLinks.entries}
-        title={bulkLinks.title}
-        description={bulkLinks.description}
-      />
-
-      <ConfirmDialog
-        open={cancelOpen}
-        onClose={() => setCancelOpen(false)}
-        onConfirm={() => void confirmCancelOrders()}
-        title="Cancel open orders?"
-        description={`Cancel ${uniqueEscrowOrderIds(cancelEntries).length} order(s) and release their escrowed cash/items. Any remaining unfilled quantity returns to your inventory.`}
-        confirmLabel="Cancel orders"
-        variant="danger"
-        loading={cancelling}
+        worldTimeMs={worldTimeMs}
+        onSellFromDrawer={openSellFromDrawer}
+        onMoveFromDrawer={openMoveFromDrawer}
+        onStickerFromDrawer={openStickerFromDrawer}
+        onCertifyFromDrawer={openCertifyFromDrawer}
+        sellOpen={sellOpen}
+        onCloseSell={() => setSellOpen(false)}
+        sellCandidates={sellCandidates}
+        sellInitial={sellInitial}
+        moveOpen={moveOpen}
+        onCloseMove={() => setMoveOpen(false)}
+        moveSources={moveSources}
+        stickerOpen={stickerOpen}
+        onCloseSticker={() => setStickerOpen(false)}
+        stickerEntry={stickerEntry}
+        certifyOpen={certifyOpen}
+        onCloseCertify={() => setCertifyOpen(false)}
+        certifyEntry={certifyEntry}
+        rulesOpen={rulesOpen}
+        onCloseRules={() => setRulesOpen(false)}
+        items={items}
+        bulkLinksOpen={bulkLinksOpen}
+        onCloseBulkLinks={() => setBulkLinksOpen(false)}
+        bulkLinks={bulkLinks}
+        cancelOpen={cancelOpen}
+        onCloseCancel={() => setCancelOpen(false)}
+        onConfirmCancelOrders={() => void confirmCancelOrders()}
+        cancelEntries={cancelEntries}
+        cancelling={cancelling}
       />
     </div>
   )

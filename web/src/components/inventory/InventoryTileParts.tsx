@@ -118,7 +118,7 @@ export function SelectCheckbox({
       aria-label={label}
       onClick={(event) => event.stopPropagation()}
       onChange={onChange}
-      className="size-4 accent-gold"
+      className="size-4 accent-lavender"
     />
   )
 }
@@ -147,7 +147,7 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
 }
 
 export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; compact?: boolean }) {
-  const badges: Array<{ key: string; tone: 'gold' | 'cyan' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
+  const badges: Array<{ key: string; tone: 'lavender' | 'lavender-dim' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
   if (entry.status === 'listed') {
     badges.push({ key: 'listed', tone: 'info', label: 'Listed' })
   }
@@ -162,13 +162,13 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
       icon: ShieldCheck,
     })
   } else if (entry.provenance_eligible && entry.kind === 'instance') {
-    badges.push({ key: 'pedigree', tone: 'cyan', label: 'Pedigree', icon: ShieldCheck })
+    badges.push({ key: 'pedigree', tone: 'lavender-dim', label: 'Pedigree', icon: ShieldCheck })
   }
   if (entry.is_container) {
     const opens = entry.container_opens_available ?? 0
     badges.push({
       key: 'container',
-      tone: opens > 0 ? 'gold' : 'loss',
+      tone: opens > 0 ? 'lavender' : 'loss',
       label: opens > 0 ? `Container · ${opens} open${opens === 1 ? '' : 's'}` : 'Container · need keys',
       icon: Package,
     })

@@ -68,15 +68,15 @@ export function QuestTracker() {
         data-testid="quest-tracker"
       >
         {open ? (
-          <div className="overflow-hidden rounded-2xl border border-gold/30 bg-[#10151cf5] shadow-pop backdrop-blur">
-            <header className="flex items-center justify-between gap-2 border-b border-line bg-gold/[0.06] px-3 py-2">
+          <div className="overflow-hidden rounded-2xl border border-lavender/30 bg-[#10151cf5] shadow-pop backdrop-blur">
+            <header className="flex items-center justify-between gap-2 border-b border-line bg-lavender/[0.06] px-3 py-2">
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 aria-label="Collapse quest tracker"
               >
-                <span className="flex size-7 items-center justify-center rounded-lg border border-gold/35 bg-gold/12 text-gold">
+                <span className="flex size-7 items-center justify-center rounded-lg border border-lavender/35 bg-lavender/12 text-lavender">
                   <ScrollText className="size-3.5" aria-hidden />
                 </span>
                 <span className="min-w-0">
@@ -111,7 +111,7 @@ export function QuestTracker() {
                         <p className="flex flex-wrap items-center gap-1.5">
                           <Link
                             to="/quests"
-                            className="truncate font-display text-[11px] font-semibold text-text hover:text-gold"
+                            className="truncate font-display text-[11px] font-semibold text-text hover:text-lavender"
                           >
                             {quest.title}
                           </Link>
@@ -177,9 +177,9 @@ export function QuestTracker() {
             </ul>
             <div className="flex items-center justify-between border-t border-line px-3 py-1.5 text-[10px] text-text3">
               <span className="inline-flex items-center gap-1">
-                <Pin className="size-3 text-gold" aria-hidden /> Pinned quests persist on the server
+                <Pin className="size-3 text-lavender" aria-hidden /> Pinned quests persist on the server
               </span>
-              <Link to="/quests" className="font-semibold text-cyan hover:underline">
+              <Link to="/quests" className="font-semibold text-lavender-dim hover:underline">
                 Open Quests
               </Link>
             </div>
@@ -189,11 +189,11 @@ export function QuestTracker() {
             type="button"
             onClick={() => setOpen(true)}
             className={cn(
-              'flex items-center gap-2 rounded-full border border-gold/35 bg-[#10151cf0] px-3 py-2 text-xs font-semibold text-text shadow-pop backdrop-blur transition-colors hover:border-gold/60',
+              'flex items-center gap-2 rounded-full border border-lavender/35 bg-[#10151cf0] px-3 py-2 text-xs font-semibold text-text shadow-pop backdrop-blur transition-colors hover:border-lavender/60',
             )}
             aria-label="Expand quest tracker"
           >
-            <ScrollText className="size-4 text-gold" aria-hidden />
+            <ScrollText className="size-4 text-lavender" aria-hidden />
             Quest tracker
             <span className="num text-[10px] text-text3">{tracked.length}</span>
             {readyCount > 0 && <Badge tone="profit" className="px-1.5 py-0 text-[9px]">{readyCount} ready</Badge>}

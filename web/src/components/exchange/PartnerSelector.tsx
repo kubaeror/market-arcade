@@ -33,7 +33,7 @@ export function PartnerSelectorPanel({
         title="Choose a partner"
         subtitle="Every partner has its own inventory, valuation model and finite Vault Balance."
         icon={<ArrowLeftRight className="size-4" />}
-        tone="cyan"
+        tone="lavender-dim"
       >
         {loading ? (
           <p className="text-xs text-text3">Loading partners…</p>
@@ -116,7 +116,7 @@ function PartnerSelectorCard({
       className={cn(
         'flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-all',
         selected
-          ? 'border-gold/50 bg-gold/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
+          ? 'border-lavender/50 bg-lavender/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
           : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
         !unlocked && 'cursor-not-allowed opacity-55',
       )}
@@ -140,11 +140,11 @@ function PartnerSelectorCard({
               <Lock className="size-2.5" aria-hidden /> Locked — meet in Network
             </Badge>
           ) : contact ? (
-            <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
               Trust L{contact.level}
             </Badge>
           ) : (
-            <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
               {partner.inventory_positions} positions
             </Badge>
           )}

@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BarChart3, Building2, FileText, Gauge, RefreshCw } from 'lucide-react'
 
-import type { ConsensusSnapshot, MarketItemDetail } from '../../api/types'
 import {
   useConsensusAll,
   useFirmReports,
@@ -10,24 +9,21 @@ import {
 } from '../../hooks/newsQueries'
 import { useInventory, useWatchlist } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
-import { cn } from '../../lib/cn'
 import {
   formatDateTime,
   formatPercentBps,
   formatSignedUsd,
-  formatUsd,
   formatWorldTime,
   humanizeKey,
 } from '../../lib/format'
 import { Badge } from '../ui/Badge'
+import { ConsensusRow, SentimentRow } from './AnalystConsensusRow'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
-import { ProgressBar } from '../ui/ProgressBar'
 import { SearchInput } from '../ui/SearchInput'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
-import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
-import { ChangeBadge } from '../ui/Usd'
+import { Table, TBody, TH, THead, TR } from '../ui/Table'
 
 export function AnalystTab() {
   const consensusQuery = useConsensusAll(true)
@@ -94,7 +90,7 @@ export function AnalystTab() {
                 : 'Median 7-day targets, ranges, bullish share and confidence from bot analyst models'
             }
             icon={<BarChart3 className="size-4" aria-hidden />}
-            tone="cyan"
+            tone="lavender-dim"
             action={
               <label className="flex items-center gap-1.5 text-[11px] text-text2">
                 <input
@@ -102,7 +98,7 @@ export function AnalystTab() {
                   checked={showAll || focusSkus.size === 0}
                   disabled={focusSkus.size === 0}
                   onChange={(event) => setShowAll(event.target.checked)}
-                  className="size-3.5 accent-cyan"
+                  className="size-3.5 accent-lavender-dim"
                 />
                 Show all SKUs
               </label>
@@ -228,7 +224,7 @@ export function AnalystTab() {
                         <span className="font-display text-sm font-semibold text-text">
                           {report.firm_name}
                         </span>
-                        <Badge tone="gold">Gazette #{report.issue_number}</Badge>
+                        <Badge tone="lavender">Gazette #{report.issue_number}</Badge>
                         <span className="num text-[10px] text-text3">
                           {formatWorldTime(report.published_at_ms)}
                         </span>
@@ -254,7 +250,7 @@ export function AnalystTab() {
                           <Link
                             key={sku}
                             to={`/market/${encodeURIComponent(sku)}`}
-                            className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] text-cyan hover:border-cyan/40"
+                            className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] text-lavender-dim hover:border-lavender-dim/40"
                           >
                             {sku}
                           </Link>
@@ -273,7 +269,7 @@ export function AnalystTab() {
             title="Sentiment Poll"
             subtitle="Daily bot sentiment split"
             icon={<Gauge className="size-4" aria-hidden />}
-            tone="gold"
+            tone="lavender"
           >
             {sentimentQuery.isLoading && !sentiment ? (
               <SkeletonRows rows={4} />
@@ -295,7 +291,7 @@ export function AnalystTab() {
                 <div className="space-y-2">
                   <SentimentRow label="Bullish" bps={sentiment.bullish_bps} tone="profit" />
                   <SentimentRow label="Bearish" bps={sentiment.bearish_bps} tone="loss" />
-                  <SentimentRow label="Neutral" bps={sentiment.neutral_bps} tone="cyan" />
+                  <SentimentRow label="Neutral" bps={sentiment.neutral_bps} tone="lavender-dim" />
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-1 text-center">
                   <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
@@ -361,107 +357,6 @@ export function AnalystTab() {
           </Panel>
         </div>
       </div>
-    </div>
-  )
-}
-
-function ConsensusRow({
-  row,
-  detail,
-  isFocus,
-}: {
-  row: ConsensusSnapshot
-  detail: MarketItemDetail | undefined
-  isFocus: boolean
-}) {
-  const demand = detail?.demand
-  return (
-    <TR className={cn(isFocus && 'bg-cyan/[0.04]')}>
-      <TD>
-        <Link
-          to={`/market/${encodeURIComponent(row.sku)}`}
-          className="block max-w-[210px] truncate text-xs font-medium text-text hover:text-cyan"
-          title={row.sku}
-        >
-          {detail?.name ?? row.sku}
-        </Link>
-        <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] text-text3">
-          <span className="num">{row.sku}</span>
-          {isFocus && (
-            <Badge tone="cyan" className="px-1 py-0 text-[8px]">
-              focus
-            </Badge>
-          )}
-          {row.analyst_count > 0 && <span>· {row.analyst_count} analysts</span>}
-        </div>
-      </TD>
-      <TD className="num text-right">{formatUsd(row.current_price_cents)}</TD>
-      <TD className="num text-right font-semibold text-text">
-        {formatUsd(row.median_target_cents)}
-      </TD>
-      <TD className="num text-right text-[11px] text-text2">
-        {formatUsd(row.low_target_cents)} – {formatUsd(row.high_target_cents)}
-      </TD>
-      <TD className="text-right">
-        <ChangeBadge bps={row.expected_change_bps} />
-      </TD>
-      <TD className="text-right">
-        <span className="num text-[11px] text-profit">{(row.bullish_bps / 100).toFixed(0)}%</span>
-        <span className="num ml-1 text-[10px] text-text3">
-          / {(row.bearish_bps / 100).toFixed(0)}%
-        </span>
-      </TD>
-      <TD className="text-right">
-        <div className="ml-auto flex w-20 flex-col items-end gap-0.5">
-          <span className="num text-[11px] text-text2">
-            {(row.confidence_bps / 100).toFixed(0)}%
-          </span>
-          <ProgressBar
-            value={row.confidence_bps}
-            max={10_000}
-            tone="cyan"
-            size="xs"
-            className="w-full"
-          />
-        </div>
-      </TD>
-      <TD>
-        {demand ? (
-          <Badge
-            tone={
-              demand.label === 'heating'
-                ? 'warn'
-                : demand.label === 'cooling'
-                  ? 'info'
-                  : 'neutral'
-            }
-          >
-            {humanizeKey(demand.label)}
-          </Badge>
-        ) : (
-          <span className="text-[10px] text-text3">—</span>
-        )}
-      </TD>
-    </TR>
-  )
-}
-
-function SentimentRow({
-  label,
-  bps,
-  tone,
-}: {
-  label: string
-  bps: number
-  tone: 'profit' | 'loss' | 'cyan'
-}) {
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-text2">{label}</span>
-        <span className="num text-text3">{formatPercentBps(bps, { signed: false, decimals: 1 })}</span>
-      </div>
-      <ProgressBar value={bps} max={10_000} tone={tone} size="sm" />
     </div>
   )
 }

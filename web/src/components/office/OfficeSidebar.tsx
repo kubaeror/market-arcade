@@ -62,7 +62,7 @@ function ItemCard({
         'w-full rounded-card border p-2.5 text-left transition-colors',
         item.unlocked
           ? active
-            ? 'border-cyan/50 bg-cyan/[0.07]'
+            ? 'border-lavender-dim/50 bg-lavender-dim/[0.07]'
             : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.03]'
           : 'cursor-not-allowed border-line/60 bg-bg/20 opacity-70',
       )}
@@ -154,7 +154,7 @@ export function OfficeSidebar({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge tone={selectedSlot ? 'cyan' : 'neutral'} mono>
+            <Badge tone={selectedSlot ? 'lavender-dim' : 'neutral'} mono>
               {selectedSlotLabel}
             </Badge>
             <button
@@ -204,7 +204,7 @@ export function OfficeSidebar({
                     'rounded-card border p-2.5 text-left transition-colors',
                     theme.unlocked
                       ? active
-                        ? 'border-gold/50 bg-gold/[0.06]'
+                        ? 'border-lavender/50 bg-lavender/[0.06]'
                         : 'border-line bg-bg/40 hover:border-line-strong'
                       : 'cursor-not-allowed border-line/60 bg-bg/20 opacity-70',
                   )}
@@ -220,7 +220,7 @@ export function OfficeSidebar({
                     </p>
                     {theme.unlocked ? (
                       active ? (
-                        <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
                           Active
                         </Badge>
                       ) : (
@@ -327,7 +327,7 @@ export function OfficeSidebar({
                 <h3 className="text-[10px] font-semibold tracking-[0.12em] text-text3 uppercase">
                   Showcase inventory {activeDisplaySlot != null ? `· placing into display slot ${activeDisplaySlot + 1}` : ''}
                 </h3>
-                <Badge tone="cyan" className="gap-1">
+                <Badge tone="lavender-dim" className="gap-1">
                   <Sparkles className="size-2.5" aria-hidden /> {inventoryItems.length} owned
                 </Badge>
               </div>
@@ -357,7 +357,7 @@ export function OfficeSidebar({
                           className={cn(
                             'flex w-full items-center gap-2.5 rounded-card border p-2 text-left transition-colors',
                             active
-                              ? 'border-cyan/45 bg-cyan/[0.06]'
+                              ? 'border-lavender-dim/45 bg-lavender-dim/[0.06]'
                               : 'border-line bg-bg/40 hover:border-line-strong',
                           )}
                         >

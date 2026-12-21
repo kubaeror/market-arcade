@@ -67,7 +67,7 @@ export function InventoryBundleCard({
       className={cn(
         'group card-surface relative overflow-hidden p-2.5 transition-all duration-150 hover:border-line-strong',
         layout === 'list' && 'sm:col-span-full',
-        someSelected && 'border-gold/45 ring-1 ring-gold/25',
+        someSelected && 'border-lavender/45 ring-1 ring-lavender/25',
       )}
       data-testid="inventory-tile"
       data-kind="bundle"
@@ -77,7 +77,7 @@ export function InventoryBundleCard({
         <button
           type="button"
           onClick={() => setExpanded((value) => !value)}
-          className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-gold"
+          className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-lavender"
           aria-label={`${expanded ? 'Collapse' : 'Expand'} ${first.name} bundle of ${tile.qty}`}
           aria-expanded={expanded}
         />
@@ -117,7 +117,7 @@ export function InventoryBundleCard({
             </div>
             <span
               className={cn(
-                'num pointer-events-none absolute z-20 rounded-md border border-gold/50 bg-black/75 px-1.5 py-0.5 text-[11px] font-bold text-gold shadow-sm',
+                'num pointer-events-none absolute z-20 rounded-md border border-lavender/50 bg-black/75 px-1.5 py-0.5 text-[11px] font-bold text-lavender shadow-sm',
                 selectMode ? 'top-9 right-2' : 'top-2 right-2',
               )}
             >
@@ -144,7 +144,7 @@ export function InventoryBundleCard({
               <h3 className="line-clamp-2 min-w-0 font-display text-[13px] leading-snug font-semibold text-text">
                 {first.name}
               </h3>
-              <span className="num shrink-0 rounded border border-gold/30 bg-gold/10 px-1.5 py-0.5 text-[10px] font-semibold text-gold">
+              <span className="num shrink-0 rounded border border-lavender/30 bg-lavender/10 px-1.5 py-0.5 text-[10px] font-semibold text-lavender">
                 ×{formatQty(tile.qty)}
               </span>
             </div>
@@ -165,7 +165,7 @@ export function InventoryBundleCard({
                 </Badge>
               )}
               {first.provenance_eligible && certifiedCount === 0 && (
-                <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">
+                <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
                   <ShieldCheck className="size-2.5" aria-hidden /> Pedigree eligible
                 </Badge>
               )}
@@ -199,7 +199,7 @@ export function InventoryBundleCard({
                   type="button"
                   onClick={() => setExpanded((value) => !value)}
                   aria-expanded={expanded}
-                  className="relative z-20 inline-flex items-center gap-1 rounded-lg border border-line bg-raised/70 px-2 py-1 text-[11px] font-medium text-text2 transition-colors hover:border-gold/40 hover:text-gold"
+                  className="relative z-20 inline-flex items-center gap-1 rounded-lg border border-line bg-raised/70 px-2 py-1 text-[11px] font-medium text-text2 transition-colors hover:border-lavender/40 hover:text-lavender"
                 >
                   {expanded ? (
                     <>
@@ -229,8 +229,8 @@ export function InventoryBundleCard({
               <div
                 key={entry.id}
                 className={cn(
-                  'relative flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition-colors hover:border-gold/35 hover:bg-white/[0.025]',
-                  selected ? 'border-gold/40 bg-gold/[0.04]' : 'border-line/80 bg-bg/40',
+                  'relative flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition-colors hover:border-lavender/35 hover:bg-white/[0.025]',
+                  selected ? 'border-lavender/40 bg-lavender/[0.04]' : 'border-line/80 bg-bg/40',
                 )}
                 data-testid="bundle-instance-row"
                 data-instance-id={entry.instance_id ?? entry.id}
@@ -238,7 +238,7 @@ export function InventoryBundleCard({
                 <button
                   type="button"
                   onClick={() => onOpenEntry(entry)}
-                  className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-gold"
+                  className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-lavender"
                   aria-label={`Open instance ${formatFloatMicro(entry.float_micro)} of ${entry.name}`}
                 />
                 {selectMode && (
@@ -256,14 +256,14 @@ export function InventoryBundleCard({
                 <span className="shrink-0 text-text2">
                   {[wearLabel(entry.wear), editionLabel(entry.edition)].filter(Boolean).join(' · ') || '—'}
                 </span>
-                {entry.pattern_label && <Badge tone="gold" className="px-1.5 py-0 text-[9px]">{entry.pattern_label}</Badge>}
+                {entry.pattern_label && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">{entry.pattern_label}</Badge>}
                 {entry.certificate && (
                   <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
                     <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(entry.certificate.tier)}
                   </Badge>
                 )}
                 {entry.provenance_eligible && !entry.certificate && (
-                  <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">Pedigree</Badge>
+                  <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">Pedigree</Badge>
                 )}
                 <StickerDots entry={entry} />
                 <span className="num ml-auto text-text">{formatUsd(entry.value_cents)}</span>

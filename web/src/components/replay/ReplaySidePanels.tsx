@@ -30,7 +30,7 @@ export function ReplaySidePanels({
                       title="Headlines at or before cursor"
                       subtitle={`${snapshotHeadlines.length} stor${snapshotHeadlines.length === 1 ? 'y' : 'ies'} in scope`}
                       icon={<Newspaper className="size-4" aria-hidden />}
-                      tone="gold"
+                      tone="lavender"
                     >
                       {headlinesLoading ? (
                         <SkeletonRows rows={4} />
@@ -53,7 +53,7 @@ export function ReplaySidePanels({
                               </div>
                               <Link
                                 to={`/news?article=${encodeURIComponent(article.id)}`}
-                                className="mt-1 block font-display text-[11px] leading-snug font-semibold text-text hover:text-cyan"
+                                className="mt-1 block font-display text-[11px] leading-snug font-semibold text-text hover:text-lavender-dim"
                               >
                                 {article.headline}
                               </Link>
@@ -98,7 +98,7 @@ export function ReplaySidePanels({
                                 </TD>
                                 <TD className="num max-w-[120px] truncate text-[10px]">{order.sku}</TD>
                                 <TD>
-                                  <Badge tone={order.side === 'buy' ? 'cyan' : 'gold'} className="text-[9px] uppercase">
+                                  <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'lavender'} className="text-[9px] uppercase">
                                     {order.side}
                                   </Badge>
                                 </TD>
@@ -115,7 +115,7 @@ export function ReplaySidePanels({
                                       order.status === 'filled'
                                         ? 'profit'
                                         : order.status === 'open' || order.status === 'partially_filled'
-                                          ? 'cyan'
+                                          ? 'lavender-dim'
                                           : 'neutral'
                                     }
                                     className="text-[9px]"
@@ -132,7 +132,7 @@ export function ReplaySidePanels({
   
                     {selectedEventKind === 'event' && (
                       <p className="flex items-start gap-2 rounded-card border border-line/70 bg-surface/60 px-3.5 py-2.5 text-[11px] text-text3">
-                        <CalendarClock className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden />
+                        <CalendarClock className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
                         Macro/news events have no tape prints of their own here; use linked SKU chips
                         in the Newsroom article to open a market-specific replay.
                       </p>

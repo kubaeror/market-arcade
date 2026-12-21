@@ -44,7 +44,7 @@ export function ReplayTimelineControls({
                         {activeSku && (
                           <Link
                             to={`/market/${encodeURIComponent(activeSku)}`}
-                            className="num text-[10px] text-cyan hover:underline"
+                            className="num text-[10px] text-lavender-dim hover:underline"
                           >
                             {activeSku}
                           </Link>
@@ -114,7 +114,7 @@ export function ReplayTimelineControls({
                             className={cn(
                               'h-7 rounded-lg border px-2.5 font-display text-[11px] font-semibold transition-colors',
                               state.speed === speed
-                                ? 'border-cyan/40 bg-cyan/12 text-cyan'
+                                ? 'border-lavender-dim/40 bg-lavender-dim/12 text-lavender-dim'
                                 : 'border-line bg-white/4 text-text3 hover:text-text2',
                             )}
                           >
@@ -157,7 +157,7 @@ export function ReplayTimelineControls({
                                   key={entry.id}
                                   className={cn(
                                     'absolute top-0 h-1.5 w-0.5 -translate-x-1/2 rounded-full',
-                                    entry.big_print ? 'bg-gold' : 'bg-cyan/50',
+                                    entry.big_print ? 'bg-lavender' : 'bg-lavender-dim/50',
                                   )}
                                   style={{ left: `${percent}%` }}
                                 />
@@ -173,12 +173,12 @@ export function ReplayTimelineControls({
                           value={Math.min(windowEnd, Math.max(windowStart, cursor))}
                           onChange={(event) => onScrub(Number(event.target.value))}
                           aria-label="Replay timeline scrubber"
-                          className="w-full accent-cyan"
+                          className="w-full accent-lavender-dim"
                         />
                       </div>
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-text3">
                         <span>
-                          Gold ticks = BIG PRINT · cyan ticks = prints · cursor{' '}
+                          Lavender ticks = BIG PRINT · purple ticks = prints · cursor{' '}
                           {(snapshot.progressBps / 100).toFixed(1)}%
                         </span>
                         <span className="num">

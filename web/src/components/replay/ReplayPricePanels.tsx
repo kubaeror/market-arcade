@@ -35,7 +35,7 @@ export function ReplayPricePanels({
                           : 'Select an event with a related SKU to see price candles'
                       }
                       icon={<Layers className="size-4" aria-hidden />}
-                      tone="cyan"
+                      tone="lavender-dim"
                     >
                       {activeSku ? (
                         candlesFailed ? (
@@ -49,7 +49,7 @@ export function ReplayPricePanels({
                           <LineChart
                             data={chartData}
                             height={250}
-                            color="cyan"
+                            color="lavender"
                             markerT={cursor}
                             formatValue={(value) => formatUsd(value)}
                             formatTime={(value) => formatWorldTime(value)}
@@ -89,7 +89,7 @@ export function ReplayPricePanels({
                               You can view the current live book on the{' '}
                               <Link
                                 to={`/market/${encodeURIComponent(activeSku)}`}
-                                className="text-cyan hover:underline"
+                                className="text-lavender-dim hover:underline"
                               >
                                 live market page
                               </Link>

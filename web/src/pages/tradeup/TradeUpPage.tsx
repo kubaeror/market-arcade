@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, ShieldAlert, Sparkles } from 'lucide-react'
+import { ArrowLeft, Sparkles } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { tradeupsApi } from '../../api/endpoints'
@@ -11,7 +11,6 @@ import type {
   TradeUpResultResponse,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
-import { RARITY_OPTIONS } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
 import {
   TRADE_UP_COVERT_INPUTS,
@@ -25,13 +24,11 @@ import {
 } from '../../lib/inventory'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { TradeUpCandidatePanel } from '../../components/tradeup/TradeUpCandidatePanel'
+import { TradeUpContractSlotsPanel } from '../../components/tradeup/TradeUpContractSlotsPanel'
+import { TradeUpPreviewAside } from '../../components/tradeup/TradeUpPreviewAside'
 import { TradeUpPreviewSummary } from '../../components/tradeup/TradeUpPreviewSummary'
 import { TradeUpRevealModal } from '../../components/tradeup/TradeUpRevealModal'
-import { TradeUpSlots } from '../../components/tradeup/TradeUpSlots'
-import { Badge } from '../../components/ui/Badge'
-import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { InlineError } from '../../components/ui/States'
 import { Tabs } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/ToastContext'
 
@@ -72,7 +69,7 @@ export function TradeUpPage() {
   const selectedItems = useMemo(() => {
     const byKey = new Map(allItems.map((item) => [itemKeyOf(item), item]))
     return selectedIds.map((id) => byKey.get(id)).filter((item): item is InventoryItem => item != null)
-  }, [allItems, selectedIds]);
+  }, [allItems, selectedIds])
 
   const selectedRarity = selectedItems[0]?.rarity ?? ''
   const selectedStatTrak = selectedItems.length > 0 ? statTrakOf(selectedItems[0]) : null
@@ -244,7 +241,7 @@ export function TradeUpPage() {
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
-        <Link to="/inventory" className="inline-flex items-center gap-1 text-text2 hover:text-gold">
+        <Link to="/inventory" className="inline-flex items-center gap-1 text-text2 hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> Inventory
         </Link>
         <span aria-hidden>·</span>
@@ -255,9 +252,9 @@ export function TradeUpPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="flex items-center gap-2 font-display text-2xl font-bold tracking-tight text-text">
-              <Sparkles className="size-6 text-gold" aria-hidden /> Trade-Up Contract
+              <Sparkles className="size-6 text-lavender" aria-hidden /> Trade-Up Contract
             </h1>
-            <span className="rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-gold uppercase">
+            <span className="rounded-full border border-lavender/30 bg-lavender/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-lavender uppercase">
               {mode === 'covert' ? `${TRADE_UP_COVERT_INPUTS} → 1 · knife / glove` : `${TRADE_UP_STANDARD_INPUTS} → 1 · next rarity`}
             </span>
           </div>
@@ -306,86 +303,22 @@ export function TradeUpPage() {
         />
 
         <div className="min-w-0 space-y-4">
-          <section className="panel-surface p-3.5">
-            <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-sm font-semibold tracking-tight text-text">
-                  Contract slots · {selectedItems.length} / {requiredSlots}
-                </h2>
-                <p className="mt-0.5 text-[11px] text-text3">
-                  {selectedItems.length === 0
-                    ? mode === 'covert'
-                      ? `Pick ${requiredSlots} Covert skins — all same rarity and same StatTrak status.`
-                      : `Pick ${requiredSlots} same-rarity skins — no Souvenir, Contraband or mixed StatTrak.`
-                    : selectedItems.length < requiredSlots
-                      ? `Add ${requiredSlots - selectedItems.length} more input${requiredSlots - selectedItems.length === 1 ? '' : 's'} to unlock preview.`
-                      : previewError
-                        ? 'Contract rejected by server validation — review the reason below.'
-                        : 'Contract is full. Server preview is computed below.'}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {selectedRarity && (
-                  <Badge tone="gold">
-                    {RARITY_OPTIONS.find((option) => option.value === selectedRarity)?.label ??
-                      selectedRarity}
-                    {selectedStatTrak != null ? (selectedStatTrak ? ' · StatTrak' : ' · Normal') : ''}
-                  </Badge>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearSelection}
-                  disabled={selectedItems.length === 0 || submitting}
-                >
-                  Clear selection
-                </Button>
-              </div>
-            </header>
-
-            <TradeUpSlots
-              slotCount={requiredSlots}
-              selected={selectedItems}
-              onRemove={removeCandidate}
-              disabled={submitting}
-            />
-
-            {previewError != null && (
-              <div className="mt-3 space-y-2">
-                <InlineError
-                  error={previewError}
-                  onRetry={() => {
-                    setPreview(null)
-                    setPreviewNonce((value) => value + 1)
-                  }}
-                />
-                {isApiError(previewError) && (
-                  <p className="text-[11px] text-text3">
-                    Server code <code className="num text-text2">{previewError.code}</code> — remove or
-                    replace conflicting inputs until the preview succeeds.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {executeError != null && (
-              <p
-                role="alert"
-                className="mt-3 rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
-              >
-                {isApiError(executeError)
-                  ? `${executeError.code}: ${executeError.message}`
-                  : errorMessage(executeError)}
-              </p>
-            )}
-
-            <p className="mt-3 flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.04] p-2.5 text-[11px] text-warn">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              Trade-Up is irreversible: signed inputs are permanently consumed, output float is mapped
-              from normalized input floats and the new instance receives a reward lock. There are no
-              refunds.
-            </p>
-          </section>
+          <TradeUpContractSlotsPanel
+            selectedItems={selectedItems}
+            requiredSlots={requiredSlots}
+            mode={mode}
+            selectedRarity={selectedRarity}
+            selectedStatTrak={selectedStatTrak}
+            previewError={previewError}
+            executeError={executeError}
+            submitting={submitting}
+            onClearSelection={clearSelection}
+            onRemoveCandidate={removeCandidate}
+            onRetryPreview={() => {
+              setPreview(null)
+              setPreviewNonce((value) => value + 1)
+            }}
+          />
 
           <section className="panel-surface p-3.5 xl:hidden">
             <h2 className="mb-3 font-display text-sm font-semibold text-text">Preview &amp; outcomes</h2>
@@ -393,94 +326,21 @@ export function TradeUpPage() {
           </section>
         </div>
 
-        <aside className="min-w-0 space-y-4 xl:sticky xl:top-[120px]">
-          <section className="panel-surface p-3.5">
-            <header className="mb-3 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-sm font-semibold tracking-tight text-text">
-                  Server preview
-                </h2>
-                <p className="mt-0.5 text-[10px] text-text3">
-                  {previewFresh
-                    ? `Rarity ${preview?.rarity.replace(/_/g, ' ')} → ${preview?.output_rarity.replace(/_/g, ' ')}`
-                    : 'Preview appears once all slots are filled'}
-                </p>
-              </div>
-              {previewFresh && previewError == null && (
-                <Badge tone="profit">Preview fresh</Badge>
-              )}
-            </header>
-
-            <div className="hidden xl:block">
-              <TradeUpPreviewSummary preview={previewFresh ? preview : null} loading={previewLoading} />
-            </div>
-
-            <div className="mt-3 space-y-2 border-t border-line pt-3">
-              {!previewFresh && selectedItems.length === requiredSlots && previewLoading && (
-                <p className="text-[11px] text-text3">Computing server preview…</p>
-              )}
-              {selectionComplete && previewError == null && !previewFresh && !previewLoading && (
-                <p className="text-[11px] text-text3">
-                  Waiting for deterministic server preview before the contract can be signed.
-                </p>
-              )}
-              {selectedItems.length === requiredSlots &&
-                previewError == null &&
-                !previewFresh &&
-                !previewLoading && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setPreview(null)
-                        setPreviewNonce((value) => value + 1)
-                      }}
-                    >
-                      Recompute preview
-                    </Button>
-                  </div>
-                )}
-              {selectedItems.length > 0 && selectedItems.length < requiredSlots && (
-                <p className="flex items-center gap-1.5 text-[11px] text-text3">
-                  <ShieldAlert className="size-3.5" aria-hidden />
-                  {requiredSlots - selectedItems.length} slot
-                  {requiredSlots - selectedItems.length === 1 ? '' : 's'} still empty.
-                </p>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="num text-[11px] text-text3">
-                  {previewFresh && preview ? (
-                    <>
-                      Expected EV{' '}
-                      <span className="font-semibold text-gold">
-                        {formatUsd(preview.ev_cents)}
-                      </span>{' '}
-                      · collection shares sum to 100%
-                    </>
-                  ) : (
-                    'Sign is enabled only with a fresh server preview.'
-                  )}
-                </span>
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={
-                    !previewFresh ||
-                    previewLoading ||
-                    previewError != null ||
-                    !selectionComplete ||
-                    submitting
-                  }
-                  onClick={() => setConfirmOpen(true)}
-                  leftIcon={<Sparkles className="size-4" />}
-                >
-                  Sign contract
-                </Button>
-              </div>
-            </div>
-          </section>
-        </aside>
+        <TradeUpPreviewAside
+          preview={preview}
+          previewFresh={previewFresh}
+          previewLoading={previewLoading}
+          previewError={previewError}
+          selectionComplete={selectionComplete}
+          selectedCount={selectedItems.length}
+          requiredSlots={requiredSlots}
+          submitting={submitting}
+          onRecomputePreview={() => {
+            setPreview(null)
+            setPreviewNonce((value) => value + 1)
+          }}
+          onSign={() => setConfirmOpen(true)}
+        />
       </div>
 
       <ConfirmDialog
@@ -498,7 +358,7 @@ export function TradeUpPage() {
             <div className="grid grid-cols-2 gap-2 rounded-card border border-line bg-bg/50 p-3">
               <div>
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Expected EV</p>
-                <p className="num mt-0.5 font-semibold text-gold">{formatUsd(preview.ev_cents)}</p>
+                <p className="num mt-0.5 font-semibold text-lavender">{formatUsd(preview.ev_cents)}</p>
               </div>
               <div>
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Input cost basis</p>

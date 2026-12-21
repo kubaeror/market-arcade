@@ -28,11 +28,11 @@ export function ScreenerHero({
         />
         <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan/35 bg-cyan/10 text-cyan shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
               <Filter className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-cyan/80">Market / VAULT730 Screener</p>
+              <p className="micro-label text-lavender-dim/80">Market / VAULT730 Screener</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 Screen the whole catalog on your own terms.
               </h1>
@@ -42,10 +42,10 @@ export function ScreenerHero({
                 alerts evaluated on poll, then send selected rows to the basket or a ladder ticket.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="cyan" mono>
+                <Badge tone="lavender-dim" mono>
                   {marketCount} SKUs
                 </Badge>
-                <Badge tone="gold" mono>
+                <Badge tone="lavender" mono>
                   {consensusCount} consensus rows
                 </Badge>
                 <Badge tone="neutral">Read-only query layer · server-computed values</Badge>

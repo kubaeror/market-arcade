@@ -27,7 +27,7 @@ export function GazetteLeagueSections({ issue }: { issue: GazetteIssue }) {
             <div className="space-y-3">
               {issue.league_tables.map((table) => (
                 <div key={table.division_id} className="rounded-card border border-line bg-bg/35 p-2.5">
-                  <p className="mb-1.5 font-display text-xs font-semibold text-gold">
+                  <p className="mb-1.5 font-display text-xs font-semibold text-lavender">
                     {table.division_name}
                   </p>
                   <Table>

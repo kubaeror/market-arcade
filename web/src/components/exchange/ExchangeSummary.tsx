@@ -63,7 +63,7 @@ export function ExchangeSummaryPanel({
       title="Deal summary"
       subtitle={selectedPartner ? `${partnerKindLabel(selectedPartner.kind)} · ${partnerModelMeta(selectedPartner.model).label}` : 'Select a partner'}
       icon={<Sparkles className="size-4" />}
-      tone="gold"
+      tone="lavender"
       className="xl:sticky xl:top-24"
     >
       {selectedPartner ? (
@@ -80,7 +80,7 @@ export function ExchangeSummaryPanel({
                 {partnerModelMeta(selectedPartner.model).blurb}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                <Badge tone="cyan">{partnerKindLabel(selectedPartner.kind)}</Badge>
+                <Badge tone="lavender-dim">{partnerKindLabel(selectedPartner.kind)}</Badge>
                 <Badge tone="outline">Margin {formatRateBps(selectedPartner.margin_bps, 1)}</Badge>
                 <Badge tone="outline">Counter band {formatRateBps(selectedPartner.counter_max_shortfall_bps, 1)}</Badge>
               </div>
@@ -88,7 +88,7 @@ export function ExchangeSummaryPanel({
           </div>
 
           {counterId && (
-            <div className="flex items-start gap-2 rounded-control border border-gold/30 bg-gold/8 px-3 py-2 text-[11px] text-gold">
+            <div className="flex items-start gap-2 rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-[11px] text-lavender">
               <ArrowLeftRight className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               <span>Countering an existing offer. Sending replaces the old offer with these terms.</span>
             </div>
@@ -162,7 +162,7 @@ export function ExchangeSummaryPanel({
                   className={cn(
                     'space-y-1 rounded-control border px-3 py-2',
                     proposerDecision.tone === 'profit' && 'border-profit/35 bg-profit/8',
-                    proposerDecision.tone === 'gold' && 'border-gold/35 bg-gold/8',
+                    proposerDecision.tone === 'lavender' && 'border-lavender/35 bg-lavender/8',
                     proposerDecision.tone === 'loss' && 'border-loss/35 bg-loss/8',
                     proposerDecision.tone === 'info' && 'border-info/35 bg-info/8',
                   )}
@@ -208,7 +208,7 @@ export function ExchangeSummaryPanel({
               onChange={(event) => onMessageChange(event.target.value.slice(0, 240))}
               rows={2}
               placeholder="Add a short note for the partner…"
-              className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-cyan/50"
+              className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-lavender-dim/50"
             />
           </label>
 

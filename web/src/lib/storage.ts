@@ -22,15 +22,6 @@ export function writeJson(key: string, value: unknown, storage: 'local' | 'sessi
   }
 }
 
-export function removeKey(key: string, storage: 'local' | 'session' = 'local'): void {
-  try {
-    const store = storage === 'local' ? window.localStorage : window.sessionStorage
-    store.removeItem(key)
-  } catch {
-    // Ignore.
-  }
-}
-
 export function readString(key: string, storage: 'local' | 'session' = 'local'): string | null {
   try {
     const store = storage === 'local' ? window.localStorage : window.sessionStorage

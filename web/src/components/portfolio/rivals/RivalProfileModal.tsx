@@ -75,7 +75,7 @@ export function RivalProfileModal({
               <p className="mt-1.5 text-xs leading-relaxed text-text2">{profile.firm.bio}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {profile.firm.home_categories.map((category) => (
-                  <Badge key={category} tone="cyan">
+                  <Badge key={category} tone="lavender-dim">
                     {humanizeKey(category)}
                   </Badge>
                 ))}
@@ -159,7 +159,7 @@ export function RivalProfileModal({
           <Link
             to="/news?tab=tape"
             onClick={onClose}
-            className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
           >
             Open Global Tape <ArrowRight className="size-3" aria-hidden />
           </Link>

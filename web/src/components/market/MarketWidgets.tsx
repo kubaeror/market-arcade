@@ -119,7 +119,7 @@ export function DemandWidget({ demand }: { demand: DemandSignal }) {
       <ProgressBar
         value={Math.min(20_000, Math.max(0, demand.score_bps))}
         max={20_000}
-        tone={demand.label === 'heating' ? 'profit' : demand.label === 'cooling' ? 'loss' : 'cyan'}
+        tone={demand.label === 'heating' ? 'profit' : demand.label === 'cooling' ? 'loss' : 'lavender-dim'}
         size="sm"
         label={`Demand score ${(demand.score_bps / 100).toFixed(1)} · neutral 100.0`}
       />
@@ -137,7 +137,7 @@ export function ConsensusWidget({ consensus }: { consensus: ConsensusSnapshot })
       title="Analyst consensus"
       subtitle={`${consensus.analyst_count} analysts · 7-day target range`}
       icon={<Brain className="size-4" />}
-      tone="cyan"
+      tone="lavender-dim"
       bodyClassName="space-y-3 p-3.5"
     >
       <div className="grid grid-cols-3 gap-2">
@@ -213,7 +213,7 @@ export function MarketBadges({
       <Badge tone="neutral">{item.category_name}</Badge>
       {item.collection_name && <Badge tone="neutral">{item.collection_name}</Badge>}
       {item.provenance_eligible && (
-        <Badge tone="cyan">
+        <Badge tone="lavender-dim">
           <ShieldCheck className="size-3" aria-hidden /> Pedigree eligible
         </Badge>
       )}

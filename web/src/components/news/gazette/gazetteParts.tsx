@@ -11,7 +11,7 @@ export function SectionTitle({
 }) {
   return (
     <div className="mb-2.5 flex items-center gap-2 border-b border-line pb-2">
-      <span className="flex size-7 items-center justify-center rounded-lg border border-line bg-raised text-gold">
+      <span className="flex size-7 items-center justify-center rounded-lg border border-line bg-raised text-lavender">
         {icon}
       </span>
       <div>

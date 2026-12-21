@@ -69,7 +69,7 @@ export function MarketCard({
     <article className="group card-surface flex flex-col overflow-hidden transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop">
       <div className="flex items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Badge tone="gold" className="capitalize">
+          <Badge tone="lavender" className="capitalize">
             {humanizeKey(item.category || 'event')}
           </Badge>
           <Badge tone={predictionStatusTone(item.status)} dot>
@@ -142,7 +142,7 @@ export function MarketCard({
           </span>
           <Link
             to={`/predictions/${encodeURIComponent(item.market_id)}`}
-            className="inline-flex items-center gap-1 font-display font-semibold text-cyan transition-colors hover:text-text"
+            className="inline-flex items-center gap-1 font-display font-semibold text-lavender-dim transition-colors hover:text-text"
           >
             Trade market <ArrowRight className="size-3.5" aria-hidden />
           </Link>

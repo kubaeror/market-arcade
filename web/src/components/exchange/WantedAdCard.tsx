@@ -78,7 +78,7 @@ export function WantedAdCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <p className="truncate font-display text-xs font-semibold text-text">{posterName}</p>
-              {isMine && <Badge tone="gold">Your ad</Badge>}
+              {isMine && <Badge tone="lavender">Your ad</Badge>}
               <Badge tone="outline">{humanizeKey(ad.poster_kind)}</Badge>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-text2">
@@ -100,7 +100,7 @@ export function WantedAdCard({
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
           <p className="text-[9px] tracking-wide text-text3 uppercase">Price per unit</p>
-          <p className="num mt-0.5 text-sm font-semibold text-gold">{formatUsd(ad.price_per_unit_cents)}</p>
+          <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatUsd(ad.price_per_unit_cents)}</p>
         </div>
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
           <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
@@ -120,7 +120,7 @@ export function WantedAdCard({
           </span>
           <span className="num text-text3">{progress}%</span>
         </div>
-        <ProgressBar value={progress} tone={progress >= 100 ? 'profit' : 'gold'} />
+        <ProgressBar value={progress} tone={progress >= 100 ? 'profit' : 'lavender'} />
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text3">
@@ -140,7 +140,7 @@ export function WantedAdCard({
         className={cn(
           'flex items-start gap-2 rounded-control border px-2.5 py-2 text-[11px] leading-relaxed',
           canFulfill && !isMine && open
-            ? 'border-cyan/25 bg-cyan/6 text-cyan'
+            ? 'border-lavender-dim/25 bg-lavender-dim/6 text-lavender-dim'
             : 'border-line bg-bg/40 text-text3',
         )}
       >

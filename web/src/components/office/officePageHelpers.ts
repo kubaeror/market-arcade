@@ -1,5 +1,12 @@
 import { errorMessage, isApiError } from '../../api/client'
-import type { OfficeCatalogView, OfficeLayout, OfficeSlots } from '../../api/types'
+import type {
+  InventoryItem,
+  OfficeCatalogView,
+  OfficeDisplayItem,
+  OfficeDisplayView,
+  OfficeLayout,
+  OfficeSlots,
+} from '../../api/types'
 import type { OfficeSlotRef } from '../../lib/office'
 
 export function layoutCounts(slots: OfficeSlots): { wall: number; floor: number; display: number } {
@@ -79,4 +86,49 @@ export function describeSlot(
     default:
       return 'Slot'
   }
+}
+
+/** Builds the public display item views for the current draft from inventory / saved snapshots. */
+export function buildOfficeDisplayItems(
+  draft: OfficeLayout | null,
+  inventoryByKey: Map<string, InventoryItem>,
+  savedBySlot: Map<number, OfficeDisplayView>,
+): OfficeDisplayView[] {
+  if (!draft) {
+    return []
+  }
+  const out: OfficeDisplayView[] = []
+  draft.display.forEach((item: OfficeDisplayItem | null, index) => {
+    if (!item) {
+      return
+    }
+    const inv = inventoryByKey.get(item.id)
+    if (inv) {
+      out.push({
+        slot_index: index,
+        kind: item.kind,
+        id: item.id,
+        sku: inv.sku,
+        name: inv.name,
+        category: inv.category_name,
+        stickers: inv.stickers.length,
+      })
+      return
+    }
+    const saved = savedBySlot.get(index)
+    if (saved && saved.id === item.id) {
+      out.push(saved)
+      return
+    }
+    out.push({
+      slot_index: index,
+      kind: item.kind,
+      id: item.id,
+      sku: item.sku,
+      name: item.sku || 'Showcase item',
+      category: null,
+      stickers: 0,
+    })
+  })
+  return out
 }

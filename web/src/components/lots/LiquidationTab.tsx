@@ -204,7 +204,7 @@ function LiquidationCard({
           <p className="text-[9px] tracking-wide text-text3 uppercase">
             {lot.bid_count > 0 ? 'Current bid' : 'Starting at'}
           </p>
-          <p className="num font-display text-base font-bold text-gold">{formatUsd(current)}</p>
+          <p className="num font-display text-base font-bold text-lavender">{formatUsd(current)}</p>
         </div>
       </header>
 
@@ -241,7 +241,7 @@ function LiquidationCard({
         ) : (
           <Badge tone="outline">Reserve {formatUsd(lot.reserve_price_cents)}</Badge>
         )}
-        {lot.buy_now_cents != null && <Badge tone="gold">Buy now {formatUsd(lot.buy_now_cents)}</Badge>}
+        {lot.buy_now_cents != null && <Badge tone="lavender">Buy now {formatUsd(lot.buy_now_cents)}</Badge>}
         {lot.bid_requires_trust != null && lot.bid_requires_trust >= 3 && (
           <Badge tone="warn" className="gap-1">
             <Lock className="size-2.5" aria-hidden /> Bid needs Elias L{lot.bid_requires_trust}

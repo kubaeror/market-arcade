@@ -131,9 +131,8 @@ suite in the optional `e2e` job (see `.github/workflows/ci.yml`).
   `#312F3D/#403D4D`, purple `#806CF5` / lavender `#CCD2FF` / `#B7A7FF`,
   mint `#26FF85`, profit/loss/warn/info colors, rarity colors supplied by
   catalog/API, 8–14 px radii. Fonts: Inter throughout (tabular numerals for
-  prices/floats/percentages) via `@fontsource-variable/inter`. Legacy
-  `gold`/`cyan` theme names remain mapped onto the purple/lavender palette for
-  pages outside the U1 scope.
+  prices/floats/percentages) via `@fontsource-variable/inter`; there are no
+  legacy alias tokens — every page uses the palette tokens above.
 - Shared storefront UI: `components/storefront/` holds the campaign hero
   carousel and horizontal deal rows used by the public landing and VAULT730
   storefront; the shell header exposes the mint `⚡ Instant Sell` flow

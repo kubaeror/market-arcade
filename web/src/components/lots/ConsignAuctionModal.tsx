@@ -227,7 +227,7 @@ export function ConsignAuctionModal({
                 placeholder="e.g. Ruby Doppler Karambit — low float"
                 className={cn(
                   'h-9 w-full rounded-control border bg-bg/70 px-3 text-xs text-text outline-none',
-                  touched && titleError ? 'border-loss/60' : 'border-line focus:border-gold/50',
+                  touched && titleError ? 'border-loss/60' : 'border-line focus:border-lavender/50',
                 )}
               />
               <span className="flex justify-between text-[10px] text-text3">
@@ -242,7 +242,7 @@ export function ConsignAuctionModal({
                 onChange={(event) => setDescription(event.target.value.slice(0, 400))}
                 rows={3}
                 placeholder="Highlight the items, float, stickers or pedigree buyers should know."
-                className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-gold/50"
+                className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-lavender/50"
               />
               <span className="flex justify-between text-[10px] text-text3">
                 <span>{descriptionError ?? 'Plain text, max 400 chars'}</span>
@@ -295,7 +295,7 @@ export function ConsignAuctionModal({
             </div>
             <div className="rounded-xl border border-line bg-bg/50 p-3 text-[11px] leading-relaxed text-text3">
               <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
-                <Lock className="size-3.5 text-gold" aria-hidden /> Fees &amp; rules
+                <Lock className="size-3.5 text-lavender" aria-hidden /> Fees &amp; rules
               </p>
               <div className="mt-1.5 space-y-1">
                 <div className="flex justify-between">
@@ -321,7 +321,7 @@ export function ConsignAuctionModal({
                 </p>
               )}
             </div>
-            <div className="rounded-xl border border-cyan/20 bg-cyan/4 p-3 text-[11px] leading-relaxed text-text3">
+            <div className="rounded-xl border border-lavender-dim/20 bg-lavender-dim/4 p-3 text-[11px] leading-relaxed text-text3">
               <p className="font-semibold text-text2">{durationLabel} live auction</p>
               <p className="mt-1">
                 Minimum increment is max($0.50, 2% of current price). Bids in the final 5 game minutes extend the
@@ -360,7 +360,7 @@ export function ConsignAuctionModal({
           </div>
           <div className="flex justify-between">
             <span className="text-text3">Start price</span>
-            <span className="num font-semibold text-gold">{formatUsd(startCents ?? 0)}</span>
+            <span className="num font-semibold text-lavender">{formatUsd(startCents ?? 0)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-text3">Reserve / Buy now</span>
@@ -375,7 +375,7 @@ export function ConsignAuctionModal({
           </div>
           <div className="flex items-center justify-between border-t border-line pt-1.5">
             <span className="text-text3">Listing fee (now)</span>
-            <Badge tone="gold" className="num">
+            <Badge tone="lavender" className="num">
               {formatUsd(LISTING_FEE_CENTS)}
             </Badge>
           </div>
@@ -410,7 +410,7 @@ function PriceInput({
         placeholder={placeholder}
         className={cn(
           'num h-8 w-full rounded-control border bg-bg/70 pr-2 pl-6 text-xs text-text outline-none',
-          invalid ? 'border-loss/60' : 'border-line focus:border-gold/50',
+          invalid ? 'border-loss/60' : 'border-line focus:border-lavender/50',
         )}
       />
     </div>

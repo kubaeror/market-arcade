@@ -106,7 +106,7 @@ export function OfflineReportModal({
         <span className="flex flex-wrap items-center gap-2">
           While you were away
           {report && (
-            <Badge tone={report.acknowledged ? 'neutral' : 'gold'}>
+            <Badge tone={report.acknowledged ? 'neutral' : 'lavender'}>
               {report.acknowledged ? 'Acknowledged' : 'Offline Report'}
             </Badge>
           )}

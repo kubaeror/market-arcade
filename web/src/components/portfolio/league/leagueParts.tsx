@@ -10,7 +10,7 @@ export function RewardList({ division }: { division: DivisionMetaView }) {
     <ul className="space-y-1 text-[11px]">
       {division.reward_table.map((tier) => (
         <li key={tier.tier} className="flex flex-wrap items-start gap-1.5">
-          <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+          <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
             {humanizeKey(tier.tier)}
           </Badge>
           <span className="text-text2">{tier.rewards.join(' · ')}</span>

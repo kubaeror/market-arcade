@@ -71,7 +71,7 @@ export function VaultInstanceList({
                   {variant || detail.base_name}
                 </span>
                 {instance.pattern_label && (
-                  <Badge tone={instance.pattern_tier ? 'gold' : 'neutral'}>
+                  <Badge tone={instance.pattern_tier ? 'lavender' : 'neutral'}>
                     <Sparkles className="size-2.5" aria-hidden /> {instance.pattern_label}
                   </Badge>
                 )}
@@ -79,11 +79,11 @@ export function VaultInstanceList({
                   <span className="num text-[10px] text-text3">seed {instance.pattern_seed}</span>
                 )}
                 {instance.provenance.eligible && (
-                  <Badge tone="cyan">
+                  <Badge tone="lavender-dim">
                     <ShieldCheck className="size-2.5" aria-hidden /> Pedigree
                   </Badge>
                 )}
-                {instance.provenance.featured && <Badge tone="gold">Featured</Badge>}
+                {instance.provenance.featured && <Badge tone="lavender">Featured</Badge>}
                 {cert && (
                   <Badge tone="profit">
                     {certificateTierLabel(cert.tier)} · +{(cert.premium_bps / 100).toFixed(1)}%
@@ -139,7 +139,7 @@ export function VaultInstanceList({
                 </p>
               </div>
               {instance.promo_id && (
-                <Badge tone="gold">Promo {instance.promo_id}</Badge>
+                <Badge tone="lavender">Promo {instance.promo_id}</Badge>
               )}
               <div className="flex items-center gap-1.5">
                 <Button

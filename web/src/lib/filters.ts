@@ -124,12 +124,6 @@ export function marketFiltersToSearch(filters: MarketFilters): URLSearchParams {
   return params
 }
 
-/** Serializes filter state to a `?query` string (empty string when defaults). */
-export function marketFiltersToQueryString(filters: MarketFilters): string {
-  const query = marketFiltersToSearch(filters).toString()
-  return query ? `?${query}` : ''
-}
-
 /** Converts filter state into the API query parameters for `/api/market/items`. */
 export function marketFiltersToApiParams(filters: MarketFilters): MarketItemsParams {
   const params: MarketItemsParams = {

@@ -119,7 +119,7 @@ export function SwitchProfileModal({
         </ul>
 
         <div className="flex items-center gap-2 text-[11px] text-text3">
-          <Badge tone={target.difficulty === 'hardcore' ? 'loss' : target.difficulty === 'casual' ? 'profit' : 'gold'}>
+          <Badge tone={target.difficulty === 'hardcore' ? 'loss' : target.difficulty === 'casual' ? 'profit' : 'lavender'}>
             {target.difficulty}
           </Badge>
           <span>Difficulty is permanent for this profile.</span>

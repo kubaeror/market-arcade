@@ -36,7 +36,7 @@ function BulkAction({
   disabled: boolean
   onClick: () => void
   icon: ReactNode
-  tone?: 'gold' | 'cyan' | 'danger'
+  tone?: 'lavender' | 'lavender-dim' | 'danger'
 }) {
   const button = (
     <Button
@@ -46,8 +46,8 @@ function BulkAction({
       onClick={onClick}
       leftIcon={icon}
       className={cn(
-        tone === 'gold' && 'border-gold/35 text-gold',
-        tone === 'cyan' && 'border-cyan/35 text-cyan',
+        tone === 'lavender' && 'border-lavender/35 text-lavender',
+        tone === 'lavender-dim' && 'border-lavender-dim/35 text-lavender-dim',
         tone === 'danger' && 'border-loss/35 text-loss',
       )}
     >
@@ -98,7 +98,7 @@ export function InventoryBulkBar({
 }: InventoryBulkBarProps) {
   if (selectedEntries.length === 0) {
     return (
-      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-gold/25 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur">
+      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur">
         <p className="text-xs text-text2">
           Multi-select mode — tick tiles or instances to act on many items. Lockers stay separate from
           bulk actions.
@@ -154,12 +154,12 @@ export function InventoryBulkBar({
 
   return (
     <div
-      className="sticky bottom-3 z-30 space-y-2 rounded-panel border border-gold/30 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur"
+      className="sticky bottom-3 z-30 space-y-2 rounded-panel border border-lavender/30 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur"
       data-testid="inventory-bulk-bar"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-text3">
-          <span className="micro-label text-gold">Selection</span>
+          <span className="micro-label text-lavender">Selection</span>
           <span className="num">
             <span className="text-text">{selectedEntries.length}</span> entr
             {selectedEntries.length === 1 ? 'y' : 'ies'}
@@ -168,7 +168,7 @@ export function InventoryBulkBar({
             <span className="text-text">{formatQty(totalUnits)}</span> units
           </span>
           <span className="num">
-            FVM <span className="text-gold">{formatUsd(totalValue)}</span>
+            FVM <span className="text-lavender">{formatUsd(totalValue)}</span>
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -189,7 +189,7 @@ export function InventoryBulkBar({
         <BulkAction
           label="Sell to Market"
           icon={<Store className="size-3.5" />}
-          tone="cyan"
+          tone="lavender-dim"
           disabled={!allAvailable || selectedEntries.length === 0}
           hint={unavailableHint}
           onClick={() => onSellToMarket(selectedEntries)}
@@ -197,7 +197,7 @@ export function InventoryBulkBar({
         <BulkAction
           label="Sell to VAULT730"
           icon={<Tag className="size-3.5" />}
-          tone="gold"
+          tone="lavender"
           disabled={!allAvailable}
           hint={unavailableHint}
           onClick={() => onSellToVault(selectedEntries)}

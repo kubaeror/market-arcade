@@ -28,11 +28,11 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
             title="Credit & Lombard"
             subtitle="Borrow Vault Balance against pledged inventory"
             icon={<CreditCard className="size-4" aria-hidden />}
-            tone="gold"
+            tone="lavender"
             action={
               <Link
                 to="/credit"
-                className="inline-flex items-center gap-1 text-[11px] text-gold hover:underline"
+                className="inline-flex items-center gap-1 text-[11px] text-lavender hover:underline"
               >
                 Open Credit <ArrowRight className="size-3" aria-hidden />
               </Link>

@@ -22,7 +22,7 @@ export function PortfolioJournalTab() {
         title="Private Trade Journal"
         subtitle="Your trades, strategy tags, notes and thesis — persisted per profile"
         icon={<BookOpen className="size-4" aria-hidden />}
-        tone="cyan"
+        tone="lavender-dim"
         action={
           <Link to="/journal" className={buttonClasses('primary', 'sm')}>
             Open Trade Journal <ArrowRight className="size-3.5" aria-hidden />
@@ -53,11 +53,11 @@ export function PortfolioJournalTab() {
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="cyan">{notes.length} annotated entr{notes.length === 1 ? 'y' : 'ies'}</Badge>
-            <Badge tone="gold">{tagged} tagged</Badge>
+            <Badge tone="lavender-dim">{notes.length} annotated entr{notes.length === 1 ? 'y' : 'ies'}</Badge>
+            <Badge tone="lavender">{tagged} tagged</Badge>
             <Link
               to="/journal"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan hover:underline"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-lavender-dim hover:underline"
             >
               Open full journal <ArrowRight className="size-3" aria-hidden />
             </Link>
@@ -91,7 +91,7 @@ export function PortfolioJournalTab() {
                   {note.tags.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {note.tags.map((tag) => (
-                        <Badge key={tag} tone="cyan" className="px-1.5 py-0 text-[9px]">
+                        <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
                           {humanizeKey(tag)}
                         </Badge>
                       ))}
@@ -117,7 +117,7 @@ export function PortfolioJournalTab() {
           </p>
           <Link
             to="/quests"
-            className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-gold hover:underline"
+            className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-lavender hover:underline"
           >
             Open Quests <ArrowRight className="size-3" aria-hidden />
           </Link>
@@ -139,7 +139,7 @@ function FeatureCard({
   return (
     <div className="rounded-card border border-line bg-bg/40 p-3">
       <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
-        <span className="text-cyan">{icon}</span> {title}
+        <span className="text-lavender-dim">{icon}</span> {title}
       </p>
       <p className="mt-1 text-[11px] leading-relaxed text-text3">{text}</p>
     </div>

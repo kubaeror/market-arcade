@@ -37,11 +37,11 @@ export function OfficeHero({
         />
         <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender/35 bg-lavender/10 text-lavender shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
               <Briefcase className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-gold/80">Trader HQ · Office</p>
+              <p className="micro-label text-lavender/80">Trader HQ · Office</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 {profileName ? `${profileName}'s private office` : 'Your private office'}
               </h1>
@@ -51,7 +51,7 @@ export function OfficeHero({
                 valuation, MIB, leagues or progression.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="gold">{themeName}</Badge>
+                <Badge tone="lavender">{themeName}</Badge>
                 <Badge tone="neutral">{visits} visit{visits === 1 ? '' : 's'}</Badge>
                 <Badge tone="profit">Cosmetic only</Badge>
                 {dirty ? (

@@ -30,7 +30,7 @@ export function AutoFileRuleForm({
   const patchForm = (patch: Partial<AutoFileFormState>) =>
     onChange({ ...form, ...patch })
   return (
-            <div className="rounded-card border border-gold/25 bg-gold/[0.025] p-3">
+            <div className="rounded-card border border-lavender/25 bg-lavender/[0.025] p-3">
               <h4 className="font-display text-sm font-semibold text-text">Add auto-file rule</h4>
               <p className="mt-0.5 text-[11px] text-text3">
                 All supplied conditions must match (AND). At least one condition is required.
@@ -47,7 +47,7 @@ export function AutoFileRuleForm({
                     onChange={(event) => patchForm({ name: event.target.value })}
                     placeholder="e.g. Stickers to Craft & Trade-Up"
                     aria-label="Rule name"
-                    className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-gold/50"
+                    className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender/50"
                   />
                 </label>
                 <div>
@@ -154,7 +154,7 @@ export function AutoFileRuleForm({
                     onChange={(event) => patchForm({ tag: event.target.value })}
                     placeholder="e.g. stickers"
                     aria-label="Condition tag"
-                    className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-gold/50"
+                    className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender/50"
                   />
                 </div>
                 <div>
@@ -168,7 +168,7 @@ export function AutoFileRuleForm({
                     onChange={(event) => patchForm({ minValueDollars: event.target.value })}
                     placeholder="50.00"
                     aria-label="Condition minimum unit value in USD"
-                    className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-gold/50"
+                    className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender/50"
                   />
                 </div>
                 <div>

@@ -112,7 +112,7 @@ export function PredictionDetailPage() {
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
         <Link
           to="/predictions"
-          className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-cyan"
+          className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender-dim"
         >
           <ArrowLeft className="size-3.5" aria-hidden /> Predictions
         </Link>
@@ -128,13 +128,13 @@ export function PredictionDetailPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(55% 110% at 4% 0%, rgba(183,167,255,0.12), transparent 58%), radial-gradient(45% 100% at 96% 0%, rgba(61,220,151,0.08), transparent 60%)',
+              'radial-gradient(55% 110% at 4% 0%, rgba(183,167,255,0.12), transparent 58%), radial-gradient(45% 100% at 96% 0%, rgba(38,255,133,0.08), transparent 60%)',
           }}
         />
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:p-5">
           <div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone="gold">{humanizeKey(detail.category || 'event')}</Badge>
+              <Badge tone="lavender">{humanizeKey(detail.category || 'event')}</Badge>
               <Badge tone={predictionStatusTone(detail.status)} dot>
                 {predictionStatusLabel(detail.status)}
               </Badge>
@@ -197,8 +197,8 @@ export function PredictionDetailPage() {
       </section>
 
       {detail.status === 'resolved' || detail.status === 'void' ? (
-        <section className="rounded-panel border border-gold/25 bg-gold/[0.05] px-4 py-3 text-xs text-text2">
-          <p className="font-display text-sm font-semibold text-gold">
+        <section className="rounded-panel border border-lavender/25 bg-lavender/[0.05] px-4 py-3 text-xs text-text2">
+          <p className="font-display text-sm font-semibold text-lavender">
             {predictionOutcomeLabel(detail.status, market.resolved_outcome)}
           </p>
           <p className="mt-1">
@@ -219,12 +219,12 @@ export function PredictionDetailPage() {
             title="YES price history"
             subtitle={`${priceHistory.length} recorded points · prices in cents = implied probability`}
             icon={<TrendingUp className="size-4" aria-hidden />}
-            tone="cyan"
+            tone="lavender-dim"
           >
             <LineChart
               data={series}
               height={240}
-              color="cyan"
+              color="lavender"
               formatValue={(value) => `${Math.round(value)}¢`}
               formatTime={(value) => formatWorldTime(value)}
               ariaLabel={`YES price history, latest ${formatPredictionCents(detail.price_yes_cents)} per share`}

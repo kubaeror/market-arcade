@@ -24,11 +24,11 @@ export function NewsMoversPanel({
       title="Top movers · 24h"
       subtitle="Largest percentage moves across the catalog"
       icon={<TrendingUp className="size-4" aria-hidden />}
-      tone="cyan"
+      tone="lavender-dim"
       action={
         <Link
           to="/market"
-          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
         >
           Open Market <ArrowRight className="size-3" aria-hidden />
         </Link>

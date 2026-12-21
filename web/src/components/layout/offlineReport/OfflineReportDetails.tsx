@@ -83,7 +83,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                   <LineChart
                     data={indexHistory}
                     height={160}
-                    color="cyan"
+                    color="lavender"
                     formatValue={(value) => (value / 1_000_000).toFixed(2)}
                     formatTime={(value) => formatWorldTime(value)}
                     ariaLabel="V730 index history during offline catch-up"

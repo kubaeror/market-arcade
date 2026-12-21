@@ -1,7 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { leagueApi, rivalsApi } from '../api/domainApi'
+import { portfolioApi } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
+
+export function usePortfolioHistory(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.portfolioHistory,
+    queryFn: () => portfolioApi.history(90),
+    enabled,
+    staleTime: 5_000,
+  })
+}
 
 export function useRivals(enabled = true) {
   return useQuery({

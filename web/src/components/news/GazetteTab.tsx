@@ -91,7 +91,7 @@ export function GazetteTab({
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
               <BookOpen className="size-4" aria-hidden />
             </span>
             <div>
@@ -102,7 +102,7 @@ export function GazetteTab({
               </p>
             </div>
           </div>
-          <Badge tone="gold" mono>
+          <Badge tone="lavender" mono>
             {list.items.length} archived
           </Badge>
         </header>
@@ -111,7 +111,7 @@ export function GazetteTab({
           <button
             type="button"
             onClick={() => onSelectIssue(current.issue_number)}
-            className="group relative flex min-h-[220px] flex-col overflow-hidden rounded-card border border-gold/35 bg-gradient-to-br from-[#1b1710] via-[#121417] to-[#100f14] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-gold/60 hover:shadow-pop"
+            className="group relative flex min-h-[220px] flex-col overflow-hidden rounded-card border border-lavender/35 bg-gradient-to-br from-surface via-bg to-[#100f14] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-lavender/60 hover:shadow-pop"
           >
             <div
               aria-hidden
@@ -125,7 +125,7 @@ export function GazetteTab({
               <span className="font-display text-[10px] tracking-[0.3em] text-text3 uppercase">
                 The Vault Gazette
               </span>
-              <Badge tone="gold">Preview</Badge>
+              <Badge tone="lavender">Preview</Badge>
             </div>
             <div className="relative mt-3 flex items-center gap-2 text-[10px] text-text3">
               <span className="num">Issue #{current.issue_number}</span>
@@ -140,7 +140,7 @@ export function GazetteTab({
             <p className="relative mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-text2">
               {current.cover_lead}
             </p>
-            <span className="relative mt-auto flex items-center gap-1.5 pt-3 text-[11px] font-semibold text-gold">
+            <span className="relative mt-auto flex items-center gap-1.5 pt-3 text-[11px] font-semibold text-lavender">
               <Sparkles className="size-3.5" aria-hidden /> Read current week preview
               <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
             </span>
@@ -167,7 +167,7 @@ export function GazetteTab({
                   {formatWorldTime(issue.week_start_ms)} — {formatWorldTime(issue.week_end_ms)}
                 </span>
               </div>
-              <h3 className="mt-2 font-display text-base leading-snug font-bold text-text group-hover:text-gold">
+              <h3 className="mt-2 font-display text-base leading-snug font-bold text-text group-hover:text-lavender">
                 {issue.cover_headline}
               </h3>
               <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-text2">
@@ -193,7 +193,7 @@ export function GazetteTab({
                   })}
                 </div>
               )}
-              <span className="mt-auto flex items-center gap-1.5 pt-3 text-[11px] font-semibold text-cyan">
+              <span className="mt-auto flex items-center gap-1.5 pt-3 text-[11px] font-semibold text-lavender-dim">
                 <Newspaper className="size-3.5" aria-hidden /> Read issue
                 <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
               </span>

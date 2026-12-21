@@ -113,7 +113,7 @@ export function WantedBoard() {
     <div className="space-y-4">
       <div className="panel-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-gold/30 bg-gold/10 text-gold">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-lavender/30 bg-lavender/10 text-lavender">
             <Target className="size-5" aria-hidden />
           </span>
           <div>
@@ -272,7 +272,7 @@ export function WantedBoard() {
             </p>
             <p>
               Escrow to refund:{' '}
-              <span className="num font-semibold text-gold">
+              <span className="num font-semibold text-lavender">
                 {formatUsd(cancelTarget.escrow_remaining_cents)}
               </span>
             </p>

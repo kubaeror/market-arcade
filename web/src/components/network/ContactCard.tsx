@@ -36,7 +36,7 @@ export function ContactCard({
     <Card
       className={cn(
         'group relative flex flex-col gap-3 overflow-hidden transition-all duration-200',
-        locked ? 'opacity-80 hover:border-line-strong' : 'hover:-translate-y-0.5 hover:border-cyan/30 hover:shadow-pop',
+        locked ? 'opacity-80 hover:border-line-strong' : 'hover:-translate-y-0.5 hover:border-lavender-dim/30 hover:shadow-pop',
       )}
       data-testid="contact-card"
       data-contact={contact.id}
@@ -51,7 +51,7 @@ export function ContactCard({
       <button
         type="button"
         onClick={onOpen}
-        className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-cyan"
+        className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-lavender-dim"
         aria-label={`Open ${contact.name} profile`}
       />
 
@@ -76,7 +76,7 @@ export function ContactCard({
               <p className="truncate text-[11px] text-text2">{contact.role}</p>
               <p className="mt-0.5 truncate text-[10px] text-text3">{contact.firm}</p>
             </div>
-            <Badge tone={locked ? 'outline' : 'cyan'} className="shrink-0 gap-1">
+            <Badge tone={locked ? 'outline' : 'lavender-dim'} className="shrink-0 gap-1">
               {locked ? 'Locked' : `Trust L${contact.level}`}
             </Badge>
           </div>
@@ -86,7 +86,7 @@ export function ContactCard({
                 key={index}
                 className={cn(
                   'h-1.5 w-4 rounded-full',
-                  pip === 'filled' ? 'bg-cyan' : 'bg-white/10',
+                  pip === 'filled' ? 'bg-lavender-dim' : 'bg-white/10',
                 )}
                 aria-hidden
               />
@@ -98,12 +98,12 @@ export function ContactCard({
 
       <div className="relative flex flex-wrap gap-1.5">
         {patronPaths.map((pathId) => (
-          <Badge key={`patron-${pathId}`} tone="gold">
+          <Badge key={`patron-${pathId}`} tone="lavender">
             Patron · {pathName(paths, pathId)}
           </Badge>
         ))}
         {allyPaths.map((pathId) => (
-          <Badge key={`ally-${pathId}`} tone="cyan">
+          <Badge key={`ally-${pathId}`} tone="lavender-dim">
             Ally · {pathName(paths, pathId)}
           </Badge>
         ))}
@@ -111,7 +111,7 @@ export function ContactCard({
           <Badge tone="outline">Independent</Badge>
         )}
         {paths.some((path) => contactPathLink(path, contact.id) === 'patron') &&
-          patronPaths.length === 0 && <Badge tone="gold">Patron</Badge>}
+          patronPaths.length === 0 && <Badge tone="lavender">Patron</Badge>}
       </div>
 
       <div
@@ -124,7 +124,7 @@ export function ContactCard({
           {locked ? (
             <Lock className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
           ) : (
-            <Sparkles className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden />
+            <Sparkles className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
           )}
           <span>
             {locked

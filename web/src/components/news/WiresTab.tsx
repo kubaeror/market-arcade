@@ -54,7 +54,7 @@ export function WiresTab() {
               className={cn(
                 'rounded-card border p-3 text-left transition-all',
                 active
-                  ? 'border-cyan/40 bg-cyan/[0.06] shadow-cyan'
+                  ? 'border-lavender-dim/40 bg-lavender-dim/[0.06] shadow-glow'
                   : 'border-line bg-surface hover:border-line-strong',
               )}
             >
@@ -63,7 +63,7 @@ export function WiresTab() {
                   className={cn(
                     'flex size-8 items-center justify-center rounded-[9px] border',
                     active
-                      ? 'border-cyan/35 bg-cyan/10 text-cyan'
+                      ? 'border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim'
                       : 'border-line bg-raised text-text2',
                   )}
                 >
@@ -83,7 +83,7 @@ export function WiresTab() {
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
               <ActiveIcon className="size-4" aria-hidden />
             </span>
             <div>
@@ -147,7 +147,7 @@ export function WiresTab() {
                             <Link
                               key={sku}
                               to={`/market/${encodeURIComponent(sku)}`}
-                              className="inline-flex items-center gap-0.5 rounded-full border border-line bg-surface px-2 py-0.5 text-cyan hover:border-cyan/40"
+                              className="inline-flex items-center gap-0.5 rounded-full border border-line bg-surface px-2 py-0.5 text-lavender-dim hover:border-lavender-dim/40"
                             >
                               {sku}
                               <ArrowRight className="size-2.5" aria-hidden />

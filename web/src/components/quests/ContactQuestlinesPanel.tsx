@@ -61,7 +61,7 @@ export function ContactQuestlinesPanel({
     <div className="space-y-4">
       <div className="panel-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-cyan/30 bg-cyan/10 text-cyan">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
             <Users className="size-5" aria-hidden />
           </span>
           <div>
@@ -122,12 +122,12 @@ export function ContactQuestlinesPanel({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <h3 className="truncate font-display text-sm font-semibold text-text">{name}</h3>
                         {contact && (
-                          <Badge tone={contact.unlocked ? 'cyan' : 'outline'}>
+                          <Badge tone={contact.unlocked ? 'lavender-dim' : 'outline'}>
                             {contact.unlocked ? `Trust L${contact.level}` : 'Locked contact'}
                           </Badge>
                         )}
                         <Badge tone="outline">{list.length} quest{list.length === 1 ? '' : 's'}</Badge>
-                        {activeCount > 0 && <Badge tone="gold">{activeCount} active/ready</Badge>}
+                        {activeCount > 0 && <Badge tone="lavender">{activeCount} active/ready</Badge>}
                         {claimedCount > 0 && (
                           <Badge tone="profit">
                             {claimedCount} claimed

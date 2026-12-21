@@ -41,7 +41,7 @@ export function CatchupOverlay({
           the result matches live play. Writable actions unlock as soon as catch-up finishes.
         </p>
         <div className="mt-5 space-y-2">
-          <ProgressBar value={bps} max={10_000} tone="gold" size="md" />
+          <ProgressBar value={bps} max={10_000} tone="lavender" size="md" />
           <div className="num flex items-center justify-between text-[11px] text-text2">
             <span>
               {progress

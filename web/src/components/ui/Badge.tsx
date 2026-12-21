@@ -4,28 +4,26 @@ import { cn } from '../../lib/cn'
 
 export type BadgeTone =
   | 'neutral'
-  | 'gold'
-  | 'cyan'
+  | 'lavender'
+  | 'lavender-dim'
   | 'profit'
   | 'loss'
   | 'warn'
   | 'info'
   | 'outline'
   | 'brand'
-  | 'lavender'
   | 'mint'
 
 const TONES: Record<BadgeTone, string> = {
   neutral: 'bg-white/6 text-text2 border-white/10',
-  gold: 'bg-lavender/14 text-lavender border-lavender/25',
-  cyan: 'bg-lavender-dim/12 text-lavender-dim border-lavender-dim/25',
+  lavender: 'bg-lavender/14 text-lavender border-lavender/25',
+  'lavender-dim': 'bg-lavender-dim/12 text-lavender-dim border-lavender-dim/25',
   profit: 'bg-profit/14 text-profit border-profit/25',
   loss: 'bg-loss/14 text-loss border-loss/25',
   warn: 'bg-warn/14 text-warn border-warn/25',
   info: 'bg-lavender-dim/14 text-lavender-dim border-lavender-dim/25',
   outline: 'bg-transparent text-text2 border-line-strong',
   brand: 'bg-purple/18 text-lavender border-purple/40',
-  lavender: 'bg-lavender/12 text-lavender border-lavender/25',
   mint: 'bg-mint/12 text-mint border-mint/30',
 }
 

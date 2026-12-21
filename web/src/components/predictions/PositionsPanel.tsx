@@ -127,7 +127,7 @@ export function PositionsPanel({
               Shares stay in your position through close and settle automatically at resolution.
             </p>
           </div>
-          <Badge tone="cyan" mono>
+          <Badge tone="lavender-dim" mono>
             total mark {formatUsd(totalValue)}
           </Badge>
         </header>
@@ -156,7 +156,7 @@ export function PositionsPanel({
                     <TD className="max-w-[260px]">
                       <Link
                         to={`/predictions/${encodeURIComponent(position.market_id)}`}
-                        className="line-clamp-2 font-medium text-text hover:text-cyan"
+                        className="line-clamp-2 font-medium text-text hover:text-lavender-dim"
                       >
                         {position.question}
                       </Link>
@@ -192,7 +192,7 @@ export function PositionsPanel({
                         <Badge
                           tone={
                             position.status === 'open'
-                              ? 'cyan'
+                              ? 'lavender-dim'
                               : position.status === 'closed'
                                 ? 'warn'
                                 : 'neutral'
@@ -227,7 +227,7 @@ export function PositionsPanel({
                       ) : (
                         <Link
                           to={`/predictions/${encodeURIComponent(position.market_id)}`}
-                          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+                          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
                         >
                           Details <ArrowRight className="size-3" aria-hidden />
                         </Link>

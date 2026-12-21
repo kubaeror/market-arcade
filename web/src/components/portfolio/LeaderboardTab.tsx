@@ -132,14 +132,14 @@ export function LeaderboardTab() {
                 return (
                   <TR
                     key={`${item.participant_type}:${item.participant_id}`}
-                    className={cn(isMe && 'bg-gold/[0.07] hover:bg-gold/[0.1]')}
+                    className={cn(isMe && 'bg-lavender/[0.07] hover:bg-lavender/[0.1]')}
                   >
                     <TD>
                       <span
                         className={cn(
                           'num inline-flex size-6 items-center justify-center rounded-lg border text-[11px] font-bold',
                           item.rank === 1
-                            ? 'border-gold/40 bg-gold/15 text-gold'
+                            ? 'border-lavender/40 bg-lavender/15 text-lavender'
                             : 'border-line bg-raised text-text2',
                         )}
                       >
@@ -159,13 +159,13 @@ export function LeaderboardTab() {
                             <button
                               type="button"
                               onClick={() => setSelected(item)}
-                              className="truncate text-left hover:text-cyan"
+                              className="truncate text-left hover:text-lavender-dim"
                               title="Preview public profile"
                             >
                               {item.name}
                             </button>
                             {isMe && (
-                              <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+                              <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
                                 You
                               </Badge>
                             )}
@@ -176,7 +176,7 @@ export function LeaderboardTab() {
                     </TD>
                     <TD>
                       {item.participant_type === 'profile' ? (
-                        <Badge tone="cyan">
+                        <Badge tone="lavender-dim">
                           {item.difficulty ? humanizeKey(item.difficulty) : 'Profile'}
                         </Badge>
                       ) : (
@@ -190,7 +190,7 @@ export function LeaderboardTab() {
                         ) : (
                           <>
                             {item.titles.slice(0, 2).map((title) => (
-                              <Badge key={title} tone="gold" className="px-1.5 py-0 text-[9px]">
+                              <Badge key={title} tone="lavender" className="px-1.5 py-0 text-[9px]">
                                 {humanizeKey(title)}
                               </Badge>
                             ))}
@@ -244,7 +244,7 @@ export function LeaderboardTab() {
 
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
             <Crown className="size-4" aria-hidden />
           </span>
           <div>
@@ -257,7 +257,7 @@ export function LeaderboardTab() {
         <div className="grid gap-3 p-4 lg:grid-cols-2">
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-text3 uppercase">
-              <Award className="size-3.5 text-gold" aria-hidden /> Season champions
+              <Award className="size-3.5 text-lavender" aria-hidden /> Season champions
             </h3>
             {completedSeasons.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-4 text-[11px] text-text3">
@@ -275,7 +275,7 @@ export function LeaderboardTab() {
                     return (
                       <li
                         key={season.season_index}
-                        className="rounded-card border border-gold/20 bg-gold/[0.04] px-3 py-2.5 text-xs"
+                        className="rounded-card border border-lavender/20 bg-lavender/[0.04] px-3 py-2.5 text-xs"
                       >
                         <p className="flex items-center justify-between gap-2 font-display text-xs font-semibold text-text">
                           <span>Season {season.season_index + 1}</span>
@@ -308,7 +308,7 @@ export function LeaderboardTab() {
           </div>
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-text3 uppercase">
-              <Trophy className="size-3.5 text-gold" aria-hidden /> Your trophies
+              <Trophy className="size-3.5 text-lavender" aria-hidden /> Your trophies
             </h3>
             {(league?.trophies ?? []).length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-4 text-[11px] text-text3">
@@ -324,9 +324,9 @@ export function LeaderboardTab() {
                 {league?.trophies.map((trophy, index) => (
                   <li
                     key={`${trophy.season_index}-${trophy.division_id}-${index}`}
-                    className="rounded-card border border-gold/25 bg-gradient-to-br from-gold/[0.09] to-bg/40 px-3 py-2.5 text-xs"
+                    className="rounded-card border border-lavender/25 bg-gradient-to-br from-lavender/[0.09] to-bg/40 px-3 py-2.5 text-xs"
                   >
-                    <p className="flex items-center gap-1.5 font-display font-semibold text-gold">
+                    <p className="flex items-center gap-1.5 font-display font-semibold text-lavender">
                       <Trophy className="size-3.5" aria-hidden /> {trophy.title}
                     </p>
                     <p className="mt-1 text-[11px] text-text2">

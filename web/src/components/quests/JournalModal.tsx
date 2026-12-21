@@ -67,7 +67,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
             <div className="rounded-xl border border-line bg-bg/50 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="micro-label flex items-center gap-1.5 text-gold/80">
+                  <p className="micro-label flex items-center gap-1.5 text-lavender/80">
                     <BookOpen className="size-3.5" aria-hidden /> Campaign
                   </p>
                   <h3 className="mt-1 font-display text-base font-semibold text-text">
@@ -80,11 +80,11 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                     {journal.campaign.legacy_unlocked ? 'Legacy contracts unlocked' : 'Legacy locked'}
                   </p>
                 </div>
-                <Badge tone={journal.campaign.paths_unlocked ? 'cyan' : 'outline'}>
+                <Badge tone={journal.campaign.paths_unlocked ? 'lavender-dim' : 'outline'}>
                   {chapterProgress}% campaign
                 </Badge>
               </div>
-              <ProgressBar value={chapterProgress} max={100} tone="gold" size="sm" className="mt-3" />
+              <ProgressBar value={chapterProgress} max={100} tone="lavender" size="sm" className="mt-3" />
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {Array.from({ length: 16 }, (_, index) => index + 1).map((chapter) => {
                   const completed = journal.campaign.completed_chapters.includes(chapter)
@@ -104,7 +104,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                         completed
                           ? 'border-profit/35 bg-profit/12 text-profit'
                           : current
-                            ? 'border-gold/50 bg-gold/15 text-gold'
+                            ? 'border-lavender/50 bg-lavender/15 text-lavender'
                             : 'border-line text-text3',
                       )}
                     >
@@ -124,7 +124,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                   <>
                     <p className="mt-1 font-display text-sm font-semibold text-text">{activePath.name}</p>
                     <p className="mt-0.5 text-[10px] leading-relaxed text-text3">{activePath.fantasy}</p>
-                    <Badge tone={activePath.capstone_completed ? 'profit' : 'gold'} className="mt-1.5">
+                    <Badge tone={activePath.capstone_completed ? 'profit' : 'lavender'} className="mt-1.5">
                       {activePath.capstone_completed ? 'Capstone completed' : 'Capstone in progress'}
                     </Badge>
                   </>
@@ -143,7 +143,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                 ) : (
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     {journal.titles.map((title) => (
-                      <Badge key={title} tone="gold">
+                      <Badge key={title} tone="lavender">
                         {humanizeKey(title)}
                       </Badge>
                     ))}
@@ -173,7 +173,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                     key={flag.id}
                     className={cn(
                       'flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 text-[11px]',
-                      flag.set ? 'border-cyan/30 bg-cyan/6' : 'border-line bg-bg/40 opacity-70',
+                      flag.set ? 'border-lavender-dim/30 bg-lavender-dim/6' : 'border-line bg-bg/40 opacity-70',
                     )}
                   >
                     <div className="min-w-0">
@@ -182,7 +182,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                         {flag.description || 'Story flag'}
                       </p>
                     </div>
-                    <Badge tone={flag.set ? 'cyan' : 'outline'} className="shrink-0">
+                    <Badge tone={flag.set ? 'lavender-dim' : 'outline'} className="shrink-0">
                       {flag.set ? 'Set' : 'Unset'}
                     </Badge>
                   </div>
@@ -206,7 +206,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                     className={cn(
                       'rounded-full border px-2 py-0.5 text-[10px] transition-colors',
                       filter === item.id
-                        ? 'border-gold/40 bg-gold/12 text-gold'
+                        ? 'border-lavender/40 bg-lavender/12 text-lavender'
                         : 'border-line text-text3 hover:text-text2',
                     )}
                   >
@@ -228,12 +228,12 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                       <Badge tone="outline">{humanizeKey(entry.kind)}</Badge>
                       {entry.quest_id && <span className="num text-[10px] text-text3">{entry.quest_id}</span>}
                       {entry.choice_id && (
-                        <Badge tone="gold" className="text-[9px]">
+                        <Badge tone="lavender" className="text-[9px]">
                           choice: {entry.choice_id}
                         </Badge>
                       )}
                       {entry.flag && (
-                        <Badge tone="cyan" className="text-[9px]">
+                        <Badge tone="lavender-dim" className="text-[9px]">
                           flag: {entry.flag}
                         </Badge>
                       )}

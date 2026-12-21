@@ -42,7 +42,7 @@ export function BulkMarketLinksModal({
       onClose={onClose}
       title={
         <span className="flex items-center gap-2">
-          <Store className="size-4 text-cyan" aria-hidden /> {title}
+          <Store className="size-4 text-lavender-dim" aria-hidden /> {title}
         </span>
       }
       description={
@@ -72,13 +72,13 @@ export function BulkMarketLinksModal({
                 <p className="num truncate text-[10px] text-text3">{sku}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">
+                <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
                   Ticket per SKU
                 </Badge>
                 <Link
                   to={`/market/${encodeURIComponent(sku)}?intent=sell`}
                   onClick={onClose}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-cyan/40 bg-cyan/8 px-3 text-xs font-medium text-cyan hover:bg-cyan/12"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-lavender-dim/40 bg-lavender-dim/8 px-3 text-xs font-medium text-lavender-dim hover:bg-lavender-dim/12"
                 >
                   Open ticket <ExternalLink className="size-3.5" aria-hidden />
                 </Link>

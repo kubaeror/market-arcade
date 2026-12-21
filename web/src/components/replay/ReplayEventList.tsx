@@ -37,7 +37,7 @@ export function ReplayEventList({
                     className={cn(
                       'rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors',
                       kindFilter === entry.id
-                        ? 'border-cyan/40 bg-cyan/12 text-cyan'
+                        ? 'border-lavender-dim/40 bg-lavender-dim/12 text-lavender-dim'
                         : 'border-line bg-white/4 text-text3 hover:text-text2',
                     )}
                   >
@@ -68,7 +68,7 @@ export function ReplayEventList({
                           className={cn(
                             'w-full rounded-card border p-2.5 text-left transition-colors',
                             active
-                              ? 'border-cyan/50 bg-cyan/[0.07]'
+                              ? 'border-lavender-dim/50 bg-lavender-dim/[0.07]'
                               : 'border-line bg-bg/35 hover:border-line-strong hover:bg-white/[0.025]',
                           )}
                         >

@@ -56,14 +56,29 @@ function TileAction({
   return button
 }
 
+export interface ContainerServerLimits {
+  maxBulkOpen: number
+  maxOpens: number
+}
+
 export function ContainerTileCard({
   tile,
   onOpen,
+  serverLimits,
 }: {
   tile: ContainerTileModel
   onOpen: (request: ContainerOpenRequest) => void
+  serverLimits?: ContainerServerLimits | null
 }) {
-  const maxOpens = containerOpenMax(tile.qty, tile.keysOwned, tile.requiresKey)
+  const localMax = containerOpenMax(
+    tile.qty,
+    tile.keysOwned,
+    tile.requiresKey,
+    serverLimits?.maxBulkOpen,
+  )
+  const maxOpens = serverLimits
+    ? Math.min(localMax, Math.max(1, Math.floor(serverLimits.maxOpens)))
+    : localMax
   const [qty, setQty] = useState(1)
   useEffect(() => {
     setQty((current) => Math.min(Math.max(1, current), Math.max(1, maxOpens)))
@@ -84,7 +99,7 @@ export function ContainerTileCard({
 
   return (
     <article
-      className="group card-surface flex flex-col overflow-hidden p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:shadow-pop"
+      className="group card-surface flex flex-col overflow-hidden p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-lavender/35 hover:shadow-pop"
       data-testid="container-tile"
       data-sku={tile.sku}
     >
@@ -102,11 +117,11 @@ export function ContainerTileCard({
             glowColor={tile.rarityColor}
           />
         </div>
-        <span className="num pointer-events-none absolute top-2 left-2 z-20 rounded-md border border-gold/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-gold backdrop-blur">
+        <span className="num pointer-events-none absolute top-2 left-2 z-20 rounded-md border border-lavender/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-lavender backdrop-blur">
           ×{formatQty(tile.qty)}
         </span>
         <div className="pointer-events-none absolute top-2 right-2 z-20">
-          <Badge tone={canOpenAny ? 'gold' : 'loss'} className="backdrop-blur">
+          <Badge tone={canOpenAny ? 'lavender' : 'loss'} className="backdrop-blur">
             <Package className="size-3" aria-hidden />
             {canOpenAny ? `Can open ${tile.opensAvailable}` : 'Cannot open'}
           </Badge>
@@ -148,7 +163,7 @@ export function ContainerTileCard({
                     : tile.keysOwned > 0
                       ? 'text-warn'
                       : 'text-loss'
-                  : 'text-cyan',
+                  : 'text-lavender-dim',
               )}
             >
               {tile.requiresKey ? `${formatQty(tile.keysOwned)} owned` : 'Keyless'}
@@ -156,7 +171,7 @@ export function ContainerTileCard({
           </div>
           <div>
             <p className="tracking-wide text-text3 uppercase">Openable now</p>
-            <p className="num mt-0.5 text-xs font-semibold text-gold">
+            <p className="num mt-0.5 text-xs font-semibold text-lavender">
               {formatQty(tile.opensAvailable)} / {formatQty(tile.qty)}
             </p>
           </div>
@@ -171,7 +186,7 @@ export function ContainerTileCard({
         {tile.requiresKey && (
           <div className="mt-2 space-y-1.5">
             <p className="flex items-start gap-1.5 text-[11px] text-text2">
-              <KeyRound className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden />
+              <KeyRound className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
               {missingKeys ? (
                 <span>
                   Missing key · <span className="text-warn">{keyLabel}</span> needed to open these
@@ -193,7 +208,7 @@ export function ContainerTileCard({
             {(missingKeys || partialKeys) && (
               <Link
                 to={keysHref}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-cyan/40 bg-cyan/8 px-3 text-xs font-medium text-cyan hover:bg-cyan/12"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-lavender-dim/40 bg-lavender-dim/8 px-3 text-xs font-medium text-lavender-dim hover:bg-lavender-dim/12"
               >
                 <Search className="size-3.5" aria-hidden /> Find keys on Market
               </Link>
@@ -203,7 +218,7 @@ export function ContainerTileCard({
 
         {!tile.requiresKey && (
           <p className="mt-2 flex items-start gap-1.5 text-[11px] text-text2">
-            <Sparkles className="mt-0.5 size-3.5 shrink-0 text-cyan" aria-hidden />
+            <Sparkles className="mt-0.5 size-3.5 shrink-0 text-lavender-dim" aria-hidden />
             Keyless container — no key needed. Opens are bounded by owned quantity and bulk cap.
           </p>
         )}
@@ -244,7 +259,7 @@ export function ContainerTileCard({
             hint={
               !canOpenAny
                 ? maxReason
-                : `Open ${effectiveQty} container(s) bounded by ${tile.opensAvailable} openable now.`
+                : `Open ${effectiveQty} container(s) bounded by ${maxOpens} per request (${tile.opensAvailable} openable now).`
             }
             onClick={() =>
               onOpen(buildContainerOpenRequest(tile.sku, 'n', effectiveQty, maxOpens))

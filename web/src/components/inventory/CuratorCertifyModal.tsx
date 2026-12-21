@@ -139,7 +139,7 @@ export function CuratorCertifyModal({
           'Certificate issued'
         ) : (
           <span className="flex items-center gap-2">
-            <Award className="size-4 text-gold" aria-hidden /> Curator Certification
+            <Award className="size-4 text-lavender" aria-hidden /> Curator Certification
             <span className="text-[11px] font-normal text-text3">Iris Chen · Collector Circle</span>
           </span>
         )
@@ -206,7 +206,7 @@ export function CuratorCertifyModal({
             </div>
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Vault Balance after</p>
-              <p className="num mt-0.5 text-gold">
+              <p className="num mt-0.5 text-lavender">
                 {formatUsd(success.vault_balance_cents)}
               </p>
             </div>
@@ -225,7 +225,7 @@ export function CuratorCertifyModal({
                 <p className="truncate text-xs font-semibold text-text">{instance.name}</p>
                 <p className="num truncate text-[10px] text-text3">{instance.instance_id ?? instance.id}</p>
               </div>
-              <Badge tone={instance.provenance_eligible ? 'cyan' : 'neutral'}>
+              <Badge tone={instance.provenance_eligible ? 'lavender-dim' : 'neutral'}>
                 <ShieldCheck className="size-3" aria-hidden />
                 {instance.provenance_eligible ? 'Pedigree eligible' : 'Not eligible'}
               </Badge>
@@ -242,13 +242,13 @@ export function CuratorCertifyModal({
                 className={cn(
                   'rounded-card border p-3',
                   preview.can_certify
-                    ? 'border-gold/25 bg-gold/[0.035]'
+                    ? 'border-lavender/25 bg-lavender/[0.035]'
                     : 'border-warn/30 bg-warn/[0.05]',
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="flex size-9 items-center justify-center rounded-xl border border-gold/30 bg-gold/10 text-gold">
+                    <span className="flex size-9 items-center justify-center rounded-xl border border-lavender/30 bg-lavender/10 text-lavender">
                       <Award className="size-4.5" aria-hidden />
                     </span>
                     <div>
@@ -265,7 +265,7 @@ export function CuratorCertifyModal({
                 <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-4">
                   <div>
                     <p className="text-[10px] tracking-wide text-text3 uppercase">Fee</p>
-                    <p className="num mt-0.5 font-semibold text-gold">
+                    <p className="num mt-0.5 font-semibold text-lavender">
                       {formatUsd(preview.fee_cents)}
                     </p>
                     <p className="num text-[10px] text-text3">
@@ -326,7 +326,7 @@ export function CuratorCertifyModal({
                 data-testid="certify-status"
               >
                 {preview.can_certify ? (
-                  <Info className="mt-0.5 size-4 shrink-0 text-cyan" aria-hidden />
+                  <Info className="mt-0.5 size-4 shrink-0 text-lavender-dim" aria-hidden />
                 ) : (
                   <Lock className="mt-0.5 size-4 shrink-0" aria-hidden />
                 )}

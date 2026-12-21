@@ -23,11 +23,11 @@ export function NewsUpcomingPanel({
       title="Upcoming calendar"
       subtitle="Known scheduled events and active policies"
       icon={<CalendarClock className="size-4" aria-hidden />}
-      tone="gold"
+      tone="lavender"
       action={
         <Link
           to="/news?tab=calendar"
-          className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+          className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
         >
           Calendar <ArrowRight className="size-3" aria-hidden />
         </Link>
@@ -45,11 +45,11 @@ export function NewsUpcomingPanel({
           {activeEvents.slice(0, 3).map((event) => (
             <li
               key={event.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-gold/20 bg-gold/[0.04] px-2.5 py-1.5"
+              className="flex items-center justify-between gap-2 rounded-lg border border-lavender/20 bg-lavender/[0.04] px-2.5 py-1.5"
             >
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 truncate font-medium text-text">
-                  <Flame className="size-3 text-gold" aria-hidden /> {event.name}
+                  <Flame className="size-3 text-lavender" aria-hidden /> {event.name}
                 </span>
                 <span className="text-[10px] text-text3">{humanizeKey(event.tier)} · active</span>
               </span>
@@ -57,7 +57,7 @@ export function NewsUpcomingPanel({
                 targetMs={event.end_at_ms}
                 nowMs={worldNow}
                 prefix="ends"
-                className="shrink-0 font-semibold text-gold"
+                className="shrink-0 font-semibold text-lavender"
               />
             </li>
           ))}
@@ -76,7 +76,7 @@ export function NewsUpcomingPanel({
                 targetMs={event.starts_at_ms}
                 nowMs={worldNow}
                 prefix="in"
-                className="shrink-0 font-semibold text-cyan"
+                className="shrink-0 font-semibold text-lavender-dim"
               />
             </li>
           ))}

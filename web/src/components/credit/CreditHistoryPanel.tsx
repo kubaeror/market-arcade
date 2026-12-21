@@ -10,7 +10,7 @@ import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 function kindTone(kind: string): BadgeTone {
   switch (kind) {
     case 'borrow':
-      return 'cyan'
+      return 'lavender-dim'
     case 'repay':
       return 'profit'
     case 'margin_call':

@@ -50,15 +50,6 @@ export const SECONDARY_NAV: NavItem[] = [
   { label: 'Control Center', to: '/operator', icon: TerminalSquare },
 ]
 
-export const EXTRA_PAGE_NAV: NavItem[] = [
-  { label: 'Global Tape', to: '/news?tab=tape', icon: History },
-  { label: 'Screener', to: '/screener', icon: Filter },
-  { label: 'Replay', to: '/replay', icon: PlayCircle },
-  { label: 'Credit', to: '/credit', icon: CreditCard },
-  { label: 'Office', to: '/office', icon: Briefcase },
-  { label: 'Journal', to: '/journal', icon: BookOpen },
-]
-
 export const ALL_PAGE_SHORTCUTS: Array<{ label: string; to: string; hint: string; icon: LucideIcon }> = [
   ...PRIMARY_NAV.map((item) => ({ label: item.label, to: item.to, hint: 'Page', icon: item.icon })),
   { label: 'Global Tape', to: '/news?tab=tape', hint: 'Prints & tape', icon: History },

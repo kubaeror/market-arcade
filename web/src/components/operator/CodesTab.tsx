@@ -125,7 +125,7 @@ export function CodesTab({
     <div className="grid gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)] xl:items-start">
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
             <Gift className="size-4" aria-hidden />
           </span>
           <div>
@@ -142,7 +142,7 @@ export function CodesTab({
                 <CheckCircle2 className="size-4" aria-hidden /> Code created
               </p>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                <code className="num rounded bg-black/30 px-2 py-1 text-sm font-bold tracking-wide text-gold">
+                <code className="num rounded bg-black/30 px-2 py-1 text-sm font-bold tracking-wide text-lavender">
                   {lastCreated.code}
                 </code>
                 <Button
@@ -174,7 +174,7 @@ export function CodesTab({
               autoComplete="off"
               spellCheck={false}
               placeholder="Leave empty to generate"
-              className="num h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-sm tracking-wide text-text outline-none placeholder:text-text3 focus:border-gold/50"
+              className="num h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-sm tracking-wide text-text outline-none placeholder:text-text3 focus:border-lavender/50"
             />
           </label>
 
@@ -192,8 +192,8 @@ export function CodesTab({
                       'h-9 rounded-control border font-display text-xs font-semibold capitalize transition-colors',
                       wallet === option
                         ? option === 'market'
-                          ? 'border-cyan/50 bg-cyan/12 text-cyan'
-                          : 'border-gold/50 bg-gold/12 text-gold'
+                          ? 'border-lavender-dim/50 bg-lavender-dim/12 text-lavender-dim'
+                          : 'border-lavender/50 bg-lavender/12 text-lavender'
                         : 'border-line bg-bg/50 text-text3 hover:text-text2',
                     )}
                   >
@@ -204,7 +204,7 @@ export function CodesTab({
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-text2">Face value (USD)</span>
-              <div className="flex h-9 items-center rounded-control border border-line bg-bg/70 focus-within:border-gold/50">
+              <div className="flex h-9 items-center rounded-control border border-line bg-bg/70 focus-within:border-lavender/50">
                 <span className="num pl-3 text-sm text-text3">$</span>
                 <input
                   type="text"
@@ -227,7 +227,7 @@ export function CodesTab({
                 max={10_000}
                 value={maxRedemptions}
                 onChange={(event) => setMaxRedemptions(event.target.value)}
-                className="num h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none focus:border-gold/50"
+                className="num h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none focus:border-lavender/50"
               />
             </label>
             <label className="flex items-end">
@@ -236,7 +236,7 @@ export function CodesTab({
                   type="checkbox"
                   checked={perProfileOnce}
                   onChange={(event) => setPerProfileOnce(event.target.checked)}
-                  className="size-4 accent-gold"
+                  className="size-4 accent-lavender"
                 />
                 Per profile once
               </span>
@@ -251,7 +251,7 @@ export function CodesTab({
               onChange={(event) => setNote(event.target.value)}
               maxLength={200}
               placeholder="launch promo"
-              className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-gold/50"
+              className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-lavender/50"
             />
           </label>
 
@@ -332,7 +332,7 @@ export function CodesTab({
                 <TR key={entry.code}>
                   <TD>
                     <div className="flex items-center gap-1.5">
-                      <code className="num text-[11px] font-semibold tracking-wide text-gold">
+                      <code className="num text-[11px] font-semibold tracking-wide text-lavender">
                         {entry.code}
                       </code>
                       <button
@@ -351,7 +351,7 @@ export function CodesTab({
                     )}
                   </TD>
                   <TD>
-                    <Badge tone={entry.wallet === 'market' ? 'cyan' : 'gold'} className="text-[9px] uppercase">
+                    <Badge tone={entry.wallet === 'market' ? 'lavender-dim' : 'lavender'} className="text-[9px] uppercase">
                       {entry.wallet}
                     </Badge>
                   </TD>

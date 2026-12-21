@@ -52,7 +52,7 @@ export function ChallengeCard({
         <ProgressBar
           value={Math.min(10_000, Math.max(0, challenge.progress_bps))}
           max={10_000}
-          tone={challenge.status === 'completed' || challenge.status === 'claimed' ? 'profit' : 'gold'}
+          tone={challenge.status === 'completed' || challenge.status === 'claimed' ? 'profit' : 'lavender'}
           size="sm"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-text3">
@@ -74,7 +74,7 @@ export function ChallengeCard({
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {challenge.rewards.map((reward, index) => (
-          <Badge key={index} tone="gold" className="text-[9px]">
+          <Badge key={index} tone="lavender" className="text-[9px]">
             {reward.kind === 'cash' && reward.amount_cents != null
               ? `${formatUsd(reward.amount_cents)} ${reward.wallet ?? ''}`
               : reward.title_id

@@ -33,7 +33,7 @@ export function VaultRecentTradesPanel({ trades }: { trades: TapeEntry[] }) {
                           {formatWorldTime(trade.world_time_ms)}
                         </td>
                         <td className="px-2 py-1.5">
-                          <Badge tone={trade.venue === 'vault_retail' ? 'gold' : trade.venue === 'vault_buyback' ? 'cyan' : 'neutral'}>
+                          <Badge tone={trade.venue === 'vault_retail' ? 'lavender' : trade.venue === 'vault_buyback' ? 'lavender-dim' : 'neutral'}>
                             {humanizeKey(trade.venue)}
                           </Badge>
                         </td>

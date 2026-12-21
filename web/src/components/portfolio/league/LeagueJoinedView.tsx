@@ -65,11 +65,11 @@ export function LeagueJoinedView({
               {membership.division_name.slice(0, 1)}
             </span>
             <div>
-              <p className="micro-label text-gold/80">Trader League</p>
+              <p className="micro-label text-lavender/80">Trader League</p>
               <h2 className="mt-1 flex flex-wrap items-center gap-2 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 {membership.division_name}
-                <Badge tone="gold">Season {membership.season_index + 1}</Badge>
-                <Badge tone="cyan">
+                <Badge tone="lavender">Season {membership.season_index + 1}</Badge>
+                <Badge tone="lavender-dim">
                   Week {league.season_week + 1} / {league.season_weeks}
                 </Badge>
               </h2>
@@ -92,7 +92,7 @@ export function LeagueJoinedView({
                 <Countdown
                   targetMs={league.season_ends_at_ms}
                   nowMs={worldNow}
-                  className="font-semibold text-gold"
+                  className="font-semibold text-lavender"
                 />
               </div>
             </div>
@@ -115,7 +115,7 @@ export function LeagueJoinedView({
           <section className="panel-surface overflow-hidden">
             <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
               <div className="flex items-center gap-2.5">
-                <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+                <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
                   <Users className="size-4" aria-hidden />
                 </span>
                 <div>
@@ -156,13 +156,13 @@ export function LeagueJoinedView({
                     {currentTable.rows.map((row) => {
                       const isMe = row.participant_id === profileId
                       return (
-                        <TR key={row.participant_id} className={cn(isMe && 'bg-gold/[0.07]')}>
+                        <TR key={row.participant_id} className={cn(isMe && 'bg-lavender/[0.07]')}>
                           <TD className="num">
                             <span
                               className={cn(
                                 'inline-flex size-6 items-center justify-center rounded-lg border text-[11px] font-bold',
                                 row.rank === 1
-                                  ? 'border-gold/40 bg-gold/15 text-gold'
+                                  ? 'border-lavender/40 bg-lavender/15 text-lavender'
                                   : 'border-line bg-raised text-text2',
                               )}
                             >
@@ -173,14 +173,14 @@ export function LeagueJoinedView({
                             <span className="flex items-center gap-1.5 font-medium text-text">
                               {row.name}
                               {isMe && (
-                                <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+                                <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
                                   You
                                 </Badge>
                               )}
                             </span>
                           </TD>
                           <TD>
-                            <Badge tone={row.participant_type === 'profile' ? 'cyan' : 'warn'}>
+                            <Badge tone={row.participant_type === 'profile' ? 'lavender-dim' : 'warn'}>
                               {row.participant_type === 'profile' ? 'Profile' : 'Bot firm'}
                             </Badge>
                           </TD>
@@ -302,7 +302,7 @@ export function LeagueJoinedView({
               title="Rewards preview"
               subtitle={`${division.name} · cohort ${division.cohort_min}–${division.cohort_max}`}
               icon={<Trophy className="size-4" aria-hidden />}
-              tone="gold"
+              tone="lavender"
             >
               <RewardList division={division} />
               <p className="mt-2 text-[10px] leading-relaxed text-text3">
@@ -327,9 +327,9 @@ export function LeagueJoinedView({
                 {league.trophies.map((trophy, index) => (
                   <li
                     key={`${trophy.season_index}-${trophy.division_id}-${index}`}
-                    className="rounded-card border border-gold/25 bg-gold/[0.05] px-3 py-2.5 text-xs"
+                    className="rounded-card border border-lavender/25 bg-lavender/[0.05] px-3 py-2.5 text-xs"
                   >
-                    <p className="flex items-center gap-1.5 font-display font-semibold text-gold">
+                    <p className="flex items-center gap-1.5 font-display font-semibold text-lavender">
                       <Trophy className="size-3.5" aria-hidden /> {trophy.title}
                     </p>
                     <p className="num mt-0.5 text-[10px] text-text3">

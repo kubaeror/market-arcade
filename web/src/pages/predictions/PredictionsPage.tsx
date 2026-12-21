@@ -11,6 +11,7 @@ import {
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { formatPredictionCents } from '../../lib/predictions'
 import {
   formatPredictionPercent,
   predictionOutcomeLabel,
@@ -144,16 +145,16 @@ export function PredictionsPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(65% 120% at 4% 0%, rgba(183,167,255,0.16), transparent 58%), radial-gradient(60% 110% at 96% 0%, rgba(61,220,151,0.12), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
+              'radial-gradient(65% 120% at 4% 0%, rgba(183,167,255,0.16), transparent 58%), radial-gradient(60% 110% at 96% 0%, rgba(38,255,133,0.12), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
           }}
         />
         <div className="relative grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-center lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan/35 bg-cyan/10 text-cyan shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
               <ChartSpline className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-cyan/80">Vault Predictions</p>
+              <p className="micro-label text-lavender-dim/80">Vault Predictions</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 Trade world outcomes, settled in Vault Balance.
               </h1>
@@ -163,10 +164,10 @@ export function PredictionsPage() {
                 between 1¢ and 99¢; every trade is server-priced and deterministic.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="cyan" mono>
+                <Badge tone="lavender-dim" mono>
                   {config ? `${(config.fee_bps / 100).toFixed(2)}% fee` : '1.00% fee'}
                 </Badge>
-                <Badge tone="gold">Settled in Vault Balance</Badge>
+                <Badge tone="lavender">Settled in Vault Balance</Badge>
                 <Badge tone="neutral">Separate Prediction Tape</Badge>
               </div>
             </div>
@@ -183,7 +184,7 @@ export function PredictionsPage() {
               label="Vault Balance"
               value={formatUsd(vaultBalance)}
               icon={<Wallet className="size-3.5" />}
-              tone="gold"
+              tone="lavender"
             />
           </div>
         </div>
@@ -224,7 +225,7 @@ export function PredictionsPage() {
                 className={cn(
                   'rounded-full border px-2.5 py-1 text-[11px] font-medium capitalize transition-colors',
                   statusFilter === option
-                    ? 'border-cyan/40 bg-cyan/12 text-cyan'
+                    ? 'border-lavender-dim/40 bg-lavender-dim/12 text-lavender-dim'
                     : 'border-line bg-white/4 text-text2 hover:text-text',
                 )}
               >
@@ -305,7 +306,8 @@ export function PredictionsPage() {
             <div>
               <h2 className="font-display text-sm font-semibold text-text">Resolved history</h2>
               <p className="text-[11px] text-text3">
-                Deterministic outcomes and void fallbacks — winning shares paid 100¢, void 50¢.
+                Deterministic outcomes and void fallbacks — winning shares paid 100¢; void pays{' '}
+                {config ? `${formatUsd(config.void_payout_cents)} / share` : 'the configured payout'}.
               </p>
             </div>
           </header>
@@ -327,19 +329,23 @@ export function PredictionsPage() {
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone="gold">{humanizeKey(item.category || 'event')}</Badge>
+                          <Badge tone="lavender">{humanizeKey(item.category || 'event')}</Badge>
                           <Badge tone={predictionStatusTone(item.status)}>
-                            {isVoid ? 'Void · 50¢ / share' : 'Resolved'}
+                            {isVoid
+                              ? config
+                                ? `Void · ${formatPredictionCents(config.void_payout_cents)} / share`
+                                : 'Void'
+                              : 'Resolved'}
                           </Badge>
                           <Link
                             to={`/predictions/${encodeURIComponent(item.market_id)}`}
-                            className="font-display text-sm font-semibold text-text hover:text-cyan"
+                            className="font-display text-sm font-semibold text-text hover:text-lavender-dim"
                           >
                             {item.question}
                           </Link>
                         </div>
                         <p className="mt-1.5 text-xs text-text2">
-                          {predictionOutcomeLabel(item.status, market.resolved_outcome)}
+                          {predictionOutcomeLabel(item.status, market.resolved_outcome, config?.void_payout_cents)}
                           {market.resolution_detail ? ` — ${market.resolution_detail}` : ''}
                         </p>
                         <p className="num mt-1 text-[10px] text-text3">
@@ -397,17 +403,17 @@ function HeroStat({
   label: string
   value: string
   icon: ReactNode
-  tone?: 'default' | 'gold'
+  tone?: 'default' | 'lavender'
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/45 px-3 py-2.5">
       <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
-        <span className={tone === 'gold' ? 'text-gold' : 'text-cyan'}>{icon}</span> {label}
+        <span className={tone === 'lavender' ? 'text-lavender' : 'text-lavender-dim'}>{icon}</span> {label}
       </p>
       <p
         className={cn(
           'num mt-1 text-sm font-semibold',
-          tone === 'gold' ? 'text-gold' : 'text-text',
+          tone === 'lavender' ? 'text-lavender' : 'text-text',
         )}
       >
         {value}

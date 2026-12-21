@@ -72,7 +72,7 @@ export function MyLotsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 font-display text-base font-semibold text-text">
-            <History className="size-4 text-cyan" aria-hidden /> Lot House history
+            <History className="size-4 text-lavender-dim" aria-hidden /> Lot House history
           </h2>
           <p className="mt-0.5 text-xs text-text2">
             Your listed lots, bid history and watched auctions and bundles. Settled lots show hammer prices, fees
@@ -142,7 +142,7 @@ export function MyLotsPanel({
                       <Badge
                         tone={
                           bid.status === 'active'
-                            ? 'cyan'
+                            ? 'lavender-dim'
                             : bid.status === 'won'
                               ? 'profit'
                               : bid.status === 'outbid'
@@ -248,7 +248,7 @@ function MyLotCard({
 }) {
   const open = lot.status === 'live'
   return (
-    <div className={cn('card-surface space-y-2 p-3', open && 'border-cyan/20')}>
+    <div className={cn('card-surface space-y-2 p-3', open && 'border-lavender-dim/20')}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -262,7 +262,7 @@ function MyLotCard({
           </p>
         </div>
         <div className="shrink-0 text-right">
-          <p className="num text-sm font-semibold text-gold">{lotPrice(lot)}</p>
+          <p className="num text-sm font-semibold text-lavender">{lotPrice(lot)}</p>
           <p className="text-[9px] tracking-wide text-text3 uppercase">
             {lot.kind === 'bundle_buy_now' ? 'Lot price' : lot.bid_count > 0 ? 'Current bid' : 'Start'}
           </p>
@@ -291,7 +291,7 @@ function MyLotCard({
         </span>
         <div className="flex items-center gap-1.5">
           {lot.owner_profile_id === profileId && open && (
-            <Badge tone="gold">{lot.bid_count > 0 ? 'Bids live' : 'Live'}</Badge>
+            <Badge tone="lavender">{lot.bid_count > 0 ? 'Bids live' : 'Live'}</Badge>
           )}
           <Button variant="secondary" size="xs" onClick={onOpen}>
             Manage / view

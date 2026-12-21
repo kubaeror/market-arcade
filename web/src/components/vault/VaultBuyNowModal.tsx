@@ -238,7 +238,7 @@ export function VaultBuyNowModal({
                 {target.qty} unit{target.qty === 1 ? '' : 's'}
               </p>
             </div>
-            <Badge tone="gold">{target.instanceId ? 'Unique' : 'Stackable'}</Badge>
+            <Badge tone="lavender">{target.instanceId ? 'Unique' : 'Stackable'}</Badge>
           </div>
 
           {previewError != null && (

@@ -47,14 +47,14 @@ export function BundleLotCard({
               {lot.title || `Bundle lot ${lot.id}`}
             </h3>
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
-            {own && <Badge tone="gold">Your lot</Badge>}
+            {own && <Badge tone="lavender">Your lot</Badge>}
           </div>
           <p className="mt-0.5 text-[10px] text-text3">
             {lot.id} · Seller {lotSellerLabel(lot, profileId)} · listed {formatDuration(ageMs)} ago
           </p>
         </div>
         <div className="shrink-0 text-right">
-          <p className="num font-display text-base font-bold text-gold">{formatUsd(price)}</p>
+          <p className="num font-display text-base font-bold text-lavender">{formatUsd(price)}</p>
           <p className="text-[9px] tracking-wide text-text3 uppercase">Whole lot price</p>
         </div>
       </header>

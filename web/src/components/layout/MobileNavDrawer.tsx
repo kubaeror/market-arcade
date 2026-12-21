@@ -140,7 +140,7 @@ export function MobileNavDrawer({
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-text">{me.name}</p>
               <div className="mt-0.5 flex items-center gap-1.5">
-                <Badge tone="gold">{me.difficulty}</Badge>
+                <Badge tone="lavender">{me.difficulty}</Badge>
                 <Badge tone="neutral" className="inline-flex items-center gap-1">
                   <ShieldCheck className="size-3" aria-hidden /> Session live
                 </Badge>

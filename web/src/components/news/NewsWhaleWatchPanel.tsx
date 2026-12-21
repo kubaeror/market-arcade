@@ -24,7 +24,7 @@ export function NewsWhaleWatchPanel({ alerts }: { alerts: WhaleAlert[] }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Link
                 to={`/market/${encodeURIComponent(alert.sku)}`}
-                className="font-display font-semibold text-text hover:text-cyan"
+                className="font-display font-semibold text-text hover:text-lavender-dim"
               >
                 {alert.sku}
               </Link>

@@ -11,7 +11,7 @@ import {
   Trophy,
 } from 'lucide-react'
 
-import { useCalendar } from '../../hooks/queries'
+import { useCalendar, useWorldStatus } from '../../hooks/queries'
 import { useLeague } from '../../hooks/portfolioQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
@@ -19,6 +19,7 @@ import { formatWorldTime, humanizeKey } from '../../lib/format'
 import { credibilityLabel, credibilityTone } from '../../lib/news'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
+import { CalendarBoomsPanel } from './CalendarBoomsPanel'
 import { Countdown } from '../ui/Countdown'
 import { ProgressBar } from '../ui/ProgressBar'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -35,6 +36,7 @@ const SCHEDULE_KEYS = [
 export function CalendarTab() {
   const worldNow = useWorldNow()
   const calendarQuery = useCalendar()
+  const statusQuery = useWorldStatus()
   const leagueQuery = useLeague(true)
   const calendar = calendarQuery.data
   const league = leagueQuery.data
@@ -50,6 +52,10 @@ export function CalendarTab() {
   const rumors = calendar?.rumors ?? []
   const macroState = calendar?.macro_state
   const modifiers = calendar?.macro_modifiers ?? {}
+  const activeBooms = calendar?.active_booms ?? []
+  const liveStatus = statusQuery.data
+  const campaignHeadline =
+    calendar?.campaign_summary?.headline ?? liveStatus?.campaign_summary?.headline ?? null
 
   if (calendarQuery.isLoading && !calendar) {
     return (
@@ -79,7 +85,7 @@ export function CalendarTab() {
           return (
             <div key={entry.key} className="card-surface p-3.5">
               <p className="flex items-center gap-1.5 text-[10px] tracking-wide text-text3 uppercase">
-                <Clock3 className="size-3.5 text-cyan" aria-hidden /> {entry.label}
+                <Clock3 className="size-3.5 text-lavender-dim" aria-hidden /> {entry.label}
               </p>
               <p className="num mt-1.5 text-sm font-semibold text-text">
                 {target > 0 ? (
@@ -100,13 +106,20 @@ export function CalendarTab() {
         })}
       </div>
 
+      <CalendarBoomsPanel
+        booms={activeBooms}
+        campaignHeadline={campaignHeadline}
+        status={liveStatus}
+        worldNow={worldNow}
+      />
+
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] xl:items-start">
         <div className="space-y-4">
           <Panel
             title="Active world events & macro policies"
             subtitle={`${activeEvents.length} active event${activeEvents.length === 1 ? '' : 's'} · week ${calendar.current_week_number} · day ${calendar.day_of_week}`}
             icon={<Flame className="size-4" aria-hidden />}
-            tone="gold"
+            tone="lavender"
           >
             {activeEvents.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
@@ -118,13 +131,13 @@ export function CalendarTab() {
                 {activeEvents.map((event) => (
                   <li
                     key={event.id}
-                    className="rounded-card border border-gold/25 bg-gold/[0.04] p-3 text-xs"
+                    className="rounded-card border border-lavender/25 bg-lavender/[0.04] p-3 text-xs"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="flex flex-wrap items-center gap-1.5 font-display text-sm font-semibold text-text">
                           {event.name}
-                          <Badge tone="gold">{humanizeKey(event.tier)}</Badge>
+                          <Badge tone="lavender">{humanizeKey(event.tier)}</Badge>
                           {event.source && (
                             <Badge tone="outline">{humanizeKey(event.source)}</Badge>
                           )}
@@ -133,12 +146,12 @@ export function CalendarTab() {
                           {event.summary || event.description}
                         </p>
                       </div>
-                      <div className="rounded-card border border-gold/25 bg-bg/50 px-2.5 py-1.5 text-right">
+                      <div className="rounded-card border border-lavender/25 bg-bg/50 px-2.5 py-1.5 text-right">
                         <p className="text-[9px] tracking-wide text-text3 uppercase">Ends in</p>
                         <Countdown
                           targetMs={event.end_at_ms}
                           nowMs={worldNow}
-                          className="font-semibold text-gold"
+                          className="font-semibold text-lavender"
                         />
                       </div>
                     </div>
@@ -158,7 +171,7 @@ export function CalendarTab() {
                       ))}
                     </div>
                     {event.news_id && (
-                      <p className="mt-1.5 text-[10px] text-cyan">
+                      <p className="mt-1.5 text-[10px] text-lavender-dim">
                         Linked news article: <span className="num">{event.news_id}</span>
                       </p>
                     )}
@@ -170,7 +183,7 @@ export function CalendarTab() {
             {macroState && macroState.active_macro_ids.length > 0 && (
               <div className="mt-4 rounded-card border border-line bg-bg/40 p-3">
                 <p className="micro-label mb-2 flex items-center gap-1.5 text-text3">
-                  <Sparkles className="size-3.5 text-gold" aria-hidden /> Active macro modifiers
+                  <Sparkles className="size-3.5 text-lavender" aria-hidden /> Active macro modifiers
                 </p>
                 <div className="grid gap-2 text-[11px] sm:grid-cols-2">
                   {Object.entries(modifiers).map(([key, value]) => (
@@ -207,7 +220,7 @@ export function CalendarTab() {
             title="Known upcoming events"
             subtitle="Scheduled cycle anchors and world events"
             icon={<CalendarClock className="size-4" aria-hidden />}
-            tone="cyan"
+            tone="lavender-dim"
           >
             {upcoming.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
@@ -243,12 +256,12 @@ export function CalendarTab() {
                         ) : started && event.ends_at_ms > worldNow ? (
                           <span className="inline-flex flex-col items-end">
                             <span className="text-[9px] tracking-wide text-text3 uppercase">Active</span>
-                            <Countdown targetMs={event.ends_at_ms} nowMs={worldNow} className="font-semibold text-gold" />
+                            <Countdown targetMs={event.ends_at_ms} nowMs={worldNow} className="font-semibold text-lavender" />
                           </span>
                         ) : event.starts_at_ms > 0 ? (
                           <span className="inline-flex flex-col items-end">
                             <span className="text-[9px] tracking-wide text-text3 uppercase">Starts in</span>
-                            <Countdown targetMs={event.starts_at_ms} nowMs={worldNow} className="font-semibold text-cyan" />
+                            <Countdown targetMs={event.starts_at_ms} nowMs={worldNow} className="font-semibold text-lavender-dim" />
                           </span>
                         ) : (
                           <span className="text-[10px] text-text3">Recurring</span>
@@ -320,7 +333,7 @@ export function CalendarTab() {
                       {rumor.target_sku && (
                         <Link
                           to={`/market/${encodeURIComponent(rumor.target_sku)}`}
-                          className="text-cyan hover:underline"
+                          className="text-lavender-dim hover:underline"
                         >
                           {rumor.target_sku}
                         </Link>
@@ -344,11 +357,11 @@ export function CalendarTab() {
             title="League & season countdowns"
             subtitle="Trader league week and season boundaries"
             icon={<Trophy className="size-4" aria-hidden />}
-            tone="gold"
+            tone="lavender"
             action={
               <Link
                 to="/portfolio?tab=league"
-                className="text-[11px] text-cyan hover:underline"
+                className="text-[11px] text-lavender-dim hover:underline"
               >
                 Open League
               </Link>
@@ -374,7 +387,7 @@ export function CalendarTab() {
                 />
                 <div className="rounded-card border border-line bg-bg/40 px-3 py-2.5 sm:col-span-2">
                   <p className="flex items-center gap-1.5 text-[10px] tracking-wide text-text3 uppercase">
-                    <Activity className="size-3.5 text-cyan" aria-hidden /> League status
+                    <Activity className="size-3.5 text-lavender-dim" aria-hidden /> League status
                   </p>
                   <p className="mt-1 text-xs text-text2">
                     {league.joined && league.membership
@@ -383,7 +396,7 @@ export function CalendarTab() {
                   </p>
                   <p className="num mt-1 text-[10px] text-text3">
                     Score = ΔNetWorth − external inflows · no entry fee ·{' '}
-                    <Link to="/portfolio?tab=league" className="text-cyan hover:underline">
+                    <Link to="/portfolio?tab=league" className="text-lavender-dim hover:underline">
                       view divisions & rewards
                     </Link>
                   </p>
@@ -415,8 +428,8 @@ function CountdownCard({
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2.5">
       <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
-      <p className={cn('num mt-1 text-base font-bold text-gold')}>
-        <Countdown targetMs={targetMs} nowMs={nowMs} className="text-base font-bold text-gold" />
+      <p className={cn('num mt-1 text-base font-bold text-lavender')}>
+        <Countdown targetMs={targetMs} nowMs={nowMs} className="text-base font-bold text-lavender" />
       </p>
       <p className="mt-0.5 flex items-center gap-1 text-[10px] text-text3">
         {icon} {caption}

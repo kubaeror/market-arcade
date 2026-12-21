@@ -4,15 +4,15 @@ import { cn } from '../../lib/cn'
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string
-  tone?: 'default' | 'gold' | 'cyan' | 'danger' | 'ghost'
+  tone?: 'default' | 'lavender' | 'lavender-dim' | 'danger' | 'ghost'
   size?: 'sm' | 'md'
   active?: boolean
 }
 
 const TONES: Record<NonNullable<IconButtonProps['tone']>, string> = {
   default: 'text-text2 hover:bg-white/8 hover:text-text',
-  gold: 'text-lavender hover:bg-purple/20',
-  cyan: 'text-lavender-dim hover:bg-purple/20',
+  lavender: 'text-lavender hover:bg-purple/20',
+  'lavender-dim': 'text-lavender-dim hover:bg-purple/20',
   danger: 'text-loss hover:bg-loss/12',
   ghost: 'text-text3 hover:bg-white/5 hover:text-text',
 }

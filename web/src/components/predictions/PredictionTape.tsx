@@ -60,7 +60,7 @@ export function PredictionTapeList({
           <div className="flex items-center justify-between gap-2">
             <Link
               to={`/predictions/${encodeURIComponent(entry.market_id)}`}
-              className="truncate font-medium text-text hover:text-cyan"
+              className="truncate font-medium text-text hover:text-lavender-dim"
             >
               {entry.market_id}
             </Link>
@@ -89,7 +89,7 @@ export function PredictionTapePanel({ entries }: { entries: PredictionTapeEntry[
   return (
     <section className="panel-surface overflow-hidden">
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+        <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
           <Radio className="size-4" aria-hidden />
         </span>
         <div>

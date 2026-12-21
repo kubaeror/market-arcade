@@ -93,13 +93,13 @@ export function QuestChoiceModal({
                 className={cn(
                   'w-full rounded-xl border p-3 text-left transition-all',
                   active
-                    ? 'border-gold/55 bg-gold/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
+                    ? 'border-lavender/55 bg-lavender/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
                     : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-display text-xs font-semibold text-text">{choice.prompt || choice.id}</p>
-                  {active && <Badge tone="gold">Selected</Badge>}
+                  {active && <Badge tone="lavender">Selected</Badge>}
                 </div>
                 {choice.journal && (
                   <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-text2">
@@ -113,7 +113,7 @@ export function QuestChoiceModal({
                   ) : (
                     hints.map((hint) => (
                       <p key={hint} className="flex items-center gap-1.5 text-[11px] text-text2">
-                        <CheckCircle2 className="size-3 shrink-0 text-cyan" aria-hidden />
+                        <CheckCircle2 className="size-3 shrink-0 text-lavender-dim" aria-hidden />
                         {hint}
                       </p>
                     ))

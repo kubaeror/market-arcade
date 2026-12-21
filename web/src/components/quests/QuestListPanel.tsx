@@ -28,7 +28,7 @@ export interface QuestListPanelProps {
   title: string
   description: string
   icon?: React.ReactNode
-  tone?: 'default' | 'gold' | 'cyan'
+  tone?: 'default' | 'lavender' | 'lavender-dim'
   quests: QuestView[]
   contactNames: Record<string, string>
   nowMs: number
@@ -134,7 +134,7 @@ export function QuestListPanel({
                     key={index}
                     className={
                       index < activeLimit.current
-                        ? 'h-2 w-3 rounded-sm bg-gold'
+                        ? 'h-2 w-3 rounded-sm bg-lavender'
                         : 'h-2 w-3 rounded-sm bg-white/10'
                     }
                   />

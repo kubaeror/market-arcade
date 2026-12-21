@@ -86,7 +86,7 @@ export function QuietIndicationsPanel({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-[11px] leading-relaxed text-text3">
-          <EyeOff className="size-3.5 text-gold" aria-hidden />
+          <EyeOff className="size-3.5 text-lavender" aria-hidden />
           Private indications are visible only to you. Accepting executes against the counterparty’s private book —
           no public print or market impact.
         </p>
@@ -104,7 +104,7 @@ export function QuietIndicationsPanel({
       <IndicationTable
         title="Quiet bids"
         subtitle="Anonymous buyers want to buy these units from you"
-        tone="gold"
+        tone="lavender"
         items={bids}
         details={details}
         nowMs={nowMs}
@@ -115,7 +115,7 @@ export function QuietIndicationsPanel({
       <IndicationTable
         title="Quiet asks"
         subtitle="Anonymous sellers offer these units to you"
-        tone="cyan"
+        tone="lavender-dim"
         items={asks}
         details={details}
         nowMs={nowMs}
@@ -140,7 +140,7 @@ function IndicationTable({
 }: {
   title: string
   subtitle: string
-  tone: 'gold' | 'cyan'
+  tone: 'lavender' | 'lavender-dim'
   items: QuietIndication[]
   details: Map<string, MarketItemDetail>
   nowMs: number
@@ -156,12 +156,12 @@ function IndicationTable({
             <span
               className={cn(
                 'size-2 rounded-full',
-                tone === 'gold' ? 'bg-gold shadow-[0_0_8px_#806cf5]' : 'bg-cyan shadow-[0_0_8px_#ccd2ff]',
+                tone === 'lavender' ? 'bg-lavender shadow-[0_0_8px_#806cf5]' : 'bg-lavender-dim shadow-[0_0_8px_#ccd2ff]',
               )}
               aria-hidden
             />
             {title}
-            <Badge tone={tone === 'gold' ? 'gold' : 'cyan'} className="num">
+            <Badge tone={tone === 'lavender' ? 'lavender' : 'lavender-dim'} className="num">
               {items.length}
             </Badge>
           </h3>
@@ -233,7 +233,7 @@ function IndicationTable({
                   <TD className="text-right">
                     <Button
                       size="sm"
-                      variant={tone === 'gold' ? 'primary' : 'market'}
+                      variant={tone === 'lavender' ? 'primary' : 'market'}
                       disabled={expired || indication.qty_remaining === 0}
                       onClick={() => onOpen(indication)}
                     >

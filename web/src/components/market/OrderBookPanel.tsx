@@ -70,11 +70,11 @@ export function OrderBookPanel({ sku }: { sku: string }) {
       title="Order book"
       subtitle="Aggregated top levels · public iceberg tips only"
       icon={<BookOpen className="size-4" />}
-      tone="cyan"
+      tone="lavender-dim"
       bodyClassName="p-3"
       action={
         book && book.own_orders.length > 0 ? (
-          <Badge tone="gold">{book.own_orders.length} own order(s)</Badge>
+          <Badge tone="lavender">{book.own_orders.length} own order(s)</Badge>
         ) : (
           <span className="hidden items-center gap-1 text-[10px] text-text3 sm:inline-flex">
             <EyeOff className="size-3" aria-hidden /> hidden reserves excluded

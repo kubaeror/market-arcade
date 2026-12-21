@@ -12,7 +12,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
   const tone = ltvTone(loan ? summary.ltv_bps : null, rates)
   const riskLabel = !loan ? 'No active loan' : tone === 'safe' ? 'Low risk' : tone === 'warn' ? 'Margin call' : 'Liquidation risk'
   const utilizationPct = (rates.utilization_bps / 100).toFixed(1)
-  const utilTone = rates.utilization_bps >= rates.utilization_tighten_threshold_bps ? 'warn' : 'cyan'
+  const utilTone = rates.utilization_bps >= rates.utilization_tighten_threshold_bps ? 'warn' : 'lavender-dim'
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <article className="card-surface p-3.5">
@@ -21,7 +21,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
             <p className="text-[10px] tracking-wide text-text3 uppercase">Credit limit</p>
             <p className="num mt-1 text-xl font-bold text-text">{formatUsd(summary.credit_limit_cents)}</p>
           </div>
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
             <CreditCard className="size-4" aria-hidden />
           </span>
         </div>
@@ -35,11 +35,11 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-[10px] tracking-wide text-text3 uppercase">Available credit</p>
-            <p className="num mt-1 text-xl font-bold text-cyan">
+            <p className="num mt-1 text-xl font-bold text-lavender-dim">
               {formatUsd(summary.available_credit_cents)}
             </p>
           </div>
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
             <Landmark className="size-4" aria-hidden />
           </span>
         </div>

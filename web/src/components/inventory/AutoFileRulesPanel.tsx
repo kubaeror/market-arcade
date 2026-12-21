@@ -252,7 +252,7 @@ export function AutoFileRulesPanel({
         width="lg"
         title={
           <span className="flex items-center gap-2">
-            <ListChecks className="size-4 text-gold" aria-hidden /> Auto-file rules
+            <ListChecks className="size-4 text-lavender" aria-hidden /> Auto-file rules
           </span>
         }
         subtitle="New acquisitions are auto-filed by the first enabled matching rule (AND conditions); no match leaves items on Main Shelf."
@@ -357,7 +357,7 @@ export function AutoFileRulesPanel({
                         <Badge tone={rule.enabled ? 'profit' : 'neutral'} className="px-1.5 py-0 text-[9px]">
                           {rule.enabled ? 'Enabled' : 'Disabled'}
                         </Badge>
-                        <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
                           → {lockerName(rule.locker_id)}
                         </Badge>
                       </div>

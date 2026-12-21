@@ -59,7 +59,7 @@ export function CreditPage() {
       <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[11px] text-text3">
         <Link
           to="/portfolio"
-          className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-cyan"
+          className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender-dim"
         >
           <ArrowLeft className="size-3.5" aria-hidden /> Portfolio
         </Link>
@@ -73,16 +73,16 @@ export function CreditPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.15), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(91,168,255,0.1), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
+              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.15), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
           }}
         />
         <div className="relative grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:items-center lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender/35 bg-lavender/10 text-lavender shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
               <CreditCard className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-gold/80">VAULT730 Credit · Inventory Lombard</p>
+              <p className="micro-label text-lavender/80">VAULT730 Credit · Inventory Lombard</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 Borrow Vault Balance against your skins.
               </h1>
@@ -93,10 +93,10 @@ export function CreditPage() {
                 are locked in place until the loan is repaid.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="gold">
+                <Badge tone="lavender">
                   {formatRateBps(rates.effective_daily_rate_bps)} / day
                 </Badge>
-                <Badge tone="cyan">Origination fee {formatRateBps(rates.origination_fee_bps)}</Badge>
+                <Badge tone="lavender-dim">Origination fee {formatRateBps(rates.origination_fee_bps)}</Badge>
                 <Badge tone="neutral">
                   Grace {formatDuration(rates.grace_period_ms)} · Liquidate at{' '}
                   {formatLtvPercent(rates.liquidation_ltv_bps)}
@@ -116,7 +116,7 @@ export function CreditPage() {
           <div className="rounded-card border border-line bg-bg/45 p-3 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-text3">Vault Balance</span>
-              <span className="num text-sm font-semibold text-gold">
+              <span className="num text-sm font-semibold text-lavender">
                 {formatUsd(summary.balance_vault_cents)}
               </span>
             </div>
@@ -159,7 +159,7 @@ export function CreditPage() {
           />
           <section className="panel-surface overflow-hidden">
             <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
                 <Info className="size-4" aria-hidden />
               </span>
               <div>
@@ -174,7 +174,7 @@ export function CreditPage() {
             <div className="grid gap-3 p-4 text-xs md:grid-cols-3">
               <div className="rounded-card border border-line bg-bg/40 p-3">
                 <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
-                  <Sparkles className="size-3.5 text-gold" aria-hidden /> Eligibility
+                  <Sparkles className="size-3.5 text-lavender" aria-hidden /> Eligibility
                 </p>
                 <p className="mt-1.5 leading-relaxed text-text2">
                   Collateral must be owned inventory that is unlocked, unlisted and not escrowed in
@@ -185,7 +185,7 @@ export function CreditPage() {
               </div>
               <div className="rounded-card border border-line bg-bg/40 p-3">
                 <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
-                  <CreditCard className="size-3.5 text-cyan" aria-hidden /> Terms
+                  <CreditCard className="size-3.5 text-lavender-dim" aria-hidden /> Terms
                 </p>
                 <dl className="mt-1.5 space-y-1.5 text-[11px]">
                   <TermRow label="Max LTV" value={formatLtvPercent(rates.effective_max_ltv_bps)} />

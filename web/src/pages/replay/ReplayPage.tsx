@@ -206,18 +206,18 @@ export function ReplayPage() {
         />
         <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan/35 bg-cyan/10 text-cyan shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
               <Radio className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-cyan/80">Tape Replay</p>
+              <p className="micro-label text-lavender-dim/80">Tape Replay</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 Scrub the tape. Relive the print.
               </h1>
               <p className="mt-1 max-w-3xl text-xs leading-relaxed text-text2">{REPLAY_SCOPE_NOTE}</p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="cyan">Read-only</Badge>
-                <Badge tone="gold">Big prints · auctions · leaks · macro · own trades</Badge>
+                <Badge tone="lavender-dim">Read-only</Badge>
+                <Badge tone="lavender">Big prints · auctions · leaks · macro · own trades</Badge>
                 <Badge tone="neutral">Order-book depth snapshots unavailable in v1</Badge>
               </div>
             </div>

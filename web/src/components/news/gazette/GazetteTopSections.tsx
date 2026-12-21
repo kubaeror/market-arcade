@@ -77,7 +77,7 @@ export function GazetteTopSections({
             <span className="num font-semibold text-text">
               {index ? formatIndexMicros(index.index_value_micros) : '—'}
             </span>{' '}
-            in a <span className="text-gold">{humanizeKey(index?.regime || 'calm')}</span> regime,
+            in a <span className="text-lavender">{humanizeKey(index?.regime || 'calm')}</span> regime,
             breadth {index ? formatPercentBps(index.breadth_bps, { signed: false, decimals: 1 }) : '—'} and{' '}
             <span className="num">{index ? formatUsd(index.volume_gross_cents) : '—'}</span> gross
             volume across the tape.
@@ -105,7 +105,7 @@ export function GazetteTopSections({
                     <TD>
                       <Link
                         to={`/market/${encodeURIComponent(row.sku)}`}
-                        className="block max-w-[160px] truncate text-[11px] font-medium text-text hover:text-cyan"
+                        className="block max-w-[160px] truncate text-[11px] font-medium text-text hover:text-lavender-dim"
                       >
                         {row.item_name || row.sku}
                       </Link>

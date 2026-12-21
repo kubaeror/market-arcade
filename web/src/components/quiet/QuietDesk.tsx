@@ -114,7 +114,7 @@ export function QuietDesk({ profileId }: { profileId: string }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-        <Panel tone="gold" className="relative overflow-hidden">
+        <Panel tone="lavender" className="relative overflow-hidden">
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0 opacity-70"
@@ -137,14 +137,14 @@ export function QuietDesk({ profileId }: { profileId: string }) {
                 <Avatar initials="CN" color="#3a2c55" accent="#c084fc" size="lg" />
               )}
               <div className="min-w-0">
-                <p className="micro-label text-gold/80">Cipher’s Quiet Desk</p>
+                <p className="micro-label text-lavender/80">Cipher’s Quiet Desk</p>
                 <h2 className="mt-0.5 font-display text-lg leading-tight font-bold tracking-tight text-text">
                   {cipher?.name ?? 'Tomasz “Cipher” Nowak'}
                 </h2>
                 <p className="mt-0.5 text-[11px] text-text2">{cipher?.role ?? 'Private broker; owns the Quiet Desk'}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Badge tone="gold">Cipher trust L{cipher?.level ?? 1}</Badge>
-                  <Badge tone="cyan">Your cut {formatRateBps(cutBps, 1)}</Badge>
+                  <Badge tone="lavender">Cipher trust L{cipher?.level ?? 1}</Badge>
+                  <Badge tone="lavender-dim">Your cut {formatRateBps(cutBps, 1)}</Badge>
                   {exposure.penalty_bps > 0 && (
                     <Badge tone="warn">Penalty +{formatRateBps(exposure.penalty_bps, 1)}</Badge>
                   )}
@@ -158,7 +158,7 @@ export function QuietDesk({ profileId }: { profileId: string }) {
               </div>
               <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
                 <p className="text-[9px] tracking-wide text-text3 uppercase">Broker cut</p>
-                <p className="num mt-0.5 text-sm font-semibold text-gold">{formatRateBps(cutBps, 1)}</p>
+                <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatRateBps(cutBps, 1)}</p>
               </div>
               <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
                 <p className="text-[9px] tracking-wide text-text3 uppercase">Leaks</p>
@@ -175,7 +175,7 @@ export function QuietDesk({ profileId }: { profileId: string }) {
           title="Exposure & leak risk"
           subtitle="Quiet trades stay off the public tape — leaks are the only way they surface"
           icon={<ShieldCheck className="size-4" />}
-          tone="cyan"
+          tone="lavender-dim"
         >
           <QuietExposureGauge exposure={exposure} />
         </Panel>
@@ -183,7 +183,7 @@ export function QuietDesk({ profileId }: { profileId: string }) {
 
       <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface/60 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
         <p className="flex items-start gap-2 text-[11px] leading-relaxed text-text2">
-          <EyeOff className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden />
+          <EyeOff className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
           <span>
             <span className="font-semibold text-text">No public print, no leak unless Cipher’s books slip.</span>{' '}
             Quiet settlements never appear on the Global Tape, Steam Price, FVM, candles, public SSE or other
@@ -191,7 +191,7 @@ export function QuietDesk({ profileId }: { profileId: string }) {
             deterministic leak chance (Rumor → Whale Watch → Exposé). High Exposure triggers cooling-off.
           </span>
         </p>
-        <Badge tone="gold" className="w-fit shrink-0 gap-1">
+        <Badge tone="lavender" className="w-fit shrink-0 gap-1">
           <EyeOff className="size-3" aria-hidden /> Private to your profile
         </Badge>
       </div>
