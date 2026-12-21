@@ -297,7 +297,7 @@ pub(super) fn flash_events() -> Vec<FlashEvent> {
             "evt_armory_drop",
             "armory_drop",
             "Armory Drop",
-            "A mid-rotation Armory drop reveals fresh themed offers and discounts; pass demand and offer attention jump.",
+            "A mid-rotation Armory spotlight boosts attention and demand for the live rotation's offer categories and passes.",
             &[21_600_000, 172_800_000],
             1_209_600_000,
             750,

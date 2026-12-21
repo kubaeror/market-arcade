@@ -145,7 +145,7 @@ pub(super) fn news_content() -> NewsContent {
             headline(
                 "head_rumor_verdict",
                 "rumor_mill",
-                "Verdict watch ({credibility}): {rumor_text}",
+                "{event}: {credibility} verdict on {rumor_text}",
             ),
             headline(
                 "head_vault_today",
