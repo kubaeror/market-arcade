@@ -32,7 +32,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
           className="pointer-events-none absolute inset-0 opacity-80"
           style={{
             background:
-              'radial-gradient(80% 120% at 15% 0%, rgba(245,196,81,0.14), transparent 55%), radial-gradient(70% 110% at 90% 20%, rgba(57,208,195,0.10), transparent 60%), linear-gradient(180deg, #12171f 0%, #0b0e12 100%)',
+              'radial-gradient(80% 120% at 15% 0%, rgba(128,108,245,0.14), transparent 55%), radial-gradient(70% 110% at 90% 20%, rgba(183,167,255,0.10), transparent 60%), linear-gradient(180deg, #221f2c 0%, #100f14 100%)',
           }}
         />
         <div className="relative grid gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:p-8">

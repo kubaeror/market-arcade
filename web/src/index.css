@@ -1,44 +1,58 @@
 @import 'tailwindcss';
 
 /*
- * VAULT730 design tokens (§13.1, §13.2): dark "premium skin storefront +
- * trading terminal". Gold = VAULT730 / house brand, cyan = Market.
+ * VAULT730 design tokens — CS.MONEY-inspired dark storefront: deep plum canvas,
+ * compact charcoal panels, Inter typography and purple/lavender accents with a
+ * mint "Instant Sell" CTA.
  */
 @theme {
-  --color-bg: #0b0e12;
-  --color-surface: #12171f;
-  --color-raised: #1a212c;
-  --color-raised2: #222b39;
-  --color-line: rgb(255 255 255 / 0.08);
-  --color-line-strong: rgb(255 255 255 / 0.14);
-  --color-text: #f2f5f7;
-  --color-text2: #98a2b3;
-  /* §13.1 specifies #667085, but on raised/tinted dark surfaces that fails
-     WCAG AA for small text (3.25:1); #909cae keeps the muted hierarchy at ≥4.5:1. */
-  --color-text3: #909cae;
-  --color-gold: #f5c451;
-  --color-gold-dim: #c89b2b;
-  --color-cyan: #39d0c3;
-  --color-cyan-dim: #1f9187;
-  --color-profit: #3ddc97;
-  --color-loss: #ff6b6b;
-  --color-warn: #f5a524;
-  --color-info: #5ba8ff;
+  --color-bg: #1c1a24;
+  --color-canvas: #100f14;
+  --color-surface: #282633;
+  --color-raised: #312f3d;
+  --color-raised2: #403d4d;
+  --color-line: rgb(204 210 255 / 0.1);
+  --color-line-strong: rgb(204 210 255 / 0.18);
+  --color-text: #ffffff;
+  --color-text2: #bbb9c7;
+  /* Muted text is contrast-adjusted from the raw #817e8f reference so small
+     labels clear WCAG AA on both the canvas and the #282633 panels. */
+  --color-text3: #adaabb;
+  --color-muted: #817e8f;
+  --color-purple: #806cf5;
+  --color-purple-strong: #7059e8;
+  --color-lavender: #ccd2ff;
+  --color-lavender-dim: #b7a7ff;
+  --color-mint: #26ff85;
+  --color-mint-dim: #47ae66;
+  --color-profit: #26ff85;
+  --color-loss: #ff8095;
+  --color-warn: #fac343;
+  --color-info: #b7a7ff;
 
-  --font-display: 'Space Grotesk Variable', 'Space Grotesk', 'Manrope', ui-sans-serif,
-    system-ui, sans-serif;
+  /*
+   * Legacy semantic names still referenced by pages outside the U1 scope.
+   * They are mapped onto the new purple/lavender palette so those screens
+   * inherit the re-theme without a colour mismatch; new U1 code uses the
+   * purple/lavender/mint tokens above.
+   */
+  --color-gold: #ccd2ff;
+  --color-gold-dim: #9f8fff;
+  --color-cyan: #b7a7ff;
+  --color-cyan-dim: #806cf5;
+
+  --font-display: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-body: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular',
-    monospace;
+  --font-mono: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
 
-  --radius-card: 14px;
-  --radius-panel: 16px;
-  --radius-control: 10px;
+  --radius-card: 12px;
+  --radius-panel: 14px;
+  --radius-control: 8px;
 
-  --shadow-card: 0 10px 30px -18px rgb(0 0 0 / 0.8);
-  --shadow-pop: 0 24px 60px -18px rgb(0 0 0 / 0.75);
-  --shadow-gold: 0 0 0 1px rgb(245 196 81 / 0.35), 0 12px 34px -16px rgb(245 196 81 / 0.45);
-  --shadow-cyan: 0 0 0 1px rgb(57 208 195 / 0.35), 0 12px 34px -16px rgb(57 208 195 / 0.4);
+  --shadow-card: 0 8px 24px -16px rgb(0 0 0 / 0.85);
+  --shadow-pop: 0 24px 60px -18px rgb(0 0 0 / 0.8);
+  --shadow-gold: 0 0 0 1px rgb(204 210 255 / 0.28), 0 12px 34px -16px rgb(128 108 245 / 0.5);
+  --shadow-cyan: 0 0 0 1px rgb(183 167 255 / 0.3), 0 12px 34px -16px rgb(128 108 245 / 0.45);
 
   --animate-fade-in: fade-in 180ms ease-out both;
   --animate-slide-up: slide-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -94,37 +108,38 @@
 @layer base {
   html {
     color-scheme: dark;
-    background-color: var(--color-bg);
+    background-color: var(--color-canvas);
   }
 
   body {
     @apply bg-bg font-body text-text antialiased;
     min-height: 100vh;
+    font-feature-settings: 'cv11', 'ss01';
     background-image:
-      radial-gradient(1100px 520px at 12% -10%, rgb(245 196 81 / 0.07), transparent 60%),
-      radial-gradient(900px 480px at 88% -12%, rgb(57 208 195 / 0.07), transparent 62%);
+      radial-gradient(900px 440px at 12% -12%, rgb(128 108 245 / 0.1), transparent 62%),
+      radial-gradient(760px 400px at 88% -14%, rgb(183 167 255 / 0.08), transparent 64%);
     background-attachment: fixed;
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-cyan) !important;
+    outline: 2px solid var(--color-lavender) !important;
     outline-offset: 2px;
   }
 
   /* Inputs often carry `outline-none`; keep a visible focus ring for keyboard users. */
   :where(input, select, textarea):focus-visible {
-    outline: 2px solid var(--color-cyan) !important;
+    outline: 2px solid var(--color-lavender) !important;
     outline-offset: 1px;
   }
 
   ::selection {
-    background: rgb(245 196 81 / 0.28);
+    background: rgb(128 108 245 / 0.4);
     color: var(--color-text);
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 0.16) transparent;
+    scrollbar-color: rgb(204 210 255 / 0.16) transparent;
   }
 
   input[type='number']::-webkit-inner-spin-button,
@@ -148,11 +163,12 @@
 @layer utilities {
   /* Uppercase micro-label with letterspacing, per the design system. */
   .micro-label {
-    @apply font-display text-[11px] font-semibold tracking-[0.14em] uppercase;
+    @apply font-display text-[11px] font-semibold tracking-[0.12em] uppercase;
   }
 
   .num {
-    @apply font-mono tabular-nums;
+    @apply font-body tabular-nums;
+    font-feature-settings: 'tnum' 1;
   }
 
   .card-surface {
@@ -164,7 +180,7 @@
   }
 
   .glass {
-    background: rgb(18 23 31 / 0.88);
+    background: rgb(28 26 36 / 0.9);
     backdrop-filter: blur(14px);
   }
 
@@ -175,15 +191,10 @@
     display: none;
   }
 
-  .text-gradient-gold {
-    background: linear-gradient(120deg, #ffe39a 0%, #f5c451 45%, #c89b2b 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-
+  .text-gradient-brand,
+  .text-gradient-gold,
   .text-gradient-cyan {
-    background: linear-gradient(120deg, #9af4ea 0%, #39d0c3 55%, #1f9187 100%);
+    background: linear-gradient(120deg, #ffffff 0%, #ccd2ff 48%, #b7a7ff 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;

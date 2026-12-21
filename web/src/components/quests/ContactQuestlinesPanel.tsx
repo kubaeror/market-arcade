@@ -116,7 +116,7 @@ export function ContactQuestlinesPanel({
                         size="sm"
                       />
                     ) : (
-                      <Avatar initials={name.slice(0, 2).toUpperCase()} color="#27506e" accent="#5ba8ff" size="sm" />
+                      <Avatar initials={name.slice(0, 2).toUpperCase()} color="#27506e" accent="#b7a7ff" size="sm" />
                     )}
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">

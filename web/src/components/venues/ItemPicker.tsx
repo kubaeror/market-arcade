@@ -92,7 +92,7 @@ export function ItemPicker({
                         'relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border',
                         selectedInstance ? 'border-cyan' : 'border-line',
                       )}
-                      style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #0d1117 80%)` }}
+                      style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #16141d 80%)` }}
                     >
                       <ItemImage image={item.image} alt={item.name} className="size-full p-1" />
                       {selectedInstance && (
@@ -104,7 +104,7 @@ export function ItemPicker({
                   ) : (
                     <div
                       className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
-                      style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #0d1117 80%)` }}
+                      style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #16141d 80%)` }}
                     >
                       <ItemImage image={item.image} alt={item.name} className="size-full p-1" />
                     </div>

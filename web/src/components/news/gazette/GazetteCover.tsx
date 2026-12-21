@@ -58,7 +58,7 @@ export function GazetteCover({
           className="pointer-events-none absolute inset-0 opacity-80"
           style={{
             background:
-              'radial-gradient(70% 130% at 8% 0%, rgba(245,196,81,0.16), transparent 58%), radial-gradient(50% 100% at 95% 0%, rgba(57,208,195,0.1), transparent 62%)',
+              'radial-gradient(70% 130% at 8% 0%, rgba(128,108,245,0.16), transparent 58%), radial-gradient(50% 100% at 95% 0%, rgba(183,167,255,0.1), transparent 62%)',
           }}
         />
         <div className="relative grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center lg:p-7">

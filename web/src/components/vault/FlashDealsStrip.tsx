@@ -40,7 +40,7 @@ export function FlashDealsStrip({
     <section aria-label="Flash deals" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight text-text">
-          <span className="flex size-7 items-center justify-center rounded-lg border border-gold/30 bg-gold/10 text-gold">
+          <span className="flex size-7 items-center justify-center rounded-lg border border-purple/35 bg-purple/15 text-lavender">
             <Flame className="size-3.5" aria-hidden />
           </span>
           Flash Deals
@@ -48,7 +48,7 @@ export function FlashDealsStrip({
             limited unit caps · revalidated at checkout
           </span>
         </h2>
-        <Link to="/vault?only_sale=1" className="text-[11px] font-semibold text-gold hover:underline">
+        <Link to="/vault?only_sale=1" className="text-[11px] font-semibold text-lavender hover:underline">
           View all promos
         </Link>
       </div>
@@ -63,12 +63,12 @@ export function FlashDealsStrip({
             <Link
               key={item.sku}
               to={`/vault/${encodeURIComponent(item.sku)}`}
-              className="group card-surface flex w-[300px] shrink-0 items-center gap-3 p-2 transition-all hover:-translate-y-0.5 hover:border-gold/35"
+              className="group card-surface flex w-[300px] shrink-0 items-center gap-3 p-2 transition-all hover:-translate-y-0.5 hover:border-purple/45"
             >
               <span
                 className="relative flex size-[72px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                 style={{
-                  background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}2e, #0d1117 72%)`,
+                  background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}2e, #16141d 72%)`,
                 }}
               >
                 <ItemImage
@@ -77,23 +77,23 @@ export function FlashDealsStrip({
                   className="size-full p-1.5"
                   glowColor={item.rarity_color}
                 />
-                <span className="num absolute top-1 left-1 rounded border border-gold/45 bg-black/70 px-1 text-[10px] font-bold text-gold">
+                <span className="num absolute top-1 left-1 rounded border border-purple/45 bg-black/70 px-1 text-[10px] font-bold text-lavender">
                   {formatDiscountBps(promo.discount_bps)}
                 </span>
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-display text-xs font-semibold text-text group-hover:text-gold">
+                <span className="block truncate font-display text-xs font-semibold text-text group-hover:text-lavender">
                   {item.name}
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5">
-                  <span className="num text-sm font-bold text-gold">{formatUsd(item.sale_cents)}</span>
+                  <span className="num text-sm font-bold text-lavender">{formatUsd(item.sale_cents)}</span>
                   <span className="num text-[10px] text-text3 line-through decoration-text3/60">
                     {formatUsd(item.reference_price_cents)}
                   </span>
                 </span>
                 <span className="mt-1 block h-1 overflow-hidden rounded-full bg-white/10">
                   <span
-                    className="block h-full rounded-full bg-gradient-to-r from-gold to-gold-dim"
+                    className="block h-full rounded-full bg-gradient-to-r from-purple to-lavender"
                     style={{ width: `${width}%` }}
                   />
                 </span>

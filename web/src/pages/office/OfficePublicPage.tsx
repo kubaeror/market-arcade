@@ -110,7 +110,7 @@ export function OfficePublicPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(245,196,81,0.13), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(57,208,195,0.1), transparent 62%)',
+              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.13), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%)',
           }}
         />
         <div className="relative flex flex-wrap items-center justify-between gap-4 p-4 lg:p-5">

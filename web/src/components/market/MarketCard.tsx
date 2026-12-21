@@ -8,7 +8,6 @@ import {
   formatDiscountBps,
   formatPercentBps,
   formatQty,
-  formatRateBps,
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
@@ -31,19 +30,24 @@ export interface MarketCardProps {
   onToggleWatch: (sku: string, next: boolean) => void
 }
 
-function priceLabel(item: MarketItemSummary): { primary: number; label: string; isAsk: boolean } {
+function priceLabel(item: MarketItemSummary): { primary: number; isAsk: boolean } {
   if (item.best_ask_cents != null) {
-    return { primary: item.best_ask_cents, label: 'Best ask', isAsk: true }
+    return { primary: item.best_ask_cents, isAsk: true }
   }
-  return { primary: item.reference_price_cents, label: 'Reference · no asks', isAsk: false }
+  return { primary: item.reference_price_cents, isAsk: false }
+}
+
+function shortWear(wear: string | null): string | null {
+  return wear ? wear.toUpperCase() : null
 }
 
 export function MarketCard({ item, watched, watchPending, onToggleWatch }: MarketCardProps) {
   const basket = useBasket()
   const toast = useToast()
   const price = priceLabel(item)
-  const variantLine = [item.wear_name, editionLabel(item.edition)].filter(Boolean).join(' · ')
+  const wearEdition = [shortWear(item.wear), editionLabel(item.edition)].filter(Boolean).join(' · ')
   const detailPath = `/market/${encodeURIComponent(item.sku)}`
+  const discountBps = item.discount_vs_reference_bps
 
   const addToBasket = () => {
     const limitPrice = item.best_ask_cents ?? item.reference_price_cents
@@ -54,29 +58,20 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
     toast.success(`${item.name} added as a limit buy @ ${formatUsd(limitPrice)}.`, 'Added to basket')
   }
 
-  const discountClass =
-    item.discount_vs_reference_bps != null && item.discount_vs_reference_bps > 0
-      ? 'border-gold/40 bg-gold/18 text-gold'
-      : 'border-line-strong bg-black/55 text-text2'
-
   return (
     <article
-      className="group card-surface relative flex flex-col overflow-hidden p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop"
+      className="group relative flex flex-col overflow-hidden rounded-[12px] border border-line bg-surface transition-all duration-200 hover:-translate-y-0.5 hover:border-purple/45 hover:shadow-pop"
       data-testid="market-card"
       data-sku={item.sku}
     >
       <div
-        className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line/80"
+        className="relative aspect-[4/3] overflow-hidden border-b border-line/70"
         style={{
-          background: `radial-gradient(120% 100% at 50% 0%, ${item.rarity_color}22 0%, #0d1117 68%)`,
+          background: `radial-gradient(115% 100% at 50% 0%, ${item.rarity_color}26 0%, #211f2a 72%)`,
         }}
       >
-        <Link
-          to={detailPath}
-          className="absolute inset-0 z-10"
-          aria-label={`View ${item.name}`}
-        />
-        <div className="absolute inset-0 p-3 pt-5 pb-7">
+        <Link to={detailPath} className="absolute inset-0 z-10" aria-label={`View ${item.name}`} />
+        <div className="absolute inset-0 p-3 pt-7 pb-8">
           <ItemImage
             image={item.image}
             alt={item.name}
@@ -87,35 +82,21 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
 
         <div className="pointer-events-none absolute top-2 left-2 z-20 flex flex-col items-start gap-1">
           {item.best_ask_cents == null ? (
-            <span className="rounded-md border border-line-strong bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-text3 backdrop-blur">
+            <span className="rounded-md border border-line-strong bg-canvas/70 px-1.5 py-0.5 text-[10px] font-semibold text-text3 backdrop-blur">
               No asks
             </span>
-          ) : item.discount_vs_reference_bps != null && item.discount_vs_reference_bps > 0 ? (
-            <span className={cn('rounded-md border px-1.5 py-0.5 text-[11px] font-bold backdrop-blur', discountClass)}>
-              {formatDiscountBps(item.discount_vs_reference_bps)}
+          ) : discountBps != null && discountBps > 0 ? (
+            <span className="num rounded-md bg-mint px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#06170e] shadow-sm">
+              {formatDiscountBps(discountBps)}
             </span>
-          ) : item.discount_vs_reference_bps != null && item.discount_vs_reference_bps < 0 ? (
-            <span className={cn('rounded-md border px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur', discountClass)}>
-              +{formatRateBps(Math.abs(item.discount_vs_reference_bps), 1)} over Steam
+          ) : discountBps != null && discountBps < 0 ? (
+            <span className="num rounded-md border border-line-strong bg-canvas/70 px-1.5 py-0.5 text-[10px] font-semibold text-text2 backdrop-blur">
+              +{formatPercentBps(Math.abs(discountBps), { signed: false, decimals: 1 })} over Steam
             </span>
           ) : null}
           {item.provenance_eligible && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-cyan/30 bg-black/55 px-1.5 py-0.5 text-[9px] font-semibold text-cyan backdrop-blur">
+            <span className="inline-flex items-center gap-1 rounded-md border border-lavender-dim/30 bg-canvas/70 px-1.5 py-0.5 text-[9px] font-semibold text-lavender-dim backdrop-blur">
               <ShieldCheck className="size-2.5" aria-hidden /> Pedigree
-            </span>
-          )}
-          {item.demand && (
-            <span
-              className={cn(
-                'rounded-md border px-1.5 py-0.5 text-[9px] font-semibold capitalize backdrop-blur',
-                item.demand.label === 'heating'
-                  ? 'border-profit/35 bg-black/55 text-profit'
-                  : item.demand.label === 'cooling'
-                    ? 'border-loss/30 bg-black/55 text-loss'
-                    : 'border-line bg-black/55 text-text3',
-              )}
-            >
-              {item.demand.label}
             </span>
           )}
         </div>
@@ -130,62 +111,66 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
         </div>
 
         <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex items-end justify-between gap-2">
-          <span className="max-w-[62%] truncate rounded-md border border-line bg-black/45 px-1.5 py-0.5 text-[10px] text-text2 backdrop-blur">
-            {item.stackable ? 'Stackable' : variantLine || humanizeKey(item.kind)}
+          <span className="num max-w-[64%] truncate rounded-md border border-line bg-canvas/70 px-1.5 py-0.5 text-[10px] font-medium text-text2 backdrop-blur">
+            {item.stackable ? 'Stackable' : wearEdition || humanizeKey(item.kind)}
           </span>
-          <div className="w-[84px] shrink-0 rounded-md border border-line bg-black/40 px-1 py-0.5 backdrop-blur">
-            <Sparkline
-              data={item.sparkline}
-              positive={(item.change_24h_bps ?? 0) >= 0}
-              height={22}
-              width={78}
-              strokeWidth={1.4}
-              ariaLabel={`${item.name} recent trend`}
-            />
-          </div>
+          {item.sparkline.length > 1 && (
+            <span className="w-[74px] shrink-0 rounded-md border border-line bg-canvas/60 px-1 py-0.5 backdrop-blur">
+              <Sparkline
+                data={item.sparkline}
+                positive={(item.change_24h_bps ?? 0) >= 0}
+                height={20}
+                width={68}
+                strokeWidth={1.4}
+                ariaLabel={`${item.name} recent trend`}
+              />
+            </span>
+          )}
         </div>
+        <RarityBar color={item.rarity_color} className="absolute inset-x-0 bottom-0 z-20" />
       </div>
 
-      <div className="mt-2.5 flex min-h-0 flex-1 flex-col px-0.5">
-        <div className="flex items-start justify-between gap-2">
+      <div className="flex min-h-0 flex-1 flex-col px-2.5 pt-2 pb-2.5">
+        <div className="flex items-start justify-between gap-1.5">
           <Link
             to={detailPath}
-            className="line-clamp-2 min-w-0 font-display text-[13px] leading-snug font-semibold text-text transition-colors hover:text-cyan"
+            className="line-clamp-2 min-w-0 text-[12.5px] leading-snug font-semibold text-text transition-colors hover:text-lavender"
             title={item.name}
           >
             {item.name}
           </Link>
-          <ChangeBadge bps={item.change_24h_bps} compact className="mt-0.5 shrink-0" />
+          <ChangeBadge bps={item.change_24h_bps} compact className="mt-0.5 shrink-0 text-[10px]" />
         </div>
 
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] text-text3">
-            {[item.wear_name, editionLabel(item.edition), item.category_name].filter(Boolean).join(' · ')}
+        <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]">
+          <span className="num truncate text-text3">
+            {[shortWear(item.wear), editionLabel(item.edition), item.category_name]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
-          <RarityPill label={item.rarity_name} color={item.rarity_color} className="shrink-0 px-1.5 py-0 text-[10px]" />
+          <RarityPill
+            label={item.rarity_name}
+            color={item.rarity_color}
+            className="shrink-0 px-1.5 py-0 text-[9.5px]"
+          />
         </div>
-
-        <RarityBar color={item.rarity_color} className="mt-2" />
 
         <div className="mt-2.5 flex items-end justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[10px] tracking-wide text-text3 uppercase">{price.label}</p>
-            <p
-              className={cn(
-                'num text-[17px] leading-tight font-semibold tracking-tight',
-                price.isAsk ? 'text-text' : 'text-text2',
-              )}
-            >
+            <p className="num text-[17px] leading-none font-bold tracking-tight text-white">
               {formatUsd(price.primary)}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <span className="num text-[10px] text-text3">
-                Steam ref <span className="text-text2">{formatUsd(item.reference_price_cents)}</span>
+              <span className="num text-[10px] text-text3 line-through decoration-text3/60">
+                {formatUsd(item.reference_price_cents)}
               </span>
-              {item.discount_vs_reference_bps != null && item.discount_vs_reference_bps > 0 && (
-                <span className="num rounded bg-cyan/10 px-1 py-px text-[10px] font-medium text-cyan">
-                  {formatPercentBps(item.discount_vs_reference_bps, { signed: false, decimals: 1 })} below Steam
+              {discountBps != null && discountBps > 0 && (
+                <span className="num text-[10px] font-semibold text-mint">
+                  -{formatPercentBps(discountBps, { signed: false, decimals: 1 })} vs Steam
                 </span>
+              )}
+              {!price.isAsk && (
+                <span className="text-[10px] text-text3">Reference · no asks</span>
               )}
             </div>
           </div>
@@ -199,7 +184,7 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
           </div>
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-1.5 rounded-lg border border-line/70 bg-bg/45 px-2 py-1.5 text-[10px] text-text3">
+        <div className="mt-2 flex items-center justify-between gap-1.5 rounded-lg border border-line/70 bg-canvas/45 px-2 py-1 text-[10px] text-text3">
           <span className="num truncate">
             Bid{' '}
             <span className={item.best_bid_cents != null ? 'text-profit' : 'text-text3'}>
@@ -209,7 +194,9 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
           <span className="num truncate">
             Spread{' '}
             <span className="text-text2">
-              {item.spread_bps != null ? formatPercentBps(item.spread_bps, { signed: false, decimals: 1 }) : '—'}
+              {item.spread_bps != null
+                ? formatPercentBps(item.spread_bps, { signed: false, decimals: 1 })
+                : '—'}
             </span>
           </span>
           <span className="num truncate">
@@ -220,16 +207,19 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
           </span>
         </div>
 
-        <div className="mt-2.5 flex items-center gap-1.5">
-          <Link to={`${detailPath}?intent=buy`} className={cn(buttonClasses('market', 'sm'), 'min-w-0 flex-1')}>
+        <div className="mt-2 flex items-center gap-1.5">
+          <Link
+            to={`${detailPath}?intent=buy`}
+            className={cn(buttonClasses('primary', 'sm'), 'h-9 min-w-0 flex-1 text-[12px]')}
+          >
             {item.best_ask_cents != null ? `Buy · ${formatUsd(item.best_ask_cents)}` : 'Place bid'}
             <span className="sr-only"> {item.name}</span>
           </Link>
           <Tooltip content="Add limit buy to basket">
             <IconButton
               label={`Add ${item.name} to basket`}
-              tone="cyan"
-              className="border border-line bg-raised/60"
+              tone="default"
+              className="size-9 border border-line bg-raised/70"
               onClick={addToBasket}
             >
               <ShoppingBasket className="size-4" aria-hidden />
@@ -237,9 +227,7 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
           </Tooltip>
           <Link
             to={detailPath}
-            className={cn(
-              'inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/60 text-text2 transition-colors hover:border-cyan/40 hover:text-cyan',
-            )}
+            className="inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/70 text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
             aria-label={`Open details and chart for ${item.name}`}
             title="Details, book & chart"
           >
@@ -253,29 +241,41 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
 
 export function MarketListRow({ item, watched, watchPending, onToggleWatch }: MarketCardProps) {
   const price = priceLabel(item)
-  const variantLine = [item.wear_name, editionLabel(item.edition), item.category_name].filter(Boolean).join(' · ')
+  const variantLine = [shortWear(item.wear), editionLabel(item.edition), item.category_name]
+    .filter(Boolean)
+    .join(' · ')
   const detailPath = `/market/${encodeURIComponent(item.sku)}`
   return (
     <article
-      className="card-surface flex flex-col gap-3 p-3 transition-colors hover:border-line-strong sm:flex-row sm:items-center"
+      className="flex flex-col gap-3 rounded-card border border-line bg-surface p-3 transition-colors hover:border-purple/45 sm:flex-row sm:items-center"
       data-testid="market-list-row"
       data-sku={item.sku}
     >
       <Link
         to={detailPath}
-        className="relative flex h-24 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line sm:w-36"
-        style={{ background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}22, #0d1117 72%)` }}
+        className="relative flex h-24 w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line sm:w-36"
+        style={{
+          background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}26, #211f2a 72%)`,
+        }}
       >
-        <ItemImage image={item.image} alt={item.name} className="size-full p-2" glowColor={item.rarity_color} />
+        <ItemImage
+          image={item.image}
+          alt={item.name}
+          className="size-full p-2"
+          glowColor={item.rarity_color}
+        />
         <RarityBar color={item.rarity_color} className="absolute bottom-0" />
       </Link>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Link to={detailPath} className="font-display text-sm font-semibold text-text hover:text-cyan">
+          <Link
+            to={detailPath}
+            className="text-sm font-semibold text-text hover:text-lavender"
+          >
             {item.name}
           </Link>
           <RarityPill label={item.rarity_name} color={item.rarity_color} />
-          {item.provenance_eligible && <Badge tone="cyan">Pedigree</Badge>}
+          {item.provenance_eligible && <Badge tone="lavender">Pedigree</Badge>}
           {item.demand && <Badge tone="neutral">{humanizeKey(item.demand.label)}</Badge>}
         </div>
         <p className="mt-0.5 text-xs text-text3">{variantLine}</p>
@@ -287,7 +287,10 @@ export function MarketListRow({ item, watched, watchPending, onToggleWatch }: Ma
             Ask {item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'}
           </span>
           <span className="num">
-            Spread {item.spread_bps != null ? formatPercentBps(item.spread_bps, { signed: false, decimals: 1 }) : '—'}
+            Spread{' '}
+            {item.spread_bps != null
+              ? formatPercentBps(item.spread_bps, { signed: false, decimals: 1 })
+              : '—'}
           </span>
           <span className="num">Vol {formatQty(item.volume_24h_qty)}</span>
           <ChangeBadge bps={item.change_24h_bps} compact />
@@ -303,9 +306,9 @@ export function MarketListRow({ item, watched, watchPending, onToggleWatch }: Ma
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1 sm:min-w-36">
         <div className="flex items-center gap-1.5">
-          <span className="num text-base font-semibold text-text">{formatUsd(price.primary)}</span>
+          <span className="num text-base font-bold text-white">{formatUsd(price.primary)}</span>
           {item.discount_vs_reference_bps != null && item.discount_vs_reference_bps > 0 && (
-            <Badge tone="gold">{formatDiscountBps(item.discount_vs_reference_bps)}</Badge>
+            <Badge tone="mint">{formatDiscountBps(item.discount_vs_reference_bps)}</Badge>
           )}
         </div>
         <span className="num text-[10px] text-text3">
@@ -318,7 +321,7 @@ export function MarketListRow({ item, watched, watchPending, onToggleWatch }: Ma
             pending={watchPending}
             onToggle={onToggleWatch}
           />
-          <Link to={`${detailPath}?intent=buy`} className={buttonClasses('market', 'sm')}>
+          <Link to={`${detailPath}?intent=buy`} className={buttonClasses('primary', 'sm')}>
             Buy
           </Link>
         </div>

@@ -187,7 +187,7 @@ export function MarketDetailPage() {
       <section
         className="panel-surface relative overflow-hidden"
         style={{
-          background: `radial-gradient(80% 120% at 8% 0%, ${detail.rarity_color}1f 0%, transparent 55%), #12171f`,
+          background: `radial-gradient(80% 120% at 8% 0%, ${detail.rarity_color}1f 0%, transparent 55%), #221f2c`,
         }}
       >
         <div className="bg-grid pointer-events-none absolute inset-0 opacity-25" aria-hidden />
@@ -195,7 +195,7 @@ export function MarketDetailPage() {
           <div
             className="relative flex aspect-square items-center justify-center overflow-hidden rounded-panel border border-line"
             style={{
-              background: `radial-gradient(90% 90% at 50% 35%, ${detail.rarity_color}26 0%, #0b0e12 72%)`,
+              background: `radial-gradient(90% 90% at 50% 35%, ${detail.rarity_color}26 0%, #100f14 72%)`,
             }}
           >
             <ItemImage

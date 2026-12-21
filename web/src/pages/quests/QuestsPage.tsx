@@ -146,12 +146,12 @@ export function QuestsPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(70% 120% at 5% 0%, rgba(245,196,81,0.16), transparent 58%), radial-gradient(65% 110% at 95% 0%, rgba(57,208,195,0.12), transparent 62%), linear-gradient(125deg, #12171f 0%, #0d1117 62%, #12171f 100%)',
+              'radial-gradient(70% 120% at 5% 0%, rgba(128,108,245,0.16), transparent 58%), radial-gradient(65% 110% at 95% 0%, rgba(183,167,255,0.12), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
           }}
         />
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_430px] lg:items-center lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(245,196,81,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
               <ScrollText className="size-5.5" aria-hidden />
             </span>
             <div>

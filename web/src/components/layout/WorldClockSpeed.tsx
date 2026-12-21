@@ -14,6 +14,7 @@ export interface WorldClockSpeedProps {
   worldTime: number
 }
 
+/** Compact world clock + speed dropdown shared by the top bar and mobile drawer. */
 export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpeedProps) {
   const [open, setOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -59,18 +60,15 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5">
       <div
-        className="hidden items-center gap-1.5 md:flex"
-        title="World time — advances while a session is active (Mon, 12 Jan · 14:35)"
+        className="hidden items-center gap-1.5 rounded-full border border-line bg-raised/70 px-2.5 py-1.5 2xl:flex"
+        title={`World time — advances while a session is active (${status ? formatWorldTime(worldTime) : '—'})`}
       >
         <Clock3 className="size-3.5 text-text3" aria-hidden />
-        <div className="leading-tight">
-          <span className="block text-[9px] tracking-[0.14em] text-text3 uppercase">World time</span>
-          <span className="num block text-[12px] font-medium text-text">
-            {status ? formatWorldTime(worldTime) : '—'}
-          </span>
-        </div>
+        <span className="num text-[11px] font-medium whitespace-nowrap text-text2">
+          {status ? formatWorldTime(worldTime) : '—'}
+        </span>
       </div>
       <div className="relative" ref={menuRef}>
         <button
@@ -88,10 +86,10 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
                 : 'Affects the whole world'
           }
           className={cn(
-            'num inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-xs font-semibold transition-colors',
+            'num inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-colors',
             disabled
               ? 'cursor-not-allowed border-line bg-raised/60 text-text3 opacity-70'
-              : 'border-gold/35 bg-gold/10 text-gold hover:border-gold/60',
+              : 'border-lavender-dim/30 bg-raised/80 text-lavender hover:border-lavender-dim/60',
           )}
         >
           <Gauge className="size-3.5" aria-hidden />
@@ -102,9 +100,12 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
           <div
             role="menu"
             aria-label="World speed presets"
-            className="absolute top-full right-0 z-50 mt-2 w-56 animate-slide-up rounded-card border border-line-strong bg-[#12171f] p-1.5 shadow-pop"
+            className="absolute top-full right-0 z-50 mt-2 w-56 animate-slide-up rounded-card border border-line-strong bg-[#221f2c] p-1.5 shadow-pop"
           >
-            <p className="px-2 py-1.5 text-[10px] leading-snug text-text3">
+            <p className="num px-2 py-1.5 text-[10px] leading-snug text-text2">
+              World time {status ? formatWorldTime(worldTime) : '—'}
+            </p>
+            <p className="px-2 pb-1.5 text-[10px] leading-snug text-text3">
               Affects the whole world. Offline catch-up always runs at x1.
             </p>
             {presets.map((preset) => (
@@ -118,7 +119,7 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
                 className={cn(
                   'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
                   preset === speed
-                    ? 'bg-gold/12 text-gold'
+                    ? 'bg-purple/20 text-lavender'
                     : 'text-text2 hover:bg-white/5 hover:text-text',
                 )}
               >

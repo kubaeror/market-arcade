@@ -49,7 +49,7 @@ export function LeagueJoinedView({
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{
-            background: `radial-gradient(60% 130% at 4% 0%, ${membership.division_color}33, transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(57,208,195,0.1), transparent 62%)`,
+            background: `radial-gradient(60% 130% at 4% 0%, ${membership.division_color}33, transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%)`,
           }}
         />
         <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
@@ -58,7 +58,7 @@ export function LeagueJoinedView({
               className="flex size-12 shrink-0 items-center justify-center rounded-2xl border text-lg font-bold text-white shadow-card"
               style={{
                 borderColor: `${membership.division_color}66`,
-                background: `linear-gradient(140deg, ${membership.division_color} 0%, #0b0e12 130%)`,
+                background: `linear-gradient(140deg, ${membership.division_color} 0%, #100f14 130%)`,
               }}
               aria-hidden
             >

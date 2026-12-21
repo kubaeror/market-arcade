@@ -1,0 +1,389 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowRight, ChevronLeft, ChevronRight, Flame, Timer, Zap } from 'lucide-react'
+
+import type { CampaignItemView, PromoCampaignView } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { formatDiscountBps, formatQty } from '../../lib/format'
+import { rarityColor } from '../../lib/catalogFacets'
+import { Countdown } from '../ui/Countdown'
+import { IconButton } from '../ui/IconButton'
+import { ItemImage } from '../ui/ItemImage'
+import { Skeleton } from '../ui/Skeleton'
+
+export interface FallbackHeroSlide {
+  id: string
+  eyebrow: string
+  title: string
+  subtitle: string
+  badge?: string
+  ctaLabel: string
+  ctaLink: string
+  accent?: string
+  gradient?: string
+  items?: CampaignItemView[]
+}
+
+interface HeroSlide {
+  id: string
+  eyebrow: string
+  title: string
+  subtitle: string
+  badge: string
+  ctaLabel: string
+  ctaLink: string
+  accent: string
+  gradient: string
+  discountBps: number
+  endsAtMs: number | null
+  stockLeft: number | null
+  stockTotal: number | null
+  items: CampaignItemView[]
+}
+
+const DEFAULT_GRADIENT = 'linear-gradient(115deg,#4b2ed8 0%,#6c4ff0 46%,#a58dff 100%)'
+
+function campaignItems(campaign: PromoCampaignView): CampaignItemView[] {
+  const bySku = new Map(campaign.items.map((item) => [item.sku, item]))
+  const ordered: CampaignItemView[] = []
+  for (const sku of campaign.featured_skus) {
+    const found = bySku.get(sku)
+    if (found) {
+      ordered.push(found)
+      bySku.delete(sku)
+    }
+  }
+  return [...ordered, ...bySku.values()]
+}
+
+function fromCampaign(campaign: PromoCampaignView): HeroSlide {
+  return {
+    id: campaign.id,
+    eyebrow: campaign.eyebrow || 'LIVE NOW',
+    title: campaign.title,
+    subtitle: campaign.subtitle,
+    badge: campaign.badge,
+    ctaLabel: campaign.cta.label || 'Shop deals',
+    ctaLink: campaign.cta.link || `/vault?campaign=${encodeURIComponent(campaign.id)}&promo_only=true`,
+    accent: campaign.accent || '#806cf5',
+    gradient: campaign.gradient || DEFAULT_GRADIENT,
+    discountBps: campaign.discount_bps.actual_bps,
+    endsAtMs: campaign.ends_at_ms,
+    stockLeft: campaign.stock_total > 0 ? campaign.stock_left : null,
+    stockTotal: campaign.stock_total > 0 ? campaign.stock_total : null,
+    items: campaignItems(campaign),
+  }
+}
+
+function fromFallback(slide: FallbackHeroSlide): HeroSlide {
+  return {
+    id: slide.id,
+    eyebrow: slide.eyebrow,
+    title: slide.title,
+    subtitle: slide.subtitle,
+    badge: slide.badge ?? '',
+    ctaLabel: slide.ctaLabel,
+    ctaLink: slide.ctaLink,
+    accent: slide.accent ?? '#806cf5',
+    gradient: slide.gradient ?? DEFAULT_GRADIENT,
+    discountBps: 0,
+    endsAtMs: null,
+    stockLeft: null,
+    stockTotal: null,
+    items: slide.items ?? [],
+  }
+}
+
+export interface CampaignCarouselProps {
+  campaigns: PromoCampaignView[]
+  worldTimeMs: number
+  loading?: boolean
+  fallback: FallbackHeroSlide[]
+  onShop: (link: string) => void
+  onViewItem: (item: CampaignItemView) => void
+  ariaLabel?: string
+  headingLevel?: 'h1' | 'h2'
+}
+
+/**
+ * CS.MONEY-style full-width gradient hero carousel driven by real campaign
+ * data: eyebrow/badge, headline, subtitle, countdown/stock chips, white CTA
+ * pill and a right-hand montage of real campaign item images. Autoplay pauses
+ * on hover/focus and is disabled for reduced-motion users.
+ */
+export function CampaignCarousel({
+  campaigns,
+  worldTimeMs,
+  loading = false,
+  fallback,
+  onShop,
+  onViewItem,
+  ariaLabel = 'Featured VAULT730 campaigns',
+  headingLevel = 'h1',
+}: CampaignCarouselProps) {
+  const slides = useMemo<HeroSlide[]>(() => {
+    const active = campaigns.filter((campaign) => campaign.state === 'active')
+    if (active.length > 0) {
+      return active.slice(0, 5).map(fromCampaign)
+    }
+    return fallback.map(fromFallback)
+  }, [campaigns, fallback])
+
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const count = slides.length
+
+  useEffect(() => {
+    if (index >= count && count > 0) {
+      setIndex(0)
+    }
+  }, [index, count])
+
+  useEffect(() => {
+    if (count <= 1 || paused) {
+      return
+    }
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      return
+    }
+    const timer = window.setInterval(() => setIndex((value) => (value + 1) % count), 6_500)
+    return () => window.clearInterval(timer)
+  }, [count, paused])
+
+  if (loading && count === 0) {
+    return <Skeleton className="h-[300px] w-full rounded-[16px] md:h-[360px]" />
+  }
+
+  if (count === 0) {
+    return null
+  }
+
+  const slide = slides[Math.min(index, count - 1)]
+  const safeIndex = Math.min(index, count - 1)
+  const montage = slide.items.slice(0, 3)
+  const Heading = headingLevel
+
+  return (
+    <section aria-roledescription="carousel" aria-label={ariaLabel}>
+      <div
+        className="relative overflow-hidden rounded-[16px] border border-white/10 shadow-pop"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        onFocus={() => setPaused(true)}
+        onBlur={() => setPaused(false)}
+      >
+        <div
+          key={slide.id}
+          className="relative min-h-[300px] animate-fade-in md:min-h-[360px]"
+          style={{ background: slide.gradient }}
+          aria-roledescription="slide"
+          aria-label={`${safeIndex + 1} of ${count}: ${slide.title}`}
+        >
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(16,15,20,0.86) 0%, rgba(16,15,20,0.58) 44%, rgba(16,15,20,0.12) 78%, rgba(16,15,20,0.2) 100%)',
+            }}
+            aria-hidden
+          />
+          <div
+            className="pointer-events-none absolute -top-24 right-[18%] size-[420px] rounded-full opacity-40 blur-3xl"
+            style={{ background: slide.accent }}
+            aria-hidden
+          />
+          <HeroArt accent={slide.accent} />
+
+          <div className="relative grid min-h-[300px] items-center gap-4 px-5 py-7 md:min-h-[360px] md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] md:px-12">
+            <div className="relative z-10 max-w-xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-lavender uppercase backdrop-blur">
+                  <Zap className="size-3 fill-current" aria-hidden /> {slide.eyebrow}
+                </span>
+                {slide.badge && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[10px] font-extrabold tracking-wide text-[#14121b] uppercase">
+                    <Flame className="size-3" aria-hidden /> {slide.badge}
+                  </span>
+                )}
+              </div>
+              <Heading className="mt-3 text-[32px] leading-[1.05] font-extrabold tracking-tight text-white md:text-[46px]">
+                {slide.title}
+              </Heading>
+              <p className="mt-3 max-w-lg text-sm leading-relaxed text-white/85 md:text-[15px]">
+                {slide.subtitle}
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-white/85">
+                {slide.discountBps > 0 && (
+                  <span className="rounded-md border border-white/15 bg-black/25 px-2 py-1 font-semibold text-white backdrop-blur">
+                    Up to {formatDiscountBps(slide.discountBps)}
+                  </span>
+                )}
+                {slide.endsAtMs != null && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-black/25 px-2 py-1 backdrop-blur">
+                    <Timer className="size-3" aria-hidden />
+                    <Countdown targetMs={slide.endsAtMs} nowMs={worldTimeMs} className="text-white" />
+                  </span>
+                )}
+                {slide.stockLeft != null && slide.stockTotal != null && (
+                  <span className="num rounded-md border border-white/15 bg-black/25 px-2 py-1 backdrop-blur">
+                    {formatQty(slide.stockLeft)} / {formatQty(slide.stockTotal)} units left
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onShop(slide.ctaLink)}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-white px-6 text-sm font-semibold text-[#14121b] transition-colors hover:bg-[#eceaf5]"
+                >
+                  {slide.ctaLabel}
+                  <ArrowRight className="size-4" aria-hidden />
+                </button>
+              </div>
+            </div>
+
+            <div className="relative hidden h-full min-h-[280px] items-center justify-center md:flex">
+              {montage.length > 0 ? (
+                <HeroMontage items={montage} onViewItem={onViewItem} />
+              ) : (
+                <div className="relative flex size-44 items-center justify-center rounded-3xl border border-white/20 bg-black/25 shadow-pop backdrop-blur">
+                  <img src="/vault-mark.svg" alt="" className="size-20" />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {count > 1 && (
+          <>
+            <div className="pointer-events-none absolute inset-y-0 left-2 hidden items-center md:flex">
+              <IconButton
+                label="Previous campaign"
+                size="md"
+                tone="ghost"
+                className="pointer-events-auto border border-white/20 bg-black/30 text-white hover:bg-black/50"
+                onClick={() => setIndex((value) => (value - 1 + count) % count)}
+              >
+                <ChevronLeft className="size-4" />
+              </IconButton>
+            </div>
+            <div className="pointer-events-none absolute inset-y-0 right-2 hidden items-center md:flex">
+              <IconButton
+                label="Next campaign"
+                size="md"
+                tone="ghost"
+                className="pointer-events-auto border border-white/20 bg-black/30 text-white hover:bg-black/50"
+                onClick={() => setIndex((value) => (value + 1) % count)}
+              >
+                <ChevronRight className="size-4" />
+              </IconButton>
+            </div>
+          </>
+        )}
+      </div>
+
+      {count > 1 && (
+        <div className="mt-3 flex items-center justify-center gap-1.5" role="group" aria-label="Choose campaign slide">
+          {slides.map((entry, slideIndex) => (
+            <button
+              key={entry.id}
+              type="button"
+              aria-label={`Show campaign ${slideIndex + 1}: ${entry.title}`}
+              aria-current={slideIndex === safeIndex}
+              onClick={() => setIndex(slideIndex)}
+              className={cn(
+                'h-1.5 rounded-full transition-all',
+                slideIndex === safeIndex
+                  ? 'w-6 bg-lavender-dim'
+                  : 'w-1.5 bg-white/25 hover:bg-white/45',
+              )}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function HeroMontage({
+  items,
+  onViewItem,
+}: {
+  items: CampaignItemView[]
+  onViewItem: (item: CampaignItemView) => void
+}) {
+  const layouts = [
+    'left-[6%] top-[8%] w-[74%] rotate-[-8deg]',
+    'right-[2%] bottom-[6%] w-[66%] rotate-[7deg]',
+    'left-[0%] bottom-[2%] w-[46%] rotate-[4deg] opacity-90',
+  ]
+  return (
+    <div className="relative h-[280px] w-full max-w-[440px]">
+      <div
+        className="pointer-events-none absolute inset-x-10 top-1/2 h-36 -translate-y-1/2 rounded-full bg-white/20 blur-3xl"
+        aria-hidden
+      />
+      {items.map((item, position) => (
+        <button
+          key={item.sku}
+          type="button"
+          onClick={() => onViewItem(item)}
+          aria-label={`View deal: ${item.name}`}
+          className={cn(
+            'group absolute flex aspect-[5/4] items-center justify-center rounded-2xl border border-white/15 bg-gradient-to-br from-white/18 to-white/5 p-2 shadow-[0_26px_50px_-20px_rgba(0,0,0,0.75)] backdrop-blur-[2px] transition-transform duration-300 hover:scale-[1.03]',
+            layouts[position] ?? layouts[0],
+          )}
+        >
+          <ItemImage
+            image={item.image}
+            alt={item.name}
+            className="size-full"
+            glowColor={rarityColor(item.rarity)}
+            eager={position === 0}
+          />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function HeroArt({ accent }: { accent: string }) {
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+      <div
+        className="absolute top-[12%] left-[46%] size-64 rounded-full opacity-30 blur-2xl"
+        style={{ background: accent }}
+      />
+      <svg
+        className="absolute right-[8%] bottom-0 h-[78%] w-[46%] opacity-50"
+        viewBox="0 0 420 340"
+        fill="none"
+        preserveAspectRatio="none"
+      >
+        <path
+          d="M40 250 L135 150 L175 190 L255 70 L300 130 L395 20"
+          stroke="rgba(255,255,255,0.35)"
+          strokeWidth="2"
+        />
+        <path
+          d="M90 320 L185 215 L220 255 L318 135 L350 175 L420 105"
+          stroke={accent}
+          strokeWidth="2.5"
+          opacity="0.75"
+        />
+        <path
+          d="M270 60 L250 92 L270 86 L248 124"
+          stroke="rgba(255,255,255,0.65)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_72%_35%,rgba(255,255,255,0.18),transparent_45%)]" />
+    </div>
+  )
+}

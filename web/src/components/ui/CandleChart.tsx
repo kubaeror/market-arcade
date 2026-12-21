@@ -113,7 +113,7 @@ export function CandleChart({
           x2={width - padding.right}
           y1={refY}
           y2={refY}
-          stroke="#39d0c3"
+          stroke="#ccd2ff"
           strokeWidth="1"
           strokeDasharray="5 4"
           opacity="0.8"
@@ -121,7 +121,7 @@ export function CandleChart({
         <text
           x={padding.left + 4}
           y={Math.max(10, refY - 4)}
-          fill="#39d0c3"
+          fill="#ccd2ff"
           fontSize="9.5"
           fontFamily="JetBrains Mono Variable, monospace"
         >
@@ -131,7 +131,7 @@ export function CandleChart({
         {candles.map((candle, index) => {
           const x = padding.left + index * step + step / 2
           const isUp = candle.close_cents >= candle.open_cents
-          const color = isUp ? '#3ddc97' : '#ff6b6b'
+          const color = isUp ? '#26ff85' : '#f05f75'
           const openY = yFor(candle.open_cents)
           const closeY = yFor(candle.close_cents)
           const highY = yFor(candle.high_cents)

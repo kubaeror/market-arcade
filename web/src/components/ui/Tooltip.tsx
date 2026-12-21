@@ -37,7 +37,7 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
           id={id}
           role="tooltip"
           className={cn(
-            'pointer-events-none absolute z-40 w-max max-w-[240px] rounded-lg border border-line-strong bg-[#0b0e12f2] px-2.5 py-1.5 text-left text-[11px] leading-snug font-normal normal-case tracking-normal text-text shadow-pop animate-fade-in',
+            'pointer-events-none absolute z-40 w-max max-w-[240px] rounded-lg border border-line-strong bg-[#100f14f2] px-2.5 py-1.5 text-left text-[11px] leading-snug font-normal normal-case tracking-normal text-text shadow-pop animate-fade-in',
             position,
           )}
         >

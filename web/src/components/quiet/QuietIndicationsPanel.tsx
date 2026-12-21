@@ -156,7 +156,7 @@ function IndicationTable({
             <span
               className={cn(
                 'size-2 rounded-full',
-                tone === 'gold' ? 'bg-gold shadow-[0_0_8px_#f5c451]' : 'bg-cyan shadow-[0_0_8px_#39d0c3]',
+                tone === 'gold' ? 'bg-gold shadow-[0_0_8px_#806cf5]' : 'bg-cyan shadow-[0_0_8px_#ccd2ff]',
               )}
               aria-hidden
             />
@@ -197,7 +197,7 @@ function IndicationTable({
                         className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                         style={{
                           background: detail
-                            ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #0d1117 80%)`
+                            ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 80%)`
                             : undefined,
                         }}
                       >

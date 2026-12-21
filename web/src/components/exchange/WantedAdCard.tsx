@@ -73,7 +73,7 @@ export function WantedAdCard({
           {contact ? (
             <Avatar initials={contact.avatar.initials} color={contact.avatar.color} accent={contact.avatar.accent} size="sm" />
           ) : (
-            <Avatar initials={initials || 'WA'} color="#27506e" accent="#5ba8ff" size="sm" />
+            <Avatar initials={initials || 'WA'} color="#27506e" accent="#b7a7ff" size="sm" />
           )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">

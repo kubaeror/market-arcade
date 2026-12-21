@@ -123,7 +123,7 @@ export function TradeUpPreviewSummary({
                 </div>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/8">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#ffe39a] to-gold"
+                    className="h-full rounded-full bg-gradient-to-r from-[#d6d9ff] to-gold"
                     style={{ width: `${Math.min(100, share.probability_bps / 100)}%` }}
                   />
                 </div>

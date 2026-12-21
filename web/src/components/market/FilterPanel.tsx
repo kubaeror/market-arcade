@@ -1,14 +1,8 @@
-import { useEffect, useState } from 'react'
-import { Bookmark, BookmarkPlus, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Bookmark, BookmarkPlus, ChevronDown, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react'
 
-import type { Category } from '../../api/types'
-import {
-  COLLECTION_OPTIONS,
-  EDITION_OPTIONS,
-  RARITY_OPTIONS,
-  WEAR_OPTIONS,
-} from '../../lib/catalogFacets'
+import type { Category, MarketFacetsResponse } from '../../api/types'
+import { facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { cn } from '../../lib/cn'
 import type { MarketFilters, SavedView } from '../../lib/filters'
 import { DEFAULT_MARKET_FILTERS } from '../../lib/filters'
@@ -21,6 +15,7 @@ import { Select } from '../ui/Select'
 export interface FilterPanelProps {
   filters: MarketFilters
   categories: Category[]
+  facets?: MarketFacetsResponse
   savedViews: SavedView[]
   activeCount: number
   onChange: (patch: Partial<MarketFilters>) => void
@@ -60,7 +55,7 @@ function PriceField({
 
   return (
     <label className="block">
-      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">{label}</span>
+      <span className="mb-1 block text-[10px] text-text3">{label}</span>
       <div className="relative">
         <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-text3">
           $
@@ -79,9 +74,60 @@ function PriceField({
             }
           }}
           aria-label={label}
-          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-cyan/50"
+          className="num h-8 w-full rounded-control border border-line bg-canvas/70 pr-2 pl-6 text-xs text-text outline-none focus:border-purple/60"
         />
       </div>
+    </label>
+  )
+}
+
+function FloatField({
+  label,
+  micro,
+  onCommit,
+}: {
+  label: string
+  micro: string
+  onCommit: (micro: string) => void
+}) {
+  const [draft, setDraft] = useState(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
+  useEffect(() => {
+    setDraft(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
+  }, [micro])
+
+  const commit = () => {
+    const trimmed = draft.trim()
+    if (trimmed === '') {
+      onCommit('')
+      return
+    }
+    const value = Number(trimmed)
+    if (Number.isFinite(value) && value >= 0 && value <= 1) {
+      onCommit(String(Math.round(value * 1_000_000)))
+    } else {
+      setDraft(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
+    }
+  }
+
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[10px] text-text3">{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        placeholder="0.0000"
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            commit()
+            event.currentTarget.blur()
+          }
+        }}
+        aria-label={label}
+        className="num h-8 w-full rounded-control border border-line bg-canvas/70 px-2 text-xs text-text outline-none focus:border-purple/60"
+      />
     </label>
   )
 }
@@ -103,7 +149,7 @@ function ToggleRow({
         type="checkbox"
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-cyan"
+        className="mt-0.5 size-4 shrink-0 accent-purple"
       />
       <span className="min-w-0">
         <span className="block text-xs font-medium text-text">{label}</span>
@@ -116,6 +162,7 @@ function ToggleRow({
 export function FilterPanel({
   filters,
   categories,
+  facets,
   savedViews,
   activeCount,
   onChange,
@@ -126,6 +173,7 @@ export function FilterPanel({
 }: FilterPanelProps) {
   const [saveOpen, setSaveOpen] = useState(false)
   const [viewName, setViewName] = useState('')
+  const vocab = facetVocabularyFromApi(facets)
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order)
 
   const submitSave = () => {
@@ -139,12 +187,12 @@ export function FilterPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       <div className="flex items-center justify-between">
-        <h2 className="micro-label flex items-center gap-1.5 text-text2">
-          <SlidersHorizontal className="size-3.5 text-cyan" aria-hidden /> Filters
+        <h2 className="flex items-center gap-1.5 text-[15px] font-bold text-white">
+          <SlidersHorizontal className="size-4 text-lavender-dim" aria-hidden /> Filters
           {activeCount > 0 && (
-            <span className="num rounded-full bg-cyan/15 px-1.5 text-[10px] text-cyan">
+            <span className="num rounded-full bg-purple/25 px-1.5 text-[10px] text-lavender">
               {activeCount}
             </span>
           )}
@@ -153,7 +201,7 @@ export function FilterPanel({
           type="button"
           onClick={onReset}
           disabled={activeCount === 0 && filters.sort === DEFAULT_MARKET_FILTERS.sort}
-          className="inline-flex items-center gap-1 text-[11px] text-text3 transition-colors hover:text-cyan disabled:opacity-40"
+          className="inline-flex items-center gap-1 text-[11px] text-text3 transition-colors hover:text-lavender disabled:opacity-40"
         >
           <RotateCcw className="size-3" aria-hidden /> Reset
         </button>
@@ -177,9 +225,9 @@ export function FilterPanel({
             type="button"
             onClick={() => onChange({ priceMaxCents: preset.cents })}
             className={cn(
-              'rounded-full border px-2 py-0.5 text-[10px] transition-colors',
+              'rounded-md border px-2 py-0.5 text-[10px] transition-colors',
               filters.priceMaxCents === preset.cents
-                ? 'border-cyan/40 bg-cyan/10 text-cyan'
+                ? 'border-purple/55 bg-purple/15 text-lavender'
                 : 'border-line text-text2 hover:border-line-strong hover:text-text',
             )}
           >
@@ -188,8 +236,23 @@ export function FilterPanel({
         ))}
       </div>
 
-      <div className="space-y-2.5">
-        <FilterSection title="Category">
+      <div className="space-y-1 border-t border-line pt-2">
+        <FilterSection title="Price" defaultOpen>
+          <div className="grid grid-cols-2 gap-2">
+            <PriceField
+              label="Min price"
+              cents={filters.priceMinCents}
+              onCommit={(cents) => onChange({ priceMinCents: cents })}
+            />
+            <PriceField
+              label="Max price"
+              cents={filters.priceMaxCents}
+              onCommit={(cents) => onChange({ priceMaxCents: cents })}
+            />
+          </div>
+        </FilterSection>
+
+        <FilterSection title="Category / weapon" defaultOpen>
           <Select
             aria-label="Category"
             size="sm"
@@ -203,17 +266,39 @@ export function FilterPanel({
           />
         </FilterSection>
 
-        <FilterSection title="Price range (USD)">
+        <FilterSection title="Wear / exterior">
+          <Select
+            aria-label="Wear"
+            size="sm"
+            value={filters.wear}
+            onChange={(value) => onChange({ wear: value })}
+            placeholder="Any exterior"
+            options={vocab.wears.map((option) => ({ value: option.value, label: option.label }))}
+          />
+        </FilterSection>
+
+        <FilterSection title="Edition">
+          <Select
+            aria-label="Edition"
+            size="sm"
+            value={filters.edition}
+            onChange={(value) => onChange({ edition: value })}
+            placeholder="Any edition"
+            options={vocab.editions.map((option) => ({ value: option.value, label: option.label }))}
+          />
+        </FilterSection>
+
+        <FilterSection title="Float range">
           <div className="grid grid-cols-2 gap-2">
-            <PriceField
-              label="Min"
-              cents={filters.priceMinCents}
-              onCommit={(cents) => onChange({ priceMinCents: cents })}
+            <FloatField
+              label="Float min"
+              micro={filters.floatMinMicro}
+              onCommit={(micro) => onChange({ floatMinMicro: micro })}
             />
-            <PriceField
-              label="Max"
-              cents={filters.priceMaxCents}
-              onCommit={(cents) => onChange({ priceMaxCents: cents })}
+            <FloatField
+              label="Float max"
+              micro={filters.floatMaxMicro}
+              onCommit={(micro) => onChange({ floatMaxMicro: micro })}
             />
           </div>
         </FilterSection>
@@ -225,7 +310,7 @@ export function FilterPanel({
             value={filters.rarity}
             onChange={(value) => onChange({ rarity: value })}
             placeholder="Any rarity"
-            options={RARITY_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+            options={vocab.rarities.map((option) => ({ value: option.value, label: option.label }))}
           />
         </FilterSection>
 
@@ -236,60 +321,42 @@ export function FilterPanel({
             value={filters.collection}
             onChange={(value) => onChange({ collection: value })}
             placeholder="Any collection"
-            options={COLLECTION_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+            options={vocab.collections.map((option) => ({
+              value: option.value,
+              label: option.label,
+            }))}
           />
         </FilterSection>
 
-        <div className="grid grid-cols-2 gap-2">
-          <FilterSection title="Wear">
-            <Select
-              aria-label="Wear"
-              size="sm"
-              value={filters.wear}
-              onChange={(value) => onChange({ wear: value })}
-              placeholder="Any"
-              options={WEAR_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+        <FilterSection title="Delivery & discount" defaultOpen>
+          <div className="-mx-1 space-y-0.5">
+            <ToggleRow
+              checked={filters.onlyDiscounted}
+              onChange={(checked) => onChange({ onlyDiscounted: checked })}
+              label="Only with discount"
+              hint="Best ask below the simulated Steam reference"
             />
-          </FilterSection>
-          <FilterSection title="Edition">
-            <Select
-              aria-label="Edition"
-              size="sm"
-              value={filters.edition}
-              onChange={(value) => onChange({ edition: value })}
-              placeholder="Any"
-              options={EDITION_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+            <ToggleRow
+              checked={filters.onlyWithOrders}
+              onChange={(checked) => onChange({ onlyWithOrders: checked })}
+              label="Instant delivery (live quotes)"
+              hint="Best bid or ask currently resting"
             />
-          </FilterSection>
-        </div>
-      </div>
-
-      <div className="-mx-1 space-y-0.5 border-t border-line pt-3">
-        <ToggleRow
-          checked={filters.onlyDiscounted}
-          onChange={(checked) => onChange({ onlyDiscounted: checked })}
-          label="Discounted vs Steam"
-          hint="Best ask below the simulated reference"
-        />
-        <ToggleRow
-          checked={filters.onlyWithOrders}
-          onChange={(checked) => onChange({ onlyWithOrders: checked })}
-          label="Live quotes only"
-          hint="Best bid or ask currently resting"
-        />
+          </div>
+        </FilterSection>
       </div>
 
       <div className="border-t border-line pt-3">
         <div className="mb-2 flex items-center justify-between">
-          <h3 className="micro-label flex items-center gap-1.5 text-text2">
-            <Bookmark className="size-3 text-gold" aria-hidden /> Saved views
+          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-text2 uppercase">
+            <Bookmark className="size-3 text-lavender-dim" aria-hidden /> Saved filters
           </h3>
           <button
             type="button"
             onClick={() => setSaveOpen(true)}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-lavender-dim hover:underline"
           >
-            <BookmarkPlus className="size-3" aria-hidden /> Save current
+            <BookmarkPlus className="size-3" aria-hidden /> Save filter
           </button>
         </div>
         {savedViews.length === 0 ? (
@@ -304,7 +371,7 @@ export function FilterPanel({
                 <button
                   type="button"
                   onClick={() => onApplyView(view)}
-                  className="min-w-0 flex-1 truncate rounded-lg border border-line bg-bg/50 px-2 py-1.5 text-left text-[11px] text-text2 transition-colors hover:border-cyan/40 hover:text-text"
+                  className="min-w-0 flex-1 truncate rounded-lg border border-line bg-canvas/50 px-2 py-1.5 text-left text-[11px] text-text2 transition-colors hover:border-purple/45 hover:text-text"
                   title={`Apply saved view: ${view.name}`}
                 >
                   {view.name}
@@ -354,7 +421,7 @@ export function FilterPanel({
                 submitSave()
               }
             }}
-            className="h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-cyan/60"
+            className="h-10 w-full rounded-control border border-line bg-canvas px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-purple/60"
           />
         </label>
       </Modal>
@@ -362,11 +429,25 @@ export function FilterPanel({
   )
 }
 
-function FilterSection({ title, children }: { title: string; children: ReactNode }) {
+function FilterSection({
+  title,
+  defaultOpen = false,
+  children,
+}: {
+  title: string
+  defaultOpen?: boolean
+  children: ReactNode
+}) {
   return (
-    <div>
-      <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">{title}</p>
-      {children}
-    </div>
+    <details open={defaultOpen} className="group border-b border-line/70 py-1.5 last:border-b-0">
+      <summary className="flex cursor-pointer list-none items-center justify-between rounded-md px-0.5 py-1 text-[11px] font-semibold tracking-wide text-text2 uppercase select-none hover:text-text [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown
+          className="size-3.5 text-text3 transition-transform group-open:rotate-180"
+          aria-hidden
+        />
+      </summary>
+      <div className="pt-1.5 pb-1">{children}</div>
+    </details>
   )
 }

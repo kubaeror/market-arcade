@@ -303,14 +303,6 @@ export function buildInventoryTiles(entries: InventoryItem[], flatten: boolean):
   return tiles
 }
 
-export function tileAllEntries(tile: InventoryTile): InventoryItem[] {
-  return tile.entries
-}
-
-// ---------------------------------------------------------------------------
-// Locker move payload
-// ---------------------------------------------------------------------------
-
 export interface MoveSource {
   kind: string
   id: string

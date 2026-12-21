@@ -185,7 +185,7 @@ export function CampaignView({
                               completed
                                 ? 'border-profit/45 bg-profit/15 text-profit'
                                 : current
-                                  ? 'border-gold bg-gold/20 text-gold shadow-[0_0_14px_-4px_rgba(245,196,81,0.8)]'
+                                  ? 'border-gold bg-gold/20 text-gold shadow-[0_0_14px_-4px_rgba(128,108,245,0.8)]'
                                   : 'border-line bg-surface text-text3',
                             )}
                           >

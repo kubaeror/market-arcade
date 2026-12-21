@@ -77,13 +77,13 @@ export function PartnerAvatar({ partner, size = 'sm' }: { partner: PartnerInfo; 
   }
   const palette =
     partner.model === 'trade_desk'
-      ? { color: '#8a6a1f', accent: '#f5c451' }
+      ? { color: '#8a6a1f', accent: '#806cf5' }
       : partner.model === 'sniper'
-        ? { color: '#5a2a2a', accent: '#ff6b6b' }
+        ? { color: '#5a2a2a', accent: '#f05f75' }
         : partner.model === 'collector'
           ? { color: '#4b2e7a', accent: '#c084fc' }
           : partner.model === 'whale'
-            ? { color: '#1f5570', accent: '#5ba8ff' }
+            ? { color: '#1f5570', accent: '#b7a7ff' }
             : { color: '#374151', accent: '#9ca3af' }
   const initials = partner.kind === 'trade_desk'
     ? 'TD'
@@ -116,7 +116,7 @@ function PartnerSelectorCard({
       className={cn(
         'flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-all',
         selected
-          ? 'border-gold/50 bg-gold/8 shadow-[0_0_0_1px_rgba(245,196,81,0.18)]'
+          ? 'border-gold/50 bg-gold/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
           : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
         !unlocked && 'cursor-not-allowed opacity-55',
       )}

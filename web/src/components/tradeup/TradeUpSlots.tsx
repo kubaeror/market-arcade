@@ -67,7 +67,7 @@ export function TradeUpSlots({
             <div
               className="relative flex h-14 items-center justify-center overflow-hidden rounded-lg border border-line/80"
               style={{
-                background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}28, #0d1117 72%)`,
+                background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}28, #16141d 72%)`,
               }}
             >
               <Link

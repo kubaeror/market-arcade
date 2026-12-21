@@ -1,0 +1,164 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { PromoCampaignView } from '../../api/types'
+import { CampaignCarousel } from './CampaignCarousel'
+
+function campaign(overrides: Partial<PromoCampaignView> = {}): PromoCampaignView {
+  return {
+    id: 'camp_1',
+    template_id: 'camp_sticker_boom',
+    kind: 'sticker_boom',
+    state: 'active',
+    title: 'Sticker Boom',
+    subtitle: 'Up to -50% on stickers across the Vault.',
+    eyebrow: 'LIVE BOOM',
+    badge: 'UP TO -50%',
+    cta: {
+      label: 'Shop stickers',
+      link: '/vault?campaign=camp_1&promo_only=true',
+      filter: {
+        categories: ['stickers'],
+        category: 'stickers',
+        collection: null,
+        promo_only: true,
+        max_price_cents: null,
+        sort: 'discount',
+      },
+    },
+    discount_bps: { min_bps: 3000, max_bps: 5500, actual_bps: 5120 },
+    starts_at_ms: 1,
+    ends_at_ms: 10_000_000,
+    countdown_ms: 9_000_000,
+    theme: 'sticker_boom',
+    accent: '#38bdf8',
+    gradient: 'linear-gradient(135deg,#0ea5e9,#6366f1)',
+    banner_art: 'campaigns/sticker-boom',
+    category: 'stickers',
+    collection: null,
+    categories: ['stickers'],
+    collections: [],
+    stock_total: 100,
+    stock_left: 64,
+    featured_skus: ['sticker-34_stack'],
+    items: [
+      {
+        sku: 'sticker-34_stack',
+        base_id: 'sticker-34',
+        name: 'Sticker | Banana',
+        base_name: 'Sticker | Banana',
+        image: 'sticker-34.png',
+        category: 'stickers',
+        rarity: 'rarity_common',
+        collection: null,
+        stackable: true,
+        reference_price_cents: 99,
+        fvm_cents: 95,
+        price_cents: 115,
+        sale_price_cents: 48,
+        discount_bps: 5151,
+        promo_id: 'promo_1',
+        promo_discount_bps: 5151,
+        stock_units: 12,
+        promo_remaining: 12,
+      },
+    ],
+    boom_kinds: ['sticker_boom'],
+    ...overrides,
+  }
+}
+
+describe('CampaignCarousel', () => {
+  it('renders server campaign copy, montage items, chips and CTA', async () => {
+    const onShop = vi.fn()
+    const onViewItem = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <CampaignCarousel
+        campaigns={[campaign()]}
+        worldTimeMs={1_000}
+        fallback={[]}
+        onShop={onShop}
+        onViewItem={onViewItem}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+    expect(screen.getByText('Up to -50% on stickers across the Vault.')).toBeInTheDocument()
+    expect(screen.getByText('UP TO -50%')).toBeInTheDocument()
+    expect(screen.getByText('LIVE BOOM')).toBeInTheDocument()
+    expect(screen.getByText(/64 \/ 100 units left/i)).toBeInTheDocument()
+    expect(screen.getByText(/Up to -51%/i)).toBeInTheDocument()
+    expect(screen.getByText(/\d{2}:\d{2}:\d{2}/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Shop stickers/i }))
+    expect(onShop).toHaveBeenCalledWith('/vault?campaign=camp_1&promo_only=true')
+
+    await user.click(screen.getByRole('button', { name: /View deal: Sticker \| Banana/i }))
+    expect(onViewItem).toHaveBeenCalledWith(expect.objectContaining({ sku: 'sticker-34_stack' }))
+  })
+
+  it('paginates multiple campaigns with dots and wraps around with arrows', async () => {
+    const user = userEvent.setup()
+    render(
+      <CampaignCarousel
+        campaigns={[
+          campaign(),
+          campaign({
+            id: 'camp_2',
+            title: 'Knife & Glove Deals',
+            subtitle: 'High-tier knives and gloves up to -40%.',
+            badge: 'UP TO -40%',
+            cta: {
+              label: 'Browse knives',
+              link: '/vault?campaign=camp_2&promo_only=true',
+              filter: {
+                categories: ['knives', 'gloves'],
+                category: null,
+                collection: null,
+                promo_only: true,
+                max_price_cents: null,
+                sort: 'discount',
+              },
+            },
+          }),
+        ]}
+        worldTimeMs={1_000}
+        fallback={[]}
+        onShop={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show campaign 2: Knife & Glove Deals' }))
+    expect(screen.getByRole('heading', { name: 'Knife & Glove Deals' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Browse knives/i })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Next campaign' }))
+    expect(screen.getByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+  })
+
+  it('uses fallback slides when no campaign is active', () => {
+    render(
+      <CampaignCarousel
+        campaigns={[]}
+        worldTimeMs={0}
+        fallback={[
+          {
+            id: 'fallback',
+            eyebrow: 'WELCOME',
+            title: 'Buy, sell and trade CS2 skins.',
+            subtitle: 'Fallback storefront copy.',
+            ctaLabel: 'Play now',
+            ctaLink: '/market',
+          },
+        ]}
+        onShop={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: 'Buy, sell and trade CS2 skins.' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Play now/i })).toBeInTheDocument()
+  })
+})

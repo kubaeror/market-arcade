@@ -70,7 +70,7 @@ export function CoinAmount({
         aria-hidden
         className={cn(
           'size-2 rounded-full',
-          tone === 'cyan' ? 'bg-cyan shadow-[0_0_8px_#39d0c3]' : 'bg-gold shadow-[0_0_8px_#f5c451]',
+          tone === 'cyan' ? 'bg-cyan shadow-[0_0_8px_#ccd2ff]' : 'bg-gold shadow-[0_0_8px_#806cf5]',
         )}
       />
       <span className="sr-only">{label}</span>

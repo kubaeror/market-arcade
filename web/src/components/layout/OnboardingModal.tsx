@@ -25,13 +25,13 @@ export function OnboardingModal({
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-3 text-xs">
-            <Link to="/quests" onClick={onClose} className="inline-flex items-center gap-1 text-cyan hover:underline">
+            <Link to="/quests" onClick={onClose} className="inline-flex items-center gap-1 text-lavender-dim hover:underline">
               <ScrollText className="size-3.5" aria-hidden /> First quests
             </Link>
             <Link to="/network" onClick={onClose} className="inline-flex items-center gap-1 text-text2 hover:text-text">
               <Compass className="size-3.5" aria-hidden /> Meet the contacts
             </Link>
-            <Link to="/vault" onClick={onClose} className="inline-flex items-center gap-1 text-gold hover:underline">
+            <Link to="/vault" onClick={onClose} className="inline-flex items-center gap-1 text-lavender-dim hover:underline">
               <Sparkles className="size-3.5" aria-hidden /> Tour VAULT730
             </Link>
             <Link to="/news" onClick={onClose} className="inline-flex items-center gap-1 text-text2 hover:text-text">
@@ -45,12 +45,12 @@ export function OnboardingModal({
       }
     >
       <div className="space-y-5">
-        <div className="relative overflow-hidden rounded-panel border border-gold/25 bg-gradient-to-br from-gold/10 via-surface to-cyan/5 p-5">
+        <div className="relative overflow-hidden rounded-panel border border-purple/30 bg-gradient-to-br from-purple/15 via-surface to-lavender-dim/5 p-5">
           <div className="bg-grid pointer-events-none absolute inset-0 opacity-50" aria-hidden />
           <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center">
             <img src="/vault-mark.svg" alt="" className="size-14 shrink-0" />
             <div>
-              <p className="micro-label text-gold">Welcome to VAULT730</p>
+              <p className="micro-label text-lavender-dim">Welcome to VAULT730</p>
               <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">
                 {profileName}, the world is already <span className="text-gradient-cyan">live</span>.
               </h2>
@@ -70,8 +70,8 @@ export function OnboardingModal({
             title="Two separate balances"
             text={
               <>
-                <span className="text-cyan">Market Balance</span> settles the order book and seller
-                fees. <span className="text-gold">Vault Balance</span> settles VAULT730, lots and
+                <span className="text-lavender-dim">Market Balance</span> settles the order book and seller
+                fees. <span className="text-lavender-dim">Vault Balance</span> settles VAULT730, lots and
                 house services. Funds move between platforms <strong>only through trades</strong>.
               </>
             }
@@ -83,7 +83,7 @@ export function OnboardingModal({
             text={
               <>
                 The world ticks every 5 game minutes. Speed presets{' '}
-                <span className="num text-gold">x1 – x1000</span> affect the whole world; offline
+                <span className="num text-lavender-dim">x1 – x1000</span> affect the whole world; offline
                 catch-up always runs at x1 and ends with an Offline Report.
               </>
             }
@@ -106,8 +106,7 @@ export function OnboardingModal({
           asks, place a limit bid, open the Daily Contracts and job board under Quests, trade world
           outcomes on Vault Predictions and say hello to Mara Voss at the Liquidity Desk. The
           category rail and ticker stay above every storefront page; your live Market and Vault
-          balances sit in the top bar. Reopen this guide from the profile menu at any time, or
-          switch profiles when you want to try another difficulty.
+          balances sit in the top bar. Reopen this guide from Profile menu → Onboarding guide at any time, or switch profiles when you want to try another difficulty.
         </div>
       </div>
     </Modal>
@@ -130,8 +129,8 @@ function InfoCard({
       <div
         className={`mb-2 flex size-8 items-center justify-center rounded-[9px] border ${
           tone === 'cyan'
-            ? 'border-cyan/30 bg-cyan/10 text-cyan'
-            : 'border-gold/30 bg-gold/10 text-gold'
+            ? 'border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim'
+            : 'border-purple/35 bg-purple/15 text-lavender-dim'
         }`}
       >
         {icon}

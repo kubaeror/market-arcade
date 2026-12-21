@@ -86,10 +86,10 @@ export function NewsHeadlinesPanel({
                     style={{
                       background:
                         article.category === 'vault'
-                          ? 'radial-gradient(70% 120% at 10% 0%, rgba(245,196,81,0.35), transparent 65%)'
+                          ? 'radial-gradient(70% 120% at 10% 0%, rgba(128,108,245,0.35), transparent 65%)'
                           : article.category === 'whale_watch'
                             ? 'radial-gradient(70% 120% at 10% 0%, rgba(91,168,255,0.35), transparent 65%)'
-                            : 'radial-gradient(70% 120% at 10% 0%, rgba(57,208,195,0.3), transparent 65%)',
+                            : 'radial-gradient(70% 120% at 10% 0%, rgba(183,167,255,0.3), transparent 65%)',
                     }}
                   />
                   <div className="relative z-10 flex flex-wrap items-center gap-1.5">

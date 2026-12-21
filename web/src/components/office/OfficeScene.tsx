@@ -132,7 +132,7 @@ export function OfficeScene({
           aria-hidden
           className="pointer-events-none absolute inset-0 opacity-70"
           style={{
-            background: `radial-gradient(60% 45% at 54% 0%, ${furnitureColor('lighting', '#f5c451')}55, transparent 70%)`,
+            background: `radial-gradient(60% 45% at 54% 0%, ${furnitureColor('lighting', '#806cf5')}55, transparent 70%)`,
           }}
         />
         <button
@@ -146,7 +146,7 @@ export function OfficeScene({
             { kind: 'furniture', slot: 'lighting' },
             'absolute top-[3%] right-[3%] z-20 flex size-8 items-center justify-center rounded-full border border-white/15 bg-black/30 backdrop-blur-sm',
           )}
-          style={{ color: furnitureColor('lighting', '#f5c451') }}
+          style={{ color: furnitureColor('lighting', '#806cf5') }}
         >
           <Lamp className="size-4" aria-hidden />
         </button>
@@ -169,7 +169,7 @@ export function OfficeScene({
             <circle cx="86" cy="18" r="9" fill="#f8e7a1" opacity="0.55" />
             <path d="M0 62 L14 46 L26 58 L40 36 L56 60 L70 44 L86 58 L102 40 L120 60 L120 80 L0 80 Z" fill="#050a12" opacity="0.82" />
             <path d="M10 68 L22 52 L34 64 L48 46 L60 66 L78 52 L94 66 L110 50 L120 66 L120 80 L0 80 Z" fill="#020509" opacity="0.85" />
-            <g fill="#ffd77a" opacity="0.65">
+            <g fill="#b7a7ff" opacity="0.65">
               <rect x="16" y="60" width="3" height="3" />
               <rect x="44" y="54" width="3" height="3" />
               <rect x="72" y="58" width="3" height="3" />
@@ -272,7 +272,7 @@ export function OfficeScene({
             'absolute bottom-[3%] left-[16%] z-[5] h-[13%] w-[54%] rounded-[50%] border border-white/10 opacity-90',
           )}
           style={{
-            background: `radial-gradient(ellipse at center, ${furnitureColor('rug', '#3b3b40')} 0%, ${furnitureColor('rug', '#3b3b40')}bb 55%, #0b0e12 100%)`,
+            background: `radial-gradient(ellipse at center, ${furnitureColor('rug', '#3b3b40')} 0%, ${furnitureColor('rug', '#3b3b40')}bb 55%, #100f14 100%)`,
           }}
         />
 

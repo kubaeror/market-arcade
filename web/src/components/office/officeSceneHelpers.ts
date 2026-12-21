@@ -77,7 +77,7 @@ export function officeSlotClass(
     'relative rounded-[9px] transition-all duration-150',
     editable &&
       'cursor-pointer hover:ring-2 hover:ring-cyan/50 focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-cyan',
-    selected && 'z-30 ring-2 ring-cyan ring-offset-1 ring-offset-[#0b0e12]',
+    selected && 'z-30 ring-2 ring-cyan ring-offset-1 ring-offset-[#100f14]',
     extra,
   )
 }

@@ -1,13 +1,38 @@
 import type { ReactNode } from 'react'
-import { Sparkles, Tag } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { Flame, Sparkles } from 'lucide-react'
 
 import type { Category } from '../../api/types'
 import { cn } from '../../lib/cn'
 
+const CATEGORY_ORDER = [
+  'knives',
+  'gloves',
+  'pistols',
+  'rifles',
+  'smgs',
+  'heavy',
+  'stickers',
+  'cases_capsules',
+  'keys',
+  'collectibles',
+  'charms',
+  'agents',
+  'music_kits',
+  'pins',
+  'patches',
+  'graffiti',
+]
+
+function orderIndex(id: string): number {
+  const found = CATEGORY_ORDER.indexOf(id)
+  return found === -1 ? 99 : found
+}
+
 /**
- * Storefront category rail under the top bar on Market / VAULT730 (§13.2).
- * Market selection is synced with URL query params (`category` / `only_discounted`).
+ * Compact CS.MONEY-style category rail under the top bar on Market / VAULT730.
+ * Selection is synced with URL query params (`category`, `only_discounted` /
+ * `only_sale`); the rail remains horizontally scrollable on mobile.
  */
 export function CategoryRail({
   categories,
@@ -20,150 +45,88 @@ export function CategoryRail({
   const navigate = useNavigate()
   const params = new URLSearchParams(location.search)
   const activeCategory = params.get('category') ?? ''
-  const onSale = params.get('only_discounted') === '1'
+  const onSale =
+    variant === 'vault'
+      ? params.get('only_sale') === '1' || params.get('promo_only') === 'true'
+      : params.get('only_discounted') === '1'
+  const basePath = variant === 'vault' ? '/vault' : '/market'
+  const sorted = [...(categories ?? [])].sort(
+    (a, b) => orderIndex(a.id) - orderIndex(b.id) || a.order - b.order,
+  )
 
-  const sorted = [...(categories ?? [])].sort((a, b) => a.order - b.order)
-
-  const goMarket = (next: { category?: string; sale?: boolean }) => {
+  const go = (next: { category?: string; sale?: boolean }) => {
     const nextParams = new URLSearchParams(location.search)
     nextParams.delete('category')
     nextParams.delete('only_discounted')
+    nextParams.delete('only_sale')
+    nextParams.delete('promo_only')
+    nextParams.delete('campaign')
     nextParams.delete('page')
     if (next.category) {
       nextParams.set('category', next.category)
     }
     if (next.sale) {
-      nextParams.set('only_discounted', '1')
+      nextParams.set(variant === 'vault' ? 'only_sale' : 'only_discounted', '1')
     }
     const search = nextParams.toString()
-    navigate({ pathname: '/market', search: search ? `?${search}` : '' })
-  }
-
-  const goVault = (next: { category?: string; sale?: boolean }) => {
-    const nextParams = new URLSearchParams(location.search)
-    nextParams.delete('category')
-    nextParams.delete('only_discounted')
-    if (next.category) {
-      nextParams.set('category', next.category)
-    }
-    if (next.sale) {
-      nextParams.set('only_discounted', '1')
-    }
-    const search = nextParams.toString()
-    navigate({ pathname: '/vault', search: search ? `?${search}` : '' })
-  }
-
-  if (variant === 'vault') {
-    return (
-      <nav
-        aria-label="VAULT730 categories"
-        className="border-b border-line bg-surface/80 backdrop-blur"
-      >
-        <div className="mx-auto flex h-11 max-w-[1720px] items-center gap-1 overflow-x-auto px-4 scrollbar-none lg:px-6">
-          <RailLink to={{ pathname: '/vault' }} active={!activeCategory && !onSale} tone="gold">
-            <Sparkles className="size-3.5" aria-hidden /> For you
-          </RailLink>
-          {sorted.map((category) => (
-            <button
-              key={category.id}
-              type="button"
-              onClick={() => goVault({ category: category.id })}
-              className={cn(
-                'shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
-                activeCategory === category.id
-                  ? 'bg-gold/12 text-gold'
-                  : 'text-text2 hover:bg-white/5 hover:text-text',
-              )}
-            >
-              {category.name}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => goVault({ sale: true })}
-            className={cn(
-              'ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
-              onSale ? 'bg-gold/12 text-gold' : 'text-gold/80 hover:bg-gold/10 hover:text-gold',
-            )}
-          >
-            <Tag className="size-3.5" aria-hidden /> On sale
-          </button>
-        </div>
-      </nav>
-    )
+    navigate({ pathname: basePath, search: search ? `?${search}` : '' })
   }
 
   return (
-    <nav aria-label="Market categories" className="border-b border-line bg-surface/80 backdrop-blur">
-      <div className="mx-auto flex h-11 max-w-[1720px] items-center gap-1 overflow-x-auto px-4 scrollbar-none lg:px-6">
-        <button
-          type="button"
-          onClick={() => goMarket({})}
-          className={cn(
-            'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
-            !activeCategory && !onSale
-              ? 'bg-cyan/12 text-cyan'
-              : 'text-text2 hover:bg-white/5 hover:text-text',
-          )}
-        >
+    <nav
+      aria-label={variant === 'vault' ? 'VAULT730 categories' : 'Market categories'}
+      className="border-b border-line bg-canvas/90 backdrop-blur"
+    >
+      <div className="mx-auto flex h-10 max-w-[1720px] items-center gap-0.5 overflow-x-auto px-3 scrollbar-none lg:px-5">
+        <RailButton active={!activeCategory && !onSale} onClick={() => go({})}>
           <Sparkles className="size-3.5" aria-hidden /> For you
-        </button>
+        </RailButton>
         {sorted.map((category) => (
-          <button
+          <RailButton
             key={category.id}
-            type="button"
-            onClick={() => goMarket({ category: category.id })}
-            className={cn(
-              'shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
-              activeCategory === category.id
-                ? 'bg-cyan/12 text-cyan'
-                : 'text-text2 hover:bg-white/5 hover:text-text',
-            )}
+            active={activeCategory === category.id}
+            onClick={() => go({ category: category.id })}
           >
             {category.name}
-          </button>
+          </RailButton>
         ))}
-        <button
-          type="button"
-          onClick={() => goMarket({ sale: true })}
-          className={cn(
-            'ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
-            onSale ? 'bg-gold/15 text-gold' : 'text-gold/85 hover:bg-gold/10 hover:text-gold',
-          )}
-        >
-          <Tag className="size-3.5" aria-hidden /> On sale
-        </button>
+        <RailButton active={onSale} onClick={() => go({ sale: true })} className="ml-auto">
+          <Flame className="size-3.5" aria-hidden /> On sale
+        </RailButton>
       </div>
     </nav>
   )
 }
 
-function RailLink({
-  to,
+function RailButton({
   active,
-  tone,
+  onClick,
+  className,
   children,
 }: {
-  to: { pathname: string; search?: string }
   active: boolean
-  tone: 'gold'
+  onClick: () => void
+  className?: string
   children: ReactNode
 }) {
-  const navigate = useNavigate()
   return (
     <button
       type="button"
-      onClick={() => navigate(to)}
+      onClick={onClick}
+      aria-pressed={active}
       className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
-        active
-          ? tone === 'gold'
-            ? 'bg-gold/12 text-gold'
-            : 'bg-cyan/12 text-cyan'
-          : 'text-text2 hover:bg-white/5 hover:text-text',
+        'relative inline-flex h-10 shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap transition-colors',
+        active ? 'text-white' : 'text-text2 hover:text-white',
+        className,
       )}
     >
       {children}
+      {active && (
+        <span
+          aria-hidden
+          className="absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-lavender"
+        />
+      )}
     </button>
   )
 }

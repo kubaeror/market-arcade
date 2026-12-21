@@ -133,7 +133,7 @@ export function LotContents({
               className="relative flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-line bg-bg/60"
               style={{
                 background: detail
-                  ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #0d1117 82%)`
+                  ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 82%)`
                   : undefined,
               }}
               title={`${detail?.name ?? prettySkuName(entry.sku)} ×${entry.qty}`}
@@ -164,7 +164,7 @@ export function LotContents({
                   className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line"
                   style={{
                     background: detail
-                      ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #0d1117 82%)`
+                      ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 82%)`
                       : undefined,
                   }}
                 >

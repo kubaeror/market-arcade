@@ -7,7 +7,8 @@ test.describe('profiles, onboarding and shell', () => {
   }) => {
     const name = uniqueName('UI')
     await page.goto('/profiles')
-    await expect(page.getByRole('heading', { name: /Pick a trader\./ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Find your perfect skin' })).toBeVisible()
+    await expect(page.getByPlaceholder('Find what to get…')).toBeVisible()
 
     await page.getByRole('button', { name: /New profile/i }).click()
     const dialog = page.getByRole('dialog', { name: /New trader profile/i })
@@ -24,9 +25,20 @@ test.describe('profiles, onboarding and shell', () => {
     await expect(onboarding).toBeHidden()
 
     // Market shell loaded with balances and live chrome.
-    await expect(page.getByRole('heading', { name: 'Market', exact: true })).toBeVisible()
+    await expect(
+      page.getByRole('heading', { name: 'Best prices. Instant delivery' }),
+    ).toBeVisible()
     await expect(page.getByRole('button', { name: /Open basket/i })).toBeVisible()
     await expect(page.locator('header a[href="/market"]').first()).toBeVisible()
+
+    // Mint header Instant Sell CTA opens the shared sell-to-VAULT730 flow.
+    const instantSell = page.getByRole('button', { name: /Instant Sell/i })
+    await expect(instantSell).toBeVisible()
+    await instantSell.click()
+    const instantDialog = page.getByRole('dialog', { name: /Instant Sell/i })
+    await expect(instantDialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(instantDialog).toBeHidden()
 
     // Reopen onboarding from the profile avatar menu.
     await page.getByRole('button', { name: new RegExp(`Profile menu for ${name}`) }).click()

@@ -54,10 +54,6 @@ export function intakeMeta(state: string | null | undefined): IntakeMeta {
   }
 }
 
-export function intakeLabel(state: string | null | undefined): string {
-  return intakeMeta(state).label
-}
-
 /** True when either the SKU or its category blocks Vault buyback. */
 export function isBuybackBlocked(
   skuState: IntakeState | string | null | undefined,

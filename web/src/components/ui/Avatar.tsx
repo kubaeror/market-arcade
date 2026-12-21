@@ -38,7 +38,7 @@ export function Avatar({
       )}
       style={{
         borderColor: `${accent}55`,
-        background: `linear-gradient(140deg, ${color} 0%, ${color}cc 55%, #0b0e12 130%)`,
+        background: `linear-gradient(140deg, ${color} 0%, ${color}cc 55%, #100f14 130%)`,
       }}
     >
       <span className="relative z-10 drop-shadow">{initials.slice(0, 3).toUpperCase()}</span>

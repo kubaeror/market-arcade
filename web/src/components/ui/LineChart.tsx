@@ -22,10 +22,10 @@ export interface LineChartProps {
 }
 
 const COLORS: Record<NonNullable<LineChartProps['color']>, string> = {
-  cyan: '#39d0c3',
-  gold: '#f5c451',
-  profit: '#3ddc97',
-  loss: '#ff6b6b',
+  cyan: '#ccd2ff',
+  gold: '#806cf5',
+  profit: '#26ff85',
+  loss: '#f05f75',
 }
 
 /** Shared responsive SVG line chart (predictions, market pulse, series). */
@@ -174,7 +174,7 @@ export function LineChart({
             x2={model.markerX}
             y1={pad.top}
             y2={pad.top + plotH}
-            stroke="#f5c451"
+            stroke="#806cf5"
             strokeWidth="1"
             strokeDasharray="4 4"
           />
@@ -190,7 +190,7 @@ export function LineChart({
               stroke="rgba(255,255,255,0.25)"
               strokeWidth="1"
             />
-            <circle cx={hovered.x} cy={hovered.y} r="3" fill={stroke} stroke="#0b0e12" />
+            <circle cx={hovered.x} cy={hovered.y} r="3" fill={stroke} stroke="#100f14" />
           </g>
         )}
         <text

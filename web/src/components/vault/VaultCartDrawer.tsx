@@ -354,7 +354,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               <Link
                 to="/inventory"
                 onClick={onClose}
-                className="inline-flex h-10 items-center rounded-control bg-gradient-to-b from-[#ffd77a] to-gold px-4 text-sm font-semibold text-[#1a1405]"
+                className="inline-flex h-10 items-center rounded-control bg-gradient-to-b from-[#b7a7ff] to-gold px-4 text-sm font-semibold text-[#100f14]"
               >
                 View inventory
               </Link>
@@ -421,7 +421,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                       onClick={onClose}
                       className="size-14 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
                       style={{
-                        background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, #0d1117 72%)`,
+                        background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, #16141d 72%)`,
                       }}
                     >
                       <ItemImage image={line.image} alt={line.name} className="size-full p-1" />

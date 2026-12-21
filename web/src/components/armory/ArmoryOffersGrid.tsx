@@ -118,7 +118,7 @@ export function ArmoryOffersGrid({
                 <div
                   className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line/80"
                   style={{
-                    background: `radial-gradient(120% 100% at 50% 0%, ${rarityColor}28 0%, #0d1117 70%)`,
+                    background: `radial-gradient(120% 100% at 50% 0%, ${rarityColor}28 0%, #16141d 70%)`,
                   }}
                 >
                   <ItemImage image={detail?.image} alt={name} className="size-full p-3" glowColor={rarityColor} />

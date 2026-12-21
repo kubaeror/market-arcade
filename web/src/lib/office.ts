@@ -167,7 +167,7 @@ export function themeWallStyle(theme: OfficeThemeView | undefined): {
 } {
   const wall = (theme?.wall ?? {}) as Record<string, unknown>
   const primary = typeof wall.primary === 'string' ? wall.primary : '#3d3229'
-  const accent = typeof wall.accent === 'string' ? wall.accent : '#c9a227'
+  const accent = typeof wall.accent === 'string' ? wall.accent : '#6f59ea'
   const style = typeof wall.style === 'string' ? wall.style : 'brick'
   if (style === 'marble') {
     return {
@@ -203,7 +203,7 @@ export function themeFloorStyle(theme: OfficeThemeView | undefined): {
   const style = typeof floor.style === 'string' ? floor.style : 'oak_planks'
   if (style === 'marble' || style === 'concrete') {
     return {
-      background: `linear-gradient(180deg, ${color} 0%, #15171c 100%)`,
+      background: `linear-gradient(180deg, ${color} 0%, #16141d 100%)`,
       color,
       style,
     }
@@ -212,7 +212,7 @@ export function themeFloorStyle(theme: OfficeThemeView | undefined): {
     background:
       style === 'oak_planks'
         ? `repeating-linear-gradient(90deg, ${color} 0 46px, #00000033 46px 48px), linear-gradient(180deg, ${color} 0%, #1d1510 100%)`
-        : `linear-gradient(180deg, ${color} 0%, #15171c 100%)`,
+        : `linear-gradient(180deg, ${color} 0%, #16141d 100%)`,
     color,
     style,
   }

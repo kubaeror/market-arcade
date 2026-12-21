@@ -39,12 +39,12 @@ export function RotationHero({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(70% 130% at 8% 0%, rgba(245,196,81,0.20), transparent 58%), radial-gradient(60% 110% at 92% 10%, rgba(57,208,195,0.14), transparent 62%), linear-gradient(125deg, #141920 0%, #0b0e12 55%, #12171f 100%)',
+            'radial-gradient(70% 130% at 8% 0%, rgba(128,108,245,0.20), transparent 58%), radial-gradient(60% 110% at 92% 10%, rgba(183,167,255,0.14), transparent 62%), linear-gradient(125deg, #141920 0%, #100f14 55%, #221f2c 100%)',
         }}
       />
       <div className="relative grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-center lg:p-6">
         <div className="flex items-start gap-4">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-gold/40 bg-gold/12 text-gold shadow-[0_0_32px_-10px_rgba(245,196,81,0.85)]">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-gold/40 bg-gold/12 text-gold shadow-[0_0_32px_-10px_rgba(128,108,245,0.85)]">
             <Shield className="size-6" aria-hidden />
           </span>
           <div className="min-w-0">
@@ -123,7 +123,7 @@ export function RotationHero({
                     key={index}
                     className={
                       index < passes.active_count
-                        ? 'h-2 w-4 rounded-sm bg-gold shadow-[0_0_8px_rgba(245,196,81,0.7)]'
+                        ? 'h-2 w-4 rounded-sm bg-gold shadow-[0_0_8px_rgba(128,108,245,0.7)]'
                         : 'h-2 w-4 rounded-sm bg-white/10'
                     }
                   />

@@ -124,11 +124,11 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                         'relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border',
                         selectedInstance ? 'border-cyan' : 'border-line',
                       )}
-                      style={{ background: `radial-gradient(circle at 50% 30%, ${rarityColor}30, #0d1117 80%)` }}
+                      style={{ background: `radial-gradient(circle at 50% 30%, ${rarityColor}30, #16141d 80%)` }}
                     >
                       <ItemImage image={detail?.image} alt={label} className="size-full p-1" />
                       {selectedInstance && (
-                        <span className="absolute inset-x-0 bottom-0 bg-cyan/85 py-0.5 text-center text-[8px] font-bold text-[#04211f]">
+                        <span className="absolute inset-x-0 bottom-0 bg-cyan/85 py-0.5 text-center text-[8px] font-bold text-[#100f14]">
                           ADDED
                         </span>
                       )}
@@ -136,7 +136,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                   ) : (
                     <div
                       className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
-                      style={{ background: `radial-gradient(circle at 50% 30%, ${rarityColor}30, #0d1117 80%)` }}
+                      style={{ background: `radial-gradient(circle at 50% 30%, ${rarityColor}30, #16141d 80%)` }}
                     >
                       <ItemImage image={detail?.image} alt={label} className="size-full p-1" />
                     </div>

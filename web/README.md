@@ -126,18 +126,25 @@ suite in the optional `e2e` job (see `.github/workflows/ci.yml`).
 - Mutations preview through their backend preview endpoints and refresh
   through SSE `revision`/tick events plus targeted query invalidation. Double
   submits are blocked with pending state.
-- Design tokens live in `src/index.css` `@theme` (§13.1/13.2): dark surfaces
-  `#0B0E12/#12171F/#1A212C`, text/muted, gold `#F5C451` = VAULT730, cyan
-  `#39D0C3` = Market, profit/loss/warn/info colors, rarity colors supplied by
-  catalog/API, 12–16 px radii. Fonts: Space Grotesk (display), Inter (body),
-  JetBrains Mono (tabular numbers) via `@fontsource-variable` packages with
-  fallbacks.
-- Known backend gaps adapted in the UI (documented in the Task 13 report):
-  the catalog exposes no facets endpoint (static facet labels mirror the
-  committed launch catalog; unknown ids still render humanized), there is no
-  notification mark-read route (read state is local per profile), and "top
-  movers" are selected for display from the top-volume catalog page; no game
-  logic is computed client-side.
+- Design tokens live in `src/index.css` `@theme` (CS.MONEY-style storefront):
+  deep canvas `#100F14`, page `#1C1A24`, panels `#282633`, raised
+  `#312F3D/#403D4D`, purple `#806CF5` / lavender `#CCD2FF` / `#B7A7FF`,
+  mint `#26FF85`, profit/loss/warn/info colors, rarity colors supplied by
+  catalog/API, 8–14 px radii. Fonts: Inter throughout (tabular numerals for
+  prices/floats/percentages) via `@fontsource-variable/inter`. Legacy
+  `gold`/`cyan` theme names remain mapped onto the purple/lavender palette for
+  pages outside the U1 scope.
+- Shared storefront UI: `components/storefront/` holds the campaign hero
+  carousel and horizontal deal rows used by the public landing and VAULT730
+  storefront; the shell header exposes the mint `⚡ Instant Sell` flow
+  (shared sell-to-VAULT730 modal).
+- Campaign/deals wiring: `/api/vault/campaigns` drives the hero carousel and
+  `/api/vault/deals` drives the storefront rows; `/vault?campaign=...&promo_only=true`
+  CTA links translate to `only_sale=true` plus campaign filter metadata.
+  `/api/market/facets` provides filter vocabulary (static fallback only on
+  error/empty), `/api/market/movers` drives the ticker with a top-volume
+  fallback, and notification read state persists through
+  `POST /api/me/notifications/read` (localStorage only as offline fallback).
 - Task 14 UI gaps adapted without backend changes (documented in the Task 14
   report): container odds/results carry SKU/base ids rather than display names
   or images (the UI humanizes ids and enriches from owned inventory after

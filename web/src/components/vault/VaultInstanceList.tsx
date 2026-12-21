@@ -51,7 +51,7 @@ export function VaultInstanceList({
             <div
               className="relative flex h-20 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line lg:w-28"
               style={{
-                background: `radial-gradient(100% 100% at 50% 0%, ${detail.rarity_color}26, #0d1117 72%)`,
+                background: `radial-gradient(100% 100% at 50% 0%, ${detail.rarity_color}26, #16141d 72%)`,
               }}
             >
               <ItemImage

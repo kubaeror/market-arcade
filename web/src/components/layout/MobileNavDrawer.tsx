@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Lock, LogOut, Repeat, Search, ShieldCheck } from 'lucide-react'
+import { Lock, LogOut, Repeat, Search, ShieldCheck, Zap } from 'lucide-react'
 
 import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
@@ -19,6 +19,7 @@ export function MobileNavDrawer({
   status,
   worldTime,
   onOpenPalette,
+  onOpenInstantSell,
 }: {
   open: boolean
   onClose: () => void
@@ -29,6 +30,7 @@ export function MobileNavDrawer({
   status?: WorldStatusResponse
   worldTime?: number
   onOpenPalette?: () => void
+  onOpenInstantSell?: () => void
 }) {
   const location = useLocation()
   const isActive = (to: string) =>
@@ -43,12 +45,24 @@ export function MobileNavDrawer({
       title={
         <span className="flex items-center gap-2">
           <img src="/vault-mark.svg" alt="" className="size-6" />
-          VAULT<span className="text-gold">730</span>
+          VAULT<span className="text-lavender-dim">730</span>
         </span>
       }
       subtitle="Navigate the storefront and trading venue"
       bodyClassName="space-y-5"
     >
+      {onOpenInstantSell && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose()
+            onOpenInstantSell()
+          }}
+          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[9px] bg-gradient-to-r from-[#a4ffc0] via-[#7dffaa] to-mint text-sm font-black tracking-tight text-[#08150d] uppercase italic"
+        >
+          <Zap className="size-4 fill-current" aria-hidden /> Instant Sell
+        </button>
+      )}
       {onOpenPalette && (
         <button
           type="button"
@@ -56,9 +70,9 @@ export function MobileNavDrawer({
             onClose()
             onOpenPalette()
           }}
-          className="flex h-10 w-full items-center gap-2.5 rounded-control border border-line bg-bg/60 px-3 text-left text-xs text-text3 transition-colors hover:border-cyan/40 hover:text-text2"
+          className="flex h-10 w-full items-center gap-2.5 rounded-control border border-line bg-canvas/60 px-3 text-left text-xs text-text3 transition-colors hover:border-purple/50 hover:text-text2"
         >
-          <Search className="size-4 text-cyan" aria-hidden />
+          <Search className="size-4 text-lavender-dim" aria-hidden />
           <span className="flex-1">Search skins, contacts or jump to…</span>
         </button>
       )}
@@ -76,8 +90,8 @@ export function MobileNavDrawer({
                 'flex items-center gap-3 rounded-control border px-3 py-2.5 text-sm font-medium transition-colors',
                 active
                   ? item.tone === 'vault'
-                    ? 'border-gold/35 bg-gold/10 text-gold'
-                    : 'border-cyan/35 bg-cyan/10 text-cyan'
+                    ? 'border-purple/45 bg-purple/15 text-lavender'
+                    : 'border-purple/45 bg-purple/15 text-lavender'
                   : 'border-transparent text-text2 hover:bg-white/5 hover:text-text',
               )}
             >
@@ -136,7 +150,7 @@ export function MobileNavDrawer({
           <Link
             to="/profiles"
             onClick={onClose}
-            className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-control border border-line bg-surface text-xs font-semibold text-text hover:border-gold/40"
+            className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-control border border-line bg-surface text-xs font-semibold text-text hover:border-purple/50"
           >
             <Repeat className="size-3.5" aria-hidden /> Switch profile
           </Link>

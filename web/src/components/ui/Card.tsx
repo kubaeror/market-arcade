@@ -27,14 +27,16 @@ export interface PanelProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   subtitle?: ReactNode
   action?: ReactNode
   icon?: ReactNode
-  tone?: 'default' | 'gold' | 'cyan'
+  tone?: 'default' | 'brand' | 'mint' | 'gold' | 'cyan'
   bodyClassName?: string
 }
 
 const PANEL_ACCENTS = {
   default: 'border-line',
-  gold: 'border-gold/25',
-  cyan: 'border-cyan/25',
+  brand: 'border-purple/30',
+  mint: 'border-mint/25',
+  gold: 'border-lavender-dim/25',
+  cyan: 'border-lavender-dim/25',
 } as const
 
 export function Panel({
@@ -61,7 +63,7 @@ export function Panel({
               <span
                 className={cn(
                   'flex size-8 shrink-0 items-center justify-center rounded-[9px] border border-line bg-raised',
-                  tone === 'gold' ? 'text-gold' : tone === 'cyan' ? 'text-cyan' : 'text-text2',
+                  tone === 'mint' ? 'text-mint' : tone === 'brand' ? 'text-lavender-dim' : 'text-text2',
                 )}
               >
                 {icon}

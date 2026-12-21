@@ -133,7 +133,7 @@ export function NewProfileModal({
       size="xl"
       title={
         <span className="flex items-center gap-2">
-          <UserPlus className="size-4 text-gold" aria-hidden /> New trader profile
+          <UserPlus className="size-4 text-lavender-dim" aria-hidden /> New trader profile
         </span>
       }
       description="Profiles are local to this world — no passwords, no email. Difficulty is chosen once and is permanent."
@@ -184,7 +184,7 @@ export function NewProfileModal({
                 aria-invalid={Boolean(nameError)}
                 className={cn(
                   'h-10 w-full rounded-control border bg-bg px-3 text-sm text-text outline-none placeholder:text-text3',
-                  nameError ? 'border-loss/60' : 'border-line focus:border-gold/60',
+                  nameError ? 'border-loss/60' : 'border-line focus:border-purple/60',
                 )}
               />
               {nameError && (
@@ -210,7 +210,7 @@ export function NewProfileModal({
                     setInitialsTouched(true)
                     setInitials(event.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
                   }}
-                  className="num h-9 w-16 rounded-control border border-line bg-bg text-center text-sm font-bold tracking-wider text-text outline-none focus:border-gold/60"
+                  className="num h-9 w-16 rounded-control border border-line bg-bg text-center text-sm font-bold tracking-wider text-text outline-none focus:border-purple/60"
                 />
                 <span className="text-[11px] text-text3">1–2 letters or digits shown on your avatar.</span>
               </div>
@@ -272,7 +272,7 @@ export function NewProfileModal({
                     className={cn(
                       'rounded-card border p-3.5 text-left transition-all',
                       selected
-                        ? 'border-gold/55 bg-gold/[0.06] shadow-[0_0_0_1px_rgba(245,196,81,0.25)]'
+                        ? 'border-purple/60 bg-purple/[0.08] shadow-[0_0_0_1px_rgba(128,108,245,0.3)]'
                         : 'border-line bg-raised/30 hover:border-line-strong',
                     )}
                   >
@@ -282,7 +282,7 @@ export function NewProfileModal({
                       </span>
                       <Badge
                         tone={
-                          entry.id === 'casual' ? 'profit' : entry.id === 'hardcore' ? 'loss' : 'gold'
+                          entry.id === 'casual' ? 'profit' : entry.id === 'hardcore' ? 'loss' : 'brand'
                         }
                       >
                         {entry.id}
@@ -291,15 +291,15 @@ export function NewProfileModal({
                     <p className="mt-1 text-[11px] leading-relaxed text-text2">{entry.description}</p>
 
                     <div className="mt-3 grid grid-cols-2 gap-2">
-                      <div className="rounded-lg border border-cyan/25 bg-cyan/[0.05] px-2 py-1.5">
-                        <p className="text-[9px] tracking-wide text-cyan/80 uppercase">Market start</p>
-                        <p className="num mt-0.5 text-sm font-semibold text-cyan">
+                      <div className="rounded-lg border border-lavender-dim/25 bg-lavender-dim/[0.06] px-2 py-1.5">
+                        <p className="text-[9px] tracking-wide text-lavender-dim/80 uppercase">Market start</p>
+                        <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">
                           {formatUsd(entry.starting_market_cents)}
                         </p>
                       </div>
                       <div className="rounded-lg border border-gold/25 bg-gold/[0.05] px-2 py-1.5">
-                        <p className="text-[9px] tracking-wide text-gold/80 uppercase">Vault start</p>
-                        <p className="num mt-0.5 text-sm font-semibold text-gold">
+                        <p className="text-[9px] tracking-wide text-lavender-dim/80 uppercase">Vault start</p>
+                        <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">
                           {formatUsd(entry.starting_vault_cents)}
                         </p>
                       </div>
@@ -318,7 +318,7 @@ export function NewProfileModal({
                       </div>
                     </dl>
                     {selected && (
-                      <p className="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-gold">
+                      <p className="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-lavender-dim">
                         <Sparkles className="size-3" aria-hidden /> Selected
                       </p>
                     )}
@@ -332,10 +332,10 @@ export function NewProfileModal({
         {selectedDifficulty && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-card border border-line bg-bg/40 px-3 py-2.5 text-[11px] text-text3">
             <span className="inline-flex items-center gap-1.5 text-text2">
-              <Shield className="size-3.5 text-gold" aria-hidden /> Key rules
+              <Shield className="size-3.5 text-lavender-dim" aria-hidden /> Key rules
             </span>
             <span>Two wallets; funds move only through trades.</span>
-            <span>Purchase locks 30 game minutes; reward locks 6 game hours.</span>
+            <span>Purchases and rewards may be trade-locked; exact lock durations follow the world rules.</span>
             <span>Offline catch-up always runs at x1.</span>
           </div>
         )}

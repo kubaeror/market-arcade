@@ -1,16 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  KeyRound,
-  LogOut,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  UserRound,
-} from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
-import type { ActiveProfileSummary, ProfileSummary, SelectSessionResponse } from '../../api/types'
+import type {
+  ActiveProfileSummary,
+  CampaignItemView,
+  DealSectionView,
+  ProfileSummary,
+  SelectSessionResponse,
+} from '../../api/types'
 import {
   useBootstrap,
   useCreateProfile,
@@ -18,18 +16,34 @@ import {
   useProfiles,
   useSelectSession,
 } from '../../hooks/queries'
+import { useVaultCampaigns, useVaultDeals } from '../../hooks/vaultQueries'
+import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatUsd } from '../../lib/format'
 import { removeString, writeString } from '../../lib/storage'
-import { Badge } from '../../components/ui/Badge'
-import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
-import { EmptyState, ErrorState, InlineError } from '../../components/ui/States'
+import { ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
+import { CampaignCarousel, type FallbackHeroSlide } from '../../components/storefront/CampaignCarousel'
+import { DealRow } from '../../components/storefront/DealRow'
 import { NewProfileModal, type NewProfilePayload } from './NewProfileModal'
 import { OperatorKeyModal } from './OperatorKeyModal'
-import { PickerHero } from './PickerHero'
-import { NewProfileCard, ProfileCard } from './ProfileCard'
 import { SwitchProfileModal } from './SwitchProfileModal'
+import { LandingHeader } from './landing/LandingHeader'
+import { LandingSearch } from './landing/LandingSearch'
+import { TraderPickerSection } from './TraderPickerSection'
+
+const PENDING_PATH_KEY = 'vault_pending_path'
+
+function scrollToSection(id: string) {
+  const node = document.getElementById(id)
+  if (!node) {
+    return
+  }
+  const reduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  node.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+}
 
 export function ProfilePickerPage() {
   const navigate = useNavigate()
@@ -39,6 +53,9 @@ export function ProfilePickerPage() {
   const selectSession = useSelectSession()
   const createProfile = useCreateProfile()
   const leaveSession = useLeaveSession()
+  const campaignsQuery = useVaultCampaigns()
+  const dealsQuery = useVaultDeals(8)
+  const worldTime = useWorldNow()
 
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [playError, setPlayError] = useState<unknown>(null)
@@ -66,10 +83,25 @@ export function ProfilePickerPage() {
     return {
       id: activeSession.profile_id,
       name: activeSession.profile_name,
-      avatar: { initials: activeSession.profile_name.slice(0, 2).toUpperCase(), color: '#2e5d8f' },
+      avatar: { initials: activeSession.profile_name.slice(0, 2).toUpperCase(), color: '#6b4fbb' },
       difficulty: 'standard',
     }
   }, [activeSession, profileItems])
+
+  /** Routes to a target now when a session is live; otherwise queues it for the picked trader. */
+  const goTarget = (link: string) => {
+    if (activeSession) {
+      navigate(link)
+      return
+    }
+    writeString(PENDING_PATH_KEY, link, 'session')
+    if (profileItems.length === 0) {
+      setNewOpen(true)
+    } else {
+      scrollToSection('profiles')
+      toast.info('Pick a trader to continue to that deal.', 'Choose a trader')
+    }
+  }
 
   const onSelectSuccess = (data: SelectSessionResponse) => {
     setPendingId(null)
@@ -87,7 +119,13 @@ export function ProfilePickerPage() {
     } else {
       removeString(`vault_report_pending_${profileId}`, 'session')
     }
-    navigate('/market')
+    const pendingPath = window.sessionStorage.getItem(PENDING_PATH_KEY)
+    if (pendingPath) {
+      window.sessionStorage.removeItem(PENDING_PATH_KEY)
+      navigate(pendingPath)
+    } else {
+      navigate('/market')
+    }
   }
 
   const selectErr = (error: unknown, target: ProfileSummary, isSwitch: boolean) => {
@@ -99,9 +137,7 @@ export function ProfilePickerPage() {
       return
     }
     if (isSwitch) {
-      setSwitchState((current) =>
-        current ? { ...current, error: errorMessage(error) } : current,
-      )
+      setSwitchState((current) => (current ? { ...current, error: errorMessage(error) } : current))
     } else {
       setPlayError(error)
       toast.error(errorMessage(error), 'Could not start session')
@@ -205,44 +241,124 @@ export function ProfilePickerPage() {
           .join(' ')}`
       : 'Create your first profile to enter the world. Each difficulty starts with its own Market and Vault balances.'
 
-  return (
-    <div className="min-h-screen">
-      <header className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-4 py-5 lg:px-8">
-        <div className="flex items-center gap-2.5">
-          <span className="flex size-10 items-center justify-center rounded-xl border border-gold/35 bg-gradient-to-br from-[#1b2029] to-[#0b0e12] shadow-[0_0_24px_-8px_rgba(245,196,81,0.6)]">
-            <img src="/vault-mark.svg" alt="" className="size-8" />
-          </span>
-          <span className="leading-none">
-            <span className="block font-display text-xl font-bold tracking-tight">
-              VAULT<span className="text-gold">730</span>
-            </span>
-            <span className="mt-0.5 block text-[9px] tracking-[0.2em] text-text3 uppercase">
-              Private skin economy sandbox
-            </span>
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {activeSession && (
-            <Badge tone="gold" dot className="hidden sm:inline-flex">
-              Session live · {activeSession.profile_name}
-            </Badge>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<KeyRound className="size-3.5" />}
-            onClick={() => setOperatorOpen(true)}
-          >
-            Operator access
-          </Button>
-        </div>
-      </header>
+  const fallbackItems = useMemo<CampaignItemView[]>(
+    () => dealsQuery.data?.sections.flatMap((section) => section.items).slice(0, 3) ?? [],
+    [dealsQuery.data?.sections],
+  )
 
-      <main className="mx-auto max-w-[1320px] px-4 pb-16 lg:px-8">
-        <PickerHero bootstrap={bootstrap.data} loading={bootstrap.isLoading} />
+  const fallbackSlides = useMemo<FallbackHeroSlide[]>(
+    () => [
+      {
+        id: 'fallback-storefront',
+        eyebrow: 'THE VAULT730 SKIN MARKET',
+        title: 'Buy, sell and trade CS2 skins.',
+        subtitle:
+          'One living player-driven economy: a real order book on the Market, daily Vault markdowns and instant buyback quotes. Pick a trader to enter.',
+        badge: 'LIVE WORLD',
+        ctaLabel: 'Play now',
+        ctaLink: '/market',
+        items: fallbackItems,
+      },
+      {
+        id: 'fallback-vault',
+        eyebrow: 'VAULT730 STOREFRONT',
+        title: 'Daily deals. Instant buyback.',
+        subtitle:
+          'Shop limited-stock promos from the house storefront and sell skins back for Vault Balance whenever intake is open.',
+        badge: 'UP TO -65%',
+        ctaLabel: 'Shop VAULT730',
+        ctaLink: '/vault?promo_only=true&sort=discount',
+        accent: '#26ff85',
+        gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
+        items: fallbackItems,
+      },
+    ],
+    [fallbackItems],
+  )
+
+  const dealSections = useMemo<DealSectionView[]>(() => {
+    const apiSections = dealsQuery.data?.sections ?? []
+    if (apiSections.length > 0) {
+      return apiSections.filter((section) => section.items.length > 0)
+    }
+    return (campaignsQuery.data?.active ?? [])
+      .filter((campaign) => campaign.items.length > 0)
+      .map((campaign) => ({
+        id: `campaign:${campaign.id}`,
+        title: campaign.title,
+        subtitle: campaign.subtitle,
+        badge: campaign.badge,
+        kind: campaign.kind,
+        theme: campaign.theme,
+        accent: campaign.accent,
+        gradient: campaign.gradient,
+        campaign_id: campaign.id,
+        cta: campaign.cta,
+        items: campaign.items.slice(0, 8),
+        total: campaign.items.length,
+      }))
+  }, [dealsQuery.data?.sections, campaignsQuery.data?.active])
+
+  const leadingSections = dealSections.slice(0, 3)
+  const trailingSections = dealSections.slice(3)
+  const campaignList = campaignsQuery.data?.active ?? []
+
+  const stats = bootstrap.data
+    ? [
+        { label: 'Catalog SKUs', value: bootstrap.data.catalog_counts.skus.toLocaleString('en-US') },
+        { label: 'Base items', value: bootstrap.data.catalog_counts.base_items.toLocaleString('en-US') },
+        { label: 'Categories', value: bootstrap.data.catalog_counts.categories.toLocaleString('en-US') },
+        { label: 'Contacts', value: bootstrap.data.content_counts.contacts.toLocaleString('en-US') },
+        { label: 'Quest contracts', value: bootstrap.data.content_counts.quests.toLocaleString('en-US') },
+      ]
+    : []
+
+  return (
+    <div className="min-h-screen bg-bg">
+      <LandingHeader
+        active={activeProfileSummary}
+        onNav={scrollToSection}
+        onInstantSell={() => {
+          if (activeSession) {
+            navigate('/market')
+          } else {
+            scrollToSection('profiles')
+          }
+        }}
+        onChooseTrader={() => scrollToSection('profiles')}
+        onPlayActive={() => navigate('/market')}
+      />
+
+      <main className="mx-auto max-w-[1680px] space-y-9 px-4 py-4 pb-16 lg:px-5">
+        <CampaignCarousel
+          campaigns={campaignList}
+          worldTimeMs={campaignsQuery.data?.world_time_ms ?? worldTime}
+          loading={campaignsQuery.isLoading}
+          fallback={fallbackSlides}
+          onShop={goTarget}
+          onViewItem={(item) => goTarget(`/vault/${encodeURIComponent(item.sku)}`)}
+          ariaLabel="Featured VAULT730 deals"
+        />
+
+        <LandingSearch
+          onSearch={(query) =>
+            goTarget(query ? `/market?search=${encodeURIComponent(query)}` : '/market')
+          }
+        />
+
+        <div id="deals" className="scroll-mt-20 space-y-8">
+          {leadingSections.map((section) => (
+            <DealRow
+              key={section.id}
+              section={section}
+              onShopLink={goTarget}
+              onViewItem={(item) => goTarget(`/vault/${encodeURIComponent(item.sku)}`)}
+            />
+          ))}
+        </div>
 
         {serverDown ? (
-          <div className="mt-8">
+          <div>
             <ErrorState
               error={profiles.error ?? bootstrap.error}
               title="The VAULT730 server is unavailable"
@@ -253,129 +369,69 @@ export function ProfilePickerPage() {
             />
           </div>
         ) : (
-          <section className="mt-8" aria-labelledby="profiles-heading">
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="micro-label text-text3">Local profiles</p>
-                <h2
-                  id="profiles-heading"
-                  className="mt-1 font-display text-2xl font-bold tracking-tight"
-                >
-                  Choose your trader
-                </h2>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {profiles.isFetching && (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] text-text3">
-                    <RefreshCw className="size-3.5 animate-spin" aria-hidden /> Refreshing…
-                  </span>
-                )}
-                {activeSession ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={leaveSession.isPending}
-                    onClick={handleLeave}
-                    leftIcon={<LogOut className="size-3.5" />}
-                  >
-                    End active session ({activeSession.profile_name})
-                  </Button>
-                ) : (
-                  <span className="text-[11px] text-text3">
-                    No password — profiles live on this world server.
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {activeSession && (
-              <div className="mb-4 flex flex-wrap items-center gap-3 rounded-card border border-gold/25 bg-gold/[0.05] px-4 py-3 text-xs">
-                <span className="flex size-8 items-center justify-center rounded-full border border-gold/35 bg-gold/10 text-gold">
-                  <ShieldCheck className="size-4" aria-hidden />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium text-text">
-                    {activeSession.profile_name} is currently playing in this world
-                  </p>
-                  <p className="text-[11px] text-text3">
-                    One session at a time. Selecting another profile asks before ending this session;
-                    New profile is available after the session ends.
-                  </p>
-                </div>
-                <Badge tone="gold">x{activeSession.speed}</Badge>
-              </div>
-            )}
-
-            {profiles.isError && profiles.data && (
-              <div className="mb-4">
-                <InlineError error={profiles.error} onRetry={() => void profiles.refetch()} />
-              </div>
-            )}
-            {playError != null && (
-              <div className="mb-4">
-                <InlineError error={playError} onRetry={() => setPlayError(null)} />
-              </div>
-            )}
-
-            {profiles.isLoading ? (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {Array.from({ length: 3 }).map((_, index) => (
-                  <Skeleton key={index} className="h-52 w-full rounded-panel" />
-                ))}
-              </div>
-            ) : profileItems.length === 0 ? (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                <EmptyState
-                  className="sm:col-span-2 xl:col-span-2"
-                  icon={<UserRound className="size-5" />}
-                  title="No trader profiles yet"
-                  description={startingBalancesCopy}
-                  action={
-                    <Button
-                      variant="primary"
-                      onClick={() => setNewOpen(true)}
-                      disabled={Boolean(activeSession) || !bootstrap.data}
-                      leftIcon={<Plus className="size-4" />}
-                    >
-                      Create profile
-                    </Button>
-                  }
-                />
-                <NewProfileCard
-                  disabled={Boolean(activeSession) || !bootstrap.data}
-                  activeSession={Boolean(activeSession)}
-                  onClick={() => setNewOpen(true)}
-                />
-              </div>
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {profileItems.map((profile) => {
-                  const isActive = activeSession?.profile_id === profile.id
-                  const pending = pendingId === profile.id && selectSession.isPending
-                  return (
-                    <ProfileCard
-                      key={profile.id}
-                      profile={profile}
-                      isActive={isActive}
-                      pending={pending}
-                      blocked={selectPending && !pending}
-                      onPlay={play}
-                    />
-                  )
-                })}
-                <NewProfileCard
-                  disabled={Boolean(activeSession) || !bootstrap.data}
-                  activeSession={Boolean(activeSession)}
-                  onClick={() => setNewOpen(true)}
-                />
-              </div>
-            )}
-          </section>
+          <TraderPickerSection
+            profileItems={profileItems}
+            activeSession={activeSession}
+            isLoading={profiles.isLoading}
+            isFetching={profiles.isFetching}
+            isError={profiles.isError}
+            error={profiles.error}
+            pendingId={pendingId}
+            selectPending={selectPending}
+            playError={playError}
+            startingBalancesCopy={startingBalancesCopy}
+            leavePending={leaveSession.isPending}
+            canCreate={!activeSession && Boolean(bootstrap.data)}
+            onRetry={() => void profiles.refetch()}
+            onDismissPlayError={() => setPlayError(null)}
+            onLeave={handleLeave}
+            onOpenNew={() => setNewOpen(true)}
+            onOpenOperator={() => setOperatorOpen(true)}
+            onPlay={play}
+          />
         )}
+
+        {trailingSections.length > 0 && (
+          <div className="space-y-8">
+            {trailingSections.map((section) => (
+              <DealRow
+                key={section.id}
+                section={section}
+                onShopLink={goTarget}
+                onViewItem={(item) => goTarget(`/vault/${encodeURIComponent(item.sku)}`)}
+              />
+            ))}
+          </div>
+        )}
+
+        <section
+          aria-label="World catalog"
+          className="grid gap-2 rounded-panel border border-line bg-surface/70 p-3 sm:grid-cols-3 lg:grid-cols-5"
+        >
+          {bootstrap.isLoading && !bootstrap.data
+            ? Array.from({ length: 5 }).map((_, index) => (
+                <Skeleton key={index} className="h-14 w-full rounded-card" />
+              ))
+            : stats.map((stat) => (
+                <div key={stat.label} className="rounded-card bg-canvas/45 px-3 py-2.5">
+                  <p className="text-[10px] tracking-[0.1em] text-text3 uppercase">{stat.label}</p>
+                  <p className="num mt-0.5 text-xl font-bold text-white">{stat.value}</p>
+                </div>
+              ))}
+          {bootstrap.data && (
+            <p className="col-span-full flex flex-wrap items-center gap-2 px-1 text-[10.5px] text-text3">
+              <span className="num">catalog v{bootstrap.data.catalog_version}</span>
+              <span className="num">content v{bootstrap.data.content_version}</span>
+              <span className="ml-auto inline-flex items-center gap-1 text-mint">
+                One shared live world
+              </span>
+            </p>
+          )}
+        </section>
       </main>
 
-      <footer className="border-t border-line px-4 py-6 lg:px-8">
-        <p className="mx-auto max-w-[1320px] text-[11px] leading-relaxed text-text3">
+      <footer id="faq" className="scroll-mt-20 border-t border-line px-4 py-7 lg:px-5">
+        <p className="mx-auto max-w-[1680px] text-[11px] leading-relaxed text-text3">
           VAULT730 is a private, non-commercial fan project with no affiliation with Valve or
           CS.MONEY. Item names and imagery © Valve. Catalog data by ByMykel/CSGO-API (MIT). “Steam
           Price” is a simulated reference price, not the Steam Community Market price. No real money,

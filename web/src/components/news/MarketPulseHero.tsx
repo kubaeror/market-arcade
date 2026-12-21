@@ -59,7 +59,7 @@ export function MarketPulseHero({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(60% 120% at 2% 0%, rgba(57,208,195,0.15), transparent 58%), radial-gradient(55% 110% at 98% 0%, rgba(91,168,255,0.1), transparent 62%), linear-gradient(125deg, #12171f 0%, #0d1117 62%, #12171f 100%)',
+            'radial-gradient(60% 120% at 2% 0%, rgba(183,167,255,0.15), transparent 58%), radial-gradient(55% 110% at 98% 0%, rgba(91,168,255,0.1), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
         }}
       />
       <div className="relative grid gap-5 p-4 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] xl:items-center lg:p-5">

@@ -11,16 +11,22 @@ export type BadgeTone =
   | 'warn'
   | 'info'
   | 'outline'
+  | 'brand'
+  | 'lavender'
+  | 'mint'
 
 const TONES: Record<BadgeTone, string> = {
-  neutral: 'bg-white/6 text-text2 border-white/8',
-  gold: 'bg-gold/14 text-gold border-gold/25',
-  cyan: 'bg-cyan/14 text-cyan border-cyan/25',
+  neutral: 'bg-white/6 text-text2 border-white/10',
+  gold: 'bg-lavender/14 text-lavender border-lavender/25',
+  cyan: 'bg-lavender-dim/12 text-lavender-dim border-lavender-dim/25',
   profit: 'bg-profit/14 text-profit border-profit/25',
   loss: 'bg-loss/14 text-loss border-loss/25',
   warn: 'bg-warn/14 text-warn border-warn/25',
-  info: 'bg-info/14 text-info border-info/25',
+  info: 'bg-lavender-dim/14 text-lavender-dim border-lavender-dim/25',
   outline: 'bg-transparent text-text2 border-line-strong',
+  brand: 'bg-purple/18 text-lavender border-purple/40',
+  lavender: 'bg-lavender/12 text-lavender border-lavender/25',
+  mint: 'bg-mint/12 text-mint border-mint/30',
 }
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
@@ -96,7 +102,7 @@ export function readableAccentText(hex: string): string {
   if (!base) {
     return hex
   }
-  const surface: [number, number, number] = [0x12, 0x17, 0x1f]
+  const surface: [number, number, number] = [0x28, 0x26, 0x33]
   const tint: [number, number, number] = [
     base[0] * 0.1 + surface[0] * 0.9,
     base[1] * 0.1 + surface[1] * 0.9,
@@ -115,8 +121,8 @@ export function readableAccentText(hex: string): string {
       candidate[2] + (255 - candidate[2]) * 0.12,
     ]
   }
-  accentCache.set(hex, '#f2f5f7')
-  return '#f2f5f7'
+  accentCache.set(hex, '#ffffff')
+  return '#ffffff'
 }
 
 /** Rarity badge using the catalog-supplied `#rrggbb` color (never color-only: text label included). */
@@ -150,7 +156,7 @@ export function Pill({ active = false, className, children, ...rest }: PillProps
       className={cn(
         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap transition-colors',
         active
-          ? 'border-gold/40 bg-gold/12 text-gold'
+          ? 'border-lavender-dim/45 bg-lavender-dim/12 text-lavender'
           : 'border-line bg-white/4 text-text2 hover:border-line-strong hover:text-text',
         className,
       )}

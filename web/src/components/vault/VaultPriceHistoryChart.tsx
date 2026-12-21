@@ -129,7 +129,7 @@ export function VaultPriceHistoryChart({
           x2={width - pad.right}
           y1={refY}
           y2={refY}
-          stroke="#39d0c3"
+          stroke="#ccd2ff"
           strokeWidth="1"
           strokeDasharray="5 4"
           opacity="0.85"
@@ -137,7 +137,7 @@ export function VaultPriceHistoryChart({
         <text
           x={pad.left + 4}
           y={Math.max(10, refY - 4)}
-          fill="#39d0c3"
+          fill="#ccd2ff"
           fontSize="9.5"
           fontFamily="JetBrains Mono Variable, monospace"
         >
@@ -146,9 +146,9 @@ export function VaultPriceHistoryChart({
 
         <path d={fvmPath} fill="none" stroke="#98a2b3" strokeWidth="1.3" strokeDasharray="3 4" opacity="0.75" />
         {buybackPath && (
-          <path d={buybackPath} fill="none" stroke="#f5c451" strokeWidth="1.4" strokeDasharray="2 3" opacity="0.85" />
+          <path d={buybackPath} fill="none" stroke="#806cf5" strokeWidth="1.4" strokeDasharray="2 3" opacity="0.85" />
         )}
-        <path d={salePath} fill="none" stroke="#ffd77a" strokeWidth="2.1" strokeLinecap="round" />
+        <path d={salePath} fill="none" stroke="#b7a7ff" strokeWidth="2.1" strokeLinecap="round" />
 
         {history.map((point, index) => (
           <g key={`${point.at_ms}-${index}`} onMouseEnter={() => setHovered(index)} className="cursor-crosshair">
@@ -159,9 +159,9 @@ export function VaultPriceHistoryChart({
               height={plotH}
               fill={hovered === index ? 'rgba(255,255,255,0.055)' : 'transparent'}
             />
-            <circle cx={xFor(index)} cy={yFor(point.sale_cents)} r={hovered === index ? 3.8 : 2.2} fill="#ffd77a" />
+            <circle cx={xFor(index)} cy={yFor(point.sale_cents)} r={hovered === index ? 3.8 : 2.2} fill="#b7a7ff" />
             {point.buyback_cents != null && (
-              <circle cx={xFor(index)} cy={yFor(point.buyback_cents)} r="1.7" fill="#f5c451" opacity="0.8" />
+              <circle cx={xFor(index)} cy={yFor(point.buyback_cents)} r="1.7" fill="#806cf5" opacity="0.8" />
             )}
             <title>
               {`${formatWorldTime(point.at_ms)} · Sale ${formatUsd(point.sale_cents)} · Buyback ${point.buyback_cents != null ? formatUsd(point.buyback_cents) : '—'} · FVM ${formatUsd(point.fvm_cents)}${point.promo_id ? ` · Promo ${point.promo_id}` : ''}`}
@@ -192,7 +192,7 @@ export function VaultPriceHistoryChart({
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text3">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded bg-[#ffd77a]" aria-hidden /> Vault sale
+          <span className="h-0.5 w-4 rounded bg-[#b7a7ff]" aria-hidden /> Vault sale
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-0.5 w-4 rounded bg-gold" aria-hidden /> Buyback

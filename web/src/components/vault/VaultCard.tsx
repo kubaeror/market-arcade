@@ -9,7 +9,6 @@ import {
   formatDiscountBps,
   formatPercentBps,
   formatQty,
-  formatRateBps,
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
@@ -51,6 +50,10 @@ export function maxOrderableQty(item: VaultItemSummary): number {
   return Math.max(0, item.stock_units)
 }
 
+function shortWear(wear: string | null): string | null {
+  return wear ? wear.toUpperCase() : null
+}
+
 export function VaultCard({
   item,
   watched,
@@ -68,10 +71,7 @@ export function VaultCard({
   const discount = item.discount_vs_reference_bps
 
   const addToCart = () => {
-    if (soldOut) {
-      return
-    }
-    if (!item.stackable) {
+    if (soldOut || !item.stackable) {
       return
     }
     cart.addStack({
@@ -90,20 +90,29 @@ export function VaultCard({
     )
   }
 
+  const promoProgressBps = item.promo
+    ? item.promo.qty_limit > 0
+      ? Math.min(
+          10_000,
+          Math.round(((item.promo.qty_limit - item.promo.remaining_qty) / item.promo.qty_limit) * 10_000),
+        )
+      : 0
+    : 0
+
   return (
     <article
-      className="group card-surface relative flex flex-col overflow-hidden p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:shadow-pop"
+      className="group relative flex flex-col overflow-hidden rounded-[12px] border border-line bg-surface transition-all duration-200 hover:-translate-y-0.5 hover:border-purple/45 hover:shadow-pop"
       data-testid="vault-card"
       data-sku={item.sku}
     >
       <div
-        className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line/80"
+        className="relative aspect-[4/3] overflow-hidden border-b border-line/70"
         style={{
-          background: `radial-gradient(120% 100% at 50% 0%, ${item.rarity_color}26 0%, #0d1117 68%)`,
+          background: `radial-gradient(115% 100% at 50% 0%, ${item.rarity_color}26 0%, #211f2a 72%)`,
         }}
       >
         <Link to={detailPath} className="absolute inset-0 z-10" aria-label={`View ${item.name}`} />
-        <div className="absolute inset-0 p-3 pt-6 pb-8">
+        <div className="absolute inset-0 p-3 pt-7 pb-8">
           <ItemImage
             image={item.image}
             alt={item.name}
@@ -114,21 +123,21 @@ export function VaultCard({
 
         <div className="pointer-events-none absolute top-2 left-2 z-20 flex flex-col items-start gap-1">
           {item.promo ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-gold/45 bg-gold/20 px-1.5 py-0.5 text-[10px] font-bold text-gold backdrop-blur">
-              <Flame className="size-2.5" aria-hidden /> PROMO {formatDiscountBps(item.promo.discount_bps)}
+            <span className="num inline-flex items-center gap-1 rounded-md bg-lavender px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#14121b] shadow-sm">
+              <Flame className="size-3" aria-hidden /> {formatDiscountBps(item.promo.discount_bps)}
             </span>
           ) : discount > 0 ? (
-            <span className="rounded-md border border-profit/35 bg-profit/15 px-1.5 py-0.5 text-[10px] font-bold text-profit backdrop-blur">
-              {formatDiscountBps(discount)} vs Steam
+            <span className="num rounded-md bg-mint px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#06170e] shadow-sm">
+              {formatDiscountBps(discount)}
             </span>
           ) : discount < 0 ? (
-            <span className="rounded-md border border-line-strong bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold text-text2 backdrop-blur">
-              +{formatRateBps(Math.abs(discount), 1)} over Steam
+            <span className="num rounded-md border border-line-strong bg-canvas/70 px-1.5 py-0.5 text-[10px] font-semibold text-text2 backdrop-blur">
+              +{formatPercentBps(Math.abs(discount), { signed: false, decimals: 1 })} over Steam
             </span>
           ) : null}
           {item.provenance_eligible && (
-            <span className="rounded-md border border-cyan/30 bg-black/55 px-1.5 py-0.5 text-[9px] font-semibold text-cyan backdrop-blur">
-              Pedigree eligible
+            <span className="rounded-md border border-lavender-dim/30 bg-canvas/70 px-1.5 py-0.5 text-[9px] font-semibold text-lavender-dim backdrop-blur">
+              Pedigree
             </span>
           )}
         </div>
@@ -143,7 +152,7 @@ export function VaultCard({
         </div>
 
         <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex items-end justify-between gap-2">
-          <span className="max-w-[65%] truncate rounded-md border border-line bg-black/50 px-1.5 py-0.5 text-[10px] text-text2 backdrop-blur">
+          <span className="num max-w-[64%] truncate rounded-md border border-line bg-canvas/70 px-1.5 py-0.5 text-[10px] font-medium text-text2 backdrop-blur">
             {item.stackable
               ? `${formatQty(item.stock_units)} in stock`
               : `${formatQty(item.stock_units)} available`}
@@ -153,12 +162,12 @@ export function VaultCard({
               className={cn(
                 'rounded-md border px-1.5 py-0.5 text-[9px] font-semibold backdrop-blur',
                 item.intake_state === 'full'
-                  ? 'border-loss/40 bg-black/60 text-loss'
+                  ? 'border-loss/40 bg-canvas/75 text-loss'
                   : item.intake_state === 'limited'
-                    ? 'border-warn/35 bg-black/60 text-warn'
+                    ? 'border-warn/35 bg-canvas/75 text-warn'
                     : item.intake_state === 'reopening'
-                      ? 'border-info/35 bg-black/60 text-info'
-                      : 'border-profit/35 bg-black/60 text-profit',
+                      ? 'border-info/35 bg-canvas/75 text-info'
+                      : 'border-profit/35 bg-canvas/75 text-profit',
               )}
             >
               Intake {intake.shortLabel}
@@ -168,11 +177,11 @@ export function VaultCard({
         <RarityBar color={item.rarity_color} className="absolute inset-x-0 bottom-0 z-20" />
       </div>
 
-      <div className="mt-2.5 flex min-h-0 flex-1 flex-col px-0.5">
-        <div className="flex items-start justify-between gap-2">
+      <div className="flex min-h-0 flex-1 flex-col px-2.5 pt-2 pb-2.5">
+        <div className="flex items-start justify-between gap-1.5">
           <Link
             to={detailPath}
-            className="line-clamp-2 min-w-0 font-display text-[13px] leading-snug font-semibold text-text transition-colors hover:text-gold"
+            className="line-clamp-2 min-w-0 text-[12.5px] leading-snug font-semibold text-text transition-colors hover:text-lavender"
             title={item.name}
           >
             {item.name}
@@ -180,13 +189,15 @@ export function VaultCard({
           <RarityPill
             label={item.rarity_name}
             color={item.rarity_color}
-            className="shrink-0 px-1.5 py-0 text-[10px]"
+            className="shrink-0 px-1.5 py-0 text-[9.5px]"
           />
         </div>
 
-        <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
-          <span className="truncate text-text3">
-            {[variantLineFor(item), item.category_name].filter(Boolean).join(' · ')}
+        <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]">
+          <span className="num truncate text-text3">
+            {[shortWear(item.wear), editionLabel(item.edition), item.category_name]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
           <span
             className={cn(
@@ -203,48 +214,43 @@ export function VaultCard({
         </div>
 
         {item.promo && (
-          <div className="mt-2 rounded-lg border border-gold/25 bg-gold/[0.05] px-2 py-1.5">
+          <div className="mt-2 rounded-lg border border-purple/30 bg-purple/[0.08] px-2 py-1.5">
             <div className="flex items-center justify-between gap-2 text-[10px]">
-              <span className="inline-flex items-center gap-1 font-semibold text-gold">
+              <span className="inline-flex items-center gap-1 font-semibold text-lavender">
                 <Timer className="size-3" aria-hidden /> Flash deal
               </span>
               <Countdown
                 targetMs={item.promo.end_at_ms}
                 nowMs={worldTimeMs}
                 prefix="ends"
-                className="text-gold"
+                className="text-lavender"
               />
             </div>
             <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-gold to-gold-dim"
-                style={{
-                  width: `${item.promo.qty_limit > 0 ? Math.min(100, Math.round(((item.promo.qty_limit - item.promo.remaining_qty) / item.promo.qty_limit) * 100)) : 0}%`,
-                }}
+                className="h-full rounded-full bg-gradient-to-r from-purple to-lavender"
+                style={{ width: `${promoProgressBps / 100}%` }}
               />
             </div>
             <p className="num mt-1 text-[10px] text-text3">
-              {formatQty(item.promo.remaining_qty)} of {formatQty(item.promo.qty_limit)} promo units left
+              {formatQty(item.promo.remaining_qty)} of {formatQty(item.promo.qty_limit)} promo units
+              left
             </p>
           </div>
         )}
 
         <div className="mt-2.5 flex items-end justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[10px] tracking-wide text-text3 uppercase">Vault price</p>
-            <p className="num text-[18px] leading-tight font-bold tracking-tight text-text">
+            <p className="num text-[17px] leading-none font-bold tracking-tight text-white">
               {soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <span className="num text-[10px] text-text3">
-                Steam{' '}
-                <span className="text-text2 line-through decoration-text3/60">
-                  {formatUsd(item.reference_price_cents)}
-                </span>
+              <span className="num text-[10px] text-text3 line-through decoration-text3/60">
+                {formatUsd(item.reference_price_cents)}
               </span>
               {discount > 0 && (
-                <span className="num rounded bg-profit/10 px-1 py-px text-[10px] font-medium text-profit">
-                  {formatPercentBps(discount, { signed: false, decimals: 1 })} off
+                <span className="num text-[10px] font-semibold text-mint">
+                  -{formatPercentBps(discount, { signed: false, decimals: 1 })} off
                 </span>
               )}
             </div>
@@ -253,7 +259,7 @@ export function VaultCard({
             <p className="num">
               Buyback{' '}
               {item.buyback_available && item.buyback_cents != null ? (
-                <span className="text-gold">{formatUsd(item.buyback_cents)}</span>
+                <span className="text-mint">{formatUsd(item.buyback_cents)}</span>
               ) : (
                 <span className="text-loss">Off</span>
               )}
@@ -273,16 +279,16 @@ export function VaultCard({
                 fullWidth
                 disabled={soldOut}
                 onClick={() => onQuickBuy(item)}
-                className="min-w-0 flex-1"
+                className="h-9 min-w-0 flex-1 text-[12px]"
               >
                 {soldOut ? 'Sold out' : `Buy now · ${formatUsd(item.sale_cents)}`}
               </Button>
               <Tooltip content="Add 1 to VAULT730 cart">
                 <IconButton
                   label={`Add ${item.name} to VAULT730 cart`}
-                  tone="gold"
+                  tone="default"
                   disabled={soldOut}
-                  className="border border-line bg-raised/60"
+                  className="size-9 border border-line bg-raised/70"
                   onClick={addToCart}
                 >
                   <ShoppingCart className="size-4" aria-hidden />
@@ -293,14 +299,14 @@ export function VaultCard({
             <>
               <Link
                 to={detailPath}
-                className={cn(buttonClasses('primary', 'sm'), 'min-w-0 flex-1')}
+                className={cn(buttonClasses('primary', 'sm'), 'h-9 min-w-0 flex-1 text-[12px]')}
                 aria-label={`${soldOut ? 'Sold out' : 'Choose instance'} — ${item.name}`}
               >
                 {soldOut ? 'Sold out' : 'Choose instance'}
               </Link>
               <Link
                 to={detailPath}
-                className="inline-flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised/60 text-text2 transition-colors hover:border-gold/40 hover:text-gold"
+                className="inline-flex size-9 items-center justify-center rounded-control border border-line bg-raised/70 text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
                 aria-label={`Details for ${item.name}`}
               >
                 <Plus className="size-4" aria-hidden />
@@ -313,136 +319,6 @@ export function VaultCard({
             Vault not buying ({humanizeKey(item.intake_state)})
           </Badge>
         )}
-      </div>
-    </article>
-  )
-}
-
-export function VaultListRow({
-  item,
-  watched,
-  watchPending,
-  onToggleWatch,
-  worldTimeMs,
-  onQuickBuy,
-}: VaultCardProps) {
-  const cart = useVaultCart()
-  const toast = useToast()
-  const detailPath = `/vault/${encodeURIComponent(item.sku)}`
-  const orderable = maxOrderableQty(item)
-  const soldOut = orderable <= 0
-  const discount = item.discount_vs_reference_bps
-
-  const addToCart = () => {
-    if (soldOut || !item.stackable) {
-      return
-    }
-    cart.addStack({
-      sku: item.sku,
-      name: item.name,
-      image: item.image,
-      rarityColor: item.rarity_color,
-      variantLine: variantLineFor(item),
-      unitPriceCents: item.sale_cents,
-      stockLimit: orderable,
-      promoId: item.promo?.id ?? null,
-    })
-    toast.success(`${item.name} added to your VAULT730 cart.`, 'Added to cart')
-  }
-
-  return (
-    <article
-      className="card-surface flex flex-col gap-3 p-3 transition-colors hover:border-gold/35 sm:flex-row sm:items-center"
-      data-testid="vault-list-row"
-      data-sku={item.sku}
-    >
-      <Link
-        to={detailPath}
-        className="relative flex h-24 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line sm:w-36"
-        style={{
-          background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}26, #0d1117 72%)`,
-        }}
-      >
-        <ItemImage image={item.image} alt={item.name} className="size-full p-2" glowColor={item.rarity_color} />
-        <RarityBar color={item.rarity_color} className="absolute bottom-0" />
-        {item.promo && (
-          <span className="num absolute top-1.5 left-1.5 rounded border border-gold/40 bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-gold">
-            {formatDiscountBps(item.promo.discount_bps)}
-          </span>
-        )}
-      </Link>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to={detailPath} className="font-display text-sm font-semibold text-text hover:text-gold">
-            {item.name}
-          </Link>
-          <RarityPill label={item.rarity_name} color={item.rarity_color} />
-          <Badge tone="neutral">{item.category_name}</Badge>
-          {item.provenance_eligible && <Badge tone="cyan">Pedigree</Badge>}
-        </div>
-        <p className="mt-0.5 text-xs text-text3">
-          {[variantLineFor(item), `${formatQty(item.stock_units)} in stock`].join(' · ')}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text3">
-          <span className="num">
-            Steam <span className="text-text2">{formatUsd(item.reference_price_cents)}</span>
-          </span>
-          <span className="num">
-            Buyback{' '}
-            {item.buyback_available && item.buyback_cents != null ? (
-              <span className="text-gold">{formatUsd(item.buyback_cents)}</span>
-            ) : (
-              <span className="text-loss">Off</span>
-            )}
-          </span>
-          <span className="num">
-            FVM <span className="text-text2">{formatUsd(item.fvm_cents)}</span>
-          </span>
-          {item.promo && (
-            <Countdown targetMs={item.promo.end_at_ms} nowMs={worldTimeMs} prefix="promo ends" className="text-gold" />
-          )}
-        </div>
-      </div>
-      <div className="flex shrink-0 flex-col items-end gap-1 sm:min-w-40">
-        <div className="flex items-center gap-1.5">
-          <span className="num text-base font-bold text-text">
-            {soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
-          </span>
-          {discount > 0 && <Badge tone="gold">{formatDiscountBps(discount)}</Badge>}
-        </div>
-        <span className="num text-[10px] text-text3">
-          {item.intake_state === 'full'
-            ? 'Intake FULL'
-            : `Intake ${intakeMeta(item.intake_state).shortLabel}`}
-        </span>
-        <div className="mt-1 flex items-center gap-1.5">
-          <WatchlistButton
-            sku={item.sku}
-            watched={watched}
-            pending={watchPending}
-            onToggle={onToggleWatch}
-          />
-          {item.stackable ? (
-            <>
-              <Button variant="primary" size="sm" disabled={soldOut} onClick={() => onQuickBuy(item)}>
-                Buy now
-              </Button>
-              <IconButton
-                label={`Add ${item.name} to VAULT730 cart`}
-                tone="gold"
-                disabled={soldOut}
-                className="border border-line bg-raised/60"
-                onClick={addToCart}
-              >
-                <ShoppingCart className="size-4" aria-hidden />
-              </IconButton>
-            </>
-          ) : (
-            <Link to={detailPath} className={buttonClasses('primary', 'sm')}>
-              Choose instance
-            </Link>
-          )}
-        </div>
       </div>
     </article>
   )

@@ -93,7 +93,7 @@ export function QuestChoiceModal({
                 className={cn(
                   'w-full rounded-xl border p-3 text-left transition-all',
                   active
-                    ? 'border-gold/55 bg-gold/8 shadow-[0_0_0_1px_rgba(245,196,81,0.18)]'
+                    ? 'border-gold/55 bg-gold/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
                     : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
                 )}
               >

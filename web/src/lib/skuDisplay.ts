@@ -53,17 +53,3 @@ export function prettySkuName(sku: string): string {
     })
     .join(' ')
 }
-
-export function prettyVariantSuffix(sku: string): string {
-  const parts = sku.split('_')
-  if (parts.length >= 3) {
-    const edition = parts[parts.length - 1]
-    const wear = parts[parts.length - 2]
-    if (WEAR_TOKENS.has(wear) && EDITION_TOKENS.has(edition)) {
-      const wearLabel = wear.toUpperCase()
-      const editionLabel = edition === 'stattrak' ? 'StatTrak' : edition === 'souvenir' ? 'Souvenir' : ''
-      return [wearLabel, editionLabel].filter(Boolean).join(' · ')
-    }
-  }
-  return ''
-}

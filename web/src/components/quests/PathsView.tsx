@@ -129,8 +129,8 @@ export function PathsView({
                 className="pointer-events-none absolute inset-x-0 top-0 h-24 opacity-35"
                 style={{
                   background: path.active
-                    ? 'radial-gradient(80% 120% at 10% 0%, rgba(57,208,195,0.45), transparent 70%)'
-                    : 'radial-gradient(80% 120% at 10% 0%, rgba(245,196,81,0.28), transparent 70%)',
+                    ? 'radial-gradient(80% 120% at 10% 0%, rgba(183,167,255,0.45), transparent 70%)'
+                    : 'radial-gradient(80% 120% at 10% 0%, rgba(128,108,245,0.28), transparent 70%)',
                 }}
               />
               <header className="relative flex items-start justify-between gap-3">

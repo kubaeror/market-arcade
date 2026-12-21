@@ -145,7 +145,7 @@ export function InventoryControls({
         >
           Filters
           {activeCount > 0 && (
-            <span className="num rounded-full bg-gold px-1.5 text-[10px] font-bold text-[#1a1405]">
+            <span className="num rounded-full bg-gold px-1.5 text-[10px] font-bold text-[#100f14]">
               {activeCount}
             </span>
           )}

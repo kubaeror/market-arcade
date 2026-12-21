@@ -1,13 +1,8 @@
 import { useEffect, useState } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
-import type { Category } from '../../api/types'
-import {
-  COLLECTION_OPTIONS,
-  EDITION_OPTIONS,
-  RARITY_OPTIONS,
-  WEAR_OPTIONS,
-} from '../../lib/catalogFacets'
+import type { Category, MarketFacetsResponse } from '../../api/types'
+import { facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { Select } from '../ui/Select'
 import { SearchInput } from '../ui/SearchInput'
 import {
@@ -103,15 +98,18 @@ function ToggleRow({
 export function VaultFiltersPanel({
   filters,
   categories,
+  facets,
   onChange,
   onReset,
 }: {
   filters: VaultFilters
   categories: Category[]
+  facets?: MarketFacetsResponse
   onChange: (patch: Partial<VaultFilters>) => void
   onReset: () => void
 }) {
   const activeCount = activeVaultFilterCount(filters)
+  const vocab = facetVocabularyFromApi(facets)
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order)
   return (
     <div className="space-y-4">
@@ -204,7 +202,7 @@ export function VaultFiltersPanel({
             value={filters.rarity}
             onChange={(value) => onChange({ rarity: value })}
             placeholder="Any rarity"
-            options={RARITY_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+            options={vocab.rarities.map((option) => ({ value: option.value, label: option.label }))}
           />
         </div>
 
@@ -216,7 +214,7 @@ export function VaultFiltersPanel({
             value={filters.collection}
             onChange={(value) => onChange({ collection: value })}
             placeholder="Any collection"
-            options={COLLECTION_OPTIONS.map((option) => ({
+            options={vocab.collections.map((option) => ({
               value: option.value,
               label: option.label,
             }))}
@@ -232,7 +230,7 @@ export function VaultFiltersPanel({
               value={filters.wear}
               onChange={(value) => onChange({ wear: value })}
               placeholder="Any"
-              options={WEAR_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+              options={vocab.wears.map((option) => ({ value: option.value, label: option.label }))}
             />
           </label>
           <label className="block">
@@ -243,7 +241,7 @@ export function VaultFiltersPanel({
               value={filters.edition}
               onChange={(value) => onChange({ edition: value })}
               placeholder="Any"
-              options={EDITION_OPTIONS.map((option) => ({
+              options={vocab.editions.map((option) => ({
                 value: option.value,
                 label: option.label,
               }))}

@@ -91,7 +91,7 @@ export function ContainerTileCard({
       <div
         className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line/80"
         style={{
-          background: `radial-gradient(120% 100% at 50% 0%, ${tile.rarityColor}26 0%, #0d1117 68%)`,
+          background: `radial-gradient(120% 100% at 50% 0%, ${tile.rarityColor}26 0%, #16141d 68%)`,
         }}
       >
         <div className="absolute inset-0 p-3 pt-6 pb-7">

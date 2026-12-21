@@ -55,7 +55,7 @@ export function Sparkline({
     return { x, y }
   })
   const isUp = positive ?? data[data.length - 1] >= data[0]
-  const color = isUp ? '#3ddc97' : '#ff6b6b'
+  const color = isUp ? '#26ff85' : '#f05f75'
   const line = points.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ')
   const area = `${padding},${height - padding} ${line} ${width - padding},${height - padding}`
   const last = points[points.length - 1]

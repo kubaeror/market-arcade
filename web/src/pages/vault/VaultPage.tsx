@@ -1,18 +1,29 @@
 import { useCallback, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, RotateCcw, SlidersHorizontal, Store } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
-import type { VaultItemSummary } from '../../api/types'
+import type { CampaignItemView, DealSectionView, VaultItemSummary } from '../../api/types'
 import { useVaultCart } from '../../context/VaultCartContext'
-import { useBootstrap, useToggleWatchlist, useWatchlist } from '../../hooks/queries'
-import { useVaultIntake, useVaultItems, useVaultPromos } from '../../hooks/vaultQueries'
+import {
+  useBootstrap,
+  useMarketFacets,
+  useToggleWatchlist,
+  useWatchlist,
+} from '../../hooks/queries'
+import {
+  useVaultCampaigns,
+  useVaultDeals,
+  useVaultIntake,
+  useVaultItems,
+} from '../../hooks/vaultQueries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import {
   activeVaultFilterCount,
+  applyCampaignFilter,
   DEFAULT_VAULT_FILTERS,
   parseVaultFilters,
   vaultFiltersToApiParams,
@@ -24,15 +35,19 @@ import { Drawer } from '../../components/ui/Drawer'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
+import { CampaignCarousel, type FallbackHeroSlide } from '../../components/storefront/CampaignCarousel'
+import { DealRow } from '../../components/storefront/DealRow'
 import { VaultBuyNowModal, type BuyNowTarget } from '../../components/vault/VaultBuyNowModal'
-import { VaultCard, VaultListRow, maxOrderableQty, variantLineFor } from '../../components/vault/VaultCard'
+import { VaultCampaignBanner } from '../../components/vault/VaultCampaignBanner'
+import { VaultCard, maxOrderableQty, variantLineFor } from '../../components/vault/VaultCard'
+import { VaultListRow } from '../../components/vault/VaultListRow'
 import { VaultFiltersPanel } from '../../components/vault/VaultFiltersPanel'
-import { VaultHero } from '../../components/vault/VaultHero'
 import { FlashDealsStrip } from '../../components/vault/FlashDealsStrip'
 import { VaultIntakeBar } from '../../components/vault/VaultIntakeBar'
 import { VaultToolbar } from '../../components/vault/VaultToolbar'
 
 export function VaultPage() {
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const bootstrap = useBootstrap()
@@ -41,7 +56,29 @@ export function VaultPage() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [buyTarget, setBuyTarget] = useState<BuyNowTarget | null>(null)
 
-  const filters = useMemo(() => parseVaultFilters(searchParams), [searchParams])
+  const parsedFilters = useMemo(() => parseVaultFilters(searchParams), [searchParams])
+  const campaignsQuery = useVaultCampaigns()
+  const dealsQuery = useVaultDeals(8)
+  const intakeQuery = useVaultIntake()
+  const facetsQuery = useMarketFacets()
+
+  const activeCampaign = useMemo(() => {
+    if (!parsedFilters.campaign) {
+      return null
+    }
+    const all = [
+      ...(campaignsQuery.data?.active ?? []),
+      ...(campaignsQuery.data?.upcoming ?? []),
+      ...(campaignsQuery.data?.items ?? []),
+    ]
+    return all.find((campaign) => campaign.id === parsedFilters.campaign) ?? null
+  }, [parsedFilters.campaign, campaignsQuery.data])
+
+  const filters = useMemo(
+    () => applyCampaignFilter(parsedFilters, activeCampaign?.cta.filter),
+    [parsedFilters, activeCampaign],
+  )
+
   const updateFilters = useCallback(
     (patch: Partial<VaultFilters>) => {
       const next: VaultFilters = { ...filters, ...patch }
@@ -57,8 +94,6 @@ export function VaultPage() {
   const debouncedParams = useDebouncedValue(apiParams, 260)
   const itemsQuery = useVaultItems(debouncedParams)
   const saleQuery = useVaultItems({ only_sale: true, sort: 'discount', page: 1, per_page: 60 })
-  const promosQuery = useVaultPromos()
-  const intakeQuery = useVaultIntake()
 
   const watchlist = useWatchlist(true)
   const toggleWatch = useToggleWatchlist()
@@ -115,10 +150,69 @@ export function VaultPage() {
   const watchPendingSku = toggleWatch.isPending ? toggleWatch.variables?.sku : undefined
   const saleItems = saleQuery.data?.items ?? []
 
+  const dealSections = useMemo<DealSectionView[]>(() => {
+    const apiSections = dealsQuery.data?.sections ?? []
+    if (apiSections.length > 0) {
+      return apiSections.filter((section) => section.items.length > 0)
+    }
+    return (campaignsQuery.data?.active ?? [])
+      .filter((campaign) => campaign.items.length > 0)
+      .map((campaign) => ({
+        id: `campaign:${campaign.id}`,
+        title: campaign.title,
+        subtitle: campaign.subtitle,
+        badge: campaign.badge,
+        kind: campaign.kind,
+        theme: campaign.theme,
+        accent: campaign.accent,
+        gradient: campaign.gradient,
+        campaign_id: campaign.id,
+        cta: campaign.cta,
+        items: campaign.items.slice(0, 8),
+        total: campaign.items.length,
+      }))
+  }, [dealsQuery.data?.sections, campaignsQuery.data?.active])
+
+  const fallbackItems = useMemo<CampaignItemView[]>(
+    () => dealSections.flatMap((section) => section.items).slice(0, 3),
+    [dealSections],
+  )
+
+  const fallbackSlides = useMemo<FallbackHeroSlide[]>(
+    () => [
+      {
+        id: 'vault-fallback-store',
+        eyebrow: 'THE HOUSE STOREFRONT',
+        title: 'Shop the Vault. Sell back in one click.',
+        subtitle:
+          'Live retail stock, limited-unit promos and dynamic buyback intake — all settled in Vault Balance with an atomically revalidated cart.',
+        badge: 'VAULT730',
+        ctaLabel: 'Browse sale shelf',
+        ctaLink: '/vault?only_sale=1&sort=discount',
+        items: fallbackItems,
+      },
+      {
+        id: 'vault-fallback-sell',
+        eyebrow: 'INSTANT BUYBACK',
+        title: 'Sell your skins to VAULT730.',
+        subtitle:
+          'Get a server-quoted buyback offer for unlocked inventory items, with live intake state, remaining stock caps and your daily quota shown upfront.',
+        badge: 'INSTANT SELL',
+        ctaLabel: 'Open inventory',
+        ctaLink: '/inventory',
+        accent: '#26ff85',
+        gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
+        items: fallbackItems,
+      },
+    ],
+    [fallbackItems],
+  )
+
   const filterPanel = (
     <VaultFiltersPanel
       filters={filters}
       categories={categories}
+      facets={facetsQuery.data}
       onChange={updateFilters}
       onReset={resetFilters}
     />
@@ -129,45 +223,73 @@ export function VaultPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const goVaultLink = (link: string) => navigate(link)
+  const openVaultItem = (item: CampaignItemView) =>
+    navigate(`/vault/${encodeURIComponent(item.sku)}`)
+
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <VaultHero
-        promos={promosQuery.data?.items ?? []}
-        saleItems={saleItems}
-        worldTimeMs={worldTimeMs}
-        loading={promosQuery.isLoading || saleQuery.isLoading}
+    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
+      <CampaignCarousel
+        campaigns={campaignsQuery.data?.active ?? []}
+        worldTimeMs={campaignsQuery.data?.world_time_ms ?? worldTimeMs}
+        loading={campaignsQuery.isLoading}
+        fallback={fallbackSlides}
+        onShop={goVaultLink}
+        onViewItem={openVaultItem}
+        ariaLabel="VAULT730 campaign carousel"
+        headingLevel="h2"
       />
+
+      {activeCampaign && (
+        <VaultCampaignBanner
+          campaign={activeCampaign}
+          worldTimeMs={worldTimeMs}
+          onClear={resetFilters}
+        />
+      )}
 
       <VaultIntakeBar intake={intakeQuery.data} worldTimeMs={worldTimeMs} />
 
-      <FlashDealsStrip
-        items={saleItems}
-        worldTimeMs={worldTimeMs}
-        loading={saleQuery.isLoading}
-      />
+      <FlashDealsStrip items={saleItems} worldTimeMs={worldTimeMs} loading={saleQuery.isLoading} />
 
-      <div className="flex items-start gap-5">
-        <aside className="hidden w-64 shrink-0 lg:block" aria-label="VAULT730 filters">
-          <div className="panel-surface sticky top-[120px] max-h-[calc(100vh-136px)] overflow-y-auto p-4">
+      {dealSections.length > 0 && (
+        <div className="space-y-8 border-y border-line py-5">
+          {dealSections.map((section) => (
+            <DealRow
+              key={section.id}
+              section={section}
+              onShopLink={goVaultLink}
+              onViewItem={openVaultItem}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-start gap-4">
+        <aside className="hidden w-60 shrink-0 lg:block" aria-label="VAULT730 filters">
+          <div className="sticky top-[112px] max-h-[calc(100vh-128px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
             {filterPanel}
           </div>
         </aside>
 
         <div className="min-w-0 flex-1 space-y-4">
-          <VaultToolbar
-            filters={filters}
-            categories={categories}
-            total={total}
-            activeCount={activeCount}
-            isFetching={itemsQuery.isFetching}
-            cartCount={cart.totalUnits}
-            onChange={updateFilters}
-            onOpenFilters={() => setFiltersOpen(true)}
-            onOpenCart={openCart}
-          />
+          <div id="vault-catalog" className="scroll-mt-24">
+            <VaultToolbar
+              filters={filters}
+              categories={categories}
+              facets={facetsQuery.data}
+              total={total}
+              activeCount={activeCount}
+              isFetching={itemsQuery.isFetching}
+              cartCount={cart.totalUnits}
+              onChange={updateFilters}
+              onOpenFilters={() => setFiltersOpen(true)}
+              onOpenCart={openCart}
+            />
+          </div>
 
           {itemsQuery.isLoading && !itemsQuery.data ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {Array.from({ length: 10 }).map((_, index) => (
                 <SkeletonCard key={index} />
               ))}
@@ -204,7 +326,7 @@ export function VaultPage() {
           ) : filters.view === 'grid' ? (
             <div
               className={cn(
-                'grid grid-cols-1 gap-3 transition-opacity sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
+                'grid grid-cols-1 gap-3 transition-opacity min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
                 itemsQuery.isFetching && 'opacity-75',
               )}
               data-testid="vault-grid"
@@ -243,12 +365,12 @@ export function VaultPage() {
           {totalPages > 1 && (
             <nav
               aria-label="VAULT730 pagination"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface/60 px-3 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2.5"
             >
               <p className="num text-[11px] text-text3">
                 Page <span className="text-text2">{page}</span> of{' '}
-                <span className="text-text2">{totalPages}</span> · {total.toLocaleString('en-US')} SKUs ·{' '}
-                {filters.perPage} per page
+                <span className="text-text2">{totalPages}</span> · {total.toLocaleString('en-US')}{' '}
+                SKUs · {filters.perPage} per page
               </p>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -260,7 +382,7 @@ export function VaultPage() {
                 >
                   Prev
                 </Button>
-                <span className="num rounded-control border border-gold/30 bg-gold/10 px-2.5 py-1.5 text-xs font-semibold text-gold">
+                <span className="num rounded-control border border-purple/45 bg-purple/20 px-2.5 py-1.5 text-xs font-semibold text-lavender">
                   {page} / {totalPages}
                 </span>
                 <Button
@@ -284,7 +406,10 @@ export function VaultPage() {
                 <>
                   {' '}
                   Hot deal:{' '}
-                  <Link to={`/vault/${encodeURIComponent(saleItems[0].sku)}`} className="text-gold hover:underline">
+                  <Link
+                    to={`/vault/${encodeURIComponent(saleItems[0].sku)}`}
+                    className="text-lavender-dim hover:underline"
+                  >
                     {saleItems[0].name} at {formatUsd(saleItems[0].sale_cents)}
                   </Link>
                 </>
@@ -300,7 +425,7 @@ export function VaultPage() {
         side="bottom"
         title={
           <span className="flex items-center gap-2">
-            <SlidersHorizontal className="size-4 text-gold" aria-hidden /> VAULT730 filters
+            <SlidersHorizontal className="size-4 text-lavender-dim" aria-hidden /> VAULT730 filters
           </span>
         }
         subtitle="Filters apply live and stay synced with the URL"

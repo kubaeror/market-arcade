@@ -106,7 +106,7 @@ export function SellCandidateList({
                         <span
                           className="size-11 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
                           style={{
-                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, #0d1117 72%)`,
+                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, #16141d 72%)`,
                           }}
                         >
                           <ItemImage

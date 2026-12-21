@@ -82,7 +82,7 @@ export function DonutChart({
                 x="60"
                 y="58"
                 textAnchor="middle"
-                fill="#f2f5f7"
+                fill="#ffffff"
                 fontSize="11"
                 fontWeight="700"
                 fontFamily="JetBrains Mono Variable, monospace"

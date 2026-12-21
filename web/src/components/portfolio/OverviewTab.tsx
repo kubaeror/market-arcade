@@ -28,12 +28,12 @@ import { OverviewSidePanels } from './overview/OverviewSidePanels'
 import { BalanceRow, derivedRoiBps } from './overview/overviewParts'
 
 const ALLOCATION_COLORS = [
-  '#39d0c3',
-  '#f5c451',
-  '#5ba8ff',
-  '#3ddc97',
-  '#f5a524',
-  '#ff6b6b',
+  '#ccd2ff',
+  '#806cf5',
+  '#b7a7ff',
+  '#26ff85',
+  '#fac343',
+  '#f05f75',
   '#a78bfa',
   '#f472b6',
 ]

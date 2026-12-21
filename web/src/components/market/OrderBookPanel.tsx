@@ -41,7 +41,7 @@ function DepthRow({
       <span className="num relative z-10 flex items-center gap-1 text-text2">
         {own && (
           <span
-            className="size-1.5 rounded-full bg-gold shadow-[0_0_6px_#f5c451]"
+            className="size-1.5 rounded-full bg-gold shadow-[0_0_6px_#806cf5]"
             title={`Your quantity on this level: ${formatQty(level.own_qty)}`}
           />
         )}

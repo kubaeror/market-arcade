@@ -111,14 +111,14 @@ export function GazetteTab({
           <button
             type="button"
             onClick={() => onSelectIssue(current.issue_number)}
-            className="group relative flex min-h-[220px] flex-col overflow-hidden rounded-card border border-gold/35 bg-gradient-to-br from-[#1b1710] via-[#121417] to-[#0e1217] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-gold/60 hover:shadow-pop"
+            className="group relative flex min-h-[220px] flex-col overflow-hidden rounded-card border border-gold/35 bg-gradient-to-br from-[#1b1710] via-[#121417] to-[#100f14] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-gold/60 hover:shadow-pop"
           >
             <div
               aria-hidden
               className="pointer-events-none absolute inset-0 opacity-35"
               style={{
                 background:
-                  'radial-gradient(70% 120% at 10% 0%, rgba(245,196,81,0.3), transparent 65%)',
+                  'radial-gradient(70% 120% at 10% 0%, rgba(128,108,245,0.3), transparent 65%)',
               }}
             />
             <div className="relative flex items-center justify-between gap-2 border-b border-white/15 pb-2">
@@ -151,7 +151,7 @@ export function GazetteTab({
               key={issue.issue_number}
               type="button"
               onClick={() => onSelectIssue(issue.issue_number)}
-              className="group flex min-h-[220px] flex-col overflow-hidden rounded-card border border-line bg-gradient-to-br from-surface via-bg to-[#0e1217] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop"
+              className="group flex min-h-[220px] flex-col overflow-hidden rounded-card border border-line bg-gradient-to-br from-surface via-bg to-[#100f14] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop"
             >
               <div className="flex items-center justify-between gap-2 border-b border-white/12 pb-2">
                 <span className="font-display text-[10px] tracking-[0.3em] text-text3 uppercase">

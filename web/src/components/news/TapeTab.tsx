@@ -183,7 +183,7 @@ export function TapeTab() {
                   }}
                 />
                 {debouncedSearch.length >= 2 && suggestionsQuery.data && (
-                  <ul className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-card border border-line-strong bg-[#12171f] p-1 shadow-pop">
+                  <ul className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-card border border-line-strong bg-[#221f2c] p-1 shadow-pop">
                     {suggestionsQuery.data.items.length === 0 ? (
                       <li className="px-2 py-2 text-[11px] text-text3">No matching SKUs</li>
                     ) : (

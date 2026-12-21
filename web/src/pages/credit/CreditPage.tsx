@@ -73,12 +73,12 @@ export function CreditPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(245,196,81,0.15), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(91,168,255,0.1), transparent 62%), linear-gradient(125deg, #12171f 0%, #0d1117 62%, #12171f 100%)',
+              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.15), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(91,168,255,0.1), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
           }}
         />
         <div className="relative grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:items-center lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(245,196,81,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
               <CreditCard className="size-5" aria-hidden />
             </span>
             <div>

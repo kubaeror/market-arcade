@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../../../api/client'
@@ -24,6 +24,8 @@ export function useOrderSubmission(sku: string) {
   const [lastOrder, setLastOrder] = useState<PlaceOrderResponse | null>(null)
   const queryClient = useQueryClient()
   const toast = useToast()
+  const previewLock = useRef(false)
+  const submitLock = useRef(false)
 
   useEffect(() => {
     setPrepared(null)
@@ -100,13 +102,33 @@ export function useOrderSubmission(sku: string) {
   }
 
   return {
-    preview: (request: OrderRequest) => {
+    preview: async (request: OrderRequest) => {
+      if (previewLock.current) {
+        return
+      }
+      previewLock.current = true
       setError(null)
-      previewMutation.mutate(request)
+      try {
+        await previewMutation.mutateAsync(request)
+      } catch {
+        // onError surfaces the rejection.
+      } finally {
+        previewLock.current = false
+      }
     },
-    submit: (request: OrderRequest) => {
+    submit: async (request: OrderRequest) => {
+      if (submitLock.current) {
+        return
+      }
+      submitLock.current = true
       setError(null)
-      submitMutation.mutate(request)
+      try {
+        await submitMutation.mutateAsync(request)
+      } catch {
+        // onError surfaces the rejection.
+      } finally {
+        submitLock.current = false
+      }
     },
     previewing: previewMutation.isPending,
     submitting: submitMutation.isPending,

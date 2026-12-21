@@ -1,12 +1,7 @@
 import { LayoutGrid, List, ShoppingCart, SlidersHorizontal, X } from 'lucide-react'
 
-import type { Category } from '../../api/types'
-import {
-  COLLECTION_OPTIONS,
-  EDITION_OPTIONS,
-  RARITY_OPTIONS,
-  WEAR_OPTIONS,
-} from '../../lib/catalogFacets'
+import type { Category, MarketFacetsResponse } from '../../api/types'
+import { facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import {
@@ -22,6 +17,7 @@ import { Select } from '../ui/Select'
 export function VaultToolbar({
   filters,
   categories,
+  facets,
   total,
   activeCount,
   isFetching,
@@ -32,6 +28,7 @@ export function VaultToolbar({
 }: {
   filters: VaultFilters
   categories: Category[]
+  facets?: MarketFacetsResponse
   total: number
   activeCount: number
   isFetching: boolean
@@ -119,7 +116,7 @@ export function VaultToolbar({
           >
             Filters
             {activeCount > 0 && (
-              <span className="num rounded-full bg-gold px-1.5 text-[10px] font-bold text-[#1a1405]">
+              <span className="num rounded-full bg-gold px-1.5 text-[10px] font-bold text-[#100f14]">
                 {activeCount}
               </span>
             )}
@@ -140,7 +137,7 @@ export function VaultToolbar({
           </Button>
         </div>
       </div>
-      <VaultActiveChips filters={filters} categories={categories} onChange={onChange} />
+      <VaultActiveChips filters={filters} categories={categories} facets={facets} onChange={onChange} />
     </div>
   )
 }
@@ -148,12 +145,15 @@ export function VaultToolbar({
 function VaultActiveChips({
   filters,
   categories,
+  facets,
   onChange,
 }: {
   filters: VaultFilters
   categories: Category[]
+  facets?: MarketFacetsResponse
   onChange: (patch: Partial<VaultFilters>) => void
 }) {
+  const vocab = facetVocabularyFromApi(facets)
   const chips: Array<{ key: string; label: string; clear: Partial<VaultFilters> }> = []
   if (filters.search.trim()) {
     chips.push({ key: 'search', label: `“${filters.search.trim()}”`, clear: { search: '' } })
@@ -165,22 +165,22 @@ function VaultActiveChips({
   }
   if (filters.rarity) {
     const label =
-      RARITY_OPTIONS.find((option) => option.value === filters.rarity)?.label ?? filters.rarity
+      vocab.rarities.find((option) => option.value === filters.rarity)?.label ?? filters.rarity
     chips.push({ key: 'rarity', label, clear: { rarity: '' } })
   }
   if (filters.collection) {
     const label =
-      COLLECTION_OPTIONS.find((option) => option.value === filters.collection)?.label ??
+      vocab.collections.find((option) => option.value === filters.collection)?.label ??
       filters.collection
     chips.push({ key: 'collection', label, clear: { collection: '' } })
   }
   if (filters.wear) {
-    const label = WEAR_OPTIONS.find((option) => option.value === filters.wear)?.label ?? filters.wear
+    const label = vocab.wears.find((option) => option.value === filters.wear)?.label ?? filters.wear
     chips.push({ key: 'wear', label, clear: { wear: '' } })
   }
   if (filters.edition) {
     const label =
-      EDITION_OPTIONS.find((option) => option.value === filters.edition)?.label ?? filters.edition
+      vocab.editions.find((option) => option.value === filters.edition)?.label ?? filters.edition
     chips.push({ key: 'edition', label, clear: { edition: '' } })
   }
   if (filters.priceMinCents) {

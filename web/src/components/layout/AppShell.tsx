@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useMemo, useState } from 'react'
-import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 
@@ -16,36 +16,23 @@ import {
 import { useEventStreamState } from '../../hooks/useEventStream'
 import { useHeartbeat } from '../../hooks/useHeartbeat'
 import { useWorldClock } from '../../hooks/useWorldClock'
-import { BasketProvider, useBasket } from '../../context/BasketContext'
-import { VaultCartProvider, useVaultCart } from '../../context/VaultCartContext'
+import { BasketProvider } from '../../context/BasketContext'
+import { VaultCartProvider } from '../../context/VaultCartContext'
 import { readJson, readString, removeString, writeJson, writeString } from '../../lib/storage'
 import { ErrorState } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
-import { BasketDrawer } from './BasketDrawer'
-import { VaultCartDrawer } from '../vault/VaultCartDrawer'
-import { CategoryRail } from './CategoryRail'
-import { CatchupOverlay } from './CatchupOverlay'
-import { CommandPalette } from './CommandPalette'
-import { MobileNavDrawer } from './MobileNavDrawer'
-import { NotificationsDrawer } from './NotificationsDrawer'
-import { OfflineReportModal } from './OfflineReportModal'
-import { OnboardingModal } from './OnboardingModal'
-import { RedeemCodeModal } from './RedeemCodeModal'
-import { TickerStrip } from './TickerStrip'
-import { TopBar } from './TopBar'
-import { QuestTracker } from '../quests/QuestTracker'
-import { RouteSkeleton } from './RouteSkeleton'
+import { ShellContent } from './ShellContent'
 
 export function FullScreenLoader({ label }: { label: string }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
-      <div className="relative flex size-16 items-center justify-center rounded-2xl border border-gold/30 bg-surface shadow-[0_0_50px_-18px_rgba(245,196,81,0.7)]">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas p-6">
+      <div className="relative flex size-16 items-center justify-center rounded-2xl border border-purple/35 bg-surface shadow-[0_0_50px_-18px_rgba(128,108,245,0.8)]">
         <img src="/vault-mark.svg" alt="" className="size-11" />
-        <span className="absolute inset-0 animate-ping rounded-2xl border border-gold/20" aria-hidden />
+        <span className="absolute inset-0 animate-ping rounded-2xl border border-purple/25" aria-hidden />
       </div>
       <div className="text-center">
-        <p className="font-display text-lg font-bold tracking-tight">
-          VAULT<span className="text-gold">730</span>
+        <p className="font-display text-lg font-extrabold tracking-tight">
+          VAULT<span className="text-lavender-dim">730</span>
         </p>
         <p className="mt-1 flex items-center justify-center gap-2 text-xs text-text3" role="status">
           <RefreshCw className="size-3.5 animate-spin" aria-hidden /> {label}
@@ -70,10 +57,7 @@ export function AppShell() {
   const me = meQuery.data
 
   const activeSession = status?.active_session ?? null
-  useHeartbeat(
-    Boolean(me && activeSession),
-    bootstrap.data?.clock.heartbeat_seconds ?? 10,
-  )
+  useHeartbeat(Boolean(me && activeSession), bootstrap.data?.clock.heartbeat_seconds ?? 10)
   const worldTime = useWorldClock(
     status?.world_time_ms,
     status?.speed ?? 1,
@@ -88,26 +72,30 @@ export function AppShell() {
   const [redeemOpen, setRedeemOpen] = useState(false)
   const [basketOpen, setBasketOpen] = useState(false)
   const [vaultCartOpen, setVaultCartOpen] = useState(false)
-
-  // Storefront cart/redeem shortcuts can be triggered from pages and modals.
+  const [instantSellOpen, setInstantSellOpen] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const [onboardingCheckedId, setOnboardingCheckedId] = useState<string | null>(null)
+
+  // Storefront cart/redeem/onboarding shortcuts can be triggered from pages.
   useEffect(() => {
     const onOpenCart = () => setVaultCartOpen(true)
     const onOpenRedeem = () => setRedeemOpen(true)
     const onOpenOnboarding = () => setOnboardingOpen(true)
+    const onOpenInstantSell = () => setInstantSellOpen(true)
     window.addEventListener('vault:open-cart', onOpenCart)
     window.addEventListener('vault:open-redeem', onOpenRedeem)
     window.addEventListener('vault:open-onboarding', onOpenOnboarding)
+    window.addEventListener('vault:open-instant-sell', onOpenInstantSell)
     return () => {
       window.removeEventListener('vault:open-cart', onOpenCart)
       window.removeEventListener('vault:open-redeem', onOpenRedeem)
       window.removeEventListener('vault:open-onboarding', onOpenOnboarding)
+      window.removeEventListener('vault:open-instant-sell', onOpenInstantSell)
     }
   }, [])
-  const [onboardingCheckedId, setOnboardingCheckedId] = useState<string | null>(null)
 
-  // Notification read state is local (the API exposes recent notifications but
-  // no mark-read route yet); keyed per profile in localStorage.
+  // Notification read state is persisted server-side; localStorage is only an
+  // offline/error fallback keyed per profile.
   const [readState, setReadState] = useState<{ profileId: string; ids: number[] }>({
     profileId: '',
     ids: [],
@@ -129,29 +117,39 @@ export function AppShell() {
     return me.recent_notifications.filter((item) => !item.read && !set.has(item.id)).length
   }, [me, readIds])
 
-  const persistRead = (ids: number[]) => {
-    if (!me) {
-      return
-    }
-    setReadState({ profileId: me.id, ids })
-    writeJson(`vault_notif_read_${me.id}`, ids)
+  const persistReadState = (profileId: string, ids: number[]) => {
+    setReadState({ profileId, ids })
+  }
+  const persistLocalFallback = (profileId: string, ids: number[]) => {
+    writeJson(`vault_notif_read_${profileId}`, ids)
+  }
+  const refreshNotifications = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.me })
   }
   const markRead = (id: number) => {
     if (!me) {
       return
     }
-    if (readState.profileId !== me.id) {
-      const initial = readJson<number[]>(`vault_notif_read_${me.id}`, [])
-      persistRead([...new Set([...initial, id])])
-    } else if (!readIds.includes(id)) {
-      persistRead([...readIds, id])
-    }
+    const base = readState.profileId === me.id ? readIds : readJson<number[]>(`vault_notif_read_${me.id}`, [])
+    const next = [...new Set([...base, id])]
+    persistReadState(me.id, next)
+    worldApi
+      .markNotificationRead(id)
+      .then(refreshNotifications)
+      .catch(() => persistLocalFallback(me.id, next))
   }
   const markAllRead = (ids: number[]) => {
     if (!me) {
       return
     }
-    persistRead([...new Set([...readIds, ...ids])])
+    const base =
+      readState.profileId === me.id ? readIds : readJson<number[]>(`vault_notif_read_${me.id}`, [])
+    const next = [...new Set([...base, ...ids])]
+    persistReadState(me.id, next)
+    worldApi
+      .markNotificationsRead({ all: true })
+      .then(refreshNotifications)
+      .catch(() => persistLocalFallback(me.id, next))
   }
 
   // Onboarding: show once per profile on first visit to the app shell.
@@ -164,7 +162,6 @@ export function AppShell() {
       setOnboardingOpen(true)
     }
   }, [me, onboardingCheckedId])
-
   const closeOnboarding = () => {
     if (me) {
       writeString(`vault_onboarding_done_${me.id}`, '1', 'local')
@@ -248,22 +245,18 @@ export function AppShell() {
       </div>
     )
   }
-
   if (!status) {
     return <FullScreenLoader label="Connecting to the world…" />
   }
-
   if (!status.active_session) {
     if (statusQuery.isFetching) {
       return <FullScreenLoader label="Syncing session…" />
     }
     return <Navigate to="/profiles" replace />
   }
-
   if (meQuery.isError && !me) {
     return <Navigate to="/profiles" replace />
   }
-
   if (!me) {
     return <FullScreenLoader label="Loading your profile…" />
   }
@@ -278,218 +271,44 @@ export function AppShell() {
     <VaultCartProvider profileId={me.id}>
       <BasketProvider profileId={me.id}>
         <ShellContent
-        me={me}
-        bootstrap={bootstrap.data}
-        status={status}
-        worldTime={worldTime}
-        connection={connection}
-        unreadCount={unreadCount}
-        readIds={readIds}
-        onMarkRead={markRead}
-        onMarkAllRead={markAllRead}
-        railVariant={railVariant}
-        navOpen={navOpen}
-        setNavOpen={setNavOpen}
-        paletteOpen={paletteOpen}
-        setPaletteOpen={setPaletteOpen}
-        notificationsOpen={notificationsOpen}
-        setNotificationsOpen={setNotificationsOpen}
-        redeemOpen={redeemOpen}
-        setRedeemOpen={setRedeemOpen}
-        basketOpen={basketOpen}
-        setBasketOpen={setBasketOpen}
-        onLeave={handleLeave}
-        leaving={leaveSession.isPending}
-        onboardingOpen={onboardingOpen}
-        closeOnboarding={closeOnboarding}
-        reportOpen={reportOpen}
-        reportRequested={reportRequested}
-        setReportRequested={setReportRequested}
-        reportQuery={reportQuery}
-        finishReport={finishReport}
-        ackReportIfNeeded={ackReportIfNeeded}
-        acking={ackReport.isPending}
-        catchingUp={catchingUp}
-        vaultCartOpen={vaultCartOpen}
-        setVaultCartOpen={setVaultCartOpen}
-        />
-      </BasketProvider>
-    </VaultCartProvider>
-  )
-}
-
-interface ShellContentProps {
-  me: NonNullable<ReturnType<typeof useMe>['data']>
-  bootstrap: ReturnType<typeof useBootstrap>['data']
-  status: NonNullable<ReturnType<typeof useWorldStatus>['data']>
-  worldTime: number
-  connection: ReturnType<typeof useEventStreamState>['connection']
-  unreadCount: number
-  readIds: number[]
-  onMarkRead: (id: number) => void
-  onMarkAllRead: (ids: number[]) => void
-  railVariant: 'market' | 'vault' | null
-  navOpen: boolean
-  setNavOpen: (open: boolean) => void
-  paletteOpen: boolean
-  setPaletteOpen: (open: boolean) => void
-  notificationsOpen: boolean
-  setNotificationsOpen: (open: boolean) => void
-  redeemOpen: boolean
-  setRedeemOpen: (open: boolean) => void
-  basketOpen: boolean
-  setBasketOpen: (open: boolean) => void
-  onLeave: () => void
-  leaving: boolean
-  onboardingOpen: boolean
-  closeOnboarding: () => void
-  reportOpen: boolean
-  reportRequested: boolean
-  setReportRequested: (requested: boolean) => void
-  reportQuery: ReturnType<typeof useOfflineReport>
-  finishReport: () => void
-  ackReportIfNeeded: () => void
-  acking: boolean
-  catchingUp: boolean
-  vaultCartOpen: boolean
-  setVaultCartOpen: (open: boolean) => void
-}
-
-function ShellContent({
-  me,
-  bootstrap,
-  status,
-  worldTime,
-  connection,
-  unreadCount,
-  readIds,
-  onMarkRead,
-  onMarkAllRead,
-  railVariant,
-  navOpen,
-  setNavOpen,
-  paletteOpen,
-  setPaletteOpen,
-  notificationsOpen,
-  setNotificationsOpen,
-  redeemOpen,
-  setRedeemOpen,
-  basketOpen,
-  setBasketOpen,
-  onLeave,
-  leaving,
-  onboardingOpen,
-  closeOnboarding,
-  reportOpen,
-  reportRequested,
-  setReportRequested,
-  reportQuery,
-  finishReport,
-  ackReportIfNeeded,
-  acking,
-  catchingUp,
-  vaultCartOpen,
-  setVaultCartOpen,
-}: ShellContentProps) {
-  const basket = useBasket()
-  const vaultCart = useVaultCart()
-  return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40">
-        <TopBar
-          bootstrap={bootstrap}
-          status={status}
           me={me}
+          bootstrap={bootstrap.data}
+          status={status}
           worldTime={worldTime}
           connection={connection}
           unreadCount={unreadCount}
-          basketCount={basket.count}
-          vaultCartCount={vaultCart.totalUnits}
-          onOpenVaultCart={() => setVaultCartOpen(true)}
-          onOpenNav={() => setNavOpen(true)}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onOpenNotifications={() => setNotificationsOpen(true)}
-          onOpenRedeem={() => setRedeemOpen(true)}
-          onOpenBasket={() => setBasketOpen(true)}
-          onOpenReport={() => setReportRequested(true)}
+          readIds={readIds}
+          onMarkRead={markRead}
+          onMarkAllRead={markAllRead}
+          railVariant={railVariant}
+          navOpen={navOpen}
+          setNavOpen={setNavOpen}
+          paletteOpen={paletteOpen}
+          setPaletteOpen={setPaletteOpen}
+          notificationsOpen={notificationsOpen}
+          setNotificationsOpen={setNotificationsOpen}
+          redeemOpen={redeemOpen}
+          setRedeemOpen={setRedeemOpen}
+          basketOpen={basketOpen}
+          setBasketOpen={setBasketOpen}
+          onLeave={handleLeave}
+          leaving={leaveSession.isPending}
+          onboardingOpen={onboardingOpen}
+          closeOnboarding={closeOnboarding}
+          reportOpen={reportOpen}
+          reportRequested={reportRequested}
+          setReportRequested={setReportRequested}
+          reportQuery={reportQuery}
+          finishReport={finishReport}
+          ackReportIfNeeded={ackReportIfNeeded}
+          acking={ackReport.isPending}
+          catchingUp={catchingUp}
+          vaultCartOpen={vaultCartOpen}
+          setVaultCartOpen={setVaultCartOpen}
+          instantSellOpen={instantSellOpen}
+          setInstantSellOpen={setInstantSellOpen}
         />
-        {railVariant && (
-          <CategoryRail categories={bootstrap?.categories} variant={railVariant} />
-        )}
-      </header>
-
-      <TickerStrip status={status} worldTime={worldTime} />
-
-      <QuestTracker />
-
-      <main className="min-h-[60vh] flex-1">
-        <Suspense fallback={<RouteSkeleton />}>
-          <Outlet />
-        </Suspense>
-      </main>
-
-      <footer className="mt-8 border-t border-line px-4 py-6 lg:px-6">
-        <p className="mx-auto max-w-[1720px] text-[11px] leading-relaxed text-text3">
-          VAULT730 is a private, non-commercial fan project with no affiliation with Valve or
-          CS.MONEY. Item names and imagery © Valve. Catalog data by ByMykel/CSGO-API (MIT). “Steam
-          Price” is a simulated reference price, not the Steam Community Market price. No real money,
-          no real trades — every amount shown is simulated.
-        </p>
-      </footer>
-
-      <MobileNavDrawer
-        open={navOpen}
-        onClose={() => setNavOpen(false)}
-        me={me}
-        onLeave={onLeave}
-        leaving={leaving}
-        bootstrap={bootstrap ?? undefined}
-        status={status}
-        worldTime={worldTime}
-        onOpenPalette={() => setPaletteOpen(true)}
-      />
-      <NotificationsDrawer
-        open={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
-        notifications={me.recent_notifications}
-        readIds={readIds}
-        onMarkRead={onMarkRead}
-        onMarkAllRead={onMarkAllRead}
-      />
-      <RedeemCodeModal open={redeemOpen} onClose={() => setRedeemOpen(false)} />
-      <BasketDrawer open={basketOpen} onClose={() => setBasketOpen(false)} />
-      <VaultCartDrawer open={vaultCartOpen} onClose={() => setVaultCartOpen(false)} />
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        onRedeem={() => {
-          setPaletteOpen(false)
-          setRedeemOpen(true)
-        }}
-      />
-      <OnboardingModal
-        open={onboardingOpen}
-        profileName={me.name}
-        onClose={closeOnboarding}
-      />
-      <OfflineReportModal
-        open={reportOpen}
-        onClose={finishReport}
-        report={reportQuery.data?.report}
-        loading={
-          reportRequested && !catchingUp && reportQuery.isLoading && !reportQuery.data
-        }
-        error={reportQuery.isError ? reportQuery.error : null}
-        onRetry={() => void reportQuery.refetch()}
-        onAck={ackReportIfNeeded}
-        acking={acking}
-      />
-      {catchingUp && (
-        <CatchupOverlay
-          profileName={me.name}
-          progress={status.catchup_progress}
-        />
-      )}
-    </div>
+      </BasketProvider>
+    </VaultCartProvider>
   )
 }

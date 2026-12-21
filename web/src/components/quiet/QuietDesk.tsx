@@ -120,7 +120,7 @@ export function QuietDesk({ profileId }: { profileId: string }) {
             className="pointer-events-none absolute inset-0 opacity-70"
             style={{
               background:
-                'radial-gradient(120% 100% at 0% 0%, rgba(245,196,81,0.14), transparent 60%), radial-gradient(90% 90% at 100% 100%, rgba(57,208,195,0.08), transparent 65%)',
+                'radial-gradient(120% 100% at 0% 0%, rgba(128,108,245,0.14), transparent 60%), radial-gradient(90% 90% at 100% 100%, rgba(183,167,255,0.08), transparent 65%)',
             }}
           />
           <div className="relative space-y-3">

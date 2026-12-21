@@ -219,7 +219,7 @@ export function VaultBuyNowModal({
               <span
                 className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                 style={{
-                  background: `radial-gradient(100% 100% at 50% 0%, ${target.rarityColor ?? '#8b8b8b'}30, #0d1117 72%)`,
+                  background: `radial-gradient(100% 100% at 50% 0%, ${target.rarityColor ?? '#8b8b8b'}30, #16141d 72%)`,
                 }}
               >
                 <img

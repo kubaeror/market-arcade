@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -214,9 +214,11 @@ describe('OrderTicket preview -> submit flow', () => {
     expect(screen.getByText('Worst fill price')).toBeInTheDocument()
 
     await waitFor(() => expect(placeButton).toBeEnabled())
-    await user.click(placeButton)
+    fireEvent.click(placeButton)
+    fireEvent.click(placeButton)
 
     await waitFor(() => expect(calls.some((call) => call.url.endsWith('/market/orders'))).toBe(true))
+    expect(calls.filter((call) => call.url.endsWith('/market/orders'))).toHaveLength(1)
     expect(calls.find((call) => call.url.endsWith('/market/orders'))?.body).toMatchObject({
       kind: 'limit',
       side: 'buy',

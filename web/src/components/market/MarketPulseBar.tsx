@@ -31,7 +31,7 @@ export function MarketPulseBar() {
   return (
     <div className="flex flex-col gap-2 rounded-card border border-line bg-surface/70 px-3 py-2 lg:flex-row lg:items-center">
       <div className="flex shrink-0 items-center gap-2">
-        <span className="flex size-7 items-center justify-center rounded-lg border border-cyan/30 bg-cyan/10 text-cyan">
+        <span className="flex size-7 items-center justify-center rounded-lg border border-purple/35 bg-purple/15 text-lavender">
           <Activity className="size-3.5" aria-hidden />
         </span>
         <div className="leading-tight">
@@ -72,7 +72,7 @@ export function MarketPulseBar() {
               'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-1 text-[11px]',
               event.tier === 'macro'
                 ? 'border-warn/35 bg-warn/10 text-warn'
-                : 'border-cyan/30 bg-cyan/8 text-cyan',
+                : 'border-purple/35 bg-purple/10 text-lavender',
             )}
             title={event.summary || event.description}
           >
@@ -99,7 +99,7 @@ export function MarketPulseBar() {
         <span className="hidden items-center gap-1 sm:inline-flex">
           Breadth <span className="num text-text2">{(index.breadth_bps / 100).toFixed(0)}%</span>
         </span>
-        <Link to="/news" className="inline-flex items-center gap-1 text-cyan hover:underline">
+        <Link to="/news" className="inline-flex items-center gap-1 text-lavender-dim hover:underline">
           Newsroom <ArrowRight className="size-3" aria-hidden />
         </Link>
       </div>

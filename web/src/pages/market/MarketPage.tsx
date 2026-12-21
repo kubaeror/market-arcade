@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, RotateCcw, SlidersHorizontal, Store } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
-import { useBootstrap, useMarketItems, useToggleWatchlist, useWatchlist } from '../../hooks/queries'
+import { useBootstrap, useMarketFacets, useMarketItems, useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { cn } from '../../lib/cn'
 import {
@@ -22,7 +22,6 @@ import { Drawer } from '../../components/ui/Drawer'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/ToastContext'
-import { HeroCarousel } from '../../components/market/HeroCarousel'
 import { MarketPulseBar } from '../../components/market/MarketPulseBar'
 import { FilterPanel } from '../../components/market/FilterPanel'
 import { MarketCard, MarketListRow } from '../../components/market/MarketCard'
@@ -54,7 +53,7 @@ export function MarketPage() {
   const apiParams = useMemo(() => marketFiltersToApiParams(filters), [filters])
   const debouncedParams = useDebouncedValue(apiParams, 260)
   const itemsQuery = useMarketItems(debouncedParams)
-  const heroQuery = useMarketItems({ sort: 'biggest_discount', page: 1, per_page: 6 })
+  const facetsQuery = useMarketFacets()
 
   const watchlist = useWatchlist(true)
   const toggleWatch = useToggleWatchlist()
@@ -131,6 +130,7 @@ export function MarketPage() {
     <FilterPanel
       filters={filters}
       categories={categories}
+      facets={facetsQuery.data}
       savedViews={savedViews}
       activeCount={activeCount}
       onChange={updateFilters}
@@ -147,18 +147,12 @@ export function MarketPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <HeroCarousel
-        items={heroQuery.data?.items ?? []}
-        loading={heroQuery.isLoading}
-        worldTimeMs={itemsQuery.data?.world_time_ms ?? 0}
-      />
-
+    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
       <MarketPulseBar />
 
-      <div className="flex items-start gap-5">
-        <aside className="hidden w-64 shrink-0 lg:block" aria-label="Market filters">
-          <div className="panel-surface sticky top-[120px] max-h-[calc(100vh-136px)] overflow-y-auto p-4">
+      <div className="flex items-start gap-4">
+        <aside className="hidden w-60 shrink-0 lg:block" aria-label="Market filters">
+          <div className="sticky top-[112px] max-h-[calc(100vh-128px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
             {filterPanel}
           </div>
         </aside>
@@ -167,6 +161,7 @@ export function MarketPage() {
           <MarketToolbar
             filters={filters}
             categories={categories}
+            facets={facetsQuery.data}
             total={total}
             page={page}
             totalPages={totalPages}
@@ -179,7 +174,7 @@ export function MarketPage() {
           />
 
           {itemsQuery.isLoading && !itemsQuery.data ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {Array.from({ length: 10 }).map((_, index) => (
                 <SkeletonCard key={index} />
               ))}
@@ -216,7 +211,7 @@ export function MarketPage() {
           ) : filters.view === 'grid' ? (
             <div
               className={cn(
-                'grid grid-cols-1 gap-3 transition-opacity sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
+                'grid grid-cols-1 gap-3 transition-opacity min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
                 itemsQuery.isFetching && 'opacity-75',
               )}
               data-testid="market-grid"
@@ -251,7 +246,7 @@ export function MarketPage() {
           {totalPages > 1 && (
             <nav
               aria-label="Catalog pagination"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface/60 px-3 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2.5"
             >
               <p className="num text-[11px] text-text3">
                 Page <span className="text-text2">{page}</span> of{' '}
@@ -276,7 +271,7 @@ export function MarketPage() {
                 >
                   Prev
                 </Button>
-                <span className="num rounded-control border border-cyan/30 bg-cyan/10 px-2.5 py-1.5 text-xs font-semibold text-cyan">
+                <span className="num rounded-control border border-purple/45 bg-cyan/10 px-2.5 py-1.5 text-xs font-semibold text-lavender">
                   {page} / {totalPages}
                 </span>
                 <Button
@@ -308,7 +303,7 @@ export function MarketPage() {
         side="bottom"
         title={
           <span className="flex items-center gap-2">
-            <SlidersHorizontal className="size-4 text-cyan" aria-hidden /> Market filters
+            <SlidersHorizontal className="size-4 text-lavender" aria-hidden /> Market filters
           </span>
         }
         subtitle="Filters apply live and stay synced with the URL"

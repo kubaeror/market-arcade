@@ -128,7 +128,7 @@ export function PredictionDetailPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(55% 110% at 4% 0%, rgba(57,208,195,0.12), transparent 58%), radial-gradient(45% 100% at 96% 0%, rgba(61,220,151,0.08), transparent 60%)',
+              'radial-gradient(55% 110% at 4% 0%, rgba(183,167,255,0.12), transparent 58%), radial-gradient(45% 100% at 96% 0%, rgba(61,220,151,0.08), transparent 60%)',
           }}
         />
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:p-5">

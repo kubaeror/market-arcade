@@ -8,7 +8,6 @@ export const AUTO_FILE_SOURCES = [
   'market',
   'container',
   'trade_up',
-  'stickercraft',
   'sticker_craft',
   'armory',
   'exchange',
@@ -124,27 +123,6 @@ export function hasAnyCondition(conditions: AutoFileConditions): boolean {
       conditions.source ||
       conditions.armory != null,
   )
-}
-
-export function formFromRule(rule: {
-  name?: string | null
-  locker_id: string
-  conditions: AutoFileConditions
-}): AutoFileFormState {
-  const c = rule.conditions
-  return {
-    name: rule.name ?? '',
-    lockerId: rule.locker_id,
-    category: c.category ?? '',
-    containerType: c.container_type ?? '',
-    rarity: c.rarity ?? '',
-    collection: c.collection ?? '',
-    minValueDollars:
-      c.min_value_cents != null ? (c.min_value_cents / 100).toFixed(2) : '',
-    tag: c.tag ?? '',
-    source: c.source ?? '',
-    armory: c.armory === true ? 'true' : c.armory === false ? 'false' : '',
-  }
 }
 
 export function conditionSummary(conditions: AutoFileConditions): string {

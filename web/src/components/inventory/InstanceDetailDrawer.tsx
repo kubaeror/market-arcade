@@ -154,7 +154,7 @@ export function InstanceDetailDrawer({
           <div
             className="relative flex h-28 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line sm:w-36"
             style={{
-              background: `radial-gradient(100% 100% at 50% 0%, ${entry.rarity_color}26, #0d1117 72%)`,
+              background: `radial-gradient(100% 100% at 50% 0%, ${entry.rarity_color}26, #16141d 72%)`,
             }}
           >
             <ItemImage

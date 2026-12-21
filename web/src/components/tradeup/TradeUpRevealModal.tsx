@@ -73,7 +73,7 @@ export function TradeUpRevealModal({
         <div
           className="relative overflow-hidden rounded-panel border border-line-strong p-4 animate-slide-up"
           style={{
-            background: `radial-gradient(90% 120% at 50% 0%, ${color}33 0%, #0b0e12 74%)`,
+            background: `radial-gradient(90% 120% at 50% 0%, ${color}33 0%, #100f14 74%)`,
           }}
         >
           <div className="bg-grid pointer-events-none absolute inset-0 opacity-25" aria-hidden />

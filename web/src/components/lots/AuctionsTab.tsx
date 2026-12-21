@@ -395,7 +395,7 @@ function AuctionHighlights({
               className="relative flex size-12 items-center justify-center overflow-hidden rounded-xl border border-line bg-bg"
               style={{
                 background: detail
-                  ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}32, #0d1117 82%)`
+                  ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}32, #16141d 82%)`
                   : undefined,
               }}
               title={detail?.name ?? prettySkuName(item.sku)}

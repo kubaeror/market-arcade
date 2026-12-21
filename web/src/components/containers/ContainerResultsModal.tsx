@@ -384,7 +384,7 @@ export function ContainerResultsModal({
                   className={cn(
                     'relative flex items-start gap-2.5 rounded-card border p-2.5 transition-colors',
                     hit
-                      ? 'border-gold/50 bg-gold/[0.055] shadow-[0_0_0_1px_rgba(245,196,81,0.15)]'
+                      ? 'border-gold/50 bg-gold/[0.055] shadow-[0_0_0_1px_rgba(128,108,245,0.15)]'
                       : 'border-line bg-bg/40',
                     checked && 'border-gold/60 ring-1 ring-gold/30',
                     !skipAnimation && 'animate-slide-up',
@@ -392,7 +392,7 @@ export function ContainerResultsModal({
                   style={{
                     background: hit
                       ? undefined
-                      : `radial-gradient(120% 140% at 0% 0%, ${color}14 0%, transparent 55%), #0b0e12`,
+                      : `radial-gradient(120% 140% at 0% 0%, ${color}14 0%, transparent 55%), #100f14`,
                   }}
                   data-testid="container-result"
                   data-hit={hit ? 'true' : 'false'}
@@ -407,7 +407,7 @@ export function ContainerResultsModal({
                   <span
                     className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                     style={{
-                      background: `radial-gradient(100% 100% at 50% 0%, ${color}2e, #0d1117 72%)`,
+                      background: `radial-gradient(100% 100% at 50% 0%, ${color}2e, #16141d 72%)`,
                     }}
                   >
                     <ItemImage image={image} alt={displayName} className="size-full p-1" glowColor={color} />

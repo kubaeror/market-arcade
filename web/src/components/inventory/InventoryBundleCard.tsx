@@ -104,7 +104,7 @@ export function InventoryBundleCard({
               layout === 'grid' ? 'aspect-[4/3] w-full' : 'h-24 w-full sm:w-32',
             )}
             style={{
-              background: `radial-gradient(120% 100% at 50% 0%, ${first.rarity_color}24 0%, #0d1117 68%)`,
+              background: `radial-gradient(120% 100% at 50% 0%, ${first.rarity_color}24 0%, #16141d 68%)`,
             }}
           >
             <div className={cn('absolute inset-0', layout === 'grid' ? 'p-3 pt-5 pb-6' : 'p-2')}>
