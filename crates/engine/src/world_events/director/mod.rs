@@ -61,10 +61,14 @@ impl World {
         // Batch P hydration/seeding: campaigns and the bootstrap boom are
         // seeded with revision-free helpers (no article/revision writes), merge
         // active event kinds without clearing existing state, and preserve
-        // pending MIB signals.
+        // pending MIB signals. Bot order/wanted cancellations and wallet side
+        // effects are deferred to the first tick (`seed_only`).
+        let previous_seed_only = self.seed_only;
+        self.seed_only = true;
         self.ensure_vault_campaigns();
         self.ensure_boom_bootstrap();
         self.ensure_vault_campaigns();
+        self.seed_only = previous_seed_only;
     }
 
     fn ensure_world_events_initialized(&mut self) {

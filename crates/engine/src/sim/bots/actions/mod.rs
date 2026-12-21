@@ -133,6 +133,14 @@ impl World {
             return false;
         }
         let is_buy = request.side == "buy";
+        let mut request = request.clone();
+        if is_buy && let Some(price) = request.price_cents {
+            let capped = self.bot_promo_aware_max_buy_price(&request.sku, price);
+            if capped <= 0 {
+                return false;
+            }
+            request.price_cents = Some(capped);
+        }
         let order_charge = if is_buy {
             request
                 .price_cents
@@ -152,7 +160,7 @@ impl World {
             }
         }
         self.bot_sync_market_pre(&firm.actor_id);
-        let outcome = self.place_order(&firm.actor_id, request, now_ms);
+        let outcome = self.place_order(&firm.actor_id, &request, now_ms);
         self.bot_sync_market_post(&firm.actor_id);
         if let Ok(outcome) = outcome {
             if is_buy {
@@ -178,13 +186,7 @@ impl World {
     /// pay more for a SKU than the storefront's own promo quote (suppresses
     /// guaranteed promo→market/wanted flips while promos remain attractive).
     pub(crate) fn bot_promo_aware_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
-        let desired = desired_max_cents.max(0);
-        if self.vault_active_promo(sku).is_some()
-            && let Ok(quote) = crate::vault::pricing::sku_quote(self, sku, None)
-        {
-            return desired.min(quote.sale_cents.max(1));
-        }
-        desired
+        self.promo_aware_max_buy_price(sku, desired_max_cents)
     }
 
     /// Taker IOC order with a strict weekly budget pre-check.

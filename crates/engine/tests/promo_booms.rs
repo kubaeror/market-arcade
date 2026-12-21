@@ -1103,7 +1103,7 @@ fn legacy_default_promos_migrate_but_custom_rules_are_preserved() {
 fn campaign_global_promo_cap_hero_min_and_clearance_cap_enforced() {
     let mut world = new_world_at(730, T0);
     clear_booms_for_test(&mut world);
-    world.rules.promos.max_concurrent = 8;
+    world.rules.promos.max_concurrent = 12;
     world.rules.promos.max_clearance_concurrent = 8;
     world.rules.promos.hero_min_active = 3;
     world.rules.promos.hero_target_active = 4;
@@ -1122,14 +1122,14 @@ fn campaign_global_promo_cap_hero_min_and_clearance_cap_enforced() {
         active.len()
     );
     assert!(active.iter().all(|campaign| !campaign.items.is_empty()));
-    assert!(world.vault_live_promo_count(now) <= 8);
-    assert!(world.vault_active_promo_count(now) <= 8);
+    assert!(world.vault_live_promo_count(now) <= 12);
+    assert!(world.vault_active_promo_count(now) <= 12);
     for _ in 0..12 {
         world.advance_ticks(1);
         let now = world.world_time_ms;
         assert!(
-            world.vault_live_promo_count(now) <= 8,
-            "global promo cap exceeded: {} > 8 (promos {:?})",
+            world.vault_live_promo_count(now) <= 12,
+            "global promo cap exceeded: {} > 12 (promos {:?})",
             world.vault_live_promo_count(now),
             world
                 .vault
@@ -1139,7 +1139,7 @@ fn campaign_global_promo_cap_hero_min_and_clearance_cap_enforced() {
                 .map(|p| (&p.id, &p.kind, p.start_at_ms, p.end_at_ms))
                 .collect::<Vec<_>>()
         );
-        assert!(world.vault_active_promos_at(now).len() <= 8);
+        assert!(world.vault_active_promos_at(now).len() <= 12);
         assert!(
             world
                 .vault
@@ -1545,4 +1545,242 @@ fn upcoming_campaign_activation_cancels_overpriced_bot_wanted_ads() {
         "activation must cancel bot wanted ads priced above the promo sale"
     );
     assert_eq!(stored.escrow_remaining_cents, 0);
+}
+
+#[test]
+fn tight_cap_never_truncates_campaign_below_featured_minimum() {
+    let mut world = new_world_at(730, T0);
+    clear_booms_for_test(&mut world);
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world.rules.promos.max_concurrent = 3;
+    world.rules.promos.max_clearance_concurrent = 1;
+    world.rules.promos.hero_min_active = 1;
+    world.rules.promos.hero_target_active = 1;
+    world.rules.promos.max_hero_campaigns = 1;
+    world.rules.promos.upcoming_campaigns = 0;
+    world.rules.promos.featured_skus_range = vec![4, 5];
+    world.ensure_vault_campaigns();
+    assert!(
+        world.vault.promo_campaigns.is_empty(),
+        "cap below featured minimum must not create a truncated campaign"
+    );
+
+    world.rules.promos.max_concurrent = 4;
+    world.ensure_vault_campaigns();
+    let active = world.vault_active_campaign_views(None).expect("campaigns");
+    assert_eq!(active.len(), 1);
+    assert!(
+        active[0].featured_skus.len() >= 4,
+        "campaign must keep featured minimum, got {}",
+        active[0].featured_skus.len()
+    );
+    assert!(world.vault_live_promo_count(world.world_time_ms) <= 4);
+}
+
+#[test]
+fn legacy_hydration_defers_bot_cancel_and_wallet_side_effects_to_tick() {
+    use domain::Wallet;
+    use engine::market::requests::OrderRequest;
+    use engine::wanted::{WantedAdRequest, WantedCriteria, WantedStatus};
+
+    let (catalog, content) = load();
+    let config = content.config.clone();
+    let stripping = |world: &mut World| {
+        let now = world.world_time_ms;
+        world.vault.promo_campaigns.clear();
+        world.vault.promos.clear();
+        world.vault.promo_overhangs.clear();
+        world.vault.next_campaign_serial = 1;
+        world.vault.next_promo_serial = 1;
+        world.world_events.content.promo_campaigns.clear();
+        world.world_events.content.boom_events.clear();
+        world.world_events.active_booms.clear();
+        world.world_events.boom_history.clear();
+        world.world_events.next_boom_serial = 1;
+        world.world_events.last_boom_started_ms = None;
+        world.world_events.next_boom_due_ms = None;
+        world.world_events.boom_cooldowns.clear();
+        world.world_events.boom_bootstrapped = false;
+        world
+            .world_events
+            .events
+            .retain(|event| event.tier != "boom");
+        // Keep one old-style clearance promo as in production snapshots.
+        let sku = world
+            .catalog
+            .skus
+            .iter()
+            .find(|(_, meta)| meta.category == "stickers")
+            .map(|(sku, _)| sku.clone())
+            .expect("sticker sku");
+        world.vault.promos.push(engine::vault::Promo {
+            id: "promo_00000001".to_string(),
+            kind: "clearance".to_string(),
+            sku,
+            discount_bps: 2_500,
+            qty_limit: 12,
+            qty_sold: 0,
+            start_at_ms: now,
+            end_at_ms: now + 86_400_000,
+            created_at_ms: now,
+            campaign_id: None,
+            campaign_kind: None,
+        });
+        world.vault.next_promo_serial = 2;
+    };
+    let mut probe = new_world_at(733, T0);
+    let alice = probe
+        .create_profile("Hydration", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let _ = alice;
+    probe.ensure_bots_initialized(T0);
+    stripping(&mut probe);
+    probe.hydrate_world_content(&content);
+    let target_sku = probe
+        .vault
+        .promos
+        .iter()
+        .find(|promo| {
+            promo.is_active(probe.world_time_ms)
+                && promo.campaign_id.is_some()
+                && promo.discount_bps >= 2_000
+        })
+        .map(|promo| promo.sku.clone())
+        .expect("hydrated active campaign promo");
+    let promo_sale = {
+        let promo = probe.vault_active_promo(&target_sku).expect("promo");
+        let reference = probe
+            .quote(&target_sku, None)
+            .expect("quote")
+            .reference_price_cents;
+        engine::vault::pricing::round_bps(
+            reference,
+            10_000 - i64::try_from(promo.discount_bps).unwrap_or(0),
+        )
+        .max(1)
+    };
+    let overpriced = promo_sale.saturating_mul(2).max(100);
+
+    let mut old = new_world_at(733, T0);
+    let _ = old
+        .create_profile("Hydration", Difficulty::Standard, None, T0)
+        .expect("profile");
+    old.ensure_bots_initialized(T0);
+    stripping(&mut old);
+    old.world_events.active_booms.clear();
+    old.world_events.events.retain(|event| event.tier != "boom");
+    old.world_events.boom_bootstrapped = true;
+    let bot_actor = old
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.archetype == "market_maker")
+        .map(|bot| bot.actor_id.clone())
+        .expect("bot");
+    // Fund the bot for both escrows and place overpriced wanted + buy order.
+    old.credit_venue_wallet(
+        &bot_actor,
+        Wallet::Vault,
+        overpriced.saturating_mul(4),
+        engine::ledger::LedgerKind::ExternalFlow,
+        None,
+        "test funding",
+        T0,
+    );
+    old.credit_venue_wallet(
+        &bot_actor,
+        Wallet::Market,
+        overpriced.saturating_mul(4),
+        engine::ledger::LedgerKind::ExternalFlow,
+        None,
+        "test funding",
+        T0,
+    );
+    let ad = old
+        .create_actor_wanted_ad(
+            &bot_actor,
+            &WantedAdRequest {
+                criteria: WantedCriteria {
+                    sku: Some(target_sku.clone()),
+                    ..WantedCriteria::default()
+                },
+                quantity: 1,
+                price_per_unit_cents: overpriced,
+                partial_fill: false,
+                duration_ms: Some(86_400_000),
+                title: "Legacy overpriced wanted".to_string(),
+            },
+            T0,
+        )
+        .expect("wanted ad");
+    let order = old
+        .place_order(
+            &bot_actor,
+            &OrderRequest {
+                kind: "limit".to_string(),
+                side: "buy".to_string(),
+                sku: target_sku.clone(),
+                price_cents: Some(overpriced),
+                qty: 1,
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("buy order");
+    assert!(order.order.status.is_open());
+    let vault_before = old.venue_balance(&bot_actor, Wallet::Vault);
+    let market_before = old.venue_balance(&bot_actor, Wallet::Market);
+    let revision_before = old.revision;
+    let value = old.to_snapshot_value().expect("snapshot");
+    let mut decoded = World::from_snapshot_value(value).expect("decode");
+    decoded.hydrate_legacy_market(&catalog, &config);
+    decoded.hydrate_world_content(&content);
+    assert_eq!(decoded.revision, revision_before);
+    assert_eq!(
+        decoded.wanted.ads.get(&ad.id).map(|stored| stored.status),
+        Some(WantedStatus::Open),
+        "hydration must not cancel wanted ads or credit wallets"
+    );
+    assert!(
+        decoded
+            .market
+            .orders
+            .get(&order.order.id)
+            .is_some_and(|stored| stored.status.is_open()),
+        "hydration must not cancel bot buy orders"
+    );
+    assert_eq!(
+        decoded.venue_balance(&bot_actor, Wallet::Vault),
+        vault_before,
+        "hydration must not credit refunded wanted escrow"
+    );
+    assert_eq!(
+        decoded.venue_balance(&bot_actor, Wallet::Market),
+        market_before,
+        "hydration must not credit refunded order escrow"
+    );
+    // The first real tick performs the deferred promo-aware cancellations.
+    decoded.world_time_ms = T0 + decoded.rules.tick_ms;
+    decoded.advance_ticks(1);
+    assert_eq!(
+        decoded.wanted.ads.get(&ad.id).map(|stored| stored.status),
+        Some(WantedStatus::Cancelled),
+        "tick must cancel overpriced bot wanted ads for active promo SKUs"
+    );
+    assert!(
+        decoded
+            .market
+            .orders
+            .get(&order.order.id)
+            .is_none_or(|stored| !stored.status.is_open()),
+        "tick must cancel overpriced bot buy orders for active promo SKUs"
+    );
+    assert!(
+        decoded.venue_balance(&bot_actor, Wallet::Vault) >= vault_before,
+        "wanted escrow should be refunded by the tick cancellation"
+    );
 }

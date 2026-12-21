@@ -261,7 +261,8 @@ pub struct HouseTreasury {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromoDefaults {
-    /// Maximum concurrent active SKU promos across hero campaigns and clearance.
+    /// Maximum concurrent live SKU promo records across active and scheduled
+    /// hero campaigns, clearance and scheduled promos.
     pub max_concurrent: u8,
     /// Maximum concurrent clearance promos charged after hero campaigns.
     pub max_clearance_concurrent: u8,
@@ -291,6 +292,8 @@ pub struct PromoDefaults {
     pub campaign_restock_stackable_target: u64,
     /// Number of scheduled upcoming hero campaigns kept visible.
     pub upcoming_campaigns: u8,
+    /// Post-promo bot buy-price cooling window in game ms.
+    pub promo_overhang_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

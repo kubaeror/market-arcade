@@ -173,6 +173,22 @@ impl Promo {
     }
 }
 
+/// Persisted post-promo buy-price cooling state for one SKU. After a promo
+/// ends or is exhausted, bot buy caps ramp linearly from the promo sale price
+/// back to normal over `promos.promo_overhang_ms`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PromoOverhang {
+    /// Promo id that established this cooling window.
+    #[serde(default)]
+    pub promo_id: String,
+    /// Game time when cooling starts (promo end, or early exhaustion time).
+    #[serde(default)]
+    pub end_at_ms: i64,
+    /// Discount in bps of the establishing promo (vs Steam reference).
+    #[serde(default)]
+    pub discount_bps: u64,
+}
+
 /// One hero promotion campaign backed by real per-SKU promo records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PromoCampaign {
@@ -427,6 +443,10 @@ pub struct VaultState {
     /// Hero promotion campaigns (active + upcoming + bounded recent history).
     #[serde(default)]
     pub promo_campaigns: Vec<PromoCampaign>,
+    /// Per-SKU post-promo cooling windows (bounded by SKU count, pruned once
+    /// the cooling window elapses).
+    #[serde(default)]
+    pub promo_overhangs: BTreeMap<String, PromoOverhang>,
     /// Next promo serial.
     #[serde(default = "one")]
     pub next_promo_serial: u64,
@@ -480,6 +500,7 @@ impl Default for VaultState {
             category_states: BTreeMap::new(),
             promos: Vec::new(),
             promo_campaigns: Vec::new(),
+            promo_overhangs: BTreeMap::new(),
             next_promo_serial: 1,
             next_campaign_serial: 1,
             meta: MetaState::default(),

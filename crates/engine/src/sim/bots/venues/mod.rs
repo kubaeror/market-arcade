@@ -107,6 +107,37 @@ impl World {
             .fold(0i64, i64::saturating_add)
     }
 
+    /// Promo-aware maximum price a bot may pay for a whole lot at
+    /// `multiplier_bps` of each component's FVM. Each item/stack line is
+    /// capped through the shared per-SKU helper before summing, so a bundle
+    /// of promo-bought items can never fetch more than their promo-aware value.
+    fn bot_lot_max_buy_price(&self, lot: &Lot, multiplier_bps: i64) -> i64 {
+        let base = mul_div_sat(self.lot_fvm_total(lot), multiplier_bps, 10_000).max(1);
+        let mut promo_capped = 0i64;
+        let mut any_capped = false;
+        for item in &lot.items {
+            let unit_fvm = self
+                .venue_unit_fvm_cents(&item.sku, item.instance_id.as_deref())
+                .max(1);
+            let unit_desired = mul_div_sat(unit_fvm, multiplier_bps, 10_000).max(1);
+            let unit_cap = self.bot_promo_aware_max_buy_price(&item.sku, unit_desired);
+            if unit_cap < unit_desired {
+                any_capped = true;
+            }
+            let qty = if item.kind == "instance" {
+                1
+            } else {
+                i64::try_from(item.qty).unwrap_or(i64::MAX)
+            };
+            promo_capped = promo_capped.saturating_add(unit_cap.saturating_mul(qty));
+        }
+        if any_capped {
+            promo_capped.max(1).min(base)
+        } else {
+            base
+        }
+    }
+
     /// Runs deterministic venue participation for one eligible bot every two
     /// ticks, cycling Exchange, OTC, Quiet, Bundle create/buy, Auction
     /// consign/bid, Liquidation bid and Collector Circle certification.

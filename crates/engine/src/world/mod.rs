@@ -177,6 +177,11 @@ pub struct World {
     /// Quiet Desk settlements (never serialized).
     #[serde(skip, default)]
     pub(crate) suppress_progression_mib: bool,
+    /// Transient guard for revision-free legacy hydration seeding: skips bot
+    /// order/wanted cancellations and wallet side effects until the first tick
+    /// (never serialized).
+    #[serde(skip, default)]
+    pub(crate) seed_only: bool,
 }
 
 const fn speed_one() -> u64 {

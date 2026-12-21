@@ -427,6 +427,7 @@ pub fn initialize_new_world(
         last_watchlist_tick: None,
         catalog: catalog_index,
         suppress_progression_mib: false,
+        seed_only: false,
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
@@ -454,6 +455,7 @@ fn is_legacy_default_promo_config(promos: &PromoConfig) -> bool {
         && promos.campaign_restock_unique_target == defaults.campaign_restock_unique_target
         && promos.campaign_restock_stackable_target == defaults.campaign_restock_stackable_target
         && promos.upcoming_campaigns == defaults.upcoming_campaigns
+        && promos.promo_overhang_ms == defaults.promo_overhang_ms
 }
 
 impl World {

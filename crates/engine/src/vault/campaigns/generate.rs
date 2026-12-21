@@ -172,6 +172,15 @@ impl World {
         if available_slots == 0 {
             return None;
         }
+        let (feat_lo, feat_hi) = range_bounds(&template.featured_skus_range, (4, 5));
+        let (cfg_lo, cfg_hi) = range_bounds(&promos_cfg.featured_skus_range, (4, 5));
+        let lo = feat_lo.max(cfg_lo).max(1);
+        let hi = feat_hi.min(cfg_hi).max(lo);
+        // Never truncate a campaign below the configured/template featured
+        // minimum just to squeeze into a tight promo cap.
+        if available_slots < usize::try_from(lo).unwrap_or(usize::MAX) {
+            return None;
+        }
         let serial = self.vault.next_campaign_serial;
         let campaign_id = format!("camp_{serial:08}");
         let mut rng = StreamRng::derive(self.seed, "vault_campaign_template", serial);
@@ -184,14 +193,17 @@ impl World {
         if probe.is_empty() {
             return None;
         }
-        let (feat_lo, feat_hi) = range_bounds(&template.featured_skus_range, (4, 5));
-        let (cfg_lo, cfg_hi) = range_bounds(&promos_cfg.featured_skus_range, (4, 5));
-        let lo = feat_lo.max(cfg_lo).max(1);
-        let hi = feat_hi.min(cfg_hi).max(lo);
         let rolled = usize::try_from(roll_range(&mut rng, lo, hi))
             .unwrap_or(4)
             .max(1);
-        let wanted = rolled.min(available_slots).max(1);
+        let lo_usize = usize::try_from(lo).unwrap_or(1).max(1);
+        if probe.len() < lo_usize {
+            return None;
+        }
+        let wanted = rolled.min(available_slots).min(probe.len()).max(1);
+        if wanted < lo_usize {
+            return None;
+        }
         let mut sku_rng = StreamRng::derive(
             self.seed,
             "vault_campaign_skus",
@@ -228,6 +240,7 @@ impl World {
                 anchors.promo_stock_multiplier_micro.max(100_000)
             });
         let active_now = start_at_ms <= now_ms;
+        let signal_sku = collection.as_deref().map(Self::meta_collection_key);
         let mut promos = Vec::new();
         let mut featured_skus = Vec::new();
         for sku in &featured {
@@ -298,7 +311,7 @@ impl World {
             let sku = promo.sku.clone();
             if active {
                 self.emit_mib(MibSignal::DemandSignal {
-                    sku: Some(promo.sku.clone()),
+                    sku: Some(signal_sku.clone().unwrap_or_else(|| promo.sku.clone())),
                     qty: 0,
                     gross_cents: 0,
                     side: None,
@@ -308,14 +321,22 @@ impl World {
                         .min(2_000),
                 });
                 self.emit_mib(MibSignal::AttentionSignal {
-                    sku: Some(promo.sku.clone()),
+                    sku: if signal_sku.is_some() {
+                        None
+                    } else {
+                        Some(promo.sku.clone())
+                    },
                     score_bps: 5_000,
                     reason: "vault_campaign".to_string(),
                     related_id: Some(promo.id.clone()),
                 });
             }
+            self.record_promo_overhang(&promo);
             self.vault.promos.push(promo);
-            if active && let Ok(quote) = crate::vault::pricing::sku_quote(self, &sku, None) {
+            if active
+                && !self.seed_only
+                && let Ok(quote) = crate::vault::pricing::sku_quote(self, &sku, None)
+            {
                 let limit = quote.sale_cents.max(1);
                 self.cancel_bot_wanted_ads_above_price(&sku, limit, now_ms);
                 self.cancel_bot_buy_orders_above_price(&sku, limit, now_ms);
@@ -360,10 +381,15 @@ impl World {
         {
             campaign.ended_early_ms = Some(now_ms);
         }
+        let mut updated = Vec::new();
         for promo in &mut self.vault.promos {
             if promo.campaign_id.as_deref() == Some(campaign_id) {
                 promo.end_at_ms = promo.end_at_ms.min(now_ms);
+                updated.push(promo.clone());
             }
+        }
+        for promo in updated {
+            self.record_promo_overhang(&promo);
         }
     }
 }

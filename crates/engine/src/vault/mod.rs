@@ -37,6 +37,6 @@ pub use pricing::{
 pub use promos::PromoView;
 pub use state::{
     CheckoutChange, HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR, HouseState,
-    IntakeState, Promo, PromoCampaign, QuotaUsage, SkuVaultState, TreasuryAccount, VaultPricePoint,
-    VaultState,
+    IntakeState, Promo, PromoCampaign, PromoOverhang, QuotaUsage, SkuVaultState, TreasuryAccount,
+    VaultPricePoint, VaultState,
 };

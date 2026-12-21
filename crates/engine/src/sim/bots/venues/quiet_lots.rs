@@ -126,8 +126,7 @@ impl World {
             if price <= 0 {
                 continue;
             }
-            let fvm = self.lot_fvm_total(&lot);
-            if fvm <= 0 || price > mul_div_sat(fvm, 11_000, 10_000).max(1) {
+            if self.lot_fvm_total(&lot) <= 0 || price > self.bot_lot_max_buy_price(&lot, 11_000) {
                 continue;
             }
             let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
@@ -199,8 +198,10 @@ impl World {
             if fvm <= 0 {
                 continue;
             }
+            let buy_now_cap = self.bot_lot_max_buy_price(&lot, 11_000);
+            let bid_cap = self.bot_lot_max_buy_price(&lot, 9_500);
             if let Some(buy_now) = lot.buy_now_cents
-                && buy_now <= mul_div_sat(fvm, 11_000, 10_000).max(1)
+                && buy_now <= buy_now_cap
             {
                 let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
                 let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
@@ -216,7 +217,7 @@ impl World {
                 continue;
             }
             let next = self.lot_min_next_bid(&lot);
-            if next > mul_div_sat(fvm, 9_500, 10_000).max(1) {
+            if next > bid_cap {
                 continue;
             }
             let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
@@ -249,8 +250,10 @@ impl World {
             if fvm <= 0 {
                 continue;
             }
+            let buy_now_cap = self.bot_lot_max_buy_price(&lot, 9_000);
+            let bid_cap = self.bot_lot_max_buy_price(&lot, 8_500);
             if let Some(buy_now) = lot.buy_now_cents
-                && buy_now <= mul_div_sat(fvm, 9_000, 10_000).max(1)
+                && buy_now <= buy_now_cap
             {
                 let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
                 let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
@@ -266,7 +269,7 @@ impl World {
                 continue;
             }
             let next = self.lot_min_next_bid(&lot);
-            if next > mul_div_sat(fvm, 8_500, 10_000).max(1) {
+            if next > bid_cap {
                 continue;
             }
             let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);

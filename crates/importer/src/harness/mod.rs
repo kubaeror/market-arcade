@@ -306,18 +306,28 @@ impl HarnessReport {
         let p = &self.promo_loop;
         println!("[promo_loop {}]", p.sku);
         println!(
-            "  promo={} discount_bps={} cost={} market_proceeds={} buyback_proceeds={} best_net={} active_after_lock={}",
+            "  promo={} discount_bps={} sale={} active_market={} expired_market={} buyback={} active_best_net={} expired_best_net={} best_net={} active_after_lock={} expired_in_probe={}",
             p.promo_id,
             p.discount_bps,
-            p.cost_cents,
-            p.market_proceeds_cents,
+            p.sale_cents,
+            p.active_market_proceeds_cents,
+            p.expired_market_proceeds_cents,
             p.buyback_proceeds_cents,
+            p.active_best_net_cents,
+            p.expired_best_net_cents,
             p.best_net_cents,
-            p.promo_active_after_lock
+            p.promo_active_after_lock,
+            p.promo_expired_in_cooling_probe
         );
         println!(
-            "  bot_orders_above_promo={} bot_wanted_above_promo={}",
-            p.bot_orders_above_promo, p.bot_wanted_above_promo
+            "  overhang_cap={} active_bid={} active_ask={} active_spread_bps={} bot_orders_above_promo={} bot_wanted_above_promo={} bot_quotes_above_cooling={}",
+            p.overhang_cap_cents,
+            p.active_bid_cents,
+            p.active_ask_cents,
+            p.active_spread_bps,
+            p.bot_orders_above_promo,
+            p.bot_wanted_above_promo,
+            p.bot_quotes_above_cooling
         );
         println!("total_ms={}", self.total_ms);
     }

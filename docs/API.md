@@ -1923,21 +1923,38 @@ include viewer-scoped fields.
   upcoming campaign from `events.json` `promo_campaigns` templates (weighted,
   deterministic by seed/serial, duration 6–36 game hours, countdowns, real
   per-SKU promo records, featured stock topped up via normal House supply
-  bounded below the soft intake cap). Hydration seeds these structures without
-  bumping or rolling back `revision`; already active/pending state and MIB
-  signals are preserved, snapshot-tuned rules are kept, and only legacy-default
-  promo config migrates to the shipped defaults. Campaign rotation marks
-  sold-out/expired campaigns ended and creates replacements on the next vault
-  tick, retrying the next template when a candidate cannot be generated; boom
-  tie-in campaigns are forced live while a matching boom is active. Campaign
-  activation (including natural upcoming → active transitions) sets
-  `last_promo_at_ms` on featured SKUs and emits demand/attention MIB signals.
+  bounded below the soft intake cap). Campaigns never truncate below
+  `featured_skus_range` minimum: if remaining promo capacity cannot fit the
+  minimum, creation is skipped/retried with the next template, and config
+  validation requires `max_concurrent >= hero_min_active × featured min`.
+  Hydration seeds these structures without bumping or rolling back `revision`;
+  already active/pending state, MIB signals and snapshot-tuned rules are
+  preserved, only legacy-default promo config migrates to the shipped defaults,
+  and bot quote/wallet side effects (cancellations/refunds) are deferred to the
+  first tick (`seed_only` hydration). Campaign rotation marks sold-out/expired
+  campaigns ended and creates replacements on the next vault tick, retrying the
+  next template when a candidate cannot be generated; boom tie-in campaigns are
+  forced live while a matching boom is active. Campaign activation (including
+  natural upcoming → active transitions) sets `last_promo_at_ms` on featured
+  SKUs and emits demand/attention MIB signals (collection campaigns emit
+  collection-key demand signals and no SKU-level attention leak).
   `promos.max_concurrent` (32) is a global cap across live active and scheduled
   campaign/clearance promo records; clearance fills remaining capacity using
   the live count, bounded by `promos.max_clearance_concurrent` (8), with deeper
   discounts (`clearance_discount_bps` 5000) from overstock/flood candidates.
-  Active Vault promos cap bot buy/wanted/market-maker prices at the promo sale
-  quote, and bot wanted ads priced above a newly activated promo are cancelled.
+  **Promo-aware bot pricing:** one shared per-SKU helper
+  (`promo_aware_max_buy_price_at`) caps every bot/venue buy price paid to a
+  user: Market bids/takes/market-maker asks, Wanted ads, all Lot House bot
+  channels (BundleBuyNow, auction buy-now/bids, liquidation bids/buy-now,
+  component-wise for multi-item lots), OTC desk bids when the user sells, Quiet
+  counterparty Bid indications/general-deal valuations, and Exchange partner
+  valuations of received items. While a promo is active the cap is the promo
+  sale quote; after expiry or early exhaustion a persisted per-SKU
+  `promo_overhangs` entry (serde default) ramps the cap linearly from the
+  promo sale price back to the normal channel cap over
+  `promos.promo_overhang_ms` (default 2 game days). Market-maker ask is capped
+  consistently with the bid so promo SKU spreads stay narrow, and over-cap bot
+  quotes/wanted ads are cancelled on activation and refreshed on the next tick.
   Every promo still obeys the R14 buyback guard and `promo_purchase` marker.
 - **Tick hook:** `World::on_vault_tick(tick_end_ms)` runs before
   `World::on_market_tick` in `sim::advance_ticks`. It is pure and idempotent

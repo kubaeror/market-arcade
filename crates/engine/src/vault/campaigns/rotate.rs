@@ -1,7 +1,7 @@
 //! Campaign rotation, boom tie-ins, natural promo activation and cap
 //! enforcement for the deterministic vault tick.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::rng::StreamRng;
 
@@ -34,12 +34,12 @@ impl World {
     /// Marks naturally activated scheduled campaign promos with
     /// `last_promo_at_ms` and emits their demand/attention signals once.
     fn activate_scheduled_campaign_promos(&mut self, now_ms: i64) {
-        let active_campaign_ids: BTreeSet<String> = self
+        let active_campaign_ids: BTreeMap<String, Option<String>> = self
             .vault
             .promo_campaigns
             .iter()
             .filter(|campaign| self.vault_campaign_state(campaign, now_ms) == "active")
-            .map(|campaign| campaign.id.clone())
+            .map(|campaign| (campaign.id.clone(), campaign.collection.clone()))
             .collect();
         let mut activated = Vec::new();
         for promo in &self.vault.promos {
@@ -49,29 +49,32 @@ impl World {
             let Some(campaign_id) = promo.campaign_id.as_deref() else {
                 continue;
             };
-            if !active_campaign_ids.contains(campaign_id) {
+            let Some(collection) = active_campaign_ids.get(campaign_id).cloned() else {
                 continue;
-            }
+            };
             let last = self
                 .vault
                 .skus
                 .get(&promo.sku)
                 .and_then(|state| state.last_promo_at_ms);
             if last.is_none_or(|last| last < promo.start_at_ms) {
-                activated.push(promo.clone());
+                activated.push((promo.clone(), collection));
             }
         }
-        for promo in activated {
+        for (promo, collection) in activated {
             if let Some(state) = self.vault.skus.get_mut(&promo.sku) {
                 state.last_promo_at_ms = Some(now_ms);
             }
-            if let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None) {
+            if !self.seed_only
+                && let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None)
+            {
                 let limit = quote.sale_cents.max(1);
                 self.cancel_bot_wanted_ads_above_price(&promo.sku, limit, now_ms);
                 self.cancel_bot_buy_orders_above_price(&promo.sku, limit, now_ms);
             }
+            let signal_sku = collection.as_deref().map(Self::meta_collection_key);
             self.emit_mib(MibSignal::DemandSignal {
-                sku: Some(promo.sku.clone()),
+                sku: Some(signal_sku.clone().unwrap_or_else(|| promo.sku.clone())),
                 qty: 0,
                 gross_cents: 0,
                 side: None,
@@ -81,7 +84,11 @@ impl World {
                     .min(2_000),
             });
             self.emit_mib(MibSignal::AttentionSignal {
-                sku: Some(promo.sku.clone()),
+                sku: if signal_sku.is_some() {
+                    None
+                } else {
+                    Some(promo.sku.clone())
+                },
                 score_bps: 5_000,
                 reason: "vault_campaign".to_string(),
                 related_id: Some(promo.id.clone()),
@@ -266,6 +273,9 @@ impl World {
             }
         }
         self.activate_scheduled_campaign_promos(now);
+        if !self.seed_only {
+            self.cancel_overpriced_bot_quotes_for_promos(now);
+        }
         let templates = self.vault_promo_templates();
         if templates.is_empty() {
             return;
@@ -290,6 +300,10 @@ impl World {
                 .min(promos_cfg.max_hero_campaigns.max(1)),
         );
         let target = hero_target.max(hero_min);
+        let min_featured =
+            usize::try_from(promos_cfg.featured_skus_range.first().copied().unwrap_or(4))
+                .unwrap_or(4)
+                .max(1);
         loop {
             let active = self
                 .vault
@@ -303,7 +317,11 @@ impl World {
             }
             let available_slots = max_concurrent.saturating_sub(live_promos);
             let needed_after = hero_min.saturating_sub(active.saturating_add(1));
-            let max_promos_this = available_slots.saturating_sub(needed_after).max(1);
+            let reserved = needed_after.saturating_mul(min_featured);
+            let max_promos_this = available_slots.saturating_sub(reserved);
+            if max_promos_this < min_featured {
+                break;
+            }
             let mut excluded = self.active_campaign_kinds(now);
             let excluded_skus: BTreeSet<String> = self
                 .vault
@@ -418,5 +436,27 @@ impl World {
             }
         }
         self.prune_campaign_records();
+    }
+
+    /// Cancels bot buy orders and wanted ads priced above the current
+    /// promo-aware cap for every promo-affected SKU. Idempotent and
+    /// revision-free; side effects from legacy hydration defer to this tick.
+    fn cancel_overpriced_bot_quotes_for_promos(&mut self, now_ms: i64) {
+        let mut caps = BTreeMap::new();
+        for sku in self.promo_affected_skus(now_ms) {
+            let desired = self
+                .market
+                .state_or_seed(&sku)
+                .map_or(1, |state| state.reference_price_cents.max(1));
+            let cap = self
+                .promo_aware_max_buy_price_at(&sku, desired, now_ms)
+                .max(1);
+            caps.insert(sku, cap);
+        }
+        if caps.is_empty() {
+            return;
+        }
+        self.cancel_bot_wanted_ads_above_caps(&caps, now_ms);
+        self.cancel_bot_buy_orders_above_caps(&caps, now_ms);
     }
 }

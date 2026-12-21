@@ -231,20 +231,50 @@ pub(super) fn estimate_exposure_after(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn promo_aware_line_value_cents(
+    world: &crate::world::World,
+    instances: &[String],
+    stacks: &[StackLine],
+    pct_bps: i64,
+) -> i64 {
+    let mut components = 0i64;
+    let mut any_capped = false;
+    for id in instances {
+        let Some(instance) = world.inventory.instances.get(id) else {
+            continue;
+        };
+        let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
+        let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
+        let cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        if cap < desired {
+            any_capped = true;
+        }
+        components = components.saturating_add(cap);
+    }
+    for line in stacks {
+        let fvm = world.venue_unit_fvm_cents(&line.sku, None).max(1);
+        let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
+        let cap = world.promo_aware_max_buy_price(&line.sku, desired);
+        if cap < desired {
+            any_capped = true;
+        }
+        components = components
+            .saturating_add(cap.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)));
+    }
+    if any_capped { components.max(1) } else { 0 }
+}
+
 pub(super) fn counter_config(
     world: &crate::world::World,
     profile_id: &str,
     counterparty: &QuietCounterparty,
-    give_fvm: i64,
-    receive_fvm: i64,
-    give_pct: i64,
-    receive_pct: i64,
+    give_value: i64,
+    receive_value: i64,
     profile_topup: i64,
     counterparty_topup: i64,
 ) -> (QuietDecision, Option<i64>, Option<String>) {
-    let give_value = crate::valuation::mul_div_sat(give_fvm.max(0), give_pct.max(1), 10_000).max(1);
-    let receive_value =
-        crate::valuation::mul_div_sat(receive_fvm.max(0), receive_pct.max(1), 10_000).max(1);
+    let give_value = give_value.max(1);
+    let receive_value = receive_value.max(1);
     let penalty = world.quiet_exposure_state(profile_id).penalty_bps.max(0);
     let margin = counterparty.archetype.margin_bps().saturating_add(penalty);
     let gives = receive_value.saturating_add(counterparty_topup);

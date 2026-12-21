@@ -139,6 +139,42 @@ impl crate::world::World {
         }
     }
 
+    /// Bulk promo tick sweep: cancels every open bot buy order above its SKU
+    /// cap in one order-map scan (revision-free).
+    pub(crate) fn cancel_bot_buy_orders_above_caps(
+        &mut self,
+        caps: &std::collections::BTreeMap<String, i64>,
+        now_ms: i64,
+    ) {
+        if caps.is_empty() {
+            return;
+        }
+        let bot_actors: std::collections::BTreeSet<String> = self
+            .bots
+            .bots
+            .values()
+            .map(|bot| bot.actor_id.clone())
+            .collect();
+        let ids: Vec<(String, String)> = self
+            .market
+            .orders
+            .values()
+            .filter(|order| {
+                order.status.is_open()
+                    && order.side == crate::market::OrderSide::Buy
+                    && order.iceberg_id.is_none()
+                    && bot_actors.contains(&order.owner_id)
+                    && caps
+                        .get(order.sku.as_str())
+                        .is_some_and(|cap| order.price_cents.unwrap_or(0) > *cap)
+            })
+            .map(|order| (order.owner_id.clone(), order.id.clone()))
+            .collect();
+        for (owner_id, order_id) in ids {
+            let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+        }
+    }
+
     /// Cancels every open order/iceberg/ladder of `owner_id`.
     pub fn cancel_all_orders_for_owner(&mut self, owner_id: &str, now_ms: i64) {
         let order_ids: Vec<String> = self

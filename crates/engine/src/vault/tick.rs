@@ -23,6 +23,7 @@ impl crate::world::World {
         // every crossed tick boundary. Do not throttle these sweeps.
         self.update_vault_meta_tick(tick_index);
         let _ = self.refresh_vault_intake_states(tick_end_ms);
+        self.sync_promo_overhangs_tick(tick_end_ms);
         self.ensure_vault_campaigns();
         let _ = self.refresh_vault_promos_tick();
         let _ = self.update_vault_house_tick(tick_end_ms);
