@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::{
-    TestResponse, create_profile, select_profile, send_json, test_app, test_app_with_store,
+    TestResponse, bearer, create_profile, select_profile, send_json, test_app, test_app_with_store,
 };
 use persistence::{MemoryWorldStore, WorldStore};
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ async fn post(app: &Router, uri: &str, cookie: Option<&str>, body: Value) -> Tes
 
 #[tokio::test]
 async fn market_facets_and_movers_are_public_and_stable() {
-    let (app, _state) = test_app(31).await;
+    let (app, state) = test_app(31).await;
     let facets = get(&app, "/api/market/facets", None).await;
     assert_eq!(facets.status, StatusCode::OK);
     assert_eq!(facets.json["total_skus"], 1233);
@@ -61,15 +61,68 @@ async fn market_facets_and_movers_are_public_and_stable() {
         Some(19)
     );
 
+    // Fresh world has no 24h history: empty-safe response.
     let movers = get(&app, "/api/market/movers", None).await;
     assert_eq!(movers.status, StatusCode::OK);
     assert_eq!(movers.json["limit"], 6);
-    assert!(movers.json["gainers"].is_array());
-    assert!(movers.json["losers"].is_array());
+    assert_eq!(movers.json["gainers"], json!([]));
+    assert_eq!(movers.json["losers"], json!([]));
     assert!(movers.json["revision"].as_u64().is_some());
-    let limited = get(&app, "/api/market/movers?limit=3", None).await;
+
+    // Seed deterministic 24h candles on four SKUs (two gainers, two losers).
+    {
+        let mut world = state.world.lock().await;
+        let tick_ms = world.rules.tick_ms.max(1);
+        let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let now_ms = world.world_time_ms;
+        let skus: Vec<String> = world.catalog.skus.keys().take(4).cloned().collect();
+        let closes = [1_300_i64, 1_200, 700, 800];
+        for (sku, close) in skus.iter().zip(closes) {
+            let market = world.market.ensure_state(sku).expect("state");
+            market.last_price_cents = Some(close);
+            market.candles = vec![engine::market::Candle {
+                tick,
+                start_ms: now_ms,
+                open_cents: 1_000,
+                high_cents: 1_000.max(close),
+                low_cents: 1_000.min(close),
+                close_cents: close,
+                volume_qty: 5,
+                volume_gross_cents: close.saturating_mul(5),
+                trades: 1,
+            }];
+        }
+    }
+    let limited = get(&app, "/api/market/movers?limit=2", None).await;
     assert_eq!(limited.status, StatusCode::OK);
-    assert_eq!(limited.json["limit"], 3);
+    assert_eq!(limited.json["limit"], 2);
+    let gainers = limited.json["gainers"].as_array().expect("gainers");
+    assert_eq!(gainers.len(), 2);
+    assert_eq!(gainers[0]["change_24h_bps"], 3_000);
+    assert_eq!(gainers[1]["change_24h_bps"], 2_000);
+    for row in gainers {
+        for field in [
+            "sku",
+            "name",
+            "category",
+            "rarity",
+            "image",
+            "price_cents",
+            "fvm_cents",
+            "reference_price_cents",
+            "change_24h_bps",
+            "volume_24h_qty",
+            "sparkline",
+        ] {
+            assert!(!row[field].is_null(), "mover missing field `{field}`");
+        }
+        assert_eq!(row["price_cents"], row["last_price_cents"]);
+        assert_eq!(row["volume_24h_qty"], 5);
+    }
+    let losers = limited.json["losers"].as_array().expect("losers");
+    assert_eq!(losers.len(), 2);
+    assert_eq!(losers[0]["change_24h_bps"], -3_000);
+    assert_eq!(losers[1]["change_24h_bps"], -2_000);
     let bad = get(&app, "/api/market/movers?limit=abc", None).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.json["error"]["code"], "invalid_request");
@@ -187,6 +240,70 @@ async fn notification_read_state_persists_is_profile_scoped_and_marks_all() {
     assert_eq!(all.status, StatusCode::OK);
     assert_eq!(all.json["marked_read"], 0);
     assert_eq!(all.json["unread_count"], 0);
+    // Already-read notifications keep their original read_at_ms.
+    let read_at_before = get(&app, "/api/me", Some(&cookie)).await.json["recent_notifications"][0]
+        ["read_at_ms"]
+        .clone();
+    let remark = post(
+        &app,
+        "/api/me/notifications/read",
+        Some(&cookie),
+        json!({"ids": [alice_ids[0]]}),
+    )
+    .await;
+    assert_eq!(remark.json["marked_read"], 0);
+    let read_at_after =
+        get(&app, "/api/me", Some(&cookie)).await.json["recent_notifications"][0]["read_at_ms"]
+            .clone();
+    assert_eq!(read_at_before, read_at_after);
+    // all=true ignores ids entirely (including lists larger than 100).
+    {
+        let mut world = state.world.lock().await;
+        world
+            .profile_mut(&alice)
+            .expect("alice")
+            .push_notification(3_000, 3_000, "test", "Three", "Third");
+    }
+    let many_ids: Vec<u64> = (1..=101).collect();
+    let all_with_ids = post(
+        &app,
+        "/api/me/notifications/read",
+        Some(&cookie),
+        json!({"all": true, "ids": many_ids}),
+    )
+    .await;
+    assert_eq!(all_with_ids.status, StatusCode::OK);
+    assert_eq!(all_with_ids.json["marked_read"], 1);
+    // Single route: unknown id is 200 marked_read 0; non-numeric is JSON 400.
+    let unknown = post(
+        &app,
+        "/api/me/notifications/999999/read",
+        Some(&cookie),
+        json!({}),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::OK);
+    assert_eq!(unknown.json["marked_read"], 0);
+    assert!(unknown.json["revision"].as_u64().is_some());
+    let non_numeric = post(
+        &app,
+        "/api/me/notifications/abc/read",
+        Some(&cookie),
+        json!({}),
+    )
+    .await;
+    assert_eq!(non_numeric.status, StatusCode::BAD_REQUEST);
+    assert_eq!(non_numeric.json["error"]["code"], "invalid_request");
+    // ids-only bound still enforced when all=false.
+    let too_many = post(
+        &app,
+        "/api/me/notifications/read",
+        Some(&cookie),
+        json!({"ids": many_ids}),
+    )
+    .await;
+    assert_eq!(too_many.status, StatusCode::BAD_REQUEST);
+    assert_eq!(too_many.json["error"]["code"], "invalid_request");
 }
 
 #[tokio::test]
@@ -230,4 +347,112 @@ async fn portfolio_history_records_initial_and_day_boundaries_and_me_pnl() {
     let bad = get(&app, "/api/portfolio/history?limit=abc", Some(&cookie)).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.json["error"]["code"], "invalid_request");
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn live_portfolio_and_me_marks_follow_market_moves_and_history_sample() {
+    let (app, state) = test_app(34).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let sku = "skin-24736fc09703_fn_normal";
+    {
+        let mut world = state.world.lock().await;
+        let float_micro = world
+            .catalog
+            .sku(sku)
+            .and_then(|meta| meta.min_float_micro)
+            .unwrap_or(50_000);
+        world
+            .mint_instance(
+                &alice,
+                sku,
+                float_micro,
+                None,
+                None,
+                1_000,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint");
+    }
+    let initial_me = get(&app, "/api/me", Some(&cookie)).await;
+    assert_eq!(initial_me.status, StatusCode::OK);
+    let initial_inv = initial_me.json["inventory_fvm_cents"]
+        .as_i64()
+        .expect("inventory");
+    assert!(initial_inv > 0);
+    assert_eq!(initial_me.json["unrealized_pnl_cents"], initial_inv - 1_000);
+    let initial_net_worth = initial_me.json["net_worth_cents"]
+        .as_i64()
+        .expect("net worth");
+
+    // Market move with no profile action; cached profile mark stays stale.
+    let (moved_live, cached_mark) = {
+        let mut world = state.world.lock().await;
+        let _ = world.apply_reference_shock(sku, 5_000).expect("shock");
+        world.advance_ticks(1);
+        let live = world.live_inventory_fvm_cents(&alice);
+        let cached = world.profile(&alice).expect("profile").inventory_fvm_cents;
+        (live, cached)
+    };
+    assert_ne!(moved_live, initial_inv);
+    assert_eq!(cached_mark, 0, "cached mark is not refreshed by tick");
+    let me_after = get(&app, "/api/me", Some(&cookie)).await;
+    assert_eq!(me_after.json["inventory_fvm_cents"], moved_live);
+    assert_eq!(me_after.json["unrealized_pnl_cents"], moved_live - 1_000);
+    assert_ne!(me_after.json["net_worth_cents"], json!(initial_net_worth));
+    let portfolio_before = get(&app, "/api/portfolio/history", Some(&cookie)).await;
+    assert_eq!(portfolio_before.json["inventory_value_cents"], moved_live);
+    assert_eq!(
+        portfolio_before.json["unrealized_pnl_cents"],
+        moved_live - 1_000
+    );
+
+    // Day boundary records the live marks into the history sample.
+    {
+        let mut world = state.world.lock().await;
+        let next_day = world.world_time_ms + 86_400_000;
+        world.world_time_ms = next_day;
+        world.on_day_boundary(next_day);
+    }
+    let history = get(&app, "/api/portfolio/history", Some(&cookie)).await;
+    assert_eq!(history.status, StatusCode::OK);
+    let items = history.json["items"].as_array().expect("items");
+    assert!(
+        items.len() >= 2,
+        "history should contain initial and day-boundary samples"
+    );
+    let latest = items.last().expect("latest");
+    assert_eq!(latest["inventory_value_cents"], moved_live);
+    assert_eq!(latest["market_balance_cents"], 35_000);
+    assert_ne!(
+        latest["net_worth_cents"], items[0]["net_worth_cents"],
+        "day sample must reflect mark movement"
+    );
+    assert_eq!(latest["net_worth_cents"], me_after.json["net_worth_cents"]);
+}
+
+#[tokio::test]
+async fn operator_world_summary_projects_idle_offline_time() {
+    let (app, state) = test_app(35).await;
+    let base = {
+        let mut world = state.world.lock().await;
+        world.last_clock_real_ms -= 60_000;
+        world.world_time_ms
+    };
+    let good = bearer(common::OPERATOR_KEY);
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/operator/world",
+        &[("Authorization", good.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let projected = response.json["world_time_ms"].as_i64().expect("time");
+    assert!(projected >= base + 60_000);
+    assert_eq!(state.world.lock().await.world_time_ms, base);
 }

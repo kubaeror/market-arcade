@@ -61,9 +61,10 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   `recent_trades_limit` 100, `tape_history_entries` 5000 (bounded Global Tape
   retention), `iceberg_default_tip_bps` 2000 (20% default visible tip),
   `iceberg_min_tip_qty` 1. `promos` summarizes promotion scheduling:
-  `max_concurrent` 3, `duration_range_ms` [6h, 24h] inclusive roll bounds,
-  `stock_limit_range` [1, 10] units, `min_discount_bps` 1500 and
-  `clearance_discount_bps` 3000. `vault.pricing` summarizes Vault quote
+  `max_concurrent` 6, `duration_range_ms` [3600000, 259200000] ms (1h–72h)
+  inclusive roll bounds, `stock_limit_range` [5, 200] units,
+  `min_discount_bps` 1000 and `clearance_discount_bps` 2500.
+  `vault.pricing` summarizes Vault quote
   pressure terms: `supply_pressure_max_bps` 3000,
   `demand_pressure_max_bps` 4000, `volatility_premium_max_bps` 2500,
   `min_sale_cents` 1 and `min_buyback_cents` 1.

@@ -114,7 +114,12 @@ Snapshot save/load and tick performance are measured in release mode by
    least `revision` plus their result; lists return `{ items, total, ... }`.
 5. Read models (`views.rs`, domain view modules in engine) compute derived
    summaries (net worth, balances, summaries, catalog joins) without mutating
-   world state.
+   world state. Cleanup Batch A adds public catalog facets/top movers
+   (`/api/market/facets`, `/api/market/movers`), server-persisted per-profile
+   notification read state (`/api/me/notifications/read`,
+   `/api/me/notifications/{id}/read`) and bounded live-marked portfolio history
+   (`/api/portfolio/history`, samples at creation and each day boundary; live
+   inventory/prediction marks used by `/api/me` and portfolio reads).
 
 ### Sessions, clock and offline catch-up
 

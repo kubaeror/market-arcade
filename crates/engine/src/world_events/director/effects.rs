@@ -6,6 +6,7 @@ use crate::mib::MibSignal;
 use crate::world::World;
 
 mod effects_kinds;
+mod effects_market;
 
 impl World {
     #[allow(clippy::too_many_lines)]

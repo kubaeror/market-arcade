@@ -502,3 +502,126 @@ fn portfolio_history_is_bounded_and_records_day_boundaries() {
         Err(WorldError::ProfileNotFound)
     ));
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn live_marks_and_portfolio_history_reflect_market_moves_without_profile_actions() {
+    use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRequest};
+
+    let mut world = new_world_at(T0);
+    let profile = create(&mut world, "Marks", Difficulty::Standard, T0);
+    let sku = "skin-24736fc09703_fn_normal";
+    let float_micro = world
+        .catalog
+        .sku(sku)
+        .and_then(|meta| meta.min_float_micro)
+        .unwrap_or(50_000);
+    world
+        .mint_instance(
+            &profile,
+            sku,
+            float_micro,
+            None,
+            None,
+            1_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint");
+    let initial_live = world.live_inventory_fvm_cents(&profile);
+    assert!(initial_live > 0);
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .inventory_fvm_cents,
+        0,
+        "cached profile mark starts stale until an action/offline report"
+    );
+    assert_eq!(
+        world.live_unrealized_pnl_cents(&profile),
+        Some(initial_live - 1_000)
+    );
+
+    // Prediction marks are live too.
+    world.ensure_prediction_markets(T0);
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| market.status == PredictionMarketStatus::Open)
+        .expect("open prediction")
+        .id
+        .clone();
+    world
+        .execute_prediction_trade(
+            &profile,
+            &PredictionTradeRequest {
+                market_id: market_id.clone(),
+                side: OutcomeSide::Yes.as_str().to_string(),
+                action: "buy".to_string(),
+                amount_cents: Some(500),
+                ..PredictionTradeRequest::default()
+            },
+            T0,
+        )
+        .expect("prediction buy");
+    let pred_before = world.live_prediction_value_cents(&profile);
+    assert!(pred_before > 0);
+    {
+        let market = world
+            .predictions
+            .markets
+            .get_mut(&market_id)
+            .expect("market");
+        market.price_yes_cents = (market.price_yes_cents + 15).min(95);
+    }
+    let pred_after = world.live_prediction_value_cents(&profile);
+    assert_ne!(pred_after, pred_before, "prediction mark must move live");
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .prediction_value_cents,
+        pred_before,
+        "cached prediction mark did not refresh on the manual price move"
+    );
+
+    // Market move with no profile action: reference shock + tick.
+    world.apply_reference_shock(sku, 5_000).expect("shock");
+    world.advance_ticks(1);
+    let moved_live = world.live_inventory_fvm_cents(&profile);
+    assert_ne!(
+        moved_live, initial_live,
+        "live inventory FVM must follow market marks"
+    );
+    let live_net_worth = world
+        .live_profile_net_worth_cents(&profile)
+        .expect("live net worth");
+    let live_unrealized = world.live_unrealized_pnl_cents(&profile).unwrap();
+    assert_eq!(live_unrealized, moved_live - 1_000);
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .inventory_fvm_cents,
+        0,
+        "cached profile mark remains stale while live valuation moved"
+    );
+
+    // Day boundary sample uses live marks.
+    let next_day = world.world_time_ms + 86_400_000;
+    world.world_time_ms = next_day;
+    world.on_day_boundary(next_day);
+    let history = world.portfolio_history(&profile, 90).unwrap();
+    let latest = history.last().expect("history sample");
+    assert_eq!(latest.world_time_ms, next_day);
+    assert_eq!(latest.inventory_value_cents, moved_live);
+    assert_eq!(latest.prediction_value_cents, pred_after);
+    assert_eq!(latest.net_worth_cents, live_net_worth);
+    assert!(
+        latest.net_worth_cents > history[0].net_worth_cents,
+        "sample must show non-zero movement after marks rose"
+    );
+}

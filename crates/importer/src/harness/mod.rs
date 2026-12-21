@@ -91,6 +91,10 @@ pub struct AgentMetrics {
     pub credit_liquidations: u64,
     /// Open loans at end.
     pub credit_open_loans: usize,
+    /// Whether the scripted profile fully repaid its loan during the run.
+    pub credit_repaid: bool,
+    /// Explicit external inflow injected as the harness collateral fixture.
+    pub injected_external_inflow_cents: i64,
     /// Active bots at end.
     pub bot_active: usize,
     /// Cumulative bot bankruptcies.
@@ -197,12 +201,14 @@ impl HarnessReport {
                 m.prediction_volume_cents, m.prediction_trades, m.prediction_resolved
             );
             println!(
-                "  credit_util_peak_bps={} credit_util_end_bps={} outstanding_peak_cents={} liquidations={} open_loans={}",
+                "  credit_util_peak_bps={} credit_util_end_bps={} outstanding_peak_cents={} liquidations={} open_loans={} repaid={} injected_external_cents={}",
                 m.credit_utilization_peak_bps,
                 m.credit_utilization_end_bps,
                 m.credit_outstanding_peak_cents,
                 m.credit_liquidations,
-                m.credit_open_loans
+                m.credit_open_loans,
+                m.credit_repaid,
+                m.injected_external_inflow_cents
             );
             println!(
                 "  bots_active={} bankruptcies={} actions={} coverage_bps={}",

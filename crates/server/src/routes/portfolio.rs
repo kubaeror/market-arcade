@@ -34,9 +34,8 @@ async fn history(
         .map_err(ApiError::from)?;
     let realized_profit_cents = world.profile_realized_pnl_cents(&profile.id);
     let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
-    let unrealized_pnl_cents = profile
-        .inventory_fvm_cents
-        .saturating_sub(inventory_cost_basis_cents);
+    let live_inventory_fvm_cents = world.live_inventory_fvm_cents(&profile.id);
+    let unrealized_pnl_cents = live_inventory_fvm_cents.saturating_sub(inventory_cost_basis_cents);
     Ok(Json(PortfolioHistoryResponse {
         profile_id: profile.id.clone(),
         count: items.len(),
@@ -44,6 +43,7 @@ async fn history(
         limit,
         realized_profit_cents,
         inventory_cost_basis_cents,
+        inventory_value_cents: live_inventory_fvm_cents,
         unrealized_pnl_cents,
         revision: world.revision,
         world_time_ms: world.world_time_ms,

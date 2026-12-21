@@ -123,6 +123,15 @@ async fn contacts_are_public_directory_with_profile_trust_and_inbox() {
     .await;
     assert_eq!(read.status, StatusCode::OK);
     assert_eq!(read.json["marked"], true);
+    let bad_message_id = post(
+        &app,
+        "/api/contacts/mina_park/messages/not-a-number/read",
+        &cookie,
+        json!({}),
+    )
+    .await;
+    assert_eq!(bad_message_id.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_message_id.json["error"]["code"], "invalid_request");
     let unauth = post(&app, "/api/armory/passes", "", json!({})).await;
     assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
 }

@@ -17,6 +17,8 @@ pub struct PortfolioHistoryResponse {
     pub realized_profit_cents: i64,
     /// Current inventory cost basis in cents.
     pub inventory_cost_basis_cents: i64,
+    /// Live inventory FVM value in cents.
+    pub inventory_value_cents: i64,
     /// Current unrealized inventory P&L in cents.
     pub unrealized_pnl_cents: i64,
     /// World revision.

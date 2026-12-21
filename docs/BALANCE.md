@@ -44,56 +44,58 @@ that Quiet settlements append no public tape entries.
 ### Long run — release, seed 730, 14 game days / 4 032 ticks
 
 Command: `cargo run --release -p importer -- harness --long --data-dir data`
-(cleanup Batch A re-run: total wall time 60.7 s including all three
-difficulties and stress scenarios; the `sim_ms` column is per-difficulty
+(cleanup Batch A fix-round-1 re-run: total wall time 79.9 s including all
+three difficulties and stress scenarios; the `sim_ms` column is per-difficulty
 engine time, which is not directly comparable to the release performance
 benchmark below because the scripted actions and snapshot collection add
 per-chunk overhead).
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 18 619 | 20 046 | 21 021 |
-| `catchup_7d_est_ms` (from throughput) | 9 309 | 10 023 | 10 510 |
-| `snapshot_bytes` | 9 536 401 | 9 681 719 | 9 816 103 |
+| `sim_ms` | 26 216 | 26 565 | 25 253 |
+| `catchup_7d_est_ms` (from throughput) | 13 108 | 13 282 | 12 626 |
+| `snapshot_bytes` | 9 516 747 | 9 672 342 | 9 826 194 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
-| `realized_profit_cents` (scripted profile) | -240 | -324 | -453 |
-| `net_worth_cents` (scripted profile) | 267 346 | 153 122 | 102 484 |
-| `quiet_deals` / `quiet_leaks` | 4 / 0 | 3 / 0 | 3 / 0 |
-| `quiet_volume_cents` / `quiet_share_bps` | 114 692 / 250 | 52 051 / 194 | 28 376 / 102 |
+| `realized_profit_cents` (scripted profile) | -240 | -324 | -413 |
+| `net_worth_cents` (scripted profile, bankroll excluding injected fixture) | 193 862 | 66 930 | 12 705 |
+| `quiet_deals` / `quiet_leaks` | 3 / 0 | 3 / 0 | 3 / 0 |
+| `quiet_volume_cents` / `quiet_share_bps` | 1 577 / 4 | 1 564 / 6 | 1 571 / 6 |
 | `armory_passes_bought` / `armory_redemptions` | 26 / 2 | 36 / 2 | 36 / 2 |
-| `armory_theme_fvm_change_bps` | -291 | -233 | -291 |
-| `lots_created` / `lots_settled` / `lot_clearing_bps` | 205 / 165 / 8 048 | 214 / 188 / 8 785 | 215 / 207 / 9 627 |
-| `prediction_volume_cents` | 3 195 384 | 4 635 099 | 6 195 992 |
+| `armory_theme_fvm_change_bps` | -233 | -233 | -291 |
+| `lots_created` / `lots_settled` / `lot_clearing_bps` | 203 / 192 / 9 458 | 214 / 206 / 9 626 | 212 / 206 / 9 716 |
+| `prediction_volume_cents` | 3 195 384 | 4 635 099 | 6 196 592 |
 | `prediction_trades` / `prediction_resolved` | 746 / 11 | 988 / 11 | 1 000 / 11 |
-| `credit_utilization_peak_bps` / `credit_utilization_end_bps` | 2 / 2 | 2 / 2 | 2 / 2 |
-| `credit_outstanding_peak_cents` | 22 908 | 22 908 | 22 908 |
-| `credit_liquidations` / `credit_open_loans` | 0 / 1 | 0 / 1 | 0 / 1 |
-| `bots_active` / `bot_bankruptcies` / `bot_actions` | 28 / 0 / 2 165 | 34 / 0 / 2 396 | 39 / 0 / 2 718 |
-| `bot_coverage_bps` (two-sided among quoted open books) | 1 690 | 2 105 | 2 000 |
-| `vault_full_episodes` / `vault_non_open_samples` | 0 / 3 468 | 0 / 4 153 | 0 / 3 145 |
-| `league_rows` / `league_score_range_cents` | 20 / 313 932 | 24 / 236 586 | 24 / 214 839 |
-| `league_profile_score_cents` | 0 | -1 | -1 |
+| `credit_utilization_peak_bps` / `credit_utilization_end_bps` | 1 / 0 | 1 / 0 | 1 / 0 |
+| `credit_outstanding_peak_cents` | 11 454 | 11 454 | 11 454 |
+| `credit_liquidations` / `credit_open_loans` / `credit_repaid` | 0 / 0 / true | 0 / 0 / true | 0 / 0 / true |
+| `injected_external_inflow_cents` (credit fixture) | 49 800 | 49 800 | 49 800 |
+| `bots_active` / `bot_bankruptcies` / `bot_actions` | 28 / 0 / 2 166 | 34 / 0 / 2 441 | 39 / 0 / 2 704 |
+| `bot_coverage_bps` (two-sided among quoted open books) | 1 714 | 2 105 | 2 025 |
+| `vault_full_episodes` / `vault_non_open_samples` | 0 / 3 577 | 0 / 3 858 | 0 / 3 087 |
+| `league_rows` / `league_score_range_cents` | 24 / 1 261 028 | 29 / 236 731 | 29 / 214 869 |
+| `league_profile_score_cents` | 0 | 0 | 0 |
 | `regime` / `active_events` | fear / 1 | fear / 1 | fear / 1 |
-| `news_articles` / `gazette_issues` | 183 / 2 | 143 / 2 | 137 / 2 |
+| `news_articles` / `gazette_issues` | 174 / 2 | 143 / 2 | 131 / 2 |
 
 ### Short CI run — debug, seed 730, 1 game day / 288 ticks
 
 Command: `cargo run -p importer -- harness --data-dir data` (cleanup Batch A
-re-run: total 26.3 s wall time; bounded for CI).
+fix-round-1 re-run: total 26.7 s wall time; bounded for CI).
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 6 638 | 7 203 | 7 375 |
-| `snapshot_bytes` | 6 777 642 | 6 990 306 | 7 036 009 |
+| `sim_ms` | 6 792 | 7 207 | 7 296 |
+| `snapshot_bytes` | 6 775 823 | 6 987 553 | 7 034 103 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
 | `realized_profit_cents` | 17 | 2 | -12 |
-| `net_worth_cents` | 274 715 | 157 210 | 111 971 |
-| `quiet_deals` / `quiet_volume_cents` / `quiet_share_bps` | 2 / 105 568 / 1 866 | 2 / 50 365 / 949 | 2 / 27 321 / 511 |
+| `net_worth_cents` (excluding injected fixture) | 197 892 | 68 433 | 18 444 |
+| `quiet_deals` / `quiet_volume_cents` / `quiet_share_bps` | 1 / 584 / 13 | 1 / 585 / 13 | 1 / 585 / 12 |
 | `armory_passes` / `armory_redemptions` / `theme_fvm_change_bps` | 8 / 2 / -145 | 11 / 2 / -116 | 11 / 2 / -87 |
-| `lots_created` / `lots_settled` | 16 / 12 | 17 / 15 | 16 / 15 |
+| `lots_created` / `lots_settled` | 16 / 13 | 17 / 15 | 17 / 15 |
 | `prediction_volume_cents` / `resolved` | 623 751 / 1 | 857 922 / 1 | 1 153 281 / 1 |
-| `credit_util_peak_bps` / `credit_outstanding_peak_cents` | 2 / 22 908 | 2 / 22 908 | 2 / 22 908 |
-| `bots_active` / `bot_actions` / `bot_coverage_bps` | 28 / 427 / 2 448 | 34 / 471 / 2 666 | 39 / 499 / 2 580 |
+| `credit_util_peak_bps` / `end_bps` / `outstanding_peak_cents` | 1 / 0 / 11 454 | 1 / 0 / 11 454 | 1 / 0 / 11 454 |
+| `credit_open_loans` / `credit_repaid` / `injected_external_cents` | 0 / true / 49 800 | 0 / true / 49 800 | 0 / true / 49 800 |
+| `bots_active` / `bot_actions` / `bot_coverage_bps` | 28 / 427 / 2 448 | 34 / 471 / 2 666 | 39 / 500 / 2 580 |
 | `league_rows` | 24 | 27 | 27 |
 | `news_articles` | 26 | 22 | 18 |
 
@@ -132,18 +134,21 @@ with a larger `--days` window.
   another venue buyer. The marker is `#[serde(default)]` for older snapshots.
   Details and ruling: `docs/API.md` "Buyback promo-purchase guard" and ledger
   R14.
-- **Quiet Desk observations (cleanup Batch A fixture depth).** The harness now
-  raises the mark of the chosen Quiet indication SKU to a balance-bounded
-  meaningful level (60% of Vault Balance, 10–500 USD) before executing, so the
-  4% cut is material and the short/long runs report non-zero
-  `quiet_volume_cents` and `quiet_share_bps` (short 105 568/50 365/27 321¢,
-  1 866/949/511 bps; long 114 692/52 051/28 376¢, 250/194/102 bps). Leaks stay
-  0 in the scripted run; deterministic leak tiers, exposure/cooling-off and
-  payout terms are covered by the dedicated leak tests in
-  `crates/engine/tests/quiet_flow.rs` (`quiet_exposure_leak_tiers_deterministic_rng_privacy_and_terms_worsen`),
-  and the raised-mark riskless loop in `crates/engine/tests/riskless_loops.rs`
-  verifies paid = topup + cut, no public tape entries, and that buyback/market
-  disposal cannot exceed the quiet cost.
+- **Quiet Desk observations (cleanup Batch A fix round 1).** The harness never
+  rewrites market valuation fields. It selects the best affordable existing
+  Ask indication with a positive rounded cut from the deterministic Quiet
+  rounds, asserts the original FVM is in a realistic range (1–50 000¢), and
+  executes it unchanged. Because the first indication round's asks are cheap
+  uniques whose cut rounds to 0¢, the scripted profile trades in the next
+  deterministic round (a meaningfully priced stackable ask), producing
+  non-zero volume/share without distorting balance metrics (short 584/585/585¢
+  and 13/13/12 bps; long 1 577/1 564/1 571¢ and 4/6/6 bps). Leaks stay 0 in
+  the scripted run; deterministic leak tiers, exposure/cooling-off and payout
+  terms are covered by `crates/engine/tests/quiet_flow.rs`, and the raised-mark
+  riskless loop in `crates/engine/tests/riskless_loops.rs` verifies paid =
+  topup + cut, no public tape entries, and that buyback/market disposal cannot
+  exceed the quiet cost. A dedicated harness unit test asserts the Quiet
+  fixture does not mutate `market.skus` and yields a positive cut.
 - **Armory observations (cleanup Batch A fixture depth).** The harness seeds a
   realistic daily quest-cap XP grant on the scripted profile's first Armory
   Pass, completing the pass with 40 credits; the scripted agent then redeems
@@ -151,15 +156,21 @@ with a larger `--days` window.
   `armory_redemptions = 2` per difficulty alongside 26–36 passes bought by all
   actors. The current rotation theme FVM moves -145/-116/-87 bps (short) and
   -291/-233/-291 bps (long), confirming redemption→theme-FVM coupling.
-- **Credit observations (cleanup Batch A fixture depth).** The scripted profile
-  buys moderate-priced Vault stacks and also receives a 400-unit key-stack
-  collateral fixture (keys have the lowest 800 bps haircut), then collateralizes
-  it and borrows half its credit limit: `credit_outstanding_peak_cents = 22 908`
-  ($229.08) across all difficulties, giving non-zero utilization of 2 bps of
-  the $1M house budget (peak and end) while the loan stays healthy/open with 0
-  liquidations. Repayment, LTV/grace/liquidation and bad-debt behavior are
-  covered by `crates/engine/tests/credit_flow.rs` and
-  `crates/engine/tests/riskless_loops.rs`.
+- **Credit observations (cleanup Batch A fix round 1).** The scripted profile
+  buys moderate-priced Vault stacks and receives one explicitly documented
+  200-unit key-stack collateral fixture (keys have the lowest 800 bps haircut;
+  basis 49 800¢). The fixture value is booked into the profile's
+  `external_inflow_cents`, reported as `injected_external_inflow_cents` and
+  subtracted from the reported `net_worth_cents` metric so trading net worth is
+  not inflated; league score already excludes external inflows. The profile
+  collateralizes it, borrows half the credit limit (peak outstanding
+  11 454¢, peak utilization 1 bps of the $1M house budget), then fully repays
+  the loan at the 20-hour mark via `repay_credit`; the harness asserts the
+  payoff closes the loan, reduces debt and house outstanding to zero (end
+  utilization 0, open loans 0), and surfaces `credit_repaid` in metrics. A
+  harness unit test covers the borrow→repay lifecycle; LTV/grace/liquidation
+  and bad-debt behavior remain covered by `crates/engine/tests/credit_flow.rs`
+  and `crates/engine/tests/riskless_loops.rs`.
 - **Market/robots/league.** Lots clear at 91–97% over 14 days; predictions
   resolve 11 markets with growing volume by difficulty; active bots 28–39 with
   zero bankruptcies over this 14-day window; two-sided coverage among quoted
@@ -240,10 +251,11 @@ designed, league scores exclude external inflows, and predictions/credit/lots
 remain within their budgets. No `data/content/config.json` or content-pack
 default was changed. The earlier Task 12/18 fixture-depth notes (0¢ Quiet cut,
 58¢ loan utilization 0 bps, 0 scripted Armory redemptions) were resolved in
-cleanup Batch A by deepening the harness fixtures; the re-run metrics above
-reflect non-zero Quiet volume/share, 2 Armory redemptions per difficulty and a
-$229.08 collateral loan (2 bps utilization), with leak, redemption and
-repayment/liquidation behavior also covered by the targeted engine tests. `validate-content` and deterministic `gen-content`
+cleanup Batch A; fix round 1 removed all direct market-price mutation from the
+Quiet harness, booked the collateral fixture as explicit injected external
+inflow, and made the scripted loan actually repay (short/long metrics tables
+above reflect the final deterministic values), with leak, redemption and
+repayment/liquidation behavior also covered by targeted engine tests. `validate-content` and deterministic `gen-content`
 remain byte-identical.
 
 Short CI harness (`cargo run --locked -p importer -- harness --data-dir data`)

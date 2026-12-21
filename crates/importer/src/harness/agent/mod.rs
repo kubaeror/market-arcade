@@ -38,7 +38,7 @@ pub fn run_agent_simulation(
     for _ in 0..chunks {
         let due = processed_ticks;
         if due >= 12 {
-            attempt_credit_and_bundle(&mut world, &mut state);
+            attempt_credit_and_bundle(&mut world, &mut state)?;
         }
         let action_now = world.world_time_ms;
         if due >= 12 && due.is_multiple_of(48) && state.prediction_buys < 12 {
@@ -291,7 +291,9 @@ fn collect_metrics(
         catchup_7d_estimated_ms,
         time_to_first_profit_ticks: state.first_profit_tick,
         realized_profit_cents: realized,
-        net_worth_cents: profile.net_worth_cents(),
+        net_worth_cents: profile
+            .net_worth_cents()
+            .saturating_sub(state.injected_external_inflow_cents),
         quiet_deals,
         quiet_leaks,
         quiet_volume_cents: quiet_volume,
@@ -310,6 +312,8 @@ fn collect_metrics(
         credit_outstanding_peak_cents: state.peak_credit_outstanding,
         credit_liquidations: world.credit.total_liquidations,
         credit_open_loans,
+        credit_repaid: state.credit_repaid,
+        injected_external_inflow_cents: state.injected_external_inflow_cents,
         bot_active: world.bots.active_count(),
         bot_bankruptcies: world.bots.total_bankruptcies,
         bot_actions: world.bots.total_actions,

@@ -100,7 +100,7 @@ impl World {
             net_worth_history: Vec::new(),
         };
         let world_time_ms = self.world_time_ms;
-        profile.record_net_worth_point(world_time_ms, 0);
+        profile.record_net_worth_point(world_time_ms, 0, 0, 0);
         profile.push_journal(now_ms, world_time_ms, "profile_created", "Profile created");
         let profile_id = profile.id.clone();
         self.profiles.push(profile);

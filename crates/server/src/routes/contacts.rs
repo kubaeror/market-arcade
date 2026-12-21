@@ -307,9 +307,15 @@ async fn contact_detail(
 async fn mark_message_read(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path((id, message_id)): Path<(String, u64)>,
+    Path((id, raw_message_id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let contact_id = parse_contact_id(&id)?;
+    let message_id = raw_message_id.trim().parse::<u64>().map_err(|_| {
+        ApiError::bad_request(
+            "invalid_request",
+            format!("message id must be a non-negative integer, got `{raw_message_id}`"),
+        )
+    })?;
     let claims = mutation_claims(&state, &headers)?;
     let (marked, contact, revision, world_time_ms) = {
         let mut world = state.world.lock().await;

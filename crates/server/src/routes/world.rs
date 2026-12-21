@@ -214,8 +214,14 @@ pub async fn mark_notifications_read(
 pub async fn mark_notification_read(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path(id): Path<u64>,
+    Path(raw_id): Path<String>,
 ) -> Result<Json<MarkNotificationsReadResponse>, ApiError> {
+    let id = raw_id.trim().parse::<u64>().map_err(|_| {
+        ApiError::bad_request(
+            "invalid_request",
+            format!("notification id must be a non-negative integer, got `{raw_id}`"),
+        )
+    })?;
     mark_read_inner(&state, &headers, false, &[id]).await
 }
 
@@ -225,17 +231,19 @@ async fn mark_read_inner(
     all: bool,
     ids: &[u64],
 ) -> Result<Json<MarkNotificationsReadResponse>, ApiError> {
-    if !all && ids.is_empty() {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "provide `ids` or set `all: true`",
-        ));
-    }
-    if ids.len() > 100 {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "at most 100 notification ids may be marked per request",
-        ));
+    if !all {
+        if ids.is_empty() {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "provide `ids` or set `all: true`",
+            ));
+        }
+        if ids.len() > 100 {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "at most 100 notification ids may be marked per request",
+            ));
+        }
     }
     let claims = crate::routes::market::mutation_claims(state, headers)?;
     let now = now_ms();

@@ -1,13 +1,15 @@
 use super::{
     ArmoryRules, BTreeMap, BotRules, BuybackStepDown, COMMITTED_GENERATED_AT,
-    CONTENT_SCHEMA_VERSION, CONTENT_VERSION, CapitalTier, CategoryCap, Clock, Config,
-    ContainerCraftRules, ContentEnvelope, CraftingRules, CreditRules, DifficultyProfile,
-    ExposureRules, FeeRules, FeeTier, FvmRules, HouseTreasury, InitialStock, IntakeQuota,
-    IntakeStates, LeagueDivisionConfig, LeagueRules, LeakRules, LockerDef, LockerRules, Locks,
+    CONTENT_SCHEMA_VERSION, CONTENT_VERSION, CategoryCap, Clock, Config, ContainerCraftRules,
+    ContentEnvelope, CraftingRules, CreditRules, ExposureRules, FeeRules, FvmRules, HouseTreasury,
+    InitialStock, IntakeQuota, IntakeStates, LeagueRules, LeakRules, LockerDef, LockerRules, Locks,
     LotHouseRules, MarketRules, PredictionRules, PromoDefaults, ProvenanceRules, QuietDepth,
     QuietDeskRules, ReferenceValuationRules, RiskCaps, Session, StickerCraftRules, TapeImpactRules,
     TradeUpRules, UniquePricingRules, Units, ValuationRules, VaultIntake, VaultPricing, VaultRules,
 };
+
+#[path = "config_helpers.rs"]
+mod config_helpers;
 
 /// Builds the committed config content envelope.
 #[must_use]
@@ -105,9 +107,9 @@ pub fn build() -> ContentEnvelope<Config> {
                 },
             },
             difficulty: BTreeMap::from([
-                (difficulty("casual", "Casual", "Gentler bots, bigger intake, deeper promos; 1.25x quest cash.")),
-                (difficulty("standard", "Standard", "The balanced baseline; 1.0x on every multiplier.")),
-                (difficulty("hardcore", "Hardcore", "Aggressive bots, tighter intake and volatility; 0.8x quest cash.")),
+                (config_helpers::difficulty("casual", "Casual", "Gentler bots, bigger intake, deeper promos; 1.25x quest cash.")),
+                (config_helpers::difficulty("standard", "Standard", "The balanced baseline; 1.0x on every multiplier.")),
+                (config_helpers::difficulty("hardcore", "Hardcore", "Aggressive bots, tighter intake and volatility; 0.8x quest cash.")),
             ]),
             vault: VaultRules {
                 min_buyback_margin_bps: 300,
@@ -291,12 +293,12 @@ pub fn build() -> ContentEnvelope<Config> {
                     "achieved_earlier".to_owned(),
                 ],
                 divisions: vec![
-                    division("bronze", 1),
-                    division("silver", 2),
-                    division("gold", 3),
-                    division("platinum", 4),
-                    division("diamond", 5),
-                    division("vault_elite", 6),
+                    config_helpers::division("bronze", 1),
+                    config_helpers::division("silver", 2),
+                    config_helpers::division("gold", 3),
+                    config_helpers::division("platinum", 4),
+                    config_helpers::division("diamond", 5),
+                    config_helpers::division("vault_elite", 6),
                 ],
             },
             provenance: ProvenanceRules {
@@ -350,22 +352,22 @@ pub fn build() -> ContentEnvelope<Config> {
                 counts: BTreeMap::from([
                     (
                         "casual".to_owned(),
-                        counts(3, 4, 2, 4, 2, 4, 3),
+                        config_helpers::counts(3, 4, 2, 4, 2, 4, 3),
                     ),
                     (
                         "standard".to_owned(),
-                        counts(4, 5, 3, 4, 3, 5, 4),
+                        config_helpers::counts(4, 5, 3, 4, 3, 5, 4),
                     ),
                     (
                         "hardcore".to_owned(),
-                        counts(4, 6, 4, 4, 4, 6, 5),
+                        config_helpers::counts(4, 6, 4, 4, 4, 6, 5),
                     ),
                 ]),
                 capital_tiers: vec![
-                    capital_tier(1, 200_000, 500_000),
-                    capital_tier(2, 500_000, 1_500_000),
-                    capital_tier(3, 1_500_000, 5_000_000),
-                    capital_tier(4, 5_000_000, 20_000_000),
+                    config_helpers::capital_tier(1, 200_000, 500_000),
+                    config_helpers::capital_tier(2, 500_000, 1_500_000),
+                    config_helpers::capital_tier(3, 1_500_000, 5_000_000),
+                    config_helpers::capital_tier(4, 5_000_000, 20_000_000),
                 ],
             },
             fees: FeeRules {
@@ -423,124 +425,6 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("valuation".to_owned(), "Simulated Steam reference drift/mean reversion, per-print tape impact weights/caps by venue and liquidity proxy, and FVM blend weights/bounds.".to_owned()),
             ]),
         },
-    }
-}
-
-fn difficulty(id: &str, name: &str, description: &str) -> (String, DifficultyProfile) {
-    let profile = match id {
-        "casual" => DifficultyProfile {
-            name: name.to_owned(),
-            description: description.to_owned(),
-            starting_market_cents: 100_000,
-            starting_vault_cents: 100_000,
-            seller_fee_tiers: vec![FeeTier {
-                below_gross_cents: None,
-                rate_bps: 300,
-            }],
-            vault_base_markup_bps: 1_000,
-            vault_base_buyback_margin_bps: 1_200,
-            bot_activity_multiplier_micro: 750_000,
-            volatility_multiplier_micro: 750_000,
-            event_frequency_multiplier_micro: 750_000,
-            promo_discount_range_bps: vec![3_000, 5_000],
-            promo_stock_multiplier_micro: 1_500_000,
-            quest_cash_reward_multiplier_micro: 1_250_000,
-            trust_threshold_multiplier_micro: 800_000,
-            intake_capacity_multiplier_micro: 1_250_000,
-        },
-        "hardcore" => DifficultyProfile {
-            name: name.to_owned(),
-            description: description.to_owned(),
-            starting_market_cents: 10_000,
-            starting_vault_cents: 10_000,
-            seller_fee_tiers: vec![
-                FeeTier {
-                    below_gross_cents: Some(100_000),
-                    rate_bps: 700,
-                },
-                FeeTier {
-                    below_gross_cents: None,
-                    rate_bps: 400,
-                },
-            ],
-            vault_base_markup_bps: 2_200,
-            vault_base_buyback_margin_bps: 2_500,
-            bot_activity_multiplier_micro: 1_250_000,
-            volatility_multiplier_micro: 1_350_000,
-            event_frequency_multiplier_micro: 1_350_000,
-            promo_discount_range_bps: vec![1_000, 3_500],
-            promo_stock_multiplier_micro: 800_000,
-            quest_cash_reward_multiplier_micro: 800_000,
-            trust_threshold_multiplier_micro: 1_200_000,
-            intake_capacity_multiplier_micro: 800_000,
-        },
-        _ => DifficultyProfile {
-            name: name.to_owned(),
-            description: description.to_owned(),
-            starting_market_cents: 35_000,
-            starting_vault_cents: 35_000,
-            seller_fee_tiers: vec![
-                FeeTier {
-                    below_gross_cents: Some(100_000),
-                    rate_bps: 500,
-                },
-                FeeTier {
-                    below_gross_cents: None,
-                    rate_bps: 300,
-                },
-            ],
-            vault_base_markup_bps: 1_600,
-            vault_base_buyback_margin_bps: 1_800,
-            bot_activity_multiplier_micro: 1_000_000,
-            volatility_multiplier_micro: 1_000_000,
-            event_frequency_multiplier_micro: 1_000_000,
-            promo_discount_range_bps: vec![1_500, 4_500],
-            promo_stock_multiplier_micro: 1_000_000,
-            quest_cash_reward_multiplier_micro: 1_000_000,
-            trust_threshold_multiplier_micro: 1_000_000,
-            intake_capacity_multiplier_micro: 1_000_000,
-        },
-    };
-    (id.to_owned(), profile)
-}
-
-fn division(id: &str, order: u8) -> LeagueDivisionConfig {
-    LeagueDivisionConfig {
-        id: id.to_owned(),
-        order,
-    }
-}
-
-fn counts(
-    market_maker: u8,
-    flipper: u8,
-    sniper: u8,
-    collector: u8,
-    whale: u8,
-    unboxer: u8,
-    casual: u8,
-) -> BTreeMap<String, u8> {
-    BTreeMap::from([
-        ("market_maker".to_owned(), market_maker),
-        ("flipper".to_owned(), flipper),
-        ("sniper".to_owned(), sniper),
-        ("collector_fund".to_owned(), collector),
-        ("whale".to_owned(), whale),
-        ("unboxer_alchemist".to_owned(), unboxer),
-        ("casual_cohort".to_owned(), casual),
-    ])
-}
-
-fn capital_tier(tier: u8, min_cents: i64, max_cents: i64) -> CapitalTier {
-    CapitalTier {
-        tier,
-        min_cents,
-        max_cents,
-        difficulty_multiplier_micro: BTreeMap::from([
-            ("casual".to_owned(), 750_000),
-            ("standard".to_owned(), 1_000_000),
-            ("hardcore".to_owned(), 1_350_000),
-        ]),
     }
 }
 

@@ -51,7 +51,7 @@ pub fn snapshot_fingerprint(value: &Value) -> Result<u64, serde_json::Error> {
     Ok(hash)
 }
 
-fn persistence_failed(message: impl std::fmt::Display) -> ApiError {
+fn persistence_error(message: impl std::fmt::Display) -> ApiError {
     ApiError::internal(format!("persistence failed: {message}"))
 }
 
@@ -111,8 +111,8 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// Returns a structured `500 persistence_failed` error when the snapshot
-    /// cannot be serialized or written.
+    /// Returns a generic `500 internal_error` error when the snapshot cannot
+    /// be serialized or written (detail logged server-side).
     pub async fn persist_world(&self) -> Result<u64, ApiError> {
         let _guard = self.save_lock.lock().await;
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
@@ -121,9 +121,9 @@ impl AppState {
             let mut world = self.world.lock().await;
             let mut value = world
                 .to_snapshot_value()
-                .map_err(|err| persistence_failed(err.to_string()))?;
+                .map_err(|err| persistence_error(err.to_string()))?;
             let current_fingerprint =
-                snapshot_fingerprint(&value).map_err(|err| persistence_failed(err.to_string()))?;
+                snapshot_fingerprint(&value).map_err(|err| persistence_error(err.to_string()))?;
             if world.revision <= last_revision && last_fingerprint == Some(current_fingerprint) {
                 return Ok(world.revision);
             }
@@ -131,18 +131,18 @@ impl AppState {
                 world.bump_revision_for_persistence(last_revision);
                 value = world
                     .to_snapshot_value()
-                    .map_err(|err| persistence_failed(err.to_string()))?;
+                    .map_err(|err| persistence_error(err.to_string()))?;
             }
             let fingerprint =
-                snapshot_fingerprint(&value).map_err(|err| persistence_failed(err.to_string()))?;
+                snapshot_fingerprint(&value).map_err(|err| persistence_error(err.to_string()))?;
             let snapshot = StoredWorld::from_world_value(value, now_ms())
-                .map_err(|err| persistence_failed(err.to_string()))?;
+                .map_err(|err| persistence_error(err.to_string()))?;
             (world.revision, fingerprint, snapshot)
         };
         self.store
             .save(snapshot)
             .await
-            .map_err(|err| persistence_failed(err.to_string()))?;
+            .map_err(|err| persistence_error(err.to_string()))?;
         self.last_saved_revision.store(revision, Ordering::SeqCst);
         *self.last_saved_fingerprint.lock().await = Some(fingerprint);
         Ok(revision)
@@ -158,23 +158,23 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// Returns a structured `500 persistence_failed` error when serialization
-    /// or the store fails.
+    /// Returns a generic `500 internal_error` error when serialization or the
+    /// store fails (detail logged server-side).
     pub async fn replace_world(&self, new_world: World) -> Result<u64, ApiError> {
         let _guard = self.save_lock.lock().await;
         let value = new_world
             .to_snapshot_value()
-            .map_err(|err| persistence_failed(err.to_string()))?;
+            .map_err(|err| persistence_error(err.to_string()))?;
         let fingerprint =
-            snapshot_fingerprint(&value).map_err(|err| persistence_failed(err.to_string()))?;
+            snapshot_fingerprint(&value).map_err(|err| persistence_error(err.to_string()))?;
         let snapshot = StoredWorld::from_world_value(value, now_ms())
-            .map_err(|err| persistence_failed(err.to_string()))?;
+            .map_err(|err| persistence_error(err.to_string()))?;
         let revision = snapshot.revision;
         let mut world = self.world.lock().await;
         self.store
             .clear()
             .await
-            .map_err(|err| persistence_failed(err.to_string()))?;
+            .map_err(|err| persistence_error(err.to_string()))?;
         // The stored row is gone from here on. Reset bookkeeping before the
         // save so a failure cannot leave the old higher revision in place and
         // skip later persistence attempts.
@@ -183,7 +183,7 @@ impl AppState {
         self.store
             .save(snapshot)
             .await
-            .map_err(|err| persistence_failed(err.to_string()))?;
+            .map_err(|err| persistence_error(err.to_string()))?;
         *world = new_world;
         self.last_saved_revision.store(revision, Ordering::SeqCst);
         *self.last_saved_fingerprint.lock().await = Some(fingerprint);

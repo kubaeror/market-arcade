@@ -442,8 +442,16 @@ impl Profile {
     }
 
     /// Appends a bounded portfolio net-worth sample, skipping duplicate world
-    /// timestamps and dropping the oldest sample past the cap.
-    pub fn record_net_worth_point(&mut self, world_time_ms: i64, realized_pnl_cents: i64) {
+    /// timestamps and dropping the oldest sample past the cap. The inventory
+    /// and prediction marks are supplied live by the caller so the sample
+    /// never relies on stale cached profile marks.
+    pub fn record_net_worth_point(
+        &mut self,
+        world_time_ms: i64,
+        realized_pnl_cents: i64,
+        inventory_value_cents: i64,
+        prediction_value_cents: i64,
+    ) {
         if self
             .net_worth_history
             .last()
@@ -451,13 +459,24 @@ impl Profile {
         {
             return;
         }
+        let net_worth_cents = [
+            self.balances.market_cents,
+            self.balances.vault_cents,
+            self.escrow.market_cents,
+            self.escrow.vault_cents,
+            inventory_value_cents,
+            prediction_value_cents,
+            self.debt_cents.saturating_neg(),
+        ]
+        .into_iter()
+        .fold(0i64, i64::saturating_add);
         self.net_worth_history.push(NetWorthPoint {
             world_time_ms,
-            net_worth_cents: self.net_worth_cents(),
+            net_worth_cents,
             market_balance_cents: self.balances.market_cents,
             vault_balance_cents: self.balances.vault_cents,
-            inventory_value_cents: self.inventory_fvm_cents,
-            prediction_value_cents: self.prediction_value_cents,
+            inventory_value_cents,
+            prediction_value_cents,
             liabilities_cents: self.debt_cents,
             realized_pnl_cents,
         });

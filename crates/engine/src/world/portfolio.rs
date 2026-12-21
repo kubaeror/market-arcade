@@ -17,6 +17,67 @@ impl crate::world::World {
             .map_or(0, |state| state.stats.realized_profit_cents)
     }
 
+    /// Live integer FVM value of `profile_id`'s owned inventory (pure read,
+    /// uses current market/FVM marks rather than the cached profile field).
+    #[must_use]
+    pub fn live_inventory_fvm_cents(&self, profile_id: &str) -> i64 {
+        let mut total = 0i64;
+        for instance in self
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == profile_id)
+        {
+            total = total.saturating_add(crate::vault::instance_value_cents(self, instance));
+        }
+        for stack in self
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == profile_id && stack.qty > 0)
+        {
+            let unit = crate::vault::stack_unit_value_cents(self, &stack.sku);
+            let qty = i64::try_from(stack.qty).unwrap_or(i64::MAX);
+            total = total.saturating_add(unit.saturating_mul(qty));
+        }
+        total
+    }
+
+    /// Live mark-to-market value of `profile_id`'s open prediction positions.
+    #[must_use]
+    pub fn live_prediction_value_cents(&self, profile_id: &str) -> i64 {
+        self.prediction_position_value_cents(profile_id)
+    }
+
+    /// Live net worth in cents using fresh inventory and prediction marks.
+    #[must_use]
+    pub fn live_profile_net_worth_cents(&self, profile_id: &str) -> Option<i64> {
+        let profile = self.profile(profile_id)?;
+        let inventory = self.live_inventory_fvm_cents(profile_id);
+        let prediction = self.live_prediction_value_cents(profile_id);
+        Some(
+            [
+                profile.balances.market_cents,
+                profile.balances.vault_cents,
+                profile.escrow.market_cents,
+                profile.escrow.vault_cents,
+                inventory,
+                prediction,
+                profile.debt_cents.saturating_neg(),
+            ]
+            .into_iter()
+            .fold(0i64, i64::saturating_add),
+        )
+    }
+
+    /// Live unrealized inventory P&L in cents (fresh inventory FVM − cost basis).
+    #[must_use]
+    pub fn live_unrealized_pnl_cents(&self, profile_id: &str) -> Option<i64> {
+        self.profile(profile_id)?;
+        let inventory = self.live_inventory_fvm_cents(profile_id);
+        Some(inventory.saturating_sub(self.profile_inventory_cost_basis(profile_id)))
+    }
+
     /// Records a bounded net-worth history sample for every non-retired
     /// profile at a game day boundary.
     pub fn record_portfolio_day_history(&mut self, now_ms: i64) {
@@ -28,8 +89,10 @@ impl crate::world::World {
             .collect();
         for profile_id in ids {
             let realized = self.profile_realized_pnl_cents(&profile_id);
+            let inventory = self.live_inventory_fvm_cents(&profile_id);
+            let prediction = self.live_prediction_value_cents(&profile_id);
             if let Some(profile) = self.profile_mut(&profile_id) {
-                profile.record_net_worth_point(now_ms, realized);
+                profile.record_net_worth_point(now_ms, realized, inventory, prediction);
             }
         }
     }

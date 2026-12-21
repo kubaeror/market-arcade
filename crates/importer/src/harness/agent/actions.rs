@@ -22,6 +22,7 @@ use engine::world::{World, initialize_new_world};
 const T0: i64 = 7 * 86_400_000 * 1000;
 pub(super) const CHUNK_TICKS: u64 = 12;
 
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct ScriptProfile {
     pub(super) primary: String,
     pub(super) secondary: String,
@@ -29,6 +30,8 @@ pub(super) struct ScriptProfile {
     pub(super) stack_lot: Option<String>,
     pub(super) credit_attempted: bool,
     pub(super) credit_repay_attempted: bool,
+    pub(super) credit_repaid: bool,
+    pub(super) injected_external_inflow_cents: i64,
     pub(super) bundle_attempted: bool,
     pub(super) prediction_buys: u32,
     pub(super) quiet_deals_target: u32,
@@ -225,50 +228,62 @@ pub(super) fn quiet_buy_indication(world: &mut World, profile: &str, now_ms: i64
         return false;
     };
     let balance = world.profile(profile).map_or(0, |p| p.balances.vault_cents);
+    let mut best: Option<(QuietIndicationRequest, (i64, i64))> = None;
     for indication in indications {
         if indication.side != QuietIndicationSide::Ask || indication.qty_remaining == 0 {
             continue;
         }
+        // Use the existing indication/contrahent pricing as-is (never rewrite
+        // market marks in the harness); verify the mark is in a realistic range.
+        let fvm_cents = world
+            .quote(&indication.sku, Some(profile))
+            .map_or(0, |quote| quote.fvm_cents);
+        assert!(
+            fvm_cents > 0 && fvm_cents <= 50_000,
+            "quiet indication `{}` FVM {fvm_cents} outside realistic range",
+            indication.id
+        );
         let request = QuietIndicationRequest {
             indication_id: indication.id.clone(),
             qty: 1,
             give_instances: Vec::new(),
             give_stacks: Vec::new(),
         };
-        // Seeded indications target cheap variants where the percentage cut
-        // rounds to 0c. Raise the mark (bounded by the profile's balance) so the
-        // harness exercises material Quiet volume and a non-zero cut.
-        let target_mark =
-            (balance.saturating_sub(500).saturating_mul(60) / 100).clamp(1_000, 50_000);
-        if let Ok(state) = world.market.ensure_state(&indication.sku)
-            && state.fvm_cents < target_mark
-        {
-            state.reference_price_cents = target_mark;
-            state.reference_anchor_cents = target_mark;
-            state.fvm_cents = target_mark;
-            state.fvm_tick_start_cents = target_mark;
-        }
         let Ok(preview) = world.preview_quiet_indication(profile, &request) else {
             continue;
         };
-        if preview.profile_required_vault_cents <= 0
+        if preview.cut_cents <= 0
+            || preview.profile_required_vault_cents <= 0
             || preview.profile_required_vault_cents > balance.saturating_sub(500)
         {
             continue;
         }
-        let tape_before = world.tape.entries.len();
-        if world
-            .execute_quiet_indication(profile, &request, now_ms)
-            .is_ok()
-        {
-            // Quiet Ledger privacy invariant: no public tape entry appears.
-            assert_eq!(
-                world.tape.entries.len(),
-                tape_before,
-                "quiet settlement must not append public tape entries"
-            );
-            return true;
+        let score = (preview.receive_fvm_cents, preview.cut_cents);
+        let replace = best
+            .as_ref()
+            .is_none_or(|(existing_request, existing_score)| {
+                let _ = existing_request;
+                score > *existing_score
+            });
+        if replace {
+            best = Some((request, score));
         }
+    }
+    let Some((request, _score)) = best else {
+        return false;
+    };
+    let tape_before = world.tape.entries.len();
+    if world
+        .execute_quiet_indication(profile, &request, now_ms)
+        .is_ok()
+    {
+        // Quiet Ledger privacy invariant: no public tape entry appears.
+        assert_eq!(
+            world.tape.entries.len(),
+            tape_before,
+            "quiet settlement must not append public tape entries"
+        );
+        return true;
     }
     false
 }
@@ -382,6 +397,8 @@ pub(super) fn setup_world(
         stack_lot: None,
         credit_attempted: false,
         credit_repay_attempted: false,
+        credit_repaid: false,
+        injected_external_inflow_cents: 0,
         bundle_attempted: false,
         prediction_buys: 0,
         quiet_deals_target: 4,
@@ -418,7 +435,7 @@ pub(super) fn setup_world(
             }
         }
         let fixture_sku = "key-1385_stack";
-        let fixture_qty = 400u64;
+        let fixture_qty = 200u64;
         let basis = world.catalog.sku(fixture_sku).map_or(10_000, |meta| {
             meta.seed_price_cents
                 .max(1)
@@ -433,6 +450,12 @@ pub(super) fn setup_world(
             None,
             None,
         ) {
+            // Explicitly book the injected fixture as external inflow so it is
+            // excluded from league/trading performance metrics.
+            if let Some(profile) = world.profile_mut(&primary) {
+                profile.external_inflow_cents = profile.external_inflow_cents.saturating_add(basis);
+            }
+            state.injected_external_inflow_cents = basis;
             state.stack_collateral = Some(id);
         }
     }
@@ -447,7 +470,11 @@ pub(super) fn setup_world(
     Ok((world, state))
 }
 
-pub(super) fn attempt_credit_and_bundle(world: &mut World, state: &mut ScriptProfile) {
+#[allow(clippy::too_many_lines)]
+pub(super) fn attempt_credit_and_bundle(
+    world: &mut World,
+    state: &mut ScriptProfile,
+) -> Result<(), String> {
     let now = world.world_time_ms;
     if !state.credit_attempted {
         state.credit_attempted = true;
@@ -499,11 +526,36 @@ pub(super) fn attempt_credit_and_bundle(world: &mut World, state: &mut ScriptPro
         let summary = world.credit_summary(&state.primary);
         if summary.loan.is_some() && world.world_time_ms >= T0 + 20 * 3_600_000 {
             state.credit_repay_attempted = true;
-            let _ = world.repay_credit(
-                &state.primary,
-                &CreditRepayRequest { amount_cents: None },
-                now,
-            );
+            let debt_before = summary.loan.as_ref().map_or(0, |loan| loan.debt_cents);
+            if debt_before <= 0 {
+                return Err("scripted loan has non-positive debt before repayment".to_string());
+            }
+            let outstanding_before = world.credit.house_credit_outstanding_cents;
+            let repaid = world
+                .repay_credit(
+                    &state.primary,
+                    &CreditRepayRequest { amount_cents: None },
+                    now,
+                )
+                .map_err(|err| format!("scripted credit repayment failed: {err}"))?;
+            let after = world.credit_summary(&state.primary);
+            let debt_after = world
+                .profile(&state.primary)
+                .map_or(i64::MAX, |profile| profile.debt_cents);
+            if repaid.amount_paid_cents <= 0
+                || repaid.payoff_after_cents != 0
+                || !repaid.loan_closed
+                || after.loan.is_some()
+                || debt_after >= debt_before
+                || debt_after != 0
+                || world.credit.house_credit_outstanding_cents >= outstanding_before
+            {
+                return Err(format!(
+                    "scripted credit repayment did not close reduce debt (before {debt_before}, after {debt_after}, closed {})",
+                    repaid.loan_closed
+                ));
+            }
+            state.credit_repaid = true;
         }
     }
     if !state.bundle_attempted {
@@ -542,6 +594,7 @@ pub(super) fn attempt_credit_and_bundle(world: &mut World, state: &mut ScriptPro
             }
         }
     }
+    Ok(())
 }
 
 pub(super) fn reachable_armory_offer(world: &World, profile: &str) -> Option<String> {
@@ -552,4 +605,70 @@ pub(super) fn reachable_armory_offer(world: &World, profile: &str) -> Option<Str
         .filter(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
         .min_by_key(|offer| offer.cost_credits)
         .map(|offer| offer.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{T0, attempt_credit_and_bundle, quiet_buy_indication, setup_world};
+    use domain::enums::Difficulty;
+    use std::path::{Path, PathBuf};
+
+    fn data_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
+    }
+
+    #[test]
+    fn quiet_fixture_uses_existing_prices_without_rewriting_market_marks() {
+        let (catalog, content) = crate::harness::load_data(&data_dir()).expect("data");
+        let (mut world, state) =
+            setup_world(&catalog, &content, Difficulty::Standard).expect("world");
+        // Advance past the first indication expiry so a second deterministic
+        // Quiet round includes a meaningfully priced stackable ask.
+        world.advance_ticks(145);
+        let markets_before = world.market.skus.clone();
+        let now = world.world_time_ms;
+        assert!(quiet_buy_indication(&mut world, &state.primary, now));
+        assert_eq!(
+            world.market.skus, markets_before,
+            "quiet harness must not rewrite market valuation fields"
+        );
+        let entry = world
+            .quiet
+            .ledger
+            .iter()
+            .rev()
+            .find(|entry| entry.profile_id == state.primary)
+            .expect("quiet ledger entry");
+        assert!(entry.cut_cents > 0, "selected Quiet trade must have a cut");
+        assert!(entry.receive_value_cents > 0);
+    }
+
+    #[test]
+    fn credit_fixture_books_external_inflow_and_repays_loan() {
+        let (catalog, content) = crate::harness::load_data(&data_dir()).expect("data");
+        let (mut world, mut state) =
+            setup_world(&catalog, &content, Difficulty::Standard).expect("world");
+        assert!(state.injected_external_inflow_cents > 0);
+        assert!(
+            world
+                .profile(&state.primary)
+                .expect("profile")
+                .external_inflow_cents
+                >= state.injected_external_inflow_cents
+        );
+        // Move to the repayment window so the same helper borrows and repays.
+        world.world_time_ms = T0 + 20 * 3_600_000;
+        attempt_credit_and_bundle(&mut world, &mut state).expect("credit lifecycle");
+        assert!(state.credit_repaid, "scripted repayment must execute");
+        let summary = world.credit_summary(&state.primary);
+        assert!(
+            summary.loan.is_none(),
+            "loan must be closed after repayment"
+        );
+        assert_eq!(
+            world.profile(&state.primary).expect("profile").debt_cents,
+            0
+        );
+        assert_eq!(world.credit.house_credit_outstanding_cents, 0);
+    }
 }

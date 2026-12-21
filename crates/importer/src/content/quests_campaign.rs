@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 mod chapters_a;
 #[path = "quests_campaign/chapters_b.rs"]
 mod chapters_b;
+#[path = "quests_campaign/chapters_c.rs"]
+mod chapters_c;
 
 pub(super) fn campaign_meta() -> CampaignMeta {
     CampaignMeta {
@@ -185,9 +187,9 @@ pub(super) fn shared_chapters() -> Vec<Quest> {
     quests.extend(chapters_a::chapter2());
     quests.extend(chapters_a::chapter3());
     quests.extend(chapters_a::chapter4());
-    quests.extend(chapters_a::chapter5());
-    quests.extend(chapters_a::chapter6());
-    quests.extend(chapters_a::chapter7());
+    quests.extend(chapters_c::chapter5());
+    quests.extend(chapters_c::chapter6());
+    quests.extend(chapters_c::chapter7());
     quests.extend(chapters_b::chapter8());
     quests.extend(chapters_b::chapter9());
     quests.extend(chapters_b::chapter10());

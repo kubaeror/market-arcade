@@ -84,9 +84,11 @@ pub fn catchup_dto(world: &World) -> Option<CatchupDto> {
 pub fn me_response(world: &World, profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
     let realized_profit_cents = world.profile_realized_pnl_cents(&profile.id);
     let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
-    let unrealized_pnl_cents = profile
-        .inventory_fvm_cents
-        .saturating_sub(inventory_cost_basis_cents);
+    let live_inventory_fvm_cents = world.live_inventory_fvm_cents(&profile.id);
+    let live_net_worth_cents = world
+        .live_profile_net_worth_cents(&profile.id)
+        .unwrap_or_else(|| profile.net_worth_cents());
+    let unrealized_pnl_cents = live_inventory_fvm_cents.saturating_sub(inventory_cost_basis_cents);
     let contacts: BTreeMap<String, ContactTrustDto> = profile
         .contacts
         .iter()
@@ -146,9 +148,9 @@ pub fn me_response(world: &World, profile: &Profile, lock_rules: LockRulesDto) -
             market_cents: profile.escrow.market_cents,
             vault_cents: profile.escrow.vault_cents,
         },
-        net_worth_cents: profile.net_worth_cents(),
+        net_worth_cents: live_net_worth_cents,
         external_inflow_cents: profile.external_inflow_cents,
-        inventory_fvm_cents: profile.inventory_fvm_cents,
+        inventory_fvm_cents: live_inventory_fvm_cents,
         inventory_cost_basis_cents,
         unrealized_pnl_cents,
         realized_profit_cents,

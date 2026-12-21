@@ -2,11 +2,9 @@
 
 use domain::rng::StreamRng;
 
-use super::super::super::content::{param_i64, param_range_i64, param_string_list};
+use super::super::super::content::{param_i64, param_string_list};
 use super::super::super::state::{EventEffects, WorldEvent};
 use super::super::now_anchor;
-use crate::mib::MibSignal;
-use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::world::World;
 
 impl World {
@@ -23,6 +21,36 @@ impl World {
         let mut summary = event.description.clone();
         let params = event.params.clone();
         match event.kind.as_str() {
+            "vault_clearance_sale" => {
+                super::effects_market::vault_clearance_sale(
+                    self,
+                    event,
+                    rng,
+                    &mut effects,
+                    &mut targets,
+                    &mut summary,
+                );
+            }
+            "capsule_flood" => {
+                super::effects_market::capsule_flood(
+                    self,
+                    event,
+                    event_id,
+                    rng,
+                    &mut effects,
+                    &mut targets,
+                    &mut summary,
+                );
+            }
+            "bankruptcy_wave" => {
+                super::effects_market::bankruptcy_wave(
+                    self,
+                    event,
+                    rng,
+                    &mut effects,
+                    &mut summary,
+                );
+            }
             "streamer_hype" => {
                 let spike = param_i64(&params, "attention_spike_bps").unwrap_or(3_000);
                 targets = self.pick_skus(rng, &[], 1, None);
@@ -33,50 +61,7 @@ impl World {
                 summary = "Streamer attention and FOMO demand spike on one SKU, then cool off."
                     .to_string();
             }
-            "vault_clearance_sale" => {
-                let range =
-                    param_range_i64(&params, "discount_range_bps").unwrap_or((1_500, 4_500));
-                let duration = event
-                    .end_at_ms
-                    .saturating_sub(event.start_at_ms)
-                    .max(3_600_000);
-                let mut candidates: Vec<String> = self
-                    .vault_clearance_candidates()
-                    .into_iter()
-                    .map(|c| c.sku)
-                    .collect();
-                if candidates.is_empty() {
-                    let cats = vec!["cases_capsules".to_string(), "rifles".to_string()];
-                    candidates = self.pick_skus(rng, &cats, 5, None);
-                }
-                for sku in candidates.into_iter().take(3) {
-                    if self.vault_stock_units(&sku) == 0 {
-                        continue;
-                    }
-                    let discount = rng
-                        .range_i64(range.0, range.1.saturating_add(1))
-                        .clamp(100, 9_000);
-                    let qty = self.vault_stock_units(&sku).clamp(1, 200);
-                    if let Ok(promo) = self.create_vault_promo(
-                        &sku,
-                        "clearance",
-                        u64::try_from(discount).unwrap_or(1_500),
-                        qty,
-                        event.start_at_ms,
-                        event.start_at_ms.saturating_add(duration),
-                    ) {
-                        effects.promo_ids.push(promo.id.clone());
-                        targets.push(sku);
-                    }
-                }
-                effects.attention_bps = 4_000;
-                effects.demand_bps = 2_500;
-                effects.flags.push("vault_clearance_sale".to_string());
-                summary = format!(
-                    "VAULT730 cleared overstock across {} SKUs with deep discounts.",
-                    targets.len()
-                );
-            }
+
             "case_discontinued" => {
                 let cats = vec!["cases_capsules".to_string()];
                 let mut picked = self.pick_skus(rng, &cats, 3, None);
@@ -121,60 +106,7 @@ impl World {
                 effects.extra_ints.insert("buff_category".to_string(), 0);
                 summary = format!("Balance patch shifts demand from {nerf} toward {buff}.");
             }
-            "capsule_flood" => {
-                let multiplier =
-                    param_i64(&params, "drop_rate_multiplier_micro").unwrap_or(3_000_000);
-                let cats = vec!["cases_capsules".to_string()];
-                let mut picked = self.pick_skus(rng, &cats, 4, None);
-                picked.retain(|sku| self.catalog.sku(sku).is_some_and(|m| m.stackable));
-                picked.truncate(3);
-                let base_qty = (multiplier / 1_000_000).clamp(1, 6).saturating_mul(30);
-                let now = event.start_at_ms;
-                for sku in picked {
-                    let Some(meta) = self.catalog.sku(&sku).cloned() else {
-                        continue;
-                    };
-                    let qty = u64::try_from(base_qty).unwrap_or(30).clamp(1, 120);
-                    let basis = meta
-                        .seed_price_cents
-                        .max(1)
-                        .saturating_mul(i64::try_from(qty).unwrap_or(1));
-                    if self
-                        .mint_stack(
-                            HOUSE_RETAIL_ACTOR,
-                            &sku,
-                            qty,
-                            basis,
-                            "event_capsule_flood",
-                            None,
-                            None,
-                        )
-                        .is_ok()
-                    {
-                        self.vault_adjust_stock(&sku, i64::try_from(qty).unwrap_or(0));
-                        let _ = self.refresh_vault_intake_sku(&sku, now);
-                        if let Some(meta_inner) = self.catalog.sku(&sku).cloned() {
-                            let _ = self.refresh_vault_category_state(&meta_inner.category);
-                        }
-                        effects.supply_injected_qty =
-                            effects.supply_injected_qty.saturating_add(qty);
-                        self.emit_mib(MibSignal::SupplyChange {
-                            sku: sku.clone(),
-                            delta_qty: i64::try_from(qty).unwrap_or(0),
-                            source: "capsule_flood".to_string(),
-                            related_id: Some(event_id.to_string()),
-                        });
-                        targets.push(sku);
-                    }
-                }
-                effects.demand_bps = 2_500;
-                effects.attention_bps = 2_200;
-                effects.flags.push("capsule_flood".to_string());
-                summary = format!(
-                    "A cheap capsule flooded the drop pool: {} units entered VAULT730 stock.",
-                    effects.supply_injected_qty
-                );
-            }
+
             "rumor_confirmed" | "rumor_denied" => {
                 let confirmed = event.kind == "rumor_confirmed";
                 let open_rumor = self
@@ -296,40 +228,7 @@ impl World {
                 summary =
                     "Good news reversed the mood: books deepened and prices recovered.".to_string();
             }
-            "bankruptcy_wave" => {
-                let range = param_range_i64(&params, "firms_affected_range").unwrap_or((2, 5));
-                let n = rng
-                    .range_i64(range.0.max(1), range.1.max(range.0).saturating_add(1))
-                    .clamp(1, 10);
-                let mut pool: Vec<String> = self
-                    .leagues
-                    .content
-                    .firms
-                    .iter()
-                    .filter(|firm| {
-                        matches!(
-                            firm.archetype.as_str(),
-                            "flipper" | "whale" | "sniper" | "collector_fund" | "unboxer_alchemist"
-                        )
-                    })
-                    .map(|firm| firm.id.clone())
-                    .collect();
-                rng.shuffle(&mut pool);
-                pool.truncate(usize::try_from(n).unwrap_or(2));
-                effects.reference_shock_bps = -300;
-                effects.demand_bps = -1_500;
-                effects.attention_bps = 3_000;
-                effects.flags.push("bankruptcy_wave".to_string());
-                effects.extra_ints.insert("firms_affected".to_string(), n);
-                let trigger = self.new_bot_trigger(
-                    "bankruptcy_wave",
-                    Some(event.id.clone()),
-                    event.start_at_ms,
-                    serde_json::json!({ "firms_affected": n, "firm_ids": pool }),
-                );
-                self.world_events.pending_bot_triggers.push(trigger);
-                summary = format!("A bankruptcy wave hit {n} firms; forced sales hit the tape.");
-            }
+
             "wholesale_shock" => {
                 let shift = param_i64(&params, "wholesale_cost_shift_bps").unwrap_or(1_000);
                 categories = vec!["cases_capsules".to_string(), "keys".to_string()];

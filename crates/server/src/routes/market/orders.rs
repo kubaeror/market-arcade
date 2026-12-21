@@ -47,7 +47,7 @@ pub async fn preview_order(
 /// # Errors
 ///
 /// Returns structured auth/validation/funds/items/self-match/liquidity errors
-/// or `500 persistence_failed`.
+/// or `500 internal_error`.
 pub async fn place_order(
     State(state): State<AppState>,
     headers: HeaderMap,

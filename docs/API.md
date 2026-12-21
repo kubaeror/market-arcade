@@ -806,9 +806,10 @@ valid active-session cookie.
 }
 ```
 
-`net_worth_cents` is available wallets + escrow + inventory FVM +
-prediction value − debt. `inventory_cost_basis_cents` is the inventory cost
-basis; `unrealized_pnl_cents = inventory_fvm_cents −
+`net_worth_cents` is available wallets + escrow + live inventory FVM + live
+prediction value − debt. `inventory_fvm_cents` and `unrealized_pnl_cents` use
+live marks (not cached profile fields); `inventory_cost_basis_cents` is the
+inventory cost basis; `unrealized_pnl_cents = inventory_fvm_cents −
 inventory_cost_basis_cents`; `realized_profit_cents` is the lifetime realized
 trading P&L. `recent_notifications` and `recent_journal` keep up to 20 newest
 entries (engine bounds full histories to 100/200 per profile). Notification
@@ -826,13 +827,19 @@ session_mismatch`, `409 profile_retired`.
 Session-protected mutation marking profile notifications read. Body:
 `{ "ids": [1, 2], "all": false }` — either a non-empty `ids` list (max 100
 ids) or `"all": true` to mark every notification read. Unknown ids are
-ignored; already-read rows are unchanged. Setting a read notification updates
-its `read`/`read_at_ms` fields (persisted in the world snapshot, profile-scoped,
-and broadcast as a `revision` SSE event `reason: "notifications_read"`).
+ignored; notifications that are already read are left unchanged (`read` stays
+`true` and their existing `read_at_ms` is preserved). Newly marked
+notifications get `read: true` and `read_at_ms` set to the request time
+(persisted in the world snapshot, profile-scoped, and broadcast as a `revision`
+SSE event `reason: "notifications_read"`). When `all: true` any supplied `ids`
+are ignored (no 100-id limit applies).
 Response `{ "revision", "world_time_ms", "marked_read", "unread_count" }`;
-`400 invalid_request` when neither `ids` nor `all: true` is supplied or more
-than 100 ids are sent. Errors also include the shared session auth/persistence
-errors.
+with `all: false`, `400 invalid_request` when `ids` is empty or longer than 100
+entries (with `all: true` the `ids` list is ignored). The single-notification
+route parses `id` as unsigned integer and returns the same structured `400
+invalid_request` envelope for non-numeric ids (unknown numeric ids return
+`200` with `marked_read: 0`). Errors also include the shared session
+auth/persistence errors.
 
 ### `POST /api/me/notifications/{id}/read`
 
@@ -867,6 +874,7 @@ offline catch-up is running). Query `limit` defaults to 90 and is clamped to
   "limit": 90,
   "realized_profit_cents": 0,
   "inventory_cost_basis_cents": 0,
+  "inventory_value_cents": 0,
   "unrealized_pnl_cents": 0,
   "revision": 2,
   "world_time_ms": 1766210000000
@@ -875,6 +883,9 @@ offline catch-up is running). Query `limit` defaults to 90 and is clamped to
 
 Samples are recorded at profile creation and at each game day boundary (engine
 hook `record_portfolio_day_history`), bounded to the newest 90 per profile.
+Inventory FVM and prediction marks are computed live (from current inventory
+and market/prediction marks) when recording samples and when serving `/api/me`
+and `/api/portfolio/history`, so cached profile marks are never served stale.
 `realized_pnl_cents` is the profile's lifetime realized P&L at that sample;
 `inventory_value_cents` is inventory FVM and `liabilities_cents` is debt.
 **Errors:** session auth errors. **Accepted v1 limitations:** per-item realized
@@ -1116,7 +1127,9 @@ Operator summary of the single world.
 
 `active_profile_count` counts non-retired profiles; `profile_count` includes
 retired ones. `active_code_count` counts codes with derived status `active`
-(not revoked, expired or exhausted).
+(not revoked, expired or exhausted). Like `/api/world/status`, `world_time_ms`
+is a read-only projection of elapsed offline time at x1 while idle (no active
+session); it does not mutate the stored world clock.
 
 ## Market (Task 5)
 
