@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    Quest, WeeklyRow, cash, filter_promo, filter_venue, loot_sku, obj, obj_filter, obj_value, q, xp,
+};
 
 // Authored data table: many lines of content literals, not logic.
 #[allow(clippy::too_many_lines)]

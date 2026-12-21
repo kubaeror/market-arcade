@@ -1,4 +1,4 @@
-use super::*;
+use super::{Archetype, Firm};
 
 pub(super) fn archetypes() -> Vec<Archetype> {
     vec![

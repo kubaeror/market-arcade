@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Contact, Param, Unlock, UnlockCondition, Voice, avatar, chapter_condition, perk,
+    stat_condition, trust,
+};
 
 pub(super) fn mara() -> Contact {
     Contact {

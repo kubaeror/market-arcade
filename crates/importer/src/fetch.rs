@@ -36,11 +36,7 @@ const SOURCE_TIMEOUT_SECS: u64 = 240;
 
 fn shared_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .build()
-            .into()
-    })
+    AGENT.get_or_init(|| ureq::Agent::config_builder().build().into())
 }
 
 /// Raw HTTP response payload plus content type.

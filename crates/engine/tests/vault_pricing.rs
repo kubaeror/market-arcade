@@ -200,7 +200,10 @@ fn clearance_selection_scans_past_candidates_on_cooldown() {
     );
     let now = world.world_time_ms;
     let target = candidates.last().expect("target candidate").sku.clone();
-    for candidate in candidates.iter().filter(|candidate| candidate.sku != target) {
+    for candidate in candidates
+        .iter()
+        .filter(|candidate| candidate.sku != target)
+    {
         world
             .vault
             .skus

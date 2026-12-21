@@ -235,8 +235,14 @@ fn generated_codes_are_unique_deterministic_and_advance_rng_counter() {
         .create_code(&code_for(Wallet::Vault, 100), T0)
         .expect("second generated")
         .code;
-    assert_ne!(first, second, "generated codes must not replay the same stream");
-    assert!(first_world.rng.draws > first_draws, "draws counter must advance");
+    assert_ne!(
+        first, second,
+        "generated codes must not replay the same stream"
+    );
+    assert!(
+        first_world.rng.draws > first_draws,
+        "draws counter must advance"
+    );
     let deterministic_first = second_world
         .create_code(&code_for(Wallet::Market, 100), T0)
         .expect("deterministic first")

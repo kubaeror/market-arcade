@@ -103,9 +103,7 @@ pub(super) fn collateral_stacks(world: &World, profile: &str) -> Vec<(String, i6
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| {
-            meta.stackable && (200..=900).contains(&meta.seed_price_cents)
-        })
+        .filter(|(_, meta)| meta.stackable && (200..=900).contains(&meta.seed_price_cents))
         .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
         .collect();
     candidates.sort();
@@ -123,7 +121,11 @@ pub(super) fn collateral_stacks(world: &World, profile: &str) -> Vec<(String, i6
             }
         }
     }
-    if out.is_empty() { cheapest_stacks(world, profile) } else { out }
+    if out.is_empty() {
+        cheapest_stacks(world, profile)
+    } else {
+        out
+    }
 }
 
 pub(super) fn buy_stack(
@@ -236,8 +238,8 @@ pub(super) fn quiet_buy_indication(world: &mut World, profile: &str, now_ms: i64
         // Seeded indications target cheap variants where the percentage cut
         // rounds to 0c. Raise the mark (bounded by the profile's balance) so the
         // harness exercises material Quiet volume and a non-zero cut.
-        let target_mark = (balance.saturating_sub(500).saturating_mul(60) / 100)
-            .clamp(1_000, 50_000);
+        let target_mark =
+            (balance.saturating_sub(500).saturating_mul(60) / 100).clamp(1_000, 50_000);
         if let Ok(state) = world.market.ensure_state(&indication.sku)
             && state.fvm_cents < target_mark
         {
@@ -417,14 +419,11 @@ pub(super) fn setup_world(
         }
         let fixture_sku = "key-1385_stack";
         let fixture_qty = 400u64;
-        let basis = world
-            .catalog
-            .sku(fixture_sku)
-            .map_or(10_000, |meta| {
-                meta.seed_price_cents
-                    .max(1)
-                    .saturating_mul(i64::try_from(fixture_qty).unwrap_or(1))
-            });
+        let basis = world.catalog.sku(fixture_sku).map_or(10_000, |meta| {
+            meta.seed_price_cents
+                .max(1)
+                .saturating_mul(i64::try_from(fixture_qty).unwrap_or(1))
+        });
         if let Ok(id) = world.mint_stack(
             &primary,
             fixture_sku,

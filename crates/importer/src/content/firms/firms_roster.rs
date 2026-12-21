@@ -1,4 +1,4 @@
-use super::*;
+use super::{Analyst, DivisionReward, ExternalFlow, LeagueDivision, NewsroomAuthor, RivalPool};
 
 pub(super) fn rival_pools() -> Vec<RivalPool> {
     vec![
@@ -482,4 +482,3 @@ fn flow(
         categories: categories.iter().map(|c| (*c).to_owned()).collect(),
     }
 }
-

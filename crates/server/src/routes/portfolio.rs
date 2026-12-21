@@ -25,8 +25,8 @@ async fn history(
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<PortfolioHistoryResponse>, ApiError> {
     let claims = require_claims(&state, &headers)?;
-    let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(90).clamp(1, 90))
-        .unwrap_or(90);
+    let limit =
+        usize::try_from(query_u64(&query, "limit")?.unwrap_or(90).clamp(1, 90)).unwrap_or(90);
     let world = state.world.lock().await;
     let profile = verify_session(&world, &claims)?;
     let items = world
@@ -34,8 +34,9 @@ async fn history(
         .map_err(ApiError::from)?;
     let realized_profit_cents = world.profile_realized_pnl_cents(&profile.id);
     let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
-    let unrealized_pnl_cents =
-        profile.inventory_fvm_cents.saturating_sub(inventory_cost_basis_cents);
+    let unrealized_pnl_cents = profile
+        .inventory_fvm_cents
+        .saturating_sub(inventory_cost_basis_cents);
     Ok(Json(PortfolioHistoryResponse {
         profile_id: profile.id.clone(),
         count: items.len(),

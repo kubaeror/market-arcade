@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    BTreeMap, CredibilityTier, GazetteSection, HeadlineTemplate, NewsChannel, NewsContent, Rumor,
+    WireTemplate,
+};
 
 // Authored data table: many lines of content literals, not logic.
 #[allow(clippy::too_many_lines)]

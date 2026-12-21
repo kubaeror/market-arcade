@@ -70,9 +70,7 @@ fn normalized_input_micro(
     max_float_micro: Option<i64>,
 ) -> i64 {
     let min = min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-    let max = max_float_micro
-        .unwrap_or(1_000_000)
-        .clamp(min, 1_000_000);
+    let max = max_float_micro.unwrap_or(1_000_000).clamp(min, 1_000_000);
     let span = (max - min).max(1);
     mul_div_sat((float_micro - min).clamp(0, span), 1_000_000, span).clamp(0, 1_000_000)
 }
@@ -468,8 +466,14 @@ mod tests {
     #[test]
     fn input_normalization_uses_sku_variant_bounds() {
         // SKU variant range narrower than base range: max comes from the SKU.
-        assert_eq!(normalized_input_micro(70_000, Some(0), Some(70_000)), 1_000_000);
-        assert_eq!(normalized_input_micro(35_000, Some(0), Some(70_000)), 500_000);
+        assert_eq!(
+            normalized_input_micro(70_000, Some(0), Some(70_000)),
+            1_000_000
+        );
+        assert_eq!(
+            normalized_input_micro(35_000, Some(0), Some(70_000)),
+            500_000
+        );
         assert_eq!(normalized_input_micro(0, Some(0), Some(70_000)), 0);
         assert_eq!(normalized_input_micro(1_000, None, None), 1_000);
         assert_eq!(normalized_input_micro(10, Some(5), Some(4)), 1_000_000);

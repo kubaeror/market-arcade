@@ -251,11 +251,7 @@ impl World {
 
     /// Derives a fresh deterministic stream salted with `salt` and advances
     /// the persisted draw counter so repeated stream derivations differ.
-    pub(crate) fn next_salted_stream(
-        &mut self,
-        label: &str,
-        salt: u64,
-    ) -> domain::rng::StreamRng {
+    pub(crate) fn next_salted_stream(&mut self, label: &str, salt: u64) -> domain::rng::StreamRng {
         self.rng.draws = self.rng.draws.saturating_add(1);
         domain::rng::StreamRng::derive(self.rng.seed, label, salt)
     }

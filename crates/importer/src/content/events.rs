@@ -223,7 +223,6 @@ pub fn build() -> ContentEnvelope<Events> {
     }
 }
 
-
 /// Serializes the events envelope as compact readable JSON.
 #[must_use]
 /// # Panics

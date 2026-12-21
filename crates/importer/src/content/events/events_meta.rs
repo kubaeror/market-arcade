@@ -1,4 +1,4 @@
-use super::*;
+use super::{Param, PredictionTemplate, RivalChallenge, RivalObjective, RivalReward, Title, p};
 
 // Authored data table: many lines of content literals, not logic.
 #[allow(clippy::too_many_lines)]
@@ -454,4 +454,3 @@ fn challenge(
             .collect(),
     }
 }
-

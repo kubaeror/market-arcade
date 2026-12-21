@@ -222,4 +222,3 @@ pub(super) fn campaign_quest(
     quest.tags = vec![format!("act-{act}")];
     quest
 }
-

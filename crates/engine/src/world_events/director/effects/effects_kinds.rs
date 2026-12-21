@@ -2,9 +2,9 @@
 
 use domain::rng::StreamRng;
 
-use super::super::now_anchor;
 use super::super::super::content::{param_i64, param_range_i64, param_string_list};
 use super::super::super::state::{EventEffects, WorldEvent};
+use super::super::now_anchor;
 use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::world::World;
@@ -209,7 +209,7 @@ impl World {
                     {
                         *stored = rumor.clone();
                     }
-                    self.publish_rumor_verdict_article(&rumor, &event, now_anchor(&event));
+                    self.publish_rumor_verdict_article(&rumor, event, now_anchor(event));
                 } else {
                     targets = self.pick_skus(rng, &[], 1, None);
                     effects.reference_shock_bps = if confirmed { 120 } else { -120 };

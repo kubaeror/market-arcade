@@ -402,11 +402,7 @@ fn objective_float_filters_must_be_bounded_and_ordered() {
             })
         })
         .unwrap();
-    objective
-        .filters
-        .as_mut()
-        .unwrap()
-        .max_float_micro = Some(2_000_000);
+    objective.filters.as_mut().unwrap().max_float_micro = Some(2_000_000);
     assert_invalid(&catalog, &bundle, "must not exceed 1000000 micro");
 }
 
@@ -455,11 +451,7 @@ fn shared_campaign_chapters_1_to_12_must_be_path_free() {
         .find(|quest| quest.category == "campaign" && quest.chapter == Some(1))
         .unwrap();
     quest.path = Some("architect".to_owned());
-    assert_invalid(
-        &catalog,
-        &bundle,
-        "shared campaign quest",
-    );
+    assert_invalid(&catalog, &bundle, "shared campaign quest");
 }
 
 #[test]

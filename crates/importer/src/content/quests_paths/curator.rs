@@ -1,5 +1,9 @@
-use super::*;
+use super::{
+    Choice, Quest, cash, effect_flag, effect_trust, filter_contact, loot_sku, obj, obj_filter,
+    obj_scaled_value, path_quest, prereq_quest, prereq_trust, title_reward, trust_reward, xp,
+};
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn curator() -> Vec<Quest> {
     let mut v = Vec::new();
     let mut q131 = path_quest(
@@ -105,7 +109,11 @@ pub(super) fn curator() -> Vec<Quest> {
         "The capstone craft: a four-of-a-kind on a Covert-tier skin. This is the piece your title will be measured by.",
         "mira_okafor",
         vec![
-            obj_filter("apply_sticker", 4, crate::content::quests::filter_sticker_count(4)),
+            obj_filter(
+                "apply_sticker",
+                4,
+                crate::content::quests::filter_sticker_count(4),
+            ),
             obj_filter(
                 "acquire_item",
                 1,
@@ -152,7 +160,11 @@ pub(super) fn curator() -> Vec<Quest> {
                 1,
                 crate::content::quests::filter_rarity("rarity_ancient_weapon"),
             ),
-            obj_filter("apply_sticker", 4, crate::content::quests::filter_sticker_count(4)),
+            obj_filter(
+                "apply_sticker",
+                4,
+                crate::content::quests::filter_sticker_count(4),
+            ),
         ],
         vec![xp(900), cash("market", 1_000)],
     );

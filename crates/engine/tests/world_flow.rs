@@ -476,7 +476,9 @@ fn config_validation_requires_offline_catchup_speed_one() {
 fn portfolio_history_is_bounded_and_records_day_boundaries() {
     let mut world = new_world_at(0);
     let profile = create(&mut world, "History", Difficulty::Standard, 0);
-    let initial = world.portfolio_history(&profile, 90).expect("initial history");
+    let initial = world
+        .portfolio_history(&profile, 90)
+        .expect("initial history");
     assert_eq!(initial.len(), 1);
     assert_eq!(initial[0].world_time_ms, 0);
     world.world_time_ms = 86_400_000;

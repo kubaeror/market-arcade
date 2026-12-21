@@ -11,8 +11,8 @@ use std::sync::Arc;
 use common::{
     TestResponse, create_profile, select_profile, send_json, test_app, test_app_with_store,
 };
-use persistence::{MemoryWorldStore, WorldStore};
 use domain::enums::ContactId;
+use persistence::{MemoryWorldStore, WorldStore};
 use serde_json::{Value, json};
 use server::state::AppState;
 
@@ -364,7 +364,11 @@ async fn expired_offer_accept_returns_409_persists_expired_and_bumps_revision() 
         .expect("stored world");
     let persisted = engine::world::World::from_snapshot_value(snapshot.state).expect("decode");
     assert_eq!(
-        persisted.exchange.offers.get(&offer_id).map(|offer| offer.status),
+        persisted
+            .exchange
+            .offers
+            .get(&offer_id)
+            .map(|offer| offer.status),
         Some(engine::exchange::OfferStatus::Expired)
     );
 }

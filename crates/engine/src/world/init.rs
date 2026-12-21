@@ -173,11 +173,11 @@ const fn default_one_micro() -> i64 {
 impl DifficultyAnchors {
     fn from_profile(profile: &DifficultyProfile) -> Result<Self, DomainError> {
         let convert = |value: u64, label: &str| {
-            i64::try_from(value).map_err(|_| {
-                DomainError::InvalidConfig(format!("{label} overflows i64"))
-            })
+            i64::try_from(value)
+                .map_err(|_| DomainError::InvalidConfig(format!("{label} overflows i64")))
         };
-        let mut promo_discount_range_bps = Vec::with_capacity(profile.promo_discount_range_bps.len());
+        let mut promo_discount_range_bps =
+            Vec::with_capacity(profile.promo_discount_range_bps.len());
         for value in &profile.promo_discount_range_bps {
             promo_discount_range_bps.push(convert(*value, "promo_discount_range_bps")?);
         }
@@ -559,11 +559,7 @@ mod tests {
             promo_discount_range_bps: vec![1_500, 4_500],
             promo_stock_multiplier_micro: 1_000_000,
             quest_cash_reward_multiplier_micro: 1_000_000,
-            trust_threshold_multiplier_micro: if huge_trust {
-                u64::MAX
-            } else {
-                1_000_000
-            },
+            trust_threshold_multiplier_micro: if huge_trust { u64::MAX } else { 1_000_000 },
             intake_capacity_multiplier_micro: 1_000_000,
         }
     }

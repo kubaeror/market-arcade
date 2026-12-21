@@ -44,7 +44,9 @@ impl crate::world::World {
         profile_id: &str,
         limit: usize,
     ) -> Result<Vec<NetWorthPoint>, WorldError> {
-        let profile = self.profile(profile_id).ok_or(WorldError::ProfileNotFound)?;
+        let profile = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?;
         let limit = limit.clamp(1, crate::profile::MAX_NET_WORTH_HISTORY);
         let start = profile.net_worth_history.len().saturating_sub(limit);
         Ok(profile.net_worth_history[start..].to_vec())

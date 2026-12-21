@@ -204,7 +204,11 @@ fn check_trust_and_perks(contact: &Contact) -> Result<()> {
             bail!("perk `{}` has invalid level", perk.id);
         }
         if !perk_levels.insert(perk.level) {
-            bail!("contact `{}` has duplicate perk level {}", contact.id, perk.level);
+            bail!(
+                "contact `{}` has duplicate perk level {}",
+                contact.id,
+                perk.level
+            );
         }
         if !is_safe_id(&perk.id) {
             bail!("perk id `{}` is not safe", perk.id);
@@ -223,7 +227,10 @@ fn check_trust_and_perks(contact: &Contact) -> Result<()> {
         }
     }
     if perk_levels != BTreeSet::from([1, 2, 3, 4, 5]) {
-        bail!("contact `{}` perk levels must cover exactly 1..=5", contact.id);
+        bail!(
+            "contact `{}` perk levels must cover exactly 1..=5",
+            contact.id
+        );
     }
     Ok(())
 }

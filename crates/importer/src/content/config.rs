@@ -505,4 +505,3 @@ pub struct UniquePricingRules {
     pub pattern_premium_max_bps: u64,
     pub total_premium_cap_bps: u64,
 }
-

@@ -186,10 +186,8 @@ async fn accept_offer(
     let result = match result {
         Ok(result) => result,
         Err(err) => {
-            if mutated {
-                if let Err(persist_err) = state.persist_world().await {
-                    tracing::warn!(?persist_err, "failed to persist expired offer transition");
-                }
+            if mutated && let Err(persist_err) = state.persist_world().await {
+                tracing::warn!(?persist_err, "failed to persist expired offer transition");
             }
             return Err(err.into());
         }

@@ -180,7 +180,6 @@ pub fn build() -> ContentEnvelope<Firms> {
     }
 }
 
-
 /// Serializes the firms envelope as compact readable JSON.
 #[must_use]
 /// # Panics

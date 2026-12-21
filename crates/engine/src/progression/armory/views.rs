@@ -165,9 +165,7 @@ impl World {
             .map(|offer| {
                 let redeemed = state.map_or(0, |state| state.redemptions_for(&offer.id));
                 let offer_limit = super::actor_offer_limit(self, &offer, is_profile);
-                let remaining_limit = offer_limit
-                    .saturating_sub(redeemed)
-                    .min(rotation_remaining);
+                let remaining_limit = offer_limit.saturating_sub(redeemed).min(rotation_remaining);
                 let affordable = credits >= i64::try_from(offer.cost_credits).unwrap_or(i64::MAX);
                 ArmoryOfferView {
                     estimated_fvm_cents: self

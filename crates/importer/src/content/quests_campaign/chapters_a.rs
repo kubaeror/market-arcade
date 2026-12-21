@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Choice, Quest, campaign_quest, cash, effect_flag, effect_trust, filter_article, filter_contact,
+    filter_container_kind, filter_event, filter_promo, filter_quest_category, filter_venue,
+    loot_category, loot_sku, obj, obj_filter, obj_value, trust_reward, unlock_contact_reward, xp,
+};
 
 pub(super) fn chapter1() -> Vec<Quest> {
     let mut v = Vec::new();
@@ -506,4 +510,3 @@ pub(super) fn chapter7() -> Vec<Quest> {
     v.push(q4);
     v
 }
-

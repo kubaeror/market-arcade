@@ -47,19 +47,29 @@ type ChallengeRow = (
     Vec<super::Reward>,
 );
 
-#[path = "quests_pools/weekly.rs"]
-mod weekly;
+#[path = "quests_pools/armory.rs"]
+mod armory;
 #[path = "quests_pools/daily.rs"]
 mod daily;
 #[path = "quests_pools/jobs.rs"]
 mod jobs;
-#[path = "quests_pools/armory.rs"]
-mod armory;
 #[path = "quests_pools/legacy.rs"]
 mod legacy;
+#[path = "quests_pools/weekly.rs"]
+mod weekly;
 
-pub(super) fn weekly_missions() -> Vec<Quest> { weekly::weekly_missions() }
-pub(super) fn daily_contracts() -> Vec<Quest> { daily::daily_contracts() }
-pub(super) fn jobs() -> Vec<Quest> { jobs::jobs() }
-pub(super) fn armory_challenges() -> Vec<Quest> { armory::armory_challenges() }
-pub(super) fn legacy_contracts() -> Vec<Quest> { legacy::legacy_contracts() }
+pub(super) fn weekly_missions() -> Vec<Quest> {
+    weekly::weekly_missions()
+}
+pub(super) fn daily_contracts() -> Vec<Quest> {
+    daily::daily_contracts()
+}
+pub(super) fn jobs() -> Vec<Quest> {
+    jobs::jobs()
+}
+pub(super) fn armory_challenges() -> Vec<Quest> {
+    armory::armory_challenges()
+}
+pub(super) fn legacy_contracts() -> Vec<Quest> {
+    legacy::legacy_contracts()
+}

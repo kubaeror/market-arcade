@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    FloorSpec, OfficeItem, OfficeTheme, WallSpec, achievement_unlock, campaign_unlock,
+    contact_unlock, default_unlock, division_unlock, item, path_unlock,
+};
 
 // Authored data table: many lines of content literals, not logic.
 #[allow(clippy::too_many_lines)]

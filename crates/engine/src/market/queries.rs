@@ -211,12 +211,7 @@ impl crate::world::World {
             spread_bps,
             last_price_cents: state.last_price_cents,
             reference_price_cents: state.reference_price_cents,
-            fvm_cents: valuation::fvm_for_viewer(
-                &self.market,
-                sku,
-                viewer,
-                &self.rules.valuation,
-            )?,
+            fvm_cents: valuation::fvm_for_viewer(&self.market, sku, viewer, &self.rules.valuation)?,
             own_orders,
         })
     }

@@ -84,8 +84,9 @@ pub fn catchup_dto(world: &World) -> Option<CatchupDto> {
 pub fn me_response(world: &World, profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
     let realized_profit_cents = world.profile_realized_pnl_cents(&profile.id);
     let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
-    let unrealized_pnl_cents =
-        profile.inventory_fvm_cents.saturating_sub(inventory_cost_basis_cents);
+    let unrealized_pnl_cents = profile
+        .inventory_fvm_cents
+        .saturating_sub(inventory_cost_basis_cents);
     let contacts: BTreeMap<String, ContactTrustDto> = profile
         .contacts
         .iter()

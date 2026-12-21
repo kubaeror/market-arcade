@@ -890,7 +890,7 @@ fn quiet_tick_leak_marks_entry_and_never_repeats_for_same_trade() {
     let mut leaked_once = false;
     for step in 1..=60u64 {
         let day = day_base + i64::try_from(step).unwrap_or(1);
-        world.world_time_ms = day * 86_400_000 - 600_000;
+        world.world_time_ms = day * 86_400_000 - 300_000;
         {
             let entry = world.quiet.exposures.entry(alice.clone()).or_default();
             entry.exposure = 100;
@@ -931,7 +931,7 @@ fn quiet_tick_leak_marks_entry_and_never_repeats_for_same_trade() {
     // Further day-boundary ticks must never leak the same marked entry again.
     for step in 61..=100u64 {
         let day = day_base + i64::try_from(step).unwrap_or(1);
-        world.world_time_ms = day * 86_400_000 - 600_000;
+        world.world_time_ms = day * 86_400_000 - 300_000;
         {
             let entry = world.quiet.exposures.entry(alice.clone()).or_default();
             entry.exposure = 100;

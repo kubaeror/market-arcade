@@ -334,8 +334,8 @@ pub fn default_data_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
     use super::retry_async;
@@ -365,12 +365,13 @@ mod tests {
     async fn retry_async_is_bounded_on_persistent_failure() {
         let calls = Arc::new(AtomicU32::new(0));
         let seen = Arc::clone(&calls);
-        let result: Result<(), &'static str> = retry_async(3, Duration::from_millis(1), move || {
-            let seen = Arc::clone(&seen);
-            seen.fetch_add(1, Ordering::SeqCst);
-            async { Err("down") }
-        })
-        .await;
+        let result: Result<(), &'static str> =
+            retry_async(3, Duration::from_millis(1), move || {
+                let seen = Arc::clone(&seen);
+                seen.fetch_add(1, Ordering::SeqCst);
+                async { Err("down") }
+            })
+            .await;
         assert_eq!(result, Err("down"));
         assert_eq!(calls.load(Ordering::SeqCst), 3);
     }

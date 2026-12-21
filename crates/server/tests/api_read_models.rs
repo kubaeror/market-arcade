@@ -44,9 +44,11 @@ async fn market_facets_and_movers_are_public_and_stable() {
     assert_eq!(rifles["slug"], "rifles");
     assert!(rifles["count"].as_u64().unwrap_or(0) > 0);
     let rarities = facets.json["rarities"].as_array().expect("rarities");
-    assert!(rarities.iter().all(|row| row["color"]
-        .as_str()
-        .is_some_and(|c| c.starts_with('#'))));
+    assert!(
+        rarities
+            .iter()
+            .all(|row| row["color"].as_str().is_some_and(|c| c.starts_with('#')))
+    );
     let wears = facets.json["wears"].as_array().expect("wears");
     assert_eq!(wears.len(), 5);
     assert_eq!(wears[0]["id"], "fn");
@@ -74,6 +76,7 @@ async fn market_facets_and_movers_are_public_and_stable() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn notification_read_state_persists_is_profile_scoped_and_marks_all() {
     let store = Arc::new(MemoryWorldStore::new());
     let (app, state) = test_app_with_store(32, Arc::clone(&store)).await;
@@ -95,7 +98,13 @@ async fn notification_read_state_persists_is_profile_scoped_and_marks_all() {
         };
         (alice_ids, bob_id)
     };
-    let unauth = post(&app, "/api/me/notifications/read", None, json!({"all": true})).await;
+    let unauth = post(
+        &app,
+        "/api/me/notifications/read",
+        None,
+        json!({"all": true}),
+    )
+    .await;
     assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
     let empty = post(&app, "/api/me/notifications/read", Some(&cookie), json!({})).await;
     assert_eq!(empty.status, StatusCode::BAD_REQUEST);

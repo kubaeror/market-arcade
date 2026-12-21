@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    Contact, Param, Unlock, Voice, avatar, chapter_condition, perk, stat_condition, trust,
+};
 
 pub(super) fn theo() -> Contact {
     Contact {

@@ -1,5 +1,10 @@
-use super::*;
+use super::{
+    Choice, Quest, cash, effect_flag, effect_trust, filter_event, filter_source, loot_sku, obj,
+    obj_filter, obj_filter_value, obj_scaled_value, path_quest, prereq_quest, prereq_trust,
+    title_reward, trust_reward, xp,
+};
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn signal() -> Vec<Quest> {
     let mut v = Vec::new();
     let mut q131 = path_quest(

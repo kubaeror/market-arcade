@@ -313,8 +313,7 @@ pub async fn movers(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<MarketMoversResponse>, ApiError> {
-    let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(6).clamp(1, 20))
-        .unwrap_or(6);
+    let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(6).clamp(1, 20)).unwrap_or(6);
     let world = state.world.lock().await;
     let mut rows = Vec::new();
     for sku in &state.catalog.skus {

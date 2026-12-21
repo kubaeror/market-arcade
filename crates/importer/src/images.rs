@@ -156,10 +156,7 @@ fn existing_image(images_dir: &Path, base_id: &str) -> Option<String> {
 
 fn write_placeholder(images_dir: &Path) -> Result<()> {
     let path = images_dir.join(PLACEHOLDER_FILENAME);
-    if std::fs::read(&path)
-        .ok()
-        .is_some_and(|existing| existing == PLACEHOLDER_SVG.as_bytes())
-    {
+    if std::fs::read(&path).is_ok_and(|existing| existing == PLACEHOLDER_SVG.as_bytes()) {
         return Ok(());
     }
     std::fs::write(&path, PLACEHOLDER_SVG)

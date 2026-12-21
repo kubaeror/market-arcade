@@ -117,5 +117,3 @@ pub(super) fn prereq_trust(quest: &mut Quest, previous: &str, contact: &str, min
         }],
     };
 }
-
-

@@ -101,6 +101,7 @@ fn collect_route_files(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn every_registered_route_is_documented_with_method_path_and_auth() {
     let root = repo_root();
     let mut routes = Vec::new();
@@ -184,9 +185,10 @@ fn every_registered_route_is_documented_with_method_path_and_auth() {
         let method = columns[1].trim_matches('`');
         let path = columns[2].trim_matches('`');
         let auth = columns[3];
-        if !allowed_auth.iter().any(|allowed| auth.contains(allowed)) {
-            panic!("unrecognized auth class `{auth}` for {method} {path}");
-        }
+        assert!(
+            allowed_auth.iter().any(|allowed| auth.contains(allowed)),
+            "unrecognized auth class `{auth}` for {method} {path}"
+        );
         checked += 1;
         if path.starts_with("/api/operator/") {
             assert!(
@@ -225,5 +227,8 @@ fn every_registered_route_is_documented_with_method_path_and_auth() {
             );
         }
     }
-    assert!(checked >= 180, "route inventory table parsed too few rows: {checked}");
+    assert!(
+        checked >= 180,
+        "route inventory table parsed too few rows: {checked}"
+    );
 }

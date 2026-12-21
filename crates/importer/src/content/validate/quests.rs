@@ -334,9 +334,10 @@ fn validate_quest_structure(quest: &Quest) -> Result<()> {
     }
     check_text(&quest.title, "quest title", MAX_TITLE_LEN)?;
     check_text(&quest.description, "quest description", MAX_DESCRIPTION_LEN)?;
-    if quest.category == "campaign" || quest.category == "contact" {
-        check_text(&quest.journal, "quest journal", MAX_JOURNAL_LEN)?;
-    } else if !quest.journal.trim().is_empty() {
+    if quest.category == "campaign"
+        || quest.category == "contact"
+        || !quest.journal.trim().is_empty()
+    {
         check_text(&quest.journal, "quest journal", MAX_JOURNAL_LEN)?;
     }
     if !BOARDS.contains(&quest.giver.as_str()) && !REQUIRED_CONTACTS.contains(&quest.giver.as_str())
@@ -673,6 +674,7 @@ fn validate_quest_refs(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn validate_filters(
     catalog: &Catalog,
     filters: &crate::content::quests::ObjectiveFilters,
@@ -788,9 +790,7 @@ fn validate_filters(
         bail!("quest `{owner}` min_float_micro must not exceed max_float_micro");
     }
     if filters.promo == Some(true) && objective_kind != "vault_purchase" {
-        bail!(
-            "quest `{owner}` promo filter is only valid on vault_purchase objectives"
-        );
+        bail!("quest `{owner}` promo filter is only valid on vault_purchase objectives");
     }
     Ok(())
 }

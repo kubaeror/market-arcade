@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Choice, Quest, cash, effect_trust, filter_source, filter_venue, loot_sku, obj, obj_filter,
+    obj_filter_value, obj_scaled_value, obj_value, path_quest, prereq_quest, prereq_trust,
+    title_reward, trust_reward, xp,
+};
 
 // Authored data table: many lines of content literals, not logic.
 #[allow(clippy::too_many_lines)]
