@@ -162,13 +162,17 @@ impl crate::world::World {
     pub fn inventory_snapshot(&self, profile_id: &str) -> InventorySnapshot {
         let now = self.world_time_ms;
         let mut instances = Vec::new();
-        let mut instance_ids: Vec<String> = self
-            .inventory
-            .instances
-            .values()
-            .filter(|instance| instance.owner_id == profile_id)
-            .map(|instance| instance.id.clone())
-            .collect();
+        let mut instance_ids: Vec<String> =
+            if let Some(ids) = self.indexed_owned_instance_ids(profile_id) {
+                ids.cloned().collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == profile_id)
+                    .map(|instance| instance.id.clone())
+                    .collect()
+            };
         instance_ids.sort();
         for id in instance_ids {
             let Some(instance) = self.inventory.instances.get(&id) else {
@@ -207,13 +211,24 @@ impl crate::world::World {
             });
         }
         let mut stacks = Vec::new();
-        let mut stack_ids: Vec<String> = self
-            .inventory
-            .stacks
-            .values()
-            .filter(|stack| stack.owner_id == profile_id && stack.qty > 0)
-            .map(|stack| stack.id.clone())
-            .collect();
+        let mut stack_ids: Vec<String> = if let Some(ids) = self.indexed_owned_stack_ids(profile_id)
+        {
+            ids.filter_map(|id| {
+                self.inventory
+                    .stacks
+                    .get(id)
+                    .filter(|stack| stack.qty > 0)
+                    .map(|stack| stack.id.clone())
+            })
+            .collect()
+        } else {
+            self.inventory
+                .stacks
+                .values()
+                .filter(|stack| stack.owner_id == profile_id && stack.qty > 0)
+                .map(|stack| stack.id.clone())
+                .collect()
+        };
         stack_ids.sort();
         for id in stack_ids {
             let Some(stack) = self.inventory.stacks.get(&id) else {

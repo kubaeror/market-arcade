@@ -107,6 +107,11 @@ impl crate::world::World {
                     }
                     instance.cost_basis_cents
                 };
+                let old_owner = self
+                    .inventory
+                    .instances
+                    .get(&instance_id)
+                    .map(|instance| instance.owner_id.clone());
                 if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
                     instance.owner_id = profile_id.to_string();
                     instance.escrow_order_id = None;
@@ -118,6 +123,10 @@ impl crate::world::World {
                     instance.source = "vault".to_string();
                     instance.locker_id = None;
                     instance.promo_purchase = line.promo_id.is_some();
+                }
+                if let Some(old_owner) = old_owner {
+                    self.inventory
+                        .on_instance_owner_changed(&instance_id, &old_owner);
                 }
                 let _ = self.record_public_trade_pedigree(
                     &instance_id,

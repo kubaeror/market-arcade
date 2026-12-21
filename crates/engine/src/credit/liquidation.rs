@@ -84,6 +84,7 @@ impl World {
         }
         let fvm = crate::vault::pricing::instance_value_cents(self, &instance).max(1);
         let price = self.liquidation_price_cents(&instance.sku, fvm);
+        let old_owner = instance.owner_id.clone();
         if let Some(stored) = self.inventory.instances.get_mut(instance_id) {
             stored.preserve_origin_before_transfer();
             stored.owner_id = HOUSE_LIQUIDATION_ACTOR.to_string();
@@ -95,6 +96,8 @@ impl World {
             stored.source = "liquidation".to_string();
             stored.promo_purchase = false;
         }
+        self.inventory
+            .on_instance_owner_changed(instance_id, &old_owner);
         let _ = self.record_public_trade_pedigree(
             instance_id,
             Venue::Liquidation,
@@ -137,7 +140,10 @@ impl World {
             stack.origin_source.clone()
         };
         if take == stack.qty {
-            self.inventory.stacks.remove(stack_id);
+            if let Some(removed) = self.inventory.stacks.remove(stack_id) {
+                self.inventory
+                    .on_stack_removed(&removed.id, &removed.owner_id, &removed.sku);
+            }
             if let Some(account) = self.credit.accounts.get_mut(actor_id) {
                 account.collateral_stacks.retain(|id| id != stack_id);
             }

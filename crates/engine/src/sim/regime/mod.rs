@@ -139,28 +139,10 @@ impl World {
         let mut spread_sum = 0i64;
         let mut spread_count = 0i64;
         let mut depth_score = 0i64;
-        let mut sku_ids: Vec<String> = self.market.skus.keys().cloned().collect();
-        sku_ids.sort_by(|a, b| {
-            let ta = self
-                .catalog
-                .sku(a)
-                .map_or(2, |m| match m.liquidity_tier.as_str() {
-                    "high" => 0,
-                    "medium" => 1,
-                    _ => 2,
-                });
-            let tb = self
-                .catalog
-                .sku(b)
-                .map_or(2, |m| match m.liquidity_tier.as_str() {
-                    "high" => 0,
-                    "medium" => 1,
-                    _ => 2,
-                });
-            ta.cmp(&tb).then_with(|| a.cmp(b))
-        });
+        let sku_ids = self.market_skus_by_liquidity_tier();
+        let best_books = crate::valuation::top_of_book_by_sku(&self.market);
         for sku in sku_ids.iter().take(40) {
-            let (bid, ask) = crate::valuation::top_of_book(&self.market, sku, None);
+            let (bid, ask) = best_books.get(sku).copied().unwrap_or((None, None));
             match (bid, ask) {
                 (Some((b, bq)), Some((a, aq))) => {
                     let mid = (b.saturating_add(a)) / 2;

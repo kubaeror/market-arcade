@@ -32,10 +32,7 @@ impl crate::world::World {
         acting_profile: &str,
         now_ms: i64,
     ) -> Result<super::state::ExchangeOffer, WorldError> {
-        let mut trial = self.clone();
-        let result = trial.settle_exchange_offer_inner(offer_id, acting_profile, now_ms)?;
-        *self = trial;
-        Ok(result)
+        self.settle_exchange_offer_inner(offer_id, acting_profile, now_ms)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -89,6 +86,37 @@ impl crate::world::World {
                 required_cents: offer.partner_topup_cents,
                 available_cents: preview.partner_vault_balance_cents,
             });
+        }
+        // Preflight every fallible post-mutation lookup so settlement can run
+        // without cloning the whole world.
+        for id in offer
+            .profile_gives_instances
+            .iter()
+            .chain(offer.profile_receives_instances.iter())
+        {
+            let Some(instance) = self.inventory.instances.get(id) else {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: id.clone(),
+                });
+            };
+            if !self.market.seeds.contains_key(&instance.sku) {
+                return Err(WorldError::InvalidSku(instance.sku.clone()));
+            }
+        }
+        for line in offer
+            .profile_gives_stacks
+            .iter()
+            .chain(offer.profile_receives_stacks.iter())
+        {
+            if !self.market.seeds.contains_key(&line.sku) {
+                return Err(WorldError::InvalidSku(line.sku.clone()));
+            }
+        }
+        for line in &offer.profile_gives_stacks {
+            let _ = self.plan_sell(&profile_id, &line.sku, true, line.qty, None)?;
+        }
+        for line in &offer.profile_receives_stacks {
+            let _ = self.plan_sell(&partner.actor_id, &line.sku, true, line.qty, None)?;
         }
         let give_value_total = preview.profile_gives_value_cents;
         let partner_gives_value_total = preview.partner_gives_value_cents;
@@ -184,6 +212,11 @@ impl crate::world::World {
                 (instance.sku.clone(), instance.cost_basis_cents)
             };
             basis_given_total = basis_given_total.saturating_add(basis);
+            let old_owner = self
+                .inventory
+                .instances
+                .get(id)
+                .map(|instance| instance.owner_id.clone());
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -200,6 +233,9 @@ impl crate::world::World {
                 instance.source = "exchange".to_string();
                 instance.promo_purchase = false;
                 instance.locker_id = None;
+            }
+            if let Some(old_owner) = old_owner {
+                self.inventory.on_instance_owner_changed(id, &old_owner);
             }
             let _ = self.record_public_trade_pedigree(
                 id,
@@ -287,6 +323,11 @@ impl crate::world::World {
                 })?;
                 instance.sku.clone()
             };
+            let old_owner = self
+                .inventory
+                .instances
+                .get(id)
+                .map(|instance| instance.owner_id.clone());
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -303,6 +344,9 @@ impl crate::world::World {
                 instance.source = "exchange".to_string();
                 instance.promo_purchase = false;
                 instance.locker_id = None;
+            }
+            if let Some(old_owner) = old_owner {
+                self.inventory.on_instance_owner_changed(id, &old_owner);
             }
             let _ = self.record_public_trade_pedigree(
                 id,

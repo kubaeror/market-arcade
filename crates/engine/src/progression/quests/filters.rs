@@ -155,10 +155,19 @@ pub(super) fn acquired_units_matching(
     filters: Option<&ObjectiveFilters>,
 ) -> u64 {
     let mut total = 0u64;
-    for instance in world.inventory.instances.values() {
-        if instance.owner_id != profile_id {
-            continue;
-        }
+    let owned_instances: Vec<&crate::inventory::ItemInstance> =
+        if let Some(ids) = world.indexed_owned_instance_ids(profile_id) {
+            ids.filter_map(|id| world.inventory.instances.get(id))
+                .collect()
+        } else {
+            world
+                .inventory
+                .instances
+                .values()
+                .filter(|instance| instance.owner_id == profile_id)
+                .collect()
+        };
+    for instance in owned_instances {
         let Some(meta) = world.catalog.sku(&instance.sku) else {
             continue;
         };
@@ -184,8 +193,20 @@ pub(super) fn acquired_units_matching(
         }
         total = total.saturating_add(1);
     }
-    for stack in world.inventory.stacks.values() {
-        if stack.owner_id != profile_id || stack.qty == 0 {
+    let owned_stacks: Vec<&crate::inventory::ItemStack> =
+        if let Some(ids) = world.indexed_owned_stack_ids(profile_id) {
+            ids.filter_map(|id| world.inventory.stacks.get(id))
+                .collect()
+        } else {
+            world
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| stack.owner_id == profile_id)
+                .collect()
+        };
+    for stack in owned_stacks {
+        if stack.qty == 0 {
             continue;
         }
         let Some(meta) = world.catalog.sku(&stack.sku) else {

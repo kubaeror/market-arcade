@@ -97,13 +97,22 @@ impl World {
 
     pub(super) fn bot_alchemist_tradeup(&mut self, firm: &BotFirm, now_ms: i64) {
         let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-        let mut ids: Vec<(String, String)> = self
-            .inventory
-            .instances
-            .values()
+        let owned_instances: Vec<&crate::inventory::ItemInstance> =
+            if let Some(index_ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+                index_ids
+                    .filter_map(|id| self.inventory.instances.get(id))
+                    .collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == firm.actor_id)
+                    .collect()
+            };
+        let mut ids: Vec<(String, String)> = owned_instances
+            .into_iter()
             .filter(|instance| {
-                instance.owner_id == firm.actor_id
-                    && !instance.is_escrowed()
+                !instance.is_escrowed()
                     && !instance.is_locked(self.world_time_ms)
                     && instance.stickers.is_empty()
             })
@@ -160,13 +169,20 @@ impl World {
     }
 
     pub(super) fn bot_sticker_craft(&mut self, firm: &BotFirm, now_ms: i64) {
-        let sticker_sku = self
-            .inventory
-            .stacks
-            .values()
+        let owned_stacks: Vec<&crate::inventory::ItemStack> =
+            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+            } else {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| stack.owner_id == firm.actor_id)
+                    .collect()
+            };
+        let sticker_sku = owned_stacks
+            .into_iter()
             .filter(|stack| {
-                stack.owner_id == firm.actor_id
-                    && stack.qty > 0
+                stack.qty > 0
                     && !stack.is_locked(self.world_time_ms)
                     && !stack.is_collateral()
                     && self
@@ -179,13 +195,21 @@ impl World {
         let Some(sticker_sku) = sticker_sku else {
             return;
         };
-        let target = self
-            .inventory
-            .instances
-            .values()
+        let owned_instances: Vec<&crate::inventory::ItemInstance> =
+            if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+                ids.filter_map(|id| self.inventory.instances.get(id))
+                    .collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == firm.actor_id)
+                    .collect()
+            };
+        let target = owned_instances
+            .into_iter()
             .filter(|instance| {
-                instance.owner_id == firm.actor_id
-                    && !instance.is_escrowed()
+                !instance.is_escrowed()
                     && !instance.is_locked(self.world_time_ms)
                     && instance.stickers.len() < 4
             })
@@ -218,13 +242,20 @@ impl World {
 
     pub(super) fn bot_list_outputs(&mut self, firm: &BotFirm, now_ms: i64) {
         let mut listed = 0usize;
-        let mut stacks: Vec<(String, u64)> = self
-            .inventory
-            .stacks
-            .values()
+        let owned_stacks: Vec<&crate::inventory::ItemStack> =
+            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+            } else {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| stack.owner_id == firm.actor_id)
+                    .collect()
+            };
+        let mut stacks: Vec<(String, u64)> = owned_stacks
+            .into_iter()
             .filter(|stack| {
-                stack.owner_id == firm.actor_id
-                    && stack.qty > 0
+                stack.qty > 0
                     && !stack.is_locked(self.world_time_ms)
                     && !stack.is_collateral()
                     && !self.market.orders.values().any(|order| {

@@ -28,7 +28,16 @@ impl World {
     /// unwind stops growth, only applies bounded downward reference cooling
     /// (never upward against the market), injects the hard-capped supply wave
     /// and lets existing meta mean reversion fade demand naturally.
-    pub(super) fn apply_boom_step(&mut self, boom: &mut BoomRuntime, now_ms: i64, tick_index: u64) {
+    pub(super) fn apply_boom_step(
+        &mut self,
+        boom: &mut BoomRuntime,
+        now_ms: i64,
+        tick_index: u64,
+        books: &std::collections::HashMap<
+            String,
+            (crate::valuation::BookSide, crate::valuation::BookSide),
+        >,
+    ) {
         let progress = boom.progress_bps(now_ms);
         let growth = boom.progress_bps(now_ms) < BOOM_GROWTH_PHASE_BPS;
         if growth {
@@ -71,7 +80,7 @@ impl World {
                     .clamp(-250, 0);
                     if delta_bps != 0 {
                         for sku in &boom.targets {
-                            let _ = self.apply_reference_shock(sku, delta_bps);
+                            let _ = self.apply_reference_shock_with_books(sku, delta_bps, books);
                         }
                         boom.posted_reference_bps =
                             boom.posted_reference_bps.saturating_add(delta_bps);
@@ -133,7 +142,15 @@ impl World {
     /// Finalizes a boom whose window elapsed. Applies only remaining downward
     /// cooling for non-bust booms, completes the bounded supply wave and
     /// records the actual cumulative applied metrics.
-    pub(super) fn finalize_boom(&mut self, boom: &mut BoomRuntime, now_ms: i64) {
+    pub(super) fn finalize_boom(
+        &mut self,
+        boom: &mut BoomRuntime,
+        now_ms: i64,
+        books: &std::collections::HashMap<
+            String,
+            (crate::valuation::BookSide, crate::valuation::BookSide),
+        >,
+    ) {
         if !boom.is_bust && boom.entry_reference_cents > 0 {
             let current = self.boom_targets_reference_avg(&boom.targets);
             if current > boom.entry_reference_cents {
@@ -145,7 +162,7 @@ impl World {
                 .clamp(-250, 0);
                 if delta_bps != 0 {
                     for sku in &boom.targets {
-                        let _ = self.apply_reference_shock(sku, delta_bps);
+                        let _ = self.apply_reference_shock_with_books(sku, delta_bps, books);
                     }
                     boom.posted_reference_bps = boom.posted_reference_bps.saturating_add(delta_bps);
                 }
@@ -269,7 +286,12 @@ impl World {
     pub fn process_booms_tick(&mut self, now_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(now_ms.div_euclid(tick_ms)).unwrap_or(0);
-        let runtimes = self.world_events.active_booms.clone();
+        let runtimes = std::mem::take(&mut self.world_events.active_booms);
+        let books = if runtimes.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            crate::valuation::top_of_book_by_sku(&self.market)
+        };
         let mut kept: Vec<BoomRuntime> = Vec::new();
         let mut finished: Vec<BoomRuntime> = Vec::new();
         for mut boom in runtimes {
@@ -278,11 +300,11 @@ impl World {
                 continue;
             }
             if now_ms >= boom.ends_at_ms {
-                self.finalize_boom(&mut boom, now_ms);
+                self.finalize_boom(&mut boom, now_ms, &books);
                 finished.push(boom);
             } else {
                 self.ensure_boom_event_article(&boom, now_ms);
-                self.apply_boom_step(&mut boom, now_ms, tick_index);
+                self.apply_boom_step(&mut boom, now_ms, tick_index, &books);
                 kept.push(boom);
             }
         }

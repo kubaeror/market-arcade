@@ -10,7 +10,7 @@ pub mod queries;
 mod sell;
 pub mod watchlist;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -234,8 +234,17 @@ pub struct StackLot {
     pub promo_purchase: bool,
 }
 
+/// Transient owner/sku → item-id index used for bounded inventory queries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OwnerIndex {
+    /// owner → sku → instance ids.
+    pub instances: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    /// owner → sku → stack ids.
+    pub stacks: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+}
+
 /// All inventory primitives stored in the world snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct InventoryState {
     /// Next instance serial.
     #[serde(default = "one")]
@@ -249,6 +258,9 @@ pub struct InventoryState {
     /// Stackable stacks keyed by id.
     #[serde(default)]
     pub stacks: BTreeMap<String, ItemStack>,
+    /// Transient derived index (rebuilt lazily after load/clone).
+    #[serde(skip, default)]
+    pub(crate) owner_index: Option<OwnerIndex>,
 }
 
 const fn one() -> u64 {
@@ -262,6 +274,155 @@ impl Default for InventoryState {
             next_stack_serial: 1,
             instances: BTreeMap::new(),
             stacks: BTreeMap::new(),
+            owner_index: None,
+        }
+    }
+}
+
+impl Clone for InventoryState {
+    fn clone(&self) -> Self {
+        Self {
+            next_instance_serial: self.next_instance_serial,
+            next_stack_serial: self.next_stack_serial,
+            instances: self.instances.clone(),
+            stacks: self.stacks.clone(),
+            owner_index: None,
+        }
+    }
+}
+
+impl PartialEq for InventoryState {
+    fn eq(&self, other: &Self) -> bool {
+        self.next_instance_serial == other.next_instance_serial
+            && self.next_stack_serial == other.next_stack_serial
+            && self.instances == other.instances
+            && self.stacks == other.stacks
+    }
+}
+
+impl Eq for InventoryState {}
+
+#[allow(clippy::missing_fields_in_debug)]
+impl std::fmt::Debug for InventoryState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InventoryState")
+            .field("next_instance_serial", &self.next_instance_serial)
+            .field("next_stack_serial", &self.next_stack_serial)
+            .field("instances", &self.instances)
+            .field("stacks", &self.stacks)
+            .finish()
+    }
+}
+
+impl InventoryState {
+    fn remove_from_index_map(
+        map: &mut BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+        owner: &str,
+        sku: &str,
+        id: &str,
+    ) {
+        let mut remove_owner = false;
+        if let Some(by_sku) = map.get_mut(owner) {
+            if let Some(ids) = by_sku.get_mut(sku) {
+                ids.remove(id);
+                if ids.is_empty() {
+                    by_sku.remove(sku);
+                }
+            }
+            if by_sku.is_empty() {
+                remove_owner = true;
+            }
+        }
+        if remove_owner {
+            map.remove(owner);
+        }
+    }
+
+    /// Builds the transient owner/sku index when absent.
+    pub(crate) fn ensure_owner_index(&mut self) {
+        if self.owner_index.is_some() {
+            return;
+        }
+        let mut index = OwnerIndex::default();
+        for (id, instance) in &self.instances {
+            index
+                .instances
+                .entry(instance.owner_id.clone())
+                .or_default()
+                .entry(instance.sku.clone())
+                .or_default()
+                .insert(id.clone());
+        }
+        for (id, stack) in &self.stacks {
+            index
+                .stacks
+                .entry(stack.owner_id.clone())
+                .or_default()
+                .entry(stack.sku.clone())
+                .or_default()
+                .insert(id.clone());
+        }
+        self.owner_index = Some(index);
+    }
+
+    pub(crate) fn on_instance_inserted(&mut self, id: &str, owner: &str, sku: &str) {
+        if let Some(index) = &mut self.owner_index {
+            index
+                .instances
+                .entry(owner.to_string())
+                .or_default()
+                .entry(sku.to_string())
+                .or_default()
+                .insert(id.to_string());
+        }
+    }
+
+    pub(crate) fn on_instance_removed(&mut self, id: &str, owner: &str, sku: &str) {
+        if let Some(index) = &mut self.owner_index {
+            Self::remove_from_index_map(&mut index.instances, owner, sku, id);
+        }
+    }
+
+    pub(crate) fn on_instance_owner_changed(&mut self, id: &str, old_owner: &str) {
+        if self.owner_index.is_none() {
+            return;
+        }
+        let Some(instance) = self.instances.get(id) else {
+            return;
+        };
+        let new_owner = instance.owner_id.clone();
+        if new_owner == old_owner {
+            return;
+        }
+        let sku = instance.sku.clone();
+        let old_owner = old_owner.to_string();
+        if let Some(index) = &mut self.owner_index {
+            Self::remove_from_index_map(&mut index.instances, &old_owner, &sku, id);
+            index
+                .instances
+                .entry(new_owner)
+                .or_default()
+                .entry(sku)
+                .or_default()
+                .insert(id.to_string());
+        }
+    }
+
+    pub(crate) fn on_stack_inserted(&mut self, id: &str, owner: &str, sku: &str) {
+        if let Some(index) = &mut self.owner_index {
+            index
+                .stacks
+                .entry(owner.to_string())
+                .or_default()
+                .entry(sku.to_string())
+                .or_default()
+                .insert(id.to_string());
+        }
+    }
+
+    pub(crate) fn on_stack_removed(&mut self, id: &str, owner: &str, sku: &str) {
+        if let Some(index) = &mut self.owner_index {
+            Self::remove_from_index_map(&mut index.stacks, owner, sku, id);
         }
     }
 }
@@ -330,6 +491,7 @@ impl crate::world::World {
                 promo_purchase: false,
             },
         );
+        self.inventory.on_instance_inserted(&id, owner_id, sku);
         // Newly minted provenance-candidate instances (post-seed) are queued
         // for a prompt bounded activation check on the next vault tick. Seed
         // stock is covered by the bounded round-robin cursor instead.
@@ -475,6 +637,7 @@ impl crate::world::World {
                 promo_purchase: false,
             },
         );
+        self.inventory.on_stack_inserted(&id, owner_id, sku);
         id
     }
 
@@ -487,6 +650,14 @@ impl crate::world::World {
     /// Returns all instances owned by `owner_id`.
     #[must_use]
     pub fn owned_instances(&self, owner_id: &str) -> Vec<&ItemInstance> {
+        if let Some(ids) = self.indexed_owned_instance_ids(owner_id) {
+            let mut ids: Vec<&String> = ids.collect();
+            ids.sort();
+            return ids
+                .into_iter()
+                .filter_map(|id| self.inventory.instances.get(id))
+                .collect();
+        }
         self.inventory
             .instances
             .values()
@@ -497,6 +668,15 @@ impl crate::world::World {
     /// Returns all stacks owned by `owner_id`.
     #[must_use]
     pub fn owned_stacks(&self, owner_id: &str) -> Vec<&ItemStack> {
+        if let Some(ids) = self.indexed_owned_stack_ids(owner_id) {
+            let mut ids: Vec<&String> = ids.collect();
+            ids.sort();
+            return ids
+                .into_iter()
+                .filter_map(|id| self.inventory.stacks.get(id))
+                .filter(|stack| stack.qty > 0)
+                .collect();
+        }
         self.inventory
             .stacks
             .values()
@@ -509,6 +689,24 @@ impl crate::world::World {
     pub fn available_units(&self, owner_id: &str, sku: &str, stackable: bool) -> u64 {
         let now = self.world_time_ms;
         if stackable {
+            if let Some(by_sku) = self
+                .inventory
+                .owner_index
+                .as_ref()
+                .and_then(|index| index.stacks.get(owner_id))
+            {
+                let Some(ids) = by_sku.get(sku) else {
+                    return 0;
+                };
+                return ids
+                    .iter()
+                    .filter_map(|id| self.inventory.stacks.get(id))
+                    .filter(|stack| {
+                        stack.qty > 0 && !stack.is_locked(now) && !stack.is_collateral()
+                    })
+                    .map(|stack| stack.qty)
+                    .fold(0u64, u64::saturating_add);
+            }
             self.inventory
                 .stacks
                 .values()
@@ -522,6 +720,23 @@ impl crate::world::World {
                 .map(|stack| stack.qty)
                 .fold(0u64, u64::saturating_add)
         } else {
+            if let Some(by_sku) = self
+                .inventory
+                .owner_index
+                .as_ref()
+                .and_then(|index| index.instances.get(owner_id))
+            {
+                let Some(ids) = by_sku.get(sku) else {
+                    return 0;
+                };
+                return u64::try_from(
+                    ids.iter()
+                        .filter_map(|id| self.inventory.instances.get(id))
+                        .filter(|instance| !instance.is_escrowed() && !instance.is_locked(now))
+                        .count(),
+                )
+                .unwrap_or(u64::MAX);
+            }
             u64::try_from(
                 self.inventory
                     .instances
@@ -536,6 +751,35 @@ impl crate::world::World {
             )
             .unwrap_or(u64::MAX)
         }
+    }
+
+    /// Owned instance ids from the transient index, when built. Owners with
+    /// no indexed items yield an empty iterator (not a fallback scan).
+    pub(crate) fn indexed_owned_instance_ids(
+        &self,
+        owner: &str,
+    ) -> Option<impl Iterator<Item = &String>> {
+        self.inventory.owner_index.as_ref().map(|index| {
+            index
+                .instances
+                .get(owner)
+                .into_iter()
+                .flat_map(|by_sku| by_sku.values().flatten())
+        })
+    }
+
+    /// Owned stack ids from the transient index, when built.
+    pub(crate) fn indexed_owned_stack_ids(
+        &self,
+        owner: &str,
+    ) -> Option<impl Iterator<Item = &String>> {
+        self.inventory.owner_index.as_ref().map(|index| {
+            index
+                .stacks
+                .get(owner)
+                .into_iter()
+                .flat_map(|by_sku| by_sku.values().flatten())
+        })
     }
 
     /// Marks unique instances as escrowed by `order_id` (or clears with `None`).

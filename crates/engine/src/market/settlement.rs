@@ -67,6 +67,11 @@ impl crate::world::World {
         match sold_units {
             SoldUnits::Instances(ids) => {
                 for id in ids {
+                    let old_owner = self
+                        .inventory
+                        .instances
+                        .get(&id)
+                        .map(|instance| instance.owner_id.clone());
                     let instance = self.inventory.instances.get_mut(&id).ok_or_else(|| {
                         WorldError::InsufficientItems {
                             sku: params.sku.to_string(),
@@ -83,6 +88,9 @@ impl crate::world::World {
                     instance.preserve_origin_before_transfer();
                     instance.source = "market".to_string();
                     instance.promo_purchase = false;
+                    if let Some(old_owner) = old_owner {
+                        self.inventory.on_instance_owner_changed(&id, &old_owner);
+                    }
                 }
             }
             SoldUnits::Lots(lots) => {

@@ -40,7 +40,8 @@ impl crate::world::World {
             return Err(WorldError::LotNotOpen);
         }
         if self.world_time_ms >= lot.end_at_ms {
-            let _ = self.settle_due_lot(lot_id, self.world_time_ms);
+            // Expired buy-now attempts leave the world untouched (including
+            // no implicit expiry settlement) and report the lot as closed.
             return Err(WorldError::LotNotOpen);
         }
         if lot.kind == LotKind::BundleBuyNow {
@@ -188,18 +189,6 @@ impl crate::world::World {
         lot_id: &str,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
-        let mut trial = self.clone();
-        let result = trial.buy_lot_now_inner(profile_id, lot_id, now_ms)?;
-        *self = trial;
-        Ok(result)
-    }
-
-    fn buy_lot_now_inner(
-        &mut self,
-        profile_id: &str,
-        lot_id: &str,
-        now_ms: i64,
-    ) -> Result<Lot, WorldError> {
         if let Some(profile) = self.profile(profile_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);
@@ -219,7 +208,8 @@ impl crate::world::World {
             return Err(WorldError::LotNotOpen);
         }
         if self.world_time_ms >= lot.end_at_ms {
-            let _ = self.settle_due_lot(lot_id, self.world_time_ms);
+            // Expired buy-now attempts leave the world untouched (including
+            // no implicit expiry settlement) and report the lot as closed.
             return Err(WorldError::LotNotOpen);
         }
         if lot.owner_id == profile_id || lot.owner_profile_id.as_deref() == Some(profile_id) {
@@ -252,6 +242,14 @@ impl crate::world::World {
                 available_cents: balance,
             });
         }
+        // Validate settlement preconditions before refunding a previous
+        // leader so a failure cannot leave a partial state.
+        self.preflight_lot_settlement_for_buy(
+            &lot,
+            profile_id,
+            price_cents,
+            LotPayment::DirectDebit,
+        )?;
         if refund_leader {
             self.refund_highest_bid(lot_id, now_ms);
         }

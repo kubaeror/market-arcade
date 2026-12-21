@@ -129,7 +129,10 @@ impl crate::world::World {
         let cost_basis_cents = plan.input_cost_basis_cents;
         // Consume inputs and mint output.
         for input in &plan.inputs {
-            self.inventory.instances.remove(&input.instance_id);
+            if let Some(removed) = self.inventory.instances.remove(&input.instance_id) {
+                self.inventory
+                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+            }
         }
         let instance_id = self.mint_instance(
             profile_id,

@@ -161,16 +161,26 @@ impl World {
     /// universe (base 1000.00 at `1_000_000` micros).
     #[must_use]
     #[allow(clippy::too_many_lines)]
+    pub(crate) fn market_skus_by_liquidity_tier(&self) -> Vec<String> {
+        let mut tagged: Vec<(u8, String)> = self
+            .market
+            .skus
+            .keys()
+            .map(|sku| {
+                let tier = match self.catalog.sku(sku).map(|m| m.liquidity_tier.as_str()) {
+                    Some("high") => 0,
+                    Some("medium") => 1,
+                    _ => 2,
+                };
+                (tier, sku.clone())
+            })
+            .collect();
+        tagged.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        tagged.into_iter().map(|(_, sku)| sku).collect()
+    }
+
     pub fn market_index_summary(&self, now_ms: i64) -> IndexSummary {
-        let mut sku_ids: Vec<String> = self.market.skus.keys().cloned().collect();
-        sku_ids.sort_by(|a, b| {
-            let tier = |sku: &str| match self.catalog.sku(sku).map(|m| m.liquidity_tier.as_str()) {
-                Some("high") => 0,
-                Some("medium") => 1,
-                _ => 2,
-            };
-            tier(a).cmp(&tier(b)).then_with(|| a.cmp(b))
-        });
+        let mut sku_ids = self.market_skus_by_liquidity_tier();
         sku_ids.truncate(100);
         let mut sum_seed = 0i128;
         let mut sum_fvm = 0i128;

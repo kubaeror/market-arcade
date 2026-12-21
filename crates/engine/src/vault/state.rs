@@ -395,6 +395,12 @@ pub struct MetaState {
     /// Last tick index processed for meta updates.
     #[serde(default)]
     pub last_tick_index: i64,
+    /// Catalog SKU count covered by `ensure_vault_meta_initialized`.
+    #[serde(default)]
+    pub seeded_catalog_skus: usize,
+    /// Catalog base count covered by `ensure_vault_meta_initialized`.
+    #[serde(default)]
+    pub seeded_catalog_bases: usize,
 }
 
 impl Default for MetaState {
@@ -405,6 +411,8 @@ impl Default for MetaState {
             family_bps: BTreeMap::new(),
             weapon_bps: BTreeMap::new(),
             last_tick_index: -1,
+            seeded_catalog_skus: 0,
+            seeded_catalog_bases: 0,
         }
     }
 }

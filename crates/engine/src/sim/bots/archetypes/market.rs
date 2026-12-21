@@ -95,7 +95,7 @@ impl World {
         let price = mul_div_sat(fvm, premium_bps, 10_000).max(1);
         let _ = self.bot_create_wanted(&firm.id, &sku, price, now_ms);
         // Collectors occasionally take rare items from the market at FVM.
-        if let Ok(quote) = self.quote(&sku, Some(&firm.actor_id))
+        if let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id))
             && let Some(ask) = quote.best_ask_cents
             && ask <= quote.fvm_cents
         {
@@ -135,7 +135,7 @@ impl World {
     }
 
     pub(super) fn bot_whale_trade(&mut self, firm: &BotFirm, sku: &str, regime: &str, now_ms: i64) {
-        let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+        let Ok(quote) = self.quote_core(sku, Some(&firm.actor_id)) else {
             return;
         };
         let fvm = quote.fvm_cents.max(1);
@@ -195,11 +195,22 @@ impl World {
         if market.saturating_add(vault) >= threshold {
             return;
         }
+        let mut owned_instances: Vec<&crate::inventory::ItemInstance> =
+            if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+                ids.filter_map(|id| self.inventory.instances.get(id))
+                    .collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == firm.actor_id)
+                    .collect()
+            };
+        owned_instances.sort_by(|a, b| a.id.cmp(&b.id));
         let mut instance_ids = Vec::new();
         let mut stacks = Vec::new();
-        for instance in self.inventory.instances.values() {
-            if instance.owner_id == firm.actor_id
-                && !instance.is_escrowed()
+        for instance in owned_instances {
+            if !instance.is_escrowed()
                 && !instance.is_locked(self.world_time_ms)
                 && instance_ids.len() < 2
             {
@@ -207,12 +218,19 @@ impl World {
             }
         }
         if instance_ids.is_empty() {
-            for stack in self.inventory.stacks.values() {
-                if stack.owner_id == firm.actor_id
-                    && !stack.is_collateral()
-                    && !stack.is_locked(self.world_time_ms)
-                    && stack.qty > 0
-                {
+            let mut owned_stacks: Vec<&crate::inventory::ItemStack> =
+                if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                    ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+                } else {
+                    self.inventory
+                        .stacks
+                        .values()
+                        .filter(|stack| stack.owner_id == firm.actor_id)
+                        .collect()
+                };
+            owned_stacks.sort_by(|a, b| a.id.cmp(&b.id));
+            for stack in owned_stacks {
+                if !stack.is_collateral() && !stack.is_locked(self.world_time_ms) && stack.qty > 0 {
                     stacks.push(StackLine {
                         sku: stack.sku.clone(),
                         qty: 1,
@@ -331,15 +349,21 @@ impl World {
         let fresh = self.bots.bots.get(&firm.id).cloned().unwrap_or_default();
         // List unlocked supplies slightly under FVM.
         let stamp = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
-        let owned_stacks: Vec<(String, u64)> = self
-            .inventory
-            .stacks
-            .values()
+        let mut owned_stack_refs: Vec<&crate::inventory::ItemStack> =
+            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+            } else {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| stack.owner_id == firm.actor_id)
+                    .collect()
+            };
+        owned_stack_refs.sort_by(|a, b| a.id.cmp(&b.id));
+        let owned_stacks: Vec<(String, u64)> = owned_stack_refs
+            .into_iter()
             .filter(|stack| {
-                stack.owner_id == firm.actor_id
-                    && stack.qty > 0
-                    && !stack.is_locked(self.world_time_ms)
-                    && !stack.is_collateral()
+                stack.qty > 0 && !stack.is_locked(self.world_time_ms) && !stack.is_collateral()
             })
             .map(|stack| (stack.sku.clone(), stack.qty))
             .collect();
@@ -385,7 +409,7 @@ impl World {
                 sku = hot.first().cloned();
             }
             if let Some(sku) = sku
-                && let Ok(quote) = self.quote(&sku, Some(&firm.actor_id))
+                && let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id))
                 && let Some(ask) = quote.best_ask_cents
             {
                 let fomo = self.boom_fomo_bps_for_sku(&sku);

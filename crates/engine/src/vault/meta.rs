@@ -80,6 +80,11 @@ impl crate::world::World {
     /// Initializes the meta popularity maps with neutral values for every
     /// category, collection, family and weapon in the catalog index.
     pub fn ensure_vault_meta_initialized(&mut self) {
+        if self.vault.meta.seeded_catalog_skus == self.catalog.skus.len()
+            && self.vault.meta.seeded_catalog_bases == self.catalog.bases.len()
+        {
+            return;
+        }
         let meta = &mut self.vault.meta;
         let catalog = &self.catalog;
         for meta_sku in catalog.skus.values() {
@@ -100,6 +105,8 @@ impl crate::world::World {
                 meta.weapon_bps.entry(weapon.clone()).or_insert(NEUTRAL_BPS);
             }
         }
+        meta.seeded_catalog_skus = catalog.skus.len();
+        meta.seeded_catalog_bases = catalog.bases.len();
     }
 
     /// Popularity value in bps for a prefixed key (`category:…`,
@@ -359,18 +366,94 @@ impl crate::world::World {
         let vault = &mut self.vault;
         let meta = &vault.meta;
         let skus = &mut vault.skus;
+        // All popularity components (category, collection, family, weapon)
+        // are determined by the base item, so compute one composite per base
+        // (~550) instead of four lookups per SKU (~4k).
+        let composite_by_base: std::collections::HashMap<&str, i64> = if all_neutral {
+            std::collections::HashMap::new()
+        } else {
+            let mut map = std::collections::HashMap::with_capacity(catalog.bases.len());
+            for (base_id, base) in &catalog.bases {
+                let mut sum = meta
+                    .category_bps
+                    .get(&base.category)
+                    .copied()
+                    .unwrap_or(NEUTRAL_BPS);
+                let mut count = 1i64;
+                if let Some(collection) = &base.collection {
+                    sum = sum.saturating_add(
+                        meta.collection_bps
+                            .get(collection)
+                            .copied()
+                            .unwrap_or(NEUTRAL_BPS),
+                    );
+                    count += 1;
+                }
+                sum = sum
+                    .saturating_add(meta.family_bps.get(base_id).copied().unwrap_or(NEUTRAL_BPS));
+                count += 1;
+                if let Some(weapon) = &base.weapon {
+                    sum = sum.saturating_add(
+                        meta.weapon_bps
+                            .get(weapon.as_str())
+                            .copied()
+                            .unwrap_or(NEUTRAL_BPS),
+                    );
+                    count += 1;
+                }
+                map.insert(base_id.as_str(), sum / count.max(1));
+            }
+            map
+        };
+        let mut seed_iter = market.seeds.iter().peekable();
+        let mut market_iter = market.skus.iter().peekable();
+        let mut catalog_iter = catalog.skus.iter().peekable();
         for (sku, state) in skus.iter_mut() {
-            let Some(meta_sku) = catalog.sku(sku) else {
+            while catalog_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                catalog_iter.next();
+            }
+            let Some(meta_sku) = catalog_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, meta)| *meta)
+            else {
                 continue;
             };
-            let (composite, base_units) = if all_neutral {
-                let base_units = match meta_sku.liquidity_tier.as_str() {
-                    "high" => base_high,
-                    "medium" => base_medium,
-                    "low" => base_low,
-                    _ => 6,
-                };
-                (NEUTRAL_BPS, base_units)
+            while seed_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                seed_iter.next();
+            }
+            let seed_price = seed_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, seed)| seed.seed_price_cents.max(1));
+            while market_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                market_iter.next();
+            }
+            let market_state = market_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, state)| *state);
+            let base_units = match meta_sku.liquidity_tier.as_str() {
+                "high" => base_high,
+                "medium" => base_medium,
+                "low" => base_low,
+                _ => 6,
+            };
+            let composite = if all_neutral {
+                NEUTRAL_BPS
+            } else if let Some(composite) =
+                composite_by_base.get(meta_sku.base_id.as_str()).copied()
+            {
+                composite
             } else {
                 let mut sum = meta
                     .category_bps
@@ -406,14 +489,7 @@ impl crate::world::World {
                     );
                     count += 1;
                 }
-                let composite = sum / count.max(1);
-                let base_units = match meta_sku.liquidity_tier.as_str() {
-                    "high" => base_high,
-                    "medium" => base_medium,
-                    "low" => base_low,
-                    _ => 6,
-                };
-                (composite, base_units)
+                sum / count.max(1)
             };
             let sold_24h: u64 = state
                 .recent_sales
@@ -423,16 +499,13 @@ impl crate::world::World {
                 .fold(0u64, u64::saturating_add);
             let current_demand = state.demand_bps;
             let target_units = (state.target_units_micro / 1_000_000).max(1);
-            let (fvm, reference) = if let Some(sku_state) = market.skus.get(sku) {
+            let (fvm, reference) = if let Some(sku_state) = market_state {
                 (
                     sku_state.fvm_cents.max(1),
                     sku_state.reference_price_cents.max(1),
                 )
             } else {
-                let fvm = market
-                    .seeds
-                    .get(sku)
-                    .map_or(1, |seed| seed.seed_price_cents.max(1));
+                let fvm = seed_price.unwrap_or(1);
                 (fvm, fvm)
             };
             let velocity = mul_div_sat(
@@ -496,19 +569,59 @@ impl crate::world::World {
             .filter(|promo| promo.is_active(now))
             .map(|promo| promo.sku.as_str())
             .collect();
+        let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
+        let k_soft = i64::try_from(self.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
+        let mut stock_iter = self.vault.stock_units.iter().peekable();
+        let mut state_iter = self.vault.skus.iter().peekable();
         for (sku, meta) in &self.catalog.skus {
+            while stock_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                stock_iter.next();
+            }
+            let stock = stock_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map_or(0, |(_, qty)| **qty);
+            while state_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                state_iter.next();
+            }
+            let state = state_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, state)| *state);
             if active_skus.contains(sku.as_str()) {
                 continue;
             }
-            let stock = self.vault_stock_units(sku);
-            let soft = self.vault_soft_cap_units(sku);
-            let sold: u64 = self.vault.skus.get(sku).map_or(0, |state| {
+            let target_micro = state.map_or_else(
+                || {
+                    i64::try_from(
+                        self.rules
+                            .vault
+                            .intake
+                            .base_target_units
+                            .get(&meta.liquidity_tier)
+                            .copied()
+                            .unwrap_or(6),
+                    )
+                    .unwrap_or(6)
+                    .max(1)
+                    .saturating_mul(1_000_000)
+                },
+                |state| state.target_units_micro.max(1_000_000),
+            );
+            let soft =
+                u64::try_from((mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1))
+                    .unwrap_or(1);
+            let sold: u64 = state.map_or(0, |state| {
                 state
                     .recent_sales
                     .iter()
-                    .filter(|sample| {
-                        sample.at_ms > now.saturating_sub(crate::vault::intake::DAY_MS)
-                    })
+                    .filter(|sample| sample.at_ms > cutoff)
                     .map(|sample| sample.qty)
                     .fold(0u64, u64::saturating_add)
             });
