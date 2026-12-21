@@ -1966,7 +1966,10 @@ include viewer-scoped fields.
 ### `GET /api/vault/items`
 
 Public storefront card list. No auth; optional session cookie selects viewer
-difficulty prices. Query parameters: `search`, `category`, `rarity`,
+difficulty prices. Query parameters: `search`, `category`, `categories`
+(comma-separated category ids, e.g. `knives,gloves`; trimmed, deduplicated and
+validated against the catalog — empty, blank-token or unknown categories return
+`400 invalid_request`; combines with `category` as an intersection), `rarity`,
 `collection`, `wear`, `edition`, `min_price_cents`, `max_price_cents`,
 `min_discount_bps`, `only_sale` (`true/1`), `in_stock` (`true/1`),
 `intake_state` (`open|limited|full|reopening`), `sort` (`name`, `price_asc`,

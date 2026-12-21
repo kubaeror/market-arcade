@@ -7,6 +7,7 @@ use crate::routes::market::{query_bool, query_i64, query_u64};
 
 pub(super) struct ListFilters {
     pub(super) category: Option<String>,
+    pub(super) categories: Option<Vec<String>>,
     pub(super) rarity: Option<String>,
     pub(super) collection: Option<String>,
     pub(super) wear: Option<String>,
@@ -51,10 +52,37 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
             format!("unknown intake state `{state}`"),
         ));
     }
+    let categories = match query.get("categories") {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(ApiError::bad_request(
+                    "invalid_request",
+                    "categories must not be empty",
+                ));
+            }
+            let mut parsed: Vec<String> = Vec::new();
+            for token in trimmed.split(',') {
+                let value = token.trim();
+                if value.is_empty() {
+                    return Err(ApiError::bad_request(
+                        "invalid_request",
+                        "categories contains an empty category",
+                    ));
+                }
+                if !parsed.iter().any(|existing| existing == value) {
+                    parsed.push(value.to_string());
+                }
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
     let page = query_u64(query, "page")?.unwrap_or(1).max(1);
     let per_page = query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100);
     Ok(ListFilters {
         category: get("category"),
+        categories,
         rarity: get("rarity"),
         collection: get("collection"),
         wear: get("wear"),

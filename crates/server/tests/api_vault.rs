@@ -73,6 +73,37 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
             .all(|item| item["category"] == "stickers")
     );
 
+    let knives = get(&app, "/api/vault/items?category=knives&per_page=1").await;
+    assert_eq!(knives.status, StatusCode::OK);
+    let gloves = get(&app, "/api/vault/items?category=gloves&per_page=1").await;
+    assert_eq!(gloves.status, StatusCode::OK);
+    let multi = get(
+        &app,
+        "/api/vault/items?categories=knives,gloves&per_page=1000",
+    )
+    .await;
+    assert_eq!(multi.status, StatusCode::OK);
+    assert_eq!(
+        multi.json["total"],
+        knives.json["total"].as_u64().unwrap_or(0) + gloves.json["total"].as_u64().unwrap_or(0)
+    );
+    assert!(
+        multi.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| matches!(item["category"].as_str(), Some("knives" | "gloves")))
+    );
+    let unknown_category = get(&app, "/api/vault/items?categories=knives,nope").await;
+    assert_eq!(unknown_category.status, StatusCode::BAD_REQUEST);
+    assert_eq!(unknown_category.json["error"]["code"], "invalid_request");
+    let empty_categories = get(&app, "/api/vault/items?categories=").await;
+    assert_eq!(empty_categories.status, StatusCode::BAD_REQUEST);
+    assert_eq!(empty_categories.json["error"]["code"], "invalid_request");
+    let empty_token = get(&app, "/api/vault/items?categories=knives,,gloves").await;
+    assert_eq!(empty_token.status, StatusCode::BAD_REQUEST);
+    assert_eq!(empty_token.json["error"]["code"], "invalid_request");
+
     let detail = get(&app, &format!("/api/vault/items/{STICKER}")).await;
     assert_eq!(detail.status, StatusCode::OK);
     assert_eq!(detail.json["sku"], STICKER);

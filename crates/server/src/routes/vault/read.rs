@@ -112,12 +112,32 @@ pub async fn list_items(
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<VaultItemsResponse>, ApiError> {
     let filters = parse_filters(&query)?;
+    if let Some(categories) = &filters.categories {
+        for category in categories {
+            if !state
+                .catalog
+                .categories
+                .iter()
+                .any(|entry| &entry.id == category)
+            {
+                return Err(ApiError::bad_request(
+                    "invalid_request",
+                    format!("unknown category `{category}`"),
+                ));
+            }
+        }
+    }
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let mut items = Vec::new();
     for sku in &state.catalog.skus {
         if let Some(category) = &filters.category
             && &sku.category != category
+        {
+            continue;
+        }
+        if let Some(categories) = &filters.categories
+            && !categories.iter().any(|category| category == &sku.category)
         {
             continue;
         }
