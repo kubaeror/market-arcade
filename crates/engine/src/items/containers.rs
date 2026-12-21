@@ -115,8 +115,10 @@ fn consume_stack_units(
             stack.cost_basis_total_cents =
                 stack.cost_basis_total_cents.saturating_sub(basis).max(0);
         }
-        if remove {
-            world.inventory.stacks.remove(&id);
+        if remove && let Some(removed) = world.inventory.stacks.remove(&id) {
+            world
+                .inventory
+                .on_stack_removed(&removed.id, &removed.owner_id, &removed.sku);
         }
         consumed_basis = consumed_basis.saturating_add(basis);
         left -= take;

@@ -42,15 +42,33 @@ impl World {
 
     pub(crate) fn bot_inventory_value_cents(&self, actor_id: &str) -> i64 {
         let mut total = 0i64;
-        for instance in self.inventory.instances.values() {
-            if instance.owner_id == actor_id {
-                total = total.saturating_add(
-                    crate::vault::pricing::instance_value_cents(self, instance).max(1),
-                );
-            }
+        let owned_instances: Vec<&crate::inventory::ItemInstance> =
+            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
+                ids.filter_map(|id| self.inventory.instances.get(id))
+                    .collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == actor_id)
+                    .collect()
+            };
+        for instance in owned_instances {
+            total = total
+                .saturating_add(crate::vault::pricing::instance_value_cents(self, instance).max(1));
         }
-        for stack in self.inventory.stacks.values() {
-            if stack.owner_id == actor_id && stack.qty > 0 {
+        let owned_stacks: Vec<&crate::inventory::ItemStack> =
+            if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {
+                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+            } else {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| stack.owner_id == actor_id)
+                    .collect()
+            };
+        for stack in owned_stacks {
+            if stack.qty > 0 {
                 let unit = crate::vault::pricing::stack_unit_value_cents(self, &stack.sku).max(1);
                 total = total.saturating_add(
                     unit.saturating_mul(i64::try_from(stack.qty).unwrap_or(i64::MAX)),
@@ -304,17 +322,27 @@ impl World {
     }
 
     pub(crate) fn bot_hot_skus(&self, limit: usize) -> Vec<String> {
+        let now = self.world_time_ms;
         let mut out: BTreeSet<String> = BTreeSet::new();
-        let boom_skus: BTreeSet<String> = self
-            .active_boom_views()
-            .into_iter()
-            .flat_map(|boom| boom.targets)
-            .collect();
+        let mut boom_skus: BTreeSet<String> = BTreeSet::new();
+        for boom in &self.world_events.active_booms {
+            if boom.is_active_at(now) {
+                for sku in &boom.targets {
+                    boom_skus.insert(sku.clone());
+                }
+            }
+        }
         for sku in &boom_skus {
             out.insert(sku.clone());
         }
-        for promo in self.vault_active_promos() {
-            out.insert(promo.sku);
+        let mut promo_skus: BTreeSet<String> = BTreeSet::new();
+        for promo in &self.vault.promos {
+            if promo.is_active(now) {
+                promo_skus.insert(promo.sku.clone());
+            }
+        }
+        for sku in &promo_skus {
+            out.insert(sku.clone());
         }
         for entry in self.tape.entries.iter().rev().take(40) {
             out.insert(entry.sku.clone());
@@ -331,11 +359,6 @@ impl World {
         }
         let mut hot: Vec<String> = out.into_iter().collect();
         // Prefer active promos first then deterministic id order.
-        let promo_skus: BTreeSet<String> = self
-            .vault_active_promos()
-            .into_iter()
-            .map(|promo| promo.sku)
-            .collect();
         hot.sort_by(|a, b| {
             boom_skus
                 .contains(b)

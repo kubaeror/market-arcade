@@ -129,8 +129,46 @@ impl World {
         }
         skus.sort();
         skus.dedup();
-        for sku in skus.into_iter().take(MAX_FLOAT_ESTIMATES) {
-            let estimate = self.sim_float_estimate(&sku);
+        let selected: Vec<String> = skus.into_iter().take(MAX_FLOAT_ESTIMATES).collect();
+        let index_map: std::collections::HashMap<&str, usize> = selected
+            .iter()
+            .enumerate()
+            .map(|(index, sku)| (sku.as_str(), index))
+            .collect();
+        let mut flows: Vec<(u64, u64, i64)> = vec![(0, 0, 0); selected.len()];
+        let cutoff = self.world_time_ms.saturating_sub(86_400_000);
+        for entry in &self.tape.entries {
+            if entry.world_time_ms < cutoff {
+                continue;
+            }
+            let Some(&index) = index_map.get(entry.sku.as_str()) else {
+                continue;
+            };
+            let flow = &mut flows[index];
+            flow.2 = flow.2.saturating_add(entry.gross_cents);
+            let is_buy = entry
+                .side
+                .is_some_and(|side| side == crate::market::OrderSide::Buy);
+            if is_buy {
+                flow.0 = flow.0.saturating_add(entry.qty);
+            } else {
+                flow.1 = flow.1.saturating_add(entry.qty);
+            }
+        }
+        for (sku, flow) in selected.into_iter().zip(flows) {
+            let estimated_float = self
+                .catalog
+                .sku(&sku)
+                .map_or(25, |meta| if meta.stackable { 500 } else { 25 });
+            let estimate = crate::sim::bots::FloatEstimate {
+                sku: sku.clone(),
+                estimated_float_units: estimated_float,
+                vault_stock_units: self.vault_stock_units(&sku),
+                recent_buy_units: flow.0,
+                recent_sell_units: flow.1,
+                volume_24h_cents: flow.2,
+                updated_at_ms: self.world_time_ms,
+            };
             self.bots.float_estimates.insert(sku, estimate);
         }
         if self.bots.float_estimates.len() > MAX_FLOAT_ESTIMATES {

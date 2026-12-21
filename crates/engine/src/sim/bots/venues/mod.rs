@@ -46,12 +46,20 @@ impl World {
 
     fn bot_unlocked_stack(&self, actor_id: &str, sku: Option<&str>) -> Option<(String, u64)> {
         let now = self.world_time_ms;
-        self.inventory
-            .stacks
-            .values()
+        let stacks: Vec<&crate::inventory::ItemStack> =
+            if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {
+                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+            } else {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| stack.owner_id == actor_id)
+                    .collect()
+            };
+        stacks
+            .into_iter()
             .filter(|stack| {
-                stack.owner_id == actor_id
-                    && stack.qty > 0
+                stack.qty > 0
                     && !stack.is_locked(now)
                     && !stack.is_collateral()
                     && sku.is_none_or(|wanted| stack.sku == wanted)
@@ -67,24 +75,41 @@ impl World {
 
     fn bot_unlocked_instance(&self, actor_id: &str) -> Option<(String, String)> {
         let now = self.world_time_ms;
-        self.inventory
-            .instances
-            .values()
-            .filter(|instance| {
-                instance.owner_id == actor_id && !instance.is_escrowed() && !instance.is_locked(now)
-            })
+        let instances: Vec<&crate::inventory::ItemInstance> =
+            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
+                ids.filter_map(|id| self.inventory.instances.get(id))
+                    .collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == actor_id)
+                    .collect()
+            };
+        instances
+            .into_iter()
+            .filter(|instance| !instance.is_escrowed() && !instance.is_locked(now))
             .min_by(|a, b| a.sku.cmp(&b.sku).then_with(|| a.id.cmp(&b.id)))
             .map(|instance| (instance.id.clone(), instance.sku.clone()))
     }
 
     fn bot_curatable_instance(&self, actor_id: &str) -> Option<String> {
         let now = self.world_time_ms;
-        self.inventory
-            .instances
-            .values()
+        let instances: Vec<&crate::inventory::ItemInstance> =
+            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
+                ids.filter_map(|id| self.inventory.instances.get(id))
+                    .collect()
+            } else {
+                self.inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.owner_id == actor_id)
+                    .collect()
+            };
+        instances
+            .into_iter()
             .filter(|instance| {
-                instance.owner_id == actor_id
-                    && !instance.is_escrowed()
+                !instance.is_escrowed()
                     && !instance.is_locked(now)
                     && instance.provenance.certificate.is_none()
                     && self.sku_is_provenance_eligible(&instance.sku)

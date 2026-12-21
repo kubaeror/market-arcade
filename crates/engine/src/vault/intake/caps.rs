@@ -6,6 +6,154 @@ use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
 
+/// Computes category cap statuses and returns per-SKU `(sku, category, stock)`
+/// rows from the same catalog pass for tick callers.
+#[allow(clippy::too_many_lines, clippy::type_complexity)]
+pub(super) fn compute_category_statuses<'a>(
+    catalog: &'a crate::catalog_index::CatalogIndex,
+    vault: &crate::vault::state::VaultState,
+    market: &crate::market::MarketState,
+    rules: &crate::world::WorldRules,
+) -> (
+    BTreeMap<String, CategoryCapStatus>,
+    Vec<(&'a str, &'a str, u64)>,
+) {
+    #[derive(Default)]
+    #[allow(clippy::struct_excessive_bools)]
+    struct Acc {
+        units: u64,
+        fvm_cents: i64,
+        any_identified: bool,
+        all_full: bool,
+        any_limited: bool,
+        any_reopening: bool,
+    }
+    let mut acc: BTreeMap<&str, Acc> = BTreeMap::new();
+    let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(catalog.skus.len());
+    let mut stock_fvm_total = 0i64;
+    let mut stock_iter = vault.stock_units.iter().peekable();
+    let mut seed_iter = market.seeds.iter().peekable();
+    let mut market_iter = market.skus.iter().peekable();
+    let mut state_iter = vault.skus.iter().peekable();
+    for (sku, meta) in &catalog.skus {
+        let sku_str = sku.as_str();
+        while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+            stock_iter.next();
+        }
+        let stock = stock_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map_or(0, |(_, v)| **v);
+        rows.push((sku_str, meta.category.as_str(), stock));
+        while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+            seed_iter.next();
+        }
+        let seed_price = seed_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map(|(_, seed)| seed.seed_price_cents.max(1));
+        while market_iter
+            .peek()
+            .is_some_and(|(k, _)| k.as_str() < sku_str)
+        {
+            market_iter.next();
+        }
+        let market_fvm = market_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map(|(_, state)| state.fvm_cents.max(1));
+        while state_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+            state_iter.next();
+        }
+        let intake_state = state_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map(|(_, state)| state.intake_state);
+        let entry = if let Some(entry) = acc.get_mut(meta.category.as_str()) {
+            entry
+        } else {
+            acc.entry(meta.category.as_str()).or_insert_with(|| Acc {
+                all_full: true,
+                ..Acc::default()
+            })
+        };
+        entry.any_identified = true;
+        entry.units = entry.units.saturating_add(stock);
+        let unit_fvm = market_fvm.or(seed_price).unwrap_or(1);
+        let fvm = i64::try_from(stock)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(unit_fvm);
+        entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
+        stock_fvm_total = stock_fvm_total.saturating_add(fvm);
+        match intake_state {
+            Some(IntakeState::Limited) => {
+                entry.any_limited = true;
+                entry.all_full = false;
+            }
+            Some(IntakeState::Reopening) => {
+                entry.any_reopening = true;
+                entry.all_full = false;
+            }
+            Some(IntakeState::Full) => {}
+            Some(IntakeState::Open) | None => entry.all_full = false,
+        }
+    }
+    let house_capital = vault
+        .house
+        .treasury
+        .reserve_cents
+        .max(0)
+        .saturating_add(stock_fvm_total)
+        .max(1);
+    let mut out = BTreeMap::new();
+    for (category_ref, data) in acc {
+        let category = category_ref.to_string();
+        let cap = rules
+            .vault
+            .intake
+            .category_caps
+            .get(&category)
+            .cloned()
+            .unwrap_or_default();
+        let max_units = cap.max_units.max(1);
+        let max_fvm = cap.max_fvm_cents.max(1);
+        let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
+        let share_bps = mul_div_sat(data.fvm_cents.max(0), 10_000, house_capital);
+        let units_cap_hit = data.units >= max_units;
+        let fvm_cap_hit = data.fvm_cents >= max_fvm;
+        let share_cap_hit = share_bps >= max_share;
+        let at_cap = units_cap_hit || fvm_cap_hit || share_cap_hit;
+        let near_cap = data.units.saturating_mul(100) >= max_units.saturating_mul(95)
+            || data.fvm_cents.saturating_mul(100) >= max_fvm.saturating_mul(95)
+            || share_bps.saturating_mul(100) >= max_share.saturating_mul(95);
+        let state = if at_cap || (data.any_identified && data.all_full) {
+            IntakeState::Full
+        } else if data.any_limited || near_cap {
+            IntakeState::Limited
+        } else if data.any_reopening {
+            IntakeState::Reopening
+        } else {
+            IntakeState::Open
+        };
+        out.insert(
+            category.clone(),
+            CategoryCapStatus {
+                category,
+                units: data.units,
+                max_units,
+                fvm_cents: data.fvm_cents,
+                max_fvm_cents: max_fvm,
+                capital_share_bps: share_bps,
+                max_share_house_bps: max_share,
+                at_cap,
+                near_cap,
+                state,
+            },
+        );
+    }
+    (out, rows)
+}
+
 impl crate::world::World {
     /// Current retail stock units for a SKU.
     #[must_use]
@@ -133,9 +281,18 @@ impl crate::world::World {
         let now = self.world_time_ms;
         let cutoff = now.saturating_sub(DAY_MS);
         state.recent_sales.retain(|sample| sample.at_ms > cutoff);
+        self.vault_days_of_supply_ref(sku, state)
+    }
+
+    /// Days-of-supply calculation without mutating or cloning the stored
+    /// per-SKU state (samples outside the 24h window are ignored).
+    #[must_use]
+    pub fn vault_days_of_supply_ref(&self, sku: &str, state: &SkuVaultState) -> u64 {
+        let cutoff = self.world_time_ms.saturating_sub(DAY_MS);
         let sold: u64 = state
             .recent_sales
             .iter()
+            .filter(|sample| sample.at_ms > cutoff)
             .map(|sample| sample.qty)
             .fold(0u64, u64::saturating_add);
         if sold == 0 {
@@ -145,6 +302,41 @@ impl crate::world::World {
             .checked_div(sold)
             .unwrap_or(0)
             .max(1)
+    }
+
+    /// Sum of current stock FVM across all tracked retail stock, using
+    /// synchronized sorted iterators to avoid per-SKU map lookups.
+    #[must_use]
+    fn vault_total_stock_fvm_cents(&self) -> i64 {
+        let mut total = 0i64;
+        let mut market_iter = self.market.skus.iter().peekable();
+        let mut seed_iter = self.market.seeds.iter().peekable();
+        for (sku, qty) in &self.vault.stock_units {
+            while market_iter
+                .peek()
+                .is_some_and(|(k, _)| k.as_str() < sku.as_str())
+            {
+                market_iter.next();
+            }
+            let market_fvm = market_iter
+                .peek()
+                .filter(|(k, _)| k.as_str() == sku.as_str())
+                .map(|(_, state)| state.fvm_cents.max(1));
+            while seed_iter
+                .peek()
+                .is_some_and(|(k, _)| k.as_str() < sku.as_str())
+            {
+                seed_iter.next();
+            }
+            let seed_price = seed_iter
+                .peek()
+                .filter(|(k, _)| k.as_str() == sku.as_str())
+                .map(|(_, seed)| seed.seed_price_cents.max(1));
+            let unit = market_fvm.or(seed_price).unwrap_or(1);
+            total =
+                total.saturating_add(i64::try_from(*qty).unwrap_or(i64::MAX).saturating_mul(unit));
+        }
+        total
     }
 
     /// Category cap usage snapshot.
@@ -194,15 +386,7 @@ impl crate::world::World {
             .get(category)
             .cloned()
             .unwrap_or_default();
-        let total_stock_fvm: i64 = self
-            .vault
-            .stock_units
-            .iter()
-            .map(|(sku, qty)| {
-                let unit = self.sku_fvm_cents(sku).max(1);
-                i64::try_from(*qty).unwrap_or(i64::MAX).saturating_mul(unit)
-            })
-            .fold(0i64, i64::saturating_add);
+        let total_stock_fvm = self.vault_total_stock_fvm_cents();
         let house_capital = self
             .vault
             .house
@@ -273,15 +457,7 @@ impl crate::world::World {
                 / unit,
         )
         .unwrap_or(0);
-        let total_stock_fvm: i64 = self
-            .vault
-            .stock_units
-            .iter()
-            .map(|(sku, qty)| {
-                let unit = self.sku_fvm_cents(sku).max(1);
-                i64::try_from(*qty).unwrap_or(i64::MAX).saturating_mul(unit)
-            })
-            .fold(0i64, i64::saturating_add);
+        let total_stock_fvm = self.vault_total_stock_fvm_cents();
         let house_capital = self
             .vault
             .house
@@ -312,116 +488,9 @@ impl crate::world::World {
 
     /// Computes all category cap statuses in a single pass over catalog SKUs.
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn vault_all_category_statuses(&self) -> BTreeMap<String, CategoryCapStatus> {
-        #[derive(Default)]
-        #[allow(clippy::struct_excessive_bools)]
-        struct Acc {
-            units: u64,
-            fvm_cents: i64,
-            any_identified: bool,
-            all_full: bool,
-            any_limited: bool,
-            any_reopening: bool,
-        }
-        let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
-        let mut stock_fvm_total = 0i64;
-        for (sku, meta) in &self.catalog.skus {
-            let entry = if let Some(entry) = acc.get_mut(&meta.category) {
-                entry
-            } else {
-                acc.entry(meta.category.clone()).or_insert_with(|| Acc {
-                    all_full: true,
-                    ..Acc::default()
-                })
-            };
-            entry.any_identified = true;
-            let stock = self.vault.stock_units.get(sku).copied().unwrap_or(0);
-            entry.units = entry.units.saturating_add(stock);
-            let unit_fvm = self
-                .market
-                .skus
-                .get(sku)
-                .map(|state| state.fvm_cents.max(1))
-                .or_else(|| {
-                    self.market
-                        .seeds
-                        .get(sku)
-                        .map(|seed| seed.seed_price_cents.max(1))
-                })
-                .unwrap_or(1);
-            let fvm = i64::try_from(stock)
-                .unwrap_or(i64::MAX)
-                .saturating_mul(unit_fvm);
-            entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
-            stock_fvm_total = stock_fvm_total.saturating_add(fvm);
-            match self.vault.skus.get(sku).map(|state| state.intake_state) {
-                Some(IntakeState::Limited) => {
-                    entry.any_limited = true;
-                    entry.all_full = false;
-                }
-                Some(IntakeState::Reopening) => {
-                    entry.any_reopening = true;
-                    entry.all_full = false;
-                }
-                Some(IntakeState::Full) => {}
-                Some(IntakeState::Open) | None => entry.all_full = false,
-            }
-        }
-        let house_capital = self
-            .vault
-            .house
-            .treasury
-            .reserve_cents
-            .max(0)
-            .saturating_add(stock_fvm_total)
-            .max(1);
-        let mut out = BTreeMap::new();
-        for (category, data) in acc {
-            let cap = self
-                .rules
-                .vault
-                .intake
-                .category_caps
-                .get(&category)
-                .cloned()
-                .unwrap_or_default();
-            let max_units = cap.max_units.max(1);
-            let max_fvm = cap.max_fvm_cents.max(1);
-            let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
-            let share_bps = mul_div_sat(data.fvm_cents.max(0), 10_000, house_capital);
-            let units_cap_hit = data.units >= max_units;
-            let fvm_cap_hit = data.fvm_cents >= max_fvm;
-            let share_cap_hit = share_bps >= max_share;
-            let at_cap = units_cap_hit || fvm_cap_hit || share_cap_hit;
-            let near_cap = data.units.saturating_mul(100) >= max_units.saturating_mul(95)
-                || data.fvm_cents.saturating_mul(100) >= max_fvm.saturating_mul(95)
-                || share_bps.saturating_mul(100) >= max_share.saturating_mul(95);
-            let state = if at_cap || (data.any_identified && data.all_full) {
-                IntakeState::Full
-            } else if data.any_limited || near_cap {
-                IntakeState::Limited
-            } else if data.any_reopening {
-                IntakeState::Reopening
-            } else {
-                IntakeState::Open
-            };
-            out.insert(
-                category.clone(),
-                CategoryCapStatus {
-                    category,
-                    units: data.units,
-                    max_units,
-                    fvm_cents: data.fvm_cents,
-                    max_fvm_cents: max_fvm,
-                    capital_share_bps: share_bps,
-                    max_share_house_bps: max_share,
-                    at_cap,
-                    near_cap,
-                    state,
-                },
-            );
-        }
+        let (out, _rows) =
+            compute_category_statuses(&self.catalog, &self.vault, &self.market, &self.rules);
         out
     }
 

@@ -3,7 +3,7 @@
 
 use crate::error::WorldError;
 use crate::market::book::{
-    aggregate_levels, best_bid_ask, iceberg_view, ladder_view, mid_and_spread, order_view,
+    aggregate_levels, iceberg_view, ladder_view, mid_and_spread, order_view,
 };
 use crate::market::candles::aggregate_candles;
 use crate::market::query_views::{CandleInterval, MarketQuote, OrderBookView, OrderStatusFilter};
@@ -106,7 +106,59 @@ fn compute_quote_stats(
     out
 }
 
+/// Minimal quote fields needed by simulation/bot decision paths (no candle
+/// stats or sparklines).
+#[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_field_names)]
+pub(crate) struct QuoteCore {
+    /// Fair Value Mark in cents for the viewer.
+    pub fvm_cents: i64,
+    /// Public best bid price.
+    pub best_bid_cents: Option<i64>,
+    /// Public best ask price.
+    pub best_ask_cents: Option<i64>,
+}
+
 impl crate::world::World {
+    /// Lightweight quote (reference, FVM, public top of book) for internal
+    /// simulation callers that do not need candle statistics.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub(crate) fn quote_core(
+        &self,
+        sku: &str,
+        viewer: Option<&str>,
+    ) -> Result<QuoteCore, WorldError> {
+        let (fvm_cents, _, best_bid_cents, best_ask_cents) =
+            valuation::fvm_and_public_book_for_viewer(
+                &self.market,
+                sku,
+                viewer,
+                &self.rules.valuation,
+            )?;
+        Ok(QuoteCore {
+            fvm_cents,
+            best_bid_cents,
+            best_ask_cents,
+        })
+    }
+
+    /// Market reference price for `sku` without building a full quote.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub(crate) fn market_reference_price(&self, sku: &str) -> Result<i64, WorldError> {
+        let seed = self.market.require_seed(sku)?;
+        Ok(self
+            .market
+            .skus
+            .get(sku)
+            .map_or(seed.seed_price_cents, |state| state.reference_price_cents))
+    }
+
     /// Returns a quote and market stats summary for `sku`.
     ///
     /// When `viewer` is supplied, `fvm_cents` excludes the viewer's own book
@@ -117,33 +169,31 @@ impl crate::world::World {
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn quote(&self, sku: &str, viewer: Option<&str>) -> Result<MarketQuote, WorldError> {
         let seed = self.market.require_seed(sku)?;
-        let state = self
-            .market
-            .state_or_seed(sku)
-            .unwrap_or_else(|| crate::market::SkuMarketState::seeded(seed.seed_price_cents));
-        let fvm_cents =
-            valuation::fvm_for_viewer(&self.market, sku, viewer, &self.rules.valuation)?;
-        let (excl_bid, excl_ask) = valuation::top_of_book(&self.market, sku, viewer);
-        let target = valuation::fvm_target(
-            state.reference_price_cents,
-            &seed.liquidity_tier,
-            excl_bid,
-            excl_ask,
-            state.vault_quote_cents,
-            &self.rules.valuation,
-        );
-        let (best_bid, best_ask) = best_bid_ask(&self.market, sku, None);
+        let fallback;
+        let state = if let Some(state) = self.market.skus.get(sku) {
+            state
+        } else {
+            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
+            &fallback
+        };
+        let (fvm_cents, confidence_bps, best_bid, best_ask) =
+            valuation::fvm_and_public_book_for_viewer(
+                &self.market,
+                sku,
+                viewer,
+                &self.rules.valuation,
+            )?;
         let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);
         let tick_ms = self.rules.tick_ms.max(1);
         let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
         let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
-        let quote_stats = compute_quote_stats(&state, current_tick, ticks_per_day);
+        let quote_stats = compute_quote_stats(state, current_tick, ticks_per_day);
         Ok(MarketQuote {
             sku: sku.to_string(),
             seed_price_cents: seed.seed_price_cents,
             reference_price_cents: state.reference_price_cents,
             fvm_cents,
-            confidence_bps: target.confidence_bps,
+            confidence_bps,
             best_bid_cents: best_bid,
             best_ask_cents: best_ask,
             mid_cents,
@@ -180,10 +230,13 @@ impl crate::world::World {
         let best_bid = bids.first().map(|level| level.price_cents);
         let best_ask = asks.first().map(|level| level.price_cents);
         let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);
-        let state = self
-            .market
-            .state_or_seed(sku)
-            .unwrap_or_else(|| crate::market::SkuMarketState::seeded(seed.seed_price_cents));
+        let fallback;
+        let state = if let Some(state) = self.market.skus.get(sku) {
+            state
+        } else {
+            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
+            &fallback
+        };
         let mut own_orders = Vec::new();
         if let Some(viewer) = viewer {
             let mut owned: Vec<&crate::market::state::Order> = self
@@ -229,10 +282,13 @@ impl crate::world::World {
         limit: usize,
     ) -> Result<Vec<Candle>, WorldError> {
         let seed = self.market.require_seed(sku)?;
-        let state = self
-            .market
-            .state_or_seed(sku)
-            .unwrap_or_else(|| crate::market::SkuMarketState::seeded(seed.seed_price_cents));
+        let fallback;
+        let state = if let Some(state) = self.market.skus.get(sku) {
+            state
+        } else {
+            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
+            &fallback
+        };
         let limit = limit.clamp(1, 500);
         let tick_ms = self.rules.tick_ms.max(1);
         let aggregated = match interval {

@@ -72,6 +72,7 @@ fn run_boundaries(world: &mut World, tick_end_ms: i64) {
 /// 10. watchlist alerts, bot maintenance (bankruptcy/entrants), office
 ///     cleanup, 11. progression/quests/achievements LAST.
 pub fn run_one_tick(world: &mut World, tick_index: u64) {
+    world.inventory.ensure_owner_index();
     let tick_ms = world.rules.tick_ms.max(1);
     let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
         .unwrap_or(i64::MAX)

@@ -83,20 +83,8 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns structured gate/fee/validation/limit errors.
-    pub fn create_auction_lot(
-        &mut self,
-        profile_id: &str,
-        request: &CreateAuctionRequest,
-        now_ms: i64,
-    ) -> Result<Lot, WorldError> {
-        let mut trial = self.clone();
-        let result = trial.create_auction_lot_inner(profile_id, request, now_ms)?;
-        *self = trial;
-        Ok(result)
-    }
-
     #[allow(clippy::too_many_lines)]
-    fn create_auction_lot_inner(
+    pub fn create_auction_lot(
         &mut self,
         profile_id: &str,
         request: &CreateAuctionRequest,

@@ -120,14 +120,16 @@ impl World {
 
     /// Computes one SKU consensus purely from current/past public data.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn compute_analyst_consensus(
         &self,
         sku: &str,
         day: u64,
         updated_at_ms: i64,
     ) -> Option<ConsensusSnapshot> {
-        self.catalog.sku(sku)?;
-        let reference = self.market.skus.get(sku).map_or_else(
+        let meta = self.catalog.sku(sku)?;
+        let state = self.market.skus.get(sku);
+        let reference = state.map_or_else(
             || self.sku_fvm_cents(sku),
             |state| state.reference_price_cents.max(1),
         );
@@ -135,12 +137,55 @@ impl World {
         if analysts.is_empty() {
             return None;
         }
+        let seed_price = state.map_or(reference, |s| s.seed_price_cents.max(1));
+        let recent_close = state
+            .and_then(|s| s.daily_candles.last())
+            .map_or(reference, |candle| candle.close_cents.max(1));
+        let older_close = state
+            .and_then(|s| {
+                let len = s.daily_candles.len();
+                if len >= 3 {
+                    Some(s.daily_candles[len - 3].close_cents.max(1))
+                } else {
+                    s.daily_candles.first().map(|c| c.close_cents.max(1))
+                }
+            })
+            .unwrap_or(recent_close);
+        let momentum_bps = crate::valuation::mul_div_sat(
+            recent_close.saturating_sub(older_close),
+            10_000,
+            older_close.max(1),
+        )
+        .clamp(-1_500, 1_500);
+        let lagged_momentum = momentum_bps / 2;
+        let reversion_bps = crate::valuation::mul_div_sat(
+            seed_price.saturating_sub(reference),
+            10_000,
+            reference.max(1),
+        )
+        .clamp(-1_500, 1_500);
+        let sku_hash = fnv1a(sku.as_bytes()).rotate_left(17);
         let mut estimates = Vec::with_capacity(analysts.len());
         let mut targets = Vec::with_capacity(analysts.len());
         let mut bullish = 0usize;
         let mut bearish = 0usize;
         for analyst in analysts {
-            let expected = self.analyst_expected_bps(sku, day, analyst);
+            let home = analyst.home_categories.iter().any(|c| c == &meta.category);
+            let home_bias = if home { 90 } else { 0 };
+            let style_bias = match analyst.style.as_str() {
+                "bullish" => 230 + lagged_momentum / 4 + home_bias,
+                "bearish" => -230 + lagged_momentum / 6 - home_bias,
+                "value" => reversion_bps / 2 - lagged_momentum / 8,
+                "momentum" => lagged_momentum / 2 + home_bias,
+                _ => lagged_momentum / 12 + reversion_bps / 8,
+            };
+            let salt = splitmix64(
+                day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ fnv1a(analyst.id.as_bytes()) ^ sku_hash,
+            );
+            let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
+            let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
+            let expected = (style_bias + noise / 2 + lag_anchor)
+                .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS);
             let target = crate::valuation::mul_div_sat(reference, 10_000 + expected, 10_000).max(1);
             targets.push(target);
             let rel =
@@ -171,10 +216,7 @@ impl World {
         let bullish_bps = i64::try_from(bullish * 10_000 / count.max(1)).unwrap_or(0);
         let bearish_bps = i64::try_from(bearish * 10_000 / count.max(1)).unwrap_or(0);
         let neutral_bps = (10_000 - bullish_bps - bearish_bps).max(0);
-        let liquidity_tier = self
-            .catalog
-            .sku(sku)
-            .map_or("medium", |meta| meta.liquidity_tier.as_str());
+        let liquidity_tier = meta.liquidity_tier.as_str();
         let base_conf = self
             .rules
             .valuation
@@ -223,15 +265,22 @@ impl World {
         }
         let mut bullish = 0u32;
         let mut bearish = 0u32;
+        let snapshots_by_category: Vec<(&str, i64)> = consensus
+            .iter()
+            .filter_map(|(sku, snapshot)| {
+                self.catalog
+                    .sku(sku)
+                    .map(|meta| (meta.category.as_str(), snapshot.expected_change_bps))
+            })
+            .collect();
         for firm in firms {
             let mut sum = 0i64;
             let mut count = 0i64;
-            for (sku, snapshot) in consensus {
-                if let Some(meta) = self.catalog.sku(sku)
-                    && (firm.home_categories.is_empty()
-                        || firm.home_categories.iter().any(|c| c == &meta.category))
+            for (category, expected) in &snapshots_by_category {
+                if firm.home_categories.is_empty()
+                    || firm.home_categories.iter().any(|c| c == category)
                 {
-                    sum = sum.saturating_add(snapshot.expected_change_bps);
+                    sum = sum.saturating_add(*expected);
                     count += 1;
                 }
             }
@@ -279,11 +328,9 @@ impl World {
         {
             return;
         }
-        let mut sku_ids: Vec<String> = self.catalog.skus.keys().cloned().collect();
-        sku_ids.sort();
         let mut consensus = BTreeMap::new();
         let mut movers: Vec<(i64, String)> = Vec::new();
-        for sku in &sku_ids {
+        for sku in self.catalog.skus.keys() {
             if let Some(snapshot) = self.compute_analyst_consensus(sku, day, now_ms) {
                 let previous = self
                     .leagues
@@ -356,9 +403,9 @@ impl World {
         if self.leagues.analyst.consensus_day == day {
             return self.leagues.analyst.consensus.values().cloned().collect();
         }
-        let mut skus: Vec<String> = self.catalog.skus.keys().cloned().collect();
-        skus.sort();
-        skus.iter()
+        self.catalog
+            .skus
+            .keys()
             .filter_map(|sku| self.compute_analyst_consensus(sku, day, now_ms))
             .collect()
     }

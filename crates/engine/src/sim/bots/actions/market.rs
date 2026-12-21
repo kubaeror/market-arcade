@@ -15,7 +15,7 @@ impl World {
         }
         let volatility = self.bots.regime.metrics.volatility_bps;
         for sku in skus {
-            let Ok(quote) = self.quote(&sku, Some(&firm.actor_id)) else {
+            let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id)) else {
                 continue;
             };
             let fvm = quote.fvm_cents.max(1);
@@ -29,12 +29,37 @@ impl World {
                 .saturating_add((volatility / 8).clamp(0, 600));
             let spread = mul_div_sat(spread_base, spread_mult, 10_000).clamp(60, 3_500);
             let owned = if stackable {
-                self.inventory
-                    .stacks
-                    .values()
-                    .filter(|stack| stack.owner_id == firm.actor_id && stack.sku == sku)
-                    .map(|stack| stack.qty)
-                    .sum::<u64>()
+                if let Some(by_sku) = self
+                    .inventory
+                    .owner_index
+                    .as_ref()
+                    .and_then(|index| index.stacks.get(&firm.actor_id))
+                {
+                    by_sku.get(&sku).map_or(0, |ids| {
+                        ids.iter()
+                            .filter_map(|id| self.inventory.stacks.get(id))
+                            .map(|stack| stack.qty)
+                            .sum::<u64>()
+                    })
+                } else {
+                    self.inventory
+                        .stacks
+                        .values()
+                        .filter(|stack| stack.owner_id == firm.actor_id && stack.sku == sku)
+                        .map(|stack| stack.qty)
+                        .sum::<u64>()
+                }
+            } else if let Some(by_sku) = self
+                .inventory
+                .owner_index
+                .as_ref()
+                .and_then(|index| index.instances.get(&firm.actor_id))
+            {
+                by_sku.get(&sku).map_or(0, |ids| {
+                    ids.iter()
+                        .filter(|id| self.inventory.instances.contains_key(*id))
+                        .count() as u64
+                })
             } else {
                 self.inventory
                     .instances
@@ -134,7 +159,7 @@ impl World {
             if bought >= 2 {
                 break;
             }
-            let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+            let Ok(quote) = self.quote_core(sku, Some(&firm.actor_id)) else {
                 continue;
             };
             let fvm = quote.fvm_cents.max(1);
@@ -202,7 +227,7 @@ impl World {
             if has_sell {
                 continue;
             }
-            let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+            let Ok(quote) = self.quote_core(sku, Some(&firm.actor_id)) else {
                 continue;
             };
             let fvm = quote.fvm_cents.max(1);
@@ -240,7 +265,7 @@ impl World {
             if bought >= 2 {
                 break;
             }
-            let Ok(quote) = self.quote(sku, Some(&firm.actor_id)) else {
+            let Ok(quote) = self.quote_core(sku, Some(&firm.actor_id)) else {
                 continue;
             };
             let fvm = quote.fvm_cents.max(1);

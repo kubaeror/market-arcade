@@ -200,9 +200,10 @@ pub fn sku_normal_sale_from_reference(
         .sku(sku)
         .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
     let difficulty = difficulty_for(world, owner_id);
-    let state = world.vault.skus.get(sku).cloned().unwrap_or_default();
+    let default_state = SkuVaultState::default();
+    let state = world.vault.skus.get(sku).unwrap_or(&default_state);
     let stock = world.vault_stock_units(sku);
-    let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, None);
+    let (sale_bps, _pressure) = sku_sale_bps(world, sku, state, stock, difficulty, None);
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     Ok(round_bps(reference_cents.max(1), sale_bps.max(1)).max(min_sale))
 }
@@ -217,8 +218,8 @@ pub fn sku_normal_sale_cents(
     sku: &str,
     owner_id: Option<&str>,
 ) -> Result<i64, WorldError> {
-    let market_quote = world.quote(sku, owner_id)?;
-    sku_normal_sale_from_reference(world, sku, owner_id, market_quote.reference_price_cents)
+    let reference = world.market_reference_price(sku)?;
+    sku_normal_sale_from_reference(world, sku, owner_id, reference)
 }
 
 /// Computes the full SKU quote for `owner_id` (viewer difficulty).
@@ -235,31 +236,22 @@ pub fn sku_quote(
         .catalog
         .sku(sku)
         .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
-    let market_quote = world.quote(sku, owner_id)?;
+    let reference = world.market_reference_price(sku)?.max(1);
     let difficulty = difficulty_for(world, owner_id);
-    let (state, soft_cap, hard_cap, category_state, reserve_multiplier) = {
-        let stored = world.vault.skus.get(sku).cloned().unwrap_or_default();
-        let soft_cap = world.vault_soft_cap_units(sku);
-        let hard_cap = world.vault_hard_cap_units(sku);
-        let category_state = world
-            .vault
-            .category_states
-            .get(&meta.category)
-            .copied()
-            .unwrap_or_else(|| world.vault_category_state(&meta.category));
-        let reserve_multiplier = world.vault_reserve_multiplier_bps();
-        (
-            stored,
-            soft_cap,
-            hard_cap,
-            category_state,
-            reserve_multiplier,
-        )
-    };
+    let default_state = SkuVaultState::default();
+    let state = world.vault.skus.get(sku).unwrap_or(&default_state);
+    let soft_cap = world.vault_soft_cap_units(sku);
+    let hard_cap = world.vault_hard_cap_units(sku);
+    let category_state = world
+        .vault
+        .category_states
+        .get(&meta.category)
+        .copied()
+        .unwrap_or_else(|| world.vault_category_state(&meta.category));
+    let reserve_multiplier = world.vault_reserve_multiplier_bps();
     let stock = world.vault_stock_units(sku);
     let promo = world.vault_active_promo(sku);
-    let reference = market_quote.reference_price_cents.max(1);
-    let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, promo.as_ref());
+    let (sale_bps, _pressure) = sku_sale_bps(world, sku, state, stock, difficulty, promo.as_ref());
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     let sale_cents = round_bps(reference, sale_bps.max(1)).max(min_sale);
     let intake_state = state.intake_state;
@@ -301,8 +293,7 @@ pub fn sku_quote(
         buyback = None;
     }
     let stock_health_bps = mul_div_sat(i64::try_from(stock).unwrap_or(i64::MAX), 10_000, target);
-    let mut state_for_days = state.clone();
-    let days_of_supply = world.vault_days_of_supply(sku, &mut state_for_days);
+    let days_of_supply = world.vault_days_of_supply_ref(sku, state);
     Ok(VaultSkuQuote {
         sku: sku.to_string(),
         stackable: meta.stackable,
@@ -342,23 +333,20 @@ pub fn instance_quote(
 ) -> Result<VaultInstanceQuote, WorldError> {
     let base = sku_quote(world, &instance.sku, owner_id)?;
     let meta = world.catalog.sku(&instance.sku);
-    let reference = world
-        .quote(&instance.sku, owner_id)?
-        .reference_price_cents
-        .max(1);
+    let reference = world.market_reference_price(&instance.sku)?.max(1);
     let promo = world.vault_active_promo(&instance.sku);
     let difficulty = difficulty_for(world, owner_id);
+    let default_state = SkuVaultState::default();
     let state = world
         .vault
         .skus
         .get(&instance.sku)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&default_state);
     let stock = world.vault_stock_units(&instance.sku);
     let (sale_bps, _) = sku_sale_bps(
         world,
         &instance.sku,
-        &state,
+        state,
         stock,
         difficulty,
         promo.as_ref(),

@@ -237,7 +237,7 @@ impl crate::world::World {
     }
 
     fn sku_promo_sale_cents(&self, sku: &str, discount_bps: u64) -> Option<i64> {
-        let reference = self.market.state_or_seed(sku)?.reference_price_cents.max(1);
+        let reference = self.market_reference_price(sku).ok()?.max(1);
         let discount = i64::try_from(discount_bps).unwrap_or(0).min(9_000);
         let min_sale = self.rules.vault.pricing.min_sale_cents.max(1);
         Some(

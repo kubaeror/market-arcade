@@ -224,6 +224,11 @@ impl crate::world::World {
         let marker = format!("quiet:{}", deal.id);
         for (index, id) in deal.give_instances.iter().enumerate() {
             let alloc = give_allocs.get(index).copied().unwrap_or(0);
+            let old_owner = self
+                .inventory
+                .instances
+                .get(id)
+                .map(|instance| instance.owner_id.clone());
             let Some(instance) = self.inventory.instances.get_mut(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -246,6 +251,9 @@ impl crate::world::World {
             instance.source = "quiet".to_string();
             instance.promo_purchase = false;
             instance.locker_id = None;
+            if let Some(old_owner) = old_owner {
+                self.inventory.on_instance_owner_changed(id, &old_owner);
+            }
         }
         let instance_count = deal.give_instances.len();
         for (index, lot) in escrow.stack_lots.iter().enumerate() {
@@ -298,6 +306,11 @@ impl crate::world::World {
         for (index, id) in deal.receive_instances.iter().enumerate() {
             let alloc = receive_allocs.get(index).copied().unwrap_or(0);
             allocated_basis_total = allocated_basis_total.saturating_add(alloc);
+            let old_owner = self
+                .inventory
+                .instances
+                .get(id)
+                .map(|instance| instance.owner_id.clone());
             let Some(instance) = self.inventory.instances.get_mut(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -313,6 +326,9 @@ impl crate::world::World {
             instance.source = "quiet".to_string();
             instance.promo_purchase = false;
             instance.locker_id = None;
+            if let Some(old_owner) = old_owner {
+                self.inventory.on_instance_owner_changed(id, &old_owner);
+            }
             if self.profile(&profile_id).is_some() {
                 let _ = self.auto_file_instance(&profile_id, id);
             }

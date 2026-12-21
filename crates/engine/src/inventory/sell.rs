@@ -89,19 +89,38 @@ impl crate::world::World {
         self.plan_auto_instances(owner_id, sku, qty)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn plan_stack_sell(&self, owner_id: &str, sku: &str, qty: u64) -> Result<SellPlan, WorldError> {
         let now = self.world_time_ms;
-        let mut stacks: Vec<&ItemStack> = self
+        let mut stacks: Vec<&ItemStack> = if let Some(by_sku) = self
             .inventory
-            .stacks
-            .values()
-            .filter(|stack| {
-                stack.owner_id == owner_id
-                    && stack.sku == sku
-                    && stack.qty > 0
-                    && !stack.is_collateral()
-            })
-            .collect();
+            .owner_index
+            .as_ref()
+            .and_then(|index| index.stacks.get(owner_id))
+        {
+            let Some(ids) = by_sku.get(sku) else {
+                return Err(WorldError::InsufficientItems {
+                    sku: sku.to_string(),
+                    requested: qty,
+                    available: 0,
+                });
+            };
+            ids.iter()
+                .filter_map(|id| self.inventory.stacks.get(id))
+                .filter(|stack| stack.qty > 0 && !stack.is_collateral())
+                .collect()
+        } else {
+            self.inventory
+                .stacks
+                .values()
+                .filter(|stack| {
+                    stack.owner_id == owner_id
+                        && stack.sku == sku
+                        && stack.qty > 0
+                        && !stack.is_collateral()
+                })
+                .collect()
+        };
         stacks.sort_by(|a, b| {
             a.acquired_at_ms
                 .cmp(&b.acquired_at_ms)
@@ -113,18 +132,32 @@ impl crate::world::World {
             .map(|stack| stack.qty)
             .fold(0u64, u64::saturating_add);
         if unlocked < qty {
-            let collateral_total: u64 = self
+            let collateral_total: u64 = if let Some(by_sku) = self
                 .inventory
-                .stacks
-                .values()
-                .filter(|stack| {
-                    stack.owner_id == owner_id
-                        && stack.sku == sku
-                        && stack.qty > 0
-                        && stack.is_collateral()
+                .owner_index
+                .as_ref()
+                .and_then(|index| index.stacks.get(owner_id))
+            {
+                by_sku.get(sku).map_or(0, |ids| {
+                    ids.iter()
+                        .filter_map(|id| self.inventory.stacks.get(id))
+                        .filter(|stack| stack.qty > 0 && stack.is_collateral())
+                        .map(|stack| stack.qty)
+                        .fold(0u64, u64::saturating_add)
                 })
-                .map(|stack| stack.qty)
-                .fold(0u64, u64::saturating_add);
+            } else {
+                self.inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| {
+                        stack.owner_id == owner_id
+                            && stack.sku == sku
+                            && stack.qty > 0
+                            && stack.is_collateral()
+                    })
+                    .map(|stack| stack.qty)
+                    .fold(0u64, u64::saturating_add)
+            };
             if collateral_total >= qty {
                 return Err(WorldError::CollateralLocked {
                     item_id: sku.to_string(),
@@ -228,14 +261,27 @@ impl crate::world::World {
         qty: u64,
     ) -> Result<SellPlan, WorldError> {
         let now = self.world_time_ms;
-        let mut available: Vec<&ItemInstance> = self
+        let mut available: Vec<&ItemInstance> = if let Some(by_sku) = self
             .inventory
-            .instances
-            .values()
-            .filter(|instance| {
-                instance.owner_id == owner_id && instance.sku == sku && !instance.is_escrowed()
+            .owner_index
+            .as_ref()
+            .and_then(|index| index.instances.get(owner_id))
+        {
+            by_sku.get(sku).map_or_else(Vec::new, |ids| {
+                ids.iter()
+                    .filter_map(|id| self.inventory.instances.get(id))
+                    .filter(|instance| !instance.is_escrowed())
+                    .collect()
             })
-            .collect();
+        } else {
+            self.inventory
+                .instances
+                .values()
+                .filter(|instance| {
+                    instance.owner_id == owner_id && instance.sku == sku && !instance.is_escrowed()
+                })
+                .collect()
+        };
         available.sort_by(|a, b| a.id.cmp(&b.id));
         let unlocked: Vec<&ItemInstance> = available
             .iter()
@@ -244,9 +290,22 @@ impl crate::world::World {
             .collect();
         let unlocked_count = u64::try_from(unlocked.len()).unwrap_or(u64::MAX);
         if unlocked_count < qty {
-            let collateral_available = self.inventory.instances.values().any(|instance| {
-                instance.owner_id == owner_id && instance.sku == sku && instance.is_collateral()
-            });
+            let collateral_available = if let Some(by_sku) = self
+                .inventory
+                .owner_index
+                .as_ref()
+                .and_then(|index| index.instances.get(owner_id))
+            {
+                by_sku.get(sku).is_some_and(|ids| {
+                    ids.iter()
+                        .filter_map(|id| self.inventory.instances.get(id))
+                        .any(ItemInstance::is_collateral)
+                })
+            } else {
+                self.inventory.instances.values().any(|instance| {
+                    instance.owner_id == owner_id && instance.sku == sku && instance.is_collateral()
+                })
+            };
             if collateral_available {
                 return Err(WorldError::CollateralLocked {
                     item_id: sku.to_string(),
@@ -325,7 +384,11 @@ impl crate::world::World {
                 remaining_qty
             };
             if remaining == 0 {
-                self.inventory.stacks.remove(&take.stack_id);
+                let removed = self.inventory.stacks.remove(&take.stack_id);
+                if let Some(stack) = removed {
+                    self.inventory
+                        .on_stack_removed(&stack.id, &stack.owner_id, &stack.sku);
+                }
             }
             lots.push(StackLot {
                 sku: sku.to_string(),

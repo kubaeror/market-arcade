@@ -58,7 +58,7 @@ impl crate::world::World {
             let shock = -pressure;
             let entry = supply_shocks.entry(sku.clone()).or_insert(0);
             *entry = entry.saturating_add(shock);
-            if armory && let Some(meta) = self.catalog.sku(sku).cloned() {
+            if armory && let Some(meta) = self.catalog.sku(sku) {
                 for (peer_sku, peer) in &self.catalog.skus {
                     if peer_sku == sku {
                         continue;
@@ -78,17 +78,20 @@ impl crate::world::World {
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
-        let config = self.rules.valuation.clone();
+        let config = &self.rules.valuation;
         let world_seed = self.seed;
         let sku_keys: Vec<String> = self.market.skus.keys().cloned().collect();
+        let best_books = valuation::top_of_book_by_sku(&self.market);
+        let seeds = &self.market.seeds;
+        let skus = &mut self.market.skus;
         for sku in sku_keys {
-            let Some(seed) = self.market.seeds.get(&sku).cloned() else {
+            let Some(seed) = seeds.get(&sku) else {
                 continue;
             };
-            let (best_bid, best_ask) = valuation::top_of_book(&self.market, &sku, None);
-            if let Some(state) = self.market.skus.get_mut(&sku) {
-                valuation::reprice_daily(state, world_seed, &sku, day, &config);
-                valuation::revert_reference_tick(state, &config);
+            let (best_bid, best_ask) = best_books.get(&sku).copied().unwrap_or((None, None));
+            if let Some(state) = skus.get_mut(&sku) {
+                valuation::reprice_daily(state, world_seed, &sku, day, config);
+                valuation::revert_reference_tick(state, config);
                 if state.fvm_update_tick != tick_index {
                     state.fvm_update_tick = tick_index;
                     state.fvm_tick_start_cents = state.fvm_cents.max(1);
@@ -99,27 +102,58 @@ impl crate::world::World {
                     best_bid,
                     best_ask,
                     state.vault_quote_cents,
-                    &config,
+                    config,
                 );
-                let _ = valuation::update_fvm_target(state, target.target_cents, &config);
+                let _ = valuation::update_fvm_target(state, target.target_cents, config);
             }
         }
     }
 
     fn apply_shock_internal(&mut self, sku: &str, delta_bps: i64) -> Result<i64, WorldError> {
+        self.apply_shock_internal_with_books(sku, delta_bps, None)
+    }
+
+    pub(crate) fn apply_reference_shock_with_books(
+        &mut self,
+        sku: &str,
+        delta_bps: i64,
+        books: &std::collections::HashMap<
+            String,
+            (crate::valuation::BookSide, crate::valuation::BookSide),
+        >,
+    ) -> Result<i64, WorldError> {
+        let reference = self.apply_shock_internal_with_books(sku, delta_bps, Some(books))?;
+        self.revision = self.revision.saturating_add(1);
+        Ok(reference)
+    }
+
+    fn apply_shock_internal_with_books(
+        &mut self,
+        sku: &str,
+        delta_bps: i64,
+        books: Option<
+            &std::collections::HashMap<
+                String,
+                (crate::valuation::BookSide, crate::valuation::BookSide),
+            >,
+        >,
+    ) -> Result<i64, WorldError> {
         if !self.market.seeds.contains_key(sku) {
             return Err(WorldError::InvalidSku(sku.to_string()));
         }
-        let config = self.rules.valuation.clone();
+        let config = &self.rules.valuation;
         let reference = {
             let state = self.market.ensure_state(sku)?;
-            valuation::apply_shock(state, delta_bps, &config);
+            valuation::apply_shock(state, delta_bps, config);
             state.reference_price_cents
         };
-        let Some(seed) = self.market.seeds.get(sku).cloned() else {
+        let Some(seed) = self.market.seeds.get(sku) else {
             return Ok(reference);
         };
-        let (best_bid, best_ask) = valuation::top_of_book(&self.market, sku, None);
+        let (best_bid, best_ask) = match books {
+            Some(books) => books.get(sku).copied().unwrap_or((None, None)),
+            None => valuation::top_of_book(&self.market, sku, None),
+        };
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
         if let Some(state) = self.market.skus.get_mut(sku) {
@@ -133,9 +167,9 @@ impl crate::world::World {
                 best_bid,
                 best_ask,
                 state.vault_quote_cents,
-                &config,
+                config,
             );
-            let _ = valuation::update_fvm_target(state, target.target_cents, &config);
+            let _ = valuation::update_fvm_target(state, target.target_cents, config);
         }
         Ok(reference)
     }
@@ -259,7 +293,7 @@ impl crate::world::World {
         let ticks = self.rules.tick_ms.max(1);
         let world_time = self.world_time_ms;
         let tier = self.market.require_seed(sku)?.liquidity_tier.clone();
-        let config = self.rules.valuation.clone();
+        let config = &self.rules.valuation;
         let tick_index = u64::try_from(world_time.div_euclid(ticks)).unwrap_or(0);
         let state = self.market.ensure_state(sku)?;
         state.last_price_cents = Some(unit_price_cents);
@@ -306,7 +340,7 @@ impl crate::world::World {
                 unit_price_cents,
                 gross_cents,
             },
-            &config,
+            config,
         );
         if state.fvm_update_tick != tick_index {
             state.fvm_update_tick = tick_index;
@@ -316,9 +350,9 @@ impl crate::world::World {
         let vault_quote = state.vault_quote_cents;
         let (best_bid, best_ask) = valuation::top_of_book(&self.market, sku, None);
         let target =
-            valuation::fvm_target(reference, &tier, best_bid, best_ask, vault_quote, &config);
+            valuation::fvm_target(reference, &tier, best_bid, best_ask, vault_quote, config);
         if let Some(state) = self.market.skus.get_mut(sku) {
-            let _ = valuation::update_fvm_target(state, target.target_cents, &config);
+            let _ = valuation::update_fvm_target(state, target.target_cents, config);
         }
         Ok(())
     }

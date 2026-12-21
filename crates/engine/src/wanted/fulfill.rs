@@ -212,6 +212,11 @@ impl crate::world::World {
                 }
                 instance.sku.clone()
             };
+            let old_owner = self
+                .inventory
+                .instances
+                .get(id)
+                .map(|instance| instance.owner_id.clone());
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -228,6 +233,9 @@ impl crate::world::World {
                 instance.source = "wanted".to_string();
                 instance.promo_purchase = false;
                 instance.locker_id = None;
+            }
+            if let Some(old_owner) = old_owner {
+                self.inventory.on_instance_owner_changed(id, &old_owner);
             }
             let _ =
                 self.record_public_trade_pedigree(id, Venue::Wanted, price, &buyer_id, seller_id);

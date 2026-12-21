@@ -234,7 +234,13 @@ impl crate::world::World {
     /// Returns the transitions applied (for tests and MIB inspection).
     #[allow(clippy::too_many_lines)]
     pub fn refresh_vault_intake_states(&mut self, now_ms: i64) -> Vec<IntakeTransition> {
-        let statuses = self.vault_all_category_statuses();
+        use std::collections::HashMap;
+        let (statuses, rows) = super::caps::compute_category_statuses(
+            &self.catalog,
+            &self.vault,
+            &self.market,
+            &self.rules,
+        );
         let min_duration = i64::try_from(self.rules.vault.intake.states.state_min_duration_ms)
             .unwrap_or(3_600_000)
             .max(0);
@@ -250,21 +256,38 @@ impl crate::world::World {
         let k_soft = i64::try_from(self.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
         let k_hard = i64::try_from(self.rules.vault.intake.k_hard_bps).unwrap_or(20_000);
         let mut transitions: Vec<IntakeTransition> = Vec::new();
-        let mut flags: BTreeMap<String, (bool, bool, bool, bool)> = BTreeMap::new();
+        let status_list: Vec<(String, CategoryCapStatus)> = statuses.into_iter().collect();
+        let mut category_index: HashMap<&str, usize> = HashMap::with_capacity(status_list.len());
+        for (index, (category, _)) in status_list.iter().enumerate() {
+            category_index.insert(category.as_str(), index);
+        }
+        // `(any_open_or_non_full, any_limited, any_reopening, _)` per category;
+        // categories without a processed SKU keep `(true, false, false, false)`.
+        let mut flags: Vec<(bool, bool, bool, bool)> =
+            vec![(true, false, false, false); status_list.len()];
         {
-            let catalog = &self.catalog;
-            let stock_units = &self.vault.stock_units;
             let skus = &mut self.vault.skus;
+            let mut row_iter = rows.iter().peekable();
             for (sku, state) in skus.iter_mut() {
-                let Some(meta) = catalog.sku(sku) else {
+                while row_iter
+                    .peek()
+                    .is_some_and(|(row_sku, _, _)| *row_sku < sku.as_str())
+                {
+                    row_iter.next();
+                }
+                let Some(&(_, category, stock)) = row_iter
+                    .peek()
+                    .copied()
+                    .filter(|(row_sku, _, _)| *row_sku == sku.as_str())
+                else {
                     continue;
                 };
-                let Some(category_status) = statuses.get(&meta.category) else {
+                let Some(&cat_idx) = category_index.get(category) else {
                     continue;
                 };
+                let category_status = &status_list[cat_idx].1;
                 let current = state.intake_state;
                 let since = state.state_since_ms;
-                let stock = stock_units.get(sku).copied().unwrap_or(0);
                 let target_micro = state.target_units_micro.max(1_000_000);
                 let soft =
                     u64::try_from((mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1))
@@ -334,13 +357,7 @@ impl crate::world::World {
                         to: next,
                     });
                 }
-                let entry = if let Some(entry) = flags.get_mut(&meta.category) {
-                    entry
-                } else {
-                    flags
-                        .entry(meta.category.clone())
-                        .or_insert((true, false, false, false))
-                };
+                let entry = &mut flags[cat_idx];
                 match next {
                     IntakeState::Limited => {
                         entry.1 = true;
@@ -355,6 +372,7 @@ impl crate::world::World {
                 }
             }
         }
+        drop(rows);
         for transition in &transitions {
             self.emit_intake_transition_signals(
                 &transition.sku,
@@ -364,11 +382,8 @@ impl crate::world::World {
             );
         }
         let previous: BTreeMap<String, IntakeState> = self.vault.category_states.clone();
-        for (category, status) in statuses {
-            let (any_sku, all_full, any_limited, any_reopening) = flags
-                .get(&category)
-                .copied()
-                .unwrap_or((true, false, false, false));
+        for (index, (category, status)) in status_list.into_iter().enumerate() {
+            let (any_sku, all_full, any_limited, any_reopening) = flags[index];
             let new_state = if status.at_cap || (any_sku && all_full) {
                 IntakeState::Full
             } else if any_limited || status.near_cap {

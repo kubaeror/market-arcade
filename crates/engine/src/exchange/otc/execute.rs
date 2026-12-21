@@ -21,10 +21,7 @@ impl crate::world::World {
         request: &OtcQuoteRequest,
         now_ms: i64,
     ) -> Result<OtcExecution, WorldError> {
-        let mut trial = self.clone();
-        let result = trial.execute_otc_inner(profile_id, request, now_ms)?;
-        *self = trial;
-        Ok(result)
+        self.execute_otc_inner(profile_id, request, now_ms)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -61,6 +58,27 @@ impl crate::world::World {
         let wallet = resolved.wallet;
         let desk_actor = resolved.info.actor_id.clone();
         let side = quote.side.clone();
+        if !self.market.seeds.contains_key(&request.sku) {
+            return Err(WorldError::InvalidSku(request.sku.clone()));
+        }
+        let item_owner = if side == "buy" {
+            desk_actor.as_str()
+        } else {
+            profile_id
+        };
+        if meta.stackable {
+            let _ = self.plan_sell(item_owner, &request.sku, true, request.qty, None)?;
+        } else {
+            let available = available_instances(self, item_owner, &request.sku).len();
+            let qty = usize::try_from(request.qty).unwrap_or(usize::MAX);
+            if available < qty {
+                return Err(WorldError::InsufficientItems {
+                    sku: request.sku.clone(),
+                    requested: request.qty,
+                    available: u64::try_from(available).unwrap_or(u64::MAX),
+                });
+            }
+        }
         let trade_serial = self.otc.next_trade_serial;
         self.otc.next_trade_serial = trade_serial.saturating_add(1);
         let trade_id = format!("otc_{trade_serial:06}");
@@ -144,6 +162,11 @@ impl crate::world::World {
                 let allocations = allocate_proportional(gross.saturating_add(fee), &weights);
                 for (index, id) in selected.iter().enumerate() {
                     let basis = allocations.get(index).copied().unwrap_or(0);
+                    let old_owner = self
+                        .inventory
+                        .instances
+                        .get(id)
+                        .map(|instance| instance.owner_id.clone());
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                             WorldError::InstanceNotFound {
@@ -160,6 +183,9 @@ impl crate::world::World {
                         instance.source = "otc".to_string();
                         instance.promo_purchase = false;
                         instance.locker_id = None;
+                    }
+                    if let Some(old_owner) = old_owner {
+                        self.inventory.on_instance_owner_changed(id, &old_owner);
                     }
                     let _ = self.record_public_trade_pedigree(
                         id,
@@ -246,6 +272,11 @@ impl crate::world::World {
                         }
                     }
                     basis_given = basis_given.saturating_add(basis);
+                    let old_owner = self
+                        .inventory
+                        .instances
+                        .get(id)
+                        .map(|instance| instance.owner_id.clone());
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                             WorldError::InstanceNotFound {
@@ -262,6 +293,9 @@ impl crate::world::World {
                         instance.source = "otc".to_string();
                         instance.promo_purchase = false;
                         instance.locker_id = None;
+                    }
+                    if let Some(old_owner) = old_owner {
+                        self.inventory.on_instance_owner_changed(id, &old_owner);
                     }
                     let _ = self.record_public_trade_pedigree(
                         id,

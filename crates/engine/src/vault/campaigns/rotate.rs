@@ -147,8 +147,7 @@ impl World {
 
     /// Ensures a hero campaign is live for an active boom; returns its id.
     pub fn ensure_campaign_for_boom(&mut self, boom_kind: &str, now_ms: i64) -> Option<String> {
-        let templates = self.vault_promo_templates();
-        if templates.is_empty() {
+        if self.world_events.content.promo_campaigns.is_empty() {
             return None;
         }
         if let Some(campaign) = self.vault.promo_campaigns.iter().find(|campaign| {
@@ -192,6 +191,7 @@ impl World {
             self.activate_scheduled_campaign_promos(now_ms);
             return Some(upcoming.id);
         }
+        let templates = self.vault_promo_templates();
         let template = templates
             .iter()
             .find(|template| template.boom_kinds.iter().any(|kind| kind == boom_kind))
@@ -276,8 +276,7 @@ impl World {
         if !self.seed_only {
             self.cancel_overpriced_bot_quotes_for_promos(now);
         }
-        let templates = self.vault_promo_templates();
-        if templates.is_empty() {
+        if self.world_events.content.promo_campaigns.is_empty() {
             return;
         }
         let active_boom_kinds: Vec<String> = self
@@ -290,20 +289,27 @@ impl World {
         for boom_kind in active_boom_kinds {
             let _ = self.ensure_campaign_for_boom(&boom_kind, now);
         }
-        let promos_cfg = self.rules.promos.clone();
-        let max_concurrent = usize::from(promos_cfg.max_concurrent.max(1));
-        let hero_min = usize::from(promos_cfg.hero_min_active.max(1));
+        let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
+        let hero_min = usize::from(self.rules.promos.hero_min_active.max(1));
         let hero_target = usize::from(
-            promos_cfg
+            self.rules
+                .promos
                 .hero_target_active
-                .max(promos_cfg.hero_min_active)
-                .min(promos_cfg.max_hero_campaigns.max(1)),
+                .max(self.rules.promos.hero_min_active)
+                .min(self.rules.promos.max_hero_campaigns.max(1)),
         );
         let target = hero_target.max(hero_min);
-        let min_featured =
-            usize::try_from(promos_cfg.featured_skus_range.first().copied().unwrap_or(4))
-                .unwrap_or(4)
-                .max(1);
+        let min_featured = usize::try_from(
+            self.rules
+                .promos
+                .featured_skus_range
+                .first()
+                .copied()
+                .unwrap_or(4),
+        )
+        .unwrap_or(4)
+        .max(1);
+        let mut templates: Option<Vec<crate::world_events::content::PromoCampaignTemplate>> = None;
         loop {
             let active = self
                 .vault
@@ -330,8 +336,12 @@ impl World {
                 .filter(|campaign| self.vault_campaign_state(campaign, now) != "ended")
                 .flat_map(|campaign| campaign.featured_skus.iter().cloned())
                 .collect();
+            if templates.is_none() {
+                templates = Some(self.vault_promo_templates());
+            }
+            let templates_ref = templates.as_deref().unwrap_or(&[]);
             if !self.try_create_campaign_with_templates(
-                &templates,
+                templates_ref,
                 &mut excluded,
                 now,
                 now,
@@ -341,7 +351,7 @@ impl World {
                 break;
             }
         }
-        let desired_upcoming = usize::from(promos_cfg.upcoming_campaigns.min(2));
+        let desired_upcoming = usize::from(self.rules.promos.upcoming_campaigns.min(2));
         if desired_upcoming > 0 {
             loop {
                 let upcoming = self
@@ -378,8 +388,12 @@ impl World {
                     .filter(|campaign| self.vault_campaign_state(campaign, now) != "ended")
                     .flat_map(|campaign| campaign.featured_skus.iter().cloned())
                     .collect();
+                if templates.is_none() {
+                    templates = Some(self.vault_promo_templates());
+                }
+                let templates_ref = templates.as_deref().unwrap_or(&[]);
                 if !self.try_create_campaign_with_templates(
-                    &templates,
+                    templates_ref,
                     &mut excluded,
                     start_at.max(now),
                     now,
@@ -444,10 +458,7 @@ impl World {
     fn cancel_overpriced_bot_quotes_for_promos(&mut self, now_ms: i64) {
         let mut caps = BTreeMap::new();
         for sku in self.promo_affected_skus(now_ms) {
-            let reference = self
-                .market
-                .state_or_seed(&sku)
-                .map_or(1, |state| state.reference_price_cents.max(1));
+            let reference = self.market_reference_price(&sku).unwrap_or(1).max(1);
             let fvm = self.sku_fvm_cents(&sku).max(1);
             // Wanted collectors may bid up to ~116-120% of FVM; using the
             // highest channel desired value keeps the sweep from cancelling

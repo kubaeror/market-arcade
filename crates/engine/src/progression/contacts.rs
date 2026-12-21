@@ -56,14 +56,32 @@ pub fn contact_trust_threshold(
 #[must_use]
 pub fn profile_max_float_share_bps(world: &World, profile_id: &str) -> i64 {
     let mut held: BTreeMap<String, u64> = BTreeMap::new();
-    for instance in world.inventory.instances.values() {
-        if instance.owner_id == profile_id {
-            *held.entry(instance.sku.clone()).or_insert(0) += 1;
+    if let Some(ids) = world.indexed_owned_instance_ids(profile_id) {
+        for id in ids {
+            if let Some(instance) = world.inventory.instances.get(id) {
+                *held.entry(instance.sku.clone()).or_insert(0) += 1;
+            }
+        }
+    } else {
+        for instance in world.inventory.instances.values() {
+            if instance.owner_id == profile_id {
+                *held.entry(instance.sku.clone()).or_insert(0) += 1;
+            }
         }
     }
-    for stack in world.inventory.stacks.values() {
-        if stack.owner_id == profile_id && stack.qty > 0 {
-            *held.entry(stack.sku.clone()).or_insert(0) += stack.qty;
+    if let Some(ids) = world.indexed_owned_stack_ids(profile_id) {
+        for id in ids {
+            if let Some(stack) = world.inventory.stacks.get(id)
+                && stack.qty > 0
+            {
+                *held.entry(stack.sku.clone()).or_insert(0) += stack.qty;
+            }
+        }
+    } else {
+        for stack in world.inventory.stacks.values() {
+            if stack.owner_id == profile_id && stack.qty > 0 {
+                *held.entry(stack.sku.clone()).or_insert(0) += stack.qty;
+            }
         }
     }
     let mut best = 0i64;
