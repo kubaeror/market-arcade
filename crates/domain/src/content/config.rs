@@ -709,6 +709,9 @@ impl GameConfig {
             || promos.featured_skus_range.len() != 2
             || promos.featured_skus_range[0] == 0
             || promos.featured_skus_range[0] > promos.featured_skus_range[1]
+            || promos.promo_overhang_ms == 0
+            || u64::from(promos.max_concurrent)
+                < u64::from(promos.hero_min_active).saturating_mul(promos.featured_skus_range[0])
         {
             return Err(DomainError::InvalidConfig(
                 "invalid promo/campaign configuration anchors".to_string(),

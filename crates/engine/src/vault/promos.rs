@@ -212,6 +212,17 @@ impl crate::world::World {
         let promos = self.vault.promos.clone();
         for promo in promos {
             if promo.remaining() == 0 && now_ms >= promo.start_at_ms && now_ms < promo.end_at_ms {
+                // Clamp the record's effective end so the history fallback
+                // cannot restart cooling at the original end timestamp once
+                // the map entry has been pruned.
+                if let Some(stored) = self
+                    .vault
+                    .promos
+                    .iter_mut()
+                    .find(|stored| stored.id == promo.id)
+                {
+                    stored.end_at_ms = stored.end_at_ms.min(now_ms);
+                }
                 self.record_promo_exhausted_overhang(&promo.id, now_ms);
             } else {
                 self.record_promo_overhang(&promo);
@@ -242,29 +253,24 @@ impl crate::world::World {
         }
         let in_window =
             |end_at_ms: i64| now_ms >= end_at_ms && now_ms < end_at_ms.saturating_add(window);
-        let from_map = self
-            .vault
-            .promo_overhangs
-            .get(sku)
-            .filter(|overhang| in_window(overhang.end_at_ms))
-            .map(|overhang| (overhang.end_at_ms, overhang.discount_bps));
-        let from_records = self
-            .vault
+        // The persisted map is authoritative (including early exhaustion).
+        // Promo history is only a legacy fallback for snapshots that predate
+        // the map; otherwise an exhausted promo's original end timestamp would
+        // re-trigger cooling after the real window already elapsed.
+        if let Some(overhang) = self.vault.promo_overhangs.get(sku) {
+            return in_window(overhang.end_at_ms)
+                .then_some((overhang.end_at_ms, overhang.discount_bps));
+        }
+        self.vault
             .promos
             .iter()
-            .filter(|promo| promo.sku == sku && in_window(promo.end_at_ms))
+            .filter(|promo| promo.sku == sku && promo.remaining() > 0 && in_window(promo.end_at_ms))
             .max_by(|a, b| {
                 a.end_at_ms
                     .cmp(&b.end_at_ms)
                     .then_with(|| a.discount_bps.cmp(&b.discount_bps))
             })
-            .map(|promo| (promo.end_at_ms, promo.discount_bps));
-        match (from_map, from_records) {
-            (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+            .map(|promo| (promo.end_at_ms, promo.discount_bps))
     }
 
     /// Shared promo-aware bot buy-price cap: never above the active Vault
@@ -425,15 +431,22 @@ impl crate::world::World {
     /// Records promo units sold; called by checkout after applying promo price.
     /// Early exhaustion starts the post-promo cooling window immediately.
     pub fn consume_vault_promo(&mut self, promo_id: &str, qty: u64) {
+        let now = self.world_time_ms;
         let exhausted = if let Some(promo) = self.vault.promos.iter_mut().find(|p| p.id == promo_id)
         {
             promo.qty_sold = promo.qty_sold.saturating_add(qty).min(promo.qty_limit);
-            promo.remaining() == 0
+            if promo.remaining() == 0 {
+                // Early exhaustion ends the promo now; clamp the record end so
+                // history fallbacks cannot restart cooling at the old end.
+                promo.end_at_ms = promo.end_at_ms.min(now);
+                true
+            } else {
+                false
+            }
         } else {
             false
         };
         if exhausted {
-            let now = self.world_time_ms;
             self.record_promo_exhausted_overhang(promo_id, now);
         }
     }
@@ -602,7 +615,9 @@ impl crate::world::World {
             reason: "vault_clearance".to_string(),
             related_id: Some(promo.id.clone()),
         });
-        if let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None) {
+        if !self.seed_only
+            && let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None)
+        {
             let limit = quote.sale_cents.max(1);
             self.cancel_bot_wanted_ads_above_price(&promo.sku, limit, now);
             self.cancel_bot_buy_orders_above_price(&promo.sku, limit, now);

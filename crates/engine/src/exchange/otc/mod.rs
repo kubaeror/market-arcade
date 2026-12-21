@@ -397,8 +397,18 @@ impl crate::world::World {
         }
         let band = 500i64;
         let min_unit = crate::valuation::mul_div_sat(quote_price, 10_000 - band, 10_000).max(1);
-        let max_unit =
+        let band_max =
             crate::valuation::mul_div_sat(quote_price, 10_000 + band, 10_000).max(min_unit);
+        // A negotiated sell price must never exceed the promo-aware desk bid
+        // either, otherwise the +5% negotiation band lets promo stock bypass
+        // the cap enforced on `quote_price`.
+        let max_unit = if side == "sell" {
+            self.promo_aware_max_buy_price(&request.sku, band_max)
+                .max(quote_price)
+                .max(min_unit)
+        } else {
+            band_max
+        };
         let unit_price = request.unit_price_cents.unwrap_or(quote_price);
         if unit_price <= 0 {
             return Err(WorldError::InvalidPrice(
