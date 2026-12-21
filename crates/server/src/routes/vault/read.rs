@@ -6,6 +6,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use domain::catalog::Sku;
+use engine::inventory::ItemInstance;
+use engine::items::stickers::sticker_previews_for_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::mul_div_sat;
 use engine::vault::sku_quote;
@@ -27,6 +29,7 @@ fn summary_for(
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
+    preview_instance: Option<&ItemInstance>,
 ) -> Result<VaultItemSummary, ApiError> {
     let quote = world.quote(&sku.id, viewer).map_err(ApiError::from)?;
     let vault_quote = sku_quote(world, &sku.id, viewer).map_err(ApiError::from)?;
@@ -94,8 +97,20 @@ fn summary_for(
         category_state: vault_quote.category_state.as_str().to_string(),
         demand_score_bps: vault_quote.demand_score_bps,
         demand_label: World::demand_label(vault_quote.demand_score_bps).to_string(),
+        promo_purchase: vault_quote.promo.is_some(),
         promo: vault_quote.promo.clone(),
         discount_vs_reference_bps,
+        preview_float_micro: preview_instance.map(|instance| instance.float_micro),
+        preview_wear: preview_instance
+            .and_then(|instance| instance.wear.clone())
+            .or_else(|| sku.wear.clone()),
+        preview_edition: preview_instance
+            .and_then(|instance| instance.edition.clone())
+            .or_else(|| sku.edition.clone()),
+        preview_stickers: preview_instance
+            .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+            .unwrap_or_default(),
+        delivery_lock_ms: world.purchase_lock_ms(),
     })
 }
 
@@ -129,6 +144,23 @@ pub async fn list_items(
     }
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let mut previews: BTreeMap<&str, &ItemInstance> = BTreeMap::new();
+    for instance in world.inventory.instances.values() {
+        if instance.owner_id != engine::vault::HOUSE_RETAIL_ACTOR
+            || instance.is_locked(world.world_time_ms)
+            || instance.is_escrowed()
+        {
+            continue;
+        }
+        previews
+            .entry(instance.sku.as_str())
+            .and_modify(|current| {
+                if instance.id < current.id {
+                    *current = instance;
+                }
+            })
+            .or_insert(instance);
+    }
     let mut items = Vec::new();
     for sku in &state.catalog.skus {
         if let Some(category) = &filters.category
@@ -174,11 +206,20 @@ pub async fn list_items(
                 continue;
             }
         }
-        let summary = summary_for(&state, &world, sku, viewer.as_deref())?;
+        let summary = summary_for(
+            &state,
+            &world,
+            sku,
+            viewer.as_deref(),
+            previews.get(sku.id.as_str()).copied(),
+        )?;
         if filters.in_stock && summary.stock_units == 0 {
             continue;
         }
         if filters.only_sale && summary.promo.is_none() {
+            continue;
+        }
+        if filters.below_steam && summary.discount_vs_reference_bps <= 0 {
             continue;
         }
         if let Some(min_price) = filters.min_price
@@ -234,6 +275,26 @@ pub async fn list_items(
                 .cmp(&a.buyback_cents)
                 .then_with(|| a.sku.cmp(&b.sku))
         }),
+        "promo" => items.sort_by(|a, b| {
+            b.promo
+                .is_some()
+                .cmp(&a.promo.is_some())
+                .then_with(|| {
+                    b.discount_vs_reference_bps
+                        .cmp(&a.discount_vs_reference_bps)
+                })
+                .then_with(|| a.sku.cmp(&b.sku))
+        }),
+        "below_steam" => items.sort_by(|a, b| {
+            b.discount_vs_reference_bps
+                .cmp(&a.discount_vs_reference_bps)
+                .then_with(|| a.sku.cmp(&b.sku))
+        }),
+        "price_to_steam_asc" => items.sort_by(|a, b| {
+            let lhs = i128::from(a.sale_cents) * i128::from(b.reference_price_cents.max(1));
+            let rhs = i128::from(b.sale_cents) * i128::from(a.reference_price_cents.max(1));
+            lhs.cmp(&rhs).then_with(|| a.sku.cmp(&b.sku))
+        }),
         _ => items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.sku.cmp(&b.sku))),
     }
     let total = items.len();
@@ -271,7 +332,18 @@ pub async fn item_detail(
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let item = summary_for(&state, &world, sku, viewer.as_deref())?;
+    let preview_instance = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| {
+            instance.sku == sku.id
+                && instance.owner_id == engine::vault::HOUSE_RETAIL_ACTOR
+                && !instance.is_locked(world.world_time_ms)
+                && !instance.is_escrowed()
+        })
+        .min_by(|a, b| a.id.cmp(&b.id));
+    let item = summary_for(&state, &world, sku, viewer.as_deref(), preview_instance)?;
     let quote = sku_quote(&world, &sku.id, viewer.as_deref()).map_err(ApiError::from)?;
     let description = state
         .catalog

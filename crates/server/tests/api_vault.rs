@@ -51,6 +51,32 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
     assert!(first["demand_label"].is_string());
     assert!(first["demand_score_bps"].is_number());
     assert!(first["discount_vs_reference_bps"].is_number());
+    assert!(first["preview_stickers"].is_array());
+    assert!(first["preview_float_micro"].is_null() || first["preview_float_micro"].is_i64());
+    assert!(first["delivery_lock_ms"].as_i64().unwrap_or(0) > 0);
+    assert!(first["promo_purchase"].is_boolean());
+    let below = get(&app, "/api/vault/items?below_steam=true&per_page=50").await;
+    assert_eq!(below.status, StatusCode::OK);
+    assert!(
+        below.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["discount_vs_reference_bps"].as_i64().unwrap_or(0) > 0)
+    );
+    for sort in ["promo", "below_steam", "price_to_steam_asc"] {
+        let sorted = get(&app, &format!("/api/vault/items?sort={sort}&per_page=5")).await;
+        assert_eq!(sorted.status, StatusCode::OK, "sort {sort}");
+    }
+    let promo_only = get(&app, "/api/vault/items?only_promo=true&per_page=50").await;
+    assert_eq!(promo_only.status, StatusCode::OK);
+    assert!(
+        promo_only.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["promo"].is_object())
+    );
 
     let sorted = get(
         &app,
@@ -384,6 +410,19 @@ async fn inventory_lockers_moves_rules_and_watchlist_http_flow() {
     assert_eq!(inv.json["instance_count"], 1);
     assert_eq!(inv.json["stack_count"], 1);
     assert_eq!(inv.json["group_by"], "locker");
+    assert!(inv.json["items"][0]["promo_purchase"].is_boolean());
+    assert!(inv.json["items"][1]["promo_purchase"].is_boolean());
+    let wear_filtered = send(
+        &app,
+        Method::GET,
+        "/api/inventory?wear=fn&edition=normal&float_min_micro=40000&float_max_micro=60000",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(wear_filtered.status, StatusCode::OK);
+    assert_eq!(wear_filtered.json["total"], 1);
+    assert_eq!(wear_filtered.json["items"][0]["sku"], CHEAP);
     assert_eq!(inv.json["lockers"].as_array().map(Vec::len), Some(4));
     assert!(
         inv.json["items"][0]["value_cents"].as_i64().unwrap_or(0)

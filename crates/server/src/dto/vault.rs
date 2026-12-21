@@ -2,6 +2,7 @@
 
 use engine::inventory::AppliedSticker;
 use engine::items::provenance::InstanceProvenance;
+use engine::items::stickers::StickerPreview;
 use engine::tape::TapeEntry;
 use engine::vault::{
     CategoryCapStatus, DealSectionView, PromoCampaignView, PromoView, QuotaSummary,
@@ -102,6 +103,19 @@ pub struct VaultItemSummary {
     pub promo: Option<PromoView>,
     /// Sale discount versus reference in bps (positive = cheaper).
     pub discount_vs_reference_bps: i64,
+    /// Representative retail instance float in micro-units, if any.
+    pub preview_float_micro: Option<i64>,
+    /// Representative retail wear code (falls back to SKU wear).
+    pub preview_wear: Option<String>,
+    /// Representative retail edition code (falls back to SKU edition).
+    pub preview_edition: Option<String>,
+    /// Applied sticker previews on the representative retail instance.
+    pub preview_stickers: Vec<StickerPreview>,
+    /// Purchase/delivery lock applied on checkout at the current world time.
+    pub delivery_lock_ms: i64,
+    /// True when the current price is an active promo price (purchase carries
+    /// the promo-purchase buyback guard).
+    pub promo_purchase: bool,
 }
 
 /// Response for `GET /api/vault/items`.

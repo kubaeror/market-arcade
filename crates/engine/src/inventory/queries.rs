@@ -62,6 +62,9 @@ pub struct InventoryInstanceView {
     pub provenance: InstanceProvenance,
     /// Catalog tags.
     pub tags: Vec<String>,
+    /// Promo-purchase marker (capped Vault buyback for life).
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 /// One stack with average cost, FVM value and P&L.
@@ -111,6 +114,9 @@ pub struct InventoryStackView {
     pub container_type: Option<String>,
     /// Whether the SKU is an openable container.
     pub is_container: bool,
+    /// Promo-purchase marker (capped Vault buyback for life).
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 /// Locker summary with item counters and FVM.
@@ -208,6 +214,7 @@ impl crate::world::World {
                 stickers: instance.stickers.clone(),
                 provenance: instance.provenance.clone(),
                 tags: meta.tags.clone(),
+                promo_purchase: instance.promo_purchase,
             });
         }
         let mut stacks = Vec::new();
@@ -273,6 +280,7 @@ impl crate::world::World {
                     .filter(|base| base.item_type == "container")
                     .and_then(|base| base.kind.clone()),
                 is_container: container.is_some(),
+                promo_purchase: stack.promo_purchase,
             });
         }
         let instances_value: i64 = instances

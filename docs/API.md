@@ -1250,7 +1250,10 @@ Public paginated SKU catalog + live market summary. Query parameters:
 - `float_min_micro`, `float_max_micro` (range overlap; stackables excluded when set),
 - `only_discounted` (best ask below reference, discount > 0),
 - `only_with_orders` (best bid or ask exists),
-- `sort`: `best_price` (default, alias `price_asc`), `price_desc`,
+- `only_listed` / `has_ask` (`true/1`; only SKUs with a live resting ask),
+- `sort`: `best_price` (default; listed asks first, then effective price),
+  `price_asc`, `price_desc`, `below_steam` (deepest discount vs Steam first),
+  `price_to_steam_asc` (smallest price/reference ratio first),
   `biggest_discount`, `biggest_spread`, `newly_listed`, `top_volume`
   (tie-break SKU ascending),
 - `page` (1-based, default 1), `per_page` (default 24, max 100).
@@ -1299,7 +1302,13 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "volume_24h_gross_cents": 0,
       "sparkline": [],
       "discount_vs_reference_bps": null,
-      "demand": { "score_bps": 10000, "label": "steady" }
+      "demand": { "score_bps": 10000, "label": "steady" },
+      "preview_float_micro": null,
+      "preview_wear": null,
+      "preview_edition": null,
+      "preview_stickers": [],
+      "delivery_lock_ms": 1800000,
+      "promo_purchase": false
     }
   ],
   "total": 4108,
@@ -1316,7 +1325,13 @@ is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
 `heating`/`steady`/`cooling`) filled by the Task 6 meta tick.
 `discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
-(oldest to newest).
+(oldest to newest). Card enrichment fields: `preview_float_micro`,
+`preview_wear`, `preview_edition` and `preview_stickers[]` come from the
+cheapest open ask's escrowed instance (falling back to SKU wear/edition when no
+instance is attached); `delivery_lock_ms` is the effective purchase lock applied
+to fills (`purchase_lock_ms × trade-lock multiplier`); `promo_purchase` is
+always `false` on Market cards (capped-buyback promo marker belongs to Vault
+purchases).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`.
 
@@ -1983,9 +1998,11 @@ difficulty prices. Query parameters: `search`, `category`, `categories`
 validated against the catalog — empty, blank-token or unknown categories return
 `400 invalid_request`; combines with `category` as an intersection), `rarity`,
 `collection`, `wear`, `edition`, `min_price_cents`, `max_price_cents`,
-`min_discount_bps`, `only_sale` (`true/1`), `in_stock` (`true/1`),
-`intake_state` (`open|limited|full|reopening`), `sort` (`name`, `price_asc`,
-`price_desc`, `discount`, `demand`, `stock`, `buyback`), `page` (default 1),
+`min_discount_bps`, `only_sale` / `only_promo` (`true/1`), `below_steam` /
+`only_below_steam` (`true/1`; sale below simulated Steam reference),
+`in_stock` (`true/1`), `intake_state` (`open|limited|full|reopening`), `sort`
+(`name`, `price_asc`, `price_desc`, `discount`, `promo`, `below_steam`,
+`price_to_steam_asc`, `demand`, `stock`, `buyback`), `page` (default 1),
 `per_page` (default 24, max 100).
 
 **200 OK**
@@ -2030,7 +2047,13 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "demand_score_bps": 10000,
     "demand_label": "steady",
     "promo": null,
-    "discount_vs_reference_bps": -1212
+    "discount_vs_reference_bps": -1212,
+    "preview_float_micro": null,
+    "preview_wear": null,
+    "preview_edition": null,
+    "preview_stickers": [],
+    "delivery_lock_ms": 1800000,
+    "promo_purchase": false
   }],
   "total": 4108,
   "page": 1,
@@ -2040,6 +2063,13 @@ validated against the catalog — empty, blank-token or unknown categories retur
   "world_time_ms": 1766210000000
 }
 ```
+
+Card enrichment: `preview_float_micro`, `preview_wear`, `preview_edition` and
+`preview_stickers[]` come from a deterministic available house retail instance
+(lowest instance id not locked/escrowed) with SKU wear/edition fallback;
+`delivery_lock_ms` is the checkout purchase lock; `promo_purchase` is `true`
+when the current price comes from an active promo (so a purchase carries the
+R14 capped-buyback marker).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`.
 
@@ -2346,7 +2376,9 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 `ev`), `sort_dir` (`asc` default, `desc`), `category`, `rarity`, `collection`,
 `locker_id` (locker id or `main`), `status` (`available|locked|listed`),
 `source`, `kind` (`instance|stack`), `search`, `min_value_cents`,
-`max_value_cents`, `has_stickers` (`true/1`).
+`max_value_cents`, `has_stickers` (`true/1`), `wear`, `edition`,
+`float_min_micro`, `float_max_micro` (inclusive instance float range; stackables
+excluded when set).
 
 **200 OK**:
 
@@ -2402,7 +2434,8 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
     "container_key_sku": null,
     "container_keys_owned": null,
     "container_opens_available": null,
-    "container_ev_per_open_cents": null
+    "container_ev_per_open_cents": null,
+    "promo_purchase": false
   }],
   "groups": [{ "key": "sku:sticker-34_stack", "label": "Sticker | ...", "items": [], "total_units": 3, "total_value_cents": 99, "total_pnl_cents": 39 }],
   "total": 1,

@@ -7,6 +7,8 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use domain::catalog::{BaseItem, Catalog, Category, Collection, Rarity, Sku};
+use engine::items::stickers::sticker_previews_for_instance;
+use engine::market::OrderSide;
 use engine::valuation::mul_div_sat;
 use engine::world::World;
 
@@ -75,6 +77,35 @@ pub(super) fn summary_for(
             None
         }
     });
+    let cheapest_ask = world
+        .market
+        .orders
+        .values()
+        .filter(|order| {
+            order.sku == sku.id
+                && order.side == OrderSide::Sell
+                && order.status.is_open()
+                && order.remaining_qty > 0
+                && order.price_cents.is_some()
+        })
+        .min_by(|a, b| {
+            a.price_cents
+                .cmp(&b.price_cents)
+                .then_with(|| a.seq.cmp(&b.seq))
+        });
+    let preview_instance = cheapest_ask
+        .and_then(|order| order.escrow.instance_ids.first())
+        .and_then(|instance_id| world.inventory.instances.get(instance_id));
+    let preview_float_micro = preview_instance.map(|instance| instance.float_micro);
+    let preview_wear = preview_instance
+        .and_then(|instance| instance.wear.clone())
+        .or_else(|| sku.wear.clone());
+    let preview_edition = preview_instance
+        .and_then(|instance| instance.edition.clone())
+        .or_else(|| sku.edition.clone());
+    let preview_stickers = preview_instance
+        .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+        .unwrap_or_default();
     Ok(MarketItemSummary {
         sku: sku.id.clone(),
         base_id: sku.base_id.clone(),
@@ -125,6 +156,12 @@ pub(super) fn summary_for(
                 "label": World::demand_label(demand_bps),
             })
         },
+        preview_float_micro,
+        preview_wear,
+        preview_edition,
+        preview_stickers,
+        delivery_lock_ms: world.purchase_lock_ms(),
+        promo_purchase: false,
     })
 }
 
@@ -141,6 +178,7 @@ struct MarketListFilters {
     float_max: Option<i64>,
     only_discounted: bool,
     only_with_orders: bool,
+    only_listed: bool,
     sort: String,
     page: usize,
     per_page: usize,
@@ -161,6 +199,8 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
             | "biggest_spread"
             | "newly_listed"
             | "top_volume"
+            | "below_steam"
+            | "price_to_steam_asc"
     );
     if !allowed_sort {
         return Err(ApiError::bad_request(
@@ -186,6 +226,7 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
         float_max: query_i64(query, "float_max_micro")?,
         only_discounted: query_bool(query, "only_discounted")?,
         only_with_orders: query_bool(query, "only_with_orders")?,
+        only_listed: query_bool(query, "only_listed")? || query_bool(query, "has_ask")?,
         sort,
         page: usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1),
         per_page: usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100))
@@ -285,13 +326,25 @@ fn summary_filters_match(summary: &MarketItemSummary, filters: &MarketListFilter
     {
         return false;
     }
+    if filters.only_listed && summary.best_ask_cents.is_none() {
+        return false;
+    }
     true
 }
 
 fn sort_market_rows(rows: &mut [(MarketItemSummary, i64)], sort: &str) {
     rows.sort_by(|(a, a_listed), (b, b_listed)| {
         let ordering = match sort {
-            "best_price" | "price_asc" => a
+            "best_price" => b
+                .best_ask_cents
+                .is_some()
+                .cmp(&a.best_ask_cents.is_some())
+                .then_with(|| {
+                    a.best_ask_cents
+                        .unwrap_or(a.reference_price_cents)
+                        .cmp(&b.best_ask_cents.unwrap_or(b.reference_price_cents))
+                }),
+            "price_asc" => a
                 .best_ask_cents
                 .unwrap_or(a.reference_price_cents)
                 .cmp(&b.best_ask_cents.unwrap_or(b.reference_price_cents)),
@@ -312,6 +365,21 @@ fn sort_market_rows(rows: &mut [(MarketItemSummary, i64)], sort: &str) {
                 .volume_24h_gross_cents
                 .cmp(&a.volume_24h_gross_cents)
                 .then_with(|| b.volume_24h_qty.cmp(&a.volume_24h_qty)),
+            "below_steam" => b
+                .discount_vs_reference_bps
+                .unwrap_or(i64::MIN)
+                .cmp(&a.discount_vs_reference_bps.unwrap_or(i64::MIN))
+                .then_with(|| b.best_ask_cents.is_some().cmp(&a.best_ask_cents.is_some())),
+            "price_to_steam_asc" => {
+                let price = |summary: &MarketItemSummary| {
+                    summary
+                        .best_ask_cents
+                        .unwrap_or(summary.reference_price_cents)
+                };
+                let lhs = i128::from(price(a)) * i128::from(b.reference_price_cents.max(1));
+                let rhs = i128::from(price(b)) * i128::from(a.reference_price_cents.max(1));
+                lhs.cmp(&rhs)
+            }
             _ => std::cmp::Ordering::Equal,
         };
         ordering.then_with(|| a.sku.cmp(&b.sku))

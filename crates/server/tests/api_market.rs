@@ -65,6 +65,27 @@ async fn public_market_catalog_reads_filters_and_errors() {
     assert!(first["demand"]["label"].is_string());
     assert!(first["provenance_eligible"].is_boolean());
     assert!(first["rarity_color"].is_string());
+    assert!(first["preview_stickers"].is_array());
+    assert!(first["preview_float_micro"].is_null() || first["preview_float_micro"].is_i64());
+    assert!(first["preview_wear"].is_null() || first["preview_wear"].is_string());
+    assert!(first["preview_edition"].is_null() || first["preview_edition"].is_string());
+    assert_eq!(first["delivery_lock_ms"], 1_800_000);
+    assert_eq!(first["promo_purchase"], false);
+
+    let listed = get(&app, "/api/market/items?only_listed=true&per_page=100").await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert!(
+        listed.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["best_ask_cents"].is_i64())
+    );
+    for sort in ["below_steam", "price_to_steam_asc"] {
+        let sorted = get(&app, &format!("/api/market/items?sort={sort}&per_page=5")).await;
+        assert_eq!(sorted.status, StatusCode::OK, "sort {sort}");
+        assert_eq!(sorted.json["items"].as_array().map(Vec::len), Some(5));
+    }
 
     let filtered = get(
         &app,
@@ -244,6 +265,29 @@ async fn order_flow_preview_execute_book_tape_candles() {
     assert_eq!(placed.json["order"]["remaining_qty"], 2);
     assert_eq!(placed.json["trades"], json!([]));
 
+    let listed = get(
+        &app,
+        "/api/market/items?only_listed=true&has_ask=true&search=banana",
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.json["total"], 1);
+    assert_eq!(listed.json["items"][0]["sku"], STACK);
+    assert_eq!(listed.json["items"][0]["best_ask_cents"], 100);
+    assert!(listed.json["items"][0]["preview_stickers"].is_array());
+    let below = get(
+        &app,
+        "/api/market/items?sort=below_steam&search=banana&per_page=5",
+    )
+    .await;
+    assert_eq!(below.status, StatusCode::OK);
+    assert_eq!(below.json["items"][0]["sku"], STACK);
+    let ratio = get(
+        &app,
+        "/api/market/items?sort=price_to_steam_asc&search=banana&per_page=5",
+    )
+    .await;
+    assert_eq!(ratio.status, StatusCode::OK);
     let book = get(&app, &format!("/api/market/items/{STACK}/book")).await;
     assert_eq!(book.json["asks"][0]["price_cents"], 100);
     assert_eq!(book.json["asks"][0]["qty"], 2);

@@ -190,15 +190,21 @@ impl World {
             "discount",
             best,
         ));
-        let knives = real_deals
+        let knives: Vec<CampaignItemView> = real_deals
             .iter()
             .filter(|item| matches!(item.category.as_str(), "knives" | "gloves"))
             .cloned()
             .collect();
+        let knife_ceiling_cents = knives
+            .iter()
+            .map(|item| item.sale_price_cents)
+            .max()
+            .map_or(150_00, |max| max.saturating_add(99) / 100 * 100);
+        let knives_title = format!("Knives below ${}", knife_ceiling_cents / 100);
         sections.push(row(
             "knives_gloves",
-            "Knives & Gloves",
-            "High-tier plays at real markdowns.",
+            &knives_title,
+            "High-tier knives and gloves at real markdowns.",
             "HIGH TIER",
             "knife_glove_deals",
             "knife_edge",
@@ -217,7 +223,7 @@ impl World {
             .collect();
         sections.push(row(
             "stickers",
-            "Sticker Deals",
+            "Sticker Boom",
             "Stickers on real sale for the current boom.",
             "STICKERS",
             "sticker_boom",
@@ -229,6 +235,26 @@ impl World {
             None,
             "discount",
             stickers,
+        ));
+        let cases = real_deals
+            .iter()
+            .filter(|item| item.category == "cases_capsules")
+            .cloned()
+            .collect();
+        sections.push(row(
+            "cases_capsules",
+            "Cases & Capsules",
+            "Discounted containers and capsules from the live shelf.",
+            "CONTAINERS",
+            "cases_capsules",
+            "container_deals",
+            "#38bdf8",
+            "linear-gradient(135deg,#0ea5e9,#6366f1)",
+            vec!["cases_capsules".to_string()],
+            Some("cases_capsules".to_string()),
+            None,
+            "discount",
+            cases,
         ));
         let under_five = real_deals
             .iter()
