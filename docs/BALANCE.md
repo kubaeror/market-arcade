@@ -36,9 +36,8 @@ values are integer cents/bps/micros.
   worlds seed it directly; legacy worlds backfill idempotently via
   `ensure_trade_desk_assortment` without resetting state, duplicating
   instances on retry after world time advances, or minting to profiles.
-  Harness short/long metrics were not re-run in this speed pass; the
-  controller will refresh the tables below during final integration
-  verification.
+  Final Trade+Catalog+perf integration harness metrics are refreshed in the
+  tables below (short + long, seed 730).
 
 ## Trade+ partner books & lock notifications (Faza 1 extras)
 
@@ -63,14 +62,17 @@ values are integer cents/bps/micros.
   exact preview valuation/margin/commission math (test asserts server preview
   parity for every returned suggestion) and never uses client totals.
 - **Trade lock sweep:** `sweep_trade_lock_notifications` writes one
-  `trade_lock_expired` notification per `(instance_id, unlock_at_ms)` key
-  (own items to owner; Trade Desk showcase to all profiles; other partner items
-  to profiles tracking the SKU in watchlist/favorites). Idempotent on repeated
-  sweeps/ticks; covered by engine tests.
+  `trade_lock_expired` notification per `(instance_id, unlock_at_ms)` /
+  `stack:stack_id:unlock_at_ms` key for both locked instances **and stacks**
+  (own items/stacks to owner; Trade Desk showcase to all profiles; other listed
+  Trade partner actors — contacts and legacy bot firms — to profiles tracking
+  the SKU in watchlist/favorites). Legacy hydration pre-marks already-expired
+  locks so old snapshots never burst notifications on the first tick; sweep is
+  idempotent on repeated sweeps/ticks and deep-links to `/trade`; covered by
+  engine/server/web tests.
 - **Booms hub:** `GET /api/booms` adds read-only active/upcoming/history/gainers
-  data for `/sticker-boom`; no state mutation, no new balance paths. Harness
-  short/long metrics were not re-run in this speed pass; the controller runs
-  the final integration gate.
+  data for `/sticker-boom`; no state mutation, no new balance paths. Final
+  harness short/long metrics were re-run after Trade+ integration (below).
 
 ## Headless harness
 
@@ -108,64 +110,66 @@ hold in the active and post-expiry cooling probes.
 ### Long run — release, seed 730, 14 game days / 4 032 ticks
 
 Command: `cargo run --release -p importer -- harness --long --data-dir data`
-(Batch P fix-round 2 re-run after bulk promo-tick sweep optimization:
-`total_ms=78 156` / 78.2 s including all three difficulties, stress scenarios
-and the dedicated Sticker Boom/promo-loop lifecycle scenarios; the `sim_ms`
-column is per-difficulty engine time).
+(final Trade+Catalog+perf integration run: `total_ms=59 544` / 59.5 s
+including all three difficulties, stress scenarios and the dedicated Sticker
+Boom/promo-loop lifecycle scenarios; the `sim_ms` column is per-difficulty
+engine time).
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 24 339 | 25 057 | 25 878 |
-| `catchup_7d_est_ms` (from throughput) | 12 169 | 12 528 | 12 939 |
-| `snapshot_bytes` | 10 244 065 | 10 617 754 | 10 652 754 |
+| `sim_ms` | 18 117 | 18 540 | 18 609 |
+| `catchup_7d_est_ms` (from throughput) | 9 058 | 9 270 | 9 304 |
+| `snapshot_bytes` | 22 993 748 | 23 672 474 | 24 019 611 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
-| `realized_profit_cents` (scripted profile) | -240 | -324 | -413 |
-| `net_worth_cents` (scripted profile, bankroll excluding injected fixture) | 194 136 | 61 139 | 11 188 |
-| `quiet_deals` / `quiet_leaks` | 3 / 0 | 3 / 0 | 3 / 0 |
-| `quiet_volume_cents` / `quiet_share_bps` | 1 586 / 5 | 1 572 / 6 | 1 573 / 6 |
-| `armory_passes_bought` / `armory_redemptions` | 26 / 9 | 36 / 13 | 36 / 13 |
-| `armory_theme_fvm_change_bps` | -3 692 | -3 605 | -3 517 |
-| `lots_created` / `lots_settled` / `lot_clearing_bps` | 208 / 172 / 8 269 | 210 / 188 / 8 952 | 215 / 196 / 9 116 |
-| `prediction_volume_cents` | 3 195 384 | 4 635 099 | 6 196 592 |
-| `prediction_trades` / `prediction_resolved` | 746 / 11 | 988 / 11 | 1 000 / 11 |
+| `realized_profit_cents` (scripted profile) | -241 | -324 | -412 |
+| `net_worth_cents` (scripted profile, bankroll excluding injected fixture) | 195 279 | 65 368 | 15 205 |
+| `quiet_deals` / `quiet_leaks` | 4 / 0 | 4 / 0 | 4 / 0 |
+| `quiet_volume_cents` / `quiet_share_bps` | 4 885 / 11 | 4 885 / 11 | 4 885 / 10 |
+| `armory_passes_bought` / `armory_redemptions` | 26 / 11 | 36 / 17 | 36 / 17 |
+| `armory_theme_fvm_change_bps` | -4 310 | -4 480 | -4 442 |
+| `lots_created` / `lots_settled` / `lot_clearing_bps` | 221 / 144 / 6 515 | 223 / 146 / 6 547 | 212 / 178 / 8 396 |
+| `prediction_volume_cents` | 3 310 137 | 4 618 580 | 6 196 592 |
+| `prediction_trades` / `prediction_resolved` | 747 / 11 | 988 / 11 | 1 000 / 11 |
 | `credit_utilization_peak_bps` / `credit_utilization_end_bps` | 1 / 0 | 1 / 0 | 1 / 0 |
 | `credit_outstanding_peak_cents` | 11 454 | 11 454 | 11 454 |
 | `credit_liquidations` / `credit_open_loans` / `credit_repaid` | 0 / 0 / true | 0 / 0 / true | 0 / 0 / true |
 | `injected_external_inflow_cents` (credit fixture) | 49 800 | 49 800 | 49 800 |
-| `bots_active` / `bot_bankruptcies` / `bot_actions` | 28 / 0 / 2 027 | 34 / 0 / 2 408 | 39 / 0 / 2 719 |
-| `bot_coverage_bps` (two-sided among quoted open books) | 2 222 | 2 711 | 2 580 |
-| `vault_full_episodes` / `vault_non_open_samples` | 1 / 8 142 | 1 / 7 807 | 1 / 8 077 |
-| `league_rows` / `league_score_range_cents` | 24 / 1 261 028 | 24 / 236 806 | 24 / 214 970 |
+| `bots_active` / `bot_bankruptcies` / `bot_actions` | 28 / 0 / 2 416 | 34 / 0 / 2 994 | 39 / 0 / 3 462 |
+| `bot_coverage_bps` (two-sided among quoted open books) | 1 578 | 1 860 | 1 739 |
+| `vault_full_episodes` / `vault_non_open_samples` | 11 / 48 453 | 10 / 45 950 | 10 / 47 028 |
+| `league_rows` / `league_score_range_cents` | 24 / 1 261 028 | 29 / 133 031 | 29 / 126 443 |
 | `league_profile_score_cents` | 0 | 0 | 0 |
 | `regime` / `active_events` | fear / 3 | fear / 3 | fear / 3 |
-| `news_articles` / `gazette_issues` | 223 / 2 | 204 / 2 | 194 / 2 |
+| `news_articles` / `gazette_issues` | 237 / 2 | 214 / 2 | 219 / 2 |
 | `campaigns_active` / `campaigns_total` | 5 / 64 | 5 / 64 | 5 / 64 |
-| `promos_active_peak` / `promos_active_end` | 32 / 28 | 32 / 28 | 32 / 28 |
+| `promos_active_peak` / `promos_active_end` | 32 / 29 | 32 / 28 | 32 / 28 |
 | `booms_seen` / `active_boom_kinds` | 28 / capsule_boom,sticker_boom | 28 / capsule_boom,sticker_boom | 28 / capsule_boom,sticker_boom |
 
 ### Short CI run — debug, seed 730, 1 game day / 288 ticks
 
-Command: `cargo run -p importer -- harness --data-dir data` (Batch P
-fix-round 2 re-run: total 36.0 s wall time; bounded for CI).
+Command: `cargo run -p importer -- harness --data-dir data` (final
+Trade+Catalog+perf integration run: total 45.9 s wall time; bounded for CI).
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 6 617 | 7 495 | 7 748 |
-| `snapshot_bytes` | 6 792 685 | 7 012 140 | 7 069 411 |
+| `sim_ms` | 7 428 | 8 122 | 7 731 |
+| `snapshot_bytes` | 19 007 638 | 19 233 722 | 19 278 345 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
-| `realized_profit_cents` | 17 | 2 | -12 |
-| `net_worth_cents` (excluding injected fixture) | 198 851 | 69 278 | 19 192 |
-| `quiet_deals` / `quiet_volume_cents` / `quiet_share_bps` | 1 / 583 / 16 | 1 / 585 / 16 | 1 / 584 / 14 |
-| `armory_passes` / `armory_redemptions` / `theme_fvm_change_bps` | 8 / 2 / 523 | 11 / 2 / 523 | 11 / 2 / 523 |
-| `lots_created` / `lots_settled` / `lot_clearing_bps` | 16 / 10 / 6 250 | 17 / 14 / 8 235 | 17 / 13 / 7 647 |
+| `realized_profit_cents` | 16 | 2 | -11 |
+| `net_worth_cents` (excluding injected fixture) | 198 752 | 68 460 | 18 380 |
+| `quiet_deals` / `quiet_volume_cents` / `quiet_share_bps` | 2 / 2 243 / 35 | 2 / 2 243 / 36 | 2 / 2 243 / 34 |
+| `armory_passes` / `armory_redemptions` / `theme_fvm_change_bps` | 8 / 2 / -19 | 11 / 2 / -19 | 11 / 2 / 0 |
+| `lots_created` / `lots_settled` / `lot_clearing_bps` | 16 / 9 / 5 625 | 17 / 15 / 8 823 | 17 / 12 / 7 058 |
 | `prediction_volume_cents` / `resolved` | 623 751 / 1 | 857 922 / 1 | 1 153 281 / 1 |
 | `credit_util_peak_bps` / `end_bps` / `outstanding_peak_cents` | 1 / 0 / 11 454 | 1 / 0 / 11 454 | 1 / 0 / 11 454 |
 | `credit_open_loans` / `credit_repaid` / `injected_external_cents` | 0 / true / 49 800 | 0 / true / 49 800 | 0 / true / 49 800 |
-| `bots_active` / `bot_actions` / `bot_coverage_bps` | 28 / 326 / 2 666 | 34 / 371 / 2 962 | 39 / 403 / 2 711 |
-| `league_rows` / `league_profile_score_cents` | 24 / -1 149 | 27 / -722 | 27 / -808 |
-| `news_articles` | 22 | 19 | 19 |
-| `campaigns_active` / `campaigns_total` | 5 / 10 | 5 / 10 | 5 / 10 |
-| `promos_active_peak` / `promos_active_end` | 32 / 27 | 32 / 27 | 32 / 27 |
+| `bots_active` / `bot_actions` / `bot_coverage_bps` | 28 / 438 / 2 222 | 34 / 484 / 2 424 | 39 / 501 / 2 191 |
+| `vault_full_episodes` / `vault_non_open_samples` | 3 / 3 931 | 2 / 3 901 | 2 / 3 881 |
+| `league_rows` / `league_profile_score_cents` | 24 / -1 248 | 27 / -1 540 | 27 / -1 620 |
+| `regime` / `active_events` | fear / 2 | fear / 2 | fear / 2 |
+| `news_articles` / `gazette_issues` | 21 / 0 | 20 / 0 | 21 / 0 |
+| `campaigns_active` / `campaigns_total` | 5 / 11 | 5 / 11 | 5 / 11 |
+| `promos_active_peak` / `promos_active_end` | 32 / 31 | 32 / 32 | 32 / 32 |
 | `booms_seen` / `active_boom_kinds` | 1 / collection_rally,sticker_boom | 1 / collection_rally,sticker_boom | 1 / collection_rally,sticker_boom |
 
 ### Stress scenarios (all difficulties)
@@ -177,33 +181,35 @@ difficulties).
 
 | Scenario | Metric | Value |
 | --- | --- | --- |
-| Corner / accumulation | `corner_sku` / `entry_impact_bps` / `exit_impact_bps` | all difficulties `sticker-36_stack` / -192 / 1 154 |
+| Corner / accumulation | `corner_sku` / `entry_impact_bps` / `exit_impact_bps` | casual/standard `crate-4007_stack` / 33 / 33; hardcore 66 / 66 |
 | Vault flood (`collectible-6105_stack`, 120-unit minted stack, repeated 5-unit buybacks) | `flood_units_sold` | 10 |
 | Vault flood | `flood_full_reached` | true (category reached `FULL`) |
 | Vault flood | `flood_states_seen` / `flood_final_state` | `open->limited` / `limited` |
 
-### Sticker Boom lifecycle scenario (Batch P, seed 730, Standard)
+### Sticker Boom lifecycle scenario (seed 730, Standard)
 
 Dedicated harness scenario (`crates/importer/src/harness/boom.rs`): clears
 the auto-bootstrapped boom, warms up bots, triggers `boom_sticker_boom`, then
 advances through the mid-boom peak and the full unwind/end window. It asserts
 bounded reference/FVM rise, FVM/meta/demand climb, public tape + bot activity,
 promo tie-in campaign (using the actual rolled `discount_bps.actual_bps`, not
-the template max), supply-wave reversion, and end reference/FVM/meta/demand
-within 1 000/1 000/1 500/1 500 bps of pre-boom baseline. It is identical in
-short and long runs because it is seed-driven.
+the template max), supply-wave reversion, and end reference/FVM/popularity
+within 1 000/1 000/1 500 bps of pre-boom baseline and demand within 2 000 bps
+(the supply wave is capped to pre-boom target stock so it cannot create a new
+`FULL` state, which injects fewer cooling SupplyChange signals). It is
+identical in short and long runs because it is seed-driven.
 
 | Metric | Value |
 | --- | ---: |
-| `targets` (sticker SKUs) | 22 |
-| `pre_reference_cents` / `peak_reference_cents` / `end_reference_cents` | 246 / 442 / 246 |
-| `peak_reference_rise_bps` / `end_reference_move_bps` | 7 967 / 0 |
-| `pre_fvm_cents` / `peak_fvm_cents` / `end_fvm_cents` | 246 / 441 / 247 |
-| `peak_fvm_rise_bps` | 7 927 |
-| `category_popularity` pre → peak → end (bps) | 10 513 → 14 207 → 10 972 |
-| target average `demand_bps` pre → peak → end | 9 881 → 12 898 → 11 097 |
-| `tape_prints_during_boom` / `bot_actions_during_boom` | 75 / 191 |
-| `supply_injected_qty` | 40 |
+| `targets` (sticker SKUs) | 24 |
+| `pre_reference_cents` / `peak_reference_cents` / `end_reference_cents` | 368 / 563 / 368 |
+| `peak_reference_rise_bps` / `end_reference_move_bps` | 5 299 / 0 |
+| `pre_fvm_cents` / `peak_fvm_cents` / `end_fvm_cents` | 368 / 563 / 368 |
+| `peak_fvm_rise_bps` | 5 299 |
+| `category_popularity` pre → peak → end (bps) | 10 520 → 14 209 → 11 858 |
+| target average `demand_bps` pre → peak → end | 9 877 → 12 916 → 11 549 |
+| `tape_prints_during_boom` / `bot_actions_during_boom` | 249 / 365 |
+| `supply_injected_qty` | 19 |
 | `promo_campaign_active` / `promo_discount_max_bps` | true / 5 037 |
 
 ### Promo→Market/Buyback loop scenario (seed 730, Standard)
@@ -219,10 +225,10 @@ and no guaranteed buyback profit after the promo purchase.
 | --- | ---: |
 | `sku` / `promo_id` | `sticker-103_stack` / `promo_00000001` |
 | `discount_bps` / `sale_cents` | 5 000 / 1 167 |
-| `active_market_proceeds_cents` / `expired_market_proceeds_cents` / `buyback_proceeds_cents` | 1 043 / 1 041 / 1 131 |
-| `active_best_net_cents` / `expired_best_net_cents` / `best_net_cents` | -124 / -126 / -36 |
-| `overhang_cap_cents` (post-expiry cooling) | 1 114 |
-| `active_bid_cents` / `active_ask_cents` / `active_spread_bps` | 1 098 / 1 099 / 9 |
+| `active_market_proceeds_cents` / `expired_market_proceeds_cents` / `buyback_proceeds_cents` | 1 062 / 1 059 / 1 131 |
+| `active_best_net_cents` / `expired_best_net_cents` / `best_net_cents` | -105 / -108 / -36 |
+| `overhang_cap_cents` (post-expiry cooling) | 1 134 |
+| `active_bid_cents` / `active_ask_cents` / `active_spread_bps` | 1 118 / 1 119 / 9 |
 | `bot_orders_above_promo` / `bot_wanted_above_promo` / `bot_quotes_above_cooling` | 0 / 0 / 0 |
 | `promo_active_after_lock` / `promo_expired_in_cooling_probe` | true / true |
 
@@ -271,7 +277,7 @@ and no guaranteed buyback profit after the promo purchase.
   defers cancellations/refunds to the first tick. Market flipping of promo
   items remains possible as gameplay, but bots do not pay above the
   active/cooling cap and the harness promo-loop probe is negative in both the
-  active window (-124¢) and immediately after expiry (-126¢), best net -36¢
+  active window (-105¢) and immediately after expiry (-108¢), best net -36¢
   including buyback, with 0 bot quotes above promo/cooling caps. Engine tests
   cover active/expired Market, OTC (quoted and negotiated top-of-band), Quiet
   Bid, Wanted (active plus configured-long post-expiry probe), and active
@@ -291,13 +297,15 @@ and no guaranteed buyback profit after the promo purchase.
   category unit/FVM/house-share caps so it never creates a new `FULL` state.
   Collection booms scope FOMO/meta/demand/opening-frenzy and supply to the
   rolled collection without bumping category popularity. The lifecycle
-  scenario ends at +0 bps reference move after a +7 967 bps peak, with FVM
-  +41 bps, category popularity +4.4% and demand +12.3% vs pre-boom baseline.
-  Over 14 days the scheduler produced 28 booms/busts (cap 2 concurrent), kept
-  5 active hero campaigns/28 end promos live, and the long-run armory theme
-  FVM move settled at -3 517..-3 692 bps; Vault `FULL` episodes stayed at 1 per
-  difficulty, with buybacks reopening normally through the existing hysteresis
-  path and balances/bot budgets staying non-negative.
+  scenario ends at +0 bps reference/FVM move after a +5 299 bps peak, with
+  category popularity +12.7% and demand +16.9% vs pre-boom baseline (fading
+  from peak +35.1% popularity / +30.8% demand after the capped 19-unit supply
+  wave). Over 14 days the scheduler produced 28 booms/busts (cap 2
+  concurrent), kept 5 active hero campaigns/28-29 end promos live, and the
+  long-run armory theme FVM move settled at -4 310..-4 480 bps; Vault `FULL`
+  episodes stayed bounded at 10-11 per difficulty after the catalog expansion
+  (3/2/2 in the 1-day run), with buybacks reopening normally through the
+  existing hysteresis path and balances/bot budgets staying non-negative.
 - **Earlier Task 12 calibration notes below remain applicable** (no-arbitrage
   guard, Quiet Desk fixture, Armory/credit fixtures, market/robots/league
   structure). The harness still asserts non-negative profile/venue/bot
@@ -306,17 +314,18 @@ and no guaranteed buyback profit after the promo purchase.
 
 ## Release performance measurements (R11)
 
-Measured with `cargo test --release -p server --test perf -- --ignored
---nocapture` (`crates/server/tests/perf.rs`) on the development container
-(Batch P fix-round 2 re-run after bulk promo-tick sweep optimization:
-10 227 ms for 7-day offline catch-up, 1 737 ms for one x1000 game day; prior
-Task 18 values in parentheses).
+Measured on the development container. Final Trade+Catalog+perf integration
+run: `cargo test --release -p engine --test sim_flow throughput_budget --
+--nocapture` (`1 806 ms` 1 game day, `11 204 ms` 7-day catch-up; isolated
+pre-Trade+ perf run measured `1 487 ms` / `9 452 ms`). The server perf test
+(`crates/server/tests/perf.rs`) keeps the same release budgets; harness
+snapshots grew with the expanded 4 108-SKU catalog.
 
-| Check | Measured (Batch P) | Budget / note |
+| Check | Final measured | Budget / note |
 | --- | ---: | --- |
-| 7-day offline catch-up (2 016 ticks, x1) | **10 227 ms** (8 263 ms) | release ≤ 12 s (R11); debug guard in engine tests ≤ 20 s/day |
-| x1000 game-day tick batch (288 ticks) | **1 737 ms** (1 578 ms) | R11 target ≤ 2.5 s; test asserts `<= 2.5 s`; debug ≤ 20 s |
-| Snapshot JSON size after 7-day world (incl. 5 000 tape entries, candles, bots) | **8 548 252 bytes (~8.55 MB)** (8.17 MB) | bounded histories; test asserts < 32 MB; harness 1-day snapshots ~6.79–7.07 MB, 14-day ~10.24–10.65 MB |
+| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** (final Trade+Catalog+perf engine test; pre-Trade+ 9 452 ms) | release ≤ 12 s (R11); debug guard in engine tests ≤ 20 s/day |
+| x1000 game-day tick batch (288 ticks) | **1 806 ms** (pre-Trade+ 1 487 ms) | R11 target ≤ 2.5 s; test asserts `<= 2.5 s`; debug ≤ 20 s |
+| Snapshot JSON size (harness worlds) | **~19.0–19.3 MB** 1-day; **~23.0–24.0 MB** 14-day | bounded histories; server snapshot test asserts < 32 MB |
 | Snapshot encode (`serde_json::to_vec`, average of 5) | **13 ms** (12 ms) | small; snapshot row fits JSONB comfortably |
 | Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **85 ms** (87 ms) | load once at startup |
 | In-memory `WorldStore` save + load | **68 ms** (54 ms) | includes move/clone of snapshot value in test |
