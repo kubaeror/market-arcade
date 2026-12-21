@@ -7,7 +7,8 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 
 > Related docs: [`README.md`](../README.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) ·
 > [`docs/API.md`](API.md) · [`docs/BALANCE.md`](BALANCE.md) ·
-> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md) ·
+> [`docs/DEPENDENCIES.md`](DEPENDENCIES.md)
 
 ## Topology
 
@@ -417,6 +418,27 @@ image).
    pre-upgrade dump from before the upgrade, then redeploy/start the previous
    image. Preserve the failed deployment's dump for inspection.
 3. Re-run `/api/health` and smoke verification after rollback.
+
+## Prebuilt GHCR images (optional)
+
+The repository's `Container Images` workflow (`.github/workflows/images.yml`)
+builds the three Dockerfiles and, on pushes to `main`, `v*` tags and
+`workflow_dispatch`, publishes:
+
+- `ghcr.io/<owner>/<repo>-api` (`Dockerfile`)
+- `ghcr.io/<owner>/<repo>-web` (`web/Dockerfile`)
+- `ghcr.io/<owner>/<repo>-db` (`db/Dockerfile`)
+
+Pull requests build all three images without pushing. Tags include `latest`
+(default branch), the branch name, `sha-<short>` and semver tags from `v*`
+releases. GHCR packages are private by default: to let Coolify pull them, add
+registry credentials for `ghcr.io` in Coolify (a token with `read:packages`) or
+make the packages public on a suitably restricted host. To consume them, the
+controller can replace each service's `build:` block in `compose.coolify.yaml`
+with the matching `image:` pinned to a semver or `sha-*` tag (keeping the
+existing build contexts as fallback). This repository's production compose
+file still builds from source; no Coolify change is made here. See
+[`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for the full action/base-image audit.
 
 ## Local production-like check (optional)
 
