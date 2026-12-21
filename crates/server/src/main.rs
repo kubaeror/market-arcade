@@ -206,7 +206,9 @@ async fn run_serve() -> anyhow::Result<()> {
         .await
         .context("failed to bootstrap server")?;
     let tasks = spawn_background_tasks(state.clone());
-    let app = build_router(state.clone()).layer(tower_http::trace::TraceLayer::new_for_http());
+    let app = build_router(state.clone()).layer(
+        tower_http::trace::TraceLayer::new_for_http().make_span_with(server::trace::request_span),
+    );
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

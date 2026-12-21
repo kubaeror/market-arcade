@@ -21,4 +21,5 @@ pub mod routes;
 pub mod session;
 pub mod sse;
 pub mod state;
+pub mod trace;
 pub mod views;
