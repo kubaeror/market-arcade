@@ -203,6 +203,13 @@ impl World {
                 .map(|n| n.thesis.clone())
                 .unwrap_or_default(),
         };
+        if let Some(existing) = &existing
+            && existing.tags == tags
+            && existing.note == note
+            && existing.thesis == thesis
+        {
+            return Ok(existing.clone());
+        }
         let annotation = TradeJournalAnnotation {
             entry_id: entry_id.clone(),
             tags,

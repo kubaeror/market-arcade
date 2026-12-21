@@ -95,6 +95,37 @@ async fn trade_journal_notes_persist_and_are_profile_scoped() {
         "Float is thin; catalyst next week."
     );
 
+    // No-op updates (identical validated values) return the stored annotation
+    // unchanged, keep updated_at_ms and do not bump revision or persist.
+    let noop = call(
+        &app,
+        Method::PUT,
+        "/api/trade-journal/tape-42",
+        Some(&alice_cookie),
+        Some(json!({ "note": "Updated note" })),
+    )
+    .await;
+    assert_eq!(noop.status, StatusCode::OK, "{:?}", noop.json);
+    assert_eq!(noop.json["note"], patched.json["note"]);
+    assert_eq!(noop.json["revision"], patched.json["revision"]);
+
+    // A real change still bumps revision and updates the timestamp.
+    let touched = call(
+        &app,
+        Method::PUT,
+        "/api/trade-journal/tape-42",
+        Some(&alice_cookie),
+        Some(json!({ "thesis": "Float is thin; catalyst moved up a week." })),
+    )
+    .await;
+    assert_eq!(touched.status, StatusCode::OK);
+    assert!(
+        touched.json["revision"].as_u64().unwrap_or(0)
+            > noop.json["revision"].as_u64().unwrap_or(0)
+    );
+    assert_eq!(touched.json["note"]["note"], "Updated note");
+    assert_eq!(touched.json["note"]["tags"], json!(["Flip", "Event play"]));
+
     let second = call(
         &app,
         Method::PUT,

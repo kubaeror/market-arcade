@@ -51,16 +51,24 @@ async fn put_note(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (annotation, revision, world_time_ms) = {
+    let (annotation, revision, world_time_ms, changed) = {
         let mut world = state.world.lock().await;
         let owner = verified_owner(&mut world, &claims)?;
+        let before = world.revision;
         let annotation = world
             .upsert_trade_journal_note(&owner, &entry_id, &request, now)
             .map_err(ApiError::from)?;
-        (annotation, world.revision, world.world_time_ms)
+        (
+            annotation,
+            world.revision,
+            world.world_time_ms,
+            world.revision != before,
+        )
     };
-    state.persist_world().await?;
-    broadcast_change(&state, "trade_journal_updated").await;
+    if changed {
+        state.persist_world().await?;
+        broadcast_change(&state, "trade_journal_updated").await;
+    }
     Ok(Json(json!({
         "revision": revision,
         "world_time_ms": world_time_ms,

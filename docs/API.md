@@ -3935,7 +3935,9 @@ All routes require the active session cookie. Errors: `401 unauthorized`,
   case-insensitive tags (≤24 chars each), note/thesis ≤2000 chars (newlines
   and tabs allowed, other control characters rejected), up to 500 annotated
   entries per profile. Returns `{revision, world_time_ms, note}` and persists
-  the world snapshot.
+  the world snapshot. A no-op update (validated values identical to the stored
+  annotation) returns the stored annotation unchanged with its original
+  `updated_at_ms`, does not bump `revision` and does not persist or broadcast.
 - `DELETE /api/trade-journal/{entry_id}` — removes the annotation; returns
   `{revision, world_time_ms, entry_id, removed}` (idempotent; no revision bump
   when absent).
