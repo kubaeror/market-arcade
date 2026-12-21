@@ -3,6 +3,8 @@ import {
   BookOpen,
   Briefcase,
   ChartSpline,
+  CreditCard,
+  Filter,
   Gem,
   History,
   Landmark,
@@ -10,6 +12,7 @@ import {
   Newspaper,
   Package,
   PieChart,
+  PlayCircle,
   ScrollText,
   Shield,
   Store,
@@ -39,23 +42,33 @@ export const PRIMARY_NAV: NavItem[] = [
 ]
 
 export const SECONDARY_NAV: NavItem[] = [
-  { label: 'Global Tape', to: '/tape', icon: History },
+  { label: 'Global Tape', to: '/news?tab=tape', icon: History },
+  { label: 'Screener', to: '/screener', icon: Filter },
+  { label: 'Replay', to: '/replay', icon: PlayCircle },
+  { label: 'Credit', to: '/credit', icon: CreditCard },
   { label: 'Office', to: '/office', icon: Briefcase },
   { label: 'Journal', to: '/journal', icon: BookOpen },
   { label: 'Control Center', to: '/operator', icon: TerminalSquare },
 ]
 
 export const EXTRA_PAGE_NAV: NavItem[] = [
-  { label: 'Global Tape', to: '/tape', icon: History },
+  { label: 'Global Tape', to: '/news?tab=tape', icon: History },
+  { label: 'Screener', to: '/screener', icon: Filter },
+  { label: 'Replay', to: '/replay', icon: PlayCircle },
+  { label: 'Credit', to: '/credit', icon: CreditCard },
   { label: 'Office', to: '/office', icon: Briefcase },
   { label: 'Journal', to: '/journal', icon: BookOpen },
 ]
 
 export const ALL_PAGE_SHORTCUTS: Array<{ label: string; to: string; hint: string; icon: LucideIcon }> = [
   ...PRIMARY_NAV.map((item) => ({ label: item.label, to: item.to, hint: 'Page', icon: item.icon })),
-  { label: 'Global Tape', to: '/tape', hint: 'Replay & prints', icon: History },
+  { label: 'Global Tape', to: '/news?tab=tape', hint: 'Prints & tape', icon: History },
+  { label: 'Screener', to: '/screener', hint: 'Saved screens & alerts', icon: Filter },
+  { label: 'Replay', to: '/replay', hint: 'Scrub the tape', icon: PlayCircle },
+  { label: 'Credit', to: '/credit', hint: 'Lombard & LTV', icon: CreditCard },
   { label: 'Office', to: '/office', hint: 'Trader HQ', icon: Briefcase },
   { label: 'Journal', to: '/journal', hint: 'Trade notes', icon: BookOpen },
   { label: 'Trader Profiles', to: '/profiles', hint: 'Switch profile', icon: Landmark },
+  { label: 'Vault Gazette', to: '/news?tab=gazette', hint: 'Weekly issues', icon: Newspaper },
   { label: 'Gem Vault', to: '/portfolio', hint: 'Leaderboard', icon: Gem },
 ]

@@ -127,7 +127,7 @@ export function TickerStrip({
 
         <div className="flex shrink-0 items-center gap-2.5">
           <Link
-            to="/tape"
+            to="/news?tab=tape"
             className="inline-flex items-center gap-1 text-text3 transition-colors hover:text-cyan"
           >
             <Radio className="size-3.5" aria-hidden /> Tape
@@ -176,7 +176,7 @@ export function TickerStrip({
 
         {activeEvents.length > 0 && (
           <Link
-            to="/news"
+            to="/news?tab=calendar"
             className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-cyan transition-colors hover:bg-cyan/10"
           >
             {activeEvents[0].name}

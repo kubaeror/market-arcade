@@ -5,6 +5,7 @@ import {
   BookOpen,
   Briefcase,
   Clock3,
+  CreditCard,
   Gift,
   LogOut,
   Menu,
@@ -317,6 +318,9 @@ function ProfileMenu({
               </p>
             </div>
           </div>
+          <MenuButton icon={<CreditCard className="size-3.5" />} onClick={() => go('/credit')}>
+            Credit / Lombard
+          </MenuButton>
           <MenuButton icon={<Briefcase className="size-3.5" />} onClick={() => go('/office')}>
             Office
           </MenuButton>

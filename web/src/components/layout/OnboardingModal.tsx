@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Clock3, Compass, ScrollText, ShieldCheck, Sparkles, Wallet } from 'lucide-react'
+import { ArrowRight, Clock3, Compass, Newspaper, ScrollText, ShieldCheck, Sparkles, Wallet } from 'lucide-react'
 
 import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
@@ -30,8 +30,11 @@ export function OnboardingModal({
             <Link to="/network" onClick={onClose} className="inline-flex items-center gap-1 text-text2 hover:text-text">
               <Compass className="size-3.5" aria-hidden /> Meet the contacts
             </Link>
-            <Link to="/vault730" onClick={onClose} className="inline-flex items-center gap-1 text-gold hover:underline">
+            <Link to="/vault" onClick={onClose} className="inline-flex items-center gap-1 text-gold hover:underline">
               <Sparkles className="size-3.5" aria-hidden /> Tour VAULT730
+            </Link>
+            <Link to="/news" onClick={onClose} className="inline-flex items-center gap-1 text-text2 hover:text-text">
+              <Newspaper className="size-3.5" aria-hidden /> Read the Newsroom
             </Link>
           </div>
           <Button variant="primary" onClick={onClose} rightIcon={<ArrowRight className="size-4" />}>
@@ -99,9 +102,10 @@ export function OnboardingModal({
 
         <div className="rounded-card border border-line bg-bg/50 px-4 py-3 text-xs leading-relaxed text-text3">
           <strong className="text-text2">First steps:</strong> check the Market for discounted
-          asks, place a limit bid, open the Daily Contracts and say hello to Mara Voss at the
-          Liquidity Desk. You can reopen this guide or switch profiles at any time from your
-          avatar menu.
+          asks, place a limit bid, open the Daily Contracts, trade world outcomes on Vault
+          Predictions and say hello to Mara Voss at the Liquidity Desk. Credit / Lombard, the
+          Newsroom, Office and Screener are all one click away from your avatar menu. You can
+          reopen this guide or switch profiles at any time.
         </div>
       </div>
     </Modal>

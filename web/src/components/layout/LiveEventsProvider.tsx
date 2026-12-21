@@ -5,7 +5,9 @@ import type { SseEvent, WorldStatusResponse } from '../../api/types'
 import { useWorldStatus } from '../../hooks/queries'
 import { EventStreamContext, type ConnectionState } from '../../hooks/useEventStream'
 
-const SKIP_INVALIDATION_ROOTS = new Set(['bootstrap'])
+// Screener and operator pages poll/refresh explicitly (heavy multi-request
+// datasets and admin reads should not refetch on every simulation tick).
+const SKIP_INVALIDATION_ROOTS = new Set(['bootstrap', 'screener', 'operator', 'trade-journal'])
 
 function invalidateLiveQueries(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({

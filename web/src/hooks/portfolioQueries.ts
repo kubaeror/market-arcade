@@ -1,0 +1,96 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { leagueApi, rivalsApi } from '../api/domainApi'
+import { queryKeys } from '../api/queryKeys'
+
+export function useRivals(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.rivals,
+    queryFn: rivalsApi.list,
+    enabled,
+    staleTime: 4_000,
+  })
+}
+
+export function useRivalProfile(firmId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.rival(firmId ?? ''),
+    queryFn: () => rivalsApi.rival(firmId ?? ''),
+    enabled: Boolean(firmId),
+    staleTime: 5_000,
+  })
+}
+
+export function invalidateRivalState(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.rivals })
+  void queryClient.invalidateQueries({ queryKey: ['rivals'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.tradeJournal })
+}
+
+export function useOfferChallenge() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ rivalId, templateId }: { rivalId: string; templateId: string }) =>
+      rivalsApi.offerChallenge(rivalId, templateId),
+    onSuccess: () => invalidateRivalState(queryClient),
+  })
+}
+
+export function useChallengeAction(action: 'accept' | 'decline' | 'claim') {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => rivalsApi[action](id),
+    onSuccess: () => invalidateRivalState(queryClient),
+  })
+}
+
+export function useLeague(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.league,
+    queryFn: leagueApi.view,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useLeagueJoin() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => leagueApi.join(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.league })
+      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
+    },
+  })
+}
+
+export function useLeagueLeave() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => leagueApi.leave(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.league })
+      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+    },
+  })
+}
+
+export function useLeaderboard(
+  type: 'all' | 'profiles' | 'bots' = 'all',
+  division = '',
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.leaderboard(type, division),
+    queryFn: () => leagueApi.leaderboard(type, division || undefined),
+    enabled,
+    placeholderData: (previous) => previous,
+    staleTime: 5_000,
+  })
+}

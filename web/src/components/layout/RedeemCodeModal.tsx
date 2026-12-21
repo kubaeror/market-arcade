@@ -151,6 +151,15 @@ export function RedeemCodeModal({ open, onClose }: { open: boolean; onClose: () 
           {isApiError(error) && error.code === 'expired' && (
             <p className="text-[11px] text-warn">That code expired at its real-world expiry time.</p>
           )}
+          {isApiError(error) && error.code === 'limit_reached' && (
+            <p className="text-[11px] text-warn">That code reached its global redemption limit.</p>
+          )}
+          {isApiError(error) && error.code === 'code_revoked' && (
+            <p className="text-[11px] text-warn">That code was revoked by the operator.</p>
+          )}
+          {isApiError(error) && error.code === 'invalid' && (
+            <p className="text-[11px] text-text3">Check the code for typos — codes look like VAULT-XXXX-XXXX.</p>
+          )}
           {error != null && !isApiError(error) && (
             <p className="sr-only">{errorMessage(error)}</p>
           )}

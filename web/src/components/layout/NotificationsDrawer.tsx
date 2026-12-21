@@ -9,11 +9,12 @@ import { Drawer } from '../ui/Drawer'
 import { EmptyState } from '../ui/States'
 import { Button } from '../ui/Button'
 
-type FilterTab = 'all' | 'orders' | 'quests' | 'market' | 'other'
+type FilterTab = 'all' | 'orders' | 'portfolio' | 'quests' | 'market' | 'other'
 
 const FILTERS: Array<{ id: FilterTab; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'orders', label: 'Offers' },
+  { id: 'orders', label: 'Orders' },
+  { id: 'portfolio', label: 'Portfolio' },
   { id: 'quests', label: 'Quests' },
   { id: 'market', label: 'Market' },
   { id: 'other', label: 'Other' },
@@ -21,8 +22,26 @@ const FILTERS: Array<{ id: FilterTab; label: string }> = [
 
 function classify(kind: string): Exclude<FilterTab, 'all'> {
   const value = kind.toLowerCase()
-  if (value.includes('quest') || value.includes('challenge') || value.includes('armory')) {
+  if (
+    value.includes('rival') ||
+    value.includes('challenge') ||
+    value.includes('league') ||
+    value.includes('credit') ||
+    value.includes('margin') ||
+    value.includes('loan') ||
+    value.includes('collateral') ||
+    value.includes('liquidation') ||
+    value.includes('prediction') ||
+    value.includes('office') ||
+    value.includes('guestbook')
+  ) {
+    return 'portfolio'
+  }
+  if (value.includes('quest') || value.includes('armory')) {
     return 'quests'
+  }
+  if (value.includes('offer') || value.includes('wanted') || value.includes('quiet') || value.includes('lot')) {
+    return 'orders'
   }
   if (value.includes('market') || value.includes('trade') || value.includes('fill') || value.includes('order')) {
     return 'orders'
@@ -32,34 +51,58 @@ function classify(kind: string): Exclude<FilterTab, 'all'> {
     value.includes('promo') ||
     value.includes('code') ||
     value.includes('news') ||
-    value.includes('lot')
+    value.includes('gazette') ||
+    value.includes('wire') ||
+    value.includes('watchlist')
   ) {
     return 'market'
   }
   return 'other'
 }
 
-function deepLinkFor(kind: string): { to: string; label: string } {
+/** Deep links into the destination that owns each notification kind. */
+export function deepLinkFor(kind: string): { to: string; label: string } {
   const value = kind.toLowerCase()
-  if (value.includes('quest') || value.includes('challenge')) {
-    return { to: '/quests', label: 'Open quests' }
+  if (value.includes('credit') || value.includes('margin') || value.includes('loan') || value.includes('collateral') || value.includes('liquidation')) {
+    return { to: '/credit', label: 'Open Credit' }
+  }
+  if (value.includes('prediction')) {
+    return { to: '/predictions', label: 'Open Predictions' }
+  }
+  if (value.includes('office') || value.includes('guestbook')) {
+    return { to: '/office', label: 'Open Office' }
+  }
+  if (value.includes('league')) {
+    return { to: '/portfolio?tab=league', label: 'Open League' }
+  }
+  if (value.includes('rival') || value.includes('challenge')) {
+    return { to: '/portfolio?tab=rivals', label: 'Open Rivals' }
+  }
+  if (value.includes('gazette')) {
+    return { to: '/news?tab=gazette', label: 'Read Gazette' }
+  }
+  if (value.includes('wire')) {
+    return { to: '/news?tab=wires', label: 'Open Wires' }
   }
   if (value.includes('armory')) {
     return { to: '/armory', label: 'Open Armory' }
+  }
+  if (value.includes('quest') || value.includes('contract') || value.includes('job')) {
+    return { to: '/quests', label: 'Open quests' }
   }
   if (value.includes('offer') || value.includes('wanted') || value.includes('quiet') || value.includes('lot')) {
     return { to: '/exchange', label: 'Open Exchange' }
   }
   if (value.includes('code')) {
-    return { to: '/portfolio', label: 'View portfolio' }
+    return { to: '/portfolio?tab=overview', label: 'View portfolio' }
   }
   if (value.includes('watchlist') || value.includes('promo') || value.includes('vault')) {
-    return { to: '/vault730', label: 'Open VAULT730' }
+    return { to: '/vault', label: 'Open VAULT730' }
   }
   if (value.includes('market') || value.includes('order') || value.includes('trade') || value.includes('fill')) {
     return { to: '/market', label: 'Open Market' }
   }
-  if (value.includes('news') || value.includes('gazette') || value.includes('wire')) {
+  if (value.includes('news') || value.includes('headline') || value.includes('article')) {
     return { to: '/news', label: 'Open Newsroom' }
   }
   return { to: '/portfolio', label: 'Open portfolio' }
@@ -89,31 +132,38 @@ export function NotificationsDrawer({
     (item) => filter === 'all' || classify(item.kind) === filter,
   )
 
+  const markAll = () => {
+    onMarkAllRead(notifications.map((item) => item.id))
+  }
+
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      title="Notifications"
+      title="Notification center"
       subtitle={`${unread.length} unread · ${notifications.length} recent`}
       width="sm"
       footer={
-        <Button
-          variant="secondary"
-          size="sm"
-          fullWidth
-          disabled={unread.length === 0}
-          leftIcon={<CheckCheck className="size-3.5" />}
-          onClick={() => onMarkAllRead(notifications.map((item) => item.id))}
-        >
-          Mark all as read
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidth
+            disabled={unread.length === 0}
+            leftIcon={<CheckCheck className="size-3.5" />}
+            onClick={markAll}
+          >
+            Mark all as read
+          </Button>
+        </div>
       }
     >
-      <div className="mb-3 flex flex-wrap gap-1.5">
+      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter notifications">
         {FILTERS.map((tab) => (
           <button
             key={tab.id}
             type="button"
+            aria-pressed={filter === tab.id}
             onClick={() => setFilter(tab.id)}
             className={cn(
               'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
@@ -127,11 +177,16 @@ export function NotificationsDrawer({
         ))}
       </div>
 
+      <p className="mb-2.5 text-[10px] leading-relaxed text-text3">
+        Read state is stored per profile in this browser (the API exposes recent notifications but
+        no server mark-read route in v1). Click a notification to open its destination.
+      </p>
+
       {filtered.length === 0 ? (
         <EmptyState
           icon={<Bell className="size-5" />}
-          title="No notifications here"
-          description="Fills, quests, offers and world alerts involving your profile will appear in this inbox."
+          title={filter === 'all' ? 'No notifications yet' : 'Nothing in this category'}
+          description="Fills, quests, offers, credit margin events, league results and world alerts involving your profile appear in this inbox."
         />
       ) : (
         <ul className="space-y-2">

@@ -1,0 +1,133 @@
+import type { ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { BookOpen, CalendarClock, Newspaper, Radio, Rss } from 'lucide-react'
+
+import type { NewsTab } from '../../lib/news'
+import { NEWS_TABS, parseNewsTab } from '../../lib/news'
+import { NewsArticleModal } from '../../components/news/NewsArticleModal'
+import { NewsFrontPage } from '../../components/news/NewsFrontPage'
+import { TapeTab } from '../../components/news/TapeTab'
+import { GazetteTab } from '../../components/news/GazetteTab'
+import { WiresTab } from '../../components/news/WiresTab'
+import { CalendarTab } from '../../components/news/CalendarTab'
+import { Tabs } from '../../components/ui/Tabs'
+
+const TAB_ICONS: Record<NewsTab, ReactNode> = {
+  front: <Newspaper className="size-3.5" aria-hidden />,
+  tape: <Radio className="size-3.5" aria-hidden />,
+  gazette: <BookOpen className="size-3.5" aria-hidden />,
+  wires: <Rss className="size-3.5" aria-hidden />,
+  calendar: <CalendarClock className="size-3.5" aria-hidden />,
+}
+
+export function NewsroomPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = parseNewsTab(searchParams.get('tab'))
+  const articleParam = searchParams.get('article')
+  const issueRaw = searchParams.get('issue')
+  const issueNumber = issueRaw && /^\d+$/.test(issueRaw) && Number(issueRaw) > 0 ? Number(issueRaw) : null
+
+  const setTab = (next: NewsTab) => {
+    const params = new URLSearchParams(searchParams)
+    if (next === 'front') {
+      params.delete('tab')
+    } else {
+      params.set('tab', next)
+    }
+    params.delete('article')
+    if (next !== 'gazette') {
+      params.delete('issue')
+    }
+    setSearchParams(params, { replace: false })
+  }
+
+  const openArticle = (id: string) => {
+    const params = new URLSearchParams(searchParams)
+    params.set('article', id)
+    setSearchParams(params, { replace: false })
+  }
+
+  const closeArticle = () => {
+    const params = new URLSearchParams(searchParams)
+    params.delete('article')
+    setSearchParams(params, { replace: true })
+  }
+
+  const selectIssue = (issue: number | null) => {
+    const params = new URLSearchParams(searchParams)
+    params.delete('article')
+    params.set('tab', 'gazette')
+    if (issue == null) {
+      params.delete('issue')
+    } else {
+      params.set('issue', String(issue))
+    }
+    setSearchParams(params, { replace: false })
+  }
+
+  return (
+    <div className="mx-auto max-w-[1520px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(60% 120% at 4% 0%, rgba(245,196,81,0.13), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(57,208,195,0.11), transparent 62%), linear-gradient(125deg, #12171f 0%, #0d1117 62%, #12171f 100%)',
+          }}
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-3 p-4 lg:p-5">
+          <div className="flex items-start gap-3.5">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan/35 bg-cyan/10 text-cyan shadow-[0_0_28px_-10px_rgba(57,208,195,0.8)]">
+              <Newspaper className="size-5" aria-hidden />
+            </span>
+            <div>
+              <p className="micro-label text-cyan/80">Newsroom · Tape · Gazette · Wires</p>
+              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
+                The market writes its own news.
+              </h1>
+              <p className="mt-1 max-w-3xl text-xs leading-relaxed text-text2">
+                Market Pulse and top movers, editorial headlines generated from real world data,
+                the live Global Tape, four wire feeds, weekly Vault Gazette issues and the world
+                calendar with rumours and countdowns.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Tabs
+          ariaLabel="Newsroom sections"
+          value={tab}
+          onChange={setTab}
+          items={NEWS_TABS.map((entry) => ({
+            id: entry.id,
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                {TAB_ICONS[entry.id]} {entry.label}
+              </span>
+            ),
+          }))}
+        />
+        <p className="hidden text-[11px] text-text3 sm:block">
+          Ticker links deep-link straight into Tape and Calendar tabs.
+        </p>
+      </div>
+
+      {tab === 'front' && <NewsFrontPage onOpenArticle={openArticle} />}
+      {tab === 'tape' && <TapeTab />}
+      {tab === 'gazette' && (
+        <GazetteTab
+          issueNumber={issueNumber}
+          onSelectIssue={selectIssue}
+          onOpenArticle={openArticle}
+        />
+      )}
+      {tab === 'wires' && <WiresTab />}
+      {tab === 'calendar' && <CalendarTab />}
+
+      <NewsArticleModal articleId={articleParam} onClose={closeArticle} />
+    </div>
+  )
+}

@@ -1146,6 +1146,62 @@ export interface CalendarResponse {
   active_event_kinds: string[]
   macro_state: MacroState
   macro_modifiers: Record<string, number>
+  rumors?: RumorRecord[]
+  prediction_schedules?: {
+    next_day_ms: number
+    next_week_ms: number
+    next_armory_rotation_ms: number
+    next_operation_ms: number
+    next_major_ms: number
+    events: KnownEvent[]
+  }
+}
+
+export interface OfflineFill {
+  tape_id: number
+  at_ms: number
+  sku: string
+  qty: number
+  unit_price_cents: number
+  gross_cents: number
+  venue: string
+  side: string | null
+  role: string
+  fee_cents: number
+  big_print: boolean
+}
+
+export interface OfflineNotification {
+  id: number
+  at_ms: number
+  world_time_ms: number
+  kind: string
+  title: string
+  message: string
+}
+
+export interface OfflineHeadline {
+  id: string
+  category: string
+  channel: string
+  headline: string
+  world_time_ms: number
+  gazette_issue: number | null
+}
+
+export interface OfflineRegimePoint {
+  at_ms: number
+  index_value_micros: number
+  change_24h_bps: number
+  regime: string
+}
+
+export interface OfflineQuietLeak {
+  id: string
+  at_ms: number
+  sku: string
+  tier: string
+  headline: string
 }
 
 export interface OfflineReport {
@@ -1158,24 +1214,39 @@ export interface OfflineReport {
   end_world_ms: number
   balances_before: Balances
   balances_after: Balances
+  escrow_before?: Balances
+  escrow_after?: Balances
   net_worth_before_cents: number
   net_worth_after_cents: number
+  inventory_value_before_cents?: number
+  inventory_value_after_cents?: number
+  inventory_cost_basis_before_cents?: number
+  inventory_cost_basis_after_cents?: number
+  prediction_value_before_cents?: number
+  prediction_value_after_cents?: number
+  debt_before_cents?: number
+  debt_after_cents?: number
   external_inflow_delta_cents: number
   realized_pnl_delta_cents: number
   unrealized_pnl_delta_cents: number
   fees_paid_cents: number
-  fills: unknown[]
-  headlines: Array<{ id?: string; headline?: string; title?: string }>
-  watchlist_alerts: unknown[]
+  fills: OfflineFill[]
+  ledger_summary?: Record<string, { count: number; net_cents: number }>
+  expired_offers?: string[]
+  expired_wanted?: string[]
+  ended_lots?: string[]
+  headlines: OfflineHeadline[]
+  watchlist_alerts: OfflineNotification[]
   promos: string[]
+  index_history?: OfflineRegimePoint[]
   regime_changes: string[]
   gazette_issues: number[]
   armory_events: string[]
   liquidation_events: string[]
   margin_events: string[]
-  quiet_leaks: unknown[]
+  quiet_leaks: OfflineQuietLeak[]
   locker_events: string[]
-  notifications: Array<{ title?: string; message?: string }>
+  notifications: OfflineNotification[]
   acknowledged: boolean
 }
 
@@ -2933,4 +3004,1325 @@ export interface BuyPassResult {
   pass: ArmoryPass
   passes: ArmoryPassesView
   credits: number
+}
+
+// ---------------------------------------------------------------------------
+// Vault Predictions (Task 10 API)
+// ---------------------------------------------------------------------------
+
+export type PredictionStatus = 'open' | 'closed' | 'resolved' | 'void'
+export type PredictionSide = 'yes' | 'no'
+export type PredictionAction = 'buy' | 'sell'
+
+export interface PredictionPricePoint {
+  at_ms: number
+  price_yes_cents: number
+  price_no_cents: number
+  yes_reserve_micro: number
+  no_reserve_micro: number
+}
+
+export interface PredictionPositionRaw {
+  yes_micro: number
+  no_micro: number
+  yes_cost_cents: number
+  no_cost_cents: number
+  realized_pnl_cents: number
+}
+
+export interface PredictionMarketRaw {
+  id: string
+  serial: number
+  template_id: string
+  resolve_kind: string
+  question: string
+  description: string
+  rules: string
+  category: string
+  created_at_ms: number
+  close_at_ms: number
+  resolve_at_ms: number
+  status: PredictionStatus
+  fee_bps: number
+  yes_reserve_micro: number
+  no_reserve_micro: number
+  pool_cash_cents: number
+  house_bankroll_cents: number
+  price_yes_cents: number
+  last_price_cents: number
+  total_volume_cents: number
+  total_fees_cents: number
+  trade_count: number
+  params: Record<string, unknown>
+  observed_yes: boolean
+  saw_full: boolean
+  resolved_outcome: boolean | null
+  resolved_at_ms: number | null
+  resolution_detail: string
+  total_payout_cents: number
+  price_history: PredictionPricePoint[]
+}
+
+export interface PredictionMarketItem {
+  market: PredictionMarketRaw
+  market_id: string
+  question: string
+  status: PredictionStatus
+  category: string
+  price_yes_cents: number
+  price_no_cents: number
+  close_at_ms: number
+  resolve_at_ms: number
+  total_volume_cents: number
+  my_position?: PredictionPositionRaw | null
+  my_position_value_cents?: number
+}
+
+export interface PredictionTapeEntry {
+  id: number
+  at_ms: number
+  market_id: string
+  actor_id: string
+  kind: string
+  side: PredictionSide | null
+  action: string
+  shares_micro: number
+  amount_cents: number
+  fee_cents: number
+  price_cents: number
+  price_yes_cents: number
+  outcome: boolean | null
+  note: string
+}
+
+export interface PredictionConfig {
+  fee_bps: number
+  price_min_cents: number
+  price_max_cents: number
+  void_payout_cents: number
+  max_market_payout_cents: number
+  max_profile_position_cents: number
+  profile_self_market_cap_bps: number
+}
+
+export interface PredictionsResponse {
+  revision: number
+  world_time_ms: number
+  items: PredictionMarketItem[]
+  total: number
+  prediction_tape: PredictionTapeEntry[]
+  config: PredictionConfig
+}
+
+export interface PredictionDetailResponse extends PredictionMarketItem {
+  revision: number
+  world_time_ms: number
+}
+
+export interface PredictionHistoryResponse {
+  revision: number
+  world_time_ms: number
+  market_id: string
+  price_history: PredictionPricePoint[]
+  tape: PredictionTapeEntry[]
+}
+
+export interface PredictionPositionView {
+  market_id: string
+  question: string
+  category: string
+  status: PredictionStatus
+  side: PredictionSide
+  shares_micro: number
+  cost_basis_cents: number
+  value_cents: number
+  unrealized_pnl_cents: number
+  price_cents: number
+  close_at_ms: number
+  resolve_at_ms: number
+  resolved_outcome: boolean | null
+}
+
+export interface PredictionPositionsResponse {
+  revision: number
+  world_time_ms: number
+  items: PredictionPositionView[]
+  total: number
+  total_value_cents: number
+}
+
+export interface PredictionTradeRequest {
+  market_id: string
+  side: PredictionSide
+  action: PredictionAction
+  amount_cents?: number | null
+  shares_micro?: number | null
+  sell_all?: boolean
+}
+
+export interface PredictionTradePreview {
+  market_id: string
+  side: PredictionSide
+  action: string
+  amount_cents: number
+  shares_micro: number
+  avg_price_cents: number
+  fee_cents: number
+  total_debit_cents: number
+  net_credit_cents: number
+  new_price_yes_cents: number
+  max_payout_cents: number
+  balance_after_cents: number
+  position_cost_after_cents: number
+  cap_cents: number
+}
+
+export interface PredictionTradePreviewResponse {
+  revision: number
+  world_time_ms: number
+  preview: PredictionTradePreview
+}
+
+export interface PredictionTradeResult {
+  preview: PredictionTradePreview
+  tape: PredictionTapeEntry
+  realized_pnl_cents: number
+  position: PredictionPositionRaw
+  balance_cents: number
+  market: PredictionMarketRaw
+}
+
+export interface PredictionTradeResponse {
+  revision: number
+  world_time_ms: number
+  result: PredictionTradeResult
+}
+
+// ---------------------------------------------------------------------------
+// Credit / Inventory Lombard (Task 10 API)
+// ---------------------------------------------------------------------------
+
+export interface CreditRatesView {
+  difficulty: string
+  base_daily_rate_bps: number
+  effective_daily_rate_bps: number
+  utilization_bps: number
+  utilization_tighten_threshold_bps: number
+  max_ltv_bps: number
+  effective_max_ltv_bps: number
+  margin_call_ltv_bps: number
+  liquidation_ltv_bps: number
+  grace_period_ms: number
+  origination_fee_bps: number
+  liquidation_discount_bps: number
+  house_credit_budget_cents: number
+  house_outstanding_cents: number
+  house_available_cents: number
+}
+
+export interface CreditLoanView {
+  id: string
+  principal_cents: number
+  accrued_interest_cents: number
+  debt_cents: number
+  opened_at_ms: number
+  daily_rate_bps: number
+  origination_fee_cents: number
+  ltv_bps: number
+  margin_called_at_ms: number | null
+  margin_deadline_ms: number | null
+  grace_active: boolean
+  margin_call_ltv_bps: number
+  liquidation_ltv_bps: number
+}
+
+export interface CreditCollateralItemView {
+  kind: 'instance' | 'stack' | string
+  id: string
+  sku: string
+  qty: number
+  market_value_cents: number
+  haircut_bps: number
+  collateral_value_cents: number
+}
+
+export interface CreditSummaryView {
+  actor_id: string
+  loan: CreditLoanView | null
+  collateral: CreditCollateralItemView[]
+  collateral_value_cents: number
+  collateral_market_value_cents: number
+  ltv_bps: number
+  credit_limit_cents: number
+  available_credit_cents: number
+  balance_vault_cents: number
+  rates: CreditRatesView
+}
+
+export interface CreditSummaryResponse {
+  revision: number
+  world_time_ms: number
+  summary: CreditSummaryView
+}
+
+export interface CreditRatesResponse extends CreditRatesView {
+  revision: number
+  world_time_ms: number
+}
+
+export interface CreditHistoryEntry {
+  id: number
+  at_ms: number
+  kind: string
+  amount_cents: number
+  ltv_bps: number
+  loan_id?: string | null
+  note: string
+}
+
+export interface CreditHistoryResponse {
+  revision: number
+  world_time_ms: number
+  items: CreditHistoryEntry[]
+  total: number
+}
+
+export interface CreditBorrowPreview {
+  principal_cents: number
+  origination_fee_cents: number
+  net_disbursement_cents: number
+  collateral_value_cents: number
+  collateral_market_value_cents: number
+  credit_limit_cents: number
+  max_borrow_cents: number
+  ltv_bps: number
+  max_ltv_bps: number
+  daily_rate_bps: number
+  house_budget_available_cents: number
+  balance_after_cents: number
+  executable: boolean
+  reason: string | null
+}
+
+export interface CreditRepayPreview {
+  payoff_cents: number
+  accrued_interest_cents: number
+  principal_cents: number
+  amount_cents: number
+  interest_paid_cents: number
+  principal_paid_cents: number
+  payoff_after_cents: number
+  loan_closed: boolean
+  balance_after_cents: number
+  executable: boolean
+  reason: string | null
+}
+
+export interface CreditCollateralPreview {
+  added_or_removed_instances: string[]
+  added_or_removed_stacks: string[]
+  collateral_value_cents: number
+  collateral_market_value_cents: number
+  ltv_bps: number
+  summary: CreditSummaryView
+}
+
+export interface CreditPreviewResponse {
+  revision: number
+  world_time_ms: number
+  action: string
+  preview:
+    | CreditBorrowPreview
+    | CreditRepayPreview
+    | CreditCollateralPreview
+}
+
+export interface CreditBorrowResult {
+  loan: CreditLoanView
+  principal_cents: number
+  origination_fee_cents: number
+  net_disbursement_cents: number
+  balance_after_cents: number
+  ltv_bps: number
+  max_ltv_bps: number
+  summary: CreditSummaryView
+}
+
+export interface CreditRepayResult {
+  amount_paid_cents: number
+  interest_paid_cents: number
+  principal_paid_cents: number
+  payoff_before_cents: number
+  payoff_after_cents: number
+  loan_closed: boolean
+  collateral_released_instances: string[]
+  collateral_released_stacks: string[]
+  balance_after_cents: number
+  summary: CreditSummaryView
+}
+
+export interface CreditCollateralResult {
+  added_or_removed_instances: string[]
+  added_or_removed_stacks: string[]
+  collateral_value_cents: number
+  collateral_market_value_cents: number
+  ltv_bps: number
+  summary: CreditSummaryView
+}
+
+export interface CreditActionRequest {
+  action: 'borrow' | 'repay' | 'collateral_add' | 'collateral_remove'
+  principal_cents?: number | null
+  amount_cents?: number | null
+  instance_ids?: string[]
+  stacks?: StackLine[]
+}
+
+// ---------------------------------------------------------------------------
+// Office / HQ (Task 10 API)
+// ---------------------------------------------------------------------------
+
+export interface OfficeSlots {
+  display: number
+  wall: number
+  desk_floor: number
+}
+
+export interface OfficeCatalogItemView {
+  id: string
+  name: string
+  description: string
+  slot: string
+  color: string
+  unlock_kind: string
+  unlock_description: string
+  unlocked: boolean
+}
+
+export interface OfficeThemeView {
+  id: string
+  name: string
+  description: string
+  wall: Record<string, unknown>
+  floor: Record<string, unknown>
+  unlock_kind: string
+  unlock_description: string
+  unlocked: boolean
+}
+
+export interface OfficeCatalogView {
+  slots: OfficeSlots
+  themes: OfficeThemeView[]
+  furniture: OfficeCatalogItemView[]
+  decor: OfficeCatalogItemView[]
+}
+
+export interface OfficeDisplayItem {
+  kind: 'instance' | 'stack' | string
+  id: string
+  sku: string
+}
+
+export interface OfficeDisplayView {
+  slot_index: number
+  kind: string
+  id: string
+  sku: string
+  name: string
+  category: string | null
+  stickers: number
+}
+
+export interface OfficeGuestNote {
+  id: number
+  author_id: string
+  author_name: string
+  author_kind: string
+  tone: string
+  text: string
+  at_ms: number
+  template_id: string
+}
+
+export interface OfficeLayout {
+  theme: string
+  furniture: Record<string, string>
+  wall: Array<string | null>
+  floor: Array<string | null>
+  trophies: Array<string | null>
+  display: Array<OfficeDisplayItem | null>
+}
+
+export interface OfficeView {
+  profile_id: string
+  theme: string
+  furniture: Record<string, string>
+  wall: Array<string | null>
+  floor: Array<string | null>
+  trophies: Array<string | null>
+  display: Array<OfficeDisplayItem | null>
+  display_items: OfficeDisplayView[]
+  guestbook: OfficeGuestNote[]
+  visits: number
+  last_refresh_ms: number
+  catalog: OfficeCatalogView
+}
+
+export interface OfficeResponse {
+  revision: number
+  world_time_ms: number
+  office: OfficeView
+}
+
+export interface OfficePublicView {
+  profile_id: string
+  name: string
+  avatar: Avatar
+  theme: string
+  theme_name: string
+  furniture: Record<string, string>
+  wall: Array<string | null>
+  floor: Array<string | null>
+  trophies: Array<string | null>
+  display_items: OfficeDisplayView[]
+  guestbook: OfficeGuestNote[]
+  visits: number
+}
+
+export interface OfficePublicResponse extends OfficePublicView {
+  revision: number
+  world_time_ms: number
+}
+
+export interface OfficeLayoutSaveResponse {
+  revision: number
+  world_time_ms: number
+  layout: OfficeLayout
+  office: OfficeView
+}
+
+export interface OfficeGuestbookResponse {
+  revision: number
+  world_time_ms: number
+  new_notes: OfficeGuestNote[]
+  office: OfficeView
+}
+
+export interface OfficeVisitResponse {
+  revision: number
+  world_time_ms: number
+  visits: number
+  office: OfficePublicView
+}
+
+// ---------------------------------------------------------------------------
+// Newsroom, Gazette, Wires, Calendar additions (Task 9 API)
+// ---------------------------------------------------------------------------
+
+export interface NewsArticle {
+  id: string
+  category: string
+  channel: string
+  section: string | null
+  headline: string
+  lead: string
+  body: string
+  author: string
+  author_initials: string
+  author_color: string
+  world_time_ms: number
+  related_skus: string[]
+  event_id: string | null
+  rumor_id: string | null
+  credibility: string | null
+  credibility_bps: number | null
+  featured_items: string[]
+  wire_id: string | null
+  gazette_issue: number | null
+  is_rumor: boolean
+  tone: string
+}
+
+export interface NewsListResponse {
+  items: NewsArticle[]
+  total: number
+  page: number
+  per_page: number
+  total_pages: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface NewsDetailResponse extends NewsArticle {
+  revision: number
+  world_time_ms: number
+}
+
+export interface WireChannelInfo {
+  id: string
+  name: string
+  cadence: string
+  tone: string
+}
+
+export interface WireEntry {
+  id: number
+  channel: string
+  headline: string
+  body: string
+  author: string
+  world_time_ms: number
+  related_skus: string[]
+  event_id: string | null
+  trigger: string
+  featured_items: string[]
+}
+
+export interface WiresResponse {
+  items: WireEntry[]
+  total: number
+  next_cursor: number | null
+  channels: WireChannelInfo[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface GazetteSummary {
+  issue_number: number
+  reported_week_index: number
+  title: string
+  cover_headline: string
+  cover_lead: string
+  week_start_ms: number
+  week_end_ms: number
+  published_at_ms: number
+  featured_items: string[]
+}
+
+export interface GazetteCurrentPreview {
+  issue_number: number
+  reported_week_index: number
+  title: string
+  cover_headline: string
+  cover_lead: string
+  week_start_ms: number
+  week_end_ms: number
+  published: boolean
+}
+
+export interface GazetteListResponse {
+  items: GazetteSummary[]
+  total: number
+  current: GazetteCurrentPreview
+  revision: number
+  world_time_ms: number
+}
+
+export interface GazettePrintRow {
+  tape_id: number
+  sku: string
+  item_name: string
+  qty: number
+  unit_price_cents: number
+  gross_cents: number
+  venue: string
+  buyer: string
+  seller: string
+  world_time_ms: number
+}
+
+export interface GazetteFlipRow {
+  handle: string
+  sku: string
+  item_name: string
+  qty: number
+  buy_price_cents: number
+  sell_price_cents: number
+  profit_cents: number
+}
+
+export interface GazetteLeagueRow {
+  rank: number
+  participant_id: string
+  participant_type: string
+  name: string
+  status: string
+  score_cents: number
+  delta_net_worth_cents: number
+  status_note: string
+}
+
+export interface GazetteLeagueTable {
+  division_id: string
+  division_name: string
+  rows: GazetteLeagueRow[]
+}
+
+export interface ObituaryRecord {
+  id: number
+  firm_id: string
+  firm_name: string
+  archetype: string
+  closed_at_ms: number
+  lots_pending: number
+  note: string
+}
+
+export interface GazetteArmoryReview {
+  rotation_index: number
+  theme: string
+  passes_bought_total: number
+  redemptions_total: number
+  credits_spent_total: number
+  summary: string
+}
+
+export interface GazetteRumorVerdict {
+  rumor_id: string
+  topic: string
+  headline: string
+  credibility: string
+  verdict: string
+  resolved_at_ms: number | null
+}
+
+export interface GazetteAnalystDesk {
+  sample_size: number
+  median_change_bps: number
+  bullish_symbols: string[]
+  bearish_symbols: string[]
+  summary: string
+}
+
+export interface GazetteRivalRow {
+  profile_id: string
+  rival_id: string
+  rival_name: string
+  rivalry_label: string
+  shared_skus: number
+  challenges_played: number
+  challenges_won: number
+}
+
+export interface GazetteFirmReport {
+  firm_id: string
+  firm_name: string
+  title: string
+  body: string
+  net_worth_change_cents: number
+  realized_pnl_cents: number
+  unrealized_pnl_cents: number
+  top_positions: string[]
+  outlook: string
+}
+
+export interface GazetteLeakRow {
+  tier: string
+  headline: string
+  sku: string
+  qty: number
+  value_cents: number
+  credibility_bps: number
+  at_ms: number
+}
+
+export interface GazetteIssue {
+  issue_number: number
+  reported_week_index: number
+  week_start_ms: number
+  week_end_ms: number
+  published_at_ms: number
+  title: string
+  cover_headline: string
+  cover_lead: string
+  cover_body: string
+  cover_sku: string | null
+  top_headlines: NewsArticle[]
+  index_summary: IndexSummary
+  top_prints: GazettePrintRow[]
+  top_flips: GazetteFlipRow[]
+  league_tables: GazetteLeagueTable[]
+  obituaries: ObituaryRecord[]
+  armory_review: GazetteArmoryReview
+  rumor_verdicts: GazetteRumorVerdict[]
+  analyst_desk: GazetteAnalystDesk
+  rival_watch: GazetteRivalRow[]
+  firm_reports: GazetteFirmReport[]
+  quiet_leaks: GazetteLeakRow[]
+  upcoming: KnownEvent[]
+  articles: NewsArticle[]
+  featured_items: string[]
+  sections: string[]
+}
+
+export interface GazetteDetailResponse extends GazetteIssue {
+  revision: number
+  world_time_ms: number
+}
+
+export interface RumorRecord {
+  id: string
+  template_id: string
+  topic: string
+  credibility_tier: string
+  credibility_bps: number
+  headline: string
+  body: string
+  target_sku: string | null
+  target_category: string | null
+  status: string
+  created_at_ms: number
+  resolved_at_ms: number | null
+}
+
+export interface NewsReadResponse {
+  revision: number
+  world_time_ms: number
+  id: string
+  profile_id: string
+  channel: string
+  rumor: boolean
+  read: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Analyst Desk (Task 9 API)
+// ---------------------------------------------------------------------------
+
+export interface AnalystPersona {
+  id: string
+  name: string
+  style?: string
+  home_categories?: string[]
+  firm_id?: string
+  [key: string]: unknown
+}
+
+export interface ConsensusListResponse {
+  items: ConsensusSnapshot[]
+  total: number
+  page: number
+  per_page: number
+  total_pages: number
+  day: number
+  analysts: AnalystPersona[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface SentimentResponse {
+  revision: number
+  world_time_ms: number
+  day: number
+  bullish_bps: number
+  bearish_bps: number
+  neutral_bps: number
+  sample_size: number
+  updated_at_ms: number
+  analysts: AnalystPersona[]
+}
+
+// ---------------------------------------------------------------------------
+// Rivals, challenges, league and leaderboard (Task 9 API)
+// ---------------------------------------------------------------------------
+
+export interface RivalryLedgerEntry {
+  rival_id: string
+  shared_skus: string[]
+  profile_volume_cents: number
+  rival_volume_cents: number
+  profile_public_pnl_cents: number
+  rival_public_pnl_cents: number
+  profile_auction_wins: number
+  rival_auction_wins: number
+  profile_wanted_posts: number
+  rival_wanted_posts: number
+  first_shared_move: string
+  rivalry_score: number
+  rivalry_label: string
+  challenges_played: number
+  challenges_won: number
+}
+
+export interface RivalMessageView {
+  id: number
+  rival_id: string
+  subject: string
+  body: string
+  at_ms: number
+  read: boolean
+}
+
+export interface ChallengeReward {
+  kind: string
+  wallet: string | null
+  amount_cents: number | null
+  title_id: string | null
+  note: string | null
+}
+
+export interface ChallengeProgressView {
+  id: string
+  rival_id: string
+  template_id: string
+  name: string
+  description: string
+  status: string
+  objective_kind: string
+  target_count: number
+  current_value: number
+  required_value: number
+  rival_progress_value: number
+  sponsor: string
+  rewards: ChallengeReward[]
+  created_at_ms: number
+  accepted_at_ms: number | null
+  ends_at_ms: number | null
+  can_accept: boolean
+  can_claim: boolean
+  progress_bps: number
+}
+
+export interface RivalView {
+  firm_id: string
+  name: string
+  spokesperson: string
+  archetype: string
+  archetype_label: string
+  initials: string
+  avatar_color: string
+  tagline: string
+  bio: string
+  home_categories: string[]
+  risk_profile: string
+  capital_tier: number
+  capital_condition: string
+  public_volume_cents: number
+  public_prints: number
+  assigned_at_ms: number
+  path: string
+  ledger: RivalryLedgerEntry
+  challenges: ChallengeProgressView[]
+  messages: RivalMessageView[]
+}
+
+export interface RivalChallengeTemplateView {
+  id: string
+  name: string
+  description: string
+  duration_days: number
+  objective_kind: string
+  target_count: number
+  sponsor: string
+}
+
+export interface RivalsResponse {
+  profile_id: string | null
+  path: string | null
+  tier: number | null
+  rivals: RivalView[]
+  challenges: ChallengeProgressView[]
+  templates: RivalChallengeTemplateView[]
+  inbox: RivalMessageView[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface RivalProfileResponse {
+  firm: RivalView
+  recent_public_prints: TapeEntry[]
+  ledger_with_profiles: RivalryLedgerEntry[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface ChallengeMutationResponse {
+  revision: number
+  world_time_ms: number
+  challenge: ChallengeProgressView
+  titles?: string[]
+}
+
+export interface DivisionRewardTier {
+  tier: string
+  rewards: string[]
+}
+
+export interface DivisionMetaView {
+  id: string
+  name: string
+  color: string
+  order: number
+  cohort_min: number
+  cohort_max: number
+  reward_table: DivisionRewardTier[]
+}
+
+export interface WeekSnapshot {
+  week_index: number
+  snapshot_at_ms: number
+  net_worth_cents: number
+  external_inflow_cents: number
+  liquidation_value_cents: number
+  peak_net_worth_cents: number
+  low_net_worth_cents: number
+  activity_actions: number
+  stat_digest: number
+}
+
+export interface LeagueLiveRow {
+  participant_id: string
+  participant_type: string
+  name: string
+  status: string
+  score_cents: number
+  delta_net_worth_cents: number
+  external_inflows_cents: number
+  liquidation_value_cents: number
+  drawdown_bps: number
+  actions: number
+  rank: number
+  rival: boolean
+}
+
+export interface LeagueMembershipView {
+  profile_id: string
+  division_id: string
+  division_name: string
+  division_color: string
+  season_index: number
+  season_week: number
+  joined_week: number
+  joined_at_ms: number
+  current_snapshot: WeekSnapshot | null
+  current_row: LeagueLiveRow | null
+}
+
+export interface LeagueRow {
+  participant_id: string
+  participant_type: string
+  name: string
+  division_id: string
+  rank: number
+  status: string
+  score_cents: number
+  delta_net_worth_cents: number
+  external_inflows_cents: number
+  liquidation_value_cents: number
+  drawdown_bps: number
+  actions: number
+  achieved_at_ms: number
+  start_net_worth_cents: number
+  end_net_worth_cents: number
+  rival: boolean
+}
+
+export interface DivisionWeekResult {
+  division_id: string
+  rows: LeagueRow[]
+  promotions: string[]
+  demotions: string[]
+  top_reward_ids: string[]
+}
+
+export interface LeagueWeekRecord {
+  week_index: number
+  season_index: number
+  settled_at_ms: number
+  divisions: Record<string, DivisionWeekResult>
+}
+
+export interface SeasonChampion {
+  division_id: string
+  profile_id: string | null
+  bot_id: string | null
+  name: string
+  points_cents: number
+}
+
+export interface SeasonStandingRow {
+  participant_id: string
+  participant_type: string
+  name: string
+  division_id: string
+  points_cents: number
+  weeks_played: number
+}
+
+export interface LeagueSeasonRecord {
+  season_index: number
+  start_week: number
+  end_week: number
+  completed: boolean
+  completed_at_ms: number | null
+  champions: Record<string, SeasonChampion>
+  standings: Record<string, SeasonStandingRow[]>
+  rewards_granted: boolean
+  weeks_counted: number[]
+}
+
+export interface LeagueTrophy {
+  season_index: number
+  division_id: string
+  title: string
+  awarded_at_ms: number
+}
+
+export interface LeagueView {
+  season_weeks: number
+  season_index: number
+  season_week: number
+  weeks_remaining_in_season: number
+  current_week_index: number
+  week_start_ms: number
+  week_ends_at_ms: number
+  season_ends_at_ms: number
+  divisions: DivisionMetaView[]
+  membership: LeagueMembershipView | null
+  current_tables: GazetteLeagueTable[]
+  last_settled_week: LeagueWeekRecord | null
+  seasons: LeagueSeasonRecord[]
+  trophies: LeagueTrophy[]
+  joined: boolean
+  revision: number
+  world_time_ms: number
+}
+
+export interface LeagueJoinResponse {
+  revision: number
+  world_time_ms: number
+  joined: boolean
+  membership: LeagueMembershipView
+}
+
+export interface LeagueLeaveResponse {
+  revision: number
+  world_time_ms: number
+  left: boolean
+  membership: unknown
+}
+
+export interface LeaderboardItem {
+  rank: number
+  participant_id: string
+  participant_type: 'profile' | 'bot' | string
+  name: string
+  initials: string
+  avatar_color: string
+  archetype: string | null
+  difficulty: string | null
+  division_id: string | null
+  titles: string[]
+  net_worth_cents: number
+  change_7d_cents: number | null
+  week_score_cents: number | null
+  external_inflow_cents: number
+}
+
+export interface LeaderboardResponse {
+  items: LeaderboardItem[]
+  total: number
+  profiles_count: number
+  bots_count: number
+  revision: number
+  world_time_ms: number
+}
+
+// ---------------------------------------------------------------------------
+// Regime / float (Task 11 API)
+// ---------------------------------------------------------------------------
+
+export interface RegimePoint {
+  at_ms: number
+  index_value_micros: number
+  change_24h_bps: number
+  breadth_bps: number
+  volume_gross_cents: number
+  regime: string
+}
+
+export interface WhaleAlert {
+  id: number
+  at_ms: number
+  actor_id: string
+  sku: string
+  net_buy_units: number
+  notional_cents: number
+  float_share_bps: number
+  note: string
+}
+
+export interface RegimeResponse {
+  revision: number
+  world_time_ms: number
+  regime: string
+  index_history: RegimePoint[]
+  whale_alerts: WhaleAlert[]
+  bots: {
+    initialized: boolean
+    difficulty: string
+    active_count: number
+    total_actions: number
+    total_bankruptcies: number
+  }
+}
+
+export interface FloatEstimate {
+  sku: string
+  estimated_float_units: number
+  vault_stock_units: number
+  recent_buy_units: number
+  recent_sell_units: number
+  volume_24h_cents: number
+  updated_at_ms: number
+}
+
+export interface FloatResponse {
+  revision: number
+  world_time_ms: number
+  float: FloatEstimate
+}
+
+// ---------------------------------------------------------------------------
+// Trade Journal annotations (Task 16 R5)
+// ---------------------------------------------------------------------------
+
+export interface TradeJournalAnnotation {
+  entry_id: string
+  tags: string[]
+  note: string
+  thesis: string
+  updated_at_ms: number
+}
+
+export interface TradeJournalListResponse {
+  revision: number
+  world_time_ms: number
+  profile_id: string
+  items: TradeJournalAnnotation[]
+  total: number
+}
+
+export interface TradeJournalNoteResponse {
+  revision: number
+  world_time_ms: number
+  note: TradeJournalAnnotation
+}
+
+export interface TradeJournalDeleteResponse {
+  revision: number
+  world_time_ms: number
+  entry_id: string
+  removed: boolean
+}
+
+export interface TradeJournalNoteRequest {
+  tags?: string[]
+  note?: string
+  thesis?: string
+}
+
+// ---------------------------------------------------------------------------
+// Operator / Control Room DTOs
+// ---------------------------------------------------------------------------
+
+export interface OperatorCodeView {
+  code: string
+  wallet: Wallet
+  amount_cents: number
+  max_redemptions: number
+  redemptions: number
+  remaining_redemptions: number
+  per_profile_once: boolean
+  redeemed_by: string[]
+  expires_at_ms: number | null
+  note: string
+  created_at_ms: number
+  revoked: boolean
+  revoked_at_ms: number | null
+  status: 'active' | 'expired' | 'exhausted' | 'revoked' | string
+}
+
+export interface OperatorCodesResponse {
+  items: OperatorCodeView[]
+  total: number
+  revision: number
+  server_time_ms: number
+}
+
+export interface OperatorCreateCodeRequest {
+  code?: string
+  wallet: Wallet
+  amount_cents: number
+  max_redemptions?: number
+  per_profile_once?: boolean
+  expires_at_ms?: number | null
+  note?: string
+}
+
+export interface OperatorCreateCodeResponse {
+  revision: number
+  code: OperatorCodeView
+}
+
+export interface OperatorRevokeCodeResponse {
+  revision: number
+  code: OperatorCodeView
+}
+
+export interface OperatorProfileView {
+  id: string
+  name: string
+  avatar: Avatar
+  difficulty: Difficulty
+  created_at_ms: number
+  last_played_at_ms: number | null
+  retired: boolean
+  retired_at_ms: number | null
+  balances: Balances
+  escrow: Balances
+  net_worth_cents: number
+  is_playing: boolean
+}
+
+export interface OperatorProfilesResponse {
+  items: OperatorProfileView[]
+  total: number
+  active_session: SessionInfo | null
+  revision: number
+  server_time_ms: number
+}
+
+export interface OperatorRetireProfileResponse {
+  revision: number
+  profile: OperatorProfileView
+  session_ended: boolean
+}
+
+export interface OperatorWorldResponse {
+  revision: number
+  schema_version: number
+  seed: number
+  world_time_ms: number
+  created_at_ms: number
+  server_time_ms: number
+  ticks_processed: number
+  active_session: SessionInfo | null
+  session_ended_at_ms: number | null
+  active_profile_count: number
+  retired_profile_count: number
+  profile_count: number
+  code_count: number
+  active_code_count: number
+  ledger_entries: number
+  catalog_version: string
+  content_version: string
+  last_catchup: CatchupRecord | null
+}
+
+export interface OperatorResetWorldResponse {
+  revision: number
+  seed: number
+  world_time_ms: number
+  server_time_ms: number
 }

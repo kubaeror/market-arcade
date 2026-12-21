@@ -72,11 +72,12 @@ export function buildQuery(params?: QueryParams): string {
   return encoded ? `?${encoded}` : ''
 }
 
-interface RequestOptions {
+export interface RequestOptions {
   method?: string
   body?: unknown
   signal?: AbortSignal
   query?: QueryParams
+  headers?: Record<string, string>
 }
 
 const API_BASE = '/api'
@@ -94,9 +95,9 @@ async function parseEnvelope(response: Response): Promise<unknown> {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, signal, query } = options
+  const { method = 'GET', body, signal, query, headers: extraHeaders } = options
   const url = `${API_BASE}${path}${buildQuery(query)}`
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   const init: RequestInit = {
     method,
     credentials: 'same-origin',

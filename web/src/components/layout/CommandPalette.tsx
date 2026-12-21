@@ -153,8 +153,8 @@ export function CommandPalette({
         id: 'action_tape',
         section: 'Actions',
         label: 'Open Global Tape',
-        sublabel: 'Public prints and replay',
-        to: '/tape',
+        sublabel: 'Public prints, filters and replay links',
+        to: '/news?tab=tape',
         icon: <Package className="size-4" />,
       },
     ]

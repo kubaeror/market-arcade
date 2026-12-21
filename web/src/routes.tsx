@@ -14,8 +14,17 @@ import { ExchangePage } from './pages/exchange/ExchangePage'
 import { NetworkPage } from './pages/network/NetworkPage'
 import { QuestsPage } from './pages/quests/QuestsPage'
 import { ArmoryPage } from './pages/armory/ArmoryPage'
-import { PlaceholderPage } from './pages/placeholders/PlaceholderPage'
-import { OperatorPage } from './pages/placeholders/OperatorPage'
+import { PredictionsPage } from './pages/predictions/PredictionsPage'
+import { PredictionDetailPage } from './pages/predictions/PredictionDetailPage'
+import { CreditPage } from './pages/credit/CreditPage'
+import { OfficePage } from './pages/office/OfficePage'
+import { OfficePublicPage } from './pages/office/OfficePublicPage'
+import { NewsroomPage } from './pages/news/NewsroomPage'
+import { PortfolioPage } from './pages/portfolio/PortfolioPage'
+import { ScreenerPage } from './pages/screener/ScreenerPage'
+import { JournalPage } from './pages/journal/JournalPage'
+import { ReplayPage } from './pages/replay/ReplayPage'
+import { OperatorPage } from './pages/operator/OperatorPage'
 
 function HomeGate() {
   const bootstrap = useBootstrap()
@@ -44,6 +53,14 @@ function VaultLegacyRedirect() {
   return <Navigate to={{ pathname: '/vault', search: location.search }} replace />
 }
 
+/** Legacy Global Tape URL → Newsroom Tape tab (preserves filters such as sku). */
+function TapeLegacyRedirect() {
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
+  params.set('tab', 'tape')
+  return <Navigate to={{ pathname: '/news', search: `?${params.toString()}` }} replace />
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -63,12 +80,17 @@ export function AppRoutes() {
         <Route path="/quests" element={<QuestsPage />} />
         <Route path="/network" element={<NetworkPage />} />
         <Route path="/armory" element={<ArmoryPage />} />
-        <Route path="/predictions" element={<PlaceholderPage id="predictions" />} />
-        <Route path="/news" element={<PlaceholderPage id="news" />} />
-        <Route path="/portfolio" element={<PlaceholderPage id="portfolio" />} />
-        <Route path="/tape" element={<PlaceholderPage id="tape" />} />
-        <Route path="/office" element={<PlaceholderPage id="office" />} />
-        <Route path="/journal" element={<PlaceholderPage id="journal" />} />
+        <Route path="/predictions" element={<PredictionsPage />} />
+        <Route path="/predictions/:id" element={<PredictionDetailPage />} />
+        <Route path="/credit" element={<CreditPage />} />
+        <Route path="/news" element={<NewsroomPage />} />
+        <Route path="/portfolio" element={<PortfolioPage />} />
+        <Route path="/tape" element={<TapeLegacyRedirect />} />
+        <Route path="/office" element={<OfficePage />} />
+        <Route path="/office/public/:profileId" element={<OfficePublicPage />} />
+        <Route path="/journal" element={<JournalPage />} />
+        <Route path="/screener" element={<ScreenerPage />} />
+        <Route path="/replay" element={<ReplayPage />} />
         <Route path="/operator" element={<OperatorPage />} />
       </Route>
 

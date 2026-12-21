@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   ChevronRight,
@@ -40,11 +40,12 @@ import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
-import { OrderTicket } from '../../components/market/ticket/OrderTicket'
+import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
 import { useState } from 'react'
 
 export function MarketDetailPage() {
   const { sku } = useParams<{ sku: string }>()
+  const [searchParams] = useSearchParams()
   const detailQuery = useMarketDetail(sku)
   const watchlist = useWatchlist(true)
   const toggleWatch = useToggleWatchlist()
@@ -52,6 +53,13 @@ export function MarketDetailPage() {
   const toast = useToast()
   const [ordersOpen, setOrdersOpen] = useState(false)
 
+  const ticketParam = searchParams.get('ticket')
+  const initialTicketMode: TicketMode | undefined =
+    ticketParam === 'limit' || ticketParam === 'market' || ticketParam === 'ladder' || ticketParam === 'iceberg'
+      ? ticketParam
+      : undefined
+  const sideParam = searchParams.get('side')
+  const initialTicketSide = sideParam === 'sell' ? 'sell' : sideParam === 'buy' ? 'buy' : undefined
   const detail = detailQuery.data
   const watched = (watchlist.data?.items ?? []).includes(sku ?? '')
 
@@ -388,6 +396,8 @@ export function MarketDetailPage() {
         <div className="min-w-0 lg:sticky lg:top-[120px]">
           <OrderTicket
             key={detail.sku}
+            initialMode={initialTicketMode}
+            initialSide={initialTicketSide}
             item={detail}
             bestBidCents={bestBid}
             bestAskCents={bestAsk}
