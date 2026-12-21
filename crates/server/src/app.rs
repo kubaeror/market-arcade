@@ -27,6 +27,10 @@ pub fn build_router(state: AppState) -> Router {
             "/profiles",
             get(routes::profiles::list_profiles).post(routes::profiles::create_profile),
         )
+        .route(
+            "/profiles/{id}/public",
+            get(routes::profiles::public_profile),
+        )
         .route("/session/select", post(routes::session::select_session))
         .route("/session/leave", post(routes::session::leave_session))
         .route("/session/heartbeat", post(routes::session::heartbeat))

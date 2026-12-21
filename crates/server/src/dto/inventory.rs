@@ -5,7 +5,7 @@ use engine::inventory::{
     LockerSummaryView, MoveInventoryResult, WatchlistToggleResult,
 };
 use engine::items::provenance::Certificate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Unified inventory entry (unique instance or stack) for server-side
 /// filtering, sorting and grouping.
@@ -264,6 +264,38 @@ pub struct ApplyRulesResponse {
     pub moved_instances: usize,
     /// Stacks moved/applied.
     pub moved_stacks: usize,
+}
+
+/// Request body for `POST /api/watchlist/alerts`.
+#[derive(Debug, Deserialize)]
+pub struct PriceAlertRequest {
+    /// Target SKU id.
+    pub sku: String,
+    /// Alert when price rises to at least this cents value.
+    #[serde(default)]
+    pub above_cents: Option<i64>,
+    /// Alert when price falls to at most this cents value.
+    #[serde(default)]
+    pub below_cents: Option<i64>,
+}
+
+/// Response for price alert reads/mutations.
+#[derive(Debug, Serialize)]
+pub struct PriceAlertResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Current alert rules sorted by SKU.
+    pub items: Vec<engine::profile::PriceAlert>,
+    /// Total alert rules.
+    pub total: usize,
+    /// Set/removed rule, when triggered by a mutation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert: Option<engine::profile::PriceAlert>,
+    /// Whether a rule was removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<bool>,
 }
 
 /// Response for watchlist reads/toggles.

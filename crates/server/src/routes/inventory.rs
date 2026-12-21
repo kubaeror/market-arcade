@@ -40,6 +40,14 @@ pub fn router() -> Router<AppState> {
             "/watchlist",
             get(watchlist::get_watchlist).post(watchlist::toggle_watchlist),
         )
+        .route(
+            "/watchlist/alerts",
+            get(watchlist::get_price_alerts).post(watchlist::set_price_alert),
+        )
+        .route(
+            "/watchlist/alerts/{sku}",
+            delete(watchlist::remove_price_alert),
+        )
         .route("/watchlist/{sku}", delete(watchlist::remove_watchlist))
 }
 

@@ -8,11 +8,32 @@ use engine::WorldError;
 use engine::profile::Avatar;
 use serde_json::json;
 
+use crate::dto::vault::RevisionEnvelope;
 use crate::dto::{CreateProfileRequest, CreateProfileResponse, ProfilesResponse};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::state::{AppState, now_ms};
 use crate::views::{active_profile_summary, profile_summary, session_info, value_or_null};
+
+/// `GET /api/profiles/{id}/public` — public profile/showcase read model.
+///
+/// # Errors
+///
+/// Returns `404 profile_not_found` for unknown profiles.
+pub async fn public_profile(
+    State(state): State<AppState>,
+    axum::extract::Path(profile_id): axum::extract::Path<String>,
+) -> Result<Json<RevisionEnvelope<engine::world::PublicProfileView>>, ApiError> {
+    let world = state.world.lock().await;
+    let view = world
+        .public_profile_view(&profile_id)
+        .map_err(ApiError::from)?;
+    Ok(Json(RevisionEnvelope {
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+        data: view,
+    }))
+}
 
 /// `GET /api/profiles` — list non-retired profiles for the picker.
 pub async fn list_profiles(State(state): State<AppState>) -> Json<ProfilesResponse> {

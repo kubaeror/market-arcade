@@ -49,6 +49,7 @@ pub async fn calendar(State(state): State<AppState>) -> Json<serde_json::Value> 
         "macro_state": world.macro_state(),
         "macro_modifiers": world.macro_modifiers(),
         "rumors": rumors,
+        "daily_recaps": world.daily_recaps(),
         "prediction_schedules": {
             "next_day_ms": world.next_day_boundary_ms(now),
             "next_week_ms": world.next_week_boundary_ms(now),
