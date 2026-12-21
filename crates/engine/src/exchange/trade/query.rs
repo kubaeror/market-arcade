@@ -90,6 +90,8 @@ pub(crate) fn trade_item_base(
         wear_name: meta.wear.as_deref().map(wear_name).map(str::to_string),
         edition: meta.edition.clone(),
         pattern_tier: None,
+        pattern_label: None,
+        pattern_seed: None,
         float_micro: None,
         stickers: Vec::new(),
         sticker_count: 0,
@@ -126,6 +128,8 @@ fn collect_trade_items(
         };
         item.kind = "instance".to_string();
         item.pattern_tier.clone_from(&instance.pattern_tier);
+        item.pattern_label.clone_from(&instance.pattern_label);
+        item.pattern_seed = instance.pattern_seed;
         item.float_micro = Some(instance.float_micro);
         item.wear = instance.wear.clone().or(item.wear);
         item.wear_name = item.wear.as_deref().map(wear_name).map(str::to_string);
@@ -162,8 +166,27 @@ fn collect_trade_items(
     items
 }
 
-fn matches_query(item: &TradeInventoryItem, query: &TradeQuery) -> bool {
+#[allow(clippy::too_many_lines)]
+fn matches_query(item: &TradeInventoryItem, query: &TradeQuery, now_ms: i64) -> bool {
     if query.lock_instant_only && item.locked {
+        return false;
+    }
+    if query.lock_locked_only && !item.locked {
+        return false;
+    }
+    if let Some(window) = query.ending_within_ms {
+        let deadline = now_ms.saturating_add(window.max(0));
+        let ending = item.locked
+            && item
+                .unlock_at_ms
+                .is_some_and(|unlock| unlock > now_ms && unlock <= deadline);
+        if !ending {
+            return false;
+        }
+    }
+    if let Some(favorites) = &query.favorite_skus
+        && !favorites.iter().any(|sku| sku == &item.sku)
+    {
         return false;
     }
     if !query.categories.is_empty() && !query.categories.iter().any(|c| c == &item.category) {
@@ -304,6 +327,18 @@ fn sort_items(items: &mut [TradeInventoryItem], sort: TradeSort) {
                 .sticker_count
                 .cmp(&a.sticker_count)
                 .then_with(|| b.partner_value_cents.cmp(&a.partner_value_cents)),
+            TradeSort::EndingSoon => match (a.locked, b.locked) {
+                (true, true) => a
+                    .unlock_at_ms
+                    .unwrap_or(i64::MAX)
+                    .cmp(&b.unlock_at_ms.unwrap_or(i64::MAX)),
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (false, false) => b
+                    .partner_value_cents
+                    .cmp(&a.partner_value_cents)
+                    .then_with(|| b.reference_price_cents.cmp(&a.reference_price_cents)),
+            },
         };
         ord.then_with(|| tie_break(a, b))
     });
@@ -323,9 +358,10 @@ pub fn query_trade_inventory(
     let facets = build_facets(&all_items);
     let page = query.page.max(1);
     let per_page = query.per_page.clamp(1, 60);
+    let now = world.world_time_ms;
     let mut items: Vec<TradeInventoryItem> = all_items
         .into_iter()
-        .filter(|item| matches_query(item, query))
+        .filter(|item| matches_query(item, query, now))
         .collect();
     sort_items(&mut items, query.sort);
     let total = items.len();

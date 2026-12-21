@@ -63,6 +63,9 @@ pub struct VenueAccountsState {
     /// Whether the deterministic Trade Desk assortment/backfill ran.
     #[serde(default)]
     pub trade_desk_assortment_seeded: bool,
+    /// Whether the deterministic bot/contact partner assortment backfill ran.
+    #[serde(default)]
+    pub partner_bots_assortment_seeded: bool,
 }
 
 /// One line of stackable items drawn from a wallet inventory.
@@ -510,5 +513,6 @@ impl crate::world::World {
         self.expire_wanted_ads(tick_end_ms);
         self.tick_quiet(tick_end_ms);
         self.tick_lots(tick_end_ms);
+        self.sweep_trade_lock_notifications(tick_end_ms);
     }
 }

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::state::{BOOM_GROWTH_PHASE_BPS, BoomRuntime};
+use super::super::state::{BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime};
 use crate::world::World;
 
 /// Public boom view for `/api/world/status`, `/api/vault/campaigns` and shells.
@@ -249,5 +249,201 @@ impl World {
             .iter()
             .filter(|boom| boom.is_active_at(now_ms))
             .count()
+    }
+}
+
+/// Upcoming scheduled boom wave card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BoomUpcomingView {
+    /// Scheduled start time (game ms).
+    pub scheduled_at_ms: i64,
+    /// Countdown in ms at evaluation time.
+    pub countdown_ms: i64,
+    /// Title.
+    pub title: String,
+    /// Description.
+    pub description: String,
+}
+
+/// One real market mover row for the boom hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BoomMoverView {
+    /// SKU id.
+    pub sku: String,
+    /// Display name.
+    pub name: String,
+    /// Category id.
+    pub category: String,
+    /// Rarity id.
+    pub rarity: String,
+    /// Catalog image filename.
+    pub image: String,
+    /// Representative unit price in cents (last trade else FVM).
+    pub price_cents: i64,
+    /// Last trade price in cents.
+    pub last_price_cents: Option<i64>,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// Simulated Steam reference in cents.
+    pub reference_price_cents: i64,
+    /// 24h change in bps.
+    pub change_24h_bps: Option<i64>,
+    /// 7d change in bps.
+    pub change_7d_bps: Option<i64>,
+    /// 24h volume in units.
+    pub volume_24h_qty: u64,
+    /// Recent candle close sparkline.
+    pub sparkline: Vec<i64>,
+    /// Whether the SKU is currently scoped by an active boom.
+    pub in_active_boom: bool,
+}
+
+/// Public boom hub payload for `GET /api/booms` and `/sticker-boom`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BoomsOverview {
+    /// Active booms at evaluation time.
+    pub active: Vec<BoomView>,
+    /// Upcoming scheduled boom wave (when the scheduler has a due time).
+    pub upcoming: Vec<BoomUpcomingView>,
+    /// Next scheduled boom due time when still in the future.
+    pub next_boom_due_ms: Option<i64>,
+    /// Past finalized booms (newest first).
+    pub history: Vec<BoomRecord>,
+    /// Top positive movers among active boom scopes and stickers.
+    pub gainers: Vec<BoomMoverView>,
+    /// Top positive movers restricted to sticker SKUs.
+    pub sticker_gainers: Vec<BoomMoverView>,
+    /// Evaluation time (game ms).
+    pub world_time_ms: i64,
+}
+
+impl World {
+    /// Builds the public boom hub overview without mutating world state.
+    #[allow(clippy::too_many_lines)]
+    #[must_use]
+    pub fn booms_overview_at(&self, now_ms: i64, limit: usize) -> BoomsOverview {
+        let limit = limit.clamp(1, 20);
+        let active = self.active_boom_views_at(now_ms);
+        let next_due = self
+            .world_events
+            .next_boom_due_ms
+            .filter(|due| *due > now_ms);
+        let upcoming = next_due
+            .map(|due| BoomUpcomingView {
+                scheduled_at_ms: due,
+                countdown_ms: due.saturating_sub(now_ms),
+                title: "Next boom wave".to_string(),
+                description:
+                    "The deterministic boom scheduler opens the next wave automatically when the countdown ends."
+                        .to_string(),
+            })
+            .into_iter()
+            .collect();
+        let mut history = self.world_events.boom_history.clone();
+        history.reverse();
+        let mut rows: Vec<BoomMoverView> = Vec::new();
+        for (sku_id, meta) in &self.catalog.skus {
+            let is_sticker = meta.category == "stickers";
+            let in_active_boom = active.iter().any(|boom| {
+                if boom.targets.iter().any(|target| target == sku_id) {
+                    return true;
+                }
+                let collection_scoped =
+                    boom.target_mode == "collection" || !boom.collections.is_empty();
+                if collection_scoped {
+                    let in_collection = meta
+                        .collection
+                        .as_ref()
+                        .is_some_and(|collection| boom.collections.contains(collection));
+                    if !in_collection {
+                        return false;
+                    }
+                    if !boom.categories.is_empty()
+                        && !boom
+                            .categories
+                            .iter()
+                            .any(|category| category == &meta.category)
+                    {
+                        return false;
+                    }
+                    return true;
+                }
+                if boom.categories.is_empty() && boom.collections.is_empty() {
+                    return false;
+                }
+                if !boom.categories.is_empty()
+                    && !boom
+                        .categories
+                        .iter()
+                        .any(|category| category == &meta.category)
+                {
+                    return false;
+                }
+                if !boom.collections.is_empty()
+                    && !meta
+                        .collection
+                        .as_ref()
+                        .is_some_and(|collection| boom.collections.contains(collection))
+                {
+                    return false;
+                }
+                true
+            });
+            if !is_sticker && !in_active_boom {
+                continue;
+            }
+            let Ok(quote) = self.quote(sku_id, None) else {
+                continue;
+            };
+            let Some(change) = quote.change_24h_bps else {
+                continue;
+            };
+            if change <= 0 {
+                continue;
+            }
+            rows.push(BoomMoverView {
+                sku: sku_id.clone(),
+                name: if meta.display_name.is_empty() {
+                    self.catalog
+                        .base(&meta.base_id)
+                        .map_or_else(|| meta.base_id.clone(), |base| base.name.clone())
+                } else {
+                    meta.display_name.clone()
+                },
+                category: meta.category.clone(),
+                rarity: meta.rarity.clone(),
+                image: meta.image.clone(),
+                price_cents: quote.last_price_cents.unwrap_or(quote.fvm_cents),
+                last_price_cents: quote.last_price_cents,
+                fvm_cents: quote.fvm_cents,
+                reference_price_cents: quote.reference_price_cents,
+                change_24h_bps: Some(change),
+                change_7d_bps: quote.change_7d_bps,
+                volume_24h_qty: quote.volume_24h_qty,
+                sparkline: quote.sparkline,
+                in_active_boom,
+            });
+        }
+        rows.sort_by(|a, b| {
+            b.change_24h_bps
+                .cmp(&a.change_24h_bps)
+                .then_with(|| a.sku.cmp(&b.sku))
+        });
+        let sticker_gainers = rows
+            .iter()
+            .filter(|row| row.category == "stickers")
+            .take(limit)
+            .cloned()
+            .collect();
+        rows.truncate(limit);
+        BoomsOverview {
+            active,
+            upcoming,
+            next_boom_due_ms: next_due,
+            history,
+            gainers: rows,
+            sticker_gainers,
+            world_time_ms: now_ms,
+        }
     }
 }

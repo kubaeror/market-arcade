@@ -170,6 +170,9 @@ pub struct World {
     /// Last tick index processed by the simulation watchlist alert hook.
     #[serde(default)]
     pub last_watchlist_tick: Option<u64>,
+    /// Locked trade instances already notified as unlocked (`instance_id:unlock_at_ms`).
+    #[serde(default)]
+    pub trade_lock_notified: std::collections::BTreeSet<String>,
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
     #[serde(default)]
     pub catalog: CatalogIndex,

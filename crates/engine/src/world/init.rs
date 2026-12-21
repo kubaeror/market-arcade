@@ -425,12 +425,14 @@ pub fn initialize_new_world(
         offline_reports: BTreeMap::new(),
         catchup_progress: None,
         last_watchlist_tick: None,
+        trade_lock_notified: std::collections::BTreeSet::new(),
         catalog: catalog_index,
         suppress_progression_mib: false,
         seed_only: false,
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
+    crate::exchange::seed::ensure_partner_bot_assortment(&mut world)?;
     world.ensure_quiet_books();
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
@@ -575,6 +577,7 @@ impl World {
         }
         crate::exchange::seed::seed_secondary_venues(self)?;
         crate::exchange::seed::ensure_trade_desk_assortment(self)?;
+        crate::exchange::seed::ensure_partner_bot_assortment(self)?;
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
         Ok(())
