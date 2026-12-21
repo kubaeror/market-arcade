@@ -17,6 +17,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home --home-dir /app --shell /usr/sbin/nologin vault
 COPY --from=build /build/target/release/vault730-server /usr/local/bin/vault730-server
+COPY data /data
 USER vault
 WORKDIR /app
 ENV PORT=8080 \

@@ -271,8 +271,9 @@ The production resource is [`compose.coolify.yaml`](compose.coolify.yaml),
 deployed as a single Docker Compose resource on the existing Coolify host
 (Traefik 3.8) at `http://market.local`: only `web` is routed by Traefik;
 `api` and `db` have no host ports and stay on the private network; `pgdata`
-is the persistent Postgres volume and `./data` is mounted read-only at
-`/data`. Production secrets live in Coolify env, `TEST_HELPERS` is pinned
+is the persistent Postgres volume and catalog/content/images are baked
+read-only into the `api` image at `/data` (local dev `compose.yaml` bind-mounts
+`./data:/data:ro`). Production secrets live in Coolify env, `TEST_HELPERS` is pinned
 to `0`, and containers have healthchecks, restart policy, log rotation and
 resource limits.
 

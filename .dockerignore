@@ -16,8 +16,9 @@ target/
 node_modules/
 **/node_modules/
 
-# Local runtime data (mounted read-only at /data in compose)
-data/
+# Catalog/content/media under data/ ARE part of the production api image
+# context (baked into /data). Local dev compose still bind-mounts ./data
+# read-only over /data for live iteration.
 
 # Docs and scratch (not needed inside images)
 docs/

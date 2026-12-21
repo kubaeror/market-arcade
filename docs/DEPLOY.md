@@ -14,7 +14,7 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 | Service | Image / build | Exposure | Persistence | Notes |
 | --- | --- | --- | --- | --- |
 | `web` | `web/Dockerfile` (Node build → Caddy 2 built from source with Go 1.27 on Alpine 3.25) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
-| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001) | none (internal `api:8080` only) | `./data:/data:ro` from the checked-out repo | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save |
+| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; catalog/content/images baked into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
 | `db` | `db/Dockerfile` (`golang:1.26-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
 Production hardening in `compose.coolify.yaml`:
@@ -75,7 +75,7 @@ values; only `.env.example` is tracked).
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
-| `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root (read-only mount `./data:/data:ro`) |
+| `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
 | `PORT` | fixed in compose | `8080` | Internal API listen port; not published |
 
 `make`-only local variables (`DB_PORT`, dev defaults `OPERATOR_KEY=dev-…`,
@@ -170,9 +170,13 @@ etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
    - No `SERVICE_FQDN_*` variable is needed with the explicit labels.
 5. **Volumes:** `pgdata` is created as a named Docker volume and mounted at
    `/var/lib/postgresql` (Postgres 18 image layout; `db/Dockerfile` keeps the
-   base image's entrypoint, cmd and data layout). `./data` from the repo
-   checkout is mounted read-only at `/data` for catalog/content/images. Do
-   not change the Postgres mount target after the first deploy.
+   base image's entrypoint, cmd and data layout). Catalog/content/images
+   are baked read-only into the `api` image at `/data` by `Dockerfile` (no
+   host bind mount in `compose.coolify.yaml`, avoiding Coolify helper
+   artifact-path mount issues); rebuild/redeploy the `api` image to refresh
+   catalog or content data. Local dev `compose.yaml` still bind-mounts
+   `./data:/data:ro`. Do not change the Postgres mount target after the first
+   deploy.
 6. **Deploy:** start the deployment and watch build logs (first Rust release
    build takes several minutes). Compose starts `db` → `api` (migrations +
    new world initialization or snapshot load) → `web`. On an empty database

@@ -7,8 +7,8 @@
 #     `web` port 80 on the external `${COOLIFY_NETWORK:-coolify}` network;
 #   - `api` and `db` have no host port mappings and live on the private
 #     `internal` network;
-#   - `pgdata` is a named volume; catalog data is mounted read-only from the
-#     checked-out repository (`./data:/data:ro`).
+#   - `pgdata` is a named volume; catalog/content/media are baked read-only
+#     into the `api` image at `/data` (no host bind mount in production).
 #
 # Required env (set values in Coolify, never in git):
 #   POSTGRES_PASSWORD, DATABASE_URL, OPERATOR_KEY, SESSION_SECRET
@@ -40,8 +40,6 @@ services:
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
       TEST_HELPERS: "0"
-    volumes:
-      - ./data:/data:ro
     depends_on:
       db:
         condition: service_healthy
