@@ -1,0 +1,307 @@
+//! Headless balance harness: runs scripted profiles + bots across all
+//! difficulties without HTTP, prints calibration metrics and asserts economy
+//! invariants. Short mode is CI-bounded; `--long` simulates two weeks per
+//! difficulty. Results are reported in `docs/BALANCE.md`.
+
+mod agent;
+mod stress;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
+
+use anyhow::{Context, bail};
+use domain::catalog::Catalog;
+use domain::content::{CONTENT_FILES, ContentBundle};
+use domain::enums::Difficulty;
+use serde::Serialize;
+
+/// Default seed used for every harness scenario.
+pub const HARNESS_SEED: u64 = 730;
+/// Short CI run length in game days.
+pub const SHORT_DAYS: u32 = 1;
+/// `--long` run length in game days (two full weeks).
+pub const LONG_DAYS: u32 = 14;
+
+/// Harness CLI options.
+#[derive(Debug, Clone)]
+pub struct HarnessOptions {
+    /// Repository `data/` directory.
+    pub data_dir: std::path::PathBuf,
+    /// Run the long two-week scenario instead of the short CI scenario.
+    pub long: bool,
+    /// Optional explicit day override.
+    pub days: Option<u32>,
+}
+
+/// Agent-simulation metrics for one difficulty.
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentMetrics {
+    /// Difficulty key.
+    pub difficulty: String,
+    /// Scenario seed.
+    pub seed: u64,
+    /// Simulated game days.
+    pub days: u32,
+    /// Ticks processed.
+    pub ticks: u64,
+    /// Wall-clock duration of the simulation.
+    pub sim_ms: u128,
+    /// Projected 7-day offline catch-up time based on throughput.
+    pub catchup_7d_estimated_ms: u128,
+    /// Tick count to first positive realized profit for the scripted profile.
+    pub time_to_first_profit_ticks: Option<u64>,
+    /// Lifetime realized P&L.
+    pub realized_profit_cents: i64,
+    /// Net worth at end.
+    pub net_worth_cents: i64,
+    /// Quiet deals recorded in the private ledger.
+    pub quiet_deals: usize,
+    /// Leaked Quiet deals.
+    pub quiet_leaks: usize,
+    /// Quiet notional (received value).
+    pub quiet_volume_cents: i64,
+    /// Quiet notional share of quiet + public tape volume in bps.
+    pub quiet_share_bps: i64,
+    /// Armory passes bought (all actors).
+    pub armory_passes_bought: u64,
+    /// Armory offers redeemed (all actors).
+    pub armory_redemptions: u64,
+    /// Average FVM change of the current rotation's offer SKUs.
+    pub armory_theme_fvm_change_bps: i64,
+    /// Lots created by scripted/other actors.
+    pub lots_created: usize,
+    /// Lots settled.
+    pub lots_settled: usize,
+    /// Lot clearing rate in bps.
+    pub lot_clearing_bps: i64,
+    /// Prediction market notional traded.
+    pub prediction_volume_cents: i64,
+    /// Prediction markets resolved during the run.
+    pub prediction_resolved: u64,
+    /// Prediction tape entries retained.
+    pub prediction_trades: usize,
+    /// Peak credit utilization in bps.
+    pub credit_utilization_peak_bps: i64,
+    /// End credit utilization in bps.
+    pub credit_utilization_end_bps: i64,
+    /// Peak outstanding credit principal/interest in cents.
+    pub credit_outstanding_peak_cents: i64,
+    /// Liquidations recorded.
+    pub credit_liquidations: u64,
+    /// Open loans at end.
+    pub credit_open_loans: usize,
+    /// Active bots at end.
+    pub bot_active: usize,
+    /// Cumulative bot bankruptcies.
+    pub bot_bankruptcies: u64,
+    /// Cumulative bot actions.
+    pub bot_actions: u64,
+    /// Share of sampled hot SKUs with two-sided quotes in bps.
+    pub bot_coverage_bps: i64,
+    /// Number of transitions into Vault `FULL`.
+    pub vault_full_episodes: u64,
+    /// Samples of non-OPEN SKU intake states.
+    pub vault_non_open_samples: u64,
+    /// League table row count in the profile division.
+    pub league_rows: usize,
+    /// Score range across league rows in cents.
+    pub league_score_range_cents: i64,
+    /// Scripted profile league score in cents.
+    pub league_profile_score_cents: i64,
+    /// Final regime label.
+    pub regime: String,
+    /// Active event counts at end.
+    pub active_events: usize,
+    /// Newsroom article count.
+    pub news_articles: usize,
+    /// Gazette issue count.
+    pub gazette_issues: usize,
+    /// Serialized world snapshot size in bytes.
+    pub snapshot_bytes: usize,
+}
+
+/// Stress-scenario metrics (corner plus Vault flood cycle).
+#[derive(Debug, Clone, Serialize)]
+pub struct StressMetrics {
+    /// Difficulty key.
+    pub difficulty: String,
+    /// SKU accumulated in the corner scenario.
+    pub corner_sku: Option<String>,
+    /// FVM impact in bps of the accumulation buys.
+    pub corner_entry_impact_bps: i64,
+    /// FVM impact in bps of the exit sells.
+    pub corner_exit_impact_bps: i64,
+    /// SKU flooded into VAULT730.
+    pub flood_sku: Option<String>,
+    /// Units accepted by buybacks.
+    pub flood_units_sold: u64,
+    /// Whether `FULL` was reached.
+    pub flood_full_reached: bool,
+    /// Distinct intake states observed in order.
+    pub flood_states_seen: Vec<String>,
+    /// Final intake state.
+    pub flood_final_state: String,
+}
+
+/// Full harness report.
+#[derive(Debug, Clone, Serialize)]
+pub struct HarnessReport {
+    /// Long mode flag.
+    pub long: bool,
+    /// Seed used.
+    pub seed: u64,
+    /// Game days simulated per difficulty.
+    pub days: u32,
+    /// Per-difficulty agent metrics.
+    pub agents: Vec<AgentMetrics>,
+    /// Per-difficulty stress metrics.
+    pub stress: Vec<StressMetrics>,
+    /// Total wall-clock duration.
+    pub total_ms: u128,
+}
+
+impl HarnessReport {
+    /// Prints a compact human-readable metric table.
+    pub fn print(&self) {
+        println!(
+            "VAULT730 balance harness — {} mode, seed {}, {} game day(s)",
+            if self.long { "LONG" } else { "SHORT" },
+            self.seed,
+            self.days
+        );
+        for m in &self.agents {
+            println!("[agent {}]", m.difficulty);
+            println!(
+                "  ticks={} sim_ms={} catchup_7d_est_ms={} snapshot_bytes={}",
+                m.ticks, m.sim_ms, m.catchup_7d_estimated_ms, m.snapshot_bytes
+            );
+            println!(
+                "  first_profit_ticks={:?} realized_profit_cents={} net_worth_cents={}",
+                m.time_to_first_profit_ticks, m.realized_profit_cents, m.net_worth_cents
+            );
+            println!(
+                "  quiet_deals={} quiet_leaks={} quiet_volume_cents={} quiet_share_bps={}",
+                m.quiet_deals, m.quiet_leaks, m.quiet_volume_cents, m.quiet_share_bps
+            );
+            println!(
+                "  armory_passes={} armory_redemptions={} armory_theme_fvm_change_bps={}",
+                m.armory_passes_bought, m.armory_redemptions, m.armory_theme_fvm_change_bps
+            );
+            println!(
+                "  lots_created={} lots_settled={} lot_clearing_bps={}",
+                m.lots_created, m.lots_settled, m.lot_clearing_bps
+            );
+            println!(
+                "  predictions_volume_cents={} trades={} resolved={}",
+                m.prediction_volume_cents, m.prediction_trades, m.prediction_resolved
+            );
+            println!(
+                "  credit_util_peak_bps={} credit_util_end_bps={} outstanding_peak_cents={} liquidations={} open_loans={}",
+                m.credit_utilization_peak_bps,
+                m.credit_utilization_end_bps,
+                m.credit_outstanding_peak_cents,
+                m.credit_liquidations,
+                m.credit_open_loans
+            );
+            println!(
+                "  bots_active={} bankruptcies={} actions={} coverage_bps={}",
+                m.bot_active, m.bot_bankruptcies, m.bot_actions, m.bot_coverage_bps
+            );
+            println!(
+                "  vault_full_episodes={} vault_non_open_samples={}",
+                m.vault_full_episodes, m.vault_non_open_samples
+            );
+            println!(
+                "  league_rows={} league_score_range_cents={} profile_score_cents={}",
+                m.league_rows, m.league_score_range_cents, m.league_profile_score_cents
+            );
+            println!(
+                "  regime={} active_events={} news_articles={} gazette_issues={}",
+                m.regime, m.active_events, m.news_articles, m.gazette_issues
+            );
+        }
+        for s in &self.stress {
+            println!("[stress {}]", s.difficulty);
+            println!(
+                "  corner_sku={:?} entry_impact_bps={} exit_impact_bps={}",
+                s.corner_sku, s.corner_entry_impact_bps, s.corner_exit_impact_bps
+            );
+            println!(
+                "  flood_sku={:?} units_sold={} full_reached={} states={} final={}",
+                s.flood_sku,
+                s.flood_units_sold,
+                s.flood_full_reached,
+                s.flood_states_seen.join("->"),
+                s.flood_final_state
+            );
+        }
+        println!("total_ms={}", self.total_ms);
+    }
+}
+
+/// Loads catalog + content from a data directory (importer-side I/O).
+///
+/// # Errors
+///
+/// Returns an error when a data file cannot be read or parsed.
+pub fn load_data(data_dir: &Path) -> anyhow::Result<(Catalog, ContentBundle)> {
+    let catalog_path = data_dir.join("catalog.json");
+    let catalog_text = std::fs::read_to_string(&catalog_path)
+        .with_context(|| format!("read {}", catalog_path.display()))?;
+    let catalog = domain::catalog::parse_catalog(&catalog_text)
+        .map_err(|err| anyhow::anyhow!("parse catalog: {err}"))?;
+    let content_dir = data_dir.join("content");
+    let mut documents = BTreeMap::new();
+    for stem in CONTENT_FILES {
+        let path = content_dir.join(format!("{stem}.json"));
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        documents.insert(stem.to_string(), text);
+    }
+    let content = domain::content::parse_content(&documents)
+        .map_err(|err| anyhow::anyhow!("parse content: {err}"))?;
+    Ok((catalog, content))
+}
+
+/// Runs the full harness suite (short or long) and asserts invariants.
+///
+/// # Errors
+///
+/// Returns an error when data loading, simulation or an invariant assertion
+/// fails.
+pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
+    let start = Instant::now();
+    let (catalog, content) = load_data(&options.data_dir)?;
+    let days = options
+        .days
+        .unwrap_or(if options.long { LONG_DAYS } else { SHORT_DAYS });
+    if days == 0 || days > 90 {
+        bail!("days must be between 1 and 90");
+    }
+    let mut agents = Vec::new();
+    let mut stress = Vec::new();
+    for difficulty in Difficulty::ALL {
+        let metrics =
+            agent::run_agent_simulation(&catalog, &content, difficulty, HARNESS_SEED, days)
+                .map_err(|err| {
+                    anyhow::anyhow!("agent scenario {} failed: {err}", difficulty.as_str())
+                })?;
+        agents.push(metrics);
+        let stress_metrics =
+            stress::run_stress_scenarios(&catalog, &content, difficulty, HARNESS_SEED).map_err(
+                |err| anyhow::anyhow!("stress scenario {} failed: {err}", difficulty.as_str()),
+            )?;
+        stress.push(stress_metrics);
+    }
+    let report = HarnessReport {
+        long: options.long,
+        seed: HARNESS_SEED,
+        days,
+        agents,
+        stress,
+        total_ms: start.elapsed().as_millis(),
+    };
+    report.print();
+    Ok(report)
+}

@@ -1,0 +1,306 @@
+# VAULT730 Architecture
+
+This document describes the v1 backend architecture: crate boundaries, module
+map, data flow, the deterministic tick pipeline, snapshot persistence and the
+decisions recorded in the implementation plan (§0.1–0.3) and SDD ledger
+(R1–R13). API contracts live in [`docs/API.md`](API.md); catalog/content
+schemas in [`docs/CATALOG.md`](CATALOG.md) and [`docs/CONTENT.md`](CONTENT.md);
+harness and performance evidence in [`docs/BALANCE.md`](BALANCE.md).
+
+## Crates and dependency direction
+
+```
+domain  (pure types, config/catalog/content schemas, money/bps/micro, RNG, errors)
+  ▲
+engine  (pure deterministic World + systems; no HTTP, no DB, no file I/O)
+  ▲                              ▲
+persistence (SQLx/PostgreSQL)    importer (data tooling, validators, harness)
+  ▲                              ▲
+server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
+```
+
+| Crate | Responsibility | Key modules |
+| --- | --- | --- |
+| `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
+| `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
+| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations. PostgreSQL is optional at runtime: without a reachable `DATABASE_URL` the server uses an in-memory store. `WorldStore` trait (`load`, optimistic `save`, `clear`, `seed`) with `PgWorldStore` and `MemoryWorldStore`. Single row `world_state(id=1, revision, saved_at, state JSONB)`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
+| `crates/server` | Thin Axum transport: bootstrap/wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, session, codes, health, test_helpers) |
+| `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
+| `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4; renders API data only, formats USD on the client. Not changed by Task 12. | `web/src/` |
+
+## Data loading and startup
+
+1. The server binary parses optional CLI subcommand (`serve` default, `migrate`,
+   `reset`). Data is loaded from `DATA_DIR` (`data/` locally, `/data` in
+   compose): `catalog.json` through `domain::catalog::parse_catalog` and the
+   six `content/*.json` files through `domain::content::parse_content`.
+   `GameConfig` is embedded in the content bundle.
+2. `persistence::db::connect` acquires a SQLx pool when `DATABASE_URL` is set;
+   migrations run automatically on `serve` and explicitly via
+   `vault730-server migrate`. A reachable database uses `PgWorldStore`;
+   otherwise the server logs a warning and boots with `MemoryWorldStore`
+   (`/api/health` reports `database: "unavailable"`).
+3. Empty store: `engine::world::initialize_new_world(catalog, content, config,
+   seed, now_ms)` validates config, snapshots `WorldRules` from config, builds
+   the catalog index and contact catalogue, seeds Vault stock, secondary venue
+   partners/books, Quiet Desk counterparties/indications and progression/world
+   content, then persists revision 1. Seed comes from `WORLD_SEED` or a random
+   time/pid-derived `splitmix64` value.
+4. Existing snapshot: `World::from_snapshot_value` decodes JSON (rejecting a
+   newer `schema_version`), hydrates legacy market/progression/world content,
+   verifies the row revision matches the snapshot revision, and runs
+   `recover_after_restart(now)` — clears any persisted active session, finishes
+   deferred catch-up if present, catches up elapsed real time offline at x1
+   through the full tick pipeline and persists the recovered snapshot.
+5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
+   `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
+   image names, operator/session secrets, save lock and last-saved
+   revision/fingerprint, and the chunked catch-up task slot.
+6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
+   [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
+   PostgreSQL, runs migrations, initializes a fresh world for the seed (plus
+   optional demo profile), clears the stored snapshot and saves it. The
+   operator HTTP `POST /api/operator/world/reset` remains the in-process path
+   (requires `{"confirm":"RESET"}` and optional `seed`).
+
+## Game state, snapshots and bounded history
+
+`World` is the single source of truth: schema/revision/seed/RNG, clock and
+`WorldRules`, profiles, active session and speed, ledger, operator codes,
+contact definitions, bots, market, Vault, tape, inventory, MIB, venues,
+progression, world events, leagues, predictions, credit, office, offline
+reports, catch-up progress and catalog index. Snapshots use serde defaults so
+newer fields hydrate older snapshots; server bootstrap hydrates legacy market
+anchors and content-derived definitions.
+
+Bounded structures keep snapshot size and tick scans predictable (windows are
+sized in `data/content/config.json` or module constants): Global Tape retention
+(5 000 entries), candles (500 tick candles per SKU), recent trades (100 per
+SKU), terminal market order history (1 000), ledger tail (5 000), per-profile
+journal (200)/notifications (100)/story (500)/contact messages (50 per
+contact)/progression history (1 000), bounded lockers/rules (max 12/20),
+watchlist seen-promo history (active + 64), price/vault history windows,
+regime/index history (600 points), whale alerts (200), float estimates (120),
+rivals/challenges/messages, prediction price/tape history, quiet ledger and
+leaks, lot bid history and offline reports (latest per profile). `World` holds
+no cached absolute timestamps that cannot be reconstructed across restarts;
+the server persists volatile clock/session/heartbeat changes via a snapshot
+fingerprint even when the engine revision did not bump.
+
+Snapshot save/load and tick performance are measured in release mode by
+`crates/server/tests/perf.rs`; see `docs/BALANCE.md` for numbers and budgets.
+
+## Command flow (HTTP → engine → snapshot)
+
+1. Axum extracts path/query/JSON (`ApiJson`, 64 KiB body limit) and DTOs;
+   validation/shape failures return structured `ApiError` envelopes.
+2. Handlers resolve the active session from the signed `vault_session` cookie
+   (`session.rs` + `require_claims`/`verify_session`), then lock the world mutex
+   (`AppState::world`). Public reads do not lock mutably; optional-cookie reads
+   decode a valid active-session cookie for viewer fields.
+3. All mutations call an engine operation (for example `place_order`,
+   `execute_checkout`, `execute_quiet_indication`, `create_bundle_lot`,
+   `join_league`, `advance_ticks`). Engine operations validate before/trial
+   mutation so failures leave state untouched; successes return typed views or
+   summaries.
+4. The handler calls `AppState::persist_world()` (serialized by `save_lock` and
+   optimistic revision check), updates the last-saved revision/fingerprint and
+   broadcasts a public SSE event (`revision`/`session`/`notification`/`tick` or
+   catch-up events; quiet/private values never broadcast). Mutations return at
+   least `revision` plus their result; lists return `{ items, total, ... }`.
+5. Read models (`views.rs`, domain view modules in engine) compute derived
+   summaries (net worth, balances, summaries, catalog joins) without mutating
+   world state.
+
+### Sessions, clock and offline catch-up
+
+- `POST /api/session/select` enforces one active session; `replace: true`
+  ends the previous profile session first. Offline elapsed real time since the
+  last clock anchor is mapped to x1 ticks. Zero-tick/sub-tick catch-up is
+  synchronous; ≥1 tick uses deferred chunked catch-up: the response returns
+  immediately with `catching_up = true`/`offline_report_pending = true` and a
+  background Tokio task runs `World::advance_catchup_step(10)` chunks, yields
+  between chunks, broadcasts throttled `catchup_progress` (≤4 Hz), persists
+  checkpoints every 200 ticks, then finishes with `catchup_completed`,
+  `offline_report` ready and the profile's Offline Report. While catching up,
+  writable mutations and select/leave return `409 catching_up`; reads remain
+  available; the idle watchdog does not end a catching-up session.
+- The background clock ticker runs every 250 ms: while a session is active and
+  not catching up it advances `world_time_ms` by elapsed real time × speed via
+  `World::advance_online_to`, persists when tick boundaries crossed and emits
+  a throttled `tick` event. The idle watchdog runs every second and ends a
+  session after the configured inactivity window (30 s), returning speed to
+  x1. Speed presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always
+  x1. Catch-up parity with live x1 is covered by server/engine tests.
+- Graceful SIGINT/SIGTERM shutdown aborts background tasks, saves the final
+  snapshot when dirty and drains connections.
+
+## Engine tick pipeline and hook order
+
+`engine::sim::advance_ticks_with_context` processes crossed tick boundaries in
+a fixed order. Hooks are pure and idempotent per tick index; the world clock
+inside each tick is set to the tick boundary timestamp, then restored to the
+batch end. `advance_ticks` is used by the clock ticker, offline catch-up, the
+`/api/test/ticks` helper and the harness.
+
+For each history index `h` from 1 (oldest crossed tick) to `ticks`:
+
+1. **Calendar boundaries** — `run_boundaries(tick_end_ms)`: week boundary
+   (`on_week_boundary`, only when `last_week_index` changes; week is evaluated
+   before day, including league settlement ordering and Gazette publication)
+   and day boundary (`on_day_boundary`: daily resets, news/daily cycle, Armory
+   rotation checks, league snapshots, prediction schedules, macro expirations).
+2. **Venues** — `on_venues_tick(tick_end_ms)`: exchange/wanted offer expiry,
+   Quiet Desk expiry/decay/indications/leak ticks, Lot House auction/lot
+   expiry and settlement, venue actor hooks.
+3. **Bots** — `on_sim_bots_actions(tick_end_ms)`: lazily initializes the
+   finite-capital bot ecosystem on the first tick with a non-retired profile;
+   deterministic per-firm cadence/actions across archetypes (market makers,
+   flippers, snipers, collectors, whales, casual cohorts, unboxers/alchemists,
+   analysts), Armory activity, rival competition, venue hooks (Exchange, OTC,
+   Quiet, Lot House) and weekly budget accounting.
+4. **VAULT730** — `on_vault_tick(tick_end_ms)`: meta popularity/demand update,
+   smoothed intake targets, per-SKU/category intake state machine with
+   hysteresis/cooldown, promos/clearance, house reserve recap, quota pruning,
+   bounded provenance activation scan, and pending MIB reads (without
+   draining the buffer).
+5. **Credit** — `on_credit_tick(tick_end_ms)`: accrual, margin calls/grace,
+   forced liquidation, bad debt and collateral marks.
+6. **Market** — `on_market_tick(tick_end_ms)`: reference/FVM drift and mean
+   reversion, event shock hooks, MIB collection/drain and attention/capital
+   flow effects.
+7. **World events** — `on_world_events_tick(tick_end_ms)`: event director
+   scheduling/selection/macro state, active-event-kind synchronization (R10),
+   newsroom/Gazette/wires/rumors, rivals, analyst desk and league tick/settle
+   hooks.
+8. **Predictions** — `on_predictions_tick(tick_end_ms)`: ensure active markets
+   from templates, observe resolver inputs against snapshotted targets (R13),
+   close trading at close time, resolve once and settle payouts/solvency.
+9. **Regime/index/whale/watchlist/maintenance** — `on_sim_regime_tick`
+   (index, smoothed regime probabilities, whale footprint detection from
+   public fills only, float estimates), `on_sim_watchlist_tick` (price/promo
+   alerts), `on_sim_bots_maintenance` (periodic bankruptcy/entrant handling,
+   league bot snapshots/firm reports), `on_office_tick` (display cleanup).
+10. **Progression LAST** — `on_progression_tick(tick_end_ms)`: quests,
+    contacts/trust, campaign/path progress, achievements, Armory rotation and
+    XP/credit updates, armory redemption→theme FVM coupling (final fix wave).
+    Progression is deliberately last so every system's events/signals are
+    visible to quests and trust.
+
+The **Market Impact Bus (MIB)** collects typed signals (`TapePrint`,
+`SupplyChange`, `DemandSignal`, `CapitalFlow`, `AttentionSignal`, `LeakSignal`,
+`RumorSignal`, `ExternalFlow`, `ReputationSignal`) from all venues/Vault/bots;
+subscribers include valuation/reference/FVM, meta/intake, bots, newsroom,
+progression and SSE-facing revision events. Quiet Desk privacy invariant: quiet
+settlements never append public tape entries, never move public reference/FVM
+directly, and never broadcast SSE price data; deterministic QuietLeak records
+(R9) are the only path to public newsroom rumor/whale-watch/exposé output.
+
+### Matching, valuation and atomicity highlights
+
+- Market matching is price-time priority; incoming taker orders execute at
+  resting prices with partial fills, buyer pays order price, seller pays the
+  difficulty fee tier on gross, self-match of the same owner is skipped/forbidden.
+  Limit/market/iceberg/ladder/basket requests share escrow and validation
+  helpers; baskets execute legs sequentially.
+- Valuation uses integer cents/bps/micro only: catalog seed price, deterministic
+  daily drift/mean reversion, per-print tape impact bounded by notional/liquidity
+  weight/cap and venue weights, robust FVM target blending reference/market
+  top-of-book/Vault quote/attribute premium with per-tick movement bounds.
+- VAULT730 pricing derives retail sale and buyback quotes with a hard guard
+  `buyback <= sale × (1 − min_buyback_margin)` including active promos
+  (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota
+  and house treasury/reserve accounting.
+- Every public fill (Market, Vault retail/buyback, Exchange, Wanted, OTC, Bundle,
+  Auction, Liquidation) creates exactly one Global Tape print per SKU leg and a
+  TapePrint MIB signal; Quiet Desk is private and off-tape.
+
+## Rulings and architecture decisions
+
+The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
+
+- **R1 (§0.3)**: Modular monolith — one `api` container hosts Axum plus the
+  in-process engine behind a Tokio mutex; `engine` remains a pure crate with no
+  HTTP/DB dependencies so a later process split is mechanical. PostgreSQL 18
+  JSONB snapshot + single service (no TimescaleDB/Valkey). REST + SSE instead of
+  WebSocket. Curated launch catalog (~120–160 base items, 1 233 SKUs) with
+  cached images.
+- **R2**: Task 5 owns inventory instance/stack primitives, escrow and locks;
+  Task 6 extends with lockers/containers/trade-up/stickers/provenance without
+  breaking contracts.
+- **R3**: Contact trust gating reads world contacts state/config thresholds
+  (Tasks 6/7 helper; Task 8 full semantics); tests may prime direct state.
+- **R4**: Net Worth and League Score include credit liabilities; loan
+  disbursement is internal (not external inflow); Task 9 league hooks accept
+  final net worth; Task 11 runs the integration tests.
+- **R5**: Task 16 may add minimal Journal/Screener endpoints with tests/docs;
+  no economic rules client-side.
+- **R6**: Controller owns pushes, Coolify deployment and final verification;
+  Task 18 prepares production manifests/docs/smoke.
+- **R7**: 5 extra quest objective kinds (`place_orders`, `read_article`,
+  `witness_event`, `complete_quests`, `acquire_item`) accepted; all 29 kinds
+  are implemented/validated.
+- **R8**: Watchlist state/endpoints owned by Task 6, consumed by UI/alerts.
+- **R9**: QuietLeak record + RumorSignal/LeakSignal hook is the leak output
+  until Task 9 wires newsroom rendering (now consumed).
+- **R10**: Task 8 active world-event-kinds hook is populated by Task 9 event
+  director for quest `event_kinds` filters.
+- **R11**: Performance targets measured in release mode and documented;
+  vault tick orchestration preserves Task 6 per-tick semantics (no silent
+  throttling). See `docs/BALANCE.md`.
+- **R12**: Bot actors are unified with Task 7 seeded partner/venue accounts so
+  hooks and bot wallets/inventory share finite-capital state.
+- **R13**: Prediction resolver targets are snapshotted at market creation and
+  settled against the snapshot plus real simulation `RegimeState` / house-backed
+  solvency; no look-ahead or virtual bankroll.
+
+### Other implementation invariants
+
+- One world, one active session; offline time at x1 equals online x1 replay
+  (same seed/commands/time) apart from session/catch-up metadata.
+- All money/odds/percentages are integer cents/bps/micro; no floating point in
+  economic rules. No `unwrap()`/`expect()` on request paths; structured errors
+  only; JSON body limit 64 KiB; secrets from env only.
+- Quiet Ledger privacy is enforced at state + API + SSE layers: no public
+  tape, newsroom, SSE or other-profile endpoint may expose quiet trades,
+  private top-ups or balances. Operator legacy endpoints exist for aggregate
+  audit/cancel only.
+- Deterministic seeded RNG with stream separation per domain; tick hooks are
+  idempotent per tick index; snapshot schema uses serde defaults/hydration.
+- Static media served only from an allowlist of catalog image filenames plus
+  `placeholder-item.svg`, with path traversal rejection and long cache headers.
+
+## Testing, tooling and operations
+
+- Rust tests live next to modules (`#[cfg(test)]`) and in crate integration
+  suites: `crates/engine/tests/*` (per-system flows, invariants, riskless-loop
+  and simulation checks), `crates/server/tests/*` (HTTP integration per domain,
+  operator/persistence/SSE, Task 12 journeys, docs route inventory, ignored
+  release perf benchmark) and `crates/persistence/tests`.
+- Task 12 integration evidence: four HTTP journey suites
+  (`api_journey_core.rs`, `api_journey_venues.rs`,
+  `api_journey_progression_world.rs`, `api_journey_special.rs`) exercise the
+  complete flow from bootstrap/profile/session through every system to
+  operator retire/reset, structured 401/403/409 errors, Quiet privacy and
+  non-negative balances. `api_docs_inventory.rs` enforces that every registered
+  route has method/path/auth documentation in `docs/API.md`.
+- Non-production test helpers under `/api/test/*` are registered only with
+  `TEST_HELPERS=1`; see `docs/API.md` for the full contract and examples.
+- `vault730-importer harness --data-dir data` runs scripted profiles + bots
+  across all difficulties without HTTP and prints balance metrics (short CI
+  mode = 1 game day per difficulty; `--long` = 14 days; `--days N` override).
+  The harness asserts non-negative balances, bot budgets, Vault buyback guard
+  invariants and Quiet off-tape privacy, and stress scenarios measure
+  accumulation impact and Vault flood intake states. See `docs/BALANCE.md`.
+- CI/Makefile: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `cargo test --workspace`, `importer validate`,
+  `importer validate-content`, deterministic `gen-content` diff, short harness
+  suite, route inventory test (within server tests), web checks and `docker
+  compose config -q`. Release commands for perf/harness are documented in
+  `README.md` and `docs/BALANCE.md`.
+- Deployment topology: `compose.yaml` runs `api` (Rust multi-stage, non-root,
+  `/data` read-only mount, healthcheck `/api/health`) + `db` (PostgreSQL 18
+  alpine, persisted `pgdata`, loopback-only host port for local dev) + `web`
+  (Caddy serving SPA and proxying `/api/*`, `/events`, `/images/*`). Coolify
+  routes only the web container on `market.local` (Task 18 owns production
+  deployment/smoke).

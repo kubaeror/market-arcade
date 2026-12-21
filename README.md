@@ -1,90 +1,77 @@
 # VAULT730
 
-A private, singleplayer economy sandbox in the browser: you trade real CS2
-skins, stickers, cases and capsules across two platforms with separate prices
-and separate wallets — the **Market** (an order-book exchange) and
-**VAULT730** (a storefront with stock, buyback, promos and a cart). All game
-logic runs on the backend in Rust; the browser only renders what the engine
-says. The world ticks every 5 game minutes, 24/7 — even while you are away —
-and can be sped up (x1–x1000) while you are online.
+A private, singleplayer economy sandbox in the browser: trade real CS2 skins,
+stickers, cases and capsules across two platforms with separate prices and
+separate wallets — the **Market** (an order-book exchange) and **VAULT730** (a
+storefront with stock, buyback, promos and a cart). All game logic runs on the
+backend in Rust; the browser only renders what the engine says. The world ticks
+every 5 game minutes, 24/7 — even while you are away — and can be sped up
+(x1–x1000) while you are online.
 
-> **Simulation only.** Every price, print, balance and odds value is
-> simulated. No real money, no real trades, no Steam integration.
+> **Simulation only.** Every price, print, balance and odds value is simulated.
+> No real money, no real trades, no Steam integration.
 
 ## Status
 
-Tasks 1–4 are complete: the monorepo builds, tests and boots with the target
-container topology; the curated VAULT730 catalog is committed under
-`data/` (153 real CS2 base items, 1,233 SKUs including wear/edition variants,
-14 containers with explicit 10,000-bps drop tables, cached images and
-`docs/CATALOG.md`); the full content data pack is committed under
-`data/content/` (config, 12 contacts, 271 quest definitions, events/news/
-titles/predictions/rivals, office catalog, 28 named firms; `docs/CONTENT.md`);
-and the Task 4 API is live: PostgreSQL JSONB world snapshot persistence,
-bootstrap/profile/session/speed/code/operator routes, SSE `/api/events`,
-signed `vault_session` cookie, single active session with offline x1 catch-up
-and idle watchdog, virtual clock ticker hook, and safe `/images/{file}` media.
-See `docs/API.md` for every route and error code. The web app still shows a
-branded placeholder built on the design tokens; Trading/game screens arrive
-in later tasks.
+The **backend is complete for v1 (Tasks 1–12)** and the frontend integration
+(Tasks 13–17) is next; `web/` currently still shows the branded design-token
+placeholder. Backend capabilities:
 
-### Catalog tooling
+- Curated real CS2 launch catalog under `data/` (153 base items, 1,233 SKUs,
+  14 containers with explicit 10,000-bps drop tables, cached images) and the
+  full content data pack (config anchors, 12 contacts / 60 perks, 271 quest
+  definitions, events/news/titles/predictions/rivals, office catalog, 28 named
+  firms) — see `docs/CATALOG.md` and `docs/CONTENT.md`.
+- Deterministic Rust engine (`crates/engine`): Market order book with
+  limit/market/iceberg/ladder/basket orders, escrow, locks, fees, Global Tape,
+  candles, valuation/FVM and the Market Impact Bus; VAULT730 storefront with
+  dynamic pricing, intake states, quotas, promos, house treasury, cart checkout
+  and buyback; inventory instances/stacks, lockers, moves, auto-file rules and
+  watchlist; containers/keys, 10→1 and 5-Covert trade-ups, sticker craft,
+  pedigree/certification; Exchange/OTC/Wanted/Quiet Desk/Lot House (bundles,
+  auctions, liquidation); contacts, campaign/quests/paths/jobs/Armory; world
+  events/macro/newsroom/Gazette/wires/rivals/analyst/leagues; Predictions
+  (integer CPMM), Credit/Lombard and cosmetic Office; finite-capital bots,
+  regimes/index/whale watch, exact x1 offline catch-up and Offline Report.
+- Server (`crates/server`): Axum REST + SSE at `/api/events`, signed HttpOnly
+  `vault_session` cookie sessions with single active session and idle watchdog,
+  deferred chunked catch-up, operator Bearer endpoints under `/api/operator/*`,
+  read-only allowlisted `/images/*` media, structured error envelopes,
+  PostgreSQL JSONB snapshot store (or in-memory store when no DB), CLI admin
+  helpers (`serve`, `migrate`, `reset`), `/api/health` + `/api/bootstrap` data
+  version/count reporting, and non-production `/api/test/*` helpers gated by
+  `TEST_HELPERS=1`.
+- Tooling: `importer validate`, `validate-content`, deterministic `gen-content`,
+  catalog importer, and the headless balance harness (`harness`, `--long`).
+- Documentation: [`docs/API.md`](docs/API.md) (every route, auth, error index,
+  SSE reference, test helpers, idempotency/atomicity), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+  [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
+  [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md).
 
-```sh
-# Validate the committed catalog schema, references, odds and images
-cargo run -p importer -- validate --data-dir data
-make validate-catalog
+## Architecture (summary of the §0.3 rulings and R1–R13)
 
-# Rebuild data/catalog.json, data/images/ and docs/CATALOG.md
-# (network is used only by this developer tool, never at runtime)
-cargo run -p importer -- import-catalog --data-dir data --docs-dir docs
-cargo run -p importer -- import-catalog --source-dir /path/to/csgo-api/en --offline
-```
-
-`import-catalog` consumes the seven ByMykel/CSGO-API English datasets
-(`skins.json`, `skins_not_grouped.json`, `stickers.json`, `crates.json`,
-`keys.json`, `collectibles.json`, `collections.json`), applies the curated
-launch selection in `crates/importer/src/selection.rs`, computes deterministic
-integer-cent seed prices, downloads/verifies images (falling back to an
-original SVG placeholder), and writes the docs. See `docs/CATALOG.md` for the
-exact JSON schema, counts, odds policy, pricing heuristics and validation
-invariants.
-
-### Content data pack
-
-```sh
-# Validate the committed content pack (config/contacts/quests/events/office/firms)
-cargo run -p importer -- validate-content --data-dir data
-make validate-content
-
-# Regenerate data/content/*.json deterministically (validates before writing)
-make gen-content
-```
-
-See `docs/CONTENT.md` for the full schema, vocabularies (objective/reward/
-effect kinds, event kinds, perk feature tags) and the engine requirements
-Tasks 8–10 must implement.
-
-## Architecture (summary of the §0.3 rulings)
-
-- **Modular monolith:** one `api` container hosts the Axum server and the
+- **Modular monolith (R1):** one `api` container hosts the Axum server and the
   in-process engine behind a Tokio mutex. `crates/engine` stays a pure crate
-  with no HTTP/DB dependencies, so a later process split is mechanical.
-- **PostgreSQL 18 snapshot store:** one Postgres service, no TimescaleDB, no
-  Valkey. The world is persisted as a versioned JSONB snapshot.
-- **REST + SSE:** `POST`-style mutations plus `/api/events` (SSE) carrying
-  revision/notification/session events; the client refreshes through TanStack
-  Query and polls `/api/world/status` while catching up.
-- **Rust workspace:** `domain` (pure types/config/schemas, zero I/O), `engine` (pure
-  deterministic game systems), `persistence` (Postgres snapshot store and
-  migrations), `server` (Axum REST + SSE, sessions, operator endpoints),
-  `importer` (catalog/content tooling). The frontend is `web/` (React 19 +
-  TypeScript + Vite + Tailwind CSS v4).
+  with no HTTP/DB/file I/O, so a later process split is mechanical.
+- **PostgreSQL 18 JSONB snapshot store:** one Postgres service, no TimescaleDB,
+  no Valkey. The world is persisted as a versioned JSONB snapshot with
+  optimistic revision checks and migrations via SQLx; bounded history windows
+  keep snapshots compact.
+- **REST + SSE:** REST mutations/queries plus SSE `/api/events` carrying
+  revision/tick/session/notification/catch-up events; clients refresh through
+  TanStack Query and poll `/api/world/status` while catching up.
+- **Rust workspace:** `domain` (pure types/config/schemas, zero I/O), `engine`
+  (pure deterministic game systems), `persistence` (Postgres snapshot store and
+  migrations), `server` (Axum REST/SSE, sessions, operator CLI, test helpers),
+  `importer` (catalog/content tooling, validators, balance harness). Frontend
+  is `web/` (React 19 + TypeScript + Vite + Tailwind CSS v4).
+- Full decision record: `docs/ARCHITECTURE.md` and the implementation plan
+  §0.1–0.3 / SDD ledger R1–R13.
 
 ## Prerequisites
 
 - Rust stable (1.98+, edition 2024)
-- Node 26 + npm 11
+- Node 26 + npm 11 (for `web/`)
 - Docker (Compose v2) for the container stack; optional for pure Rust/web dev
   except `make dev-db`
 
@@ -92,11 +79,10 @@ Tasks 8–10 must implement.
 
 ```sh
 # 1. Postgres only, published on loopback 127.0.0.1:5432 for step 2
-#    (never exposed publicly — Coolify/Traefik does not route it)
 make dev-db
 
-# 2. Rust API on localhost:8080 (RUST_LOG=debug, talks to localhost:5432;
-#    sets local-dev OPERATOR_KEY/SESSION_SECRET/DATA_DIR defaults via Makefile)
+# 2. Rust API on localhost:8080 (talks to localhost:5432; sets local-dev
+#    OPERATOR_KEY/SESSION_SECRET/DATA_DIR defaults via Makefile)
 make dev-api
 
 # 3. Vite dev server on localhost:5173 (/api and /images proxied to :8080)
@@ -112,13 +98,82 @@ make logs      # follow all services
 make down
 ```
 
-Verification:
+A clean database auto-initializes a new world at startup using `WORLD_SEED`
+(or a random seed when unset).
+
+### Server CLI / admin helpers
+
+The `vault730-server` binary is a thin CLI around the Axum server:
 
 ```sh
-make test      # cargo test --workspace + importer validate + npm test (Vitest)
-make lint      # cargo fmt --check + clippy -D warnings + typecheck + oxlint
-make build     # release build of workspace + web bundle
+# Default (also `serve`): run the HTTP API. Reads the same env vars as compose.
+cargo run -p server
+
+# Apply pending SQL migrations to DATABASE_URL.
+cargo run -p server -- migrate [--database-url postgres://...]
+
+# Clear the stored snapshot and initialize a fresh world (PostgreSQL target).
+# Requires --confirm RESET; optional deterministic seed and demo profile.
+cargo run -p server -- reset --confirm RESET --seed 730 --data-dir data \
+  [--demo-profile "Demo Trader" --difficulty standard]
 ```
+
+The operator HTTP routes remain available for runtime admin:
+`POST /api/operator/world/reset` (body `{"confirm":"RESET","seed":...}`),
+code create/list/revoke, profile list/retire, Quiet aggregate summary and
+operator lot cancel. Operator routes require `Authorization: Bearer
+<OPERATOR_KEY>`.
+
+### Test helpers (non-production)
+
+For frontend E2E tests (Task 17) and integration tests, start the API with
+env `TEST_HELPERS=1` to enable `/api/test/*` routes; when unset/0 every
+`/api/test/*` path is a standard `404 not_found` and no handlers are
+registered. Never enable in production. Helpers: `GET /api/test/status`,
+`POST /api/test/funds`, `/api/test/items`, `/api/test/ticks`,
+`/api/test/contacts`, `/api/test/events`, `/api/test/armory`,
+`/api/test/fast-forward` (backdates the clock for offline catch-up tests).
+Full request/response contracts and examples are in `docs/API.md`.
+
+## Verification and data tooling
+
+```sh
+# Workspace format, clippy (-D warnings), tests, validators, short harness, web tests
+make test
+make lint
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Catalog/content validation and deterministic generation check
+cargo run --locked -p importer -- validate --data-dir data
+cargo run --locked -p importer -- validate-content --data-dir data
+make gen-content-check          # regenerates and asserts no diff in data/content
+
+# Headless balance harness (no HTTP): scripted profiles + bots, metrics, invariants
+make harness                    # short CI suite: 1 game day per difficulty
+make harness-long               # release: 2 simulated weeks per difficulty
+cargo run -p importer -- harness --data-dir data [--long] [--days N]
+
+# Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
+make perf
+
+# Compose checks
+docker compose config -q
+docker compose up --build -d && curl -fsS localhost:8080/api/health && docker compose down
+```
+
+Task 12 integration evidence lives in `crates/server/tests`:
+`api_journey_core.rs`, `api_journey_venues.rs`,
+`api_journey_progression_world.rs`, `api_journey_special.rs` (full HTTP
+journeys across every system, envelopes, 401/403/409 errors, Quiet privacy,
+non-negative balances), `api_docs_inventory.rs` (every registered route is
+documented in `docs/API.md`), and `perf.rs` (ignored release benchmark).
+`crates/engine/tests/riskless_loops.rs` covers targeted no-arbitrage loops
+(promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
+prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
+tests, `validate`, `validate-content`, `gen-content` determinism diff, the
+short harness, web checks and `docker compose config -q`.
 
 ## Environment variables
 
@@ -132,6 +187,7 @@ production values (secrets) live in Coolify, never in git.
 | `SESSION_SECRET` | api     | HMAC key for the signed `vault_session` cookie     |
 | `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
 | `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
+| `TEST_HELPERS`   | api     | Non-production: exactly `1` registers `/api/test/*` helpers (default disabled) |
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
@@ -140,19 +196,18 @@ production values (secrets) live in Coolify, never in git.
 
 ```
 crates/domain        Pure types, JSON parsing, catalog/content schemas (zero I/O)
-crates/engine        Deterministic game systems (no HTTP/DB)
-crates/persistence   Postgres snapshot store, migrations
-crates/server        Axum REST + SSE transport, sessions
-crates/importer      Catalog/content CLI: import-catalog, image cache, validator, docs generator
-crates/importer/src/builder/...  Curated item/SKU/drop-table builders
-crates/importer/tests/           Builder, image, drop-table and negative validator tests
-web/                 React 19 + TypeScript + Vite + Tailwind v4
-data/                Committed catalog.json + images/ + content/ (Task 3 content JSON)
-docs/                API.md, CATALOG.md, CONTENT.md (grow per task)
+crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
+crates/persistence   Postgres snapshot store, migrations, in-memory store
+crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CLI, test helpers
+crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
+web/                 React 19 + TypeScript + Vite + Tailwind v4 (placeholder until Tasks 13–17)
+data/                Committed catalog.json + images/ + content/ JSON
+docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md
 compose.yaml         api + db + web topology
 Caddyfile            Edge proxy: SPA, /api/*, /events, /images/*
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
+.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web, compose)
 ```
 
 ## Deployment intent
@@ -160,8 +215,8 @@ web/Dockerfile       web build + Caddy serve
 Single Docker Compose resource on the existing Coolify host (Traefik 3.8),
 domain `market.local`: only the `web` container is public; Traefik routes the
 domain to its port 80 with TLS. `api` and `db` stay on the internal network;
-`pgdata` is the persistent database volume. Restore/backup and production
-deployment are automated in Task 18.
+`pgdata` is the persistent database volume. Production deployment, backups and
+post-deploy smoke are handled in Task 18.
 
 ## Data and attribution
 

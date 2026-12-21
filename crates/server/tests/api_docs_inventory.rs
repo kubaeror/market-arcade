@@ -1,0 +1,165 @@
+//! Route-inventory documentation check: every Axum route registered in
+//! `app.rs` / `routes/*.rs` must appear in the `docs/API.md` endpoint index
+//! with its method, path and auth class.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repo root")
+}
+
+struct Route {
+    method: String,
+    path: String,
+}
+
+fn find_closing_paren(source: &str, open_index: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut depth = 0usize;
+    let mut index = open_index;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    source.len()
+}
+
+fn extract_routes(source: &str, out: &mut Vec<Route>) {
+    let mut cursor = 0usize;
+    while let Some(relative) = source[cursor..].find(".route(") {
+        let call_start = cursor + relative + ".route(".len();
+        let call_end = find_closing_paren(source, call_start - 1);
+        let call = &source[call_start..call_end];
+        let Some(first_quote) = call.find('"') else {
+            cursor = call_end;
+            continue;
+        };
+        let rest = &call[first_quote + 1..];
+        let Some(second_quote) = rest.find('"') else {
+            cursor = call_end;
+            continue;
+        };
+        let raw_path = &rest[..second_quote];
+        let full_path = if raw_path.starts_with("/images") || raw_path.starts_with("/api") {
+            raw_path.to_string()
+        } else {
+            format!("/api{raw_path}")
+        };
+        let methods_part = &rest[second_quote + 1..];
+        let bytes = methods_part.as_bytes();
+        let mut index = 0usize;
+        while index < bytes.len() {
+            let rest_slice = &methods_part[index..];
+            let mut matched = None;
+            for method in ["get", "post", "put", "delete", "patch"] {
+                let needle = format!("{method}(");
+                if rest_slice.starts_with(&needle) {
+                    matched = Some((method, needle.len()));
+                    break;
+                }
+            }
+            if let Some((method, len)) = matched {
+                out.push(Route {
+                    method: method.to_uppercase(),
+                    path: full_path.clone(),
+                });
+                index += len;
+            } else {
+                index += 1;
+            }
+        }
+        cursor = call_end;
+    }
+}
+
+fn collect_route_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = vec![root.join("crates/server/src/app.rs")];
+    let routes_dir = root.join("crates/server/src/routes");
+    let mut entries: Vec<PathBuf> = fs::read_dir(&routes_dir)
+        .expect("routes dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    entries.sort();
+    files.extend(entries);
+    files
+}
+
+#[test]
+fn every_registered_route_is_documented_with_method_path_and_auth() {
+    let root = repo_root();
+    let mut routes = Vec::new();
+    for file in collect_route_files(&root) {
+        let source = fs::read_to_string(&file).expect("route source");
+        extract_routes(&source, &mut routes);
+    }
+    assert!(
+        routes.len() >= 180,
+        "expected full route inventory, found {}",
+        routes.len()
+    );
+    let docs = fs::read_to_string(root.join("docs/API.md")).expect("docs/API.md");
+    let mut missing = Vec::new();
+    let mut seen = BTreeSet::new();
+    for route in &routes {
+        let key = (route.method.clone(), route.path.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let row_prefix = format!("| `{}` | `{}` |", route.method, route.path);
+        if !docs.contains(&row_prefix) {
+            missing.push(format!("{} {}", route.method, route.path));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "routes missing from docs/API.md endpoint index: {missing:?}"
+    );
+    // Core documentation sections required by the API completeness pass.
+    for heading in [
+        "## Route inventory index",
+        "## Error code index",
+        "### Idempotency, atomicity and optimistic concurrency",
+        "## Server-Sent Events",
+        "## Test helpers (non-production, `TEST_HELPERS=1`)",
+    ] {
+        assert!(
+            docs.contains(heading),
+            "docs/API.md missing section {heading}"
+        );
+    }
+    for code in [
+        "invalid_request",
+        "vault_checkout_conflict",
+        "quiet_cooling_off",
+        "catching_up",
+        "prediction_cap_exceeded",
+        "ltv_exceeded",
+        "unauthorized",
+        "forbidden",
+        "profile_not_found",
+    ] {
+        assert!(
+            docs.contains(&format!("`{code}`")),
+            "docs/API.md error index missing {code}"
+        );
+    }
+    assert!(docs.contains("`catchup_progress`"));
+    assert!(docs.contains("`offline_report`"));
+    assert!(docs.contains("/api/test/fast-forward"));
+}

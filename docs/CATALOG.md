@@ -1,5 +1,8 @@
 # VAULT730 Catalog (`data/catalog.json`)
 
+
+> Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+
 Real Counter-Strike 2 item names, rarities, images, container odds and deterministic seed prices
 for the curated VAULT730 launch catalog. Everything here is simulated game data for a private,
 non-commercial fan project with no affiliation to Valve or CS.MONEY.

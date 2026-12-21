@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test lint build up down logs validate-catalog validate-content gen-content
+.PHONY: dev-db dev-api dev-web test lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -24,19 +24,36 @@ test:
 	cargo test --workspace
 	cargo run -p importer -- validate --data-dir data
 	cargo run -p importer -- validate-content --data-dir data
+	cargo run -p importer -- harness --data-dir data
 	npm --prefix web test -- --run
 
 # Validate the committed catalog JSON and cached images.
 validate-catalog:
-	cargo run -p importer -- validate --data-dir data
+	cargo run --locked -p importer -- validate --data-dir data
 
 # Validate the committed content data pack against the catalog.
 validate-content:
-	cargo run -p importer -- validate-content --data-dir data
+	cargo run --locked -p importer -- validate-content --data-dir data
 
 # Regenerate the deterministic content data pack (validates before writing).
 gen-content:
 	cargo run -p importer -- gen-content --data-dir data
+
+# Verify gen-content reproduces the committed data/content/*.json byte-for-byte.
+gen-content-check: gen-content
+	git diff --exit-code -- data/content
+
+# Headless balance harness (short CI suite: 1 game day per difficulty).
+harness:
+	cargo run -p importer -- harness --data-dir data
+
+# Long balance harness (2 simulated weeks per difficulty; use --release locally).
+harness-long:
+	cargo run --release -p importer -- harness --long --data-dir data
+
+# Release performance check: snapshot encode/decode, 7-day catch-up, x1000 day.
+perf:
+	cargo test --release -p server --test perf -- --ignored --nocapture
 
 # Format check, clippy with warnings as errors, frontend typecheck + lint.
 lint:

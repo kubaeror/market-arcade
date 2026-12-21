@@ -32,6 +32,12 @@ jobs:
         run: cargo run --locked -p importer -- validate --data-dir data
       - name: Validate content data
         run: cargo run --locked -p importer -- validate-content --data-dir data
+      - name: Content generation determinism
+        run: |
+          cargo run --locked -p importer -- gen-content --data-dir data
+          git diff --exit-code -- data/content
+      - name: Balance harness (short suite)
+        run: cargo run --locked -p importer -- harness --data-dir data
 
   web:
     name: Web (install, typecheck, test, build)

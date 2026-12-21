@@ -34,6 +34,8 @@ enum Command {
     GenContent(GenContentArgs),
     /// Validate data/catalog.json and data/content/*.json against all content invariants
     ValidateContent(ValidateContentArgs),
+    /// Run the headless balance harness (scripted profiles + bots, metrics)
+    Harness(HarnessArgs),
 }
 
 #[derive(Debug, Args)]
@@ -88,6 +90,19 @@ struct ValidateContentArgs {
     data_dir: PathBuf,
 }
 
+#[derive(Debug, Args)]
+struct HarnessArgs {
+    /// Data directory containing catalog.json and content/
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Run the long two-week scenario instead of the short CI one-day scenario
+    #[arg(long)]
+    long: bool,
+    /// Explicit simulated game-day override
+    #[arg(long)]
+    days: Option<u32>,
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
@@ -102,7 +117,17 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Validate(args) => run_validate_command(&args),
         Command::GenContent(args) => run_gen_content_command(&args),
         Command::ValidateContent(args) => run_validate_content_command(&args),
+        Command::Harness(args) => run_harness_command(&args),
     }
+}
+
+fn run_harness_command(args: &HarnessArgs) -> anyhow::Result<()> {
+    importer::harness::run_harness(&importer::harness::HarnessOptions {
+        data_dir: args.data_dir.clone(),
+        long: args.long,
+        days: args.days,
+    })?;
+    Ok(())
 }
 
 fn run_import_command(args: ImportCatalogArgs) -> anyhow::Result<()> {

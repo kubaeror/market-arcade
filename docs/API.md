@@ -69,6 +69,74 @@ this file with their own route sections.
   logging the key). `OPERATOR_KEY` and `SESSION_SECRET` are required env vars
   at process startup.
 
+#### Session lifecycle and auth/session flow
+
+1. `POST /api/profiles` creates a profile (no session may be active; otherwise
+   `409 session_active` with `error.active_profile`). Profiles are private: no
+   password/login exists and only the local single world is shared.
+2. `POST /api/session/select` starts the single active session. If another
+   profile is playing, `replace: true` is required (otherwise `409
+   session_active` with the active profile summary). Selection sets
+   `speed = default_speed` (x1), records `session_ended_at_ms = null`, computes
+   offline elapsed real time since the last clock anchor and either performs
+   zero/sub-tick catch-up synchronously or starts deferred chunked x1 catch-up
+   (`session.catching_up = true`, `offline_report_pending = true`). The response
+   sets the signed HttpOnly `vault_session` cookie.
+3. While a session is active, every writable route requires the cookie;
+   `POST /api/session/heartbeat` refreshes liveness (every 10 s expected).
+   `POST /api/world/speed` changes the allowed speed preset for the active
+   session only. The 30 s idle watchdog ends an idle session at x1 and records
+   `session_ended_at_ms`. While deferred `catching_up` is true, writable
+   mutations and concurrent select/leave return `409 catching_up`, while
+   read-only GETs stay available; progress is exposed by
+   `/api/world/status.catchup_progress` and SSE `catchup_progress` events.
+4. `POST /api/session/leave` ends the active session, advances the clock to
+   now, sets speed x1 and clears the cookie. A stale cookie then yields `409
+   no_active_session` (or `409 session_mismatch` for a different live session).
+5. Operator `POST /api/operator/profiles/{id}/retire` soft-deletes a profile,
+   ends its session if active, cancels escrow/orders, keeps history under the
+   stable id and frees the display name. `POST /api/operator/world/reset`
+   requires `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
+6. Restart recovery: startup loads the persisted snapshot, clears any
+   persisted active session, advances elapsed real time offline at x1 (exact
+   catch-up pipeline) and saves the recovered snapshot.
+
+### Idempotency, atomicity and optimistic concurrency
+
+- **Mutation persistence:** engine operations apply to a cloned/trial state or
+  validate before mutating so failed commands leave balances, inventory,
+  escrow, orders and tape unchanged; HTTP handlers persist the snapshot after
+  each successful mutation and return the new `revision`. Tick-boundary
+  persistence and shutdown recovery are serialized by a save lock; the
+  PostgreSQL snapshot store enforces `stored_revision < new_revision`
+  (optimistic concurrency) and rejects stale writes.
+- **No client-supplied idempotency keys:** duplicate HTTP retries of a
+  creating mutation (order, offer, ad, quest reward, code redemption) are
+  distinct commands unless the domain explicitly guards them. Domain guards
+  are: code redemption per-profile/limit/revoked checks, quest claim/choice
+  once per cycle, armory credits/pass slots and redemption limits, challenge
+  claim once, retire once, league join once, certification once per instance,
+  and collection endpoints that require an existing pending/open state
+  (`offer_not_pending`, `quiet_deal_not_pending`, `order_not_open`,
+  `wanted_ad_closed`, `lot_not_open`).
+- **Atomicity inside a command:** Market order placement matches/fills and
+  rests escrow atomically; Vault checkout revalidates all lines and returns
+  `409 vault_checkout_conflict` with `changed_lines`/`new_total_cents` without
+  partial charge unless `accept_changed: true`; buyback and basket legs follow
+  documented per-command scopes (baskets are sequential, not cross-SKU
+  atomic); Exchange/Wanted/OTC/Quiet/Lot settlements move cash and items only
+  after validation; credit borrow/repay/collateral mutations roll back on
+  failure; predictions trade fees/pool/position updates are atomic.
+- **Locking:** trade purchase locks (30 game minutes × active trade-lock
+  multiplier), reward/container/trade-up/Armory locks (6 game hours ×
+  multiplier), collateral locks, escrow and Quiet escrow are enforced
+  consistently across all venues. Items/cash locked or escrowed cannot be
+  double-spent; expired offers/blocks release escrow on expiry or tick.
+- **Read purity:** GET endpoints are read-only (including lazy repairs that do
+  not bump revision except documented provenance activation); they never
+  mutate economic state. Deferred catch-up progress is reported through
+  `GET /api/world/status`; clients should poll it while `catching_up` is true.
+
 ### Shared summary shapes
 
 `SessionInfo` (embedded in status/bootstrap/select/heartbeat responses):
@@ -105,21 +173,268 @@ this file with their own route sections.
 (speed returns to x1, `session_ended_at_ms` is recorded); heartbeats are
 expected every 10 s.
 
+## Route inventory index
+
+Every route registered by the Axum router (`crates/server/src/app.rs` plus
+`crates/server/src/routes/*.rs`) appears below with its method, path, auth
+requirement and handler. Detailed request/response/error contracts follow in
+the per-domain sections. Auth legend: **public** = no cookie required;
+**optional cookie** = public, but a valid active-session cookie adds viewer
+fields (own-order markers, quota, profile-specific state); **session cookie**
+= active `vault_session` required (missing/tampered → `401 unauthorized`,
+stale/closed → `409 no_active_session`/`session_mismatch`); **Bearer operator**
+= constant-time `Authorization: Bearer <OPERATOR_KEY>`; **TEST_HELPERS=1** =
+non-production route registered only when the server starts with that env
+variable (otherwise `404 not_found`).
+
+| Method | Path | Auth | Handler |
+| --- | --- | --- | --- |
+| `GET` | `/api/analyst/consensus` | public | `consensus` |
+| `GET` | `/api/analyst/sentiment` | public | `sentiment` |
+| `GET` | `/api/armory` | optional cookie | `status` |
+| `GET` | `/api/armory/challenges` | optional cookie | `challenges` |
+| `GET` | `/api/armory/history` | optional cookie | `history` |
+| `GET` | `/api/armory/offers` | optional cookie | `offers` |
+| `POST` | `/api/armory/offers/{id}/redeem` | session cookie | `redeem` |
+| `GET` | `/api/armory/passes` | optional cookie | `passes` |
+| `POST` | `/api/armory/passes` | session cookie | `buy_pass` |
+| `GET` | `/api/armory/rotation` | public | `rotation` |
+| `GET` | `/api/bootstrap` | public | `routes::world::bootstrap` |
+| `GET` | `/api/calendar` | public | `calendar` |
+| `POST` | `/api/certify/execute` | session cookie | `certify_execute` |
+| `POST` | `/api/certify/preview` | session cookie | `certify_preview` |
+| `GET` | `/api/challenges` | optional cookie | `list_challenges` |
+| `POST` | `/api/challenges/offer` | session cookie | `offer_challenge` |
+| `POST` | `/api/challenges/{id}/accept` | session cookie | `accept_challenge` |
+| `POST` | `/api/challenges/{id}/claim` | session cookie | `claim_challenge` |
+| `POST` | `/api/challenges/{id}/decline` | session cookie | `decline_challenge` |
+| `POST` | `/api/codes/redeem` | session cookie | `routes::codes::redeem_code` |
+| `GET` | `/api/contacts` | public | `list_contacts` |
+| `GET` | `/api/contacts/{id}` | public | `contact_detail` |
+| `POST` | `/api/contacts/{id}/messages/{message_id}/read` | session cookie | `mark_message_read` |
+| `POST` | `/api/containers/open` | session cookie | `containers_open` |
+| `POST` | `/api/containers/preview` | session cookie | `containers_preview` |
+| `POST` | `/api/contracts/{id}/accept` | session cookie | `accept_quest` |
+| `GET` | `/api/credit` | session cookie | `get_summary` |
+| `POST` | `/api/credit/borrow` | session cookie | `borrow` |
+| `GET` | `/api/credit/collateral` | session cookie | `get_collateral` |
+| `POST` | `/api/credit/collateral/add` | session cookie | `collateral_add` |
+| `POST` | `/api/credit/collateral/remove` | session cookie | `collateral_remove` |
+| `GET` | `/api/credit/history` | session cookie | `get_history` |
+| `GET` | `/api/credit/limit` | session cookie | `get_limit` |
+| `GET` | `/api/credit/loan` | session cookie | `get_loan` |
+| `POST` | `/api/credit/preview` | session cookie | `preview` |
+| `GET` | `/api/credit/rates` | public | `get_rates` |
+| `POST` | `/api/credit/repay` | session cookie | `repay` |
+| `GET` | `/api/events` | public | `crate::sse::events` |
+| `GET` | `/api/exchange/offers` | session cookie | `list_offers` |
+| `POST` | `/api/exchange/offers` | session cookie | `create_offer` |
+| `GET` | `/api/exchange/offers/{id}` | session cookie | `offer_detail` |
+| `POST` | `/api/exchange/offers/{id}/accept` | session cookie | `accept_offer` |
+| `POST` | `/api/exchange/offers/{id}/cancel` | session cookie | `cancel_offer` |
+| `POST` | `/api/exchange/offers/{id}/counter` | session cookie | `counter_offer` |
+| `POST` | `/api/exchange/offers/{id}/decline` | session cookie | `decline_offer` |
+| `GET` | `/api/exchange/partners` | public | `list_partners` |
+| `GET` | `/api/exchange/partners/{id}` | public | `partner_detail` |
+| `POST` | `/api/exchange/preview` | session cookie | `preview_offer` |
+| `GET` | `/api/float/{sku}` | public | `get_float` |
+| `GET` | `/api/gazette` | public | `list_gazette` |
+| `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
+| `GET` | `/api/health` | public | `routes::health::health` |
+| `GET` | `/api/inventory` | session cookie | `list::inventory` |
+| `GET` | `/api/inventory/groups` | session cookie | `list::inventory_groups` |
+| `POST` | `/api/inventory/lockers` | session cookie | `tools::create_locker` |
+| `PATCH` | `/api/inventory/lockers/{id}` | session cookie | `tools::update_locker` |
+| `DELETE` | `/api/inventory/lockers/{id}` | session cookie | `tools::delete_locker` |
+| `POST` | `/api/inventory/move` | session cookie | `tools::move_inventory` |
+| `GET` | `/api/inventory/rules` | session cookie | `tools::list_rules` |
+| `POST` | `/api/inventory/rules` | session cookie | `tools::create_rule` |
+| `POST` | `/api/inventory/rules/apply` | session cookie | `tools::apply_rules` |
+| `POST` | `/api/inventory/rules/reorder` | session cookie | `tools::reorder_rules` |
+| `DELETE` | `/api/inventory/rules/{id}` | session cookie | `tools::delete_rule` |
+| `PUT` | `/api/inventory/rules/{id}` | session cookie | `tools::update_rule` |
+| `POST` | `/api/inventory/watchlist` | session cookie | `watchlist::toggle_inventory_watchlist` |
+| `GET` | `/api/items/{instance_id}/pedigree` | session cookie | `pedigree` |
+| `POST` | `/api/items/{instance_id}/stickers/apply` | session cookie | `stickers_apply` |
+| `POST` | `/api/items/{instance_id}/stickers/preview` | session cookie | `stickers_preview` |
+| `POST` | `/api/jobs/{id}/accept` | session cookie | `accept_quest` |
+| `GET` | `/api/journal` | session cookie | `journal` |
+| `GET` | `/api/leaderboard` | public | `leaderboard` |
+| `GET` | `/api/league` | public | `get_league` |
+| `POST` | `/api/league/join` | session cookie | `join_league` |
+| `POST` | `/api/league/leave` | session cookie | `leave_league` |
+| `GET` | `/api/lots` | public | `list_lots` |
+| `POST` | `/api/lots/auctions` | session cookie | `create_auction` |
+| `POST` | `/api/lots/bundles` | session cookie | `create_bundle` |
+| `GET` | `/api/lots/my` | session cookie | `my_lots` |
+| `POST` | `/api/lots/preview` | session cookie | `preview_bundle` |
+| `GET` | `/api/lots/{id}` | public | `lot_detail` |
+| `POST` | `/api/lots/{id}/bids` | session cookie | `place_bid` |
+| `POST` | `/api/lots/{id}/buy-now` | session cookie | `buy_now` |
+| `POST` | `/api/lots/{id}/cancel` | session cookie | `cancel_lot` |
+| `POST` | `/api/lots/{id}/watch` | session cookie | `watch_lot` |
+| `POST` | `/api/market/baskets/execute` | session cookie | `advanced::execute_basket` |
+| `POST` | `/api/market/baskets/preview` | session cookie | `advanced::preview_basket` |
+| `GET` | `/api/market/items` | public | `read_list::list_items` |
+| `GET` | `/api/market/items/{sku}` | public | `read::item_detail` |
+| `GET` | `/api/market/items/{sku}/book` | public | `read::item_book` |
+| `GET` | `/api/market/items/{sku}/candles` | public | `read::item_candles` |
+| `GET` | `/api/market/items/{sku}/trades` | public | `read::item_trades` |
+| `POST` | `/api/market/ladders` | session cookie | `advanced::create_ladder` |
+| `POST` | `/api/market/ladders/preview` | session cookie | `advanced::preview_ladder` |
+| `DELETE` | `/api/market/ladders/{id}` | session cookie | `advanced::cancel_ladder` |
+| `GET` | `/api/market/orders` | session cookie | `orders::my_orders` |
+| `POST` | `/api/market/orders` | session cookie | `orders::place_order` |
+| `POST` | `/api/market/orders/preview` | session cookie | `orders::preview_order` |
+| `DELETE` | `/api/market/orders/{id}` | session cookie | `orders::cancel_order` |
+| `GET` | `/api/me` | session cookie | `routes::world::me` |
+| `GET` | `/api/news` | public | `list_news` |
+| `GET` | `/api/news/{id}` | public | `news_detail` |
+| `POST` | `/api/news/{id}/read` | session cookie | `mark_read` |
+| `GET` | `/api/office` | session cookie | `get_office` |
+| `PUT` | `/api/office/layout` | session cookie | `put_layout` |
+| `GET` | `/api/office/public/{profile_id}` | public | `public_office` |
+| `POST` | `/api/office/refresh-guestbook` | session cookie | `refresh_guestbook` |
+| `POST` | `/api/office/visit` | session cookie | `visit_office` |
+| `GET` | `/api/offline-report` | session cookie | `get_offline_report` |
+| `POST` | `/api/offline-report/ack` | session cookie | `ack_offline_report` |
+| `GET` | `/api/operator/codes` | Bearer operator | `list_codes` |
+| `POST` | `/api/operator/codes` | Bearer operator | `create_code` |
+| `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
+| `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
+| `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
+| `POST` | `/api/operator/profiles/{id}/retire` | Bearer operator | `retire_profile` |
+| `GET` | `/api/operator/quiet/summary` | Bearer operator | `crate::routes::quiet::operator_quiet_summary` |
+| `GET` | `/api/operator/world` | Bearer operator | `world_summary` |
+| `POST` | `/api/operator/world/reset` | Bearer operator | `reset_world` |
+| `GET` | `/api/otc/desks` | public | `list_desks` |
+| `POST` | `/api/otc/execute` | session cookie | `execute_otc` |
+| `GET` | `/api/otc/history` | session cookie | `otc_history` |
+| `POST` | `/api/otc/quote` | session cookie | `quote_otc` |
+| `GET` | `/api/paths` | optional cookie | `list_paths` |
+| `POST` | `/api/paths/declare` | session cookie | `declare_path` |
+| `GET` | `/api/predictions` | public | `list_markets` |
+| `GET` | `/api/predictions/positions` | session cookie | `my_positions` |
+| `POST` | `/api/predictions/trade` | session cookie | `execute_trade` |
+| `POST` | `/api/predictions/trade/preview` | session cookie | `preview_trade` |
+| `GET` | `/api/predictions/{id}` | public | `market_detail` |
+| `GET` | `/api/predictions/{id}/history` | public | `market_history` |
+| `GET` | `/api/profiles` | public | `routes::profiles::list_profiles` |
+| `POST` | `/api/profiles` | public | `routes::profiles::create_profile` |
+| `GET` | `/api/quests` | session cookie | `list_quests` |
+| `GET` | `/api/quests/{id}` | session cookie | `quest_detail` |
+| `POST` | `/api/quests/{id}/accept` | session cookie | `accept_quest` |
+| `POST` | `/api/quests/{id}/choice` | session cookie | `choose_quest` |
+| `POST` | `/api/quests/{id}/choose` | session cookie | `choose_quest` |
+| `POST` | `/api/quests/{id}/claim` | session cookie | `claim_quest` |
+| `POST` | `/api/quests/{id}/decline` | session cookie | `decline_quest` |
+| `POST` | `/api/quests/{id}/track` | session cookie | `track_quest` |
+| `GET` | `/api/quiet/deals` | session cookie | `deals` |
+| `GET` | `/api/quiet/deals/{id}` | session cookie | `deal_detail` |
+| `POST` | `/api/quiet/deals/{id}/accept` | session cookie | `accept_deal` |
+| `POST` | `/api/quiet/deals/{id}/cancel` | session cookie | `cancel_deal` |
+| `POST` | `/api/quiet/deals/{id}/counter` | session cookie | `counter_deal` |
+| `POST` | `/api/quiet/deals/{id}/decline` | session cookie | `decline_deal` |
+| `POST` | `/api/quiet/execute` | session cookie | `execute` |
+| `GET` | `/api/quiet/exposure` | session cookie | `exposure` |
+| `GET` | `/api/quiet/history` | session cookie | `history` |
+| `GET` | `/api/quiet/indications` | session cookie | `indications` |
+| `POST` | `/api/quiet/offers` | session cookie | `create_offer` |
+| `POST` | `/api/quiet/preview` | session cookie | `quote` |
+| `POST` | `/api/quiet/quote` | session cookie | `quote` |
+| `GET` | `/api/regime` | public | `get_regime` |
+| `GET` | `/api/rivals` | optional cookie | `list_rivals` |
+| `GET` | `/api/rivals/{firm_id}` | session cookie | `rival_profile` |
+| `POST` | `/api/rivals/{firm_id}/challenges` | session cookie | `offer_challenge_by_rival` |
+| `POST` | `/api/session/heartbeat` | session cookie | `routes::session::heartbeat` |
+| `POST` | `/api/session/leave` | session cookie | `routes::session::leave_session` |
+| `POST` | `/api/session/select` | public | `routes::session::select_session` |
+| `GET` | `/api/tape` | public | `tape::tape` |
+| `POST` | `/api/test/armory` | TEST_HELPERS=1 | `grant_armory_credits_route` |
+| `POST` | `/api/test/contacts` | TEST_HELPERS=1 | `set_contact` |
+| `POST` | `/api/test/events` | TEST_HELPERS=1 | `set_events` |
+| `POST` | `/api/test/fast-forward` | TEST_HELPERS=1 | `fast_forward` |
+| `POST` | `/api/test/funds` | TEST_HELPERS=1 | `grant_funds` |
+| `POST` | `/api/test/items` | TEST_HELPERS=1 | `grant_items` |
+| `GET` | `/api/test/status` | TEST_HELPERS=1 | `test_status` |
+| `POST` | `/api/test/ticks` | TEST_HELPERS=1 | `advance_ticks` |
+| `POST` | `/api/tradeups/execute` | session cookie | `tradeups_execute` |
+| `POST` | `/api/tradeups/preview` | session cookie | `tradeups_preview` |
+| `POST` | `/api/vault/buyback` | session cookie | `trade::buyback_execute` |
+| `POST` | `/api/vault/buyback/preview` | session cookie | `trade::buyback_preview` |
+| `POST` | `/api/vault/cart/revalidate` | session cookie | `trade::checkout_preview` |
+| `POST` | `/api/vault/checkout` | session cookie | `trade::checkout_execute` |
+| `POST` | `/api/vault/checkout/preview` | session cookie | `trade::checkout_preview` |
+| `GET` | `/api/vault/intake` | public | `read::intake` |
+| `GET` | `/api/vault/items` | public | `read::list_items` |
+| `GET` | `/api/vault/items/{sku}` | public | `read::item_detail` |
+| `GET` | `/api/vault/promos` | public | `read::promos` |
+| `GET` | `/api/wanted` | public | `list_ads` |
+| `POST` | `/api/wanted` | session cookie | `create_ad` |
+| `GET` | `/api/wanted/my` | session cookie | `my_ads` |
+| `GET` | `/api/wanted/{id}` | public | `ad_detail` |
+| `POST` | `/api/wanted/{id}/cancel` | session cookie | `cancel_ad` |
+| `POST` | `/api/wanted/{id}/fulfill` | session cookie | `fulfill_ad` |
+| `GET` | `/api/wanted/{id}/matches` | session cookie | `ad_matches` |
+| `GET` | `/api/watchlist` | session cookie | `watchlist::get_watchlist` |
+| `POST` | `/api/watchlist` | session cookie | `watchlist::toggle_watchlist` |
+| `DELETE` | `/api/watchlist/{sku}` | session cookie | `watchlist::remove_watchlist` |
+| `GET` | `/api/wires` | public | `list_wires` |
+| `POST` | `/api/world/speed` | session cookie | `routes::world::set_speed` |
+| `GET` | `/api/world/status` | public | `routes::world::world_status` |
+| `GET` | `/images/{file}` | public | `crate::media::serve_image` |
+
+## Error code index
+
+All non-2xx responses (including JSON extractor failures and unknown routes)
+use `{ "error": { "code", "message", ...extras } }`. Codes are stable
+snake_case identifiers. Extras such as `active_profile`, `required_cents`,
+`available_cents`, `item_id`, `unlock_at_ms`, `contact`, `required`, `current`,
+`max`, `scope`, `sku`, `changed_lines`, `new_total_cents`, `ltv_bps`,
+`max_ltv_bps`, `exposure` and `resume_below` are attached where documented in
+the domain sections. FastAPI-style validation is not used; malformed/missing
+JSON bodies return `400 invalid_request`, wrong `Content-Type` returns `415
+unsupported_media_type`, and bodies over 64 KiB return `413
+payload_too_large`.
+
+| HTTP | `error.code` values |
+| --- | --- |
+| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_ticks`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 401 Unauthorized | `unauthorized` |
+| 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
+| 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
+| 413 Payload Too Large | `payload_too_large` |
+| 415 Unsupported Media Type | `unsupported_media_type` |
+| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error`, `persistence_failed`, `snapshot_error` |
+
 ## Health
 
 ### `GET /api/health`
 
-Liveness plus database reachability. No auth.
+Liveness, database reachability and loaded data versions/counts. No auth.
 
 **200 OK**
 
 ```json
-{ "status": "ok", "version": "0.1.0", "database": "ok" }
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "database": "ok",
+  "catalog_version": "1.0.0",
+  "content_version": "1.0.0",
+  "catalog_counts": { "categories": 10, "rarities": 10, "collections": 18, "base_items": 153, "skus": 1233, "containers": 14 },
+  "content_counts": { "contacts": 12, "quests": 271, "titles": 26, "world_events": 10, "flash_events": 16, "macro_events": 5, "predictions": 6, "rival_challenges": 8, "firms": 28, "office_items": 30 }
+}
 ```
 
 `database` is `"ok"` when the last bounded `SELECT 1` probe succeeded and
 `"unavailable"` when no database is configured or the probe failed. `status`
-is `"ok"` while the process serves requests.
+is `"ok"` while the process serves requests. `catalog_version`,
+`content_version`, `catalog_counts` and `content_counts` mirror the loaded
+`DATA_DIR` files; `/api/bootstrap` exposes the same versions/counts with the
+public config subset.
 
 ## Bootstrap & world
 
@@ -1602,6 +1917,18 @@ No funds or stock move on conflict. Other errors: `409 vault_out_of_stock`
 (extras `sku`, `requested`, `available`), `400 insufficient_funds` (extras
 `required_cents`, `available_cents`), `401 unauthorized`, validation errors.
 
+### Buyback promo-purchase guard (Task 12 ruling)
+
+Items bought from VAULT730 during an active promo carry a `promo_purchase`
+marker through lockers, splits, escrow, collateral and lot/quiet returns. Their
+Vault buyback quote is capped at `floor(purchase_basis × (1 −
+min_buyback_margin))` even after the promo expires or sells out; if the cap is
+below the minimum buyback price the buyback is suspended
+(`409 vault_buyback_suspended`). Selling such items on the Market, Exchange,
+Wanted, Quiet Desk or Lot House clears the marker for the buyer (normal
+venue pricing applies), so a promo purchase can only be monetised through a
+real venue with price/fee risk, never as a riskless Vault buyback loop.
+
 ### `POST /api/vault/buyback/preview` and `POST /api/vault/buyback`
 
 Requires active session cookie. Request body:
@@ -2068,17 +2395,58 @@ Live event shapes (all include `type` and `revision`):
 - `tick` — a tick boundary was crossed while a session is active:
   `{ "type":"tick", "revision", "world_time_ms", "ticks", "speed",
   "session_id", "profile_id" }`.
-- `session` — session started/left/speed changed/idle timeout/profile retired/
-  world reset: `{ "type":"session", "revision", "reason", "active": SessionInfo|null,
-  "speed", "world_time_ms", "ended_session_id"?, "ended_profile_id"? }`.
-  Reasons: `session_started`, `session_left`, `speed_changed`, `idle_timeout`,
-  `profile_retired`, `world_reset`.
-- `notification` — code redeemed: `{ "type":"notification", "revision",
-  "profile_id", "notification": { "id", "kind", "title", "message" },
-  "world_time_ms" }`.
-- `revision` — profile created, code created/revoked, or non-active profile
-  retired: `{ "type":"revision", "revision", "world_time_ms"?, "reason",
-  "profile_id"?, "code"? }`.
+- `session` — session lifecycle: `{ "type":"session", "revision", "reason",
+  "active": SessionInfo|null, "speed", "world_time_ms", "ended_session_id"?,
+  "ended_profile_id"?, "catching_up"?, "offline_ticks"?,
+  "offline_report_ready"? }`. Reasons: `session_started`, `session_left`,
+  `speed_changed`, `idle_timeout`, `profile_retired`, `world_reset`,
+  `catchup_completed` (carries `active`, `catching_up: false`,
+  `offline_report_ready`). Max ~4 session/tick updates/second overall.
+- `notification` — code redeemed (profile-private notification): `{ "type":
+  "notification", "revision", "profile_id", "notification": { "id", "kind",
+  "title", "message" }, "world_time_ms" }`. Never contains balances, codes of
+  other profiles, Quiet Ledger data or Offline Report payloads.
+- `revision` — any other successful mutation (profile created, code
+  created/revoked, market order/ladder/basket, Vault checkout/buyback,
+  inventory/items, venues, progression, Armory, predictions, credit, office,
+  league, rival challenge, offline report ack, test helper mutations):
+  `{ "type":"revision", "revision", "world_time_ms"?, "reason",
+  "profile_id"?, "code"? }`. `reason` is a descriptive snake_case mutation key; examples emitted by the
+  current handlers include `profile_created`, `profile_retired`,
+  `code_created`, `code_revoked`, `market_order`, `market_cancel`,
+  `market_ladder`, `market_ladder_cancel`, `market_basket`, `vault_checkout`,
+  `vault_buyback`, `containers_open`, `tradeup_execute`, `stickers_apply`,
+  `provenance_activation`, `certify_execute`, `exchange_offer`,
+  `exchange_accept`, `exchange_decline`, `exchange_counter`,
+  `exchange_cancel`, `otc_execute`, `wanted_create`, `wanted_cancel`,
+  `wanted_fulfill`, `lot_create`, `lot_bid`, `lot_buy_now`, `lot_cancel`,
+  `quest_accepted`, `quest_claimed`, `quest_choice`, `quest_declined`,
+  `quest_tracked`, `path_declared`, `article_read`, `contact_message_read`,
+  `inventory_locker`, `inventory_locker_delete`, `inventory_move`,
+  `inventory_rule`, `inventory_rule_apply`, `inventory_rule_delete`,
+  `inventory_rule_reorder`, `watchlist`, `armory_pass_bought`,
+  `armory_redeemed`, `prediction_trade`, `credit_borrow`, `credit_repay`,
+  `credit_collateral_add`, `credit_collateral_remove`, `league_joined`,
+  `league_left`, `office_layout_updated`, `office_visited`,
+  `office_guestbook_refreshed`, `offline_report_acked`, `operator_lot_cancel`
+  and test-helper reasons `test_funds`/`test_items`/`test_contact`/
+  `test_events`/`test_armory` (only when `TEST_HELPERS=1`). Clients must treat
+  `reason` as informational and refresh via TanStack Query.
+- `catchup_progress` — deferred offline catch-up heartbeat (throttled ≤4 Hz):
+  `{ "type":"catchup_progress", "revision", "processed_ticks", "total_ticks",
+  "progress_bps", "world_time_ms", "target_world_time_ms" }`.
+- `offline_report` — deferred catch-up finished: `{ "type":"offline_report",
+  "revision", "world_time_ms", "ready": bool, "profile_id": string|null }`.
+  The report payload itself is never broadcast; fetch it via
+  `GET /api/offline-report` with the session cookie.
+- `tick` events are also emitted by the `/api/test/*` tick helper (only when
+  `TEST_HELPERS=1`) with `reason: "test_ticks"`.
+
+SSE privacy invariant: Quiet settlements never broadcast a price/tape/Quiet
+payload; Quiet leak newsroom data is only exposed through deterministic public
+news/rumor records after the engine consumes the leak hook (R9). SSE never
+contains Quiet Ledger details, private top-ups, protocol seeds, balances or
+Offline Report payloads.
 
 ## Static media
 
@@ -2094,6 +2462,88 @@ extension returns `404` with the structured envelope (`code:
 `image/webp`, `image/svg+xml`, `image/gif`), `Cache-Control: public,
 max-age=86400`, `X-Content-Type-Options: nosniff`. Body is the raw image
 bytes.
+
+## Test helpers (non-production, `TEST_HELPERS=1`)
+
+When the server binary starts with env `TEST_HELPERS=1` (never in production,
+compose/Coolify leave it unset), a small `/api/test/*` route set is registered
+so the E2E/frontend test suites (Task 17) can seed deterministic worlds without
+waiting for normal gameplay. When `TEST_HELPERS` is unset or not exactly `1`,
+every `/api/test/*` path returns the standard `404 not_found` envelope and the
+router does not contain those handlers. Helpers bypass normal UI flows but
+still mutate through the engine/server state and persist snapshots; they never
+expose secrets, cookies or raw world snapshots. Errors use the standard
+envelope (`400 invalid_*`, `404 profile_not_found`/`sku_not_found`, `409
+profile_retired`/`session_active`).
+
+### `GET /api/test/status`
+
+No auth. Returns `{ enabled: true, revision, world_time_ms, ticks_processed,
+profile_count, active_profile_id, active_event_kinds }`. Useful as an
+availability probe for E2E setup; `revision`/`world_time_ms` let tests wait for
+ticks/persistence.
+
+### `POST /api/test/funds`
+
+No auth. Credits a non-retired profile wallet through a single-use generated
+test voucher (`code: "TEST-<n>"`, real ledger entry, external-inflow
+accounting updated, notification emitted). Body: `{ profile_id, wallet:
+"market"|"vault", amount_cents }` (`amount_cents` must be a positive valid
+code amount ≤ 10 000 000). Returns `{ revision, profile_id, code, wallet,
+amount_cents, market_cents, vault_cents }`.
+
+### `POST /api/test/items`
+
+No auth. Mints items for a non-retired profile using the engine mint helpers.
+Body: `{ profile_id, sku, quantity?, cost_basis_cents?, float_micro?, wear?,
+edition?, locked? }`. `quantity` defaults to `1` (max 1000): stackable SKUs
+mint one stack of that quantity (default basis = seed price × quantity);
+unique SKUs mint `quantity` instances (default float = midpoint of the SKU
+float range, default wear/edition from catalog, default per-instance basis =
+seed price). `locked: true` applies a 6-hour reward lock. Returns `{ revision,
+profile_id, sku, quantity, stack_ids: [], instance_ids: [] }`.
+
+### `POST /api/test/ticks`
+
+No auth. Advances the world clock by `ticks` full game ticks through the real
+deterministic simulation pipeline (bots, venues, events, predictions, etc.),
+persists the snapshot, and broadcasts a `tick` SSE event. Body: `{ ticks }`
+(1..=5000). Returns `{ revision, world_time_ms, ticks, ticks_processed }`.
+Useful for crossing locks, day/week boundaries, prediction resolution and
+bot activity in E2E tests; expensive ticks should stay bounded.
+
+### `POST /api/test/contacts`
+
+No auth. Force-unlocks a contact and sets exact trust `level` 1–5 (XP set to
+the difficulty-scaled threshold for that level; unlock journal/inbox hooks
+run when newly unlocked). Body: `{ profile_id, contact, level }` where
+`contact` is the canonical id (`mara_voss`, `cipher_nowak`, `iris_chen`,
+`elias_ward`, `hana_sato`, …). Returns `{ revision, profile_id, contact,
+level, xp, unlocked: true }`.
+
+### `POST /api/test/events`
+
+No auth. Replaces the task-8 active world-event-kinds hook used by quest
+`event_kinds` filters. Body: `{ kinds: [string] }` (at most 64 kinds, each
+non-empty printable ≤64 chars; `[]` clears). Returns `{ revision, kinds }`
+sorted/deduplicated.
+
+### `POST /api/test/armory`
+
+No auth. Grants Armory credits to a profile (through the normal credit reward
+path). Body: `{ profile_id, credits }` (1..=10 000). Returns `{ revision,
+profile_id, credits }`.
+
+### `POST /api/test/fast-forward`
+
+No auth; requires no active session (otherwise `409 session_active`). Backdates
+the real clock anchor so the next `POST /api/session/select` performs offline
+x1 catch-up for the requested elapsed time. Body: `{ offset_ms }` or `{ ticks }`
+(exactly one; 1..=2 592 000 000 ms = 30 days max). Returns `{ revision,
+world_time_ms, offset_ms, last_clock_real_ms }`. The subsequent select response
+reports `offline.ticks`/`offline.elapsed_real_ms`, sets
+`offline_report_pending` when catch-up is deferred, and the Offline Report is
+read via `GET /api/offline-report`.
 
 ## Background tasks & persistence (Task 4 notes)
 

@@ -1,0 +1,471 @@
+//! Scripted-agent setup and action helpers (Vault checkout, Market trade,
+//! Quiet indication, loan/bundle, predictions and Armory) for the harness.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use domain::catalog::Catalog;
+
+use crate::harness::HARNESS_SEED;
+use domain::content::ContentBundle;
+use domain::enums::{ContactId, Difficulty};
+use engine::contacts::ContactTrustState;
+use engine::credit::{CreditBorrowRequest, CreditCollateralRequest};
+use engine::lots::CreateBundleRequest;
+use engine::market::requests::OrderRequest;
+use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRequest};
+use engine::progression::armory;
+use engine::quiet::{QuietIndicationRequest, QuietIndicationSide};
+use engine::vault::{CheckoutLineRequest, CheckoutRequest, IntakeState};
+use engine::venues::StackLine;
+use engine::world::{World, initialize_new_world};
+
+const T0: i64 = 7 * 86_400_000 * 1000;
+pub(super) const CHUNK_TICKS: u64 = 12;
+
+pub(super) struct ScriptProfile {
+    pub(super) primary: String,
+    pub(super) secondary: String,
+    pub(super) stack_collateral: Option<String>,
+    pub(super) stack_lot: Option<String>,
+    pub(super) credit_attempted: bool,
+    pub(super) bundle_attempted: bool,
+    pub(super) prediction_buys: u32,
+    pub(super) quiet_deals_target: u32,
+    pub(super) quiet_attempts: u32,
+    pub(super) market_trades: u32,
+    pub(super) armory_redeem_attempts: u32,
+    pub(super) previous_states: BTreeMap<String, IntakeState>,
+    pub(super) full_episodes: u64,
+    pub(super) first_profit_tick: Option<u64>,
+    pub(super) peak_credit_util: i64,
+    pub(super) peak_credit_outstanding: i64,
+    pub(super) theme_skus: BTreeSet<String>,
+    pub(super) initial_theme_fvm: i64,
+}
+
+pub(super) fn set_contact_level(
+    world: &mut World,
+    profile_id: &str,
+    contact: ContactId,
+    level: u8,
+) {
+    if let Some(profile) = world.profile_mut(profile_id)
+        && let Some(entry) = profile.contacts.get_mut(&contact)
+    {
+        entry.unlocked = true;
+        entry.level = level;
+        if entry.xp <= 0 {
+            entry.xp = 1;
+        }
+    } else if let Some(profile) = world.profile_mut(profile_id) {
+        profile.contacts.insert(
+            contact,
+            ContactTrustState {
+                xp: 1,
+                level,
+                unlocked: true,
+            },
+        );
+    }
+}
+
+pub(super) fn cheapest_stacks(world: &World, profile: &str) -> Vec<(String, i64)> {
+    let mut candidates: Vec<(i64, String)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable)
+        .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
+        .collect();
+    candidates.sort();
+    let mut out = Vec::new();
+    for (_, sku) in candidates.into_iter().take(40) {
+        if world.vault_stock_units(&sku) == 0 {
+            continue;
+        }
+        if let Ok(quote) = engine::vault::sku_quote(world, &sku, Some(profile))
+            && quote.sale_cents > 0
+        {
+            out.push((sku, quote.sale_cents));
+            if out.len() >= 2 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn buy_stack(
+    world: &mut World,
+    profile: &str,
+    sku: &str,
+    now_ms: i64,
+) -> Result<String, engine::WorldError> {
+    let quote = engine::vault::sku_quote(world, sku, Some(profile))?;
+    let balance = world.profile(profile).map_or(0, |p| p.balances.vault_cents);
+    if quote.sale_cents > balance {
+        return Err(engine::WorldError::InvalidAmount(
+            "harness balance too low".to_string(),
+        ));
+    }
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.to_string()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: Some(quote.sale_cents),
+        accept_changed: false,
+    };
+    let result = world.execute_checkout(profile, &request, now_ms)?;
+    result
+        .purchased_stacks
+        .first()
+        .map(|line| line.stack_id.clone())
+        .ok_or_else(|| engine::WorldError::InvalidQty("no stack purchased".to_string()))
+}
+
+pub(super) fn theme_average_fvm(world: &World, skus: &BTreeSet<String>) -> i64 {
+    if skus.is_empty() {
+        return 0;
+    }
+    let mut total = 0i64;
+    let mut count = 0i64;
+    for sku in skus {
+        if let Ok(quote) = world.quote(sku, None) {
+            total = total.saturating_add(quote.fvm_cents);
+            count += 1;
+        }
+    }
+    if count == 0 { 0 } else { total / count }
+}
+
+pub(super) fn record_vault_states(world: &World, state: &mut ScriptProfile) -> u64 {
+    let mut non_open = 0u64;
+    for (sku, vault_state) in &world.vault.skus {
+        let current = vault_state.intake_state;
+        if current != IntakeState::Open {
+            non_open += 1;
+        }
+        if let Some(previous) = state.previous_states.insert(sku.clone(), current)
+            && previous != IntakeState::Full
+            && current == IntakeState::Full
+        {
+            state.full_episodes += 1;
+        }
+    }
+    non_open
+}
+
+pub(super) fn prediction_buy(world: &mut World, profile: &str, index: u32, now_ms: i64) {
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .filter(|market| market.status == PredictionMarketStatus::Open)
+        .map(|market| market.id.clone())
+        .min();
+    let Some(market_id) = market_id else {
+        return;
+    };
+    let side = if index.is_multiple_of(2) {
+        OutcomeSide::Yes
+    } else {
+        OutcomeSide::No
+    };
+    let _ = world.execute_prediction_trade(
+        profile,
+        &PredictionTradeRequest {
+            market_id,
+            side: side.as_str().to_string(),
+            action: "buy".to_string(),
+            amount_cents: Some(200),
+            ..PredictionTradeRequest::default()
+        },
+        now_ms,
+    );
+}
+
+pub(super) fn quiet_buy_indication(world: &mut World, profile: &str, now_ms: i64) -> bool {
+    let Ok(indications) = world.quiet_indications(profile) else {
+        return false;
+    };
+    let balance = world.profile(profile).map_or(0, |p| p.balances.vault_cents);
+    for indication in indications {
+        if indication.side != QuietIndicationSide::Ask || indication.qty_remaining == 0 {
+            continue;
+        }
+        let request = QuietIndicationRequest {
+            indication_id: indication.id.clone(),
+            qty: 1,
+            give_instances: Vec::new(),
+            give_stacks: Vec::new(),
+        };
+        let Ok(preview) = world.preview_quiet_indication(profile, &request) else {
+            continue;
+        };
+        if preview.profile_required_vault_cents <= 0
+            || preview.profile_required_vault_cents > balance.saturating_sub(500)
+        {
+            continue;
+        }
+        let tape_before = world.tape.entries.len();
+        if world
+            .execute_quiet_indication(profile, &request, now_ms)
+            .is_ok()
+        {
+            // Quiet Ledger privacy invariant: no public tape entry appears.
+            assert_eq!(
+                world.tape.entries.len(),
+                tape_before,
+                "quiet settlement must not append public tape entries"
+            );
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn market_trade(world: &mut World, profile: &str, now_ms: i64) {
+    let mut candidates: Vec<String> = world.bots.hot_skus.clone();
+    if candidates.is_empty() {
+        candidates = world
+            .catalog
+            .skus
+            .keys()
+            .filter(|sku| !world.catalog.sku(sku).is_some_and(|m| m.stackable))
+            .take(24)
+            .cloned()
+            .collect();
+    }
+    for sku in candidates {
+        let Ok(book) = world.order_book(&sku, Some(profile), 5) else {
+            continue;
+        };
+        if book.asks.is_empty() {
+            continue;
+        }
+        let preview_request = OrderRequest {
+            kind: "market".to_string(),
+            side: "buy".to_string(),
+            sku: sku.clone(),
+            qty: 1,
+            ..OrderRequest::default()
+        };
+        let Ok(preview) = world.preview_order(profile, &preview_request) else {
+            continue;
+        };
+        let Some(confirm) = preview.confirm_price_cents else {
+            continue;
+        };
+        if preview.escrow_required_cents > world.owner_available_cash(profile) {
+            continue;
+        }
+        let request = OrderRequest {
+            max_price_per_unit_cents: Some(confirm),
+            ..preview_request
+        };
+        let _ = world.place_order(profile, &request, now_ms);
+        return;
+    }
+}
+
+pub(super) fn market_sell_if_unlocked(world: &mut World, profile: &str, now_ms: i64) {
+    let mut candidates: Vec<String> = world.bots.hot_skus.clone();
+    candidates.extend(world.catalog.skus.keys().cloned());
+    for sku in candidates {
+        let stackable = world.catalog.sku(&sku).is_some_and(|meta| meta.stackable);
+        if world.available_units(profile, &sku, stackable) == 0 {
+            continue;
+        }
+        let preview_request = OrderRequest {
+            kind: "market".to_string(),
+            side: "sell".to_string(),
+            sku: sku.clone(),
+            qty: 1,
+            ..OrderRequest::default()
+        };
+        let Ok(preview) = world.preview_order(profile, &preview_request) else {
+            continue;
+        };
+        let Some(confirm) = preview.confirm_price_cents else {
+            continue;
+        };
+        if preview.immediate_fill_qty == 0 {
+            continue;
+        }
+        let request = OrderRequest {
+            min_price_per_unit_cents: Some(confirm),
+            ..preview_request
+        };
+        if world.place_order(profile, &request, now_ms).is_ok() {
+            return;
+        }
+    }
+}
+
+pub(super) fn setup_world(
+    catalog: &Catalog,
+    content: &ContentBundle,
+    difficulty: Difficulty,
+) -> Result<(World, ScriptProfile), engine::WorldError> {
+    let config = content.config.clone();
+    let mut world = initialize_new_world(catalog, content, &config, HARNESS_SEED, T0)?;
+    let primary = world
+        .create_profile("Harness Trader", difficulty, None, T0)?
+        .id;
+    let secondary = world
+        .create_profile("Harness Collector", difficulty, None, T0)?
+        .id;
+    set_contact_level(&mut world, &primary, ContactId::CipherNowak, 2);
+    set_contact_level(&mut world, &primary, ContactId::IrisChen, 3);
+    set_contact_level(&mut world, &primary, ContactId::MiraOkafor, 4);
+    let _ = world.join_league(&primary, T0);
+    let _ = armory::buy_armory_pass(&mut world, &primary, T0);
+    let _ = world.ensure_prediction_markets(T0);
+    let mut state = ScriptProfile {
+        primary: primary.clone(),
+        secondary,
+        stack_collateral: None,
+        stack_lot: None,
+        credit_attempted: false,
+        bundle_attempted: false,
+        prediction_buys: 0,
+        quiet_deals_target: 4,
+        quiet_attempts: 0,
+        market_trades: 0,
+        armory_redeem_attempts: 0,
+        previous_states: BTreeMap::new(),
+        full_episodes: 0,
+        first_profit_tick: None,
+        peak_credit_util: 0,
+        peak_credit_outstanding: 0,
+        theme_skus: BTreeSet::new(),
+        initial_theme_fvm: 0,
+    };
+    let rotation = armory::current_rotation_index(&world);
+    for offer in armory::armory_offers(&world, rotation) {
+        state.theme_skus.insert(offer.sku);
+    }
+    state.initial_theme_fvm = theme_average_fvm(&world, &state.theme_skus);
+    let stacks = cheapest_stacks(&world, &primary);
+    if let Some((first_sku, _)) = stacks.first()
+        && let Ok(id) = buy_stack(&mut world, &primary, first_sku, T0)
+    {
+        state.stack_collateral = Some(id);
+    }
+    if let Some((first_sku, _)) = stacks.first() {
+        // Hold several more cheap units so collateral can back a small loan.
+        for _ in 0..8 {
+            if buy_stack(&mut world, &primary, first_sku, T0).is_err() {
+                break;
+            }
+        }
+    }
+    if let Some((second_sku, _)) = stacks.get(1)
+        && let Ok(id) = buy_stack(&mut world, &primary, second_sku, T0)
+    {
+        state.stack_lot = Some(id);
+    }
+    // Second profile also holds a little Vault cash through normal starting balance.
+    prediction_buy(&mut world, &primary, 0, T0);
+    state.prediction_buys = 1;
+    Ok((world, state))
+}
+
+pub(super) fn attempt_credit_and_bundle(world: &mut World, state: &mut ScriptProfile) {
+    let now = world.world_time_ms;
+    if !state.credit_attempted {
+        state.credit_attempted = true;
+        let candidate = state
+            .stack_collateral
+            .as_ref()
+            .and_then(|id| world.inventory.stacks.get(id).cloned());
+        if let Some(stack) = candidate
+            && world.available_units(&state.primary, &stack.sku, true) > 0
+        {
+            let available = world
+                .available_units(&state.primary, &stack.sku, true)
+                .max(1);
+            let request = CreditCollateralRequest {
+                instance_ids: Vec::new(),
+                stacks: vec![StackLine {
+                    sku: stack.sku.clone(),
+                    qty: available,
+                }],
+            };
+            if world
+                .add_credit_collateral(&state.primary, &request, now)
+                .is_ok()
+            {
+                let summary = world.credit_summary(&state.primary);
+                let principal = (summary.credit_limit_cents / 2).max(0);
+                if principal >= 1
+                    && world
+                        .borrow_credit(
+                            &state.primary,
+                            &CreditBorrowRequest {
+                                principal_cents: principal,
+                                ..CreditBorrowRequest::default()
+                            },
+                            now,
+                        )
+                        .is_ok()
+                {
+                    state.peak_credit_util =
+                        state.peak_credit_util.max(world.credit_utilization_bps());
+                    state.peak_credit_outstanding = state
+                        .peak_credit_outstanding
+                        .max(world.credit.house_credit_outstanding_cents);
+                }
+            }
+        }
+    }
+    if !state.bundle_attempted {
+        state.bundle_attempted = true;
+        let candidate = state
+            .stack_lot
+            .as_ref()
+            .and_then(|id| world.inventory.stacks.get(id).cloned());
+        if let Some(stack) = candidate
+            && world.available_units(&state.primary, &stack.sku, true) > 0
+        {
+            let request = CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: stack.sku.clone(),
+                    qty: 1,
+                }],
+                duration_days: 2,
+                title: "Harness bundle".to_string(),
+                ..CreateBundleRequest::default()
+            };
+            if let Ok(preview) = world.preview_bundle_lot(&request) {
+                let secondary_balance = world
+                    .profile(&state.secondary)
+                    .map_or(0, |p| p.balances.vault_cents);
+                let price = preview
+                    .suggested_price_cents
+                    .max(1)
+                    .min(secondary_balance.max(1));
+                let request = CreateBundleRequest {
+                    price_cents: price,
+                    ..request
+                };
+                if let Ok(lot) = world.create_bundle_lot(&state.primary, &request, now) {
+                    let _ = world.buy_lot_now(&state.secondary, &lot.id, now);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn reachable_armory_offer(world: &World, profile: &str) -> Option<String> {
+    let credits = world.armory_credits_for(profile);
+    let rotation = armory::current_rotation_index(world);
+    armory::armory_offers(world, rotation)
+        .into_iter()
+        .filter(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
+        .min_by_key(|offer| offer.cost_credits)
+        .map(|offer| offer.id)
+}
