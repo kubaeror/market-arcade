@@ -405,6 +405,7 @@ pub fn initialize_new_world(
         predictions: PredictionsState::default(),
         credit: CreditState::default(),
         office: OfficeState::default(),
+        trade_journal: crate::trade_journal::TradeJournalState::default(),
         offline_reports: BTreeMap::new(),
         catchup_progress: None,
         last_watchlist_tick: None,

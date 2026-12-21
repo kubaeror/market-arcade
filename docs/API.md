@@ -360,6 +360,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/test/status` | TEST_HELPERS=1 | `test_status` |
 | `POST` | `/api/test/ticks` | TEST_HELPERS=1 | `advance_ticks` |
 | `POST` | `/api/tradeups/execute` | session cookie | `tradeups_execute` |
+| `GET` | `/api/trade-journal` | session cookie | `list_notes` |
+| `PUT` | `/api/trade-journal/{entry_id}` | session cookie | `put_note` |
+| `DELETE` | `/api/trade-journal/{entry_id}` | session cookie | `delete_note` |
 | `POST` | `/api/tradeups/preview` | session cookie | `tradeups_preview` |
 | `POST` | `/api/vault/buyback` | session cookie | `trade::buyback_execute` |
 | `POST` | `/api/vault/buyback/preview` | session cookie | `trade::buyback_preview` |
@@ -400,7 +403,7 @@ payload_too_large`.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_ticks`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
@@ -3906,6 +3909,36 @@ ledger/tape/MIB/league/valuation side effects (only world revision changes).
 **Errors:** `409 office_item_locked` (+ `item_id`), `400
 invalid_office_layout`, `400 office_item_not_owned` (+ `item_id`), `404
 profile_not_found`, `401 unauthorized`.
+
+## Trade Journal annotations (Task 16)
+
+Task 16 R5 allows minimal profile-scoped persistence for trade journal
+annotations (strategy tags, notes and thesis). These endpoints are purely
+cosmetic per-profile metadata used by the `/journal` page; they never mutate
+balances, holdings, economic rules, tape, MIB, leagues or valuations. The
+journal entry list itself is reconstructed read-only on the client from
+existing public tape / private Quiet history / own profile APIs, and the
+annotations below are joined onto those entries by the client-provided
+`entry_id` (`tape-123`, `quiet-qled_000001`, …).
+
+All routes require the active session cookie. Errors: `401 unauthorized`,
+`409 no_active_session`/`session_mismatch`/`profile_retired`,
+`400 invalid_trade_journal` (id/tag/text validation or per-profile cap),
+`500 persistence_failed`.
+
+- `GET /api/trade-journal` — returns `{revision, world_time_ms, profile_id,
+  items: [TradeJournalAnnotation], total}` sorted by `entry_id`. Annotation
+  shape: `{entry_id, tags: string[], note, thesis, updated_at_ms}`.
+- `PUT /api/trade-journal/{entry_id}` — body `{tags?: string[],
+  note?: string, thesis?: string}`; omitted fields keep their stored value.
+  `entry_id` is trimmed, 1–120 chars of `[A-Za-z0-9_.:-]`. Up to 8 unique
+  case-insensitive tags (≤24 chars each), note/thesis ≤2000 chars (newlines
+  and tabs allowed, other control characters rejected), up to 500 annotated
+  entries per profile. Returns `{revision, world_time_ms, note}` and persists
+  the world snapshot.
+- `DELETE /api/trade-journal/{entry_id}` — removes the annotation; returns
+  `{revision, world_time_ms, entry_id, removed}` (idempotent; no revision bump
+  when absent).
 
 ## Simulation, bots, regimes, catch-up and Offline Report (Task 11)
 

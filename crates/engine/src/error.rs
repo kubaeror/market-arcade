@@ -550,6 +550,9 @@ pub enum WorldError {
         /// Displayed inventory id.
         item_id: String,
     },
+    /// Trade journal annotation id, tags or text failed validation.
+    #[error("invalid trade journal entry: {0}")]
+    InvalidTradeJournal(String),
     /// Underlying domain error.
     #[error(transparent)]
     Domain(#[from] DomainError),
@@ -688,6 +691,7 @@ impl WorldError {
             Self::OfficeItemLocked { .. } => "office_item_locked",
             Self::InvalidOfficeLayout(_) => "invalid_office_layout",
             Self::OfficeItemNotOwned { .. } => "office_item_not_owned",
+            Self::InvalidTradeJournal(_) => "invalid_trade_journal",
             Self::Domain(domain_err) => match domain_err {
                 DomainError::InvalidName(_) => "invalid_name",
                 DomainError::InvalidAvatar(_) => "invalid_avatar",

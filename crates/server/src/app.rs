@@ -54,7 +54,8 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::predictions::router())
         .merge(routes::credit::router())
         .merge(routes::office::router())
-        .merge(routes::sim::router());
+        .merge(routes::sim::router())
+        .merge(routes::trade_journal::router());
     if state.test_helpers {
         api = api.merge(routes::test_helpers::router());
     }

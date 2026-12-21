@@ -498,6 +498,9 @@ impl From<WorldError> for ApiError {
             WorldError::InvalidOfficeLayout(_) => {
                 Self::bad_request("invalid_office_layout", message)
             }
+            WorldError::InvalidTradeJournal(_) => {
+                Self::bad_request("invalid_trade_journal", message)
+            }
             WorldError::OfficeItemNotOwned { item_id } => {
                 Self::bad_request("office_item_not_owned", message)
                     .with_extra("item_id", serde_json::json!(item_id))

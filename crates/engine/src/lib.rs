@@ -32,6 +32,7 @@ pub mod quiet;
 pub mod sim;
 pub mod subsystems;
 pub mod tape;
+pub mod trade_journal;
 pub mod valuation;
 mod valuation_fvm;
 pub mod vault;
