@@ -23,6 +23,8 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/market/items", get(read_list::list_items))
+        .route("/market/facets", get(read::facets))
+        .route("/market/movers", get(read::movers))
         .route("/market/items/{sku}", get(read::item_detail))
         .route("/market/items/{sku}/book", get(read::item_book))
         .route("/market/items/{sku}/trades", get(read::item_trades))

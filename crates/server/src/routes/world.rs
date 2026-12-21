@@ -1,14 +1,15 @@
 //! Bootstrap, world status, speed and `/api/me`.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use domain::Difficulty;
 use serde_json::json;
 
 use crate::dto::{
-    BootstrapResponse, CatchupProgressDto, ClockInfo, DifficultyInfo, FeeTierInfo, MeResponse,
-    SpeedRequest, SpeedResponse, WorldStatusResponse,
+    BootstrapResponse, CatchupProgressDto, ClockInfo, DifficultyInfo, FeeTierInfo,
+    MarkNotificationsReadRequest, MarkNotificationsReadResponse, MeResponse, SpeedRequest,
+    SpeedResponse, WorldStatusResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -186,7 +187,82 @@ pub async fn me(
     let body = {
         let world = state.world.lock().await;
         let profile = verify_session(&world, &claims)?.clone();
-        me_response(&profile, lock_rules(&world))
+        me_response(&world, &profile, lock_rules(&world))
     };
     Ok(Json(body))
+}
+
+/// `POST /api/me/notifications/read` — marks notifications read (all or ids).
+///
+/// # Errors
+///
+/// Returns structured validation, authentication, conflict or persistence
+/// API errors.
+pub async fn mark_notifications_read(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<MarkNotificationsReadRequest>,
+) -> Result<Json<MarkNotificationsReadResponse>, ApiError> {
+    mark_read_inner(&state, &headers, request.all, &request.ids).await
+}
+
+/// `POST /api/me/notifications/{id}/read` — marks one notification read.
+///
+/// # Errors
+///
+/// Returns structured authentication, conflict or persistence API errors.
+pub async fn mark_notification_read(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Result<Json<MarkNotificationsReadResponse>, ApiError> {
+    mark_read_inner(&state, &headers, false, &[id]).await
+}
+
+async fn mark_read_inner(
+    state: &AppState,
+    headers: &HeaderMap,
+    all: bool,
+    ids: &[u64],
+) -> Result<Json<MarkNotificationsReadResponse>, ApiError> {
+    if !all && ids.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "provide `ids` or set `all: true`",
+        ));
+    }
+    if ids.len() > 100 {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "at most 100 notification ids may be marked per request",
+        ));
+    }
+    let claims = crate::routes::market::mutation_claims(state, headers)?;
+    let now = now_ms();
+    let (marked_read, unread_count, mutated, revision, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        let owner = crate::routes::market::verified_owner(&mut world, &claims)?;
+        let before = world.revision;
+        let (marked, unread) = world
+            .mark_notifications_read(&owner, all, ids, now)
+            .map_err(ApiError::from)?;
+        (
+            marked,
+            unread,
+            world.revision != before,
+            world.revision,
+            world.world_time_ms,
+        )
+    };
+    if mutated {
+        state.persist_world().await?;
+        let world = state.world.lock().await;
+        crate::routes::market::broadcast_market_revision(state, &world, "notifications_read");
+    }
+    Ok(Json(MarkNotificationsReadResponse {
+        revision,
+        world_time_ms,
+        marked_read,
+        unread_count,
+    }))
 }

@@ -334,3 +334,108 @@ pub struct MyOrdersResponse {
     pub world_time_ms: i64,
 }
 
+/// One catalog facet count option.
+#[derive(Debug, Clone, Serialize)]
+pub struct FacetCategory {
+    /// Category id used by filters.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// URL-safe slug.
+    pub slug: String,
+    /// Display order.
+    pub order: u32,
+    /// Number of SKUs in this category.
+    pub count: usize,
+}
+
+/// One rarity facet option.
+#[derive(Debug, Clone, Serialize)]
+pub struct FacetRarity {
+    /// Rarity id.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// `#rrggbb` color.
+    pub color: String,
+    /// Sort tier.
+    pub tier: i64,
+    /// Number of SKUs with this rarity.
+    pub count: usize,
+}
+
+/// Generic id/name/count facet option.
+#[derive(Debug, Clone, Serialize)]
+pub struct FacetOptionCount {
+    /// Filter id.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Number of SKUs matching this option.
+    pub count: usize,
+}
+
+/// Response for `GET /api/market/facets`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketFacetsResponse {
+    /// Category options in display order.
+    pub categories: Vec<FacetCategory>,
+    /// Rarity options.
+    pub rarities: Vec<FacetRarity>,
+    /// Collection options.
+    pub collections: Vec<FacetOptionCount>,
+    /// Wear options (`fn`, `mw`, `ft`, `ww`, `bs`).
+    pub wears: Vec<FacetOptionCount>,
+    /// Edition options (`normal`, `stattrak`, `souvenir`).
+    pub editions: Vec<FacetOptionCount>,
+    /// Total SKUs in the loaded catalog.
+    pub total_skus: usize,
+    /// Catalog semantic version.
+    pub catalog_version: String,
+}
+
+/// One mover row for the public ticker/movers endpoint.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketMover {
+    /// SKU id.
+    pub sku: String,
+    /// Display name.
+    pub name: String,
+    /// Category id.
+    pub category: String,
+    /// Rarity id.
+    pub rarity: String,
+    /// Image filename.
+    pub image: String,
+    /// Representative unit price in cents (last trade else FVM).
+    pub price_cents: i64,
+    /// Last trade price in cents.
+    pub last_price_cents: Option<i64>,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// Simulated Steam reference price in cents.
+    pub reference_price_cents: i64,
+    /// 24h change in bps.
+    pub change_24h_bps: Option<i64>,
+    /// 7d change in bps.
+    pub change_7d_bps: Option<i64>,
+    /// 24h volume in units.
+    pub volume_24h_qty: u64,
+    /// Recent candle close sparkline (oldest to newest).
+    pub sparkline: Vec<i64>,
+}
+
+/// Response for `GET /api/market/movers`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketMoversResponse {
+    /// Requested per-side limit.
+    pub limit: usize,
+    /// Top gainers by 24h change (descending).
+    pub gainers: Vec<MarketMover>,
+    /// Top losers by 24h change (most negative first).
+    pub losers: Vec<MarketMover>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}

@@ -81,7 +81,11 @@ pub fn catchup_dto(world: &World) -> Option<CatchupDto> {
 
 /// Builds the full `/api/me` profile summary.
 #[must_use]
-pub fn me_response(profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
+pub fn me_response(world: &World, profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
+    let realized_profit_cents = world.profile_realized_pnl_cents(&profile.id);
+    let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
+    let unrealized_pnl_cents =
+        profile.inventory_fvm_cents.saturating_sub(inventory_cost_basis_cents);
     let contacts: BTreeMap<String, ContactTrustDto> = profile
         .contacts
         .iter()
@@ -109,6 +113,7 @@ pub fn me_response(profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
             title: notification.title.clone(),
             message: notification.message.clone(),
             read: notification.read,
+            read_at_ms: notification.read_at_ms,
         })
         .collect();
     let journal_len = profile.journal.len();
@@ -143,6 +148,9 @@ pub fn me_response(profile: &Profile, lock_rules: LockRulesDto) -> MeResponse {
         net_worth_cents: profile.net_worth_cents(),
         external_inflow_cents: profile.external_inflow_cents,
         inventory_fvm_cents: profile.inventory_fvm_cents,
+        inventory_cost_basis_cents,
+        unrealized_pnl_cents,
+        realized_profit_cents,
         debt_cents: profile.debt_cents,
         settings: profile.settings.clone(),
         flags: profile.flags.iter().cloned().collect(),

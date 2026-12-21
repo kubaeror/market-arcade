@@ -10,7 +10,9 @@ use engine::market::CandleInterval;
 use engine::tape::TapeFilter;
 
 use crate::dto::market::{
-    CandlesResponse, MarketItemDetail, MarketVariantSummary, OrderBookResponse, TapeResponse,
+    CandlesResponse, FacetCategory, FacetOptionCount, FacetRarity, MarketFacetsResponse,
+    MarketItemDetail, MarketMover, MarketMoversResponse, MarketVariantSummary, OrderBookResponse,
+    TapeResponse,
 };
 use crate::error::ApiError;
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
@@ -196,6 +198,173 @@ pub async fn item_candles(
         items: candles,
         reference_price_cents: quote.reference_price_cents,
         fvm_cents: quote.fvm_cents,
+        world_time_ms: world.world_time_ms,
+    }))
+}
+
+/// `GET /api/market/facets` — public filter vocabulary derived from catalog.
+pub async fn facets(State(state): State<AppState>) -> Json<MarketFacetsResponse> {
+    let catalog = &state.catalog;
+    let mut category_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut rarity_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wear_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut edition_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut collection_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let base_collection: BTreeMap<&str, Option<&str>> = catalog
+        .base_items
+        .iter()
+        .map(|base| (base.id.as_str(), base.collection.as_deref()))
+        .collect();
+    for sku in &catalog.skus {
+        *category_counts.entry(sku.category.as_str()).or_insert(0) += 1;
+        *rarity_counts.entry(sku.rarity.as_str()).or_insert(0) += 1;
+        if let Some(wear) = sku.wear.as_deref() {
+            *wear_counts.entry(wear).or_insert(0) += 1;
+        }
+        if let Some(edition) = sku.edition.as_deref() {
+            *edition_counts.entry(edition).or_insert(0) += 1;
+        }
+        if let Some(Some(collection)) = base_collection.get(sku.base_id.as_str()) {
+            *collection_counts.entry(collection).or_insert(0) += 1;
+        }
+    }
+    let categories = catalog
+        .categories
+        .iter()
+        .map(|category| FacetCategory {
+            id: category.id.clone(),
+            name: category.name.clone(),
+            slug: category.slug.clone(),
+            order: category.order,
+            count: category_counts
+                .get(category.id.as_str())
+                .copied()
+                .unwrap_or(0),
+        })
+        .collect();
+    let rarities = catalog
+        .rarities
+        .iter()
+        .map(|rarity| FacetRarity {
+            id: rarity.id.clone(),
+            name: rarity.name.clone(),
+            color: rarity.color.clone(),
+            tier: rarity.tier,
+            count: rarity_counts.get(rarity.id.as_str()).copied().unwrap_or(0),
+        })
+        .collect();
+    let collections = catalog
+        .collections
+        .iter()
+        .map(|collection| FacetOptionCount {
+            id: collection.id.clone(),
+            name: collection.name.clone(),
+            count: collection_counts
+                .get(collection.id.as_str())
+                .copied()
+                .unwrap_or(0),
+        })
+        .collect();
+    let wear_labels = [
+        ("fn", "Factory New"),
+        ("mw", "Minimal Wear"),
+        ("ft", "Field-Tested"),
+        ("ww", "Well-Worn"),
+        ("bs", "Battle-Scarred"),
+    ];
+    let wears = wear_labels
+        .into_iter()
+        .map(|(id, name)| FacetOptionCount {
+            id: id.to_string(),
+            name: name.to_string(),
+            count: wear_counts.get(id).copied().unwrap_or(0),
+        })
+        .collect();
+    let edition_labels = [
+        ("normal", "Normal"),
+        ("stattrak", "StatTrak™"),
+        ("souvenir", "Souvenir"),
+    ];
+    let editions = edition_labels
+        .into_iter()
+        .map(|(id, name)| FacetOptionCount {
+            id: id.to_string(),
+            name: name.to_string(),
+            count: edition_counts.get(id).copied().unwrap_or(0),
+        })
+        .collect();
+    Json(MarketFacetsResponse {
+        categories,
+        rarities,
+        collections,
+        wears,
+        editions,
+        total_skus: catalog.skus.len(),
+        catalog_version: catalog.catalog_version.clone(),
+    })
+}
+
+/// `GET /api/market/movers` — public top 24h gainers and losers for the ticker.
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` for a non-integer `limit`.
+pub async fn movers(
+    State(state): State<AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<MarketMoversResponse>, ApiError> {
+    let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(6).clamp(1, 20))
+        .unwrap_or(6);
+    let world = state.world.lock().await;
+    let mut rows = Vec::new();
+    for sku in &state.catalog.skus {
+        let quote = world.quote(&sku.id, None).map_err(ApiError::from)?;
+        if quote.change_24h_bps.is_none() {
+            continue;
+        }
+        rows.push(MarketMover {
+            sku: sku.id.clone(),
+            name: sku.display_name.clone(),
+            category: sku.category.clone(),
+            rarity: sku.rarity.clone(),
+            image: sku.image.clone(),
+            price_cents: quote.last_price_cents.unwrap_or(quote.fvm_cents),
+            last_price_cents: quote.last_price_cents,
+            fvm_cents: quote.fvm_cents,
+            reference_price_cents: quote.reference_price_cents,
+            change_24h_bps: quote.change_24h_bps,
+            change_7d_bps: quote.change_7d_bps,
+            volume_24h_qty: quote.volume_24h_qty,
+            sparkline: quote.sparkline,
+        });
+    }
+    let mut gainers: Vec<MarketMover> = rows
+        .iter()
+        .filter(|row| row.change_24h_bps.unwrap_or(0) > 0)
+        .cloned()
+        .collect();
+    gainers.sort_by(|a, b| {
+        b.change_24h_bps
+            .cmp(&a.change_24h_bps)
+            .then_with(|| a.sku.cmp(&b.sku))
+    });
+    gainers.truncate(limit);
+    let mut losers: Vec<MarketMover> = rows
+        .iter()
+        .filter(|row| row.change_24h_bps.unwrap_or(0) < 0)
+        .cloned()
+        .collect();
+    losers.sort_by(|a, b| {
+        a.change_24h_bps
+            .cmp(&b.change_24h_bps)
+            .then_with(|| a.sku.cmp(&b.sku))
+    });
+    losers.truncate(limit);
+    Ok(Json(MarketMoversResponse {
+        limit,
+        gainers,
+        losers,
+        revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))
 }

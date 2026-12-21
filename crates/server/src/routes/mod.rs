@@ -16,6 +16,7 @@ pub mod lots;
 pub mod market;
 pub mod news;
 pub mod office;
+pub mod portfolio;
 pub mod operator;
 pub mod predictions;
 pub mod profiles;

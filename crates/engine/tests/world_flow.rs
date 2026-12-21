@@ -471,3 +471,32 @@ fn config_validation_requires_offline_catchup_speed_one() {
         WorldError::Domain(domain::DomainError::InvalidConfig(_))
     ));
 }
+
+#[test]
+fn portfolio_history_is_bounded_and_records_day_boundaries() {
+    let mut world = new_world_at(0);
+    let profile = create(&mut world, "History", Difficulty::Standard, 0);
+    let initial = world.portfolio_history(&profile, 90).expect("initial history");
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].world_time_ms, 0);
+    world.world_time_ms = 86_400_000;
+    world.on_day_boundary(world.world_time_ms);
+    // Repeated call for the same day does not duplicate the sample.
+    world.on_day_boundary(world.world_time_ms);
+    assert_eq!(world.portfolio_history(&profile, 90).unwrap().len(), 2);
+    for day in 2..=100_i64 {
+        world.world_time_ms = day * 86_400_000;
+        world.record_portfolio_day_history(world.world_time_ms);
+    }
+    let bounded = world.portfolio_history(&profile, 90).unwrap();
+    assert_eq!(bounded.len(), engine::profile::MAX_NET_WORTH_HISTORY);
+    // Newest sample is retained; oldest beyond the cap is dropped.
+    assert_eq!(
+        bounded.last().map(|point| point.world_time_ms),
+        Some(100 * 86_400_000)
+    );
+    assert!(matches!(
+        world.portfolio_history("missing", 10),
+        Err(WorldError::ProfileNotFound)
+    ));
+}

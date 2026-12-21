@@ -17,6 +17,8 @@ pub const MAX_NAME_CHARS: usize = 24;
 pub const MAX_JOURNAL_ENTRIES: usize = 200;
 /// Maximum notifications retained per profile.
 pub const MAX_NOTIFICATIONS: usize = 100;
+/// Maximum bounded net-worth history samples retained per profile.
+pub const MAX_NET_WORTH_HISTORY: usize = 90;
 
 /// Palette used to derive a default avatar color from the profile name.
 const AVATAR_PALETTE: [&str; 8] = [
@@ -159,7 +161,34 @@ pub struct Notification {
     /// Body text.
     pub message: String,
     /// Whether the profile has read it.
+    #[serde(default)]
     pub read: bool,
+    /// Real UTC timestamp when the notification was marked read.
+    #[serde(default)]
+    pub read_at_ms: Option<i64>,
+}
+
+/// One bounded portfolio net-worth history sample.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetWorthPoint {
+    /// World game time in milliseconds.
+    pub world_time_ms: i64,
+    /// Total net worth in cents (wallets + escrow + inventory + predictions − debt).
+    pub net_worth_cents: i64,
+    /// Available Market Balance in cents.
+    pub market_balance_cents: i64,
+    /// Available Vault Balance in cents.
+    pub vault_balance_cents: i64,
+    /// Inventory FVM value in cents.
+    pub inventory_value_cents: i64,
+    /// Open prediction position value in cents.
+    #[serde(default)]
+    pub prediction_value_cents: i64,
+    /// Outstanding debt (principal + accrued interest) in cents.
+    pub liabilities_cents: i64,
+    /// Lifetime realized P&L in cents.
+    #[serde(default)]
+    pub realized_pnl_cents: i64,
 }
 
 /// A locker instance owned by a profile (defaults are created up front).
@@ -268,6 +297,9 @@ pub struct Profile {
     /// Per-profile journal/notification id counter.
     #[serde(default = "one")]
     pub next_entry_id: u64,
+    /// Bounded day-boundary net-worth history samples (oldest first).
+    #[serde(default)]
+    pub net_worth_history: Vec<NetWorthPoint>,
 }
 
 const fn one() -> u64 {
@@ -374,12 +406,65 @@ impl Profile {
             title: title.to_string(),
             message: message.to_string(),
             read: false,
+            read_at_ms: None,
         });
         if self.notifications.len() > MAX_NOTIFICATIONS {
             let overflow = self.notifications.len() - MAX_NOTIFICATIONS;
             self.notifications.drain(0..overflow);
         }
         id
+    }
+
+    /// Marks notifications read (all when `all`, else the matching `ids`).
+    /// Returns the number of notifications newly marked read.
+    pub fn mark_notifications_read(&mut self, all: bool, ids: &[u64], now_ms: i64) -> u64 {
+        let mut marked = 0u64;
+        for notification in &mut self.notifications {
+            if notification.read {
+                continue;
+            }
+            if all || ids.contains(&notification.id) {
+                notification.read = true;
+                notification.read_at_ms = Some(now_ms);
+                marked = marked.saturating_add(1);
+            }
+        }
+        marked
+    }
+
+    /// Number of unread notifications.
+    #[must_use]
+    pub fn unread_notification_count(&self) -> usize {
+        self.notifications
+            .iter()
+            .filter(|notification| !notification.read)
+            .count()
+    }
+
+    /// Appends a bounded portfolio net-worth sample, skipping duplicate world
+    /// timestamps and dropping the oldest sample past the cap.
+    pub fn record_net_worth_point(&mut self, world_time_ms: i64, realized_pnl_cents: i64) {
+        if self
+            .net_worth_history
+            .last()
+            .is_some_and(|point| point.world_time_ms == world_time_ms)
+        {
+            return;
+        }
+        self.net_worth_history.push(NetWorthPoint {
+            world_time_ms,
+            net_worth_cents: self.net_worth_cents(),
+            market_balance_cents: self.balances.market_cents,
+            vault_balance_cents: self.balances.vault_cents,
+            inventory_value_cents: self.inventory_fvm_cents,
+            prediction_value_cents: self.prediction_value_cents,
+            liabilities_cents: self.debt_cents,
+            realized_pnl_cents,
+        });
+        if self.net_worth_history.len() > MAX_NET_WORTH_HISTORY {
+            let overflow = self.net_worth_history.len() - MAX_NET_WORTH_HISTORY;
+            self.net_worth_history.drain(0..overflow);
+        }
     }
 }
 

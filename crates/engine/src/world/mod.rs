@@ -32,6 +32,7 @@ use crate::wanted::WantedState;
 
 mod codes;
 mod init;
+mod portfolio;
 mod profiles;
 mod session;
 

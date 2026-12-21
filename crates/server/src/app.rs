@@ -33,6 +33,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/world/status", get(routes::world::world_status))
         .route("/world/speed", post(routes::world::set_speed))
         .route("/me", get(routes::world::me))
+        .route(
+            "/me/notifications/read",
+            post(routes::world::mark_notifications_read),
+        )
+        .route(
+            "/me/notifications/{id}/read",
+            post(routes::world::mark_notification_read),
+        )
         .route("/codes/redeem", post(routes::codes::redeem_code))
         .route("/events", get(crate::sse::events))
         .merge(routes::market::router())
@@ -55,7 +63,8 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::credit::router())
         .merge(routes::office::router())
         .merge(routes::sim::router())
-        .merge(routes::trade_journal::router());
+        .merge(routes::trade_journal::router())
+        .merge(routes::portfolio::router());
     if state.test_helpers {
         api = api.merge(routes::test_helpers::router());
     }

@@ -276,6 +276,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/lots/{id}/watch` | session cookie | `watch_lot` |
 | `POST` | `/api/market/baskets/execute` | session cookie | `advanced::execute_basket` |
 | `POST` | `/api/market/baskets/preview` | session cookie | `advanced::preview_basket` |
+| `GET` | `/api/market/facets` | public | `read::facets` |
 | `GET` | `/api/market/items` | public | `read_list::list_items` |
 | `GET` | `/api/market/items/{sku}` | public | `read::item_detail` |
 | `GET` | `/api/market/items/{sku}/book` | public | `read::item_book` |
@@ -284,11 +285,14 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/market/ladders` | session cookie | `advanced::create_ladder` |
 | `POST` | `/api/market/ladders/preview` | session cookie | `advanced::preview_ladder` |
 | `DELETE` | `/api/market/ladders/{id}` | session cookie | `advanced::cancel_ladder` |
+| `GET` | `/api/market/movers` | public | `read::movers` |
 | `GET` | `/api/market/orders` | session cookie | `orders::my_orders` |
 | `POST` | `/api/market/orders` | session cookie | `orders::place_order` |
 | `POST` | `/api/market/orders/preview` | session cookie | `orders::preview_order` |
 | `DELETE` | `/api/market/orders/{id}` | session cookie | `orders::cancel_order` |
 | `GET` | `/api/me` | session cookie | `routes::world::me` |
+| `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
+| `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
 | `GET` | `/api/news` | public | `list_news` |
 | `GET` | `/api/news/{id}` | public | `news_detail` |
 | `POST` | `/api/news/{id}/read` | session cookie | `mark_read` |
@@ -314,6 +318,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/otc/quote` | session cookie | `quote_otc` |
 | `GET` | `/api/paths` | optional cookie | `list_paths` |
 | `POST` | `/api/paths/declare` | session cookie | `declare_path` |
+| `GET` | `/api/portfolio/history` | session cookie | `portfolio::history` |
 | `GET` | `/api/predictions` | public | `list_markets` |
 | `GET` | `/api/predictions/positions` | session cookie | `my_positions` |
 | `POST` | `/api/predictions/trade` | session cookie | `execute_trade` |
@@ -756,6 +761,9 @@ valid active-session cookie.
   "net_worth_cents": 70500,
   "external_inflow_cents": 70500,
   "inventory_fvm_cents": 0,
+  "inventory_cost_basis_cents": 0,
+  "unrealized_pnl_cents": 0,
+  "realized_profit_cents": 0,
   "debt_cents": 0,
   "settings": {},
   "flags": [],
@@ -782,7 +790,8 @@ valid active-session cookie.
       "kind": "code_redeemed",
       "title": "Code redeemed",
       "message": "Voucher code credited to your market balance.",
-      "read": false
+      "read": false,
+      "read_at_ms": null
     }
   ],
   "recent_journal": [
@@ -797,16 +806,81 @@ valid active-session cookie.
 }
 ```
 
-`net_worth_cents` is the Task 4 basic net worth: available wallets + escrow +
-placeholder inventory FVM (`inventory_fvm_cents`, 0 until Task 6) − debt.
-`recent_notifications` and `recent_journal` keep up to 20 newest entries
-(engine bounds full histories to 100/200 per profile). `contacts` is keyed by
-the twelve fixed contact ids. `lock_rules` are the active game-time lock
-durations (purchase 30 game minutes, reward 6 game hours, offer expiry 12
-game hours) plus the default trade-lock multiplier in bps.
+`net_worth_cents` is available wallets + escrow + inventory FVM +
+prediction value − debt. `inventory_cost_basis_cents` is the inventory cost
+basis; `unrealized_pnl_cents = inventory_fvm_cents −
+inventory_cost_basis_cents`; `realized_profit_cents` is the lifetime realized
+trading P&L. `recent_notifications` and `recent_journal` keep up to 20 newest
+entries (engine bounds full histories to 100/200 per profile). Notification
+rows include `read` (server-persisted) and `read_at_ms` (real UTC ms or
+`null`). `contacts` is keyed by the twelve fixed contact ids. `lock_rules` are
+the active game-time lock durations (purchase 30 game minutes, reward 6 game
+hours, offer expiry 12 game hours) plus the default trade-lock multiplier in
+bps.
 
 **Errors:** `401 unauthorized`; `409 no_active_session`, `409
 session_mismatch`, `409 profile_retired`.
+
+### `POST /api/me/notifications/read`
+
+Session-protected mutation marking profile notifications read. Body:
+`{ "ids": [1, 2], "all": false }` — either a non-empty `ids` list (max 100
+ids) or `"all": true` to mark every notification read. Unknown ids are
+ignored; already-read rows are unchanged. Setting a read notification updates
+its `read`/`read_at_ms` fields (persisted in the world snapshot, profile-scoped,
+and broadcast as a `revision` SSE event `reason: "notifications_read"`).
+Response `{ "revision", "world_time_ms", "marked_read", "unread_count" }`;
+`400 invalid_request` when neither `ids` nor `all: true` is supplied or more
+than 100 ids are sent. Errors also include the shared session auth/persistence
+errors.
+
+### `POST /api/me/notifications/{id}/read`
+
+Session-protected convenience route marking the single notification `id` read
+(id numeric). Same response/error contract as above; an unknown id returns
+`200` with `marked_read: 0`.
+
+## Portfolio history
+
+### `GET /api/portfolio/history`
+
+Session-protected public-session read (read remains available while deferred
+offline catch-up is running). Query `limit` defaults to 90 and is clamped to
+`1..=90`. Returns the profile's bounded net-worth history samples, oldest-first:
+
+```json
+{
+  "profile_id": "p_0001",
+  "items": [
+    {
+      "world_time_ms": 1766210000000,
+      "net_worth_cents": 70000,
+      "market_balance_cents": 35000,
+      "vault_balance_cents": 35000,
+      "inventory_value_cents": 0,
+      "prediction_value_cents": 0,
+      "liabilities_cents": 0,
+      "realized_pnl_cents": 0
+    }
+  ],
+  "count": 1,
+  "limit": 90,
+  "realized_profit_cents": 0,
+  "inventory_cost_basis_cents": 0,
+  "unrealized_pnl_cents": 0,
+  "revision": 2,
+  "world_time_ms": 1766210000000
+}
+```
+
+Samples are recorded at profile creation and at each game day boundary (engine
+hook `record_portfolio_day_history`), bounded to the newest 90 per profile.
+`realized_pnl_cents` is the profile's lifetime realized P&L at that sample;
+`inventory_value_cents` is inventory FVM and `liabilities_cents` is debt.
+**Errors:** session auth errors. **Accepted v1 limitations:** per-item realized
+P&L is not stored (portfolio/inventory views expose aggregate realized and
+unrealized P&L only), leaderboard ROI/drawdown series and historical
+order-book depth are not provided.
 
 ## Voucher codes (player)
 
@@ -1084,6 +1158,29 @@ In addition to the shared auth/session/persistence codes:
 | 400 | `invalid_interval` | Candles `interval` is not `5m`, `1h` or `1d` |
 | 400 | `invalid_venue` | Unknown `venue` filter on tape/trades |
 | 413/415 | `payload_too_large`/`unsupported_media_type` | Shared body/content-type rules |
+
+### `GET /api/market/facets`
+
+Public filter vocabulary derived from the loaded catalog for frontend filter
+panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
+"count" }], "rarities": [{ "id", "name", "color", "tier", "count" }],
+"collections": [{ "id", "name", "count" }], "wears": [{ "id", "name",
+"count" }], "editions": [{ "id", "name", "count" }], "total_skus",
+"catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
+`editions` is `normal/stattrak/souvenir`, and counts are SKU counts.
+
+### `GET /api/market/movers`
+
+Public top movers for the ticker. Query `limit` defaults to 6 and clamps to
+`1..=20`. **200 OK** returns `{ "limit", "gainers": [MarketMover],
+"losers": [MarketMover], "revision", "world_time_ms" }`, where each
+`MarketMover` is `{ "sku", "name", "category", "rarity", "image",
+"price_cents", "last_price_cents", "fvm_cents", "reference_price_cents",
+"change_24h_bps", "change_7d_bps", "volume_24h_qty", "sparkline" }`. Gainers
+are positive 24h-change SKUs sorted descending, losers negative SKUs sorted
+most-negative first (deterministic SKU tie-break); when no SKU has a 24h
+change both arrays are empty. `price_cents` is last trade price else FVM.
+**Errors:** `400 invalid_request` for a non-integer `limit`.
 
 ### `GET /api/market/items`
 

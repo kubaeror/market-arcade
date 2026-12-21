@@ -154,6 +154,7 @@ impl World {
             return;
         }
         self.world_events.last_day_index = Some(day);
+        self.record_portfolio_day_history(now_ms);
         self.on_analyst_day_boundary(now_ms);
         self.news_on_day_boundary(now_ms);
         self.rivals_on_day_boundary(now_ms);

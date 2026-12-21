@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use domain::catalog::{CatalogCounts, Category};
@@ -223,6 +223,8 @@ pub struct NotificationDto {
     pub message: String,
     /// Read flag.
     pub read: bool,
+    /// Real UTC timestamp when marked read, if any.
+    pub read_at_ms: Option<i64>,
 }
 
 /// Recent journal row.
@@ -265,8 +267,14 @@ pub struct MeResponse {
     pub net_worth_cents: i64,
     /// Cumulative external inflows.
     pub external_inflow_cents: i64,
-    /// Placeholder inventory FVM.
+    /// Inventory FVM value.
     pub inventory_fvm_cents: i64,
+    /// Inventory cost basis in cents.
+    pub inventory_cost_basis_cents: i64,
+    /// Unrealized inventory P&L in cents (FVM − cost basis).
+    pub unrealized_pnl_cents: i64,
+    /// Lifetime realized P&L in cents.
+    pub realized_profit_cents: i64,
     /// Outstanding debt.
     pub debt_cents: i64,
     /// UI/notification settings.
@@ -289,4 +297,28 @@ pub struct MeResponse {
     pub recent_notifications: Vec<NotificationDto>,
     /// Most recent journal entries (up to 20).
     pub recent_journal: Vec<JournalDto>,
+}
+
+/// Request body for `POST /api/me/notifications/read`.
+#[derive(Debug, Deserialize)]
+pub struct MarkNotificationsReadRequest {
+    /// Notification ids to mark read (ignored when `all` is true).
+    #[serde(default)]
+    pub ids: Vec<u64>,
+    /// Mark every current notification read.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// Response for notification mark-read routes.
+#[derive(Debug, Serialize)]
+pub struct MarkNotificationsReadResponse {
+    /// World revision after the mutation.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Number of notifications newly marked read.
+    pub marked_read: u64,
+    /// Remaining unread notifications for the profile.
+    pub unread_count: usize,
 }
