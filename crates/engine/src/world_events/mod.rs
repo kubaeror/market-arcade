@@ -10,6 +10,7 @@
 //! [`World::on_week_boundary`] directly; each boundary is idempotent.
 
 pub mod analyst;
+pub mod booms;
 pub mod calendar;
 pub mod content;
 pub mod director;
@@ -19,18 +20,20 @@ pub mod news;
 pub mod rivals;
 pub mod state;
 
+pub use booms::BoomView;
 pub use calendar::{DIRECTOR_SLOT_MS, format_time_ms, regime_for, world_week_number};
 pub use content::{
-    EventsContent, FirmsContent, FlashEventTemplate, MacroEventTemplate, WorldEventTemplate,
-    parse_events_content, parse_firms_content,
+    BoomEventTemplate, EventsContent, FirmsContent, FlashEventTemplate, MacroEventTemplate,
+    PromoCampaignTemplate, WorldEventTemplate, parse_events_content, parse_firms_content,
 };
 pub use director::MAX_FEE_CUT_BPS;
 pub use news::{format_pct_bps, format_usd, sanitize_plain};
 pub use state::{
-    AnalystState, ConsensusSnapshot, DivisionWeekResult, EventEffects, FirmReportInput,
-    FirmReportRecord, GazetteIssue, KnownEventView, LeagueMembership, LeagueRow, LeagueState,
-    LeagueWeekRecord, LeaguesState, MacroState, NewsArticle, ObituaryRecord, RumorRecord,
-    SentimentPoll, WeekSnapshot, WireEntry, WorldEvent, WorldEventsState,
+    AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot,
+    DivisionWeekResult, EventEffects, FirmReportInput, FirmReportRecord, GazetteIssue,
+    KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord, LeaguesState,
+    MacroState, NewsArticle, ObituaryRecord, RumorRecord, SentimentPoll, WeekSnapshot, WireEntry,
+    WorldEvent, WorldEventsState,
 };
 
 use crate::world::World;

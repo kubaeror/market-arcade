@@ -77,6 +77,8 @@ pub struct BootstrapResponse {
     pub active_session: Option<SessionInfo>,
     /// Real UTC server time in milliseconds.
     pub server_time_ms: i64,
+    /// Campaign/promo/boom shell summary (Batch P).
+    pub campaign_summary: engine::vault::CampaignSummaryView,
 }
 
 /// Last offline catch-up record.
@@ -144,8 +146,14 @@ pub struct WorldStatusResponse {
     pub day_index: u64,
     /// Active world/flash/macro event kinds (R10).
     pub active_event_kinds: Vec<String>,
-    /// Active flash/macro event instances.
+    /// Active category/collection boom kinds (Batch P).
+    pub active_boom_kinds: Vec<String>,
+    /// Active boom state views (Batch P).
+    pub active_booms: Vec<engine::world_events::BoomView>,
+    /// Active flash/macro/boom event instances.
     pub active_events: Vec<engine::world_events::WorldEvent>,
+    /// Campaign/promo/boom shell summary (Batch P).
+    pub campaign_summary: engine::vault::CampaignSummaryView,
     /// Active macro policy modifiers.
     pub macro_state: engine::world_events::MacroState,
     /// Active macro modifiers as a flat numeric map.

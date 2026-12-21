@@ -647,7 +647,12 @@ fn gazette_generation_archive_and_featured_provenance() {
 
 #[test]
 fn gazette_empty_week_formats_full_index_value() {
-    let world = new_world();
+    let mut world = new_world();
+    // The no-story week fixture removes the auto-bootstrapped boom event so
+    // the cover falls back to the index summary headline.
+    world.world_events.active_booms.clear();
+    world.world_events.events.clear();
+    world.world_events.articles.clear();
     let issue = world.build_gazette_issue(week_index(T0), T0);
     let expected = format_index_micros(issue.index_summary.index_value_micros);
     assert!(

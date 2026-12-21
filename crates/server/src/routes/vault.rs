@@ -21,4 +21,6 @@ pub fn router() -> Router<AppState> {
         .route("/vault/buyback", post(trade::buyback_execute))
         .route("/vault/intake", get(read::intake))
         .route("/vault/promos", get(read::promos))
+        .route("/vault/campaigns", get(read::campaigns))
+        .route("/vault/deals", get(read::deals))
 }

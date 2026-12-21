@@ -8,9 +8,10 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
-    ArmoryConfig, BotsConfig, CraftingConfig, CreditConfig, DifficultyProfile, FeeTier, GameConfig,
-    LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig, PredictionsConfig, PromoConfig,
-    ProvenanceConfig, QuietDeskConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
+    ArmoryConfig, BoomsConfig, BotsConfig, CraftingConfig, CreditConfig, DifficultyProfile,
+    FeeTier, GameConfig, LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig,
+    PredictionsConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig, ValuationConfig,
+    VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -84,9 +85,12 @@ pub struct WorldRules {
     /// VAULT730 pricing/intake/house anchors.
     #[serde(default)]
     pub vault: VaultConfig,
-    /// Promo defaults.
+    /// Promo defaults and hero campaign anchors.
     #[serde(default)]
     pub promos: PromoConfig,
+    /// Deterministic category/collection boom scheduler anchors.
+    #[serde(default)]
+    pub booms: BoomsConfig,
     /// Provenance eligibility and certification rules.
     #[serde(default)]
     pub provenance: ProvenanceConfig,
@@ -360,6 +364,7 @@ pub fn initialize_new_world(
         max_pending_orders: config.risk_caps.max_pending_orders.max(1),
         vault: config.vault.clone(),
         promos: config.promos.clone(),
+        booms: config.booms.clone(),
         provenance: config.provenance.clone(),
         crafting: config.crafting.clone(),
         fees: config.fees.clone(),
@@ -437,6 +442,7 @@ impl World {
     /// (for example a Task 4 snapshot whose `market` and `tape` fields were
     /// empty placeholders) using the catalog and current config. Existing
     /// state is never overwritten.
+    #[allow(clippy::too_many_lines)]
     pub fn hydrate_legacy_market(&mut self, catalog: &Catalog, config: &GameConfig) {
         if self.market.seeds.is_empty() {
             self.market.seeds = MarketState::from_catalog(catalog).seeds;
@@ -457,8 +463,14 @@ impl World {
         if self.rules.vault == VaultConfig::default() {
             self.rules.vault = config.vault.clone();
         }
-        if self.rules.promos == PromoConfig::default() {
+        // Batch P: promo/campaign and boom anchors are upgraded from the
+        // shipped config so existing production snapshots pick up deeper
+        // campaigns and the boom scheduler without a world reset.
+        if self.rules.promos != config.promos {
             self.rules.promos = config.promos.clone();
+        }
+        if self.rules.booms != config.booms {
+            self.rules.booms = config.booms.clone();
         }
         if self.rules.provenance == ProvenanceConfig::default() {
             self.rules.provenance = config.provenance.clone();
@@ -493,6 +505,7 @@ impl World {
         if self.catalog.skus.is_empty() {
             self.catalog = CatalogIndex::from_catalog(catalog);
         }
+        self.catalog.backfill_display_metadata(catalog);
         for difficulty in Difficulty::ALL {
             if let (Some(anchors), Ok(profile)) = (
                 self.rules.difficulties.get_mut(difficulty.as_str()),

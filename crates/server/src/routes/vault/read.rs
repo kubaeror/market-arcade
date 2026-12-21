@@ -12,9 +12,9 @@ use engine::vault::{PromoView, sku_quote};
 use engine::world::World;
 
 use crate::dto::vault::{
-    VaultCategorySummary, VaultInstanceSummary, VaultIntakeResponse, VaultIntakeSkuSummary,
-    VaultItemDetail, VaultItemSummary, VaultItemsResponse, VaultPromosResponse,
-    VaultVariantSummary,
+    VaultCampaignsResponse, VaultCategorySummary, VaultDealsResponse, VaultInstanceSummary,
+    VaultIntakeResponse, VaultIntakeSkuSummary, VaultItemDetail, VaultItemSummary,
+    VaultItemsResponse, VaultPromosResponse, VaultVariantSummary,
 };
 use crate::error::ApiError;
 use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64, sku_not_found};
@@ -482,6 +482,68 @@ pub async fn promos(
     Ok(Json(VaultPromosResponse {
         total: views.len(),
         items: views,
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+    }))
+}
+
+/// `GET /api/vault/campaigns` — public active + upcoming hero campaigns with
+/// real featured stock/promos, plus active boom state.
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` for malformed query flags or pricing errors.
+#[allow(clippy::too_many_lines)]
+pub async fn campaigns(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<VaultCampaignsResponse>, ApiError> {
+    let include_ended = query_bool(&query, "include_ended")?;
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    let active = world
+        .vault_active_campaign_views(viewer.as_deref())
+        .map_err(ApiError::from)?;
+    let upcoming = world
+        .vault_upcoming_campaign_views(viewer.as_deref())
+        .map_err(ApiError::from)?;
+    let items = world
+        .vault_campaign_views(include_ended, viewer.as_deref())
+        .map_err(ApiError::from)?;
+    Ok(Json(VaultCampaignsResponse {
+        active,
+        upcoming,
+        total: items.len(),
+        items,
+        active_boom_kinds: world.active_boom_kinds(),
+        active_booms: world.active_boom_views(),
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+    }))
+}
+
+/// `GET /api/vault/deals` — CS.MONEY-style public deals rows/sections with
+/// real discounted stock only.
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` for malformed query params or pricing errors.
+pub async fn deals(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<VaultDealsResponse>, ApiError> {
+    let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(8).clamp(1, 20)).unwrap_or(8);
+    let world = state.world.lock().await;
+    let viewer = optional_viewer(&state, &headers, &world);
+    let sections = world
+        .vault_deal_sections(viewer.as_deref(), limit)
+        .map_err(ApiError::from)?;
+    let total = sections.len();
+    Ok(Json(VaultDealsResponse {
+        sections,
+        total,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))

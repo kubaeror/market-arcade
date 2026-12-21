@@ -111,6 +111,7 @@ impl World {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_flipper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         let regime = self.sim_regime_label();
         let risk_mult = regime_risk_multiplier_bps(&regime);
@@ -133,8 +134,13 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
+            let fomo = self.boom_fomo_bps_for_sku(sku);
             let discount_bps = mul_div_sat(600, risk_mult, 10_000).max(150);
-            let max_buy_price = mul_div_sat(fvm, 10_000 - discount_bps, 10_000).max(1);
+            let max_buy_price = if fomo > 0 {
+                mul_div_sat(fvm, 10_000 + fomo / 2, 10_000).max(1)
+            } else {
+                mul_div_sat(fvm, (10_000 - discount_bps + fomo / 4).max(500), 10_000).max(1)
+            };
             if ask <= max_buy_price && cash >= ask.saturating_mul(2) {
                 let qty = if self.catalog.sku(sku).is_some_and(|m| m.stackable) {
                     2
@@ -235,9 +241,18 @@ impl World {
                 continue;
             };
             let edge_bps = mul_div_sat(900, risk_mult, 10_000).max(300);
-            let threshold = mul_div_sat(fvm, 10_000 - edge_bps, 10_000).max(1);
+            let fomo = self.boom_fomo_bps_for_sku(sku);
+            let threshold = if fomo > 0 {
+                mul_div_sat(fvm, 10_000 + fomo / 2, 10_000).max(1)
+            } else {
+                mul_div_sat(fvm, (10_000 - edge_bps + fomo / 4).max(500), 10_000).max(1)
+            };
             if ask <= threshold {
-                let qty = 1;
+                let qty = if fomo > 0 && self.catalog.sku(sku).is_some_and(|m| m.stackable) {
+                    2
+                } else {
+                    1
+                };
                 if self.bot_market_take(&firm.id, "buy", sku, qty, ask.saturating_add(1), now_ms) {
                     bought += 1;
                 }

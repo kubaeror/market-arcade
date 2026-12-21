@@ -79,7 +79,7 @@ impl World {
         }
     }
 
-    pub(super) fn new_bot_trigger(
+    pub(crate) fn new_bot_trigger(
         &mut self,
         kind: &str,
         event_id: Option<String>,
@@ -130,6 +130,7 @@ impl World {
         if self.world_events.last_day_index != Some(day) {
             self.on_day_boundary(now);
         }
+        self.process_booms_tick(now);
         self.finalize_ended_events(now);
         self.process_event_schedule(now);
         self.news_tick(now);

@@ -3,6 +3,7 @@
 //! hooks.
 
 pub mod buyback;
+pub mod campaigns;
 pub mod checkout;
 pub mod house;
 pub mod intake;
@@ -18,6 +19,11 @@ pub use buyback::{
     BuybackLineQuote, BuybackLineRequest, BuybackPreview, BuybackRequest, BuybackResult,
     BuybackStackSold,
 };
+pub use campaigns::{
+    CampaignCtaView, CampaignDiscountView, CampaignFilterView, CampaignHeadlineView,
+    CampaignItemView, CampaignSummaryView, DealSectionView, MAX_CAMPAIGN_RECORDS,
+    PromoCampaignView,
+};
 pub use checkout::{
     CheckoutLineRequest, CheckoutLineView, CheckoutPreview, CheckoutRequest, CheckoutResult,
     CheckoutStackResult,
@@ -31,5 +37,6 @@ pub use pricing::{
 pub use promos::PromoView;
 pub use state::{
     CheckoutChange, HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR, HouseState,
-    IntakeState, Promo, QuotaUsage, SkuVaultState, TreasuryAccount, VaultPricePoint, VaultState,
+    IntakeState, Promo, PromoCampaign, QuotaUsage, SkuVaultState, TreasuryAccount, VaultPricePoint,
+    VaultState,
 };

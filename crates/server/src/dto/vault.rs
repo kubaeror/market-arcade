@@ -3,7 +3,11 @@
 use engine::inventory::AppliedSticker;
 use engine::items::provenance::InstanceProvenance;
 use engine::tape::TapeEntry;
-use engine::vault::{CategoryCapStatus, PromoView, QuotaSummary, VaultPricePoint, VaultSkuQuote};
+use engine::vault::{
+    CategoryCapStatus, DealSectionView, PromoCampaignView, PromoView, QuotaSummary,
+    VaultPricePoint, VaultSkuQuote,
+};
+use engine::world_events::BoomView;
 use serde::Serialize;
 
 /// Generic response envelope adding `revision` and `world_time_ms` to a
@@ -261,6 +265,40 @@ pub struct VaultPromosResponse {
     /// Promo views.
     pub items: Vec<PromoView>,
     /// Number of promos returned.
+    pub total: usize,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/vault/campaigns`.
+#[derive(Debug, Serialize)]
+pub struct VaultCampaignsResponse {
+    /// Active hero campaigns (highest actual discount first).
+    pub active: Vec<PromoCampaignView>,
+    /// Upcoming scheduled hero campaigns.
+    pub upcoming: Vec<PromoCampaignView>,
+    /// Combined campaign views (active, upcoming, optionally ended).
+    pub items: Vec<PromoCampaignView>,
+    /// Number of views in `items`.
+    pub total: usize,
+    /// Active boom kinds.
+    pub active_boom_kinds: Vec<String>,
+    /// Active boom views.
+    pub active_booms: Vec<BoomView>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/vault/deals`.
+#[derive(Debug, Serialize)]
+pub struct VaultDealsResponse {
+    /// CS.MONEY-style rows/carousels with real discounted items.
+    pub sections: Vec<DealSectionView>,
+    /// Number of sections returned.
     pub total: usize,
     /// World revision.
     pub revision: u64,

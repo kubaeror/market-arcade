@@ -59,6 +59,12 @@ pub struct SkuMeta {
     /// Catalog tags.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Full display name including wear/edition (Batch P campaign views).
+    #[serde(default)]
+    pub display_name: String,
+    /// Catalog image filename (Batch P campaign views).
+    #[serde(default)]
+    pub image: String,
 }
 
 /// Per-base-item metadata needed for trade-ups, grouping and auto-file.
@@ -310,6 +316,29 @@ impl CatalogIndex {
             provenance_eligible: sku.provenance_eligible,
             seed_price_cents: sku.seed_price_cents,
             tags: sku.tags.clone(),
+            display_name: sku.display_name.clone(),
+            image: sku.image.clone(),
+        }
+    }
+
+    /// Backfills display metadata missing from older snapshots.
+    pub fn backfill_display_metadata(&mut self, catalog: &Catalog) {
+        let missing = self
+            .skus
+            .values()
+            .any(|meta| meta.display_name.is_empty() || meta.image.is_empty());
+        if !missing {
+            return;
+        }
+        for sku in &catalog.skus {
+            if let Some(meta) = self.skus.get_mut(&sku.id) {
+                if meta.display_name.is_empty() {
+                    meta.display_name.clone_from(&sku.display_name);
+                }
+                if meta.image.is_empty() {
+                    meta.image.clone_from(&sku.image);
+                }
+            }
         }
     }
 

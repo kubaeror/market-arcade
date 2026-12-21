@@ -151,6 +151,12 @@ pub struct Promo {
     /// Creation game time (ms).
     #[serde(default)]
     pub created_at_ms: i64,
+    /// Owning hero campaign id when this promo belongs to a campaign.
+    #[serde(default)]
+    pub campaign_id: Option<String>,
+    /// Owning hero campaign kind (e.g. `sticker_boom`).
+    #[serde(default)]
+    pub campaign_kind: Option<String>,
 }
 
 impl Promo {
@@ -164,6 +170,102 @@ impl Promo {
     #[must_use]
     pub fn is_active(&self, now_ms: i64) -> bool {
         now_ms >= self.start_at_ms && now_ms < self.end_at_ms && self.remaining() > 0
+    }
+}
+
+/// One hero promotion campaign backed by real per-SKU promo records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PromoCampaign {
+    /// Stable campaign id (`camp_000001`).
+    #[serde(default)]
+    pub id: String,
+    /// Content template id.
+    #[serde(default)]
+    pub template_id: String,
+    /// Campaign kind (`sticker_boom`, `flash_sale`, …).
+    #[serde(default)]
+    pub kind: String,
+    /// Display title.
+    #[serde(default)]
+    pub title: String,
+    /// Display subtitle.
+    #[serde(default)]
+    pub subtitle: String,
+    /// Eyebrow label.
+    #[serde(default)]
+    pub eyebrow: String,
+    /// Badge text.
+    #[serde(default)]
+    pub badge: String,
+    /// CTA label.
+    #[serde(default)]
+    pub cta_label: String,
+    /// Theme token.
+    #[serde(default)]
+    pub theme: String,
+    /// Accent hex color.
+    #[serde(default)]
+    pub accent: String,
+    /// CSS gradient token.
+    #[serde(default)]
+    pub gradient: String,
+    /// Banner artwork meta token.
+    #[serde(default)]
+    pub banner_art: String,
+    /// Category filter.
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// Collection filter.
+    #[serde(default)]
+    pub collections: Vec<String>,
+    /// Resolved collection for collection spotlight campaigns.
+    #[serde(default)]
+    pub collection: Option<String>,
+    /// Minimum price filter in cents.
+    #[serde(default)]
+    pub min_price_cents: Option<i64>,
+    /// Maximum price filter in cents (e.g. under $5).
+    #[serde(default)]
+    pub max_price_cents: Option<i64>,
+    /// Default CTA sort key.
+    #[serde(default)]
+    pub sort: String,
+    /// Minimum campaign discount in bps.
+    #[serde(default)]
+    pub discount_min_bps: u64,
+    /// Maximum campaign discount in bps.
+    #[serde(default)]
+    pub discount_max_bps: u64,
+    /// Start game time (ms).
+    #[serde(default)]
+    pub starts_at_ms: i64,
+    /// End game time (ms).
+    #[serde(default)]
+    pub ends_at_ms: i64,
+    /// Creation game time (ms).
+    #[serde(default)]
+    pub created_at_ms: i64,
+    /// Featured SKU ids backed by real promo records.
+    #[serde(default)]
+    pub featured_skus: Vec<String>,
+    /// Boom kinds tied to this campaign.
+    #[serde(default)]
+    pub boom_kinds: Vec<String>,
+    /// Optional early exhaustion/termination time.
+    #[serde(default)]
+    pub ended_early_ms: Option<i64>,
+}
+
+impl PromoCampaign {
+    /// Whether the campaign window is active at `now_ms`.
+    #[must_use]
+    pub fn window_active(&self, now_ms: i64) -> bool {
+        self.ended_early_ms.is_none() && now_ms >= self.starts_at_ms && now_ms < self.ends_at_ms
+    }
+    /// Whether the campaign is scheduled in the future.
+    #[must_use]
+    pub fn upcoming(&self, now_ms: i64) -> bool {
+        self.ended_early_ms.is_none() && now_ms < self.starts_at_ms
     }
 }
 
@@ -322,9 +424,15 @@ pub struct VaultState {
     /// Promos (active plus bounded recent history).
     #[serde(default)]
     pub promos: Vec<Promo>,
+    /// Hero promotion campaigns (active + upcoming + bounded recent history).
+    #[serde(default)]
+    pub promo_campaigns: Vec<PromoCampaign>,
     /// Next promo serial.
     #[serde(default = "one")]
     pub next_promo_serial: u64,
+    /// Next hero campaign serial.
+    #[serde(default = "one")]
+    pub next_campaign_serial: u64,
     /// Live meta popularity map.
     #[serde(default)]
     pub meta: MetaState,
@@ -371,7 +479,9 @@ impl Default for VaultState {
             stock_units: BTreeMap::new(),
             category_states: BTreeMap::new(),
             promos: Vec::new(),
+            promo_campaigns: Vec::new(),
             next_promo_serial: 1,
+            next_campaign_serial: 1,
             meta: MetaState::default(),
             quotas: BTreeMap::new(),
             last_tick_index: None,

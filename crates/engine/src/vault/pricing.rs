@@ -182,6 +182,29 @@ fn sku_sale_bps(
     (bps.max(500), supply_term.saturating_add(demand_term))
 }
 
+/// Computes the normal (non-promo) retail sale price in cents for `sku`.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn sku_normal_sale_cents(
+    world: &crate::world::World,
+    sku: &str,
+    owner_id: Option<&str>,
+) -> Result<i64, WorldError> {
+    let _meta = world
+        .catalog
+        .sku(sku)
+        .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
+    let market_quote = world.quote(sku, owner_id)?;
+    let difficulty = difficulty_for(world, owner_id);
+    let state = world.vault.skus.get(sku).cloned().unwrap_or_default();
+    let stock = world.vault_stock_units(sku);
+    let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, None);
+    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+    Ok(round_bps(market_quote.reference_price_cents.max(1), sale_bps.max(1)).max(min_sale))
+}
+
 /// Computes the full SKU quote for `owner_id` (viewer difficulty).
 ///
 /// # Errors

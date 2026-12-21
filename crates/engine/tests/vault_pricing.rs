@@ -133,6 +133,9 @@ fn pressure_demand_and_reserve_stepdown_change_quotes() {
 #[test]
 fn limited_state_applies_tiered_stepdown_and_expired_promos_are_inactive() {
     let (mut world, _) = common::market_world(T0);
+    // Isolate promo lifecycle assertions from auto-seeded hero campaigns.
+    world.vault.promos.clear();
+    world.vault.promo_campaigns.clear();
     let soft = world.vault_soft_cap_units(STICKER);
     let hard = world.vault_hard_cap_units(STICKER);
     let state = world.vault.skus.get_mut(STICKER).expect("state");

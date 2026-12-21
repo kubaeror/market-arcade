@@ -37,11 +37,17 @@ pub fn fire_chance_bps_for_difficulty(world: &World) -> i64 {
 
 impl World {
     /// Hydrates the world content templates and initializes calendar markers.
+    /// Legacy snapshots pick up newly added campaign/boom templates, hero
+    /// campaigns and a bootstrap boom without resetting the world.
     pub fn hydrate_world_content(&mut self, content: &domain::content::ContentBundle) {
-        if self.world_events.content.world_events.is_empty()
-            && let Some(value) = content.raw("events")
-        {
-            self.world_events.content = super::content::parse_events_content(value);
+        if let Some(value) = content.raw("events") {
+            let parsed = super::content::parse_events_content(value);
+            let needs_upgrade = self.world_events.content.world_events.is_empty()
+                || self.world_events.content.promo_campaigns.is_empty()
+                || self.world_events.content.boom_events.is_empty();
+            if needs_upgrade {
+                self.world_events.content = parsed;
+            }
         }
         if self.leagues.content.firms.is_empty()
             && let Some(value) = content.raw("firms")
@@ -52,6 +58,18 @@ impl World {
         self.hydrate_office_content(content);
         self.ensure_world_events_initialized();
         self.ensure_leagues_initialized();
+        // Batch P hydration: seed hero campaigns + first boom deterministically
+        // without bumping the persisted world revision (existing production
+        // snapshots must hydrate cleanly against the stored row revision).
+        let revision_before_hydration = self.revision;
+        let active_kinds_before = self.progression.active_event_kinds.clone();
+        let pending_mib_before = self.mib.pending.clone();
+        self.ensure_vault_campaigns();
+        self.ensure_boom_bootstrap();
+        self.ensure_vault_campaigns();
+        self.revision = revision_before_hydration;
+        self.progression.active_event_kinds = active_kinds_before;
+        self.mib.pending = pending_mib_before;
     }
 
     fn ensure_world_events_initialized(&mut self) {
@@ -146,6 +164,17 @@ impl World {
             });
         if let Some(template) = world_template {
             return self.start_world_template_event(&template, source, now_ms, true);
+        }
+        let boom_template = self
+            .world_events
+            .content
+            .boom_event(template_id)
+            .cloned()
+            .or_else(|| self.world_events.content.boom_by_kind(template_id).cloned());
+        if let Some(template) = boom_template {
+            return self
+                .start_boom_template(&template, source, now_ms)
+                .ok_or_else(|| WorldError::EventNotFound(template_id.to_string()));
         }
         Err(WorldError::EventNotFound(template_id.to_string()))
     }

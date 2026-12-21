@@ -60,6 +60,7 @@ impl World {
             effects: EventEffects::default(),
             news_id: None,
             finalized: false,
+            boom_id: None,
         };
         self.push_event(event.clone());
         if set_cooldown || template.cooldown_ms > 0 {
@@ -108,6 +109,7 @@ impl World {
             effects: EventEffects::default(),
             news_id: None,
             finalized: false,
+            boom_id: None,
         };
         self.push_event(event.clone());
         if set_cooldown {
@@ -152,6 +154,7 @@ impl World {
             effects: EventEffects::default(),
             news_id: None,
             finalized: false,
+            boom_id: None,
         };
         self.push_event(event.clone());
         if announce {
@@ -224,7 +227,7 @@ impl World {
             return None;
         }
         let regime = self.sim_regime_label();
-        let candidates: Vec<(String, i64)> = self
+        let mut candidates: Vec<(String, i64)> = self
             .world_events
             .content
             .flash_events
@@ -232,7 +235,17 @@ impl World {
             .filter(|t| self.flash_available(&t.id, now_ms))
             .map(|t| (t.id.clone(), flash_weight_for_regime(t, &regime).max(1)))
             .collect();
+        for template in &self.world_events.content.boom_events {
+            if let Some(weight) = self.director_boom_candidate(&template.id, now_ms) {
+                let id = format!("boom:{}", template.id);
+                candidates.push((id, weight));
+            }
+        }
         let id = pick_weighted(&mut rng, &candidates)?;
+        if let Some(boom_id) = id.strip_prefix("boom:") {
+            let template = self.world_events.content.boom_event(boom_id)?.clone();
+            return self.start_boom_template(&template, "director", now_ms);
+        }
         let template = self.world_events.content.flash(&id)?.clone();
         self.start_flash_event(&template, "director", now_ms, true)
             .ok()

@@ -526,8 +526,14 @@ fn quiet_exposure_leak_tiers_deterministic_rng_privacy_and_terms_worsen() {
     let exposure = world.quiet_exposure(&alice).expect("exposure");
     assert!(exposure.penalty_bps > 0);
     assert!(exposure.leak_count >= 3);
-    // Applying the drift via market tick moves the reference without prints.
-    world.advance_ticks(1);
+    // Applying the drift via the market tick moves the reference without
+    // prints. Call the market tick directly so unrelated bot/Vault activity
+    // from the full tick pipeline cannot add public prints between snapshots.
+    world.world_time_ms = world
+        .world_time_ms
+        .saturating_add(world.rules.tick_ms.max(1));
+    let tick_end = world.world_time_ms;
+    world.on_market_tick(tick_end);
     let reference_after = world.sku_fvm_cents(&sku);
     assert_ne!(reference_before, reference_after);
     assert_eq!(world.tape.entries, tape_before);

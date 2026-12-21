@@ -16,7 +16,12 @@ impl World {
         let stamp = usize::try_from(u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0))
             .unwrap_or(0);
         if !containers.is_empty() {
-            let sku = containers[stamp % containers.len()].clone();
+            let frenzy_pick = containers
+                .iter()
+                .find(|sku| self.boom_opening_frenzy_for(sku))
+                .cloned();
+            let sku = frenzy_pick.unwrap_or_else(|| containers[stamp % containers.len()].clone());
+            let frenzy = self.boom_opening_frenzy_for(&sku) || self.boom_fomo_bps_for_sku(&sku) > 0;
             let Some(container) = self.catalog.container_by_sku(&sku).cloned() else {
                 return;
             };
@@ -39,10 +44,11 @@ impl World {
                 let Ok(quote) = crate::vault::pricing::sku_quote(self, &sku, None) else {
                     return;
                 };
-                if self.bot_buy_vault_sku(&firm.id, &sku, 2, now_ms)
+                let buy_qty = if frenzy { 3 } else { 2 };
+                if self.bot_buy_vault_sku(&firm.id, &sku, buy_qty, now_ms)
                     && let Some(key) = &container.key_sku
                 {
-                    let _ = self.bot_buy_vault_sku(&firm.id, key, 2, now_ms);
+                    let _ = self.bot_buy_vault_sku(&firm.id, key, buy_qty, now_ms);
                 }
                 let _ = quote;
             }
@@ -61,8 +67,9 @@ impl World {
                     .map_or(0, |key| self.sku_fvm_cents(key).max(0));
                 let container_price = self.sku_fvm_cents(&sku).max(1);
                 let cost = container_price.saturating_add(key_price);
-                if preview.ev_per_open_cents >= mul_div_sat(cost, 10_000, 10_000) {
-                    let qty = preview.max_opens.min(2);
+                let ev_threshold = if frenzy { 9_000 } else { 10_000 };
+                if preview.ev_per_open_cents >= mul_div_sat(cost, ev_threshold, 10_000) {
+                    let qty = preview.max_opens.min(if frenzy { 3 } else { 2 });
                     let _ = self.open_containers(
                         &firm.actor_id,
                         &ContainerOpenRequest {

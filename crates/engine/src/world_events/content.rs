@@ -19,6 +19,10 @@ pub struct EventsContent {
     #[serde(default)]
     pub macro_events: Vec<MacroEventTemplate>,
     #[serde(default)]
+    pub promo_campaigns: Vec<PromoCampaignTemplate>,
+    #[serde(default)]
+    pub boom_events: Vec<BoomEventTemplate>,
+    #[serde(default)]
     pub news: NewsContent,
     #[serde(default)]
     pub rumors: Vec<RumorTemplate>,
@@ -46,6 +50,28 @@ impl EventsContent {
     #[must_use]
     pub fn macro_by_kind(&self, kind: &str) -> Option<&MacroEventTemplate> {
         self.macro_events.iter().find(|t| t.kind == kind)
+    }
+    #[must_use]
+    pub fn promo_campaign(&self, id: &str) -> Option<&PromoCampaignTemplate> {
+        self.promo_campaigns
+            .iter()
+            .find(|template| template.id == id)
+    }
+    #[must_use]
+    pub fn promo_campaign_by_kind(&self, kind: &str) -> Option<&PromoCampaignTemplate> {
+        self.promo_campaigns
+            .iter()
+            .find(|template| template.kind == kind)
+    }
+    #[must_use]
+    pub fn boom_event(&self, id: &str) -> Option<&BoomEventTemplate> {
+        self.boom_events.iter().find(|template| template.id == id)
+    }
+    #[must_use]
+    pub fn boom_by_kind(&self, kind: &str) -> Option<&BoomEventTemplate> {
+        self.boom_events
+            .iter()
+            .find(|template| template.kind == kind)
     }
     #[must_use]
     pub fn rumor_template(&self, id: &str) -> Option<&RumorTemplate> {
@@ -107,6 +133,94 @@ pub struct FlashEventTemplate {
     pub channels: Vec<String>,
     #[serde(default)]
     pub params: Value,
+}
+
+/// Storefront hero campaign template parsed from `events.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PromoCampaignTemplate {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub eyebrow: String,
+    #[serde(default)]
+    pub badge: String,
+    #[serde(default)]
+    pub cta_label: String,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub collections: Vec<String>,
+    #[serde(default)]
+    pub min_price_cents: Option<i64>,
+    #[serde(default)]
+    pub max_price_cents: Option<i64>,
+    #[serde(default)]
+    pub discount_range_bps: Vec<u64>,
+    #[serde(default)]
+    pub duration_range_ms: Vec<u64>,
+    #[serde(default)]
+    pub featured_skus_range: Vec<u64>,
+    #[serde(default)]
+    pub weight_bps: u64,
+    #[serde(default)]
+    pub theme: String,
+    #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
+    pub gradient: String,
+    #[serde(default)]
+    pub banner_art: String,
+    #[serde(default)]
+    pub boom_kinds: Vec<String>,
+    #[serde(default)]
+    pub sort: String,
+}
+
+/// Category/collection boom or bust template parsed from `events.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BoomEventTemplate {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub target_mode: String,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub collections: Vec<String>,
+    #[serde(default)]
+    pub duration_range_ms: Vec<i64>,
+    #[serde(default)]
+    pub cooldown_ms: i64,
+    #[serde(default)]
+    pub weight_bps: i64,
+    #[serde(default)]
+    pub favored_regimes: Vec<String>,
+    #[serde(default)]
+    pub channels: Vec<String>,
+    #[serde(default)]
+    pub reference_rise_bps: i64,
+    #[serde(default)]
+    pub demand_rise_bps: i64,
+    #[serde(default)]
+    pub attention_bps: i64,
+    #[serde(default)]
+    pub supply_wave_qty: u64,
+    #[serde(default)]
+    pub promo_campaign_kinds: Vec<String>,
+    #[serde(default)]
+    pub is_bust: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

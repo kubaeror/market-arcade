@@ -136,9 +136,13 @@ impl World {
         };
         let fvm = quote.fvm_cents.max(1);
         let owned = self.bot_available_units(&firm.actor_id, sku);
-        let distribute = matches!(regime, "euphoria" | "bull" | "fear" | "crash")
-            && owned > 0
-            && (self.sim_regime_label() == "euphoria" || self.sim_regime_label() == "fear");
+        let fomo = self.boom_fomo_bps_for_sku(sku);
+        let unwind = fomo < 0;
+        let distribute = owned > 0
+            && (unwind
+                || (matches!(regime, "euphoria" | "bull" | "fear" | "crash")
+                    && (self.sim_regime_label() == "euphoria"
+                        || self.sim_regime_label() == "fear")));
         if distribute {
             let Some(bid) = quote.best_bid_cents else {
                 return;
@@ -154,14 +158,14 @@ impl World {
             }
             return;
         }
-        if !matches!(regime, "bull" | "euphoria" | "recovery" | "calm") {
+        if fomo <= 0 && !matches!(regime, "bull" | "euphoria" | "recovery" | "calm") {
             return;
         }
         let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
         if cash < fvm.saturating_mul(2) {
             return;
         }
-        let qty = if matches!(regime, "euphoria" | "bull") {
+        let qty = if fomo > 0 || matches!(regime, "euphoria" | "bull") {
             2
         } else {
             1
@@ -363,18 +367,37 @@ impl World {
                 listed += 1;
             }
         }
-        // Casual demand: buy cheap liked items from market or a promo.
+        // Casual demand: buy cheap liked items from market or a promo; booms
+        // make casuals chase hot targets with FOMO.
         if stamp % 3 == 0 {
-            let mut sku = fresh.focus_skus.first().cloned();
+            let mut sku = hot
+                .iter()
+                .find(|sku| self.boom_fomo_bps_for_sku(sku) > 0)
+                .cloned();
+            if sku.is_none() {
+                sku = fresh.focus_skus.first().cloned();
+            }
             if sku.is_none() {
                 sku = hot.first().cloned();
             }
             if let Some(sku) = sku
                 && let Ok(quote) = self.quote(&sku, Some(&firm.actor_id))
                 && let Some(ask) = quote.best_ask_cents
-                && ask < mul_div_sat(quote.fvm_cents.max(1), 9_200, 10_000)
             {
-                let _ = self.bot_market_take(&fresh.id, "buy", &sku, 1, ask, now_ms);
+                let fomo = self.boom_fomo_bps_for_sku(&sku);
+                let threshold = if fomo > 0 {
+                    mul_div_sat(quote.fvm_cents.max(1), 10_000 + fomo / 2, 10_000)
+                } else {
+                    mul_div_sat(quote.fvm_cents.max(1), 9_200, 10_000)
+                };
+                if ask < threshold {
+                    let qty = if fomo > 0 && self.catalog.sku(&sku).is_some_and(|m| m.stackable) {
+                        2
+                    } else {
+                        1
+                    };
+                    let _ = self.bot_market_take(&fresh.id, "buy", &sku, qty, ask, now_ms);
+                }
             }
         }
     }

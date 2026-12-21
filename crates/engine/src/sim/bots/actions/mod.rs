@@ -282,6 +282,14 @@ impl World {
 
     pub(crate) fn bot_hot_skus(&self, limit: usize) -> Vec<String> {
         let mut out: BTreeSet<String> = BTreeSet::new();
+        let boom_skus: BTreeSet<String> = self
+            .active_boom_views()
+            .into_iter()
+            .flat_map(|boom| boom.targets)
+            .collect();
+        for sku in &boom_skus {
+            out.insert(sku.clone());
+        }
         for promo in self.vault_active_promos() {
             out.insert(promo.sku);
         }
@@ -306,9 +314,10 @@ impl World {
             .map(|promo| promo.sku)
             .collect();
         hot.sort_by(|a, b| {
-            promo_skus
+            boom_skus
                 .contains(b)
-                .cmp(&promo_skus.contains(a))
+                .cmp(&boom_skus.contains(a))
+                .then_with(|| promo_skus.contains(b).cmp(&promo_skus.contains(a)))
                 .then_with(|| a.cmp(b))
         });
         hot.truncate(limit.max(1));

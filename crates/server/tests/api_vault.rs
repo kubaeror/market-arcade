@@ -96,7 +96,25 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
     assert!(intake.json["user_quota"].is_null());
     let promos = get(&app, "/api/vault/promos").await;
     assert_eq!(promos.status, StatusCode::OK);
-    assert_eq!(promos.json["items"], json!([]));
+    assert!(promos.json["total"].as_u64().unwrap_or(0) >= 4);
+    assert!(promos.json["items"].as_array().is_some_and(
+        |items| !items.is_empty() && items.iter().all(|item| item["campaign_id"].is_string())
+    ));
+    let campaigns = get(&app, "/api/vault/campaigns").await;
+    assert_eq!(campaigns.status, StatusCode::OK);
+    assert!((4..=6).contains(&campaigns.json["active"].as_array().map_or(0, Vec::len)));
+    assert!(
+        campaigns.json["upcoming"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+    );
+    let deals = get(&app, "/api/vault/deals?limit=4").await;
+    assert_eq!(deals.status, StatusCode::OK);
+    assert!(
+        deals.json["sections"]
+            .as_array()
+            .is_some_and(|sections| sections.len() >= 5)
+    );
 
     // All mutations require a valid active session cookie.
     for (uri, body) in [
@@ -257,6 +275,8 @@ async fn vault_checkout_conflict_acceptance_promos_and_buyback_flow() {
     {
         let mut world = state.world.lock().await;
         let now = world.world_time_ms;
+        world.vault.promos.clear();
+        world.vault.promo_campaigns.clear();
         world
             .create_vault_promo(STICKER, "clearance", 4_000, 5, now, now + 3_600_000)
             .expect("promo");

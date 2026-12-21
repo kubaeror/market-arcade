@@ -35,6 +35,12 @@ pub struct PromoView {
     pub end_at_ms: i64,
     /// Whether the promo is active at the current world time.
     pub active: bool,
+    /// Owning hero campaign id, when this promo belongs to a campaign.
+    #[serde(default)]
+    pub campaign_id: Option<String>,
+    /// Owning hero campaign kind, when applicable.
+    #[serde(default)]
+    pub campaign_kind: Option<String>,
 }
 
 impl PromoView {
@@ -52,6 +58,8 @@ impl PromoView {
             start_at_ms: promo.start_at_ms,
             end_at_ms: promo.end_at_ms,
             active: promo.is_active(now_ms),
+            campaign_id: promo.campaign_id.clone(),
+            campaign_kind: promo.campaign_kind.clone(),
         }
     }
 
@@ -169,6 +177,8 @@ impl crate::world::World {
             start_at_ms,
             end_at_ms,
             created_at_ms: self.world_time_ms,
+            campaign_id: None,
+            campaign_kind: None,
         };
         self.vault.next_promo_serial = serial.saturating_add(1);
         self.vault.promos.push(promo.clone());
@@ -260,8 +270,15 @@ impl crate::world::World {
             .iter()
             .filter(|promo| promo.is_active(now))
             .count();
+        let active_clearance = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now) && promo.kind == "clearance")
+            .count();
         let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
-        if active_count >= max_concurrent {
+        let max_clearance = usize::from(self.rules.promos.max_clearance_concurrent.max(1));
+        if active_count >= max_concurrent || active_clearance >= max_clearance {
             return None;
         }
         let candidates = self.vault_clearance_candidates();
@@ -337,6 +354,8 @@ impl crate::world::World {
             start_at_ms: now,
             end_at_ms: now.saturating_add(duration_ms),
             created_at_ms: now,
+            campaign_id: None,
+            campaign_kind: None,
         };
         self.vault.next_promo_serial = serial.saturating_add(1);
         self.vault.promos.push(promo.clone());
