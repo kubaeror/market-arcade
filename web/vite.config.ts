@@ -3,14 +3,22 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
+// Local dev proxies to the Rust API on localhost:8080 (`make dev-api`).
+// Playwright E2E can redirect the proxy with E2E_API_URL / E2E_API_PORT.
+const apiProxyTarget = (
+  process.env.E2E_API_URL ??
+  (process.env.E2E_API_PORT
+    ? `http://127.0.0.1:${process.env.E2E_API_PORT}`
+    : 'http://localhost:8080')
+).replace(/\/$/, '')
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     proxy: {
-      // Local dev: the Rust API runs on localhost:8080 (see `make dev-api`).
-      '/api': 'http://localhost:8080',
-      '/images': 'http://localhost:8080',
+      '/api': apiProxyTarget,
+      '/images': apiProxyTarget,
     },
   },
   build: {

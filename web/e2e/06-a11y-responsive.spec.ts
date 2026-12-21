@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 
-import { expect, expectNoHorizontalOverflow, gotoShell, test } from './helpers'
+import {
+  expect,
+  expectNoHorizontalOverflow,
+  gotoShell,
+  test,
+  waitForRouteReady,
+} from './helpers'
 
 const BANANA_SKU = 'sticker-34_stack'
 
@@ -21,7 +27,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     const critical: string[] = []
     for (const route of routes) {
       await gotoShell(page, route)
-      await page.waitForTimeout(350)
+      await waitForRouteReady(page)
       const results = await new AxeBuilder({ page })
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
         .analyze()
@@ -115,11 +121,11 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
       '/trade-up',
       '/operator',
     ]
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.setViewportSize({ width: 360, height: 800 })
     for (const route of allRoutes) {
       await gotoShell(page, route)
-      await page.evaluate(() => document.fonts.ready)
-      await page.waitForTimeout(350)
+      await waitForRouteReady(page)
       await expectNoHorizontalOverflow(page, `${route} @ 360px`)
     }
 
@@ -128,8 +134,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
       await page.setViewportSize({ width, height: 900 })
       for (const route of keyRoutes) {
         await gotoShell(page, route)
-        await page.evaluate(() => document.fonts.ready)
-        await page.waitForTimeout(300)
+        await waitForRouteReady(page)
         await expectNoHorizontalOverflow(page, `${route} @ ${width}px`)
       }
     }

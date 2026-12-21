@@ -68,13 +68,11 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
   }
 
   const preview = useMutation({
-    mutationFn: (signature: string) => {
-      void signature
-      return marketApi.previewBasket(buildRequest())
-    },
-    onSuccess: (data, signature) => {
+    mutationFn: (variables: { signature: string; request: BasketRequest }) =>
+      marketApi.previewBasket(variables.request),
+    onSuccess: (data, variables) => {
       setPreviewResult(data)
-      setPreviewFor(signature)
+      setPreviewFor(variables.signature)
       setExecuteResult(null)
       if (data.all_ok) {
         toast.success(`All ${data.legs.length} leg(s) would execute.`, 'Basket preview ready')
@@ -91,6 +89,9 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
       toast.error(isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error), 'Preview failed')
     },
   })
+
+  const previewNow = () =>
+    preview.mutate({ signature: requestSignature, request: buildRequest() })
 
   const execute = useMutation({
     mutationFn: () => marketApi.executeBasket(buildRequest()),
@@ -169,7 +170,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                 fullWidth
                 loading={preview.isPending}
                 disabled={basket.count === 0 || pending}
-                onClick={() => preview.mutate(requestSignature)}
+                onClick={previewNow}
                 leftIcon={<ListChecks className="size-4" />}
               >
                 Preview
@@ -190,7 +191,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
       >
         {preview.isError && (
           <div className="mb-3">
-            <InlineError error={preview.error} onRetry={() => preview.mutate(requestSignature)} />
+            <InlineError error={preview.error} onRetry={previewNow} />
           </div>
         )}
 

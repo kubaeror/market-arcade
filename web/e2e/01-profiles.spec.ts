@@ -49,8 +49,16 @@ test.describe('profiles, onboarding and shell', () => {
     const suffix = Date.now().toString(36).slice(-4)
     const firstName = `Alpha ${suffix}`
     const secondName = `Beta ${suffix}`
-    await ctx.post('/api/profiles', { name: firstName, difficulty: 'casual' })
-    await ctx.post('/api/profiles', { name: secondName, difficulty: 'standard' })
+    const first = await ctx.post<{ profile: { id: string } }>('/api/profiles', {
+      name: firstName,
+      difficulty: 'casual',
+    })
+    ctx.created.push(first.profile.id)
+    const second = await ctx.post<{ profile: { id: string } }>('/api/profiles', {
+      name: secondName,
+      difficulty: 'standard',
+    })
+    ctx.created.push(second.profile.id)
 
     const { page } = ctx
     await page.goto('/profiles')

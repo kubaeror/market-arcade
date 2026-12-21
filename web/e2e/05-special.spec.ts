@@ -1,4 +1,4 @@
-import { expect, test, waitForToast } from './helpers'
+import { OPERATOR_KEY, expect, test, waitForToast } from './helpers'
 
 const VALUABLE_SKIN = 'skin-e8144faeae9f_bs_normal' // M4A4 | Neo-Noir (Battle-Scarred), ~$40.84 seed FVM
 
@@ -213,7 +213,7 @@ test.describe('Armory, Predictions, Credit, Office, News, Offline Report and Ope
     await ctx.createTrader({ goto: '/operator' })
     const { page } = ctx
     await expect(page.getByRole('heading', { name: /World control, voucher codes/ })).toBeVisible()
-    await page.getByPlaceholder('Bearer token').fill('e2e-operator-key')
+    await page.getByPlaceholder('Bearer token').fill(OPERATOR_KEY)
     await page.getByRole('button', { name: 'Unlock Control Room' }).click()
     await expect(page.getByText('Operator key active (tab session)')).toBeVisible()
 

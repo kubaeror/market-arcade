@@ -1,7 +1,9 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const API_PORT = process.env.E2E_API_PORT ?? '8080'
+const API_URL = (process.env.E2E_API_URL ?? `http://127.0.0.1:${API_PORT}`).replace(/\/$/, '')
 const WEB_URL = process.env.E2E_WEB_URL ?? 'http://127.0.0.1:5173'
-const API_URL = process.env.E2E_API_URL ?? 'http://127.0.0.1:8080'
+const WEB_PORT = new URL(WEB_URL).port || '5173'
 
 /**
  * Deterministic E2E stack: a freshly started in-memory API server
@@ -9,6 +11,9 @@ const API_URL = process.env.E2E_API_URL ?? 'http://127.0.0.1:8080'
  * `/api` and `/images`. The single-world server means specs run serially
  * (`workers: 1`) and each test creates isolated profiles that are retired
  * afterwards.
+ *
+ * Optional overrides: E2E_API_PORT, E2E_API_URL, E2E_WEB_URL,
+ * E2E_OPERATOR_KEY, E2E_SESSION_SECRET (all default to local loopback ports).
  */
 export default defineConfig({
   testDir: './e2e',
@@ -46,7 +51,7 @@ export default defineConfig({
       stderr: 'pipe',
     },
     {
-      command: 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort',
+      command: `npm run dev -- --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
       url: WEB_URL,
       reuseExistingServer: false,
       timeout: 120_000,

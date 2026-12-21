@@ -4,7 +4,9 @@ import { cn } from '../../lib/cn'
 
 export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="w-full overflow-x-auto">
+    // `relative` keeps a wide table's overflow scoped to this scroll container
+    // (otherwise Chromium can widen the document scroll area at narrow widths).
+    <div className="relative w-full overflow-x-auto">
       <table className={cn('w-full border-collapse text-left text-xs', className)} {...rest} />
     </div>
   )

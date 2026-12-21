@@ -1,6 +1,9 @@
 import { expect, request, test as base, type APIRequestContext, type Page } from '@playwright/test'
 
-export const API_BASE = 'http://127.0.0.1:8080'
+const API_PORT = process.env.E2E_API_PORT ?? '8080'
+export const API_BASE = (
+  process.env.E2E_API_URL ?? `http://127.0.0.1:${API_PORT}`
+).replace(/\/$/, '')
 export const OPERATOR_KEY = process.env.E2E_OPERATOR_KEY ?? 'e2e-operator-key'
 
 let nameCounter = 0
@@ -181,6 +184,24 @@ export async function gotoShell(page: Page, path: string): Promise<void> {
 /** Dismiss a toast by title if present (keeps click targets unobstructed). */
 export async function waitForToast(page: Page, text: string | RegExp): Promise<void> {
   await expect(page.getByRole('status').filter({ hasText: text }).first()).toBeVisible()
+}
+
+/**
+ * Deterministic route readiness: waits for the lazy RouteSkeleton boundary,
+ * page data skeletons, fonts and two animation frames to settle. Use instead
+ * of fixed sleeps before axe/layout assertions.
+ */
+export async function waitForRouteReady(page: Page): Promise<void> {
+  await expect(page.getByRole('status', { name: 'Loading page' })).toHaveCount(0)
+  await expect(page.locator('.skeleton-shimmer')).toHaveCount(0)
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => resolve())
+      })
+    })
+  })
 }
 
 /** Waits until the page has no horizontal document overflow (+1px tolerance). */

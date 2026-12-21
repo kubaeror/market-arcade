@@ -30,12 +30,18 @@ mode) and Playwright Chromium (`npx playwright install chromium`, or
 run:
 
 1. `e2e/start-api.sh` launches `target/debug/vault730-server` with an in-memory
-   world store (`DATABASE_URL` unset), fixed `WORLD_SEED=730`, and
+   world store (`DATABASE_URL` unset by an explicit `env -i` allowlist, so
+   ambient dev/compose variables cannot leak in), fixed `WORLD_SEED=730`, and
    `TEST_HELPERS=1` on `127.0.0.1:8080`. The `/api/test/*` helper routes are
    **non-production only**; they are absent unless `TEST_HELPERS=1` and must
    never be enabled on a shared/public deployment.
 2. Vite dev server on `127.0.0.1:5173`, proxying `/api` and `/images` to the
    API.
+
+Optional override env vars (kept consistent across the config, launcher,
+helper fixture and Vite proxy): `E2E_API_PORT` / `E2E_API_URL`,
+`E2E_WEB_URL`, `E2E_OPERATOR_KEY`, `E2E_SESSION_SECRET`. Defaults are local
+loopback ports and disposable keys.
 
 Because the world is a single active-session server, specs run serially
 (`workers: 1`). Each test creates deterministic trader profiles through the

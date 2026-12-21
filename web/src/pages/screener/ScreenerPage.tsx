@@ -331,7 +331,7 @@ export function ScreenerPage() {
   const fetchedAt = data?.consensus.world_time_ms ?? 0
 
   return (
-    <div className="mx-auto max-w-[1520px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+    <div className="mx-auto max-w-[1520px] space-y-4 overflow-x-clip px-4 py-4 lg:px-6 lg:py-5">
       <ScreenerHero
         marketCount={marketCount}
         consensusCount={consensusCount}
@@ -340,8 +340,8 @@ export function ScreenerPage() {
         onRefresh={() => void dataQuery.refetch()}
       />
 
-      <div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:items-start">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] xl:items-start">
+        <div className="min-w-0 space-y-4">
           <ScreenerConditionsPanel
             config={config}
             filteredCount={filtered.length}
