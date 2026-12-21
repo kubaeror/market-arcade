@@ -26,7 +26,9 @@ export interface TradeFilters {
   floatMaxMicro: string
   hasStickers: boolean
   minStickers: string
-  lock: 'any' | 'instant'
+  lock: 'any' | 'instant' | 'locked' | 'ending_soon'
+  endingWithinMs: string
+  favoritesOnly: boolean
   sort: TradeSort
   page: number
   perPage: number
@@ -41,6 +43,7 @@ export const TRADE_SORTS: Array<{ value: TradeSort; label: string }> = [
   { value: 'float_asc', label: 'Float: low to high' },
   { value: 'float_desc', label: 'Float: high to low' },
   { value: 'stickers_desc', label: 'Most stickers' },
+  { value: 'ending_soon', label: 'Ending soon first' },
 ]
 
 export const DEFAULT_TRADE_FILTERS: TradeFilters = {
@@ -61,6 +64,8 @@ export const DEFAULT_TRADE_FILTERS: TradeFilters = {
   hasStickers: false,
   minStickers: '',
   lock: 'any',
+  endingWithinMs: '',
+  favoritesOnly: false,
   sort: 'default',
   page: 1,
   perPage: 24,
@@ -87,6 +92,8 @@ export const TRADE_FILTER_QUERY_KEYS = [
   'has_stickers',
   'min_stickers',
   'lock',
+  'ending_within_ms',
+  'favorites_only',
   'sort',
   'page',
   'per_page',
@@ -132,7 +139,11 @@ export function parseTradeFilters(input: string | URLSearchParams): TradeFilters
   const sort = SORT_VALUES.has(sortRaw) ? (sortRaw as TradeSort) : DEFAULT_TRADE_FILTERS.sort
   const pageRaw = Number.parseInt(get('page') || '1', 10)
   const perPageRaw = Number.parseInt(get('per_page') || '24', 10)
-  const lock = get('lock').toLowerCase() === 'instant' ? 'instant' : 'any'
+  const lockRaw = get('lock').toLowerCase()
+  const lock: TradeFilters['lock'] =
+    lockRaw === 'instant' || lockRaw === 'locked' || lockRaw === 'ending_soon'
+      ? lockRaw
+      : 'any'
   return {
     search: get('search'),
     category: get('category'),
@@ -151,6 +162,8 @@ export function parseTradeFilters(input: string | URLSearchParams): TradeFilters
     hasStickers: parseBool(get('has_stickers')),
     minStickers: parseNonNegativeInt(get('min_stickers')),
     lock,
+    endingWithinMs: parseNonNegativeInt(get('ending_within_ms')),
+    favoritesOnly: parseBool(get('favorites_only')) || parseBool(get('favorites')),
     sort,
     page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1,
     perPage: Number.isFinite(perPageRaw) && perPageRaw >= 1 ? Math.min(60, perPageRaw) : 24,
@@ -182,7 +195,9 @@ export function writeTradeFiltersToParams(
   if (filters.floatMaxMicro) params.set('float_max_micro', filters.floatMaxMicro)
   if (filters.hasStickers) params.set('has_stickers', '1')
   if (filters.minStickers) params.set('min_stickers', filters.minStickers)
-  if (filters.lock === 'instant') params.set('lock', 'instant')
+  if (filters.lock !== DEFAULT_TRADE_FILTERS.lock) params.set('lock', filters.lock)
+  if (filters.endingWithinMs) params.set('ending_within_ms', filters.endingWithinMs)
+  if (filters.favoritesOnly) params.set('favorites_only', '1')
   if (filters.sort !== DEFAULT_TRADE_FILTERS.sort) params.set('sort', filters.sort)
   if (filters.page > 1) params.set('page', String(filters.page))
   if (filters.perPage !== DEFAULT_TRADE_FILTERS.perPage) {
@@ -236,7 +251,14 @@ export function tradeFiltersToApiParams(
   if (filters.minStickers !== '' && Number.isFinite(minStickers) && minStickers > 0) {
     params.min_stickers = minStickers
   }
-  if (filters.lock === 'instant') params.lock = 'instant'
+  if (filters.lock !== 'any') params.lock = filters.lock
+  if (filters.endingWithinMs) {
+    const ending = Number.parseInt(filters.endingWithinMs, 10)
+    if (Number.isFinite(ending) && ending > 0) {
+      params.ending_within_ms = ending
+    }
+  }
+  if (filters.favoritesOnly) params.favorites_only = true
   return params
 }
 
@@ -259,7 +281,9 @@ export function activeTradeFilterCount(filters: TradeFilters): number {
   if (filters.floatMaxMicro) count += 1
   if (filters.hasStickers) count += 1
   if (filters.minStickers) count += 1
-  if (filters.lock === 'instant') count += 1
+  if (filters.lock !== 'any') count += 1
+  if (filters.endingWithinMs) count += 1
+  if (filters.favoritesOnly) count += 1
   return count
 }
 
@@ -294,6 +318,13 @@ export const DEFAULT_SAVED_TRADE_FILTERS: SavedTradeFilter[] = [
     id: 'preset_below_steam',
     name: 'Below Steam',
     filters: presetFilters({ onlyBelowSteam: true, sort: 'below_steam' }),
+    createdAt: 0,
+    preset: true,
+  },
+  {
+    id: 'preset_float_010',
+    name: 'Float < 0.10',
+    filters: presetFilters({ floatMaxMicro: '100000' }),
     createdAt: 0,
     preset: true,
   },
@@ -353,4 +384,51 @@ export function floatInputToMicro(input: string): number | null {
     return null
   }
   return Math.round(value * 1_000_000)
+}
+
+
+export function recentTradeSearchesKey(profileId: string): string {
+  return `vault_trade_recent_searches_${profileId}`
+}
+
+/** Reads recent Trade searches for one profile (localStorage, max 8, newest first). */
+export function readRecentTradeSearches(profileId: string): string[] {
+  if (!profileId) {
+    return []
+  }
+  const stored = readJson<string[]>(recentTradeSearchesKey(profileId), [])
+  if (!Array.isArray(stored)) {
+    return []
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of stored) {
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const value = raw.trim()
+    if (!value || seen.has(value.toLowerCase())) {
+      continue
+    }
+    seen.add(value.toLowerCase())
+    out.push(value)
+    if (out.length >= 8) {
+      break
+    }
+  }
+  return out
+}
+
+/** Adds one search term to the profile-scoped recent searches list. */
+export function addRecentTradeSearch(profileId: string, query: string): string[] {
+  const value = query.trim()
+  if (!profileId || !value) {
+    return readRecentTradeSearches(profileId)
+  }
+  const existing = readRecentTradeSearches(profileId).filter(
+    (entry) => entry.toLowerCase() !== value.toLowerCase(),
+  )
+  const next = [value, ...existing].slice(0, 8)
+  writeJson(recentTradeSearchesKey(profileId), next)
+  return next
 }

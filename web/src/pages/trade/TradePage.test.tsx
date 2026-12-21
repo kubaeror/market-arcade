@@ -17,12 +17,46 @@ const hoisted = vi.hoisted(() => ({
   inventory: [] as InventoryItem[],
   inventoryLoading: false,
   inventoryError: null as unknown,
+  favoritesItems: [] as string[],
+  toggleFavorites: [] as Array<{ sku: string; favorite?: boolean }>,
+  suggest: vi.fn(),
+  selectBudget: vi.fn(),
+  favorites: vi.fn(),
 }))
 
 vi.mock('../../api/endpoints', () => ({
   exchangeApi: {
     preview: hoisted.preview,
     createOffer: hoisted.createOffer,
+    suggest: hoisted.suggest,
+    selectBudget: hoisted.selectBudget,
+    favorites: hoisted.favorites,
+    toggleFavorite: hoisted.toggleFavorites,
+  },
+  marketApi: {
+    candles: vi.fn(async () => ({
+      sku: 'sticker-34_stack',
+      interval: '1h',
+      tick_ms: 300_000,
+      items: [],
+      reference_price_cents: 33,
+      fvm_cents: 33,
+      world_time_ms: 1_000_000,
+    })),
+  },
+  itemSystemsApi: {
+    pedigree: vi.fn(async () => ({
+      revision: 1,
+      world_time_ms: 1_000_000,
+      instance_id: 'inst_1',
+      sku: 'skin-x',
+      eligible: false,
+      activated_at_ms: null,
+      certificate: null,
+      featured: false,
+      premium_bps: 0,
+      entries: [],
+    })),
   },
 }))
 
@@ -74,6 +108,41 @@ vi.mock('../../hooks/venueQueries', () => ({
       refetch: vi.fn(),
     }
   },
+  useTradeFavorites: () => ({
+    data: {
+      items: hoisted.favoritesItems,
+      total: hoisted.favoritesItems.length,
+      revision: 1,
+      world_time_ms: 1_000_000,
+    },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useToggleTradeFavorite: () => ({
+    mutate: (
+      vars: { sku: string; favorite?: boolean },
+      options?: { onSuccess?: (data: unknown) => void },
+    ) => {
+      hoisted.toggleFavorites.push(vars)
+      if (vars.favorite) {
+        if (!hoisted.favoritesItems.includes(vars.sku)) {
+          hoisted.favoritesItems = [...hoisted.favoritesItems, vars.sku]
+        }
+      } else {
+        hoisted.favoritesItems = hoisted.favoritesItems.filter((sku) => sku !== vars.sku)
+      }
+      options?.onSuccess?.({
+        items: hoisted.favoritesItems,
+        total: hoisted.favoritesItems.length,
+        sku: vars.sku,
+        favorite: vars.favorite,
+        revision: 2,
+        world_time_ms: 1_000_000,
+      })
+    },
+    isPending: false,
+  }),
 }))
 
 vi.mock('../../hooks/inventoryQueries', () => ({
@@ -292,6 +361,51 @@ describe('TradePage', () => {
     hoisted.inventoryLoading = false
     hoisted.inventoryError = null
     hoisted.lastParams = null
+    hoisted.favoritesItems = []
+    hoisted.toggleFavorites = []
+    hoisted.suggest.mockResolvedValue({
+      revision: 1,
+      world_time_ms: 1_000_000,
+      partner: {
+        id: 'trade_desk',
+        actor_id: 'vault_trade_desk',
+        kind: 'trade_desk',
+        model: 'trade_desk',
+        contact: null,
+        profile_id: null,
+        unlocked: true,
+      },
+      give_value_cents: 33,
+      commission_bps: 300,
+      vault_balance_cents: 100_000,
+      topup_budget_cents: 100_000,
+      total_budget_cents: 100_033,
+      include_topup: true,
+      suggestions: [],
+      upgrade_targets: [],
+    })
+    hoisted.selectBudget.mockResolvedValue({
+      revision: 1,
+      world_time_ms: 1_000_000,
+      partner: {
+        id: 'trade_desk',
+        actor_id: 'vault_trade_desk',
+        kind: 'trade_desk',
+        model: 'trade_desk',
+        contact: null,
+        profile_id: null,
+        unlocked: true,
+      },
+      side: 'receive',
+      selected_instances: [],
+      selected_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      selected_items: [siteItem],
+      total_value_cents: 32,
+      selected_units: 1,
+      budget_cents: 100_000,
+      max_per_category: 2,
+      per_category: { stickers: 1 },
+    })
     hoisted.preview.mockImplementation(async (body: {
       profile_topup_cents: number
       receive_stacks: Array<{ sku: string; qty: number }>
@@ -562,6 +676,248 @@ describe('TradePage', () => {
     const panel = screen.getByTestId('trade-inventory-panel')
     expect(within(panel).getAllByTestId('trade-item-card')).toHaveLength(1)
     expect(within(panel).getByText('×5')).toBeInTheDocument()
+  })
+
+  it('applies server suggestions with auto top-up and exposes cover difference from preview', async () => {
+    const user = userEvent.setup()
+    const suggestion = {
+      kind: 'single',
+      receive_instances: [],
+      receive_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      receive_lines: [
+        {
+          side: 'receive',
+          instance_id: null,
+          sku: 'sticker-34_stack',
+          qty: 1,
+          fvm_cents: 32,
+          partner_value_cents: 32,
+        },
+      ],
+      receive_items: [siteItem],
+      partner_value_cents: 32,
+      give_value_cents: 33,
+      commission_cents: 1,
+      profile_topup_cents: 250,
+      profile_required_vault_cents: 251,
+      vault_balance_after_cents: 99_749,
+      decision: 'accept',
+      fit_bps: 9_000,
+      score: -300,
+      topup_needed: true,
+    }
+    hoisted.suggest.mockResolvedValue({
+      revision: 1,
+      world_time_ms: 1_000_000,
+      partner: basePreview().partner,
+      give_value_cents: 33,
+      commission_bps: 300,
+      vault_balance_cents: 100_000,
+      topup_budget_cents: 100_000,
+      total_budget_cents: 100_033,
+      include_topup: true,
+      suggestions: [suggestion],
+      upgrade_targets: [{ ...suggestion, kind: 'upgrade', partner_value_cents: 40 }],
+    })
+    renderPage('/trade')
+    const inventoryCard = within(screen.getByTestId('trade-inventory-panel')).getByRole('button', {
+      name: /Add.*Sticker \| Banana.*\$0\.33/,
+    })
+    await user.click(inventoryCard)
+    await waitFor(() => expect(hoisted.suggest).toHaveBeenCalled())
+    expect(hoisted.suggest.mock.calls[0]?.[0]).toMatchObject({
+      partner: 'trade_desk',
+      give_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+    })
+    const panel = await screen.findByTestId('trade-up-suggestions')
+    expect(within(panel).getByText('What you can get')).toBeInTheDocument()
+    expect(within(panel).getByText('Trade up to')).toBeInTheDocument()
+    const applyButtons = await within(panel).findAllByRole('button', { name: /^Apply .*Sticker \| Banana/ })
+    await user.click(applyButtons[0])
+    await waitFor(() =>
+      expect((screen.getByLabelText('Your Vault top-up') as HTMLInputElement).value).toBe('2.50'),
+    )
+    await waitFor(() => {
+      const siteCard = within(screen.getByTestId('trade-grid')).getByRole('button', {
+        name: /Sticker \| Banana.*\$0\.32/,
+      })
+      expect(siteCard).toHaveAttribute('aria-pressed', 'true')
+    })
+    // Select only the site card with zero top-up -> preview counters -> Cover difference.
+    hoisted.suggest.mockResolvedValue({
+      ...(await hoisted.suggest.mock.results[0].value),
+      suggestions: [],
+      upgrade_targets: [],
+    })
+    await user.click(within(screen.getByTestId('trade-offer-bar')).getByRole('button', { name: 'Clear' }))
+    const siteCard = within(screen.getByTestId('trade-grid')).getByRole('button', {
+      name: /Add.*Sticker \| Banana.*\$0\.32/,
+    })
+    await user.click(siteCard)
+    const cover = await within(panel).findByRole('button', { name: /Cover difference/ })
+    expect(cover).toHaveTextContent('$10.00')
+    await user.click(cover)
+    await waitFor(() =>
+      expect((screen.getByLabelText('Your Vault top-up') as HTMLInputElement).value).toBe('10.00'),
+    )
+  })
+
+  it('supports bulk selection, budget selection, favorites, lock filters, presets and recent searches', async () => {
+    const user = userEvent.setup()
+    hoisted.partners = [partner, collectorPartner, lockedPartner]
+    renderPage('/trade')
+    // Grouped partner dropdown.
+    expect(screen.getByRole('group', { name: 'House desk' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Bot firms' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Contacts' })).toBeInTheDocument()
+
+    // Bulk mode + select all visible + clear.
+    await user.click(screen.getByRole('button', { name: 'Bulk select' }))
+    expect(screen.getAllByTestId('trade-card-checkbox').length).toBeGreaterThan(0)
+    await user.click(
+      within(screen.getByTestId('trade-bulk-bar')).getByRole('button', { name: 'Select all visible' }),
+    )
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('trade-grid')).getByRole('button', {
+          name: /Sticker \| Banana.*\$0\.32/,
+        }),
+      ).toHaveAttribute('aria-pressed', 'true'),
+    )
+    await user.click(
+      within(screen.getByTestId('trade-bulk-bar')).getByRole('button', { name: /^Clear$/ }),
+    )
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('trade-grid')).getByRole('button', {
+          name: /Sticker \| Banana.*\$0\.32/,
+        }),
+      ).toHaveAttribute('aria-pressed', 'false'),
+    )
+
+    // Select all within budget calls server with category limit and applies selection.
+    await user.selectOptions(screen.getByLabelText('Max selected per category'), '3')
+    await user.click(screen.getByRole('button', { name: 'Select all within budget' }))
+    await waitFor(() => expect(hoisted.selectBudget).toHaveBeenCalled())
+    expect(hoisted.selectBudget.mock.calls[0]?.[0]).toMatchObject({
+      partner: 'trade_desk',
+      side: 'receive',
+      max_per_category: 3,
+      qty: 1,
+    })
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('trade-grid')).getByRole('button', {
+          name: /Sticker \| Banana.*\$0\.32/,
+        }),
+      ).toHaveAttribute('aria-pressed', 'true'),
+    )
+
+    // Favorite star persists via API; Favorites only filter syncs URL/API.
+    const star = within(screen.getByTestId('trade-grid')).getByRole('button', {
+      name: /Add Sticker \| Banana to favorites/,
+    })
+    await user.click(star)
+    expect(hoisted.toggleFavorites[0]).toEqual({
+      sku: 'sticker-34_stack',
+      favorite: true,
+    })
+    await user.click(screen.getByRole('checkbox', { name: /Favorites only/ }))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('favorites_only=1'))
+    expect(hoisted.lastParams?.favorites_only).toBe(true)
+
+    // Lock filters: Locked and Ending soon with window + sort.
+    await user.click(screen.getByRole('button', { name: 'Locked' }))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('lock=locked'))
+    await user.click(screen.getByRole('button', { name: 'Ending soon' }))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('lock=ending_soon'))
+    await user.selectOptions(screen.getByLabelText('Ending soon window'), '21600000')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('ending_within_ms=21600000'))
+    expect(hoisted.lastParams?.lock).toBe('ending_soon')
+    expect(hoisted.lastParams?.ending_within_ms).toBe(21600000)
+    await user.selectOptions(screen.getByLabelText('Sort trade items'), 'ending_soon')
+    await waitFor(() => expect(hoisted.lastParams?.sort).toBe('ending_soon'))
+
+    // Float < 0.10 preset is available and applies.
+    await user.selectOptions(screen.getByLabelText('Saved filters'), 'preset_float_010')
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('float_max_micro=100000'))
+
+    // Recent searches saved per profile and re-applicable.
+    const search = screen.getByLabelText('Search Trade inventory')
+    await user.clear(search)
+    await user.type(search, 'banana')
+    await waitFor(
+      () => expect(window.localStorage.getItem('vault_trade_recent_searches_p_me')).toContain('banana'),
+      { timeout: 1500 },
+    )
+    await waitFor(() => expect(screen.getByLabelText('Recent searches')).toBeInTheDocument())
+    await user.clear(search)
+    await user.type(search, 'knife')
+    await waitFor(
+      () => expect(window.localStorage.getItem('vault_trade_recent_searches_p_me')).toContain('knife'),
+      { timeout: 1500 },
+    )
+    await user.selectOptions(screen.getByLabelText('Recent searches'), 'banana')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('search=banana'))
+  })
+
+  it('opens the inspect modal with float thresholds, stickers, pedigree, chart and arrow navigation', async () => {
+    const user = userEvent.setup()
+    const instanceItem: TradeInventoryItem = {
+      ...siteItem,
+      kind: 'instance',
+      instance_id: 'inst_site_1',
+      qty: 1,
+      wear: 'fn',
+      wear_name: 'Factory New',
+      edition: 'normal',
+      float_micro: 67_300,
+      pattern_tier: 'doppler_phase_2',
+      pattern_label: 'Doppler Phase 2',
+      pattern_seed: 42,
+      collection: 'test_collection',
+      collection_name: 'Test Collection',
+      stickers: [
+        {
+          slot: 0,
+          sticker_sku: 'sticker-34_stack',
+          name: 'Sticker | Banana',
+          image: 'sticker-34.png',
+          value_cents: 33,
+        },
+      ],
+      sticker_count: 1,
+      fvm_cents: 1_000,
+      reference_price_cents: 1_200,
+      partner_value_cents: 970,
+      discount_vs_reference_bps: 1_916,
+      below_steam: true,
+    }
+    hoisted.trade = { ...tradeResponse, items: [instanceItem, siteItem], total: 2 }
+    renderPage('/trade')
+    await user.click(
+      within(screen.getByTestId('trade-grid')).getAllByRole('button', {
+        name: /Inspect Sticker \| Banana/,
+      })[0],
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Sticker | Banana' })
+    expect(within(dialog).getByTestId('trade-inspect-float-bar')).toHaveTextContent('0.0673')
+    expect(within(dialog).getByText(/FN 0\.00/)).toBeInTheDocument()
+    expect(within(dialog).getByText('Doppler Phase 2')).toBeInTheDocument()
+    expect(within(dialog).getByText('Sticker | Banana', { selector: 'p' })).toBeInTheDocument()
+    expect(within(dialog).getByText(/Slot 1 · \$0\.33/)).toBeInTheDocument()
+    expect(within(dialog).getByTestId('trade-inspect-pedigree')).toHaveTextContent(/Not eligible/)
+    expect(within(dialog).getByTestId('trade-inspect-pedigree')).toHaveTextContent(/0 entries/)
+    expect(within(dialog).getByText(/Mini price history/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/to browse/)).toBeInTheDocument()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(within(dialog).getByText(/2 \/ 2/)).toBeInTheDocument())
+    expect(within(dialog).getByText(/No individual float for stack items/)).toBeInTheDocument()
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(within(dialog).getByTestId('trade-inspect-float-bar')).toBeInTheDocument())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sticker | Banana' })).not.toBeInTheDocument())
   })
 
 })

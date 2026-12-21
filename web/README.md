@@ -50,10 +50,14 @@ profiles in teardown so the fresh seed stays bounded. Test artifacts
 (`playwright-report/`, `test-results/`) are gitignored; open the HTML report
 with `npx playwright show-report`.
 
-Primary navigation uses `Trade` (`/trade`); the legacy secondary desks stay at
+Trade+ adds `pages/booms/StickerBoomPage.tsx` (`/sticker-boom`, linked from
+secondary navigation, ticker boom chip and Newsroom), `TradeUpSuggestions`,
+`TradeBulkBar`, `TradeInspectModal` and open/closed registry icons. Primary
+navigation uses `Trade` (`/trade`); the legacy secondary desks stay at
 `/exchange` and are linked as `Exchange desks` in secondary navigation and the
 command palette. Spec groups cover: profiles/onboarding/409 switch; Trade page
-(`/trade`, 1:1 CS.MONEY trade UI, filters/sorts/saved filters/offer flow);
+(`/trade`, 1:1 CS.MONEY trade UI, filters/sorts/saved filters/offer flow,
+suggestions/inspect/bulk/lock/favorites), `/sticker-boom` boom hub;
 Market search/filter,
 limit buy/sell/cancel, ladder, iceberg and basket; VAULT730 cart conflict
 revalidation + checkout, partial buyback, lockers, Container Bay, Trade-Up

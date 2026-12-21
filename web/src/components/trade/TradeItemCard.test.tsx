@@ -95,6 +95,53 @@ describe('TradeItemCard', () => {
     expect(screen.getByText('×12')).toBeInTheDocument()
   })
 
+  it('exposes inspect and favorite overlay actions without toggling selection', async () => {
+    const user = userEvent.setup()
+    const onToggle = vi.fn()
+    const onInspect = vi.fn()
+    const onToggleFavorite = vi.fn()
+    render(
+      <TradeItemCard
+        item={base}
+        mode="site"
+        selected={false}
+        worldTimeMs={1_700_006_400_000}
+        onToggle={onToggle}
+        favorite
+        onInspect={onInspect}
+        onToggleFavorite={onToggleFavorite}
+        bulkMode
+      />,
+    )
+    expect(screen.getByTestId('trade-card-checkbox')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Inspect AK-47 \| Test Skin/ }))
+    expect(onInspect).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: /Remove AK-47 \| Test Skin from favorites/ }))
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1)
+    expect(onToggle).not.toHaveBeenCalled()
+  })
+
+  it('opens inspect from a focused card with I or Enter', async () => {
+    const user = userEvent.setup()
+    const onInspect = vi.fn()
+    const { container } = render(
+      <TradeItemCard
+        item={base}
+        mode="site"
+        selected={false}
+        worldTimeMs={1_700_006_400_000}
+        onToggle={vi.fn()}
+        onInspect={onInspect}
+      />,
+    )
+    const card = container.querySelector('[data-testid="trade-item-card"]') as HTMLElement
+    card.focus()
+    await user.keyboard('i')
+    expect(onInspect).toHaveBeenCalledTimes(1)
+    await user.keyboard('{Enter}')
+    expect(onInspect).toHaveBeenCalledTimes(2)
+  })
+
   it('disables locked cards and shows locked label', () => {
     render(
       <TradeItemCard

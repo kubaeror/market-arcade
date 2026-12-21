@@ -15,16 +15,25 @@ export interface TradeCardData {
   sku: string
   qty: number
   name: string
+  base_name?: string
   image: string
+  rarity?: string
   rarity_color: string
   rarity_name?: string
+  category?: string
+  category_name?: string
+  collection_name?: string | null
   wear: string | null
+  wear_name?: string | null
   edition: string | null
   float_micro: number | null
   pattern_tier?: string | null
+  pattern_label?: string | null
+  pattern_seed?: number | null
   stickers: StickerPreview[]
   sticker_count: number
   price_cents: number
+  fvm_cents?: number | null
   reference_price_cents?: number | null
   discount_vs_reference_bps?: number
   below_steam?: boolean
@@ -88,16 +97,25 @@ export function cardFromTradeItem(item: TradeInventoryItem): TradeCardData {
     sku: item.sku,
     qty: item.qty,
     name: item.name,
+    base_name: item.base_name,
     image: item.image,
+    rarity: item.rarity,
     rarity_color: item.rarity_color,
     rarity_name: item.rarity_name,
+    category: item.category,
+    category_name: item.category_name,
+    collection_name: item.collection_name,
     wear: item.wear,
+    wear_name: item.wear_name ?? null,
     edition: item.edition,
     float_micro: item.float_micro,
     pattern_tier: item.pattern_tier,
+    pattern_label: item.pattern_label ?? null,
+    pattern_seed: item.pattern_seed ?? null,
     stickers: item.stickers ?? [],
     sticker_count: item.sticker_count ?? 0,
     price_cents: item.partner_value_cents,
+    fvm_cents: item.fvm_cents,
     reference_price_cents: item.reference_price_cents,
     discount_vs_reference_bps: item.discount_vs_reference_bps,
     below_steam: item.below_steam,
@@ -121,16 +139,24 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     sku: item.sku,
     qty: item.qty,
     name: item.name,
+    base_name: item.base_name,
     image: item.image,
+    rarity: item.rarity,
     rarity_color: item.rarity_color,
     rarity_name: item.rarity_name,
+    category: item.category,
+    category_name: item.category_name,
+    collection_name: item.collection_name,
     wear: item.wear,
+    wear_name: item.wear_name ?? null,
     edition: item.edition,
     float_micro: item.float_micro,
     pattern_tier: item.pattern_tier,
+    pattern_label: item.pattern_label ?? null,
     stickers,
     sticker_count: stickers.length,
     price_cents: item.unit_value_cents,
+    fvm_cents: item.unit_value_cents,
     locked: item.locked,
     unlock_at_ms: item.unlock_at_ms,
     status: item.status,

@@ -128,17 +128,23 @@ export function TickerStrip({
             <Countdown targetMs={headline.ends_at_ms} nowMs={worldTime} className="text-lavender" />
           </Link>
         ) : boom ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-text2">
+          <Link
+            to="/sticker-boom"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-text2 transition-colors hover:bg-warn/10"
+          >
             <Flame className="size-3 text-warn" aria-hidden />
             <span className="font-semibold text-lavender">{boom.title}</span>
             <span className="text-text3">ends in</span>
             <Countdown targetMs={boom.ends_at_ms} nowMs={worldTime} className="text-lavender" />
-          </span>
+          </Link>
         ) : (
           boomKinds.length > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-lavender">
+            <Link
+              to="/sticker-boom"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-lavender transition-colors hover:bg-warn/10"
+            >
               <Flame className="size-3" aria-hidden /> {humanizeKey(boomKinds[0])}
-            </span>
+            </Link>
           )
         )}
 

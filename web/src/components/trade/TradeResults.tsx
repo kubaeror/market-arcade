@@ -28,6 +28,10 @@ export interface TradeResultsProps {
   totalPages: number
   onPage: (page: number) => void
   onResetFilters: () => void
+  favorites?: Set<string>
+  onToggleFavorite?: (sku: string) => void
+  onInspect?: (index: number) => void
+  bulkMode?: boolean
 }
 
 export function TradeResults({
@@ -46,6 +50,10 @@ export function TradeResults({
   totalPages,
   onPage,
   onResetFilters,
+  favorites,
+  onToggleFavorite,
+  onInspect,
+  bulkMode = false,
 }: TradeResultsProps) {
   return (
     <>
@@ -93,7 +101,7 @@ export function TradeResults({
           className={cn(GRID_CLASS, 'transition-opacity', isFetching && 'opacity-75')}
           data-testid="trade-grid"
         >
-          {items.map((item) => {
+          {items.map((item, index) => {
             const key = `${item.kind}:${item.instance_id ?? item.sku}`
             const isInstance = item.kind === 'instance'
             const instanceId = item.instance_id ?? ''
@@ -113,6 +121,12 @@ export function TradeResults({
                   setReceive(setSelectionStackQty(receive, item.sku, qty, item.qty))
                 }
                 maxQty={item.qty}
+                favorite={Boolean(favorites?.has(item.sku))}
+                onToggleFavorite={
+                  onToggleFavorite ? () => onToggleFavorite(item.sku) : undefined
+                }
+                onInspect={onInspect ? () => onInspect(index) : undefined}
+                bulkMode={bulkMode}
               />
             )
           })}

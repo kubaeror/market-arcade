@@ -92,5 +92,22 @@ export function activeTradeChips(filters: TradeFilters): TradeChip[] {
   if (filters.lock === 'instant') {
     chips.push({ key: 'lock', label: 'Instant only', clear: { lock: 'any' } })
   }
+  if (filters.lock === 'locked') {
+    chips.push({ key: 'lock', label: 'Locked', clear: { lock: 'any' } })
+  }
+  if (filters.lock === 'ending_soon') {
+    chips.push({ key: 'lock', label: 'Ending soon', clear: { lock: 'any' } })
+  }
+  if (filters.endingWithinMs) {
+    const hours = Math.max(1, Math.round(Number(filters.endingWithinMs) / 3_600_000))
+    chips.push({
+      key: 'ending_window',
+      label: `Unlock within ${hours}h`,
+      clear: { endingWithinMs: '' },
+    })
+  }
+  if (filters.favoritesOnly) {
+    chips.push({ key: 'favorites', label: 'Favorites only', clear: { favoritesOnly: false } })
+  }
   return chips
 }

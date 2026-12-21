@@ -1,12 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  boomsApi,
   exchangeApi,
   lotsApi,
   quietApi,
   wantedApi,
 } from '../api/endpoints'
 import type { TradeItemsParams } from '../api/endpoints'
+import type { TradeFavoritesResponse } from '../api/types'
 import { queryKeys } from '../api/queryKeys'
 
 export function useExchangePartners() {
@@ -165,5 +167,36 @@ export function useMyLots(enabled = true) {
     queryFn: lotsApi.my,
     enabled,
     staleTime: 2_000,
+  })
+}
+
+
+export function useTradeFavorites(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.tradeFavorites,
+    queryFn: exchangeApi.favorites,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useToggleTradeFavorite() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ sku, favorite }: { sku: string; favorite?: boolean }) =>
+      exchangeApi.toggleFavorite(sku, favorite),
+    onSuccess: (data: TradeFavoritesResponse) => {
+      queryClient.setQueryData(queryKeys.tradeFavorites, data)
+      void queryClient.invalidateQueries({ queryKey: ['exchange', 'trade'] })
+    },
+  })
+}
+
+export function useBooms(limit = 12, enabled = true) {
+  return useQuery({
+    queryKey: [...queryKeys.booms, limit] as const,
+    queryFn: () => boomsApi.overview(limit),
+    enabled,
+    staleTime: 5_000,
   })
 }

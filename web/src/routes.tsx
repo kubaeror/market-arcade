@@ -22,6 +22,7 @@ const ContainerBayPage = lazyPage(() => import('./pages/inventory/ContainerBayPa
 const TradeUpPage = lazyPage(() => import('./pages/tradeup/TradeUpPage'), 'TradeUpPage')
 const ExchangePage = lazyPage(() => import('./pages/exchange/ExchangePage'), 'ExchangePage')
 const TradePage = lazyPage(() => import('./pages/trade/TradePage'), 'TradePage')
+const StickerBoomPage = lazyPage(() => import('./pages/booms/StickerBoomPage'), 'StickerBoomPage')
 const NetworkPage = lazyPage(() => import('./pages/network/NetworkPage'), 'NetworkPage')
 const QuestsPage = lazyPage(() => import('./pages/quests/QuestsPage'), 'QuestsPage')
 const ArmoryPage = lazyPage(() => import('./pages/armory/ArmoryPage'), 'ArmoryPage')
@@ -89,6 +90,7 @@ export function AppRoutes() {
           <Route path="/vault/:sku" element={<VaultDetailPage />} />
           <Route path="/vault730" element={<VaultLegacyRedirect />} />
           <Route path="/trade" element={<TradePage />} />
+          <Route path="/sticker-boom" element={<StickerBoomPage />} />
           <Route path="/exchange" element={<ExchangePage />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/inventory/containers" element={<ContainerBayPage />} />

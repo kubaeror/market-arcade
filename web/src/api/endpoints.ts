@@ -8,6 +8,7 @@ import type {
   ArmoryOffersResponse,
   ArmoryRedeemResult,
   ArmoryStatusView,
+  BoomsOverviewResponse,
   BundlePreview,
   BuyPassResult,
   ContactDetail,
@@ -41,8 +42,13 @@ import type {
   QuestView,
   QuestsResponse,
   TrackQuestResult,
+  TradeFavoritesResponse,
   TradeItemsResponse,
+  TradeSelectBudgetRequest,
+  TradeSelectBudgetResponse,
   TradeSort,
+  TradeSuggestRequest,
+  TradeSuggestResponse,
   WantedAd,
   WantedAdRequest,
   WantedAdsResponse,
@@ -187,7 +193,9 @@ export interface TradeItemsParams extends QueryParams {
   float_max_micro?: number
   has_stickers?: boolean
   min_stickers?: number
-  lock?: 'any' | 'instant'
+  lock?: 'any' | 'instant' | 'locked' | 'ending_soon'
+  ending_within_ms?: number
+  favorites_only?: boolean
   sort?: TradeSort
   page?: number
   per_page?: number
@@ -381,6 +389,16 @@ export const exchangeApi = {
     api.get<PartnerDetailResponse>(`/exchange/partners/${encodeURIComponent(id)}`),
   tradeItems: (params: TradeItemsParams = {}) =>
     api.get<TradeItemsResponse>('/exchange/trade/items', params),
+  suggest: (body: TradeSuggestRequest) =>
+    api.post<TradeSuggestResponse>('/exchange/trade/suggest', body),
+  selectBudget: (body: TradeSelectBudgetRequest) =>
+    api.post<TradeSelectBudgetResponse>('/exchange/trade/select-budget', body),
+  favorites: () => api.get<TradeFavoritesResponse>('/exchange/trade/favorites'),
+  toggleFavorite: (sku: string, favorite?: boolean) =>
+    api.post<TradeFavoritesResponse>('/exchange/trade/favorites', {
+      sku,
+      favorite: favorite ?? null,
+    }),
   preview: (body: ExchangeOfferRequest) =>
     api.post<ExchangePreview>('/exchange/preview', body),
   createOffer: (body: ExchangeOfferRequest) =>
@@ -403,6 +421,10 @@ export const exchangeApi = {
     ),
   cancelOffer: (id: string) =>
     api.post<ExchangeOffer>(`/exchange/offers/${encodeURIComponent(id)}/cancel`, {}),
+}
+
+export const boomsApi = {
+  overview: (limit = 12) => api.get<BoomsOverviewResponse>('/booms', { limit }),
 }
 
 export const wantedApi = {

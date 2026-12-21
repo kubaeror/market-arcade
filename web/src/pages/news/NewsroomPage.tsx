@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { BookOpen, CalendarClock, Newspaper, Radio, Rss } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { BookOpen, CalendarClock, Flame, Newspaper, Radio, Rss } from 'lucide-react'
 
 import type { NewsTab } from '../../lib/news'
 import { NEWS_TABS, parseNewsTab } from '../../lib/news'
@@ -93,6 +93,12 @@ export function NewsroomPage() {
                 calendar with rumours and countdowns.
               </p>
               <CampaignBoomBadges className="mt-2.5" />
+              <Link
+                to="/sticker-boom"
+                className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-warn hover:underline"
+              >
+                <Flame className="size-3.5" aria-hidden /> Open the Sticker Boom hub
+              </Link>
             </div>
           </div>
         </div>

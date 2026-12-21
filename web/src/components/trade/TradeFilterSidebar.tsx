@@ -6,7 +6,9 @@ import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import {
   activeTradeFilterCount,
+  addRecentTradeSearch,
   DEFAULT_TRADE_FILTERS,
+  readRecentTradeSearches,
   type TradeFilters,
 } from '../../lib/tradeFilters'
 import { SearchInput } from '../ui/SearchInput'
@@ -41,10 +43,17 @@ export function TradeFilterSidebar({
 }: TradeFilterSidebarProps) {
   const activeCount = activeTradeFilterCount(filters)
   const [searchDraft, setSearchDraft] = useState(filters.search)
+  const [recent, setRecent] = useState<string[]>(() => readRecentTradeSearches(profileId))
+  const [recentSelection, setRecentSelection] = useState('')
 
   useEffect(() => {
     setSearchDraft(filters.search)
   }, [filters.search])
+
+  useEffect(() => {
+    setRecent(readRecentTradeSearches(profileId))
+    setRecentSelection('')
+  }, [profileId])
 
   // Debounce free-text search into the URL/API query (~250 ms).
   useEffect(() => {
@@ -53,9 +62,22 @@ export function TradeFilterSidebar({
     }
     const timer = window.setTimeout(() => {
       onChange({ search: searchDraft, page: 1 })
+      if (searchDraft.trim()) {
+        setRecent(addRecentTradeSearch(profileId, searchDraft))
+      }
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [searchDraft, filters.search, onChange])
+  }, [searchDraft, filters.search, onChange, profileId])
+
+  const applyRecent = (value: string) => {
+    setRecentSelection(value)
+    if (!value) {
+      return
+    }
+    setSearchDraft(value)
+    setRecent(addRecentTradeSearch(profileId, value))
+    onChange({ search: value, page: 1 })
+  }
 
   const effectiveCategories = useMemo(() => {
     const fromCats = filters.categories ? filters.categories.split(',').filter(Boolean) : []
@@ -104,6 +126,28 @@ export function TradeFilterSidebar({
         aria-label="Search Trade inventory"
         inputSize="sm"
       />
+
+      {recent.length > 0 && (
+        <div className="space-y-1">
+          <Select
+            aria-label="Recent searches"
+            size="sm"
+            value={recentSelection}
+            onChange={applyRecent}
+            placeholder="Recent searches…"
+            options={recent.map((term) => ({ value: term, label: term }))}
+          />
+          {recentSelection && (
+            <button
+              type="button"
+              onClick={() => setRecentSelection('')}
+              className="text-[10px] text-text3 hover:text-lavender"
+            >
+              Clear recent selection
+            </button>
+          )}
+        </div>
+      )}
 
       <section className="space-y-2">
         <h3 className="text-[10px] font-semibold tracking-wide text-text3 uppercase">Price</h3>
@@ -181,6 +225,12 @@ export function TradeFilterSidebar({
               : 'Priced below simulated Steam reference'
           }
         />
+        <ToggleRow
+          checked={filters.favoritesOnly}
+          onChange={(checked) => onChange({ favoritesOnly: checked, page: 1 })}
+          label="Favorites only"
+          hint="Starred SKUs saved on this profile"
+        />
       </section>
 
       {categoryOptions.length > 0 && (
@@ -237,6 +287,8 @@ export function TradeFilterSidebar({
             [
               { value: 'any', label: 'Any' },
               { value: 'instant', label: 'Instant only' },
+              { value: 'locked', label: 'Locked' },
+              { value: 'ending_soon', label: 'Ending soon' },
             ] as const
           ).map((option) => (
             <button
@@ -255,6 +307,29 @@ export function TradeFilterSidebar({
             </button>
           ))}
         </div>
+        {filters.lock === 'ending_soon' && (
+          <label className="block">
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Ending window
+            </span>
+            <Select
+              aria-label="Ending soon window"
+              size="sm"
+              value={filters.endingWithinMs || '86400000'}
+              onChange={(value) =>
+                onChange({
+                  endingWithinMs: value === '86400000' ? '' : value,
+                  page: 1,
+                })
+              }
+              options={[
+                { value: '21600000', label: 'Within 6 hours' },
+                { value: '86400000', label: 'Within 24 hours' },
+                { value: '259200000', label: 'Within 72 hours' },
+              ]}
+            />
+          </label>
+        )}
       </section>
 
       {editionOptions.length > 0 && (

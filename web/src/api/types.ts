@@ -1023,6 +1023,7 @@ export interface StickerPreview {
   sticker_sku: string
   name: string
   image: string
+  value_cents?: number
 }
 
 export interface InventoryItem {
@@ -2314,6 +2315,7 @@ export type TradeSort =
   | 'float_asc'
   | 'float_desc'
   | 'stickers_desc'
+  | 'ending_soon'
 
 export interface TradeInventoryItem {
   kind: 'instance' | 'stack' | string
@@ -2335,6 +2337,8 @@ export interface TradeInventoryItem {
   wear_name: string | null
   edition: string | null
   pattern_tier: string | null
+  pattern_label?: string | null
+  pattern_seed?: number | null
   float_micro: number | null
   stickers: StickerPreview[]
   sticker_count: number
@@ -2373,6 +2377,132 @@ export interface TradeItemsResponse {
   facets: TradeFacets
   revision: number
   world_time_ms: number
+}
+
+export interface TradeSuggestRequest {
+  partner?: string
+  give_instances: string[]
+  give_stacks: StackLine[]
+  budget_cents?: number
+  include_topup?: boolean
+  limit?: number
+}
+
+export interface TradeSuggestion {
+  kind: string
+  receive_instances: string[]
+  receive_stacks: StackLine[]
+  receive_lines: ExchangeLineQuote[]
+  receive_items: TradeInventoryItem[]
+  partner_value_cents: number
+  give_value_cents: number
+  commission_cents: number
+  profile_topup_cents: number
+  profile_required_vault_cents: number
+  vault_balance_after_cents: number
+  decision: PartnerDecision
+  fit_bps: number
+  score: number
+  topup_needed: boolean
+}
+
+export interface TradeSuggestResponse {
+  revision: number
+  world_time_ms: number
+  partner: PartnerRef
+  give_value_cents: number
+  commission_bps: number
+  vault_balance_cents: number
+  topup_budget_cents: number
+  total_budget_cents: number
+  include_topup: boolean
+  suggestions: TradeSuggestion[]
+  upgrade_targets: TradeSuggestion[]
+}
+
+export interface TradeSelectBudgetRequest {
+  partner?: string
+  side?: 'receive' | 'give'
+  budget_cents?: number
+  max_per_category?: number
+  categories?: string[]
+  qty?: number
+}
+
+export interface TradeSelectBudgetResponse {
+  revision: number
+  world_time_ms: number
+  partner: PartnerRef
+  side: string
+  selected_instances: string[]
+  selected_stacks: StackLine[]
+  selected_items: TradeInventoryItem[]
+  total_value_cents: number
+  selected_units: number
+  budget_cents: number
+  max_per_category: number
+  per_category: Record<string, number>
+}
+
+export interface TradeFavoritesResponse {
+  revision: number
+  world_time_ms: number
+  items: string[]
+  total: number
+  sku?: string | null
+  favorite?: boolean | null
+}
+
+export interface BoomHistoryRecord {
+  id: string
+  template_id: string
+  kind: string
+  title: string
+  started_at_ms: number
+  ended_at_ms: number
+  categories: string[]
+  collections: string[]
+  targets: string[]
+  reference_applied_bps: number
+  demand_applied_bps: number
+  supply_injected_qty: number
+  promo_campaign_id: string | null
+  is_bust: boolean
+}
+
+export interface BoomUpcomingView {
+  scheduled_at_ms: number
+  countdown_ms: number
+  title: string
+  description: string
+}
+
+export interface BoomMoverView {
+  sku: string
+  name: string
+  category: string
+  rarity: string
+  image: string
+  price_cents: number
+  last_price_cents: number | null
+  fvm_cents: number
+  reference_price_cents: number
+  change_24h_bps: number | null
+  change_7d_bps: number | null
+  volume_24h_qty: number
+  sparkline: number[]
+  in_active_boom: boolean
+}
+
+export interface BoomsOverviewResponse {
+  revision: number
+  world_time_ms: number
+  active: BoomView[]
+  upcoming: BoomUpcomingView[]
+  next_boom_due_ms: number | null
+  history: BoomHistoryRecord[]
+  gainers: BoomMoverView[]
+  sticker_gainers: BoomMoverView[]
 }
 
 export interface PartnerDetailResponse {

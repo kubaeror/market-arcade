@@ -15,6 +15,7 @@ export interface TradeToolbarProps {
   onRetryPartners: () => void
   onPartnerChange: (id: string) => void
   onFilterChange: (patch: Partial<TradeFilters>) => void
+  onCopyLink?: () => void
 }
 
 export function TradeToolbar({
@@ -27,7 +28,36 @@ export function TradeToolbar({
   onRetryPartners,
   onPartnerChange,
   onFilterChange,
+  onCopyLink,
 }: TradeToolbarProps) {
+  const partnerOption = (partner: PartnerInfo) => ({
+    value: partner.id,
+    label: partner.unlocked ? partner.name : `${partner.name} (locked)`,
+    disabled: !partner.unlocked,
+  })
+  const partnerGroups =
+    partners.length > 0
+      ? [
+          {
+            label: 'House desk',
+            options: partners.filter((partner) => partner.kind === 'trade_desk').map(partnerOption),
+          },
+          {
+            label: 'Bot firms',
+            options: partners.filter((partner) => partner.kind === 'bot').map(partnerOption),
+          },
+          {
+            label: 'Contacts',
+            options: partners.filter((partner) => partner.kind === 'contact').map(partnerOption),
+          },
+          {
+            label: 'Local profiles',
+            options: partners
+              .filter((partner) => partner.kind !== 'trade_desk' && partner.kind !== 'bot' && partner.kind !== 'contact')
+              .map(partnerOption),
+          },
+        ].filter((group) => group.options.length > 0)
+      : undefined
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface px-3 py-2">
       <label className="flex min-w-0 items-center gap-2 text-[11px] text-text3">
@@ -40,13 +70,10 @@ export function TradeToolbar({
           containerClassName="min-w-[170px] max-w-[260px]"
           options={
             partners.length > 0
-              ? partners.map((partner) => ({
-                  value: partner.id,
-                  label: partner.unlocked ? partner.name : `${partner.name} (locked)`,
-                  disabled: !partner.unlocked,
-                }))
+              ? []
               : [{ value: 'trade_desk', label: 'VAULT730 Trade Desk' }]
           }
+          groups={partnerGroups}
         />
       </label>
       {selectedPartner && (
@@ -69,6 +96,15 @@ export function TradeToolbar({
           containerClassName="w-[190px] sm:w-[230px]"
           options={TRADE_SORTS.map((option) => ({ value: option.value, label: option.label }))}
         />
+        {onCopyLink && (
+          <button
+            type="button"
+            onClick={onCopyLink}
+            className="h-8 rounded-control border border-line bg-bg/50 px-2.5 text-[11px] font-medium text-text2 transition-colors hover:border-line-strong hover:text-text"
+          >
+            Copy link
+          </button>
+        )}
         <button
           type="button"
           aria-pressed={filters.onlyBelowSteam}
