@@ -173,6 +173,15 @@ fn own_bid_cannot_pump_fvm_beyond_bounds_and_own_quote_is_excluded() {
     let own = world.quote(UNIQUE, Some(&alice)).expect("own quote");
     assert_eq!(own.fvm_cents, 143, "own bid excluded from own FVM mark");
     assert!(own.fvm_cents < public.fvm_cents);
+    let book_public = world.order_book(UNIQUE, None, 5).expect("public book");
+    let book_own = world
+        .order_book(UNIQUE, Some(&alice), 5)
+        .expect("own book");
+    assert_eq!(book_public.fvm_cents, public.fvm_cents);
+    assert_eq!(book_own.fvm_cents, own.fvm_cents);
+    assert!(book_own.fvm_cents < book_public.fvm_cents);
+    assert_eq!(book_public.bids[0].own_qty, 0);
+    assert_eq!(book_own.bids[0].own_qty, 1);
     // Book shows bid, top-of-book helper excludes it only when asked.
     let (bid_none, _) = top_of_book(&world.market, UNIQUE, None);
     let (bid_excl, _) = top_of_book(&world.market, UNIQUE, Some(&alice));

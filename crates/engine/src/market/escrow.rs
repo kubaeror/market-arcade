@@ -267,10 +267,3 @@ impl crate::world::World {
     }
 }
 
-/// Helper for tests: fee on a gross amount at `rate_bps` with half-up rounding.
-#[must_use]
-pub fn fee_for(gross_cents: i64, rate_bps: i64) -> i64 {
-    domain::money::mul_div_half_up(gross_cents, rate_bps, 10_000)
-        .unwrap_or(0)
-        .max(0)
-}

@@ -162,6 +162,7 @@ impl crate::world::World {
 
     /// Builds the aggregated public order book (top `depth` levels per side,
     /// iceberg tips only) with optional own-order markers for `viewer`.
+    /// `fvm_cents` is own-quote-excluded when a viewer is supplied.
     ///
     /// # Errors
     ///
@@ -210,7 +211,12 @@ impl crate::world::World {
             spread_bps,
             last_price_cents: state.last_price_cents,
             reference_price_cents: state.reference_price_cents,
-            fvm_cents: state.fvm_cents,
+            fvm_cents: valuation::fvm_for_viewer(
+                &self.market,
+                sku,
+                viewer,
+                &self.rules.valuation,
+            )?,
             own_orders,
         })
     }

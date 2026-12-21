@@ -7,7 +7,7 @@ use engine::market::{
 };
 use engine::tape::TapeEntry;
 use engine::tape::TapePage;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 /// One SKU summary card returned by `GET /api/market/items`.
@@ -334,14 +334,3 @@ pub struct MyOrdersResponse {
     pub world_time_ms: i64,
 }
 
-/// Query parameters parsed for `GET /api/market/orders`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OrderFilterQuery {
-    /// Open orders only.
-    Open,
-    /// Terminal order history.
-    History,
-    /// All orders.
-    All,
-}
