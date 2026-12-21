@@ -850,3 +850,94 @@ fn legacy_world_hydration_backfills_deterministically_and_retry_after_time_does_
         .count();
     assert_eq!(locked, 4);
 }
+
+#[test]
+fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let (mut world, alice) = setup();
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    let actor = partner.actor_id.clone();
+    let full_total = query_trade_inventory(&world, &partner, Some(&alice), &query()).total;
+    assert_eq!(full_total, 307);
+
+    // Keep two starter stacks + the 56 unique showcase instances, then shrink
+    // the persisted catalog/market seeds and set the legacy seed flags.
+    let keep_stack_skus: Vec<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == actor && stack.qty > 0)
+        .map(|stack| stack.sku.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(2)
+        .collect();
+    world
+        .inventory
+        .stacks
+        .retain(|_, stack| stack.owner_id != actor || keep_stack_skus.contains(&stack.sku));
+    let old_skus: std::collections::BTreeSet<String> = keep_stack_skus
+        .iter()
+        .cloned()
+        .chain(
+            world
+                .inventory
+                .instances
+                .values()
+                .filter(|instance| instance.owner_id == actor)
+                .map(|instance| instance.sku.clone()),
+        )
+        .collect();
+    let old_bases: std::collections::BTreeSet<String> = old_skus
+        .iter()
+        .filter_map(|sku| world.catalog.sku(sku).map(|meta| meta.base_id.clone()))
+        .collect();
+    world.catalog.skus.retain(|sku, _| old_skus.contains(sku));
+    world
+        .catalog
+        .bases
+        .retain(|base, _| old_bases.contains(base));
+    world.market.seeds.retain(|sku, _| old_skus.contains(sku));
+    world.venue_accounts.trade_desk_assortment_seeded = true;
+    world.venue_accounts.partner_bots_assortment_seeded = true;
+    let new_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| sku.stackable && sku.wear.is_none() && !old_skus.contains(&sku.id))
+        .map(|sku| sku.id.clone())
+        .expect("new stackable catalog SKU");
+    assert!(!world.market.seeds.contains_key(&new_sku));
+    assert!(world.quote(&new_sku, None).is_err());
+
+    world
+        .hydrate_legacy_market(&catalog, &content.config)
+        .expect("hydrate upgraded catalog");
+    assert!(world.catalog.sku(&new_sku).is_some());
+    assert!(world.market.seeds.contains_key(&new_sku));
+    assert!(world.quote(&new_sku, None).is_ok());
+    assert!(world.venue_accounts.trade_desk_assortment_seeded);
+    let partner2 = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    assert_eq!(
+        query_trade_inventory(&world, &partner2, Some(&alice), &query()).total,
+        full_total,
+        "trade desk returns to full 307 positions without duplicating showcase uniques"
+    );
+    let unique_instances = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor)
+        .count();
+    assert_eq!(unique_instances, 56);
+    // Existing seed flag for partner bots is preserved (no duplicate books).
+    assert!(world.venue_accounts.partner_bots_assortment_seeded);
+    // Hydrating again is idempotent.
+    world
+        .hydrate_legacy_market(&catalog, &content.config)
+        .expect("hydrate again");
+    assert_eq!(
+        query_trade_inventory(&world, &partner2, Some(&alice), &query()).total,
+        full_total
+    );
+}

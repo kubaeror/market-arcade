@@ -292,8 +292,22 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
         3 * 86_400_000,
     ];
     let locked_start = planned.len().saturating_sub(unlock_offsets.len());
+    // A legacy world seeded from an older catalog already carries its full
+    // unique showcase set; only add stackable SKUs that were missing, else a
+    // catalog upgrade would append a second unique set on top of the old one.
+    let existing_uniques = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor)
+        .count();
+    let planned_uniques = if existing_uniques >= planned.len() {
+        Vec::new()
+    } else {
+        planned
+    };
     for (index, (sku, _category, wear, edition, min_float, max_float)) in
-        planned.into_iter().enumerate()
+        planned_uniques.into_iter().enumerate()
     {
         let Some(meta) = world.catalog.sku(&sku).cloned() else {
             continue;
