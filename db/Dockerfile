@@ -4,7 +4,7 @@
 # and ships outdated Alpine packages, which trips Coolify's image vulnerability
 # scan gate; rebuild gosu with the current Go and upgrade the base packages.
 
-FROM golang:1.26-alpine AS gosu-build
+FROM golang:1.27-alpine AS gosu-build
 RUN CGO_ENABLED=0 go install github.com/tianon/gosu@v0.0.0-20261201073459-ac5dd1d74ca5
 
 FROM postgres:18-alpine AS runtime
