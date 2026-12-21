@@ -15,7 +15,7 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 | --- | --- | --- | --- | --- |
 | `web` | `web/Dockerfile` (Node build → Caddy 2) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
 | `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001) | none (internal `api:8080` only) | `./data:/data:ro` from the checked-out repo | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save |
-| `db` | `postgres:18-alpine` | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
+| `db` | `db/Dockerfile` (`golang:1.26-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
 Production hardening in `compose.coolify.yaml`:
 
@@ -32,6 +32,12 @@ Production hardening in `compose.coolify.yaml`:
   `web` (`wget /`), `stop_grace_period` 30 s for `api`/`db` (final snapshot
   drain), JSON log rotation `10m × 3` per container, and resource limits
   (`api` 2 CPU / 2 GiB, `db` 1 CPU / 512 MiB, `web` 0.5 CPU / 128 MiB).
+- `db` is built from `db/Dockerfile` instead of pulling `postgres:18-alpine`
+  directly: it rebuilds `gosu` with the current Go toolchain
+  (`golang:1.26-alpine`) and runs `apk upgrade --no-cache` on the runtime
+  image, keeping fixable CVEs out of Coolify's image vulnerability scan gate.
+  It remains a drop-in PostgreSQL 18 image (base entrypoint/cmd, Postgres 18
+  data layout under `/var/lib/postgresql`).
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
@@ -106,10 +112,10 @@ etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
    Resource** → **Docker Compose** from Git repository → select
    `kubaeror/market-arcade` and the branch → set **Compose file** to
    `compose.coolify.yaml` (base directory `/`). Build pack is Docker Compose;
-   the two Dockerfiles are referenced by the compose file and are built with
-   the repository checkout as build context (use the Git-based resource, not
-   a paste-only raw compose, so `Dockerfile`, `web/Dockerfile`, `Caddyfile`
-   and `data/` are present).
+   the three Dockerfiles (`Dockerfile`, `db/Dockerfile`, `web/Dockerfile`) are
+   referenced by the compose file and are built with the repository checkout
+   as build context (use the Git-based resource, not a paste-only raw compose,
+   so those files, `Caddyfile` and `data/` are present).
 3. **Environment variables:** add the keys from the table above in the
    Environment Variables tab (secrets as secret/runtime values; no build-time
    args are required). Explicitly leave `TEST_HELPERS` unset (compose pins it
@@ -157,7 +163,8 @@ etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
      Coolify UI on port `80`, and keep `web` on the Traefik network.
    - No `SERVICE_FQDN_*` variable is needed with the explicit labels.
 5. **Volumes:** `pgdata` is created as a named Docker volume and mounted at
-   `/var/lib/postgresql` (Postgres 18 image layout). `./data` from the repo
+   `/var/lib/postgresql` (Postgres 18 image layout; `db/Dockerfile` keeps the
+   base image's entrypoint, cmd and data layout). `./data` from the repo
    checkout is mounted read-only at `/data` for catalog/content/images. Do
    not change the Postgres mount target after the first deploy.
 6. **Deploy:** start the deployment and watch build logs (first Rust release

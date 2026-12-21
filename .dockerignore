@@ -1,4 +1,4 @@
-# Docker build contexts: repository root (api) and root for web too.
+# Docker build contexts: repository root for api, db and web.
 .git
 .github
 .superpowers

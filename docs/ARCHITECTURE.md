@@ -321,9 +321,10 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   `docs/BALANCE.md`.
 - Deployment topology: `compose.yaml` is the local-dev stack — `api` (Rust
   multi-stage, non-root, `/data` read-only mount, healthcheck `/api/health`) +
-  `db` (PostgreSQL 18 alpine, persisted `pgdata`, loopback-only host port for
-  local dev) + `web` (Caddy serving SPA and proxying `/api/*`, `/api/events`
-  SSE without buffering, `/events`, `/images/*`; CSP/security and cache
+  `db` (built from `db/Dockerfile` on `postgres:18-alpine` with rebuilt
+  `gosu` and upgraded Alpine packages, persisted `pgdata`, loopback-only host
+  port for local dev) + `web` (Caddy serving SPA and proxying `/api/*`,
+  `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and cache
   headers; web published on localhost:8080). `compose.coolify.yaml` is the
   production Coolify resource: only `web` is routed by Traefik on
   `market.local` via explicit labels on the external `coolify` network; `api`

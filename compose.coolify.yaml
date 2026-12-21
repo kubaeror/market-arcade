@@ -59,7 +59,9 @@ services:
     networks: [internal]
 
   db:
-    image: postgres:18-alpine
+    build:
+      context: .
+      dockerfile: db/Dockerfile
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-vault}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in Coolify}
