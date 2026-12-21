@@ -3065,7 +3065,11 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   stickers and cost-basis-accounted seed stickers), i.e. **303 available + 4
   locked** (counts grow with new stackable catalog SKUs). Legacy worlds are backfilled idempotently without
   resetting state, duplicating items, or minting to profiles; hydration
-  propagates seed errors instead of ignoring them.
+  propagates seed errors instead of ignoring them. When the server catalog has
+  new SKUs, legacy hydration rebuilds the persisted `CatalogIndex`, adds
+  missing `market.seeds` and re-runs only the content-keyed Trade Desk backfill
+  (existing market state, prices, partner books and profile inventory are
+  preserved; already-seeded partner bot books are not duplicated).
 - `POST /api/exchange/trade/suggest` — public (optional session cookie for
   give-item ownership and viewer Vault Balance). Body: `{ partner? ("trade_desk"
   default), give_instances[], give_stacks[{sku,qty}], budget_cents?,
