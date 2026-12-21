@@ -1,5 +1,7 @@
 //! Persistent boom runtime, history and view-phase helpers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Active category/collection boom runtime updated per tick.
@@ -54,6 +56,10 @@ pub struct BoomRuntime {
     /// downward bounded cooling reference during unwind (never to push up).
     #[serde(default)]
     pub entry_reference_cents: i64,
+    /// Pre-boom target stock units per target SKU, used to keep supply waves
+    /// conservative when boom demand inflates targets during the rise.
+    #[serde(default)]
+    pub entry_target_units: BTreeMap<String, u64>,
     /// Cumulative reference bps already applied.
     #[serde(default)]
     pub posted_reference_bps: i64,

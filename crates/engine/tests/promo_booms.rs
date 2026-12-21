@@ -927,6 +927,15 @@ fn boom_supply_wave_respects_hard_and_category_caps_without_new_full() {
         .vault
         .stock_units
         .insert(near_cap_sku.clone(), near_pre);
+    // Keep the remaining targets at a low, controlled baseline so the test
+    // exercises supply-wave caps rather than pre-existing near-cap stock
+    // (the expanded catalog seeds varying stack sizes across SKUs).
+    for sku in &targets {
+        if sku != &near_cap_sku {
+            world.vault.stock_units.insert(sku.clone(), 1);
+        }
+        let _ = world.refresh_vault_intake_sku(sku, world.world_time_ms);
+    }
     let pre_stocks: BTreeMap<String, u64> = targets
         .iter()
         .map(|sku| (sku.clone(), world.vault_stock_units(sku)))
@@ -983,7 +992,9 @@ fn boom_supply_wave_respects_hard_and_category_caps_without_new_full() {
             assert_ne!(
                 state,
                 engine::vault::IntakeState::Full,
-                "{sku} supply wave created a new FULL state"
+                "{sku} supply wave created a new FULL state (pre {pre:?}, after {state:?}, stock {before}->{after}, hard {hard}, target {}, cat {:?})",
+                world.vault_target_units_micro(sku),
+                world.vault_category_cap_status(&world.catalog.sku(sku).expect("meta").category)
             );
         }
     }
