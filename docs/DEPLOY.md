@@ -69,9 +69,9 @@ values; only `.env.example` is tracked).
 | `SESSION_SECRET` | **yes** (secret) | generated, see below | HMAC key for the signed `vault_session` cookie |
 | `POSTGRES_USER` | no | `vault` | Postgres role name (change `DATABASE_URL` to match if overridden) |
 | `POSTGRES_DB` | no | `vault` | Postgres database name (change `DATABASE_URL` to match if overridden) |
-| `WEB_DOMAIN` | no | `market.local` | Traefik `Host(...)` rule for `web` |
-| `TRAEFIK_ENTRYPOINT` | no | `http` | Traefik entrypoint used by the `web` router (Coolify host uses `http`/`https`; `.local` uses `http`) |
-| `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (both the web network attachment and `traefik.docker.network` label) |
+| `WEB_DOMAIN` | no (legacy) | `market.local` | Unused by the compose file with Coolify-managed labels; domain is set via `docker_compose_domains` for `web` (see step 4) |
+| `TRAEFIK_ENTRYPOINT` | no (legacy) | `http` | Unused with Coolify-managed labels; Coolify chooses the router entrypoint from the per-service domain URL |
+| `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (web attaches to this network; must match the host's Coolify proxy network) |
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
@@ -100,9 +100,11 @@ POSTGRES_PASSWORD=<hex from first command>
 DATABASE_URL=postgres://vault:<same hex password>@db:5432/vault
 SESSION_SECRET=<hex from second command>
 OPERATOR_KEY=<hex from third command>
-WEB_DOMAIN=market.local
 RUST_LOG=info
 ```
+
+Then configure the per-service domain in Coolify (step 4): service `web` →
+`http://market.local`.
 
 If you choose a password with special characters (`@`, `/`, `:`, `#`, `%`,
 etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
@@ -126,48 +128,43 @@ etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
    Environment Variables tab (secrets as secret/runtime values; no build-time
    args are required). Explicitly leave `TEST_HELPERS` unset (compose pins it
    to `0`), and do not set dev defaults.
-4. **Domain / Traefik labels:** `compose.coolify.yaml` already attaches
-   `web` to the external `${COOLIFY_NETWORK:-coolify}` network and declares:
+4. **Domain routing (Coolify-managed Traefik labels):**
+   `compose.coolify.yaml` attaches `web` to the external
+   `${COOLIFY_NETWORK:-coolify}` network and deliberately carries **no custom
+   `traefik.*` labels**. For Docker Compose applications, Coolify injects the
+   Traefik labels from the application's `docker_compose_domains`, mapping
+   service `web` to `http://market.local`. After the compose file has been
+   parsed by a first deployment (Coolify requires `docker_compose_raw` to
+   exist before domains can be set), configure it via the UI or API:
 
-   ```yaml
-   labels:
-     traefik.enable: "true"
-     traefik.docker.network: "coolify"
-     traefik.http.routers.vault730-web.rule: "Host(`market.local`)"
-     traefik.http.routers.vault730-web.entrypoints: "http"
-     traefik.http.routers.vault730-web.service: "vault730-web"
-     traefik.http.services.vault730-web.loadbalancer.server.port: "80"
-   ```
+   - **UI:** application → **General/Domains** (per-service domains for
+     Compose) → service `web` → `http://market.local` → Save, then redeploy.
+   - **API (used for this deployment):**
 
-   Before the first deploy, verify the host matches these assumptions
-   (read-only inspection):
+     ```sh
+     curl -fsS -X PATCH "$COOLIFY_URL/api/v1/applications/$APP_UUID" \
+       -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
+       -H "Content-Type: application/json" \
+       -d '{"docker_compose_domains":[{"name":"web","domain":"http://market.local"}]}'
+     ```
 
-   ```sh
-   docker network ls | grep -i coolify
-   docker ps --format '{{.Names}}\t{{.Image}}' | grep -i traefik
-   # Confirm Traefik's entrypoint names and network (Coolify's Traefik
-   # normally exposes entrypoints `http` and `https` and joins `coolify`).
-   docker inspect <traefik-container> --format '{{json .NetworkSettings.Networks}}'
-   docker inspect <traefik-container> --format '{{json .Args}}'
-   ```
-
-   - If Traefik joins a different external network, set
-     `COOLIFY_NETWORK=<that-network>` in Coolify (it changes both the
-     network `name` and `traefik.docker.network` label).
-   - If the host Traefik entrypoint is not named `http`, set
-     `TRAEFIK_ENTRYPOINT` accordingly. `market.local` uses plain HTTP on the
-     LAN because a public CA cannot issue a certificate for `.local`; if the
-     owner wants TLS on an internal name, terminate TLS at Traefik/Coolify
-     with an internal/self-signed certificate and adjust the router
-     entrypoint/middleware in a deployment copy.
-   - Because this file carries explicit router labels, leave Coolify's
-     per-service Domains field empty (or set the same `http://market.local`
-     only if your Coolify version requires it; duplicate routers on the same
-     host rule can cause 502/conflicts). If you prefer Coolify-managed
-     labels instead, remove the `web.labels` block from your deployment
-     copy, set the `web` service domain to `http://market.local` in the
-     Coolify UI on port `80`, and keep `web` on the Traefik network.
-   - No `SERVICE_FQDN_*` variable is needed with the explicit labels.
+     The GET response shows `docker_compose_domains` as
+     `{"web":{"domain":"http:\/\/market.local"}}`. Re-deploy after changing it
+     so Coolify recreates the `web` container with the generated labels.
+   - Coolify's Traefik normally exposes entrypoints `http` and `https` and
+     joins the external `coolify` network. If the host uses a different
+     external Traefik network, set `COOLIFY_NETWORK=<that-network>` in Coolify
+     (the compose network name follows it). Old `WEB_DOMAIN` /
+     `TRAEFIK_ENTRYPOINT` variables are unnecessary with managed labels.
+   - `market.local` uses plain HTTP on the LAN because a public CA cannot
+     issue a certificate for `.local`; if the owner wants TLS on an internal
+     name, terminate TLS at Traefik/Coolify with an internal/self-signed
+     certificate and adjust the per-service domain/middleware accordingly.
+   - Read-only host checks if routing misbehaves: `docker network ls | grep -i
+     coolify`, `docker ps --format '{{.Names}}\t{{.Image}}' | grep -i
+     traefik`, `docker inspect <web-container>` (Traefik labels generated by
+     Coolify), and `docker inspect <traefik-container> --format '{{json
+     .NetworkSettings.Networks}}'`.
 5. **Volumes:** `pgdata` is created as a named Docker volume and mounted at
    `/var/lib/postgresql` (Postgres 18 image layout; `db/Dockerfile` keeps the
    base image's entrypoint, cmd and data layout). Catalog/content/images
@@ -504,7 +501,7 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 
 | Symptom | Checks |
 | --- | --- |
-| `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health (`docker logs <web>`, `docker inspect <web>` labels); verify `traefik.enable=true`, router rule host, `traefik.docker.network` matches the network Traefik is attached to (`COOLIFY_NETWORK`), and entrypoint name (`TRAEFIK_ENTRYPOINT`). |
+| `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
 | API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
 | `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; the API falls back to in-memory store only if DB connection fails, so fix env and restart `api`. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |

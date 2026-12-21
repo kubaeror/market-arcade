@@ -3,8 +3,10 @@
 # Deploy this file on the existing Coolify host, NOT the local-dev
 # `compose.yaml` (which publishes web on host port 8080 and db on loopback
 # 5432). Here only `web` is reachable, and only through Traefik:
-#   - explicit Traefik labels route Host(`${WEB_DOMAIN:-market.local}`) to
-#     `web` port 80 on the external `${COOLIFY_NETWORK:-coolify}` network;
+#   - `web` joins the external `${COOLIFY_NETWORK:-coolify}` Traefik network;
+#     Coolify injects the Traefik router labels from the application's
+#     `docker_compose_domains` (web -> http://market.local, set in the
+#     Coolify UI/API; see docs/DEPLOY.md). Do not add custom router labels;
 #   - `api` and `db` have no host port mappings and live on the private
 #     `internal` network;
 #   - `pgdata` is a named volume; catalog/content/media are baked read-only
@@ -13,8 +15,10 @@
 # Required env (set values in Coolify, never in git):
 #   POSTGRES_PASSWORD, DATABASE_URL, OPERATOR_KEY, SESSION_SECRET
 # Optional: POSTGRES_USER (vault), POSTGRES_DB (vault), RUST_LOG (info),
-#   WORLD_SEED (random when unset), WEB_DOMAIN (market.local),
-#   TRAEFIK_ENTRYPOINT (http), COOLIFY_NETWORK (coolify).
+#   WORLD_SEED (random when unset), COOLIFY_NETWORK (coolify; must match the
+#   external Traefik network on the host). Domain routing is configured by
+#   Coolify's docker_compose_domains for service `web` (http://market.local),
+#   not by labels in this file.
 # `TEST_HELPERS` is pinned to "0" below; do not enable it in production.
 # See docs/DEPLOY.md for generation, domain/labels, backups and verification.
 
@@ -100,13 +104,6 @@ services:
     cpus: 0.5
     mem_limit: 128m
     logging: *default-logging
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: "${COOLIFY_NETWORK:-coolify}"
-      traefik.http.routers.vault730-web.rule: "Host(`${WEB_DOMAIN:-market.local}`)"
-      traefik.http.routers.vault730-web.entrypoints: "${TRAEFIK_ENTRYPOINT:-http}"
-      traefik.http.routers.vault730-web.service: "vault730-web"
-      traefik.http.services.vault730-web.loadbalancer.server.port: "80"
     networks: [internal, coolify]
 
 volumes:

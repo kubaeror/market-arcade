@@ -235,13 +235,11 @@ production values (secrets) live in Coolify, never in git.
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
-| `WEB_DOMAIN`     | prod compose | Traefik host rule for `web` (default `market.local`) |
-| `TRAEFIK_ENTRYPOINT` | prod compose | Traefik entrypoint for the `web` router (default `http`) |
-| `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`) |
+| `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`); domain routing is Coolify-managed via `docker_compose_domains` for service `web` (`http://market.local`) |
 
 Production-only keys (`POSTGRES_PASSWORD`, required `DATABASE_URL`,
-`OPERATOR_KEY`, `SESSION_SECRET`, `WEB_DOMAIN`, `TRAEFIK_ENTRYPOINT`,
-`COOLIFY_NETWORK`, `TEST_HELPERS=0`) are documented with secret generation
+`OPERATOR_KEY`, `SESSION_SECRET`, `COOLIFY_NETWORK`, `TEST_HELPERS=0`) plus the
+Coolify-managed per-service domain (`docker_compose_domains` for `web`) are documented with secret generation
 and Coolify steps in [`docs/DEPLOY.md`](docs/DEPLOY.md); keep all real secret
 values in Coolify, never in git.
 
@@ -278,8 +276,9 @@ to `0`, and containers have healthchecks, restart policy, log rotation and
 resource limits.
 
 See [`docs/DEPLOY.md`](docs/DEPLOY.md) for the exact Coolify steps, env vars
-and secret generation, explicit Traefik labels/domain plus hosts-file mapping
-for `.local`, post-deploy verification and `scripts/post-deploy-smoke.sh`,
+and secret generation, Coolify-managed per-service domain
+(`docker_compose_domains` for `web` → `http://market.local`) plus hosts-file
+mapping for `.local`, post-deploy verification and `scripts/post-deploy-smoke.sh`,
 operator key handling, backup/restore commands, world reset, upgrade/rollback
 and security notes. The controller handles GitHub push and the external
 Coolify deployment.
