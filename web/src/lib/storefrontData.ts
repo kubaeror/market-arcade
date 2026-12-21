@@ -66,8 +66,8 @@ export function landingFallbackSlides(dealSections: DealSectionView[]): HeroSlid
         'Shop limited-stock promos from the house storefront and sell skins back for Vault Balance whenever intake is open.',
       ctaLabel: 'Shop VAULT730',
       ctaLink: '/vault?promo_only=true&sort=discount',
-      accent: '#26ff85',
-      gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
+      accent: '#ccd2ff',
+      gradient: 'linear-gradient(115deg, #4b2ed8 0%, #6450e6 38%, #806cf5 68%, #b7a7ff 100%)',
       items,
     },
   ]
@@ -96,8 +96,8 @@ export function vaultFallbackSlides(dealSections: DealSectionView[]): HeroSlideC
       badge: 'INSTANT SELL',
       ctaLabel: 'Open inventory',
       ctaLink: '/inventory',
-      accent: '#26ff85',
-      gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
+      accent: '#ccd2ff',
+      gradient: 'linear-gradient(115deg, #4b2ed8 0%, #6450e6 38%, #806cf5 68%, #b7a7ff 100%)',
       items,
     },
   ]

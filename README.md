@@ -25,6 +25,22 @@ runbook and a post-deploy smoke script are included (`compose.coolify.yaml`,
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
+- **VAULT730 Faza 2 (shared SkinCard + 1:1 storefront):** every Trade,
+  Market, VAULT730 and Inventory grid uses one CS.MONEY-style `SkinCard`
+  (`#282633` surface, 9px radius, 4:3 image, 2-line name, `ST / FN / float` or
+  `×N` variant line, stickers/lock badges, bold price + Below Steam badge,
+  quick actions). Market/Vault cards expose server preview fields
+  (`preview_float_micro`, `preview_wear`, `preview_edition`,
+  `preview_stickers`, `delivery_lock_ms`, `promo_purchase`) plus
+  `only_listed`/`has_ask`, `below_steam`, `promo` and `price_to_steam_asc`
+  filters/sorts; Inventory adds Storage lockers, new-category chips
+  (charms/agents/music kits/pins/patches/graffiti), wear/edition/float filters
+  and the `promo_purchase` marker. Market/Vault detail pages lead with the
+  large image/price/variant/preview hero, chart and similar-items row and move
+  order book/ticket/trades/stats into tabs below. Landing, Vault, Market and
+  Inventory heroes keep a purple base with campaign accents restricted to
+  badges/chips/glows; `GET /api/vault/deals` adds Knives below $X, Sticker Boom,
+  Cases & Capsules, Best Deals and Under $5 rows.
 - **VAULT730 Trade+:** CS.MONEY-style `/trade` workspace with server-priced
   "What you can get / Trade up to" suggestions, item inspect modal (float bar,
   patterns/phases, applied sticker values, pedigree, mini price chart,

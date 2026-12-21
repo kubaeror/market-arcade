@@ -74,6 +74,25 @@ values are integer cents/bps/micros.
   data for `/sticker-boom`; no state mutation, no new balance paths. Final
   harness short/long metrics were re-run after Trade+ integration (below).
 
+## Faza 2 storefront/card parity (no economic rule change)
+
+- **Presentation/DTO only:** the shared `SkinCard`, CS.MONEY-style Market/Vault
+  detail layouts, Inventory Storage grid and purple heroes change frontend
+  rendering plus additive read-only DTO fields (`preview_float_micro`,
+  `preview_wear`, `preview_edition`, `preview_stickers`, `delivery_lock_ms`,
+  `promo_purchase`) and additive Market/Vault/Inventory list filters/sorts
+  (`only_listed`/`has_ask`, `below_steam`, `promo`, `price_to_steam_asc`,
+  inventory wear/edition/float range). No pricing, fees, lock duration, promo
+  guard (R14), buyback or matching rule changed: `delivery_lock_ms` reads the
+  existing effective purchase lock, `promo_purchase` mirrors existing engine
+  markers, and preview fields select deterministic existing asks/retail
+  instances.
+- **Deals API:** `GET /api/vault/deals` adds a real-discount `Cases & Capsules`
+  row alongside Knives below $X (ceiling derived from returned knife/glove sale
+  prices), Sticker Boom, Best Deals and Under $5; all rows still come from
+  live discounted Vault stock. Deterministic engine/server suites and the
+  economic riskless-loop table are unaffected; no new money path exists.
+
 ## Headless harness
 
 Implementation: `crates/importer/src/harness/` (`mod.rs`, `agent/` for the
