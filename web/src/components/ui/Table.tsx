@@ -1,0 +1,45 @@
+import type { HTMLAttributes, TableHTMLAttributes } from 'react'
+
+import { cn } from '../../lib/cn'
+
+export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableElement>) {
+  return (
+    <div className="w-full overflow-x-auto">
+      <table className={cn('w-full border-collapse text-left text-xs', className)} {...rest} />
+    </div>
+  )
+}
+
+export function THead({ className, ...rest }: HTMLAttributes<HTMLTableSectionElement>) {
+  return (
+    <thead
+      className={cn(
+        'border-b border-line text-[10px] tracking-[0.12em] text-text3 uppercase',
+        className,
+      )}
+      {...rest}
+    />
+  )
+}
+
+export function TBody({ className, ...rest }: HTMLAttributes<HTMLTableSectionElement>) {
+  return <tbody className={cn('divide-y divide-line/70', className)} {...rest} />
+}
+
+export function TR({ className, ...rest }: HTMLAttributes<HTMLTableRowElement>) {
+  return <tr className={cn('transition-colors hover:bg-white/[0.025]', className)} {...rest} />
+}
+
+export function TH({ className, ...rest }: HTMLAttributes<HTMLTableCellElement>) {
+  return (
+    <th
+      scope="col"
+      className={cn('px-3 py-2 font-display font-semibold whitespace-nowrap', className)}
+      {...rest}
+    />
+  )
+}
+
+export function TD({ className, ...rest }: HTMLAttributes<HTMLTableCellElement>) {
+  return <td className={cn('px-3 py-2.5 align-middle', className)} {...rest} />
+}

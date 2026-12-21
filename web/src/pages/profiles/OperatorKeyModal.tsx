@@ -1,0 +1,69 @@
+import { useEffect, useState } from 'react'
+
+import { Button } from '../../components/ui/Button'
+import { Modal } from '../../components/ui/Modal'
+
+export function OperatorKeyModal({
+  open,
+  onClose,
+  onStore,
+}: {
+  open: boolean
+  onClose: () => void
+  onStore: (key: string) => void
+}) {
+  const [key, setKey] = useState('')
+
+  useEffect(() => {
+    if (open) {
+      setKey('')
+    }
+  }, [open])
+
+  const submit = () => {
+    const trimmed = key.trim()
+    if (!trimmed) {
+      return
+    }
+    onStore(trimmed)
+    setKey('')
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Operator access"
+      description="Store an operator bearer key in sessionStorage for the Control Center. It is cleared when this tab closes."
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!key.trim()} onClick={submit}>
+            Open Control Center
+          </Button>
+        </>
+      }
+    >
+      <label className="block">
+        <span className="mb-1.5 block text-xs font-medium text-text2">Operator key</span>
+        <input
+          data-autofocus
+          type="password"
+          value={key}
+          autoComplete="off"
+          placeholder="Bearer token"
+          onChange={(event) => setKey(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              submit()
+            }
+          }}
+          className="num h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-gold/60"
+        />
+      </label>
+    </Modal>
+  )
+}

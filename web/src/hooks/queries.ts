@@ -1,0 +1,286 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { isApiError } from '../api/client'
+import {
+  contactsApi,
+  marketApi,
+  portfolioApi,
+  worldApi,
+  type MarketItemsQuery,
+  type TapeParams,
+} from '../api/endpoints'
+import { queryKeys } from '../api/queryKeys'
+import type {
+  BootstrapResponse,
+  CandleInterval,
+  CreateProfileRequest,
+  OrderRequest,
+  SelectSessionResponse,
+  WorldStatusResponse,
+} from '../api/types'
+import { useEventStreamState } from './useEventStream'
+
+export function useBootstrap() {
+  return useQuery({
+    queryKey: queryKeys.bootstrap,
+    queryFn: worldApi.bootstrap,
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * World status with SSE fallback polling. Polls faster while the stream is
+ * disconnected/reconnecting or while an offline catch-up is running.
+ */
+export function useWorldStatus() {
+  const { connection } = useEventStreamState()
+  return useQuery({
+    queryKey: queryKeys.status,
+    queryFn: worldApi.status,
+    staleTime: 0,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (data?.catching_up) {
+        return 1_000
+      }
+      if (connection !== 'connected') {
+        return 2_500
+      }
+      return 15_000
+    },
+  })
+}
+
+export function useProfiles() {
+  return useQuery({
+    queryKey: queryKeys.profiles,
+    queryFn: worldApi.profiles,
+    staleTime: 2_000,
+  })
+}
+
+export function useMe(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.me,
+    queryFn: worldApi.me,
+    enabled,
+    retry: (failureCount, error) => {
+      if (isApiError(error) && [401, 409, 404].includes(error.status)) {
+        return false
+      }
+      return failureCount < 2
+    },
+    staleTime: 2_000,
+  })
+}
+
+export function useContacts() {
+  return useQuery({
+    queryKey: queryKeys.contacts,
+    queryFn: contactsApi.list,
+    staleTime: 30_000,
+  })
+}
+
+export function useWatchlist(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.watchlist,
+    queryFn: portfolioApi.watchlist,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useToggleWatchlist() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ sku, watched }: { sku: string; watched: boolean }) =>
+      portfolioApi.toggleWatchlist(sku, watched),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.watchlist, data)
+      void queryClient.invalidateQueries({ queryKey: ['market'] })
+    },
+  })
+}
+
+export function useMarketItems(params: MarketItemsQuery) {
+  return useQuery({
+    queryKey: queryKeys.market.items(params),
+    queryFn: () => marketApi.items(params),
+    placeholderData: (previous) => previous,
+    staleTime: 1_500,
+  })
+}
+
+export function useMarketDetail(sku: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.market.detail(sku ?? ''),
+    queryFn: () => marketApi.detail(sku ?? ''),
+    enabled: Boolean(sku),
+    staleTime: 1_500,
+  })
+}
+
+export function useMarketBook(sku: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.market.book(sku ?? ''),
+    queryFn: () => marketApi.book(sku ?? ''),
+    enabled: Boolean(sku),
+    staleTime: 1_000,
+  })
+}
+
+export function useMarketTrades(sku: string | undefined, params: TapeParams = {}) {
+  return useQuery({
+    queryKey: queryKeys.market.trades(sku ?? '', params),
+    queryFn: () => marketApi.trades(sku ?? '', params),
+    enabled: Boolean(sku),
+    staleTime: 2_000,
+  })
+}
+
+export function useMarketCandles(
+  sku: string | undefined,
+  interval: CandleInterval,
+  limit = 160,
+) {
+  return useQuery({
+    queryKey: queryKeys.market.candles(sku ?? '', interval),
+    queryFn: () => marketApi.candles(sku ?? '', interval, limit),
+    enabled: Boolean(sku),
+    staleTime: 2_000,
+  })
+}
+
+export function useMyOrders(status: 'open' | 'history' | 'all' = 'all', enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.market.orders(status),
+    queryFn: () => marketApi.myOrders(status),
+    enabled,
+    staleTime: 1_500,
+  })
+}
+
+export function useMarketTape(params: TapeParams = {}, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.tape(params),
+    queryFn: () => marketApi.tape(params),
+    enabled,
+    staleTime: 2_000,
+  })
+}
+
+export function useTickerMovers() {
+  return useQuery({
+    queryKey: queryKeys.tickerMovers,
+    queryFn: () => marketApi.items({ sort: 'top_volume', per_page: 30, page: 1 }),
+    staleTime: 15_000,
+  })
+}
+
+export function useCalendar() {
+  return useQuery({
+    queryKey: queryKeys.calendar,
+    queryFn: worldApi.calendar,
+    staleTime: 15_000,
+  })
+}
+
+export function useInventory(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.inventory({ group_by: 'none' }),
+    queryFn: () => portfolioApi.inventory({ group_by: 'none' }),
+    enabled,
+    staleTime: 3_000,
+  })
+}
+
+export function useOfflineReport(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.offlineReport,
+    queryFn: worldApi.offlineReport,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useCreateProfile() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateProfileRequest) => worldApi.createProfile(body),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.profiles })
+    },
+  })
+}
+
+export function useSelectSession() {
+  const queryClient = useQueryClient()
+  return useMutation<SelectSessionResponse, Error, { profileId: string; replace?: boolean }>({
+    mutationFn: ({ profileId, replace }) => worldApi.selectSession(profileId, replace ?? false),
+    onSuccess: (data) => {
+      // Patch cached session/status immediately so the shell never flashes the
+      // previously active profile, then refresh everything from the server.
+      queryClient.setQueryData<WorldStatusResponse>(queryKeys.status, (current) =>
+        current
+          ? {
+              ...current,
+              active_session: data.session,
+              active_profile_id: data.session.profile_id,
+              active_profile_name: data.session.profile_name,
+              speed: data.session.speed,
+              catching_up: data.session.catching_up,
+              world_time_ms: data.world_time_ms,
+              session_ended_at_ms: null,
+              revision: data.revision,
+            }
+          : current,
+      )
+      queryClient.setQueryData<BootstrapResponse>(queryKeys.bootstrap, (current) =>
+        current ? { ...current, active_session: data.session } : current,
+      )
+      queryClient.removeQueries({ queryKey: queryKeys.me })
+      void queryClient.invalidateQueries()
+    },
+  })
+}
+
+export function useLeaveSession() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => worldApi.leaveSession(),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: queryKeys.me })
+      void queryClient.invalidateQueries()
+    },
+  })
+}
+
+export function useSetSpeed() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (speed: number) => worldApi.setSpeed(speed),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+    },
+  })
+}
+
+export function useRedeemCode() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (code: string) => worldApi.redeemCode(code),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+    },
+  })
+}
+
+export function usePreviewOrder(sku: string) {
+  return useMutation({
+    mutationFn: (body: OrderRequest) => marketApi.previewOrder({ ...body, sku }),
+  })
+}

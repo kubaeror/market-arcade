@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  parsePositiveInt,
+  requestKey,
+  validateIcebergTicket,
+  validateLadderTicket,
+  validateLimitTicket,
+  validateMarketTicket,
+  withMarketConfirm,
+} from './validation'
+
+describe('ticket field parsing', () => {
+  it('accepts only positive whole integers', () => {
+    expect(parsePositiveInt('12')).toBe(12)
+    expect(parsePositiveInt(' 3 ')).toBe(3)
+    expect(parsePositiveInt('0')).toBeNull()
+    expect(parsePositiveInt('-2')).toBeNull()
+    expect(parsePositiveInt('1.5')).toBeNull()
+    expect(parsePositiveInt('abc')).toBeNull()
+  })
+})
+
+describe('validateLimitTicket', () => {
+  const base = {
+    sku: 'sku_1',
+    side: 'buy' as const,
+    price: '12.50',
+    qty: '2',
+    unique: false,
+    selectedIds: [] as string[],
+    availableStack: null as number | null,
+  }
+
+  it('builds a valid buy request', () => {
+    const result = validateLimitTicket(base)
+    expect(result.valid).toBe(true)
+    expect(result.request).toEqual({
+      kind: 'limit',
+      side: 'buy',
+      sku: 'sku_1',
+      price_cents: 1250,
+      qty: 2,
+      instance_ids: null,
+    })
+  })
+
+  it('reports invalid price and quantity', () => {
+    const result = validateLimitTicket({ ...base, price: '0', qty: '0' })
+    expect(result.valid).toBe(false)
+    expect(result.request).toBeNull()
+    expect(result.errors.price).toBeTruthy()
+    expect(result.errors.qty).toBeTruthy()
+  })
+
+  it('requires selecting owned instances for unique sells', () => {
+    const missing = validateLimitTicket({ ...base, side: 'sell', unique: true })
+    expect(missing.valid).toBe(false)
+    expect(missing.errors.instances).toBeTruthy()
+
+    const selected = validateLimitTicket({
+      ...base,
+      side: 'sell',
+      unique: true,
+      selectedIds: ['inst_1', 'inst_2'],
+      qty: '99',
+    })
+    expect(selected.valid).toBe(true)
+    expect(selected.request?.qty).toBe(2)
+    expect(selected.request?.instance_ids).toEqual(['inst_1', 'inst_2'])
+  })
+
+  it('caps stack sells at available quantity', () => {
+    const result = validateLimitTicket({
+      ...base,
+      side: 'sell',
+      qty: '5',
+      availableStack: 3,
+    })
+    expect(result.valid).toBe(false)
+    expect(result.errors.qty).toContain('3')
+  })
+})
+
+describe('validateMarketTicket', () => {
+  it('builds a market request without price fields', () => {
+    const result = validateMarketTicket({
+      sku: 'sku_1',
+      side: 'buy',
+      qty: '3',
+      unique: false,
+      selectedIds: [],
+      availableStack: null,
+    })
+    expect(result.valid).toBe(true)
+    expect(result.request).toEqual({
+      kind: 'market',
+      side: 'buy',
+      sku: 'sku_1',
+      qty: 3,
+      instance_ids: null,
+    })
+  })
+
+  it('fills the right IOC confirm cap for buys and sells', () => {
+    const buy = withMarketConfirm(
+      {
+        kind: 'market',
+        side: 'buy',
+        sku: 'sku_1',
+        qty: 1,
+        instance_ids: null,
+      },
+      950,
+    )
+    expect(buy.max_price_per_unit_cents).toBe(950)
+    expect(buy.min_price_per_unit_cents).toBeNull()
+
+    const sell = withMarketConfirm(
+      {
+        kind: 'market',
+        side: 'sell',
+        sku: 'sku_1',
+        qty: 1,
+        instance_ids: null,
+      },
+      900,
+    )
+    expect(sell.min_price_per_unit_cents).toBe(900)
+    expect(sell.max_price_per_unit_cents).toBeNull()
+  })
+})
+
+describe('validateIcebergTicket', () => {
+  const base = {
+    sku: 'sku_1',
+    side: 'buy' as const,
+    price: '10.00',
+    qty: '5',
+    tipQty: '2',
+    unique: false,
+    selectedIds: [] as string[],
+    availableStack: null as number | null,
+  }
+
+  it('builds a valid iceberg request', () => {
+    const result = validateIcebergTicket(base)
+    expect(result.valid).toBe(true)
+    expect(result.request).toMatchObject({
+      kind: 'iceberg',
+      price_cents: 1000,
+      qty: 5,
+      tip_qty: 2,
+    })
+  })
+
+  it('rejects qty below 2, tip >= qty and invalid prices', () => {
+    expect(validateIcebergTicket({ ...base, qty: '1', tipQty: '1' }).errors.qty).toBeTruthy()
+    expect(validateIcebergTicket({ ...base, tipQty: '5' }).errors.tipQty).toBeTruthy()
+    expect(validateIcebergTicket({ ...base, tipQty: '0' }).errors.tipQty).toBeTruthy()
+    expect(validateIcebergTicket({ ...base, price: 'nope' }).errors.price).toBeTruthy()
+  })
+})
+
+describe('validateLadderTicket', () => {
+  const base = {
+    sku: 'sku_1',
+    side: 'buy' as const,
+    totalQty: '6',
+    startPrice: '10.00',
+    endPrice: '12.50',
+    steps: '3',
+    distribution: 'equal' as const,
+    manualQuantities: '',
+    unique: false,
+    selectedIds: [] as string[],
+    availableStack: null as number | null,
+  }
+
+  it('builds a valid ladder request', () => {
+    const result = validateLadderTicket(base)
+    expect(result.valid).toBe(true)
+    expect(result.request).toEqual({
+      side: 'buy',
+      sku: 'sku_1',
+      total_qty: 6,
+      start_price_cents: 1000,
+      end_price_cents: 1250,
+      steps: 3,
+      distribution: 'equal',
+      quantities: null,
+      instance_ids: null,
+    })
+  })
+
+  it('enforces step bounds and total quantity >= steps', () => {
+    expect(validateLadderTicket({ ...base, steps: '1' }).errors.steps).toBeTruthy()
+    expect(validateLadderTicket({ ...base, steps: '11' }).errors.steps).toBeTruthy()
+    expect(validateLadderTicket({ ...base, totalQty: '2', steps: '3' }).errors.totalQty).toBeTruthy()
+    expect(validateLadderTicket({ ...base, startPrice: '' }).errors.startPrice).toBeTruthy()
+  })
+
+  it('validates manual quantities length, values and sum', () => {
+    const wrongLength = validateLadderTicket({
+      ...base,
+      distribution: 'manual',
+      manualQuantities: '2, 4',
+    })
+    expect(wrongLength.errors.quantities).toContain('exactly 3')
+
+    const wrongSum = validateLadderTicket({
+      ...base,
+      distribution: 'manual',
+      manualQuantities: '1, 1, 1',
+    })
+    expect(wrongSum.errors.quantities).toContain('sum to the total')
+
+    const ok = validateLadderTicket({
+      ...base,
+      distribution: 'manual',
+      manualQuantities: '1, 2, 3',
+    })
+    expect(ok.valid).toBe(true)
+    expect(ok.request?.quantities).toEqual([1, 2, 3])
+  })
+
+  it('derives total quantity and instance ids for unique sells', () => {
+    const result = validateLadderTicket({
+      ...base,
+      side: 'sell',
+      unique: true,
+      selectedIds: ['i1', 'i2', 'i3'],
+      totalQty: '6',
+      steps: '2',
+    })
+    expect(result.valid).toBe(true)
+    expect(result.request?.total_qty).toBe(3)
+    expect(result.request?.instance_ids).toEqual(['i1', 'i2', 'i3'])
+  })
+
+  it('produces stable request keys', () => {
+    expect(requestKey({ a: 1 })).toBe(requestKey({ a: 1 }))
+    expect(requestKey({ a: 1 })).not.toBe(requestKey({ a: 2 }))
+  })
+})

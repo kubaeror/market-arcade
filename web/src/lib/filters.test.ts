@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  activeMarketFilterCount,
+  DEFAULT_MARKET_FILTERS,
+  filtersForSavedView,
+  marketFiltersToApiParams,
+  marketFiltersToQueryString,
+  marketFiltersToSearch,
+  parseMarketFilters,
+} from './filters'
+
+describe('market URL filter state', () => {
+  it('parses an empty query into defaults', () => {
+    expect(parseMarketFilters('')).toEqual(DEFAULT_MARKET_FILTERS)
+    expect(parseMarketFilters('?sort=bogus&page=-3&view=weird')).toEqual(
+      DEFAULT_MARKET_FILTERS,
+    )
+  })
+
+  it('parses every supported filter and normalizes invalid values', () => {
+    const parsed = parseMarketFilters(
+      'search=AK-47&category=rifles&rarity=rarity_rare_weapon&collection=collection-set-dust' +
+        '&wear=ft&edition=stattrak&price_min_cents=100&price_max_cents=abc&sort=biggest_discount' +
+        '&page=3&view=list&only_discounted=1&only_with_orders=true&per_page=48',
+    )
+    expect(parsed.search).toBe('AK-47')
+    expect(parsed.category).toBe('rifles')
+    expect(parsed.rarity).toBe('rarity_rare_weapon')
+    expect(parsed.collection).toBe('collection-set-dust')
+    expect(parsed.wear).toBe('ft')
+    expect(parsed.edition).toBe('stattrak')
+    expect(parsed.priceMinCents).toBe('100')
+    expect(parsed.priceMaxCents).toBe('')
+    expect(parsed.sort).toBe('biggest_discount')
+    expect(parsed.page).toBe(3)
+    expect(parsed.view).toBe('list')
+    expect(parsed.onlyDiscounted).toBe(true)
+    expect(parsed.onlyWithOrders).toBe(true)
+    expect(parsed.perPage).toBe(48)
+  })
+
+  it('round-trips non-default filters cleanly and omits defaults', () => {
+    const filters = {
+      ...DEFAULT_MARKET_FILTERS,
+      search: 'Redline',
+      category: 'rifles',
+      sort: 'price_desc' as const,
+      page: 2,
+      view: 'list' as const,
+      onlyDiscounted: true,
+    }
+    const query = marketFiltersToQueryString(filters)
+    expect(query).toContain('search=Redline')
+    expect(query).toContain('category=rifles')
+    expect(query).toContain('sort=price_desc')
+    expect(query).toContain('page=2')
+    expect(query).toContain('view=list')
+    expect(query).toContain('only_discounted=1')
+    expect(parseMarketFilters(query)).toEqual(filters)
+
+    const search = marketFiltersToSearch(DEFAULT_MARKET_FILTERS)
+    expect(search.toString()).toBe('')
+    expect(marketFiltersToQueryString(DEFAULT_MARKET_FILTERS)).toBe('')
+  })
+
+  it('converts filters to API params', () => {
+    const params = marketFiltersToApiParams({
+      ...DEFAULT_MARKET_FILTERS,
+      search: '  AWP ',
+      category: 'rifles',
+      priceMinCents: '500',
+      priceMaxCents: '2500',
+      sort: 'top_volume',
+      page: 2,
+      perPage: 48,
+      onlyWithOrders: true,
+    })
+    expect(params).toEqual({
+      search: 'AWP',
+      category: 'rifles',
+      price_min_cents: 500,
+      price_max_cents: 2500,
+      sort: 'top_volume',
+      page: 2,
+      per_page: 48,
+      only_with_orders: true,
+    })
+  })
+
+  it('counts active filters but ignores sort/page/view', () => {
+    expect(activeMarketFilterCount(DEFAULT_MARKET_FILTERS)).toBe(0)
+    expect(
+      activeMarketFilterCount({
+        ...DEFAULT_MARKET_FILTERS,
+        sort: 'price_desc',
+        page: 4,
+        view: 'list',
+      }),
+    ).toBe(0)
+    expect(
+      activeMarketFilterCount({
+        ...DEFAULT_MARKET_FILTERS,
+        search: 'ak',
+        wear: 'fn',
+        onlyDiscounted: true,
+      }),
+    ).toBe(3)
+  })
+
+  it('resets page when preparing a saved view', () => {
+    const saved = filtersForSavedView({ ...DEFAULT_MARKET_FILTERS, page: 4, category: 'knives' })
+    expect(saved.page).toBe(1)
+    expect(saved.category).toBe('knives')
+  })
+})

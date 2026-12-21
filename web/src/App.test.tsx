@@ -2,51 +2,325 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
+import type { BootstrapResponse, ProfilesResponse, WorldStatusResponse } from './api/types'
 
-const healthyBody = { status: 'ok', version: '0.1.0', database: 'ok' }
-
-function stubFetch(body: unknown) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => ({
-      ok: true,
-      json: async () => body,
-    })),
-  )
+const bootstrap: BootstrapResponse = {
+  catalog_version: '1.0.0',
+  content_version: '1.0.0',
+  catalog_counts: {
+    categories: 10,
+    rarities: 13,
+    collections: 19,
+    base_items: 153,
+    skus: 1233,
+    containers: 14,
+  },
+  content_counts: {
+    contacts: 12,
+    quests: 271,
+    titles: 26,
+    world_events: 5,
+    flash_events: 17,
+    macro_events: 6,
+    predictions: 9,
+    rival_challenges: 6,
+    firms: 28,
+    office_items: 28,
+  },
+  categories: [{ id: 'rifles', name: 'Rifles', slug: 'rifles', order: 1 }],
+  difficulties: [
+    {
+      id: 'standard',
+      name: 'Standard',
+      description: 'Balanced baseline.',
+      starting_market_cents: 35000,
+      starting_vault_cents: 35000,
+      seller_fee_tiers: [{ below_gross_cents: null, rate_bps: 500 }],
+      vault_base_markup_bps: 1600,
+      vault_base_buyback_margin_bps: 1800,
+    },
+  ],
+  clock: {
+    tick_ms: 300000,
+    speed_presets: [1, 5, 10, 25, 100, 250, 1000],
+    offline_catchup_speed: 1,
+    heartbeat_seconds: 10,
+    inactive_end_seconds: 30,
+  },
+  active_session: null,
+  server_time_ms: 1_766_210_000_000,
 }
 
-describe('VAULT730 placeholder', () => {
+const status: WorldStatusResponse = {
+  world_time_ms: 1_766_210_000_000,
+  revision: 3,
+  server_time_ms: 1_766_210_000_000,
+  active_session: null,
+  active_profile_id: null,
+  active_profile_name: null,
+  speed: 1,
+  session_ended_at_ms: null,
+  catching_up: false,
+  ticks_processed: 0,
+  catalog_version: '1.0.0',
+  content_version: '1.0.0',
+  last_catchup: null,
+  week_index: 1,
+  day_index: 1,
+  active_event_kinds: [],
+  active_events: [],
+  macro_state: {
+    external_demand_multiplier_bps: 10000,
+    supply_multiplier_bps: 10000,
+    trade_lock_multiplier_bps: 10000,
+    market_fee_cut_bps: 0,
+    exchange_fee_cut_bps: 0,
+    intake_quota_multiplier_bps: 10000,
+    bot_quote_multiplier_bps: 10000,
+    sentiment_shift_bps: 0,
+    liquidity_condition: 'normal',
+    season: 'standard',
+    active_macro_ids: [],
+  },
+  macro_modifiers: {},
+  catchup_progress: null,
+  regime: 'calm',
+  regime_probabilities_bps: {},
+  index_summary: {
+    index_value_micros: 1_000_000_000,
+    change_24h_bps: 0,
+    change_7d_bps: 0,
+    breadth_bps: 5000,
+    volume_gross_cents: 0,
+    regime: 'calm',
+  },
+}
+
+const profiles: ProfilesResponse = {
+  items: [
+    {
+      id: 'p_1',
+      name: 'Alice',
+      avatar: { initials: 'A', color: '#a34d7a' },
+      difficulty: 'standard',
+      created_at_ms: 1_766_210_000_000,
+      last_played_at_ms: null,
+      net_worth_cents: 70_000,
+    },
+  ],
+  total: 1,
+  active_session: null,
+  revision: 3,
+  server_time_ms: 1_766_210_000_000,
+}
+
+const activeSession = {
+  session_id: 's_1',
+  profile_id: 'p_1',
+  profile_name: 'Alice',
+  speed: 1,
+  started_at_ms: 1_766_210_000_000,
+  last_heartbeat_ms: 1_766_210_000_000,
+  catching_up: false,
+}
+
+const activeStatus: WorldStatusResponse = {
+  ...status,
+  active_session: activeSession,
+  active_profile_id: 'p_1',
+  active_profile_name: 'Alice',
+}
+
+const meFixture = {
+  id: 'p_1',
+  name: 'Alice',
+  avatar: { initials: 'A', color: '#a34d7a' },
+  difficulty: 'standard',
+  created_at_ms: 1_766_210_000_000,
+  last_played_at_ms: 1_766_210_000_000,
+  retired: false,
+  balances: { market_cents: 35000, vault_cents: 35000 },
+  escrow: { market_cents: 0, vault_cents: 0 },
+  net_worth_cents: 70000,
+  external_inflow_cents: 70000,
+  inventory_fvm_cents: 0,
+  debt_cents: 0,
+  settings: {},
+  flags: [],
+  titles: [],
+  achievements: [],
+  lockers: [{ id: 'locker_1', name: 'Main Shelf', icon: 'shelf', color: '#8b5a2b' }],
+  auto_file_rules: [],
+  lock_rules: {
+    purchase_lock_ms: 1800000,
+    reward_lock_ms: 21600000,
+    offer_expiry_ms: 43200000,
+    trade_lock_multiplier_default_bps: 10000,
+  },
+  contacts: {},
+  recent_notifications: [],
+  recent_journal: [],
+}
+
+const marketItem = {
+  sku: 'sticker-34_stack',
+  base_id: 'sticker-34',
+  name: 'Sticker | Banana',
+  base_name: 'Sticker | Banana',
+  category: 'stickers',
+  category_name: 'Stickers',
+  rarity: 'rarity_common',
+  rarity_name: 'Consumer Grade',
+  rarity_color: '#b0c3d9',
+  collection: null,
+  collection_name: null,
+  wear: null,
+  wear_name: null,
+  edition: null,
+  kind: 'stackable',
+  stackable: true,
+  image: 'sticker-34.png',
+  liquidity_tier: 'high',
+  tags: [],
+  provenance_class: 'none',
+  provenance_eligible: false,
+  min_float_micro: null,
+  max_float_micro: null,
+  seed_price_cents: 33,
+  reference_price_cents: 33,
+  fvm_cents: 33,
+  confidence_bps: 8000,
+  last_price_cents: null,
+  best_bid_cents: 30,
+  best_ask_cents: 38,
+  mid_cents: 34,
+  spread_bps: 2352,
+  change_24h_bps: 120,
+  change_7d_bps: null,
+  volume_24h_qty: 12,
+  volume_24h_gross_cents: 456,
+  sparkline: [32, 33, 34, 33],
+  discount_vs_reference_bps: null,
+  demand: { label: 'steady', score_bps: 10000 },
+}
+
+const calendarFixture = {
+  revision: 3,
+  world_time_ms: 1_766_210_000_000,
+  current_week_index: 1,
+  current_week_number: 1,
+  current_day_index: 1,
+  day_of_week: 1,
+  armory_rotation_index: 1,
+  next_day_ms: 0,
+  next_week_ms: 0,
+  next_armory_rotation_ms: 0,
+  next_operation_ms: 0,
+  next_major_ms: 0,
+  known_events: [],
+  active_events: [],
+  active_event_kinds: [],
+  macro_state: status.macro_state,
+  macro_modifiers: {},
+}
+
+function jsonResponse(body: unknown, statusCode = 200) {
+  return {
+    ok: statusCode >= 200 && statusCode < 300,
+    status: statusCode,
+    text: async () => JSON.stringify(body),
+  } as Response
+}
+
+describe('VAULT730 app smoke', () => {
   beforeEach(() => {
-    stubFetch(healthyBody)
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+    window.history.pushState({}, '', '/')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/bootstrap')) return jsonResponse(bootstrap)
+        if (url.startsWith('/api/world/status')) return jsonResponse(status)
+        if (url.startsWith('/api/profiles')) return jsonResponse(profiles)
+        if (url.startsWith('/api/events')) {
+          return jsonResponse({ error: { code: 'not_found', message: 'sse disabled in test' } }, 404)
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'not mocked' } }, 404)
+      }),
+    )
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    window.localStorage.clear()
+    window.sessionStorage.clear()
   })
 
-  it('renders the brand, hero and both balance pills', () => {
+  it('renders the branded profile picker when no session is active', async () => {
     render(<App />)
 
-    expect(screen.getByRole('link', { name: /VAULT730/ })).toBeInTheDocument()
-    expect(screen.getByText('Market Balance')).toBeInTheDocument()
-    expect(screen.getByText('Vault Balance')).toBeInTheDocument()
-
-    // Both starting balances render as $1,000.00.
-    expect(screen.getAllByText('$1,000.00')).toHaveLength(2)
+    expect(await screen.findByText(/Pick a trader\./)).toBeInTheDocument()
+    expect(screen.getAllByText(/VAULT730/).length).toBeGreaterThan(0)
+    expect(await screen.findByText('Alice')).toBeInTheDocument()
+    expect(screen.getByText('Local profiles')).toBeInTheDocument()
   })
 
-  it('renders the hero copy and the data/attribution disclaimer', () => {
+  it('renders the catalog metrics and attribution disclaimer', async () => {
     render(<App />)
 
-    expect(screen.getByText(/not a single real dollar/i)).toBeInTheDocument()
+    expect(await screen.findByText('Catalog SKUs')).toBeInTheDocument()
+    expect(screen.getByText('1,233')).toBeInTheDocument()
     expect(screen.getByText(/no affiliation with Valve or CS\.MONEY/i)).toBeInTheDocument()
     expect(screen.getByText(/simulated reference price/i)).toBeInTheDocument()
   })
 
-  it('reports the API health state from /api/health', async () => {
+  it('renders the Market shell and catalog with an active session', async () => {
+    window.history.pushState({}, '', '/market')
+    window.localStorage.setItem('vault_onboarding_done_p_1', '1')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/bootstrap')) {
+          return jsonResponse({ ...bootstrap, active_session: activeSession })
+        }
+        if (url.startsWith('/api/world/status')) return jsonResponse(activeStatus)
+        if (url.startsWith('/api/me')) return jsonResponse(meFixture)
+        if (url.startsWith('/api/market/items')) {
+          return jsonResponse({
+            items: [marketItem],
+            total: 1,
+            page: 1,
+            per_page: 24,
+            total_pages: 1,
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+          })
+        }
+        if (url.startsWith('/api/tape')) {
+          return jsonResponse({ items: [], total: 0, next_cursor: null, revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        if (url.startsWith('/api/calendar')) return jsonResponse(calendarFixture)
+        if (url.startsWith('/api/watchlist')) {
+          return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        if (url.startsWith('/api/market/orders')) {
+          return jsonResponse({ items: [], total: 0, ladders: [], icebergs: [], revision: 3, world_time_ms: 1_766_210_000_000 })
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'not mocked' } }, 404)
+      }),
+    )
+
     render(<App />)
 
-    expect(await screen.findByText('api 0.1.0')).toBeInTheDocument()
-    expect(screen.getByText('db ok')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Market' })).toBeInTheDocument()
+    expect(await screen.findByText('For you')).toBeInTheDocument()
+    expect((await screen.findAllByText('Sticker | Banana')).length).toBeGreaterThan(0)
+    expect(screen.getByText('Order book live')).toBeInTheDocument()
+    expect(screen.getByText('My orders')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Open basket/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Notifications/i })).toBeInTheDocument()
   })
 })
