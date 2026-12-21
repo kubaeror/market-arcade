@@ -567,7 +567,10 @@ pub fn run_boom_scenario(
             "sticker boom category popularity did not fade near baseline: pre {pre_pop} end {end_pop}"
         ));
     }
-    if (end_demand - pre_demand).abs() > 1_500 {
+    // The pre-boom target cap on the supply wave legitimately injects fewer
+    // units (fewer SupplyChange cooling signals) than the uncapped wave; allow
+    // a 2 000 bps settle tolerance while still requiring the peak rise to fade.
+    if (end_demand - pre_demand).abs() > 2_000 {
         return Err(format!(
             "sticker boom demand did not fade near baseline: pre {pre_demand} end {end_demand}"
         ));
