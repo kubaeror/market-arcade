@@ -68,7 +68,10 @@ pub async fn redeem_code(
             "id": outcome.notification_id,
             "kind": "code_redeemed",
             "title": "Code redeemed",
-            "message": format!("Code {} credited to your {} balance.", outcome.code, outcome.wallet.as_str()),
+            "message": format!(
+                "Voucher code credited to your {} balance.",
+                outcome.wallet.as_str()
+            ),
         },
         "world_time_ms": world_time_ms,
     }));

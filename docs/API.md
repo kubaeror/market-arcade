@@ -771,7 +771,7 @@ valid active-session cookie.
       "world_time_ms": 1766210000000,
       "kind": "code_redeemed",
       "title": "Code redeemed",
-      "message": "Code VAULT-ABCD-2345 credited to your market balance.",
+      "message": "Voucher code credited to your market balance.",
       "read": false
     }
   ],
@@ -809,7 +809,10 @@ checks run in order: format/existence, revoked, real-UTC expiry
 limit. On success the nominal amount is credited in full (no fee) to the
 code's wallet, a `CodeRedeem` ledger entry is appended, a notification and
 journal entry are recorded, `external_inflow_cents` grows, the snapshot is
-persisted and a `notification` SSE event is broadcast.
+persisted and a `notification` SSE event is broadcast. The stored
+notification and journal messages are generic and never include the voucher
+code string; the code is returned only in the authenticated HTTP response and
+never appears in public SSE events.
 
 **Request:** `{ "code": "  vault-abcd-2345 " }`
 
@@ -2410,8 +2413,9 @@ Live event shapes (all include `type` and `revision`):
   `offline_report_ready`). Max ~4 session/tick updates/second overall.
 - `notification` — code redeemed (profile-private notification): `{ "type":
   "notification", "revision", "profile_id", "notification": { "id", "kind",
-  "title", "message" }, "world_time_ms" }`. Never contains balances, codes of
-  other profiles, Quiet Ledger data or Offline Report payloads.
+  "title", "message" }, "world_time_ms" }`. Never contains balances, voucher
+  code strings (including the redeemed code), codes of other profiles, Quiet
+  Ledger data or Offline Report payloads.
 - `revision` — any other successful mutation (profile created, code
   created/revoked, market order/ladder/basket, Vault checkout/buyback,
   inventory/items, venues, progression, Armory, predictions, credit, office,

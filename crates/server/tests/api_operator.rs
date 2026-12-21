@@ -307,6 +307,51 @@ async fn code_events_do_not_broadcast_voucher_secret() {
 }
 
 #[tokio::test]
+async fn code_redeem_does_not_broadcast_voucher_secret_in_notification() {
+    let (app, state) = test_app(12).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let mut rx = state.events.subscribe();
+
+    let created = create_code(
+        &app,
+        json!({
+            "code": "SECRET-MULTI",
+            "wallet": "market",
+            "amount_cents": 500,
+            "max_redemptions": 2
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(created.json["code"]["code"], "SECRET-MULTI");
+
+    let redeemed = redeem(&app, Some(&cookie), "secret-multi").await;
+    assert_eq!(redeemed.status, StatusCode::OK, "{:?}", redeemed.json);
+    assert_eq!(redeemed.json["code"], "SECRET-MULTI");
+
+    let notification_event = loop {
+        let event = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("notification event")
+            .expect("event channel open");
+        if event["type"] == "notification" {
+            break event;
+        }
+    };
+    assert_eq!(notification_event["notification"]["kind"], "code_redeemed");
+    assert!(notification_event.get("code").is_none());
+    assert!(notification_event["notification"].get("code").is_none());
+    let serialized = notification_event.to_string();
+    assert!(!serialized.contains("SECRET-MULTI"));
+    assert!(!serialized.contains("secret-multi"));
+
+    let me = get_with_cookie(&app, "/api/me", &cookie).await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert!(!me.json.to_string().contains("SECRET-MULTI"));
+}
+
+#[tokio::test]
 async fn repeatable_codes_expiry_revocation_and_operator_list() {
     let (app, _state) = test_app(11).await;
     let gift = create_code(

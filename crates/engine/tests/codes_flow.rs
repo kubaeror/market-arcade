@@ -95,12 +95,25 @@ fn codes_validation_redeem_limits_expiry_and_revocation() {
     assert_eq!(profile.balances.vault_cents, 35_000);
     assert_eq!(profile.external_inflow_cents, 70_500);
     assert_eq!(profile.net_worth_cents(), 70_500);
-    assert!(
-        profile
-            .notifications
-            .iter()
-            .any(|notification| notification.id == outcome.notification_id)
+    let notification = profile
+        .notifications
+        .iter()
+        .find(|notification| notification.id == outcome.notification_id)
+        .expect("redemption notification");
+    assert_eq!(notification.kind, "code_redeemed");
+    assert_eq!(
+        notification.message,
+        "Voucher code credited to your market balance."
     );
+    assert!(!notification.message.contains(&generated.code));
+    let journal = profile
+        .journal
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == "code_redeemed")
+        .expect("redemption journal entry");
+    assert_eq!(journal.text, "Redeemed a voucher code.");
+    assert!(!journal.text.contains(&generated.code));
     let ledger = world
         .ledger
         .iter()

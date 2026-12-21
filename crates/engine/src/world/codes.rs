@@ -140,8 +140,7 @@ impl World {
                 "code_redeemed",
                 "Code redeemed",
                 &format!(
-                    "Code {} credited to your {} balance.",
-                    code.code,
+                    "Voucher code credited to your {} balance.",
                     code.wallet.as_str()
                 ),
             );
@@ -149,7 +148,7 @@ impl World {
                 now_ms,
                 world_time_ms,
                 "code_redeemed",
-                &format!("Redeemed code {}", code.code),
+                "Redeemed a voucher code.",
             );
             notification_id
         };
