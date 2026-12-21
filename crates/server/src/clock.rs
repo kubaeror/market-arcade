@@ -7,7 +7,7 @@ use tokio::task::JoinHandle;
 use tracing::warn;
 
 use crate::state::{AppState, now_ms};
-use crate::views::{notification_dto, session_info};
+use crate::views::session_info;
 
 /// Ticker cadence: at most four updates per second (design §3.3).
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
@@ -57,25 +57,19 @@ pub async fn tick_once(state: &AppState) {
                 .unwrap_or(0);
             let summary = world.advance_online_to(now);
             if summary.ticks > 0 {
-                let new_notifications = world
-                    .active_profile()
-                    .map(|profile| {
-                        profile
-                            .notifications
-                            .iter()
-                            .filter(|note| note.id > last_notification_id)
-                            .take(5)
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                Some((summary, session_info(&world), new_notifications))
+                let has_new_notifications = world.active_profile().is_some_and(|profile| {
+                    profile
+                        .notifications
+                        .iter()
+                        .any(|note| note.id > last_notification_id)
+                });
+                Some((summary, session_info(&world), has_new_notifications))
             } else {
                 None
             }
         }
     };
-    let Some((summary, session, new_notifications)) = outcome else {
+    let Some((summary, session, has_new_notifications)) = outcome else {
         return;
     };
     if let Err(err) = state.persist_world().await {
@@ -93,13 +87,15 @@ pub async fn tick_once(state: &AppState) {
         "session_id": session_id,
         "profile_id": profile_id,
     }));
-    for notification in new_notifications {
+    if has_new_notifications {
+        // Private notification content (titles, target prices, watched items,
+        // offers) is never broadcast on the public SSE stream. This frame is a
+        // generic invalidation hint; authenticated clients fetch their own
+        // inbox through `/api/me` with the session cookie.
         state.broadcast(json!({
             "type": "notification",
             "revision": summary.revision,
             "world_time_ms": summary.world_time_ms,
-            "profile_id": profile_id,
-            "notification": notification_dto(&notification),
         }));
     }
 }

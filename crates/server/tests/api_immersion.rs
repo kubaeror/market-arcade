@@ -3,12 +3,17 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::Router;
-use axum::http::{Method, StatusCode};
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
 use common::{
     TestResponse, create_profile, select_profile, send_json, test_app, test_app_with_helpers,
 };
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
 async fn call(
     app: &Router,
@@ -209,11 +214,25 @@ async fn public_profile_showcase_and_calendar_recaps() {
     assert!(recaps[0]["index_value_micros"].as_i64().is_some());
 }
 
+async fn next_sse_text(body: &mut Body) -> Option<String> {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_millis(500), body.frame())
+            .await
+            .ok()??
+            .ok()?;
+        if let Ok(data) = frame.into_data() {
+            return Some(String::from_utf8_lossy(&data).into_owned());
+        }
+    }
+}
+
 #[tokio::test]
-async fn clock_tick_broadcasts_profile_notifications_over_sse() {
+#[allow(clippy::too_many_lines)]
+async fn clock_tick_broadcasts_redacted_notifications_over_public_sse() {
     let (app, state) = test_app_with_helpers(9403).await;
     let alice = create_profile(&app, "SSE Alice", "standard").await;
-    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let bob = create_profile(&app, "SSE Bob", "standard").await;
+    let (mut cookie, _) = select_profile(&app, &alice, false).await;
     let set = call(
         &app,
         Method::POST,
@@ -223,6 +242,44 @@ async fn clock_tick_broadcasts_profile_notifications_over_sse() {
     )
     .await;
     assert_eq!(set.status, StatusCode::OK);
+
+    // Anonymous public SSE subscriber (no cookie) and a second subscriber with
+    // another profile's cookie both observe only the public stream.
+    let anonymous = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/events")
+                .body(Body::empty())
+                .expect("anonymous sse request"),
+        )
+        .await
+        .expect("anonymous sse response");
+    assert_eq!(anonymous.status(), StatusCode::OK);
+    let mut anonymous_body = anonymous.into_body();
+    let initial = next_sse_text(&mut anonymous_body)
+        .await
+        .expect("initial SSE frame");
+    assert!(initial.contains("\"type\":\"revision\""), "{initial}");
+    let (bob_cookie, _) = select_profile(&app, &bob, true).await;
+    let (alice_cookie, _) = select_profile(&app, &alice, true).await;
+    cookie = alice_cookie;
+    let bob_stream = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/events")
+                .header("Cookie", bob_cookie.as_str())
+                .body(Body::empty())
+                .expect("bob sse request"),
+        )
+        .await
+        .expect("bob sse response");
+    let mut bob_body = bob_stream.into_body();
+    let _ = next_sse_text(&mut bob_body).await.expect("bob initial");
+
     let mut rx = state.events.subscribe();
     {
         let mut world = state.world.lock().await;
@@ -234,27 +291,76 @@ async fn clock_tick_broadcasts_profile_notifications_over_sse() {
         }
     }
     server::clock::tick_once(&state).await;
+
     let mut saw_notification = false;
+    let mut checked_rx = false;
     for _ in 0..8 {
-        let Ok(value) =
-            tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await
-        else {
+        let Ok(value) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await else {
             break;
         };
         let Ok(value) = value else {
             break;
         };
-        if value["type"] == "notification"
-            && value["notification"]["kind"] == "watchlist_target_alert"
-        {
+        if value["type"] == "notification" {
+            checked_rx = true;
             saw_notification = true;
-            assert_eq!(value["profile_id"], alice.as_str());
-            assert!(value["notification"]["message"].as_str().is_some());
+            let serialized = value.to_string();
+            assert!(
+                value.get("notification").is_none()
+                    && value.get("profile_id").is_none()
+                    && value.get("message").is_none(),
+                "public broadcast must be a generic invalidation hint: {serialized}"
+            );
+            assert!(
+                !serialized.contains("watchlist_target_alert")
+                    && !serialized.contains("Sticker | Banana")
+                    && !serialized.contains("1000.00")
+                    && !serialized.contains("Price target"),
+                "private alert content must never leak publicly: {serialized}"
+            );
             break;
         }
     }
     assert!(
-        saw_notification,
-        "tick notification must be broadcast on SSE"
+        checked_rx && saw_notification,
+        "tick notification hint expected"
+    );
+
+    for mut body in [anonymous_body, bob_body] {
+        let mut saw_hint = false;
+        while let Some(text) = next_sse_text(&mut body).await {
+            if text.contains("\"type\":\"notification\"") {
+                saw_hint = true;
+                assert!(
+                    !text.contains("watchlist_target_alert")
+                        && !text.contains("Sticker | Banana")
+                        && !text.contains("1000.00")
+                        && !text.contains("Price target")
+                        && !text.contains("\"notification\":"),
+                    "public SSE leaked private notification payload: {text}"
+                );
+                break;
+            }
+        }
+        assert!(
+            saw_hint,
+            "public SSE subscriber should receive generic hint"
+        );
+    }
+
+    // Alice still receives her full private inbox entry through authenticated /api/me.
+    let me = call(&app, Method::GET, "/api/me", Some(&cookie), None).await;
+    assert_eq!(me.status, StatusCode::OK);
+    let alerts: Vec<&Value> = me.json["recent_notifications"]
+        .as_array()
+        .expect("notifications")
+        .iter()
+        .filter(|row| row["kind"] == "watchlist_target_alert")
+        .collect();
+    assert!(!alerts.is_empty());
+    assert!(
+        alerts[0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("target"))
     );
 }
