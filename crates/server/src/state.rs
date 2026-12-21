@@ -88,6 +88,8 @@ pub struct AppState {
     pub session_secret: Arc<Vec<u8>>,
     /// Server crate version reported by `/api/health`.
     pub version: &'static str,
+    /// Whether `/api/test/*` helper routes are registered (`TEST_HELPERS=1`).
+    pub test_helpers: bool,
     /// Serializes snapshot saves so revisions persist in order.
     pub save_lock: Arc<Mutex<()>>,
     /// Revision of the last successfully persisted snapshot.

@@ -22,6 +22,12 @@ pub const SESSION_SECRET: &str = "test-session-secret";
 /// Builds a test server config pointed at the repository `data/` directory.
 #[must_use]
 pub fn test_config(seed: u64) -> ServerConfig {
+    test_config_with_helpers(seed, false)
+}
+
+/// Builds a test server config with optional `/api/test/*` helper routes.
+#[must_use]
+pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
     ServerConfig {
         data_dir: default_data_dir(),
         database_url: None,
@@ -29,6 +35,7 @@ pub fn test_config(seed: u64) -> ServerConfig {
         session_secret: SESSION_SECRET.to_string(),
         world_seed: Some(seed),
         version: "0.1.0",
+        test_helpers,
     }
 }
 
@@ -44,6 +51,18 @@ pub async fn test_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Ro
 /// Boots a router and state with a fresh in-memory store.
 pub async fn test_app(seed: u64) -> (Router, AppState) {
     test_app_with_store(seed, Arc::new(MemoryWorldStore::new())).await
+}
+
+/// Boots a router/state with `/api/test/*` helpers enabled (tests only).
+pub async fn test_app_with_helpers(seed: u64) -> (Router, AppState) {
+    let state = bootstrap_with_store(
+        test_config_with_helpers(seed, true),
+        Arc::new(MemoryWorldStore::new()),
+    )
+    .await
+    .expect("bootstrap helper test app");
+    let router = build_router(state.clone());
+    (router, state)
 }
 
 /// Parsed response from an API request.

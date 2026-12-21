@@ -20,7 +20,7 @@ pub fn build_router(state: AppState) -> Router {
         state.clone(),
         require_operator,
     ));
-    let api = Router::new()
+    let mut api = Router::new()
         .route("/health", get(routes::health::health))
         .route("/bootstrap", get(routes::world::bootstrap))
         .route(
@@ -54,7 +54,11 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::predictions::router())
         .merge(routes::credit::router())
         .merge(routes::office::router())
-        .merge(routes::sim::router())
+        .merge(routes::sim::router());
+    if state.test_helpers {
+        api = api.merge(routes::test_helpers::router());
+    }
+    let api = api
         .merge(operator)
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));

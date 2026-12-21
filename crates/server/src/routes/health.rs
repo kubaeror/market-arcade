@@ -16,5 +16,9 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         status: "ok",
         version: state.version,
         database,
+        catalog_version: state.catalog.catalog_version.clone(),
+        content_version: state.content.content_version.clone(),
+        catalog_counts: state.catalog.counts(),
+        content_counts: state.content.counts,
     })
 }

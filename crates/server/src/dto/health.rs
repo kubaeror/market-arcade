@@ -21,6 +21,14 @@ pub struct HealthResponse {
     pub version: &'static str,
     /// Whether PostgreSQL answered the last probe.
     pub database: DatabaseStatus,
+    /// Loaded catalog semantic version.
+    pub catalog_version: String,
+    /// Loaded content semantic version.
+    pub content_version: String,
+    /// Loaded catalog entity counts.
+    pub catalog_counts: domain::catalog::CatalogCounts,
+    /// Loaded content entity counts.
+    pub content_counts: domain::content::ContentCounts,
 }
 
 #[cfg(test)]
@@ -33,15 +41,40 @@ mod tests {
             status: "ok",
             version: "0.1.0",
             database: DatabaseStatus::Ok,
+            catalog_version: "1.0.0".to_string(),
+            content_version: "1.0.0".to_string(),
+            catalog_counts: domain::catalog::CatalogCounts {
+                categories: 10,
+                rarities: 10,
+                collections: 18,
+                base_items: 153,
+                skus: 1233,
+                containers: 14,
+            },
+            content_counts: domain::content::ContentCounts::default(),
         };
         let json = serde_json::to_value(&response).unwrap();
         assert_eq!(json["status"], "ok");
         assert_eq!(json["version"], "0.1.0");
         assert_eq!(json["database"], "ok");
+        assert_eq!(json["catalog_version"], "1.0.0");
+        assert_eq!(json["content_version"], "1.0.0");
+        assert_eq!(json["catalog_counts"]["base_items"], 153);
         let unavailable = HealthResponse {
             status: "ok",
             version: "0.1.0",
             database: DatabaseStatus::Unavailable,
+            catalog_version: "1.0.0".to_string(),
+            content_version: "1.0.0".to_string(),
+            catalog_counts: domain::catalog::CatalogCounts {
+                categories: 0,
+                rarities: 0,
+                collections: 0,
+                base_items: 0,
+                skus: 0,
+                containers: 0,
+            },
+            content_counts: domain::content::ContentCounts::default(),
         };
         assert_eq!(
             serde_json::to_value(&unavailable).unwrap()["database"],

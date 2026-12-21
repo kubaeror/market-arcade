@@ -227,6 +227,7 @@ mod tests {
             session_secret: "test-secret".to_string(),
             world_seed: Some(42),
             version: "0.1.0",
+            test_helpers: false,
         };
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

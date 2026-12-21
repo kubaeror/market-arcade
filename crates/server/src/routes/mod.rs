@@ -24,6 +24,7 @@ pub mod quiet;
 pub mod rivals;
 pub mod session;
 pub mod sim;
+pub mod test_helpers;
 pub mod vault;
 pub mod wanted;
 pub mod world;

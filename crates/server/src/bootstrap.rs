@@ -33,6 +33,8 @@ pub struct ServerConfig {
     pub world_seed: Option<u64>,
     /// Server version reported by `/api/health`.
     pub version: &'static str,
+    /// Expose `/api/test/*` helper routes (env `TEST_HELPERS=1`; never in production).
+    pub test_helpers: bool,
 }
 
 /// Fatal errors during bootstrap.
@@ -80,7 +82,12 @@ fn read_data_file(path: &Path) -> Result<String, DomainError> {
     })
 }
 
-fn load_catalog_data(data_dir: &Path) -> Result<Catalog, DomainError> {
+/// Loads and parses `catalog.json` beneath `data_dir` (no validation beyond schema).
+///
+/// # Errors
+///
+/// Returns [`DomainError::Load`] when the file cannot be read or parsed.
+pub fn load_catalog_data(data_dir: &Path) -> Result<Catalog, DomainError> {
     let path = data_dir.join("catalog.json");
     let text = read_data_file(&path)?;
     domain::catalog::parse_catalog(&text).map_err(|err| DomainError::Load {
@@ -89,7 +96,12 @@ fn load_catalog_data(data_dir: &Path) -> Result<Catalog, DomainError> {
     })
 }
 
-fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainError> {
+/// Loads and parses the six content JSON files beneath `content_dir`.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Load`] when any file cannot be read or parsed.
+pub fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainError> {
     let mut documents = BTreeMap::new();
     for stem in domain::content::CONTENT_FILES {
         let path = content_dir.join(format!("{stem}.json"));
@@ -238,6 +250,7 @@ async fn bootstrap_inner(
         operator_key: Arc::new(config.operator_key),
         session_secret: Arc::new(config.session_secret.into_bytes()),
         version: config.version,
+        test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),

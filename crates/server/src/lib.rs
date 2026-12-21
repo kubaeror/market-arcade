@@ -8,6 +8,7 @@
 //! delegates every state change to the pure [`engine`] crate. No game rules
 //! live here.
 
+pub mod admin;
 pub mod app;
 pub mod bootstrap;
 pub mod clock;

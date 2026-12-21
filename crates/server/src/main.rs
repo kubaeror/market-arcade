@@ -1,17 +1,70 @@
 //! VAULT730 API server binary.
+//!
+//! Subcommands: `serve` (default, also when no subcommand is given),
+//! `migrate` and `reset`. Admin helpers are documented in `README.md` and
+//! `docs/API.md`.
 
 use std::path::PathBuf;
 
 use anyhow::Context;
+use clap::{Parser, Subcommand};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
+use server::admin::{ResetOptions, ensure_data_dir, migrate_database, reset_database};
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap};
 use server::clock::spawn_background_tasks;
 
 /// Default listen port when `PORT` is unset.
 const DEFAULT_PORT: u16 = 8080;
+
+/// VAULT730 API server and operator CLI.
+#[derive(Debug, Parser)]
+#[command(name = "vault730-server", version, about = "VAULT730 API server")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the HTTP API server (default when no subcommand is given).
+    Serve,
+    /// Connect to PostgreSQL and apply pending SQL migrations.
+    Migrate(MigrateArgs),
+    /// Clear the stored world snapshot and initialize a fresh world.
+    Reset(ResetArgs),
+}
+
+#[derive(Debug, Parser)]
+struct MigrateArgs {
+    /// PostgreSQL connection URL (defaults to `DATABASE_URL`).
+    #[arg(long)]
+    database_url: Option<String>,
+}
+
+#[derive(Debug, Parser)]
+struct ResetArgs {
+    /// Data directory containing catalog.json and content/ (defaults to `DATA_DIR` or data).
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    /// PostgreSQL connection URL (defaults to `DATABASE_URL`).
+    #[arg(long)]
+    database_url: Option<String>,
+    /// Deterministic world seed (random when omitted).
+    #[arg(long)]
+    seed: Option<u64>,
+    /// Optional demo profile name created in the fresh world.
+    #[arg(long)]
+    demo_profile: Option<String>,
+    /// Difficulty for the optional demo profile: casual, standard or hardcore.
+    #[arg(long, default_value = "standard")]
+    difficulty: String,
+    /// Confirmation token; must equal RESET.
+    #[arg(long)]
+    confirm: String,
+}
 
 /// Installs the tracing subscriber with `RUST_LOG`/env-filter configuration.
 fn init_tracing() {
@@ -60,10 +113,67 @@ fn required_env(name: &str) -> anyhow::Result<String> {
         .with_context(|| format!("{name} must be set and non-empty"))
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    init_tracing();
+fn env_data_dir() -> PathBuf {
+    std::env::var("DATA_DIR")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| PathBuf::from("data"), PathBuf::from)
+}
 
+fn env_test_helpers() -> bool {
+    std::env::var("TEST_HELPERS").is_ok_and(|value| value.trim() == "1")
+}
+
+async fn run_migrate(args: MigrateArgs) -> anyhow::Result<()> {
+    let database_url = args
+        .database_url
+        .or_else(|| std::env::var("DATABASE_URL").ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .context("DATABASE_URL must be set (or pass --database-url)")?;
+    migrate_database(&database_url).await?;
+    println!("migrations applied");
+    Ok(())
+}
+
+async fn run_reset(args: ResetArgs) -> anyhow::Result<()> {
+    if args.confirm != "RESET" {
+        anyhow::bail!("reset requires --confirm RESET");
+    }
+    let difficulty = domain::Difficulty::parse(&args.difficulty)?;
+    let data_dir = args.data_dir.unwrap_or_else(env_data_dir);
+    ensure_data_dir(&data_dir)?;
+    let database_url = args
+        .database_url
+        .or_else(|| std::env::var("DATABASE_URL").ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .context(
+            "DATABASE_URL must be set (or pass --database-url); CLI reset targets PostgreSQL",
+        )?;
+    let summary = reset_database(&ResetOptions {
+        data_dir,
+        database_url,
+        seed: args.seed,
+        demo_profile: args.demo_profile,
+        difficulty,
+    })
+    .await?;
+    println!(
+        "world reset: seed {} revision {} world_time_ms {}{}",
+        summary.seed,
+        summary.revision,
+        summary.world_time_ms,
+        summary
+            .demo_profile_id
+            .as_ref()
+            .map_or_else(String::new, |id| format!(" demo_profile {id}"))
+    );
+    Ok(())
+}
+
+async fn run_serve() -> anyhow::Result<()> {
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|raw| raw.parse().ok())
@@ -72,17 +182,16 @@ async fn main() -> anyhow::Result<()> {
         .parse()
         .context("invalid listen address")?;
 
-    let data_dir = std::env::var("DATA_DIR")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| PathBuf::from("data"), PathBuf::from);
+    let data_dir = env_data_dir();
     let world_seed = std::env::var("WORLD_SEED")
         .ok()
         .map(|raw| raw.trim().to_string())
         .filter(|raw| !raw.is_empty())
         .map(|raw| raw.parse::<u64>().context("WORLD_SEED must be a u64"))
         .transpose()?;
+    if env_test_helpers() {
+        warn!("TEST_HELPERS=1: /api/test/* helper routes are enabled (never use in production)");
+    }
     let config = ServerConfig {
         data_dir,
         database_url: std::env::var("DATABASE_URL").ok(),
@@ -90,6 +199,7 @@ async fn main() -> anyhow::Result<()> {
         session_secret: required_env("SESSION_SECRET")?,
         world_seed,
         version: env!("CARGO_PKG_VERSION"),
+        test_helpers: env_test_helpers(),
     };
 
     let state = bootstrap(config)
@@ -117,4 +227,17 @@ async fn main() -> anyhow::Result<()> {
         info!("final world snapshot saved");
     }
     serve_result
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    match cli.command.unwrap_or(Command::Serve) {
+        Command::Serve => {
+            init_tracing();
+            run_serve().await
+        }
+        Command::Migrate(args) => run_migrate(args).await,
+        Command::Reset(args) => run_reset(args).await,
+    }
 }

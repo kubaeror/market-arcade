@@ -13,6 +13,7 @@ persistence = { path = "../persistence" }
 
 anyhow = { workspace = true }
 axum = { workspace = true }
+clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
