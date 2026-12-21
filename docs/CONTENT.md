@@ -1,5 +1,8 @@
 # VAULT730 Content Data Pack (`data/content/`)
 
+
+> Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+
 The content pack is the data-driven half of the game: global rules and economy
 anchors (`config.json`), the twelve contacts (`contacts.json`), the campaign /
 quest system (`quests.json`), the world calendar, newsroom, titles, predictions
@@ -631,3 +634,22 @@ and newsroom tone without adding content fields; Armory redemption supply
 signals feed existing meta popularity/demand and market reference/FVM hooks
 without adding content fields; prediction markets snapshot resolver targets at
 creation and use funded House bankroll accounting.
+
+
+### Task 12 consumption note
+
+No Task 3 content schema, generated JSON or catalog changes were required for
+Task 12. The balance harness consumes the committed `config.json`,
+`contacts.json`, `quests.json`, `events.json`, `office.json` and `firms.json`
+through the same domain parsers as the server and found no egregious default
+imbalance requiring a config edit. One engine-side no-arbitrage guard was added
+(R14 in the SDD ledger, documented in `docs/API.md` under VAULT730 buyback):
+items bought from VAULT730 during an active promo carry a `promo_purchase`
+marker preserved through lockers/splits/escrow/collateral/returns and cleared
+on ownership transfer to another venue buyer; their Vault buyback quote is
+capped at `floor(purchase_basis × (1 − min_buyback_margin))` for life (or
+suspended below the minimum buyback price). This closes a riskless
+promo-buy-now/wait-out-stock/buyback-later loop discovered by the Task 12
+harness/tests without adding config fields. Existing `validate-content` and
+deterministic `gen-content` checks remain unchanged and passing; harness and
+performance results are documented in `docs/BALANCE.md`.

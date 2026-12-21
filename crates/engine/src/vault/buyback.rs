@@ -246,6 +246,7 @@ impl crate::world::World {
                     instance.cost_basis_cents = line.unit_price_cents;
                     instance.preserve_origin_before_transfer();
                     instance.source = "vault_buyback".to_string();
+                    instance.promo_purchase = false;
                     instance.locker_id = None;
                 }
                 let _ = self.record_public_trade_pedigree(

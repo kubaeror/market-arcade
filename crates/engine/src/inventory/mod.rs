@@ -106,6 +106,10 @@ pub struct ItemInstance {
     /// Provenance/pedigree state (rare & expensive items only).
     #[serde(default)]
     pub provenance: InstanceProvenance,
+    /// True when bought from VAULT730 at a promo price; Vault buyback is
+    /// capped to the purchase basis so promos cannot form riskless loops.
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 impl ItemInstance {
@@ -182,6 +186,10 @@ pub struct ItemStack {
     /// Credit collateral marker (`Some` while pledged to Lombard).
     #[serde(default)]
     pub collateral_id: Option<String>,
+    /// True when bought from VAULT730 at a promo price; Vault buyback is
+    /// capped to the purchase basis so promos cannot form riskless loops.
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 impl ItemStack {
@@ -221,6 +229,9 @@ pub struct StackLot {
     /// Preserved provenance origin source of the detached stack units.
     #[serde(default)]
     pub origin_source: String,
+    /// Promo-purchase marker preserved across escrow and returns.
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 /// All inventory primitives stored in the world snapshot.
@@ -316,6 +327,7 @@ impl crate::world::World {
                 stickers: Vec::new(),
                 locker_id: None,
                 provenance: InstanceProvenance::default(),
+                promo_purchase: false,
             },
         );
         // Newly minted provenance-candidate instances (post-seed) are queued
@@ -460,6 +472,7 @@ impl crate::world::World {
                 origin_source: origin_source.to_string(),
                 locker_id: None,
                 collateral_id: None,
+                promo_purchase: false,
             },
         );
         id
@@ -545,7 +558,7 @@ impl crate::world::World {
             } else {
                 lot.origin_source.as_str()
             };
-            let _ = self.insert_stack(
+            let id = self.insert_stack(
                 owner_id,
                 &lot.sku,
                 lot.qty,
@@ -555,6 +568,11 @@ impl crate::world::World {
                 None,
                 None,
             );
+            if lot.promo_purchase
+                && let Some(stack) = self.inventory.stacks.get_mut(&id)
+            {
+                stack.promo_purchase = true;
+            }
         }
     }
 

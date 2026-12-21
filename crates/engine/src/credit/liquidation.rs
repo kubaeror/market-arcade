@@ -93,6 +93,7 @@ impl World {
             stored.acquired_at_ms = self.world_time_ms;
             stored.cost_basis_cents = price;
             stored.source = "liquidation".to_string();
+            stored.promo_purchase = false;
         }
         let _ = self.record_public_trade_pedigree(
             instance_id,

@@ -236,6 +236,7 @@ impl crate::world::World {
             if let Some(stack) = self.inventory.stacks.get_mut(&new_id) {
                 stack.locker_id.clone_from(&target);
                 stack.acquired_at_ms = original.acquired_at_ms;
+                stack.promo_purchase = original.promo_purchase;
             }
             moved_stacks.push(original.id.clone());
             moved_stacks.push(new_id);

@@ -244,6 +244,7 @@ impl crate::world::World {
             instance.lock_kind = None;
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
+            instance.promo_purchase = false;
             instance.locker_id = None;
         }
         let instance_count = deal.give_instances.len();
@@ -310,6 +311,7 @@ impl crate::world::World {
             instance.lock_kind = Some(LockKind::Purchase);
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
+            instance.promo_purchase = false;
             instance.locker_id = None;
             if self.profile(&profile_id).is_some() {
                 let _ = self.auto_file_instance(&profile_id, id);

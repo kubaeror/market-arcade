@@ -286,6 +286,7 @@ impl World {
                 if let Some(stack) = self.inventory.stacks.get_mut(&id) {
                     stack.collateral_id = Some(COLLATERAL_MARKER.to_string());
                     stack.acquired_at_ms = self.world_time_ms;
+                    stack.promo_purchase = lot.promo_purchase;
                 }
                 new_stacks.push(id);
             }

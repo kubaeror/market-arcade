@@ -226,6 +226,7 @@ impl crate::world::World {
                         instance.origin_source = "liquidation".to_string();
                     }
                     instance.owner_id = buyer_id.to_string();
+                    instance.promo_purchase = false;
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
                     instance.unlock_at_ms = Some(unlock_at_ms);

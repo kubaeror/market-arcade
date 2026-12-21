@@ -90,6 +90,7 @@ impl crate::world::World {
                     qty: lot.qty,
                     cost_basis_cents: lot.cost_basis_cents,
                     origin_source: lot.origin_source,
+                    promo_purchase: lot.promo_purchase,
                 });
             }
         }
@@ -145,6 +146,7 @@ impl crate::world::World {
                     qty: lot.qty,
                     cost_basis_cents: lot.cost_basis_cents,
                     origin_source: lot.origin_source.clone(),
+                    promo_purchase: lot.promo_purchase,
                 })
                 .collect();
             self.return_stack_lots(&deal.profile_id, &lots, "quiet");

@@ -198,6 +198,7 @@ impl crate::world::World {
                 instance.lock_kind = None;
                 instance.cost_basis_cents = value;
                 instance.source = "exchange".to_string();
+                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             let _ = self.record_public_trade_pedigree(
@@ -300,6 +301,7 @@ impl crate::world::World {
                 instance.lock_kind = Some(domain::enums::LockKind::Purchase);
                 instance.cost_basis_cents = basis;
                 instance.source = "exchange".to_string();
+                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             let _ = self.record_public_trade_pedigree(

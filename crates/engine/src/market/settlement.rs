@@ -82,6 +82,7 @@ impl crate::world::World {
                     instance.cost_basis_cents = params.unit_price_cents;
                     instance.preserve_origin_before_transfer();
                     instance.source = "market".to_string();
+                    instance.promo_purchase = false;
                 }
             }
             SoldUnits::Lots(lots) => {

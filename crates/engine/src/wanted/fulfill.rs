@@ -226,6 +226,7 @@ impl crate::world::World {
                 instance.lock_kind = Some(LockKind::Purchase);
                 instance.cost_basis_cents = price;
                 instance.source = "wanted".to_string();
+                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             let _ =

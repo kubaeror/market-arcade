@@ -83,6 +83,9 @@ pub struct BasisStackLot {
     /// Preserved provenance origin source.
     #[serde(default)]
     pub origin_source: String,
+    /// Promo-purchase marker preserved on quiet escrow returns.
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 pub use crate::venues_alloc::allocate_proportional;

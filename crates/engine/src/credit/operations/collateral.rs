@@ -190,6 +190,11 @@ impl World {
                         stack.unlock_at_ms,
                         stack.lock_kind,
                     )?;
+                    if stack.promo_purchase
+                        && let Some(new_stack) = trial.inventory.stacks.get_mut(&freed)
+                    {
+                        new_stack.promo_purchase = true;
+                    }
                     removed_stacks.push(freed);
                 }
                 qty -= take;

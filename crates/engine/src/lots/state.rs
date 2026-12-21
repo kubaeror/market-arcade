@@ -96,6 +96,9 @@ pub struct LotItem {
     /// Preserved provenance origin source for stack positions.
     #[serde(default)]
     pub origin_source: String,
+    /// Promo-purchase marker preserved on lot returns.
+    #[serde(default)]
+    pub promo_purchase: bool,
 }
 
 /// Bid lifecycle status.

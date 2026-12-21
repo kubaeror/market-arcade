@@ -252,6 +252,7 @@ impl crate::world::World {
                 qty: 1,
                 cost_basis_cents: 0,
                 origin_source,
+                promo_purchase: false,
             });
         }
         for line in stacks {
@@ -261,12 +262,18 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
             let basis: i64 = takes.iter().map(|take| take.cost_basis_cents).sum();
-            let origin_source = takes
+            let (origin_source, promo_purchase) = takes
                 .first()
                 .and_then(|take| self.inventory.stacks.get(&take.stack_id))
-                .map_or_else(String::new, |stack| {
-                    stack.effective_origin_source().to_string()
-                });
+                .map_or_else(
+                    || (String::new(), false),
+                    |stack| {
+                        (
+                            stack.effective_origin_source().to_string(),
+                            stack.promo_purchase,
+                        )
+                    },
+                );
             self.apply_stack_plan(owner_id, &line.sku, &takes)?;
             items.push(LotItem {
                 kind: "stack".to_string(),
@@ -275,6 +282,7 @@ impl crate::world::World {
                 qty: line.qty,
                 cost_basis_cents: basis,
                 origin_source,
+                promo_purchase,
             });
         }
         Ok(items)
@@ -302,6 +310,7 @@ impl crate::world::World {
                     qty: item.qty,
                     cost_basis_cents: item.cost_basis_cents,
                     origin_source: item.origin_source.clone(),
+                    promo_purchase: item.promo_purchase,
                 });
             }
         }

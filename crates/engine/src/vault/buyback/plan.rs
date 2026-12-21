@@ -48,6 +48,10 @@ pub(super) fn plan_buyback(
     let mut seen_stack_skus = BTreeSet::new();
     let mut lines = Vec::new();
     let now = world.world_time_ms;
+    let min_margin = i64::try_from(world.rules.vault.min_buyback_margin_bps)
+        .unwrap_or(300)
+        .clamp(0, 9_999);
+    let min_buyback = world.rules.vault.pricing.min_buyback_cents.max(1);
     for (index, item) in request.items.iter().enumerate() {
         let has_instance = item.instance_id.is_some();
         let has_sku = item.sku.is_some();
@@ -118,7 +122,7 @@ pub(super) fn plan_buyback(
                     sku: instance.sku.clone(),
                 });
             }
-            let Some(unit_price) = quote.buyback_cents else {
+            let Some(quoted_price) = quote.buyback_cents else {
                 if world.vault_reserve_cents()
                     < world.rules.vault.house.reserve_min_operating_cents.max(0)
                 {
@@ -127,6 +131,18 @@ pub(super) fn plan_buyback(
                 return Err(WorldError::VaultBuybackSuspended {
                     sku: instance.sku.clone(),
                 });
+            };
+            let unit_price = if instance.promo_purchase {
+                let cap = crate::vault::buyback_guard_cap(instance.cost_basis_cents, min_margin);
+                let capped = quoted_price.min(cap);
+                if capped < min_buyback {
+                    return Err(WorldError::VaultBuybackSuspended {
+                        sku: instance.sku.clone(),
+                    });
+                }
+                capped
+            } else {
+                quoted_price
             };
             let stock = world.vault_stock_units(&instance.sku);
             if stock.saturating_add(1) > world.vault_hard_cap_units(&instance.sku) {
@@ -173,8 +189,28 @@ pub(super) fn plan_buyback(
                     "buyback quantity must be positive".to_string(),
                 ));
             }
-            // Validates ownership, unlocks and availability of stack units.
-            let _ = world.plan_sell(profile_id, &sku, true, qty, None)?;
+            // Validates ownership, unlocks and availability of stack units. We
+            // inspect the planned takes so promo-purchased units stay capped
+            // to their purchase basis on Vault buyback.
+            let takes = match world.plan_sell(profile_id, &sku, true, qty, None)? {
+                crate::inventory::SellPlan::Stacks(takes) => takes,
+                crate::inventory::SellPlan::Instances(_) => Vec::new(),
+            };
+            let mut promo_cap_unit: Option<i64> = None;
+            for take in &takes {
+                if world
+                    .inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+                {
+                    let total_cap =
+                        crate::vault::buyback_guard_cap(take.cost_basis_cents, min_margin);
+                    let cap_unit = total_cap / i64::try_from(take.qty.max(1)).unwrap_or(1);
+                    promo_cap_unit =
+                        Some(promo_cap_unit.map_or(cap_unit, |current| current.min(cap_unit)));
+                }
+            }
             let quote = sku_quote(world, &sku, Some(profile_id))?;
             let availability = world.vault_buyback_availability(profile_id, &sku);
             if !availability.category_state.accepts_buyback()
@@ -182,7 +218,7 @@ pub(super) fn plan_buyback(
             {
                 return Err(WorldError::VaultIntakeFull { sku: sku.clone() });
             }
-            let Some(unit_price) = quote.buyback_cents else {
+            let Some(quoted_price) = quote.buyback_cents else {
                 if quote.buyback_suspended {
                     return Err(WorldError::VaultBuybackSuspended { sku });
                 }
@@ -192,6 +228,15 @@ pub(super) fn plan_buyback(
                     return Err(WorldError::VaultReserveLow);
                 }
                 return Err(WorldError::VaultBuybackSuspended { sku });
+            };
+            let unit_price = if let Some(cap) = promo_cap_unit {
+                let capped = quoted_price.min(cap);
+                if capped < min_buyback {
+                    return Err(WorldError::VaultBuybackSuspended { sku });
+                }
+                capped
+            } else {
+                quoted_price
             };
             let stock = world.vault_stock_units(&sku);
             if stock.saturating_add(qty) > world.vault_hard_cap_units(&sku) {

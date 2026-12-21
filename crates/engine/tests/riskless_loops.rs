@@ -1,0 +1,670 @@
+//! Task 12 targeted no-riskless-loop tests: promo+buyback, Quiet cut and
+//! disposal routes, bundle/auction self loops and commission sinks,
+//! credit+prediction fees, container/trade-up finite EV and input consumption.
+
+#![allow(clippy::too_many_lines, clippy::similar_names)]
+
+mod common;
+
+use domain::enums::{ContactId, Difficulty, ObjectiveKind, Venue, Wallet};
+use engine::WorldError;
+use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
+use engine::items::{ContainerOpenRequest, TradeUpRequest};
+use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
+use engine::market::requests::OrderRequest;
+use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRequest};
+use engine::quiet::{QuietIndicationRequest, QuietIndicationSide};
+use engine::vault::{BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest};
+use engine::venues::StackLine;
+use engine::world::World;
+
+const T0: i64 = 1_700_006_400_000;
+const STICKER: &str = "sticker-34_stack";
+const CASE_SKU: &str = "crate-4669_stack";
+const KEY_SKU: &str = "key-1385_stack";
+const CONSUMER_SKU: &str = "skin-93c8e6d94f2a_fn_normal";
+const SIX_HOURS_MS: i64 = 21_600_000;
+
+fn setup(name: &str) -> (World, String) {
+    let (mut world, _) = common::market_world(T0);
+    let id = world
+        .create_profile(name, Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, id)
+}
+
+fn unlock(world: &mut World, profile: &str, contact: ContactId, level: u8) {
+    let state = world
+        .profile_mut(profile)
+        .expect("profile")
+        .contacts
+        .get_mut(&contact)
+        .expect("contact");
+    state.unlocked = true;
+    state.level = level;
+}
+
+fn assert_vault_guard(world: &World, profile: &str) {
+    let min_margin = i64::try_from(world.rules.vault.min_buyback_margin_bps)
+        .unwrap_or(0)
+        .max(0);
+    for sku in world.catalog.skus.keys() {
+        let Ok(quote) = engine::vault::sku_quote(world, sku, Some(profile)) else {
+            continue;
+        };
+        if let Some(buyback) = quote.buyback_cents {
+            let cap = engine::valuation::mul_div_sat(
+                quote.sale_cents,
+                10_000i64.saturating_sub(min_margin).max(0),
+                10_000,
+            );
+            assert!(
+                buyback <= cap,
+                "{sku}: buyback {buyback} above guard cap {cap} (sale {})",
+                quote.sale_cents
+            );
+        }
+    }
+}
+
+#[test]
+fn promo_plus_immediate_buyback_is_always_a_loss_and_guard_holds() {
+    let (mut world, alice) = setup("Promo");
+    assert_vault_guard(&world, &alice);
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable)
+        .find_map(|(sku, _)| {
+            let quote = engine::vault::sku_quote(&world, sku, Some(&alice)).ok()?;
+            (world.vault_stock_units(sku) > 0
+                && quote.buyback_cents.is_some()
+                && quote.sale_cents > 0)
+                .then(|| sku.clone())
+        })
+        .expect("stackable sku with open buyback");
+    // Force a deep clearance promo so any price-drop bug would surface.
+    world
+        .create_vault_promo(&sku, "clearance", 5_000, 10, T0, T0 + 3_600_000)
+        .expect("promo");
+    assert_vault_guard(&world, &alice);
+    let quote = engine::vault::sku_quote(&world, &sku, Some(&alice)).expect("promo quote");
+    assert!(quote.promo.is_some());
+    let safeguard = engine::valuation::mul_div_sat(
+        quote.sale_cents,
+        10_000i64
+            .saturating_sub(i64::try_from(world.rules.vault.min_buyback_margin_bps).unwrap_or(0)),
+        10_000,
+    );
+    if let Some(buyback) = quote.buyback_cents {
+        assert!(
+            buyback <= safeguard,
+            "promo buyback must respect the minimum margin guard"
+        );
+    }
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: Some(quote.sale_cents),
+        accept_changed: false,
+    };
+    let purchased = world
+        .execute_checkout(&alice, &request, T0)
+        .expect("promo checkout");
+    assert_eq!(purchased.total_cents, quote.sale_cents);
+    // Wait out the 30-minute purchase lock, then sell straight back.
+    world.advance_ticks(7);
+    let buyback_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+        }],
+    };
+    let preview = world
+        .preview_buyback(&alice, &buyback_request)
+        .expect("buyback preview");
+    let result = world
+        .execute_buyback(&alice, &buyback_request, world.world_time_ms)
+        .expect("buyback");
+    assert_eq!(result.total_cents, preview.total_cents);
+    assert!(
+        result.total_cents < purchased.total_cents,
+        "promo purchase + immediate buyback must lose money: paid {}, got {}",
+        purchased.total_cents,
+        result.total_cents
+    );
+    assert_vault_guard(&world, &alice);
+    let me = world.profile(&alice).expect("profile");
+    assert!(me.balances.vault_cents >= 0 && me.balances.market_cents >= 0);
+}
+
+#[test]
+fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
+    let (mut world, alice) = setup("Quiet");
+    unlock(&mut world, &alice, ContactId::CipherNowak, 1);
+    let indications = world.quiet_indications(&alice).expect("indications");
+    let ask = indications
+        .iter()
+        .find(|indication| indication.side == QuietIndicationSide::Ask)
+        .expect("ask indication")
+        .clone();
+    // Raise the chosen SKU's market mark so the percentage cut is material
+    // (seeded Quiet indications target cheap variants whose 4% cut rounds to 0c).
+    {
+        let state = world.market.ensure_state(&ask.sku).expect("market state");
+        state.reference_price_cents = 50_000;
+        state.reference_anchor_cents = 50_000;
+        state.fvm_cents = 50_000;
+        state.fvm_tick_start_cents = 50_000;
+    }
+    let request = QuietIndicationRequest {
+        indication_id: ask.id.clone(),
+        qty: 1,
+        give_instances: Vec::new(),
+        give_stacks: Vec::new(),
+    };
+    let preview = world
+        .preview_quiet_indication(&alice, &request)
+        .expect("quiet preview");
+
+    assert!(preview.cut_cents > 0, "Quiet Desk cut must be positive");
+    assert_eq!(
+        preview.profile_required_vault_cents,
+        preview
+            .profile_topup_cents
+            .saturating_add(preview.cut_cents)
+    );
+    let paid = preview.profile_required_vault_cents;
+    let tape_before = world.tape.entries.clone();
+    let balance_before = world.profile(&alice).expect("profile").balances.vault_cents;
+    let deal = world
+        .execute_quiet_indication(&alice, &request, T0)
+        .expect("quiet execute");
+    assert_eq!(world.tape.entries, tape_before, "Quiet must not print tape");
+    assert_eq!(
+        world.profile(&alice).expect("profile").balances.vault_cents,
+        balance_before - paid
+    );
+    let history = world.quiet_history(&alice).expect("history");
+    assert_eq!(history.len(), 1);
+    assert!(!deal.id.is_empty());
+
+    // Wait out the 30-minute lock and check every immediate exit route.
+    world.advance_ticks(7);
+    let received_instance = (!ask.stackable).then(|| {
+        world
+            .inventory
+            .instances
+            .values()
+            .find(|instance| instance.owner_id == alice && instance.sku == ask.sku)
+            .map(|instance| instance.id.clone())
+            .expect("received quiet instance")
+    });
+    let buyback_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: received_instance.clone(),
+            sku: ask.stackable.then(|| ask.sku.clone()),
+            qty: Some(1),
+        }],
+    };
+    if let Ok(preview) = world.preview_buyback(&alice, &buyback_request) {
+        assert!(
+            preview.total_cents <= paid,
+            "quiet buyback payout {} must not exceed quiet cost {}",
+            preview.total_cents,
+            paid
+        );
+    }
+    let sell_request = OrderRequest {
+        kind: "market".to_string(),
+        side: "sell".to_string(),
+        sku: ask.sku.clone(),
+        qty: 1,
+        instance_ids: received_instance.map(|id| vec![id]),
+        ..OrderRequest::default()
+    };
+    if let Ok(preview) = world.preview_order(&alice, &sell_request)
+        && preview.immediate_fill_qty > 0
+    {
+        assert!(
+            preview.net_proceeds_cents <= paid,
+            "quiet market sale proceeds {} must not exceed quiet cost {}",
+            preview.net_proceeds_cents,
+            paid
+        );
+    }
+    // No explicit top-up or free item created by the quiet deal itself; no
+    // public tape entry ever carries the Quiet venue.
+    assert!(
+        world
+            .tape
+            .entries
+            .iter()
+            .all(|entry| entry.venue != Venue::Quiet)
+    );
+    let me = world.profile(&alice).expect("profile");
+    assert!(me.balances.vault_cents >= 0 && me.balances.market_cents >= 0);
+}
+
+#[test]
+fn bundle_auction_self_loops_forbidden_and_roundtrip_pays_commission() {
+    let (mut world, alice) = setup("Alice");
+    let bob = world
+        .create_profile("Bob", Difficulty::Casual, None, T0)
+        .expect("bob")
+        .id;
+    world
+        .mint_stack(&alice, STICKER, 6, 600, "test", None, None)
+        .expect("mint");
+    let bundle = world
+        .create_bundle_lot(
+            &alice,
+            &CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: STICKER.to_string(),
+                    qty: 2,
+                }],
+                price_cents: 1_000,
+                duration_days: 3,
+                title: "Self loop".to_string(),
+                ..CreateBundleRequest::default()
+            },
+            T0,
+        )
+        .expect("bundle");
+    let err = world
+        .buy_lot_now(&alice, &bundle.id, T0)
+        .expect_err("self bundle buy");
+    assert!(matches!(err, WorldError::LotSelfBid));
+    let alice_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let bob_before = world.profile(&bob).expect("bob").balances.vault_cents;
+    let bob_initial = bob_before;
+    let settled = world.buy_lot_now(&bob, &bundle.id, T0).expect("bob buys");
+    assert_eq!(settled.status, LotStatus::Settled);
+    let settlement = settled.settlement.expect("settlement");
+    assert_eq!(settlement.commission_cents, 30);
+    assert_eq!(settlement.seller_proceeds_cents, 970);
+    let alice_after = world.profile(&alice).expect("alice").balances.vault_cents;
+    let bob_after = world.profile(&bob).expect("bob").balances.vault_cents;
+    assert_eq!(alice_after, alice_before + 970);
+    assert_eq!(bob_after, bob_before - 1_000);
+    assert_eq!(
+        (alice_after + bob_after),
+        (alice_before + bob_before) - 30,
+        "bundle sale must only destroy fees, never create cash"
+    );
+
+    // Bob relists the same items after the purchase lock: another 3% sink.
+    world.advance_ticks(7);
+    let relist = world
+        .create_bundle_lot(
+            &bob,
+            &CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: STICKER.to_string(),
+                    qty: 2,
+                }],
+                price_cents: 1_000,
+                duration_days: 3,
+                title: "Relist".to_string(),
+                ..CreateBundleRequest::default()
+            },
+            T0,
+        )
+        .expect("relist");
+    let resettled = world.buy_lot_now(&alice, &relist.id, T0).expect("resale");
+    assert_eq!(resettled.status, LotStatus::Settled);
+    let bob_after_relist = world.profile(&bob).expect("bob").balances.vault_cents;
+    assert_eq!(
+        bob_after_relist,
+        bob_initial - 30,
+        "buying and relisting at the same price must lose the commission"
+    );
+
+    // Auction self-bid is forbidden; bidding commits escrow, not free income.
+    unlock(&mut world, &alice, ContactId::IrisChen, 3);
+    let auction = world
+        .create_auction_lot(
+            &alice,
+            &CreateAuctionRequest {
+                title: "Self auction".to_string(),
+                stacks: vec![StackLine {
+                    sku: STICKER.to_string(),
+                    qty: 1,
+                }],
+                start_price_cents: 1_000,
+                duration_ms: SIX_HOURS_MS,
+                ..CreateAuctionRequest::default()
+            },
+            T0,
+        )
+        .expect("auction");
+    let err = world
+        .place_lot_bid(&alice, &auction.id, 1_000, T0)
+        .expect_err("self bid");
+    assert!(matches!(err, WorldError::LotSelfBid));
+    let err = world
+        .buy_lot_now(&alice, &auction.id, T0)
+        .expect_err("self buy now");
+    assert!(matches!(err, WorldError::LotSelfBid));
+    let bob_bid_before = world.profile(&bob).expect("bob").balances.vault_cents;
+    world
+        .place_lot_bid(&bob, &auction.id, 1_000, T0)
+        .expect("bob bid");
+    assert_eq!(
+        world.profile(&bob).expect("bob").balances.vault_cents,
+        bob_bid_before - 1_000,
+        "auction bid must be escrowed, not credited to bidder"
+    );
+    for profile in &world.profiles {
+        assert!(profile.balances.vault_cents >= 0);
+    }
+}
+
+#[test]
+fn credit_plus_prediction_and_roundtrip_fees_do_not_create_free_money() {
+    let (mut world, alice) = setup("Credit");
+    let unique = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents >= 2_000)
+        .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+        .map(|(sku, _)| sku.clone())
+        .expect("unique sku");
+    let instance = world
+        .mint_instance(
+            &alice, &unique, 50_000, None, None, 5_000, "test", None, None,
+        )
+        .expect("instance");
+    world
+        .add_credit_collateral(
+            &alice,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("collateral");
+    let summary = world.credit_summary(&alice);
+    let limit = summary.credit_limit_cents;
+    assert!(limit > 0);
+    let principal = (limit / 2).max(1);
+    let profile_before = world.profile(&alice).expect("profile").clone();
+    let net_worth_before = profile_before.net_worth_cents();
+    let external_before = profile_before.external_inflow_cents;
+    let borrow = world
+        .borrow_credit(
+            &alice,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..CreditBorrowRequest::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    assert!(borrow.origination_fee_cents > 0);
+    let profile_after_borrow = world.profile(&alice).expect("profile");
+    assert_eq!(profile_after_borrow.external_inflow_cents, external_before);
+    assert!(
+        profile_after_borrow.net_worth_cents() <= net_worth_before,
+        "borrowing must cost the origination fee, not create net worth"
+    );
+
+    // Prediction roundtrip: buy then immediately sell all shares loses fees.
+    let created = world.ensure_prediction_markets(T0);
+    assert!(created >= 1);
+    let tape_before = world.tape.entries.len();
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| market.status == PredictionMarketStatus::Open)
+        .expect("open market")
+        .id
+        .clone();
+    let vault_before_pred = world.profile(&alice).expect("profile").balances.vault_cents;
+    let net_worth_before_pred = world.profile(&alice).expect("profile").net_worth_cents();
+    let buy = world
+        .execute_prediction_trade(
+            &alice,
+            &PredictionTradeRequest {
+                market_id: market_id.clone(),
+                side: OutcomeSide::Yes.as_str().to_string(),
+                action: "buy".to_string(),
+                amount_cents: Some(1_000),
+                ..PredictionTradeRequest::default()
+            },
+            T0,
+        )
+        .expect("prediction buy");
+    assert_eq!(
+        world.profile(&alice).expect("profile").balances.vault_cents,
+        vault_before_pred - buy.preview.total_debit_cents
+    );
+    assert!(world.profile(&alice).expect("profile").net_worth_cents() <= net_worth_before_pred);
+    let sell = world
+        .execute_prediction_trade(
+            &alice,
+            &PredictionTradeRequest {
+                market_id,
+                side: OutcomeSide::Yes.as_str().to_string(),
+                action: "sell".to_string(),
+                sell_all: true,
+                ..PredictionTradeRequest::default()
+            },
+            T0,
+        )
+        .expect("prediction sell");
+    let vault_after_sell = world.profile(&alice).expect("profile").balances.vault_cents;
+    assert!(
+        vault_after_sell < vault_before_pred,
+        "roundtrip prediction trade must lose fees/spread: before {vault_before_pred}, after {vault_after_sell} (sell credit {})",
+        sell.preview.net_credit_cents
+    );
+    assert!(world.profile(&alice).expect("profile").net_worth_cents() <= net_worth_before_pred);
+    assert_eq!(
+        world
+            .profile(&alice)
+            .expect("profile")
+            .external_inflow_cents,
+        external_before
+    );
+    assert_eq!(
+        world.tape.entries.len(),
+        tape_before,
+        "predictions never print Global Tape"
+    );
+
+    // Repay the loan; fees + interest mean net worth stays below the start.
+    let repaid = world
+        .repay_credit(&alice, &CreditRepayRequest { amount_cents: None }, T0)
+        .expect("repay");
+    assert!(repaid.loan_closed);
+    assert!(world.credit_summary(&alice).loan.is_none());
+    assert!(world.profile(&alice).expect("profile").net_worth_cents() < net_worth_before);
+    let profile = world.profile(&alice).expect("profile");
+    assert!(profile.balances.vault_cents >= 0 && profile.balances.market_cents >= 0);
+    assert_eq!(profile.debt_cents, 0);
+}
+
+#[test]
+fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
+    let (mut world, alice) = setup("Items");
+    // Container preview odds sum to 10000 bps; EV is finite and a consumed
+    // input cannot be reopened.
+    world
+        .mint_stack(&alice, CASE_SKU, 1, 200, "test", None, None)
+        .expect("case");
+    world
+        .mint_stack(&alice, KEY_SKU, 1, 100, "test", None, None)
+        .expect("key");
+    let preview = world
+        .preview_container_open(
+            &alice,
+            &ContainerOpenRequest {
+                sku: CASE_SKU.to_string(),
+                qty: Some(1),
+                all_possible: None,
+            },
+        )
+        .expect("container preview");
+    assert_eq!(
+        preview
+            .odds
+            .iter()
+            .map(|row| row.probability_bps)
+            .sum::<i64>(),
+        10_000
+    );
+    assert_eq!(preview.ev_total_cents, preview.ev_per_open_cents);
+    let max_outcome = preview
+        .odds
+        .iter()
+        .map(|row| {
+            row.estimated_stat_trak_value_cents
+                .unwrap_or(0)
+                .max(row.estimated_value_cents)
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        preview.ev_per_open_cents <= max_outcome,
+        "container EV must be a bounded expectation, not exceed the best outcome"
+    );
+    let wallet_before = world.profile(&alice).expect("profile").balances;
+    let opened = world
+        .open_containers(
+            &alice,
+            &ContainerOpenRequest {
+                sku: CASE_SKU.to_string(),
+                qty: Some(1),
+                all_possible: None,
+            },
+            T0,
+        )
+        .expect("open");
+    assert_eq!(opened.consumed_containers, 1);
+    assert_eq!(opened.consumed_keys, 1);
+    assert_eq!(
+        world.profile(&alice).expect("profile").balances,
+        wallet_before
+    );
+    let err = world
+        .open_containers(
+            &alice,
+            &ContainerOpenRequest {
+                sku: CASE_SKU.to_string(),
+                qty: Some(1),
+                all_possible: None,
+            },
+            T0,
+        )
+        .expect_err("no containers left");
+    assert!(
+        matches!(
+            err,
+            WorldError::MissingKeys { .. }
+                | WorldError::InsufficientItems { .. }
+                | WorldError::InvalidQty(_)
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // Trade-up: 10 inputs -> 1 output with inherited cost basis; no cash is
+    // created, propped probabilities sum to 10000 bps and EV is bounded.
+    let mut inputs = Vec::new();
+    for _ in 0..10 {
+        inputs.push(
+            world
+                .mint_instance(
+                    &alice,
+                    CONSUMER_SKU,
+                    50_000,
+                    None,
+                    None,
+                    100,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("input"),
+        );
+    }
+    let trade_preview = world
+        .preview_trade_up(
+            &alice,
+            &TradeUpRequest {
+                instance_ids: inputs.clone(),
+            },
+        )
+        .expect("tradeup preview");
+    assert_eq!(
+        trade_preview
+            .possible_outputs
+            .iter()
+            .map(|row| row.probability_bps)
+            .sum::<i64>(),
+        10_000
+    );
+    let max_trade_value = trade_preview
+        .possible_outputs
+        .iter()
+        .map(|row| row.estimated_value_cents)
+        .max()
+        .unwrap_or(0);
+    assert!(trade_preview.ev_cents > 0 && trade_preview.ev_cents <= max_trade_value);
+    assert_eq!(trade_preview.input_cost_basis_cents, 1_000);
+    let wallet_before_trade = world.profile(&alice).expect("profile").balances;
+    let result = world
+        .execute_trade_up(
+            &alice,
+            &TradeUpRequest {
+                instance_ids: inputs.clone(),
+            },
+            T0,
+        )
+        .expect("tradeup");
+    assert_eq!(result.cost_basis_cents, 1_000);
+    assert_eq!(
+        world.profile(&alice).expect("profile").balances,
+        wallet_before_trade
+    );
+    assert!(
+        result.estimated_value_cents >= 0,
+        "estimated value is a finite non-negative mark"
+    );
+    let err = world
+        .execute_trade_up(
+            &alice,
+            &TradeUpRequest {
+                instance_ids: inputs,
+            },
+            T0,
+        )
+        .expect_err("inputs consumed");
+    assert!(matches!(
+        err,
+        WorldError::InvalidTradeUp(_) | WorldError::InstanceNotFound { .. }
+    ));
+    let owned = world.owned_stacks(&alice).len()
+        + world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == alice)
+            .count();
+    assert!(owned < 11, "consumed inputs cannot be reused infinitely");
+    // The smoke objective kind remains wired for progression tracking.
+    let _ = ObjectiveKind::TradeUp;
+    let _ = Wallet::Vault;
+    let _: Option<&StackLine> = None;
+}

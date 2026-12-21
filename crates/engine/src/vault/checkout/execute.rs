@@ -124,6 +124,7 @@ impl crate::world::World {
                     instance.preserve_origin_before_transfer();
                     instance.source = "vault".to_string();
                     instance.locker_id = None;
+                    instance.promo_purchase = line.promo_id.is_some();
                 }
                 let _ = self.record_public_trade_pedigree(
                     &instance_id,
@@ -204,6 +205,11 @@ impl crate::world::World {
                     Some(lock_until_ms),
                     Some(LockKind::Purchase),
                 )?;
+                if line.promo_id.is_some()
+                    && let Some(stack) = self.inventory.stacks.get_mut(&stack_id)
+                {
+                    stack.promo_purchase = true;
+                }
                 self.auto_file_stack(profile_id, &stack_id);
                 self.vault_adjust_stock(&sku, -i64::try_from(qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &line.promo_id {
