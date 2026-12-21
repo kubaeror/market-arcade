@@ -342,6 +342,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/predictions/{id}/history` | public | `market_history` |
 | `GET` | `/api/profiles` | public | `routes::profiles::list_profiles` |
 | `POST` | `/api/profiles` | public | `routes::profiles::create_profile` |
+| `GET` | `/api/profiles/{id}/public` | public | `routes::profiles::public_profile` |
 | `GET` | `/api/quests` | session cookie | `list_quests` |
 | `GET` | `/api/quests/{id}` | session cookie | `quest_detail` |
 | `POST` | `/api/quests/{id}/accept` | session cookie | `accept_quest` |
@@ -407,6 +408,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/wanted/{id}/matches` | session cookie | `ad_matches` |
 | `GET` | `/api/watchlist` | session cookie | `watchlist::get_watchlist` |
 | `POST` | `/api/watchlist` | session cookie | `watchlist::toggle_watchlist` |
+| `GET` | `/api/watchlist/alerts` | session cookie | `watchlist::get_price_alerts` |
+| `POST` | `/api/watchlist/alerts` | session cookie | `watchlist::set_price_alert` |
+| `DELETE` | `/api/watchlist/alerts/{sku}` | session cookie | `watchlist::remove_price_alert` |
 | `DELETE` | `/api/watchlist/{sku}` | session cookie | `watchlist::remove_watchlist` |
 | `GET` | `/api/wires` | public | `list_wires` |
 | `POST` | `/api/world/speed` | session cookie | `routes::world::set_speed` |
@@ -458,7 +462,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
   "catalog_counts": { "categories": 16, "rarities": 17, "collections": 42, "base_items": 550, "skus": 4108, "containers": 29 },
-  "content_counts": { "contacts": 12, "quests": 271, "titles": 26, "world_events": 5, "flash_events": 17, "macro_events": 6, "predictions": 9, "rival_challenges": 6, "firms": 28, "office_items": 28 }
+  "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 9, "rival_challenges": 8, "firms": 28, "office_items": 28 }
 }
 ```
 
@@ -492,12 +496,12 @@ Public config subset for the app shell and profile picker. No auth.
   "content_counts": {
     "contacts": 12,
     "quests": 271,
-    "titles": 26,
+    "titles": 28,
     "world_events": 5,
-    "flash_events": 17,
+    "flash_events": 19,
     "macro_events": 6,
     "predictions": 9,
-    "rival_challenges": 6,
+    "rival_challenges": 8,
     "firms": 28,
     "office_items": 28
   },
@@ -630,6 +634,16 @@ profiles are excluded (operator endpoints list them).
   "server_time_ms": 1766210000000
 }
 ```
+
+### `GET /api/profiles/{id}/public`
+
+Public trader profile/showcase read model (no auth). Returns the profile's
+display name/avatar/difficulty, earned titles (name/description/kind),
+achievement count, live net worth and realized P&L, check-in streak, league
+division, cosmetic office theme/visits, showcased office items and up to eight
+recent public Global Tape prints involving the profile (Quiet Desk never
+appears on the tape). Never returns private balances history, orders,
+watchlists, notifications or quiet data. Errors: `404 profile_not_found`.
 
 ### `POST /api/profiles`
 
@@ -826,6 +840,12 @@ valid active-session cookie.
   "contacts": {
     "mara_voss": { "xp": 0, "level": 1, "unlocked": true }
   },
+  "login_streak_days": 1,
+  "best_login_streak_days": 1,
+  "last_login_day": 7000,
+  "price_alerts": [
+    { "sku": "sticker-34_stack", "above_cents": 5000, "below_cents": 2500, "above_triggered": false, "below_triggered": false }
+  ],
   "recent_notifications": [
     {
       "id": 1,
@@ -850,6 +870,10 @@ valid active-session cookie.
 }
 ```
 
+`login_streak_days` / `best_login_streak_days` track consecutive game-day
+session check-ins (cosmetic titles `title_streak_week` at 7 and
+`title_streak_month` at 30; no cash stipend); `last_login_day` is the last
+credited game day index; `price_alerts` mirrors the watchlist target rules.
 `net_worth_cents` is available wallets + escrow + live inventory FVM + live
 prediction value − debt. `inventory_fvm_cents` and `unrealized_pnl_cents` use
 live marks (not cached profile fields); `inventory_cost_basis_cents` is the
@@ -877,6 +901,13 @@ notifications get `read: true` and `read_at_ms` set to the request time
 (persisted in the world snapshot, profile-scoped, and broadcast as a `revision`
 SSE event `reason: "notifications_read"`). When `all: true` any supplied `ids`
 are ignored (no 100-id limit applies).
+Faza 4 notification kinds include `watchlist_target_alert` (price target
+above/below), `event_started`, `boom_started` / `boom_bust_started`,
+`promo_started`, `auction_ending_soon` / `liquidation_ending_soon`,
+`exchange_offer_received` and `daily_streak`; the web inbox classifies them
+under Alerts and deep-links to the owning page. Ticker notifications are also
+broadcast as SSE `notification` frames
+(`{ type, revision, world_time_ms, profile_id, notification }`).
 Response `{ "revision", "world_time_ms", "marked_read", "unread_count" }`;
 with `all: false`, `400 invalid_request` when `ids` is empty or longer than 100
 entries (with `all: true` the `ids` list is ignored). The single-notification
@@ -2514,10 +2545,10 @@ All require active session cookie and return `revision` + `world_time_ms`.
   where each move is `{ kind, item_id, sku, from_locker_id, to_locker_id,
   rule_id }`.
 
-### Watchlist (Task 6 R8)
+### Watchlist (Task 6 R8) and price targets (Faza 4)
 
-State is stored on the profile (`watchlist` sorted SKU list); price alerts are
-a Task 11 hook. All endpoints require active session cookie.
+State is stored on the profile (`watchlist` sorted SKU list plus
+`price_alerts` target rules). All endpoints require active session cookie.
 
 - `GET /api/watchlist` — `{ revision, world_time_ms, items, total, toggle? }`.
 - `POST /api/watchlist` and `POST /api/inventory/watchlist` — body
@@ -2525,6 +2556,21 @@ a Task 11 hook. All endpoints require active session cookie.
   Response includes `toggle: { sku, watched, items }` and the updated list.
   Errors `404 sku_not_found`.
 - `DELETE /api/watchlist/{sku}` — removes the SKU. Errors `404 sku_not_found`.
+- `GET /api/watchlist/alerts` — `{ revision, world_time_ms, items, total }`
+  where each item is `{ sku, above_cents, below_cents, above_triggered,
+  below_triggered }`.
+- `POST /api/watchlist/alerts` — body `{ "sku": "sticker-34_stack",
+  "above_cents": 5000, "below_cents": 2500 }` (at least one threshold;
+  above must exceed below when both supplied; both positive bounded cents).
+  Also adds the SKU to the watchlist. Response flattens `items`, `total`,
+  `alert` plus revision/time. Errors `404 sku_not_found`,
+  `400 invalid_price`.
+- `DELETE /api/watchlist/alerts/{sku}` — removes the target rule; response
+  includes `items`, `total`, `removed: true`.
+  `on_sim_watchlist_tick` checks every rule on live ticks/offline catch-up and
+  creates one bounded `watchlist_target_alert` profile notification per
+  crossing (re-arms when price moves back inside the band; idempotent per
+  tick; also surfaced through the ticker's SSE `notification` events).
 
 ### `POST /api/containers/preview` and `POST /api/containers/open`
 
@@ -3958,9 +4004,26 @@ Real channels (all integer cents/bps/micros):
   "macro_state": {"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0,"liquidity_condition":"normal","season":"standard","active_macro_ids":[]},
   "macro_modifiers": {"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0},
   "rumors": [{"id":"rumor_000000","topic":"new_collection","credibility_tier":"low","credibility_bps":3500,"headline":"...","status":"open","created_at_ms":0,"resolved_at_ms":null}],
+  "daily_recaps": [{"day_index":7000,"world_time_ms":0,"regime":"calm","index_value_micros":1000000,"change_24h_bps":0,"volume_gross_cents":0,"active_events":[],"active_boom_kinds":["sticker_boom"],"top_mover_sku":null,"top_mover_change_bps":0,"headline":"Day 7000 recap: V730 at 1000.00 (0.0%), $0.00 volume; the basket leads at 0.0%."}],
   "prediction_schedules": {"next_day_ms":0,"next_week_ms":0,"next_armory_rotation_ms":0,"next_operation_ms":0,"next_major_ms":0,"events":[...]}
 }
 ```
+`daily_recaps` holds up to 14 bounded recap cards written at each game-day
+boundary (also included in the Offline Report as `daily_recaps` when catch-up
+spans a day boundary) and rendered by the Newsroom front page.
+
+**Autonomous event cadence (Faza 4):** the deterministic director keeps its
+12-hour weighted slots (base fire chance 1 800 bps × difficulty
+`event_frequency_multiplier_micro`, active caps ≤3 flash / ≤2 macro, per-kind
+active guards and template cooldowns) and adds a guaranteed daily market beat:
+on each new game day, if no flash or macro event has started that day, one
+deterministic weighted flash event is started (or a macro policy with 25%
+probability when macro capacity is free). Booms keep their own cadence/caps.
+`event_started`, `policy`/`event_started`, `boom_started` /
+`boom_bust_started` and `promo_started` profile notifications are pushed once
+per start (suppressed during legacy hydration and manual/test triggers) and
+`GET /api/events` also emits `notification` frames for notifications created
+by live ticks.
 `GET /api/world/status` adds `week_index`, `day_index`, `active_event_kinds`,
 `active_events`, `active_boom_kinds`, `active_booms`, `campaign_summary`,
 `macro_state` and `macro_modifiers` alongside existing fields.

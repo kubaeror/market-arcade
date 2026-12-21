@@ -34,6 +34,18 @@ controller performs the external GitHub push and Coolify deployment at
   recent searches, Float < 0.10 preset, richer deterministic bot/contact partner
   books, and the public `/sticker-boom` hub (`GET /api/booms`) with active and
   upcoming booms, real gainers and past boom history.
+- **Immersion & autonomous world (Faza 4):** 19 flash events, 6 macro
+  policies, 9 boom/bust templates, 13 hero promo campaigns, 28 titles and 8
+  rival challenges; deterministic daily market beat guarantees lively
+  flash/macro activity every game day alongside the 6-hour boom cadence and
+  4–6 rotating hero campaigns (no operator required, catch-up/restart safe,
+  legacy hydration backfills templates/campaigns without reset). Profile price
+  target alerts (above/below, idempotent per crossing), promo/boom/event start
+  alerts, trade-lock/auction-ending/incoming-offer notifications, daily
+  market recap cards (Newsroom + Offline Report), cosmetic check-in streak
+  titles, public profile/showcase endpoint, guided replayable first-steps
+  tour, notification unread filters/deep links, command-palette recents +
+  shortcuts and reduced-motion-aware live price flash.
 - Curated real CS2 catalog under `data/` (550 base items across 16 categories,
   4,108 SKUs, 29 containers with explicit 10,000-bps drop tables, cached WebP images) and the
   full content data pack (config anchors, 12 contacts / 60 perks, 271 quest

@@ -74,6 +74,51 @@ values are integer cents/bps/micros.
   data for `/sticker-boom`; no state mutation, no new balance paths. Final
   harness short/long metrics were re-run after Trade+ integration (below).
 
+## Faza 4 immersion refresh (short harness, seed 730, 1 game day / 288 ticks)
+
+Command: `cargo run --locked -p importer -- harness --data-dir data`
+(debug, `total_ms=43 698`; all invariants pass — non-negative profile/venue/bot
+balances, bot budgets, buyback guard, promo-aware caps and Quiet off-tape
+privacy). Faza 4 adds 2 flash event kinds (`armory_drop`, `vault_flash_sale`),
+2 boom templates (`charm_agent_boom`, `rifle_meta_boom`), 4 hero campaign
+templates and a guaranteed daily market beat on top of the 12-hour weighted
+slots; event/promo/boom starts also emit bounded profile notifications.
+Campaign/event promo creation is bounded by the global promo cap and clearance
+cap, and hero campaign templates skip SKUs already in Vault `FULL` intake so
+they remain purchasable/buyback-eligible. Bounded moves remain: booms keep the
+same climb/unwind caps, flash events keep clamped reference shocks, and daily
+streaks award cosmetic titles only (no cash stipend).
+
+| Metric | Casual | Standard | Hardcore |
+| --- | ---: | ---: | ---: |
+| `sim_ms` | 6 739 | 7 431 | 7 536 |
+| `catchup_7d_est_ms` | 47 173 | 52 017 | 52 752 |
+| `snapshot_bytes` | 19 104 685 | 19 364 662 | 19 457 576 |
+| `time_to_first_profit_ticks` | 24 | 24 | none |
+| `realized_profit_cents` | 16 | 2 | -11 |
+| `net_worth_cents` (excl. fixture) | 198 752 | 68 677 | 18 597 |
+| `quiet_deals` / `quiet_volume_cents` / `quiet_share_bps` | 2 / 2 243 / 40 | 2 / 2 243 / 38 | 2 / 2 243 / 33 |
+| `armory_passes` / `armory_redemptions` / `theme_fvm_change_bps` | 8 / 2 / 0 | 11 / 2 / 0 | 11 / 2 / 0 |
+| `lots_created` / `lots_settled` / `lot_clearing_bps` | 16 / 9 / 5 625 | 17 / 15 / 8 823 | 17 / 12 / 7 058 |
+| `prediction_volume_cents` / `resolved` | 623 751 / 1 | 857 922 / 1 | 1 153 281 / 1 |
+| `credit_util_peak_bps` / `end_bps` / `outstanding_peak_cents` | 1 / 0 / 11 454 | 1 / 0 / 11 454 | 1 / 0 / 11 454 |
+| `credit_open_loans` / `credit_repaid` | 0 / true | 0 / true | 0 / true |
+| `bots_active` / `bot_actions` / `bot_coverage_bps` | 28 / 470 / 1 846 | 34 / 538 / 2 105 | 39 / 590 / 1 975 |
+| `vault_full_episodes` / `vault_non_open_samples` | 3 / 3 896 | 2 / 3 897 | 2 / 3 894 |
+| `league_rows` / `league_profile_score_cents` | 24 / -1 248 | 27 / -1 323 | 27 / -1 403 |
+| `regime` / `active_events` | recovery / 4 | recovery / 4 | recovery / 4 |
+| `news_articles` / `gazette_issues` | 22 / 0 | 25 / 0 | 28 / 0 |
+| `campaigns_active` / `campaigns_total` | 5 / 11 | 5 / 11 | 5 / 11 |
+| `promos_active_peak` / `promos_active_end` | 32 / 30 | 32 / 30 | 32 / 30 |
+| `booms_seen` / `active_boom_kinds` | 1 / rifle_meta_boom,sticker_boom | 1 / rifle_meta_boom,sticker_boom | 1 / rifle_meta_boom,sticker_boom |
+
+Stress scenarios and the dedicated Sticker Boom lifecycle/promo-loop probes
+are unchanged (corner entry/exit 33/33 casual-standard, 66/66 hardcore; flood
+10 units sold, full reached, open→limited; boom peak rise 5 299 bps / end move
+0 bps; promo loop best net -36¢ with 0 bot quotes above caps). The long-run
+table below is the pre-F4 14-day baseline; the controller re-runs the long
+release gate after merging.
+
 ## Headless harness
 
 Implementation: `crates/importer/src/harness/` (`mod.rs`, `agent/` for the
@@ -246,7 +291,9 @@ and no guaranteed buyback profit after the promo purchase.
   New `booms` section: enabled, 6h cadence, 12h–36h duration,
   max 2 active, effective cooldown `max(template.cooldown_ms, booms.cooldown_ms)`
   (2d by default), 50% bust follow-up, immediate bootstrap.
-  `events.json` gains 9 `promo_campaigns` and 7 `boom_events` templates.
+  `events.json` gained 9 `promo_campaigns` and 7 `boom_events` templates in
+  Batch P (extended by Faza 4 to 13 `promo_campaigns`, 9 `boom_events`, 19
+  flash events and 28 titles; see the Faza 4 refresh section above).
   `validate-content` and deterministic `gen-content` remain passing and
   byte-identical.
 - **Promotions.** Fresh and hydrated legacy worlds auto-seed 4–6 active hero

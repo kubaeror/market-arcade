@@ -363,13 +363,16 @@ Exchange/Wanted/OTC/trade-ups/stickers across campaign and contact lines.
 capital, volatility, info) and typed `params`. `duration_ms` is the active
 window length and must be positive.
 
-### Flash events (17 kinds, weighted, cooldowns, favored regimes)
+### Flash events (19 kinds, weighted, cooldowns, favored regimes)
 
 `streamer_hype`, `vault_clearance_sale`, `case_discontinued`,
 `weapon_balance_patch`, `capsule_flood`, `rumor_confirmed`, `rumor_denied`,
 `whale_liquidation`, `trade_up_craze`, `market_panic`, `relief_rally`,
 `bankruptcy_wave`, `wholesale_shock`, `quiet_desk_expose`, `armory_reveal`,
-`vault_awards`, `vault_anniversary`.
+`vault_awards`, `vault_anniversary`, `armory_drop`, `vault_flash_sale`.
+`armory_drop` lifts attention and demand for live Armory rotation offer
+categories; `vault_flash_sale` creates bounded short storefront promos on
+selected stocked SKUs and links them into the event's `promo_ids`.
 
 Duration semantics: every flash template carries `duration_range_ms`
 `[min_ms, max_ms]` with `0 < min_ms < max_ms`; the director rolls a concrete
@@ -393,7 +396,7 @@ These are the **fixed event kinds Task 9 consumes**; news templates,
 prediction resolvers and quest `event_kinds` filters reference exactly this
 vocabulary (validator-enforced).
 
-### Promo campaigns (Batch P: 9 hero templates)
+### Promo campaigns (Faza 4: 13 hero templates)
 
 `promo_campaigns` is a list of storefront hero campaign templates:
 `{ id, kind, title, subtitle, eyebrow, badge, cta_label, categories,
@@ -401,7 +404,8 @@ collections, min_price_cents, max_price_cents, discount_range_bps,
 duration_range_ms, featured_skus_range, weight_bps, theme, accent, gradient,
 banner_art, boom_kinds, sort }`. Kinds: `sticker_boom`, `capsule_case_sale`,
 `knife_glove_deals`, `flash_sale`, `daily_deals`, `category_clearance`,
-`collection_spotlight`, `under_price`, `boomer`. Ranges are inclusive
+`collection_spotlight`, `under_price`, `boomer`, `seasonal_cheer`,
+`case_opening`, `collector_carousel`, `anniversary_sale`. Ranges are inclusive
 `[min, max]`; discounts are bps vs Steam reference (up to 65% headline /
 50–60% category campaigns); `accent` is `#rrggbb`; `gradient` is a
 `linear-gradient(...)` token; categories/collections must exist in the
@@ -425,7 +429,7 @@ normal over `promo_overhang_ms` after expiry/early exhaustion (persisted
 `vault.promo_overhangs` with serde default; over-cap bot wanted ads/orders are
 cancelled on activation and each tick).
 
-### Boom / bust events (Batch P: 7 templates)
+### Boom / bust events (Faza 4: 9 templates)
 
 `boom_events` is a list of deterministic category/collection boom templates:
 `{ id, kind, name, description, target_mode, categories, collections,
@@ -451,7 +455,8 @@ unit/FVM/house-share caps so the wave never creates a new `FULL` state;
 `promo_campaign_kinds` reference promo campaign template ids forced live;
 `is_bust` marks correction templates. Kinds: `sticker_boom`, `capsule_boom`,
 `case_opening_frenzy`, `knife_glove_fever`, `collection_rally`,
-`sticker_bust`, `container_correction`. Validation requires unique ids/kinds,
+`sticker_bust`, `container_correction`, `charm_agent_boom`, `rifle_meta_boom`.
+Validation requires unique ids/kinds,
 catalog-valid categories/collections (including at least one catalog
 collection for collection-mode booms), positive ordered ranges, positive
 weights/cooldowns, boom template duration ranges intersecting the `booms`
@@ -467,7 +472,8 @@ one bust template.
 - `news.wire_templates`: `{ id, channel, trigger, template }` — triggers are
   action kinds (`container_open`, `container_open_batch`, `armory_pass`,
   `armory_redeem`, `armory_rotation`, `lot_sold`, `big_print`,
-  `market_comment`, `firm_bankrupt`, `record_break`) or event kinds.
+  `market_comment`, `firm_bankrupt`, `record_break`) or event kinds
+  (including `armory_drop` and `vault_flash_sale`). 13 committed templates.
 - `news.headline_templates`: sections `movers`, `whale_watch`, `calendar`,
   `rumor_mill`, `in_the_vault`, `market_pulse`.
 - `news.gazette_sections`: Cover Story, Biggest Prints, Firm Reports,
@@ -488,8 +494,10 @@ one bust template.
   `armory_rotation`, `price_target`, `whale_move`; credibility tiers
   `unverified`/`low`/`medium`/`high` with weights; `confirm_event` /
   `deny_event` resolve to the flash event kinds.
-- `titles`: 26 definitions across kinds `achievement`, `path_title`,
-  `campaign`, `league`, `legacy`, `award`, `certificate`. Quest `title`
+- `titles`: 28 definitions across kinds `achievement`, `path_title`,
+  `campaign`, `league`, `legacy`, `award`, `certificate` (including the
+  cosmetic 7-day / 30-day check-in streak achievements `title_streak_week` and
+  `title_streak_month`). Quest `title`
   rewards, path `title_reward`s and office unlock rules reference these ids.
 - `predictions`: 9 market templates with `resolve_kind` ∈
   `category_intake_state`, `reference_price_above`, `market_mid_above`,
@@ -499,7 +507,7 @@ one bust template.
   `1 ≤ min ≤ max ≤ 7`, and `close_before_resolve_ms` (the market closes that
   long before resolve; it must be positive and strictly shorter than the
   minimum window, i.e. `< min days × 86,400,000`).
-- `rival_challenges`: 6 seven-day challenge templates with objectives, sponsor
+- `rival_challenges`: 8 seven-day challenge templates with objectives, sponsor
   (`house` or contact id) and cash/title rewards (cash amounts must be
   positive; optional reward notes are plain text). `objective.category` is
   either the literal sentinel `any` (no category filter — any catalog
@@ -762,10 +770,26 @@ deterministic `gen-content` checks remain unchanged and passing; harness and
 performance results are documented in `docs/BALANCE.md`.
 
 
+### Faza 4 consumption note (immersion & autonomous cadence)
+
+Faza 4 extends `events.json` to 19 flash event kinds, 13 hero
+`promo_campaigns`, 9 `boom_events` (adding `charm_agent_boom` and
+`rifle_meta_boom`), 13 wire templates, 11 headline templates, 28 titles and 8
+rival challenge templates. The deterministic director now runs a guaranteed
+daily market beat (one flash or macro policy per game day when none started
+yet, respecting cooldowns and active caps) on top of the 12-hour weighted
+slots; booms keep their 6-hour cadence and 4–6 active hero campaigns rotate
+automatically. Legacy hydration refreshes stale event templates, backfills
+4–6 active campaigns plus the bootstrap boom and never bumps the revision or
+bursts notifications. New profile fields (`price_alerts`, streak fields),
+world fields (`daily_recaps`, `last_daily_beat_day`,
+`campaign_start_notified`) and lot `ending_notified` are serde-defaulted.
+
 ### Batch P consumption note (promotions & booms)
 
 Batch P adds the `promos`/`booms` config fields above and `events.json`
-`promo_campaigns` (9 templates) / `boom_events` (7 templates). The engine
+`promo_campaigns` (9 templates originally, 13 after Faza 4) /
+`boom_events` (7 templates originally, 9 after Faza 4). The engine
 generates hero campaigns deterministically from `promo_campaigns` with real
 featured stock and per-SKU promo records, enforces the global
 `max_concurrent` promo cap and effective template/config cooldowns, and

@@ -290,6 +290,31 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   hydration preserves existing state/MIB/rules and does not bump or roll back
   revision, deferring bot quote/wallet side effects to the first tick. See
   `docs/API.md` and `docs/BALANCE.md`.
+- **Faza 4 (immersion & autonomous liveliness):** the event director keeps
+  its deterministic 12-hour weighted flash/macro slots (base 1 800 bps ×
+  difficulty `event_frequency_multiplier_micro`, active caps ≤3 flash / ≤2
+  macro, per-kind active guards and template cooldowns) and adds a guaranteed
+  daily market beat (`last_daily_beat_day` serde default) that starts one
+  deterministic flash event — or a macro policy with 25% chance when free —
+  on every game day with no flash/macro start yet. Flash/macro/boom/promo
+  starts push bounded `event_started` / `boom_started` / `boom_bust_started` /
+  `promo_started` profile notifications (suppressed on legacy hydration and
+  manual/test triggers); `GET /api/events` also emits tick-time `notification`
+  frames. Watchlists gain user-set `price_alerts` (above/below targets, once
+  per crossing with re-arm, idempotent per tick, bounded ≤12 alerts/profile/
+  tick); auction/liquidation lots alert owners/watchers/active bidders once in
+  the final 30 game minutes (`lots.ending_notified`); incoming Exchange offers
+  notify the profile. Session selects record a daily check-in streak
+  (`login_streak_days` / `best_login_streak_days` / `last_login_day`, cosmetic
+  titles at 7/30 days, no cash stipend). Day boundaries write bounded
+  `daily_recaps` (14) surfaced via `/api/calendar`, the Newsroom recap card and
+  Offline Reports. `GET /api/profiles/{id}/public` exposes a public profile/
+  showcase (titles, live stats, cosmetic showcase, recent public tape prints
+  only). Legacy hydration refreshes stale event templates and titles/backfills
+  campaigns/boom without bumping the row revision or bursting notifications.
+  Web adds price-alert controls, notification unread/filter improvements,
+  deep links, a dismissible/replayable first-steps tour, command-palette
+  recents + shortcuts cheat-sheet and reduced-motion-aware price flash.
 - **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
   whose Vault buyback quote is capped at `floor(purchase_basis × (1 −
   min_buyback_margin))` for life (suspended if below the minimum), preserved
