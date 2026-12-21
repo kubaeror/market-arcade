@@ -272,6 +272,8 @@ describe('MarketDetailPage CS.MONEY layout', () => {
   it('keeps the order ticket visible by default and moves book/trades/stats into tabs below', async () => {
     stubApi()
     const user = userEvent.setup()
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
     renderPage()
     expect(await screen.findByTestId('order-ticket')).toBeVisible()
     expect(
@@ -291,7 +293,8 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     await user.click(screen.getByRole('tab', { name: 'Stats & demand' }))
     await waitFor(() => expect(screen.getByText('24h range')).toBeInTheDocument())
 
-    await user.click(screen.getByRole('tab', { name: 'Order ticket' }))
+    await user.click(screen.getByRole('button', { name: 'Order ticket' }))
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
     expect(screen.getByTestId('order-ticket')).toBeVisible()
   })
 })

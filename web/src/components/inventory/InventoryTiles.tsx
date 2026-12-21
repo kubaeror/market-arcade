@@ -162,7 +162,7 @@ export function InventoryTileCard({
           )}
         </div>
       }
-      cardClassName={cn(layout === 'list' && 'sm:flex-row sm:items-center sm:gap-3')}
+      layout={layout}
     />
   )
 }

@@ -39,6 +39,8 @@ describe('TradeItemCard', () => {
         onToggle={vi.fn()}
       />,
     )
+    expect(screen.getByTestId('trade-item-card')).toHaveAttribute('data-mode', 'site')
+    expect(screen.getByTestId('trade-item-card')).toHaveAttribute('data-card-mode', 'trade')
     expect(screen.getByText('ST / FN / 0.0673')).toBeInTheDocument()
     expect(screen.getByText('$97.00')).toBeInTheDocument()
     expect(screen.getByText(/Below Steam/)).toBeInTheDocument()

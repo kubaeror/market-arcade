@@ -72,6 +72,66 @@ function MoneyField({
   )
 }
 
+function formatFloatDraft(micro: string): string {
+  if (!micro) {
+    return ''
+  }
+  const value = Number(micro) / 1_000_000
+  return Number.isFinite(value) ? String(value) : ''
+}
+
+function FloatField({
+  label,
+  micro,
+  onCommit,
+}: {
+  label: string
+  micro: string
+  onCommit: (micro: string) => void
+}) {
+  const [draft, setDraft] = useState(formatFloatDraft(micro))
+  useEffect(() => {
+    setDraft(formatFloatDraft(micro))
+  }, [micro])
+  const commit = () => {
+    const trimmed = draft.trim().replace(/[\s]/g, '')
+    if (trimmed === '') {
+      onCommit('')
+      return
+    }
+    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+      setDraft(formatFloatDraft(micro))
+      return
+    }
+    const value = Number(trimmed)
+    if (!Number.isFinite(value) || value < 0 || value > 1) {
+      setDraft(formatFloatDraft(micro))
+      return
+    }
+    onCommit(String(Math.round(value * 1_000_000)))
+  }
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={draft}
+        placeholder={label.toLowerCase().includes('max') ? '1.0000' : '0.0000'}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.currentTarget.blur()
+          }
+        }}
+        className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
+      />
+    </label>
+  )
+}
+
 export function InventoryFilterDrawer({
   open,
   onClose,
@@ -218,54 +278,16 @@ export function InventoryFilterDrawer({
               ]}
             />
           </div>
-          <div>
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
-              Float min (0–1)
-            </span>
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Float min"
-              value={filters.floatMinMicro ? (Number(filters.floatMinMicro) / 1_000_000).toString() : ''}
-              placeholder="0.0000"
-              onChange={(event) => {
-                const parsed = Number.parseFloat(event.target.value)
-                onChange({
-                  floatMinMicro:
-                    event.target.value.trim() === ''
-                      ? ''
-                      : Number.isFinite(parsed) && parsed >= 0
-                        ? String(Math.round(parsed * 1_000_000))
-                        : filters.floatMinMicro,
-                })
-              }}
-              className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
-            />
-          </div>
-          <div>
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
-              Float max (0–1)
-            </span>
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Float max"
-              value={filters.floatMaxMicro ? (Number(filters.floatMaxMicro) / 1_000_000).toString() : ''}
-              placeholder="1.0000"
-              onChange={(event) => {
-                const parsed = Number.parseFloat(event.target.value)
-                onChange({
-                  floatMaxMicro:
-                    event.target.value.trim() === ''
-                      ? ''
-                      : Number.isFinite(parsed) && parsed >= 0
-                        ? String(Math.round(parsed * 1_000_000))
-                        : filters.floatMaxMicro,
-                })
-              }}
-              className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
-            />
-          </div>
+          <FloatField
+            label="Float min (0–1)"
+            micro={filters.floatMinMicro}
+            onCommit={(micro) => onChange({ floatMinMicro: micro })}
+          />
+          <FloatField
+            label="Float max (0–1)"
+            micro={filters.floatMaxMicro}
+            onCommit={(micro) => onChange({ floatMaxMicro: micro })}
+          />
           <div>
             <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Status</span>
             <Select

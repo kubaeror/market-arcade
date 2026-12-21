@@ -173,6 +173,41 @@ describe('shared SkinCard', () => {
     expect(screen.getByRole('button', { name: /Remove AK-47 \| Test Skin from favorites/ })).toBeInTheDocument()
   })
 
+  it('stacks promo and top badges in one non-overlapping column', () => {
+    render(
+      <MemoryRouter>
+        <SkinCard
+          mode="market"
+          item={cardFromMarketItem(marketItem)}
+          href="/market/skin-x_fn_stattrak"
+          promoBadge={<span>-5%</span>}
+          topBadges={<span>Pedigree</span>}
+        />
+      </MemoryRouter>,
+    )
+    const badges = screen.getByTestId('skin-card-badges')
+    expect(badges.className).toContain('flex-col')
+    expect(badges).toHaveTextContent('-5%')
+    expect(badges).toHaveTextContent('Pedigree')
+    const children = Array.from(badges.children)
+    expect(children).toHaveLength(2)
+    expect(children[0]).toHaveTextContent('-5%')
+    expect(children[1]).toHaveTextContent('Pedigree')
+  })
+
+  it('uses the server promo_purchase flag for Vault cards with promo fallback', () => {
+    expect(
+      cardFromVaultItem({ ...vaultItem, promo_purchase: false, promo: vaultItem.promo }).promo_purchase,
+    ).toBe(false)
+    expect(
+      cardFromVaultItem({ ...vaultItem, promo_purchase: true, promo: null }).promo_purchase,
+    ).toBe(true)
+    expect(
+      cardFromVaultItem({ ...vaultItem, promo_purchase: undefined, promo: vaultItem.promo })
+        .promo_purchase,
+    ).toBe(true)
+  })
+
   it('renders market adapter preview float, stickers and below-Steam discount', () => {
     const data = cardFromMarketItem(marketItem)
     expect(data.float_micro).toBe(42_000)

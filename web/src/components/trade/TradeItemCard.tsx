@@ -41,6 +41,7 @@ export function TradeItemCard({
   return (
     <SkinCard
       mode="trade"
+      dataMode={mode}
       item={asSkinCardData(item)}
       selected={selected}
       disabled={disabled}

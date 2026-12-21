@@ -156,6 +156,36 @@ describe('InventoryTileGrid shared SkinCard', () => {
     expect(screen.getByRole('button', { name: /Open AK-47 \| Redline details/ })).toBeEnabled()
   })
 
+  it('renders list layout as a compact horizontal SkinCard row with fixed-width image', () => {
+    const a = item({ id: 'inst_a', instance_id: 'inst_a', name: 'Skin A', sku: 'skin-a' })
+    const b = item({ id: 'inst_b', instance_id: 'inst_b', name: 'Skin B', sku: 'skin-b' })
+    const tiles = buildInventoryTiles([a, b], true)
+    const { container } = render(
+      <InventoryTileGrid
+        tiles={tiles}
+        layout="list"
+        selectMode={false}
+        selectedIds={new Set()}
+        onToggleEntry={vi.fn()}
+        onToggleTile={vi.fn()}
+        onOpenEntry={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+      />,
+    )
+    const rows = container.querySelectorAll('[data-testid="inventory-tile"]')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(row).toHaveAttribute('data-layout', 'list')
+      expect(row.className).not.toContain('sm:flex-row')
+      const divs = Array.from(row.querySelectorAll('div'))
+      expect(divs.some((node) => node.classList.contains('w-[112px]'))).toBe(true)
+      expect(divs.some((node) => node.classList.contains('aspect-[4/3]'))).toBe(true)
+    }
+    expect(container.querySelector('[data-testid="inventory-tiles"]')?.className).toContain(
+      'grid-cols-1',
+    )
+  })
+
   it('preserves multi-select callbacks across several tiles', async () => {
     const user = userEvent.setup()
     const onToggleEntry = vi.fn()

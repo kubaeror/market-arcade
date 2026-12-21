@@ -257,6 +257,8 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     expect(screen.getByText('0.0420')).toBeInTheDocument()
     expect(screen.getAllByTitle('Sticker | Banana').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/StatTrak/)).toBeInTheDocument()
+    expect(screen.queryByText('stattrak')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Add to cart/ })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /Buy now/ }).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('link', { name: 'Trade' })).toHaveAttribute(

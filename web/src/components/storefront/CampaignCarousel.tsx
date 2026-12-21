@@ -20,7 +20,6 @@ export interface FallbackHeroSlide {
   ctaLabel: string
   ctaLink: string
   accent?: string
-  gradient?: string
   items?: CampaignItemView[]
 }
 
@@ -33,15 +32,12 @@ interface HeroSlide {
   ctaLabel: string
   ctaLink: string
   accent: string
-  gradient: string
   discountBps: number
   endsAtMs: number | null
   stockLeft: number | null
   stockTotal: number | null
   items: CampaignItemView[]
 }
-
-const DEFAULT_GRADIENT = PURPLE_HERO_GRADIENT
 
 function campaignItems(campaign: PromoCampaignView): CampaignItemView[] {
   const bySku = new Map(campaign.items.map((item) => [item.sku, item]))
@@ -66,9 +62,6 @@ function fromCampaign(campaign: PromoCampaignView): HeroSlide {
     ctaLabel: campaign.cta.label || 'Shop deals',
     ctaLink: campaign.cta.link || `/vault?campaign=${encodeURIComponent(campaign.id)}&promo_only=true`,
     accent: campaign.accent || '#806cf5',
-    // Every hero slide keeps the purple storefront base; campaign accents are
-    // restricted to badge/chip/glow overlays so green/orange/red never fills the hero.
-    gradient: DEFAULT_GRADIENT,
     discountBps: campaign.discount_bps.actual_bps,
     endsAtMs: campaign.ends_at_ms,
     stockLeft: campaign.stock_total > 0 ? campaign.stock_left : null,
@@ -87,7 +80,6 @@ function fromFallback(slide: FallbackHeroSlide): HeroSlide {
     ctaLabel: slide.ctaLabel,
     ctaLink: slide.ctaLink,
     accent: slide.accent ?? '#806cf5',
-    gradient: DEFAULT_GRADIENT,
     discountBps: 0,
     endsAtMs: null,
     stockLeft: null,
@@ -182,6 +174,8 @@ export function CampaignCarousel({
         <div
           key={slide.id}
           className="relative min-h-[300px] animate-fade-in md:min-h-[360px]"
+          // Every hero slide keeps the purple storefront base; campaign accents are
+          // restricted to badge/chip/glow overlays so green/orange/red never fills the hero.
           style={{ background: PURPLE_HERO_GRADIENT }}
           data-hero-gradient="purple"
           aria-roledescription="slide"

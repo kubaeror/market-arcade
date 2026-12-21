@@ -68,7 +68,7 @@ export function VaultCard({
   const discount = item.discount_vs_reference_bps
   const data = cardFromVaultItem(item)
   const variant = item.stackable
-    ? item.category_name || 'Stackable'
+    ? 'Stackable'
     : tradeVariantLine({
         kind: data.kind,
         edition: data.edition,

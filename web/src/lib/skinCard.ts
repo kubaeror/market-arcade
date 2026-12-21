@@ -120,7 +120,7 @@ export function cardFromVaultItem(item: VaultItemSummary): SkinCardData {
     discount_vs_reference_bps: discount,
     below_steam: Boolean(!soldOut && discount > 0 && item.sale_cents < item.reference_price_cents),
     locked: false,
-    promo_purchase: Boolean(item.promo),
+    promo_purchase: item.promo_purchase ?? Boolean(item.promo),
   }
 }
 

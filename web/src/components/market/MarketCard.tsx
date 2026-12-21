@@ -51,16 +51,15 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
   const price = priceLabel(item)
   const detailPath = `/market/${encodeURIComponent(item.sku)}`
   const discountBps = item.discount_vs_reference_bps
-  const variant =
-    item.stackable && item.kind === 'stackable'
-      ? item.category_name || 'Stackable'
-      : tradeVariantLine({
-          kind: data.kind,
-          edition: data.edition,
-          wear: data.wear,
-          float_micro: data.float_micro,
-          qty: data.qty,
-        })
+  const variant = item.stackable
+    ? 'Stackable'
+    : tradeVariantLine({
+        kind: data.kind,
+        edition: data.edition,
+        wear: data.wear,
+        float_micro: data.float_micro,
+        qty: data.qty,
+      })
 
   const addToBasket = () => {
     const limitPrice = item.best_ask_cents ?? item.reference_price_cents

@@ -20,6 +20,7 @@ import {
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
+import { editionLabel } from '../../lib/catalogFacets'
 import { intakeMeta } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -155,7 +156,11 @@ export function VaultDetailHero({
                 )}
                 {(detail.preview_edition ?? detail.edition) && (
                   <span className="rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
-                    Edition <span className="text-text2">{detail.preview_edition ?? detail.edition}</span>
+                    Edition{' '}
+                    <span className="text-text2">
+                      {editionLabel(detail.preview_edition ?? detail.edition) ??
+                        (detail.preview_edition ?? detail.edition)}
+                    </span>
                   </span>
                 )}
                 {(detail.preview_stickers?.length ?? 0) > 0 && (

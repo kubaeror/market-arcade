@@ -14,7 +14,6 @@ export interface HeroSlideCopy {
   ctaLabel: string
   ctaLink: string
   accent?: string
-  gradient?: string
   items?: CampaignItemView[]
 }
 
@@ -67,7 +66,6 @@ export function landingFallbackSlides(dealSections: DealSectionView[]): HeroSlid
       ctaLabel: 'Shop VAULT730',
       ctaLink: '/vault?promo_only=true&sort=discount',
       accent: '#ccd2ff',
-      gradient: 'linear-gradient(115deg, #4b2ed8 0%, #6450e6 38%, #806cf5 68%, #b7a7ff 100%)',
       items,
     },
   ]
@@ -97,7 +95,6 @@ export function vaultFallbackSlides(dealSections: DealSectionView[]): HeroSlideC
       ctaLabel: 'Open inventory',
       ctaLink: '/inventory',
       accent: '#ccd2ff',
-      gradient: 'linear-gradient(115deg, #4b2ed8 0%, #6450e6 38%, #806cf5 68%, #b7a7ff 100%)',
       items,
     },
   ]

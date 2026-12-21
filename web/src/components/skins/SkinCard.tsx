@@ -14,6 +14,8 @@ export type SkinCardMode = 'trade' | 'market' | 'vault' | 'inventory'
 export interface SkinCardProps {
   mode: SkinCardMode
   item: SkinCardData
+  layout?: 'grid' | 'list'
+  dataMode?: string
   selected?: boolean
   disabled?: boolean
   worldTimeMs?: number
@@ -101,6 +103,8 @@ function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
 export function SkinCard({
   mode,
   item,
+  layout = 'grid',
+  dataMode,
   selected = false,
   disabled = false,
   worldTimeMs = 0,
@@ -167,131 +171,158 @@ export function SkinCard({
   const accessibleAction = selected ? 'Remove' : 'Add'
   const isDisabled = disabled || Boolean(item.locked) || item.status === 'listed'
 
-  const cardBody = (
-    <>
-      <div className="flex min-h-[22px] items-center justify-between gap-1">
-        <div className="flex min-w-0 items-center gap-1">
-          {leadingControl && <span className="size-4 shrink-0" aria-hidden />}
-          {(checkbox || bulkMode) && (
-            <span
-              aria-hidden
-              data-testid={mode === 'trade' ? 'trade-card-checkbox' : 'skin-card-checkbox'}
-              className={cn(
-                'flex size-3.5 shrink-0 items-center justify-center rounded border',
-                selected
-                  ? 'border-purple-strong bg-purple-strong text-white'
-                  : 'border-line-strong bg-bg/70',
-              )}
-            >
-              {selected && <Check className="size-2.5" strokeWidth={3} />}
-            </span>
-          )}
-          <StickerRow stickers={item.stickers} />
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {lockLabel && (
-            <span
-              className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/80 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-text2"
-              aria-label={`Trade locked: ${lockLabel}`}
-            >
-              <Lock className="size-2.5" aria-hidden /> {lockLabel}
-            </span>
-          )}
-          {selected && (
-            <span
-              className="flex size-4 items-center justify-center rounded-full bg-purple-strong text-white"
-              aria-hidden
-            >
-              <Check className="size-2.5" strokeWidth={3} />
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div
-        className="relative mt-1 flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[6px]"
-        style={{
-          background: `radial-gradient(90% 80% at 50% 35%, ${item.rarity_color}24, rgba(28,26,36,0.7) 75%)`,
-        }}
-      >
-        {promoBadge && (
-          <span className="pointer-events-none absolute top-1.5 left-1.5 z-10">{promoBadge}</span>
-        )}
-        {topBadges && (
-          <span className="pointer-events-none absolute inset-x-1.5 top-1.5 z-10 flex flex-col items-start gap-1">
-            {topBadges}
+  const topRow = (
+    <div className="flex min-h-[22px] items-center justify-between gap-1">
+      <div className="flex min-w-0 items-center gap-1">
+        {leadingControl && <span className="size-4 shrink-0" aria-hidden />}
+        {(checkbox || bulkMode) && (
+          <span
+            aria-hidden
+            data-testid={mode === 'trade' ? 'trade-card-checkbox' : 'skin-card-checkbox'}
+            className={cn(
+              'flex size-3.5 shrink-0 items-center justify-center rounded border',
+              selected
+                ? 'border-purple-strong bg-purple-strong text-white'
+                : 'border-line-strong bg-bg/70',
+            )}
+          >
+            {selected && <Check className="size-2.5" strokeWidth={3} />}
           </span>
         )}
-        {imageTopRight && (
-          <span className="pointer-events-none absolute top-1.5 right-1.5 z-10">{imageTopRight}</span>
-        )}
-        <ItemImage
-          image={item.image}
-          alt={item.name}
-          className="size-full p-1.5"
-          imgClassName="group-hover:scale-[1.06]"
-          glowColor={item.rarity_color}
-        />
+        <StickerRow stickers={item.stickers} />
       </div>
-
-      <div className="mt-1.5 min-w-0">
-        <p
-          className="line-clamp-2 min-h-[2.1em] text-[13px] leading-[1.08] font-semibold text-white"
-          title={item.name}
-        >
-          {item.name}
-        </p>
-        <p className="num mt-1 truncate text-[10px] font-medium tracking-wide text-text3 uppercase">
-          {variant}
-          {variantExtra ? ` · ${variantExtra}` : ''}
-          {item.pattern_tier ? ` · ${item.pattern_tier.replace(/_/g, ' ')}` : ''}
-        </p>
-        {statusLabel && (
-          <p className="mt-0.5 text-[10px] text-warn capitalize">{statusLabel}</p>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {lockLabel && (
+          <span
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/80 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-text2"
+            aria-label={`Trade locked: ${lockLabel}`}
+          >
+            <Lock className="size-2.5" aria-hidden /> {lockLabel}
+          </span>
+        )}
+        {selected && (
+          <span
+            className="flex size-4 items-center justify-center rounded-full bg-purple-strong text-white"
+            aria-hidden
+          >
+            <Check className="size-2.5" strokeWidth={3} />
+          </span>
         )}
       </div>
-
-      <div className="mt-1.5 flex items-end justify-between gap-1">
-        <div className="min-w-0">
-          <p className="num text-[16px] leading-none font-bold tracking-tight text-white">
-            {price} {priceSuffix}
-          </p>
-          {priceCaption && (
-            <p className="mt-1 text-[10px] leading-none text-text3">{priceCaption}</p>
-          )}
-          {belowPrice}
-          {showSteamLine && (
-            <div className="mt-1 flex min-h-[14px] flex-wrap items-center gap-1">
-              {below ? (
-                <span className="num text-[10px] leading-none font-semibold text-mint">
-                  Below Steam
-                  {discount > 0
-                    ? ` · -${formatPercentBps(discount, { signed: false, decimals: 1 })}`
-                    : ''}
-                </span>
-              ) : above ? (
-                <span className="num text-[10px] leading-none font-semibold text-text2">
-                  +{formatPercentBps(Math.abs(discount), { signed: false, decimals: 1 })} over
-                  Steam
-                </span>
-              ) : null}
-              {referenceDiffers && (
-                <span
-                  className={cn(
-                    'num text-[10px] leading-none text-text3',
-                    below && 'line-through decoration-text3/60',
-                  )}
-                >
-                  Steam {formatUsd(item.reference_price_cents!)}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-        {meta && <div className="shrink-0 text-right text-[10px] leading-tight text-text3">{meta}</div>}
-      </div>
-    </>
+    </div>
   )
+
+  const imageBox = (
+    <div
+      className={cn(
+        'relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[6px]',
+        layout === 'grid' && 'mt-1',
+      )}
+      style={{
+        background: `radial-gradient(90% 80% at 50% 35%, ${item.rarity_color}24, rgba(28,26,36,0.7) 75%)`,
+      }}
+    >
+      {(promoBadge || topBadges) && (
+        <span
+          data-testid="skin-card-badges"
+          className="pointer-events-none absolute inset-x-1.5 top-1.5 z-10 flex flex-col items-start gap-1"
+        >
+          {promoBadge}
+          {topBadges}
+        </span>
+      )}
+      {imageTopRight && (
+        <span className="pointer-events-none absolute top-1.5 right-1.5 z-10">{imageTopRight}</span>
+      )}
+      <ItemImage
+        image={item.image}
+        alt={item.name}
+        className="size-full p-1.5"
+        imgClassName="group-hover:scale-[1.06]"
+        glowColor={item.rarity_color}
+      />
+    </div>
+  )
+
+  const infoBlock = (
+    <div className={cn('min-w-0', layout === 'grid' ? 'mt-1.5' : 'mt-1')}>
+      <p
+        className="line-clamp-2 min-h-[2.1em] text-[13px] leading-[1.08] font-semibold text-white"
+        title={item.name}
+      >
+        {item.name}
+      </p>
+      <p className="num mt-1 truncate text-[10px] font-medium tracking-wide text-text3 uppercase">
+        {variant}
+        {variantExtra ? ` · ${variantExtra}` : ''}
+        {item.pattern_tier ? ` · ${item.pattern_tier.replace(/_/g, ' ')}` : ''}
+      </p>
+      {statusLabel && (
+        <p className="mt-0.5 text-[10px] text-warn capitalize">{statusLabel}</p>
+      )}
+    </div>
+  )
+
+  const priceRow = (
+    <div className="mt-1.5 flex items-end justify-between gap-1">
+      <div className="min-w-0">
+        <p className="num text-[16px] leading-none font-bold tracking-tight text-white">
+          {price} {priceSuffix}
+        </p>
+        {priceCaption && (
+          <p className="mt-1 text-[10px] leading-none text-text3">{priceCaption}</p>
+        )}
+        {belowPrice}
+        {showSteamLine && (
+          <div className="mt-1 flex min-h-[14px] flex-wrap items-center gap-1">
+            {below ? (
+              <span className="num text-[10px] leading-none font-semibold text-mint">
+                Below Steam
+                {discount > 0
+                  ? ` · -${formatPercentBps(discount, { signed: false, decimals: 1 })}`
+                  : ''}
+              </span>
+            ) : above ? (
+              <span className="num text-[10px] leading-none font-semibold text-text2">
+                +{formatPercentBps(Math.abs(discount), { signed: false, decimals: 1 })} over
+                Steam
+              </span>
+            ) : null}
+            {referenceDiffers && (
+              <span
+                className={cn(
+                  'num text-[10px] leading-none text-text3',
+                  below && 'line-through decoration-text3/60',
+                )}
+              >
+                Steam {formatUsd(item.reference_price_cents!)}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+      {meta && <div className="shrink-0 text-right text-[10px] leading-tight text-text3">{meta}</div>}
+    </div>
+  )
+
+  const cardBody =
+    layout === 'list' ? (
+      <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+        <div className="w-[112px] shrink-0 sm:w-[144px]">{imageBox}</div>
+        <div className="min-w-0 flex-1">
+          {topRow}
+          {infoBlock}
+          {priceRow}
+        </div>
+      </div>
+    ) : (
+      <>
+        {topRow}
+        {imageBox}
+        {infoBlock}
+        {priceRow}
+      </>
+    )
 
   const mainClass = cn(
     'relative flex w-full min-w-0 flex-col text-left outline-none',
@@ -342,7 +373,9 @@ export function SkinCard({
         cardClassName,
       )}
       data-testid={testId ?? MODE_TEST_IDS[mode]}
-      data-mode={mode}
+      data-mode={dataMode ?? mode}
+      data-card-mode={mode}
+      data-layout={layout}
       data-sku={item.sku}
       data-kind={item.kind}
       data-instance-id={item.instance_id ?? undefined}
@@ -401,7 +434,11 @@ export function SkinCard({
         </div>
       )}
 
-      {footer && <div className="mt-2">{footer}</div>}
+      {footer && (
+        <div className={cn(layout === 'list' ? 'mt-1.5 border-t border-line/60 pt-1.5' : 'mt-2')}>
+          {footer}
+        </div>
+      )}
       {children}
     </article>
   )

@@ -49,7 +49,7 @@ import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
 import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 type DetailTab = 'ticket' | 'book' | 'trades' | 'stats'
 
@@ -63,6 +63,20 @@ export function MarketDetailPage() {
   const toast = useToast()
   const [ordersOpen, setOrdersOpen] = useState(false)
   const [tab, setTab] = useState<DetailTab>('ticket')
+  const advancedSectionRef = useRef<HTMLElement | null>(null)
+
+  const openOrderTicket = () => {
+    setTab('ticket')
+    window.requestAnimationFrame(() => {
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      advancedSectionRef.current?.scrollIntoView?.({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'start',
+      })
+    })
+  }
 
   const ticketParam = searchParams.get('ticket')
   const initialTicketMode: TicketMode | undefined =
@@ -481,7 +495,7 @@ export function MarketDetailPage() {
                 variant="secondary"
                 size="sm"
                 fullWidth
-                onClick={() => setTab('ticket')}
+                onClick={openOrderTicket}
               >
                 Order ticket
               </Button>
@@ -491,8 +505,10 @@ export function MarketDetailPage() {
       </div>
 
       <section
+        ref={advancedSectionRef}
+        id="market-advanced"
         aria-label="Advanced market data"
-        className="rounded-panel border border-line bg-surface/70 p-3 shadow-card md:p-4"
+        className="scroll-mt-24 rounded-panel border border-line bg-surface/70 p-3 shadow-card md:p-4"
       >
         <Tabs
           ariaLabel="Advanced order book and ticket"
