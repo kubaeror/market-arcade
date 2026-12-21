@@ -13,12 +13,19 @@
 	encode zstd gzip
 
 	header {
-		# Basic security headers; CSP is added once the app shell settles.
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		-Server
+	}
+
+	# SSE event stream: no proxy buffering (events flush immediately).
+	handle /api/events {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
 	}
 
 	# API and static catalog images live on the same origin, proxied to api.
@@ -44,5 +51,9 @@
 		root * /srv
 		try_files {path} /index.html
 		file_server
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@index path / /index.html
+		header @index Cache-Control "no-cache"
 	}
 }

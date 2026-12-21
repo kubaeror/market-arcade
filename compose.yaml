@@ -1,3 +1,8 @@
+# VAULT730 — local development stack (web published on localhost:8080 for
+# `make up`/compose smoke, db published on loopback for `make dev-db`).
+# Production/Coolify uses compose.coolify.yaml (web-only Traefik exposure,
+# no host ports for web/db, required secrets, hardening); see docs/DEPLOY.md.
+
 name: vault730
 
 services:
@@ -63,6 +68,12 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     restart: unless-stopped
     networks: [internal]
 

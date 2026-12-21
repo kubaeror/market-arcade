@@ -1,0 +1,119 @@
+# VAULT730 — production Docker Compose resource for Coolify (Traefik).
+#
+# Deploy this file on the existing Coolify host, NOT the local-dev
+# `compose.yaml` (which publishes web on host port 8080 and db on loopback
+# 5432). Here only `web` is reachable, and only through Traefik:
+#   - explicit Traefik labels route Host(`${WEB_DOMAIN:-market.local}`) to
+#     `web` port 80 on the external `${COOLIFY_NETWORK:-coolify}` network;
+#   - `api` and `db` have no host port mappings and live on the private
+#     `internal` network;
+#   - `pgdata` is a named volume; catalog data is mounted read-only from the
+#     checked-out repository (`./data:/data:ro`).
+#
+# Required env (set values in Coolify, never in git):
+#   POSTGRES_PASSWORD, DATABASE_URL, OPERATOR_KEY, SESSION_SECRET
+# Optional: POSTGRES_USER (vault), POSTGRES_DB (vault), RUST_LOG (info),
+#   WORLD_SEED (random when unset), WEB_DOMAIN (market.local),
+#   TRAEFIK_ENTRYPOINT (http), COOLIFY_NETWORK (coolify).
+# `TEST_HELPERS` is pinned to "0" below; do not enable it in production.
+# See docs/DEPLOY.md for generation, domain/labels, backups and verification.
+
+name: vault730
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in Coolify}
+      OPERATOR_KEY: ${OPERATOR_KEY:?set OPERATOR_KEY in Coolify}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in Coolify}
+      DATA_DIR: /data
+      WORLD_SEED: ${WORLD_SEED:-}
+      PORT: "8080"
+      RUST_LOG: ${RUST_LOG:-info}
+      TEST_HELPERS: "0"
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cpus: 2.0
+    mem_limit: 2g
+    logging: *default-logging
+    networks: [internal]
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vault}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in Coolify}
+      POSTGRES_DB: ${POSTGRES_DB:-vault}
+    # No host port mapping in production: only `api` reaches db:5432.
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 10
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cpus: 1.0
+    mem_limit: 512m
+    logging: *default-logging
+    networks: [internal]
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    expose:
+      - "80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+    stop_grace_period: 10s
+    cpus: 0.5
+    mem_limit: 128m
+    logging: *default-logging
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${COOLIFY_NETWORK:-coolify}"
+      traefik.http.routers.vault730-web.rule: "Host(`${WEB_DOMAIN:-market.local}`)"
+      traefik.http.routers.vault730-web.entrypoints: "${TRAEFIK_ENTRYPOINT:-http}"
+      traefik.http.routers.vault730-web.service: "vault730-web"
+      traefik.http.services.vault730-web.loadbalancer.server.port: "80"
+    networks: [internal, coolify]
+
+volumes:
+  pgdata:
+
+networks:
+  internal: {}
+  coolify:
+    external: true
+    name: ${COOLIFY_NETWORK:-coolify}

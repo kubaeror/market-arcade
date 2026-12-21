@@ -99,5 +99,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose file
+      - name: Validate local compose file
         run: docker compose config -q
+      - name: Validate production Coolify compose file
+        env:
+          POSTGRES_PASSWORD: config-validation-only
+          DATABASE_URL: postgres://vault:config-validation-only@db:5432/vault
+          OPERATOR_KEY: config-validation-only
+          SESSION_SECRET: config-validation-only
+        run: docker compose -f compose.coolify.yaml config -q

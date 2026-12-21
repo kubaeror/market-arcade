@@ -1,0 +1,489 @@
+# VAULT730 Deployment & Operations (Coolify)
+
+This document is the operator runbook for the production instance at
+`http://market.local` on the existing single-server Coolify host
+(Coolify 4.7.x, Docker Compose v5.x, Traefik 3.8.x). The production resource
+uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
+
+> Related docs: [`README.md`](../README.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) ·
+> [`docs/API.md`](API.md) · [`docs/BALANCE.md`](BALANCE.md) ·
+> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+
+## Topology
+
+| Service | Image / build | Exposure | Persistence | Notes |
+| --- | --- | --- | --- | --- |
+| `web` | `web/Dockerfile` (Node build → Caddy 2) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
+| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001) | none (internal `api:8080` only) | `./data:/data:ro` from the checked-out repo | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save |
+| `db` | `postgres:18-alpine` | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
+
+Production hardening in `compose.coolify.yaml`:
+
+- Only `web` has a Traefik route; `api` and `db` have **no** host port
+  mappings. `web` only `expose`s port 80 to the Docker/Traefik network.
+- `api` joins only the private `internal` network; `db` joins only
+  `internal`; `web` joins `internal` + external `coolify` (Traefik) network.
+- `TEST_HELPERS` is pinned to `"0"` in the `api` environment; `/api/test/*`
+  is a plain `404 not_found` in production.
+- Secrets have no defaults (`POSTGRES_PASSWORD`, `DATABASE_URL`,
+  `OPERATOR_KEY`, `SESSION_SECRET` use required interpolation), so deploying
+  without them fails fast instead of starting with dev defaults.
+- `restart: unless-stopped`, healthchecks for `api` (`curl /api/health`) and
+  `web` (`wget /`), `stop_grace_period` 30 s for `api`/`db` (final snapshot
+  drain), JSON log rotation `10m × 3` per container, and resource limits
+  (`api` 2 CPU / 2 GiB, `db` 1 CPU / 512 MiB, `web` 0.5 CPU / 128 MiB).
+- `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
+  style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
+  buffering on `/api/events` and `/events*` for SSE, and caches `/assets/*`
+  immutably while serving `index.html` with `no-cache`.
+
+`compose.yaml` remains the **local development** stack (`make up`: publishes
+`web` on `127.0.0.1:8080` via host port 8080 and `db` on loopback `5432` for
+`make dev-db`/`make dev-api`). Do not deploy `compose.yaml` as-is on Coolify.
+
+## Production environment variables
+
+Set these in Coolify's resource → Environment Variables UI (never commit
+values; only `.env.example` is tracked).
+
+| Variable | Required | Example / default | Purpose |
+| --- | --- | --- | --- |
+| `POSTGRES_PASSWORD` | **yes** (secret) | generated, see below | Postgres `vault` role password; must match `DATABASE_URL` |
+| `DATABASE_URL` | **yes** | `postgres://vault:<POSTGRES_PASSWORD>@db:5432/vault` | API connection string inside the compose network (`db:5432`) |
+| `OPERATOR_KEY` | **yes** (secret) | generated, see below | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset) |
+| `SESSION_SECRET` | **yes** (secret) | generated, see below | HMAC key for the signed `vault_session` cookie |
+| `POSTGRES_USER` | no | `vault` | Postgres role name (change `DATABASE_URL` to match if overridden) |
+| `POSTGRES_DB` | no | `vault` | Postgres database name (change `DATABASE_URL` to match if overridden) |
+| `WEB_DOMAIN` | no | `market.local` | Traefik `Host(...)` rule for `web` |
+| `TRAEFIK_ENTRYPOINT` | no | `http` | Traefik entrypoint used by the `web` router (Coolify host uses `http`/`https`; `.local` uses `http`) |
+| `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (both the web network attachment and `traefik.docker.network` label) |
+| `RUST_LOG` | no | `info` | API tracing filter (`debug` for troubleshooting; never logs secrets) |
+| `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
+| `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
+| `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root (read-only mount `./data:/data:ro`) |
+| `PORT` | fixed in compose | `8080` | Internal API listen port; not published |
+
+`make`-only local variables (`DB_PORT`, dev defaults `OPERATOR_KEY=dev-…`,
+`SESSION_SECRET=dev-…`) do not apply to the production compose file.
+
+### Generating secrets
+
+Run locally or on the Coolify host; copy values straight into Coolify and do
+not paste them into shell history/commits/chat logs.
+
+```sh
+# Hex output avoids URL-encoding issues in DATABASE_URL (48 hex chars).
+openssl rand -hex 24        # POSTGRES_PASSWORD
+openssl rand -hex 32        # SESSION_SECRET
+openssl rand -hex 32        # OPERATOR_KEY
+```
+
+Then set:
+
+```text
+POSTGRES_PASSWORD=<hex from first command>
+DATABASE_URL=postgres://vault:<same hex password>@db:5432/vault
+SESSION_SECRET=<hex from second command>
+OPERATOR_KEY=<hex from third command>
+WEB_DOMAIN=market.local
+RUST_LOG=info
+```
+
+If you choose a password with special characters (`@`, `/`, `:`, `#`, `%`,
+etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
+
+## Coolify deployment runbook
+
+1. **Repository/branch:** controller pushes `feat/v1` to
+   `github.com/kubaeror/market-arcade` (and fast-forwards `main` after the
+   final review). The deployment source is that repo/branch, commit recorded
+   by Coolify.
+2. **Create the resource:** in Coolify open the existing project/environment
+   (create a `VAULT730` project if the owner prefers separation) → **Add New
+   Resource** → **Docker Compose** from Git repository → select
+   `kubaeror/market-arcade` and the branch → set **Compose file** to
+   `compose.coolify.yaml` (base directory `/`). Build pack is Docker Compose;
+   the two Dockerfiles are referenced by the compose file and are built with
+   the repository checkout as build context (use the Git-based resource, not
+   a paste-only raw compose, so `Dockerfile`, `web/Dockerfile`, `Caddyfile`
+   and `data/` are present).
+3. **Environment variables:** add the keys from the table above in the
+   Environment Variables tab (secrets as secret/runtime values; no build-time
+   args are required). Explicitly leave `TEST_HELPERS` unset (compose pins it
+   to `0`), and do not set dev defaults.
+4. **Domain / Traefik labels:** `compose.coolify.yaml` already attaches
+   `web` to the external `${COOLIFY_NETWORK:-coolify}` network and declares:
+
+   ```yaml
+   labels:
+     traefik.enable: "true"
+     traefik.docker.network: "coolify"
+     traefik.http.routers.vault730-web.rule: "Host(`market.local`)"
+     traefik.http.routers.vault730-web.entrypoints: "http"
+     traefik.http.routers.vault730-web.service: "vault730-web"
+     traefik.http.services.vault730-web.loadbalancer.server.port: "80"
+   ```
+
+   Before the first deploy, verify the host matches these assumptions
+   (read-only inspection):
+
+   ```sh
+   docker network ls | grep -i coolify
+   docker ps --format '{{.Names}}\t{{.Image}}' | grep -i traefik
+   # Confirm Traefik's entrypoint names and network (Coolify's Traefik
+   # normally exposes entrypoints `http` and `https` and joins `coolify`).
+   docker inspect <traefik-container> --format '{{json .NetworkSettings.Networks}}'
+   docker inspect <traefik-container> --format '{{json .Args}}'
+   ```
+
+   - If Traefik joins a different external network, set
+     `COOLIFY_NETWORK=<that-network>` in Coolify (it changes both the
+     network `name` and `traefik.docker.network` label).
+   - If the host Traefik entrypoint is not named `http`, set
+     `TRAEFIK_ENTRYPOINT` accordingly. `market.local` uses plain HTTP on the
+     LAN because a public CA cannot issue a certificate for `.local`; if the
+     owner wants TLS on an internal name, terminate TLS at Traefik/Coolify
+     with an internal/self-signed certificate and adjust the router
+     entrypoint/middleware in a deployment copy.
+   - Because this file carries explicit router labels, leave Coolify's
+     per-service Domains field empty (or set the same `http://market.local`
+     only if your Coolify version requires it; duplicate routers on the same
+     host rule can cause 502/conflicts). If you prefer Coolify-managed
+     labels instead, remove the `web.labels` block from your deployment
+     copy, set the `web` service domain to `http://market.local` in the
+     Coolify UI on port `80`, and keep `web` on the Traefik network.
+   - No `SERVICE_FQDN_*` variable is needed with the explicit labels.
+5. **Volumes:** `pgdata` is created as a named Docker volume and mounted at
+   `/var/lib/postgresql` (Postgres 18 image layout). `./data` from the repo
+   checkout is mounted read-only at `/data` for catalog/content/images. Do
+   not change the Postgres mount target after the first deploy.
+6. **Deploy:** start the deployment and watch build logs (first Rust release
+   build takes several minutes). Compose starts `db` → `api` (migrations +
+   new world initialization or snapshot load) → `web`. On an empty database
+   the API initializes a fresh world using `WORLD_SEED` or a random seed.
+7. **Network check:** verify only Traefik publishes public ports (80/443)
+   and `web` has no host port mapping:
+
+   ```sh
+   ss -ltnp | grep -E ':(80|443|8080|5432)\b' || true
+   docker ps --format 'table {{.Names}}\t{{.Ports}}' | grep -E 'vault|postgres|caddy' || true
+   ```
+
+   `api` should show no host port; `db` no host port; `web` only an internal
+   `80/tcp` exposure (Coolify's Traefik container owns host 80/443).
+
+## Host mapping for `market.local`
+
+`.local` is not a public DNS name (and may be handled by mDNS on some
+networks). Map it to the Coolify host on any machine used for verification or
+browsing:
+
+```sh
+# On the Coolify host itself (verification):
+echo "127.0.0.1 market.local" | sudo tee -a /etc/hosts
+
+# On the owner's workstation (replace with the Coolify host LAN IP):
+echo "<coolify-host-ip> market.local" | sudo tee -a /etc/hosts
+```
+
+Without editing hosts files, verify with a Host header or curl `--resolve`
+against Traefik's HTTP port:
+
+```sh
+curl -fsS -H 'Host: market.local' http://127.0.0.1/api/health
+curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
+# From another machine, replace 127.0.0.1 with the Coolify host IP.
+```
+
+## Post-deploy verification
+
+1. **Health and data:**
+
+   ```sh
+   curl -fsS http://market.local/api/health | jq .
+   ```
+
+   Expect `"status": "ok"`, `"database": "ok"`, `catalog_counts.base_items`
+   153, `skus` 1233, and `content_counts.quests` 271. If `database` is
+   `"unavailable"`, check `db` health/logs and `DATABASE_URL` /
+   `POSTGRES_PASSWORD` consistency.
+
+2. **Automated smoke (recommended):** from a checkout of this repo on a
+   machine that can reach the target:
+
+   ```sh
+   OPERATOR_KEY='<operator key from Coolify>' \
+   BASE_URL=http://market.local \
+   scripts/post-deploy-smoke.sh
+   ```
+
+   The script requires `bash`, `curl`, `jq`; it never prints secrets and
+   passes the operator key to curl via a `0600` temp header file. It checks:
+
+   - `/api/health` status/database/counts;
+   - `/api/bootstrap` difficulties and categories;
+   - SPA root + `/market` fallback HTML and CSP/security headers;
+   - catalog listing, a real catalog image (`Content-Type: image/*`), and
+     `404` for an unknown image;
+   - `/api/test/status` returns `404 not_found` (TEST_HELPERS disabled);
+   - operator auth, no active session, disposable `Smoke-*` profile creation,
+     session select (waiting for deferred catch-up if needed), operator
+     voucher create + redeem, Market limit buy order + cancel, VAULT730
+     sticker purchase, session leave, and operator retire cleanup.
+
+   Options: `SMOKE_READ_ONLY=1` runs only read-only checks (no operator key
+   needed, no mutations); `SMOKE_HOST=market.local` sends a `Host` header when
+   `BASE_URL` points at an IP; `SMOKE_ALLOW_MEMORY_DB=1` for local in-memory
+   APIs; `SMOKE_SKIP_SPA=1` for a raw API target.
+
+   ```sh
+   # Read-only check against the raw compose stack (no host mapping):
+   SMOKE_READ_ONLY=1 BASE_URL=http://localhost:8080 scripts/post-deploy-smoke.sh
+   # Full smoke using a Host header:
+   SMOKE_HOST=market.local BASE_URL=http://127.0.0.1 \
+     OPERATOR_KEY="$OPERATOR_KEY" scripts/post-deploy-smoke.sh
+   ```
+
+   The smoke creates one retired `Smoke-*` profile and one exhausted voucher
+   code in the world history by design; retire cleanup removes it from the
+   picker. If another profile has an active session the mutating smoke
+   refuses to run (use `SMOKE_READ_ONLY=1` or wait until the player leaves).
+
+3. **Manual/browser check:** open `http://market.local` in a browser with the
+   hosts entry; confirm the profile picker loads, create a profile, Market
+   cards show real images, VAULT730 add-to-cart/checkout works, Control Room
+   accepts the operator key (stays in browser memory only), and no console
+   errors appear. Verify SSE live updates (ticker/status changes) with the
+   Network tab or `curl -N http://market.local/api/events`.
+
+4. **Logs:** Coolify Logs for `api`, `db`, `web` show no startup/panic
+   errors. API startup logs the data counts and listening address; image
+   builds show `cargo build --release` + `npm run build`.
+
+## Operator tasks
+
+### Operator key
+
+The key is generated once with `openssl rand -hex 32` and stored only in
+Coolify env (`OPERATOR_KEY`) and the owner's password manager. Rotate by
+changing the Coolify value and redeploying/restarting `api`; clients using the
+old key get `403 forbidden`. The Control Room UI asks for the key per browser
+session and keeps it in memory; it is never embedded in the frontend bundle.
+Example authenticated request:
+
+```sh
+curl -fsS http://market.local/api/operator/world \
+  -H "Authorization: Bearer $OPERATOR_KEY" | jq .
+```
+
+### Reset world
+
+Preferred (in-process, safe while `api` is running; broadcasts `session`
+event with `reason: "world_reset"`, discards active session, wipes profiles,
+codes, ledger and snapshot; optionally deterministic `seed`):
+
+```sh
+curl -fsS -X POST http://market.local/api/operator/world/reset \
+  -H "Authorization: Bearer $OPERATOR_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"confirm":"RESET","seed":730}' | jq .
+```
+
+Back up first (`pg_dump`, below) if the previous world may ever be needed.
+CLI alternative for a stopped stack (never run the CLI reset while the `api`
+process is still running, because its in-memory world would later overwrite
+the reset snapshot):
+
+```sh
+docker compose -f compose.coolify.yaml stop api
+docker compose -f compose.coolify.yaml run --rm --no-deps api \
+  reset --confirm RESET --seed 730 --data-dir /data
+docker compose -f compose.coolify.yaml up -d api
+```
+
+(Inside a Coolify-managed project, locate containers via Coolify UI or
+`docker ps` and use the same `reset --confirm RESET` command against the
+`api` image after stopping the running `api` container.)
+
+## Backups
+
+Only the PostgreSQL database holds mutable world state (single JSONB snapshot
+row plus SQLx migrations); the catalog/content/images are committed under
+`data/` and mounted read-only, so they are reproducible from git. Secrets
+live in Coolify env and are not in the dump. World snapshots are small
+(~7–10 MB JSON as of the balance harness), so full `pg_dump` backups are
+cheap.
+
+1. Find the runtime `db` container name (Coolify resource → db container, or
+   `docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}'`):
+
+   ```sh
+   umask 077
+   export DB_CONTAINER=<coolify-vault730-db-container-name>
+   export BACKUP_DIR=/var/backups/vault730   # host path outside the repo
+   mkdir -p "$BACKUP_DIR"
+   chmod 700 "$BACKUP_DIR"
+   ```
+
+2. Dump in compressed custom format (uses the in-container `POSTGRES_USER` /
+   `POSTGRES_DB` env, so no credentials appear in the command):
+
+   ```sh
+   docker exec "$DB_CONTAINER" sh -c \
+     'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+     > "$BACKUP_DIR/vault730-$(date +%F-%H%M).dump"
+   test -s "$BACKUP_DIR/vault730-$(date +%F-%H%M).dump"
+   ```
+
+   Schedule this nightly (Coolify Scheduled Task or host cron, e.g. `15 3 * *
+   *`), retain several daily/weekly copies, restrict permissions (`chmod
+   600`), and copy off-host. Example retention check: keep files newer than
+   7 days, or implement 7 daily / 4 weekly rotation explicitly; verify a
+   restore periodically from a copy, not only that the file exists.
+
+3. To back up catalog overrides in addition (only if you change `./data`):
+   `tar czf vault730-data-$(date +%F).tgz data/`.
+
+## Restore
+
+Use a dump compatible with the release you are running (schema changes are
+forward-only; restore a pre-upgrade dump before rolling back to an older
+image).
+
+1. Stop the API so no writes can race the restore (Coolify stop `api`, or
+   `docker stop <api-container>`; `web` may remain up briefly returning 502).
+2. Recreate the database and load the dump:
+
+   ```sh
+   export DB_CONTAINER=<coolify-vault730-db-container-name>
+   export DUMP=/var/backups/vault730/vault730-2026-12-21-0315.dump
+   test -s "$DUMP"
+
+   docker exec "$DB_CONTAINER" sh -c \
+     'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   docker exec -i "$DB_CONTAINER" sh -c \
+     'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' < "$DUMP"
+   ```
+
+   `dropdb --force` terminates any remaining sessions and removes the old
+   snapshot; `createdb` recreates an empty database and `pg_restore` restores
+   the SQLx migrations table + `world_state` snapshot.
+3. Start/redeploy `api` (Coolify restart or start). Startup runs any pending
+   migrations, loads the restored snapshot, clears any stale active session,
+   catches up offline time at x1, and persists recovery.
+4. Verify `/api/health` (`database: "ok"`, counts match), then run the
+   read-only full smoke (or full smoke if no player session is active).
+   Check API logs for migration/load errors.
+
+## Upgrades and rollback
+
+**Upgrade:**
+
+1. Ensure CI on the branch is green; take a fresh `pg_dump` backup (above).
+2. Merge/push the change to the deployment branch (owner/controller manages
+   GitHub; branch `main` recommended).
+3. In Coolify trigger **Deploy** / **Redeploy** on the compose resource so it
+   builds the new `api` and `web` images and recreates containers. `pgdata`
+   survives; `api` startup applies pending SQL migrations and hydrates older
+   snapshots via serde defaults.
+4. Watch `api` health, confirm `http://market.local/api/health` reflects the
+   new version/counts, run `scripts/post-deploy-smoke.sh` (or read-only if a
+   player is active), and check logs. A restart clears the active session and
+   catches up elapsed time at x1; confirmed commands are persisted.
+
+**Rollback:**
+
+1. Prefer Coolify's rollback to the previous deployment/commit (or redeploy
+   the previous commit) if the database schema/snapshot is unchanged.
+2. If the new release upgraded the snapshot schema (`schema_version`), the
+   old binary will reject the newer snapshot. Stop `api`, restore the
+   pre-upgrade dump from before the upgrade, then redeploy/start the previous
+   image. Preserve the failed deployment's dump for inspection.
+3. Re-run `/api/health` and smoke verification after rollback.
+
+## Local production-like check (optional)
+
+To exercise the production compose before Coolify (Docker available):
+
+```sh
+# Env file only for local rehearsal; do not commit it.
+umask 077
+cat > .env <<'EOF'
+POSTGRES_PASSWORD=local-rehearsal-pass
+DATABASE_URL=postgres://vault:local-rehearsal-pass@db:5432/vault
+OPERATOR_KEY=local-rehearsal-operator-key
+SESSION_SECRET=local-rehearsal-session-secret
+RUST_LOG=info
+EOF
+docker compose -f compose.coolify.yaml build
+# compose.coolify's web uses the external coolify network and no host port.
+# For a local rehearsal without Coolify, either create a dummy network:
+docker network create coolify 2>/dev/null || true
+docker compose -f compose.coolify.yaml up -d
+# Smoke through the web container/Caddy over its internal network:
+docker compose -f compose.coolify.yaml exec -T web \
+  wget -qO- http://127.0.0.1/api/health
+# Or run the smoke script from the host by publishing a temporary port, or
+# against the local dev stack (`make up`, BASE_URL=http://localhost:8080).
+docker compose -f compose.coolify.yaml down
+rm -f .env
+```
+
+For day-to-day local development use `compose.yaml` (`make up`, web on
+`http://localhost:8080`); production hardening/labels live only in
+`compose.coolify.yaml`.
+
+## Security notes
+
+- **Private instance:** there are no in-game passwords or accounts; anyone
+  who can reach the web origin can create profiles and play. Keep it on a
+  trusted LAN/VPN or restrict access at the edge (Coolify/Traefik Basic Auth
+  middleware attached to the `vault730-web` router, IP allowlist/firewall,
+  or a private tunnel). This is independent of in-game profiles; do not
+  expose the host publicly without edge controls and HTTPS.
+- **Only web is public:** `api` and `db` have no published ports in
+  production; Postgres/pgdata and env secrets stay inside the compose
+  project. Do not add `ports:` for `db`/`api` on Coolify.
+- **TEST_HELPERS disabled:** `/api/test/*` must remain 404 in production.
+  The smoke script asserts this. The compose file pins `TEST_HELPERS: "0"`;
+  never set it to `1` on the deployed resource.
+- **Secrets hygiene:** `POSTGRES_PASSWORD`, `DATABASE_URL`, `OPERATOR_KEY`,
+  `SESSION_SECRET` only in Coolify env / password manager; `.env*` is
+  git-ignored except `.env.example`; no secrets are inside Docker images,
+  logs or `.dockerignore` build contexts. Operator key is compared in
+  constant time and never sent to the browser bundle. Backups contain
+  profiles/ledger (not env secrets) — store them with `chmod 600` and encrypt
+  or restrict host access.
+- **Headers/CSP/CORS:** Caddy serves the SPA and API same-origin with CSP and
+  security headers; no CORS configuration is required or enabled. The API
+  listens on `0.0.0.0:8080` inside the private Docker network only.
+- **Cookies:** `vault_session` is HttpOnly/SameSite=Lax and HMAC-signed;
+  rotate `SESSION_SECRET` (and redeploy `api`) to invalidate all cookies;
+  active sessions are re-established through the picker and world state is
+  unaffected.
+- **Rate limits/validation:** request bodies are capped (64 KiB), engine and
+  DTO validation reject malformed ranges, and unique single-world commands
+  serialize behind the world mutex. Edge restriction remains recommended for
+  a private instance.
+- **Logs:** container logs use JSON-file rotation (10 MB × 3) via compose;
+  API `RUST_LOG` never prints secrets, cookies or operator keys. Coolify
+  build/deploy logs may show env variable names but not values.
+- **Shared Coolify host:** resource limits and log rotation in
+  `compose.coolify.yaml` keep `api`/`db`/`web` bounded alongside other
+  projects; the Rust release build is the most memory-hungry step (build
+  happens in Coolify's builder, runtime limits apply to containers).
+
+## Troubleshooting
+
+| Symptom | Checks |
+| --- | --- |
+| `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health (`docker logs <web>`, `docker inspect <web>` labels); verify `traefik.enable=true`, router rule host, `traefik.docker.network` matches the network Traefik is attached to (`COOLIFY_NETWORK`), and entrypoint name (`TRAEFIK_ENTRYPOINT`). |
+| API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
+| `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; the API falls back to in-memory store only if DB connection fails, so fix env and restart `api`. |
+| Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
+| SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
+| Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |
+| Smoke fails `active session` | A profile is currently playing; wait for session leave/timeout or run `SMOKE_READ_ONLY=1`. |
+| Build fails/OOM on Rust API | Coolify builder needs several GB RAM for release compile; retry or configure build resources/swap on the host; runtime limits in compose do not apply to builds. |
+| Lost/corrupt world | Stop `api`, restore latest `pg_dump` backup per **Restore**, restart `api`, verify health/smoke. |
