@@ -36,34 +36,33 @@ pub async fn select_session(
     ApiJson(request): ApiJson<SelectSessionRequest>,
 ) -> Result<Response, ApiError> {
     let now = now_ms();
-    let (start, report, revision, world_time_ms, profile) = {
-        let mut world = state.world.lock().await;
-        match world.select_session_deferred(&request.profile_id, request.replace, now) {
-            Ok((start, report)) => {
-                let revision = world.revision;
-                let world_time_ms = world.world_time_ms;
-                let profile = world
-                    .profile(&request.profile_id)
-                    .map(profile_summary)
-                    .ok_or(WorldError::ProfileNotFound)?;
-                (start, report, revision, world_time_ms, profile)
+    let ((start, report, profile), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            match world.select_session_deferred(&request.profile_id, request.replace, now) {
+                Ok((start, report)) => {
+                    let profile = world
+                        .profile(&request.profile_id)
+                        .map(profile_summary)
+                        .ok_or(WorldError::ProfileNotFound)?;
+                    Ok((start, report, profile))
+                }
+                Err(WorldError::SessionActive { profile_name, .. }) => {
+                    let extra = world
+                        .active_profile()
+                        .map_or(serde_json::Value::Null, |profile| {
+                            value_or_null(&active_profile_summary(profile))
+                        });
+                    Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "session_active",
+                        format!("This world is already being played by {profile_name}"),
+                    )
+                    .with_extra("active_profile", extra))
+                }
+                Err(err) => Err(err.into()),
             }
-            Err(WorldError::SessionActive { profile_name, .. }) => {
-                let extra = world
-                    .active_profile()
-                    .map_or(serde_json::Value::Null, |profile| {
-                        value_or_null(&active_profile_summary(profile))
-                    });
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "session_active",
-                    format!("This world is already being played by {profile_name}"),
-                )
-                .with_extra("active_profile", extra));
-            }
-            Err(err) => return Err(err.into()),
-        }
-    };
+        })
+        .await?;
     let session = SessionInfo {
         session_id: start.session.id.clone(),
         profile_id: start.session.profile_id.clone(),
@@ -74,7 +73,6 @@ pub async fn select_session(
         catching_up: start.session.catching_up,
         action_count: start.session.action_count,
     };
-    state.persist_world().await?;
     let pending_catchup = session.catching_up;
     state.broadcast(json!({
         "type": "session",
@@ -146,19 +144,15 @@ pub async fn leave_session(
 ) -> Result<Response, ApiError> {
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
-    let (revision, session_ended_at_ms, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        verify_session(&world, &claims)?;
-        match world.leave_session(Some(&claims.session_id), now) {
-            Ok(_) => (
-                world.revision,
-                world.session_ended_at_ms,
-                world.world_time_ms,
-            ),
-            Err(err) => return Err(err.into()),
-        }
-    };
-    state.persist_world().await?;
+    let (session_ended_at_ms, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            verify_session(world, &claims)?;
+            world
+                .leave_session(Some(&claims.session_id), now)
+                .map_err(ApiError::from)?;
+            Ok(world.session_ended_at_ms)
+        })
+        .await?;
     state.broadcast(json!({
         "type": "session",
         "revision": revision,

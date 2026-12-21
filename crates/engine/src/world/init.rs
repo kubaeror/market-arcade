@@ -422,6 +422,7 @@ pub fn initialize_new_world(
         credit: CreditState::default(),
         office: OfficeState::default(),
         trade_journal: crate::trade_journal::TradeJournalState::default(),
+        idempotency: crate::idempotency::IdempotencyState::default(),
         offline_reports: BTreeMap::new(),
         catchup_progress: None,
         last_watchlist_tick: None,

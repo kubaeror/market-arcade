@@ -54,19 +54,22 @@ pub async fn create_locker(
     ApiJson(request): ApiJson<LockerCreateRequest>,
 ) -> Result<Json<LockerMutationResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (locker, rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let locker = world
-            .create_locker(&owner, &request.name, &request.icon, &request.color)
-            .map_err(ApiError::from)?;
-        let rules = world
-            .profile(&owner)
-            .map(|profile| profile.auto_file_rules.clone())
-            .unwrap_or_default();
-        (locker, rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (locker, rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let locker = world
+                .create_locker(&owner, &request.name, &request.icon, &request.color)
+                .map_err(ApiError::from)?;
+            let rules = world
+                .profile(&owner)
+                .map(|profile| profile.auto_file_rules.clone())
+                .unwrap_or_default();
+            Ok((locker, rules))
+        })
+        .await
+        .map(|((locker, rules), revision, world_time_ms)| {
+            (locker, rules, revision, world_time_ms)
+        })?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_locker");
     Ok(Json(LockerMutationResponse {
@@ -90,25 +93,28 @@ pub async fn update_locker(
     ApiJson(request): ApiJson<LockerUpdateRequest>,
 ) -> Result<Json<LockerMutationResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (locker, rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let locker = world
-            .update_locker(
-                &owner,
-                &locker_id,
-                request.name.as_deref(),
-                request.icon.as_deref(),
-                request.color.as_deref(),
-            )
-            .map_err(ApiError::from)?;
-        let rules = world
-            .profile(&owner)
-            .map(|profile| profile.auto_file_rules.clone())
-            .unwrap_or_default();
-        (locker, rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (locker, rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let locker = world
+                .update_locker(
+                    &owner,
+                    &locker_id,
+                    request.name.as_deref(),
+                    request.icon.as_deref(),
+                    request.color.as_deref(),
+                )
+                .map_err(ApiError::from)?;
+            let rules = world
+                .profile(&owner)
+                .map(|profile| profile.auto_file_rules.clone())
+                .unwrap_or_default();
+            Ok((locker, rules))
+        })
+        .await
+        .map(|((locker, rules), revision, world_time_ms)| {
+            (locker, rules, revision, world_time_ms)
+        })?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_locker");
     Ok(Json(LockerMutationResponse {
@@ -132,19 +138,22 @@ pub async fn delete_locker(
     Path(locker_id): Path<String>,
 ) -> Result<Json<LockerDeleteResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (result, rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .delete_locker(&owner, &locker_id)
-            .map_err(ApiError::from)?;
-        let rules = world
-            .profile(&owner)
-            .map(|profile| profile.auto_file_rules.clone())
-            .unwrap_or_default();
-        (result, rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .delete_locker(&owner, &locker_id)
+                .map_err(ApiError::from)?;
+            let rules = world
+                .profile(&owner)
+                .map(|profile| profile.auto_file_rules.clone())
+                .unwrap_or_default();
+            Ok((result, rules))
+        })
+        .await
+        .map(|((result, rules), revision, world_time_ms)| {
+            (result, rules, revision, world_time_ms)
+        })?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_locker_delete");
     Ok(Json(LockerDeleteResponse {
@@ -168,15 +177,15 @@ pub async fn move_inventory(
     ApiJson(request): ApiJson<MoveInventoryRequest>,
 ) -> Result<Json<MoveInventoryResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .move_inventory(&owner, &request)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .move_inventory(&owner, &request)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_move");
     Ok(Json(MoveInventoryResponse {
@@ -222,19 +231,20 @@ pub async fn create_rule(
     ApiJson(input): ApiJson<AutoFileRuleInput>,
 ) -> Result<Json<RulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (rule, rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let rule = world
-            .create_auto_file_rule(&owner, &input)
-            .map_err(ApiError::from)?;
-        let rules = world
-            .profile(&owner)
-            .map(|profile| profile.auto_file_rules.clone())
-            .unwrap_or_default();
-        (rule, rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (rule, rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let rule = world
+                .create_auto_file_rule(&owner, &input)
+                .map_err(ApiError::from)?;
+            let rules = world
+                .profile(&owner)
+                .map(|profile| profile.auto_file_rules.clone())
+                .unwrap_or_default();
+            Ok((rule, rules))
+        })
+        .await
+        .map(|((rule, rules), revision, world_time_ms)| (rule, rules, revision, world_time_ms))?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_rule");
     Ok(Json(RulesResponse {
@@ -258,19 +268,20 @@ pub async fn update_rule(
     ApiJson(update): ApiJson<AutoFileRuleUpdate>,
 ) -> Result<Json<RulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (rule, rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let rule = world
-            .update_auto_file_rule(&owner, &rule_id, &update)
-            .map_err(ApiError::from)?;
-        let rules = world
-            .profile(&owner)
-            .map(|profile| profile.auto_file_rules.clone())
-            .unwrap_or_default();
-        (rule, rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (rule, rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let rule = world
+                .update_auto_file_rule(&owner, &rule_id, &update)
+                .map_err(ApiError::from)?;
+            let rules = world
+                .profile(&owner)
+                .map(|profile| profile.auto_file_rules.clone())
+                .unwrap_or_default();
+            Ok((rule, rules))
+        })
+        .await
+        .map(|((rule, rules), revision, world_time_ms)| (rule, rules, revision, world_time_ms))?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_rule");
     Ok(Json(RulesResponse {
@@ -293,19 +304,20 @@ pub async fn delete_rule(
     Path(rule_id): Path<String>,
 ) -> Result<Json<RulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (rule, rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let rule = world
-            .delete_auto_file_rule(&owner, &rule_id)
-            .map_err(ApiError::from)?;
-        let rules = world
-            .profile(&owner)
-            .map(|profile| profile.auto_file_rules.clone())
-            .unwrap_or_default();
-        (rule, rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (rule, rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let rule = world
+                .delete_auto_file_rule(&owner, &rule_id)
+                .map_err(ApiError::from)?;
+            let rules = world
+                .profile(&owner)
+                .map(|profile| profile.auto_file_rules.clone())
+                .unwrap_or_default();
+            Ok((rule, rules))
+        })
+        .await
+        .map(|((rule, rules), revision, world_time_ms)| (rule, rules, revision, world_time_ms))?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_rule_delete");
     Ok(Json(RulesResponse {
@@ -335,15 +347,15 @@ pub async fn reorder_rules(
     ApiJson(request): ApiJson<RuleReorderRequest>,
 ) -> Result<Json<RulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (rules, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let rules = world
-            .reorder_auto_file_rules(&owner, &request.rule_ids)
-            .map_err(ApiError::from)?;
-        (rules, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (rules, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let rules = world
+                .reorder_auto_file_rules(&owner, &request.rule_ids)
+                .map_err(ApiError::from)?;
+            Ok(rules)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "inventory_rule_reorder");
     Ok(Json(RulesResponse {
@@ -374,16 +386,15 @@ pub async fn apply_rules(
     ApiJson(request): ApiJson<ApplyRulesRequest>,
 ) -> Result<Json<ApplyRulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .apply_auto_file_rules(&owner, request.dry_run)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .apply_auto_file_rules(&owner, request.dry_run)
+                .map_err(ApiError::from)
+        })
+        .await?;
     if !request.dry_run {
-        state.persist_world().await?;
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "inventory_rule_apply");
     }

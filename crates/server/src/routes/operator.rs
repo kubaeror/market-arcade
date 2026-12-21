@@ -87,12 +87,12 @@ pub async fn create_code(
         expires_at_ms: request.expires_at_ms,
         note: request.note,
     };
-    let (revision, view) = {
-        let mut world = state.world.lock().await;
-        let code = world.create_code(&new_code, now).map_err(ApiError::from)?;
-        (world.revision, operator_code_view(&code, now))
-    };
-    state.persist_world().await?;
+    let (view, revision, _) = state
+        .commit_mutation(|world| {
+            let code = world.create_code(&new_code, now).map_err(ApiError::from)?;
+            Ok(operator_code_view(&code, now))
+        })
+        .await?;
     info!(wallet = %view.wallet, amount_cents = view.amount_cents, "operator created code");
     state.broadcast(json!({
         "type": "revision",
@@ -119,12 +119,12 @@ pub async fn revoke_code(
     Path(raw_code): Path<String>,
 ) -> Result<Json<RevokeCodeResponse>, ApiError> {
     let now = now_ms();
-    let (revision, view) = {
-        let mut world = state.world.lock().await;
-        let code = world.revoke_code(&raw_code, now).map_err(ApiError::from)?;
-        (world.revision, operator_code_view(&code, now))
-    };
-    state.persist_world().await?;
+    let (view, revision, _) = state
+        .commit_mutation(|world| {
+            let code = world.revoke_code(&raw_code, now).map_err(ApiError::from)?;
+            Ok(operator_code_view(&code, now))
+        })
+        .await?;
     info!("operator revoked code");
     state.broadcast(json!({
         "type": "revision",
@@ -170,19 +170,19 @@ pub async fn retire_profile(
     Path(profile_id): Path<String>,
 ) -> Result<Json<RetireProfileResponse>, ApiError> {
     let now = now_ms();
-    let (revision, world_time_ms, view, session_ended) = {
-        let mut world = state.world.lock().await;
-        let session_ended = world
-            .active_session
-            .as_ref()
-            .is_some_and(|session| session.profile_id == profile_id);
-        let retired = world
-            .retire_profile(&profile_id, now)
-            .map_err(ApiError::from)?;
-        let view = operator_profile_view(&world, &retired);
-        (world.revision, world.world_time_ms, view, session_ended)
-    };
-    state.persist_world().await?;
+    let ((view, session_ended), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let session_ended = world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.profile_id == profile_id);
+            let retired = world
+                .retire_profile(&profile_id, now)
+                .map_err(ApiError::from)?;
+            let view = operator_profile_view(world, &retired);
+            Ok((view, session_ended))
+        })
+        .await?;
     info!(profile_id = %profile_id, session_ended, "operator retired profile");
     if session_ended {
         state.broadcast(json!({

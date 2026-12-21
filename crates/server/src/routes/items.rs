@@ -54,8 +54,8 @@ pub async fn containers_preview(
     ApiJson(request): ApiJson<ContainerOpenRequest>,
 ) -> Result<Json<RevisionEnvelope<ContainerPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_container_open(&owner, &request)
         .map_err(ApiError::from)?;
@@ -79,15 +79,15 @@ pub async fn containers_open(
 ) -> Result<Json<RevisionEnvelope<ContainerOpenResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .open_containers(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .open_containers(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "containers_open");
     Ok(Json(RevisionEnvelope {
@@ -108,8 +108,8 @@ pub async fn tradeups_preview(
     ApiJson(request): ApiJson<TradeUpRequest>,
 ) -> Result<Json<RevisionEnvelope<TradeUpPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_trade_up(&owner, &request)
         .map_err(ApiError::from)?;
@@ -132,15 +132,15 @@ pub async fn tradeups_execute(
 ) -> Result<Json<RevisionEnvelope<TradeUpResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .execute_trade_up(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .execute_trade_up(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "tradeup_execute");
     Ok(Json(RevisionEnvelope {
@@ -162,8 +162,8 @@ pub async fn stickers_preview(
     ApiJson(request): ApiJson<StickerCraftRequest>,
 ) -> Result<Json<RevisionEnvelope<StickerCraftPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_sticker_craft(&owner, &instance_id, &request)
         .map_err(ApiError::from)?;
@@ -188,15 +188,15 @@ pub async fn stickers_apply(
 ) -> Result<Json<RevisionEnvelope<StickerCraftResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .apply_sticker_craft(&owner, &instance_id, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .apply_sticker_craft(&owner, &instance_id, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "stickers_apply");
     Ok(Json(RevisionEnvelope {
@@ -215,15 +215,14 @@ pub async fn pedigree(
     State(state): State<AppState>,
     Path(instance_id): Path<String>,
 ) -> Result<Json<RevisionEnvelope<PedigreeView>>, ApiError> {
-    let (view, changed, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let (view, changed) = world
-            .refresh_instance_pedigree(&instance_id)
-            .map_err(ApiError::from)?;
-        (view, changed, world.revision, world.world_time_ms)
-    };
+    let ((view, changed), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            world
+                .refresh_instance_pedigree(&instance_id)
+                .map_err(ApiError::from)
+        })
+        .await?;
     if changed {
-        state.persist_world().await?;
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "provenance_activation");
     }
@@ -245,8 +244,8 @@ pub async fn certify_preview(
     ApiJson(request): ApiJson<CertifyRequest>,
 ) -> Result<Json<RevisionEnvelope<CertificationPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_curator_certification(&owner, &request.instance_id)
         .map_err(ApiError::from)?;
@@ -270,15 +269,15 @@ pub async fn certify_execute(
 ) -> Result<Json<RevisionEnvelope<CertificationResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .curator_certify(&owner, &request.instance_id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .curator_certify(&owner, &request.instance_id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "certify_execute");
     Ok(Json(RevisionEnvelope {

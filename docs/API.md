@@ -47,7 +47,19 @@ this file with their own route sections.
   read-only: it never mutates or persists world state, and expired campaigns,
   promos or booms disappear from the projected responses as soon as their
   `ends_at_ms` passes.
-- Mutations return at least `revision` plus their result.
+- Mutations return at least `revision` plus their result. The returned
+  `revision` is the revision actually persisted by the atomic commit/persist
+  step (see **Idempotency, atomicity and optimistic concurrency**).
+- **Idempotency keys (opt-in):** creating mutations on `POST /api/market/orders`,
+  `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem` and
+  `POST /api/vault/checkout` accept an optional `X-Idempotency-Key: <1..=128
+  printable ASCII>` header. Retrying the same request body with the same
+  key/profile/route replays the original HTTP status and JSON body (including
+  its original `revision`) without applying the command again; the cache is
+  persisted atomically with the world snapshot and bounded to 256 entries.
+  Reusing a key with a different body returns `409 idempotency_key_reused`;
+  an invalid header returns `400 invalid_request`. Requests without the
+  header keep the domain-guard retry behavior below.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -113,22 +125,45 @@ this file with their own route sections.
 
 ### Idempotency, atomicity and optimistic concurrency
 
-- **Mutation persistence:** engine operations apply to a cloned/trial state or
-  validate before mutating so failed commands leave balances, inventory,
-  escrow, orders and tape unchanged; HTTP handlers persist the snapshot after
-  each successful mutation and return the new `revision`. Tick-boundary
-  persistence and shutdown recovery are serialized by a save lock; the
-  PostgreSQL snapshot store enforces `stored_revision < new_revision`
-  (optimistic concurrency) and rejects stale writes.
-- **No client-supplied idempotency keys:** duplicate HTTP retries of a
-  creating mutation (order, offer, ad, quest reward, code redemption) are
-  distinct commands unless the domain explicitly guards them. Domain guards
-  are: code redemption per-profile/limit/revoked checks, quest claim/choice
-  once per cycle, armory credits/pass slots and redemption limits, challenge
-  claim once, retire once, league join once, certification once per instance,
-  and collection endpoints that require an existing pending/open state
-  (`offer_not_pending`, `quiet_deal_not_pending`, `order_not_open`,
-  `wanted_ad_closed`, `lot_not_open`).
+- **Atomic mutation persistence:** HTTP mutation handlers call
+  `AppState::commit_mutation` (or `commit_idempotent_mutation`), which holds
+  the commit/save lock, clones the world into a trial, applies the engine
+  operation to the trial, serializes and writes the snapshot to the store,
+  and only then swaps the trial into the in-memory world. If snapshot
+  serialization or `WorldStore::save` fails, the trial is discarded: balances,
+  inventory, escrow, orders, profiles, votes/tape, revision and tick state
+  remain identical to the pre-request snapshot, the response is the structured
+  `500 internal_error`, and `GET /api/ready` reports `503` with
+  `persistence: "failed"` until a later save succeeds. Commands that leave
+  the world byte-identical (for example no-op read marks) skip the store write.
+  Tick-boundary/catch-up/shutdown saves still go through `persist_world`,
+  serialized by the same save lock; the PostgreSQL snapshot store enforces
+  `stored_revision < new_revision` (optimistic concurrency) and rejects stale
+  writes. Concurrent mutations are totally ordered, and each response returns
+  the revision that was actually persisted for that commit.
+- **Client idempotency keys:** supported on `POST /api/market/orders`,
+  `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem`
+  and `POST /api/vault/checkout` via the optional `X-Idempotency-Key` header
+  (1–128 printable ASCII). Successful responses are cached in the persisted
+  `World.idempotency` table (bounded to 256 entries, oldest evicted, keyed by
+  profile + route scope + key) inside the same atomic snapshot save. A retry
+  with the same key/profile/route and identical request body returns the
+  original status/body verbatim, even if the underlying domain state would
+  now reject a fresh command (for example an exhausted voucher code), without
+  mutating or broadcasting again. Reusing the key with a different request
+  body returns `409 idempotency_key_reused`; an invalid/empty/overlong key
+  returns `400 invalid_request`. A failed save never caches a response, so
+  retrying the same key after a persistence failure executes the command
+  once. Other mutating endpoints do not yet accept keys (follow-up rollout).
+- **Retries without a key:** duplicate HTTP retries of other creating
+  mutations (basket legs, quest rewards, armory redemptions, predictions,
+  etc.) are distinct commands unless the domain explicitly guards them.
+  Domain guards are: code redemption per-profile/limit/revoked checks, quest
+  claim/choice once per cycle, armory credits/pass slots and redemption
+  limits, challenge claim once, retire once, league join once, certification
+  once per instance, and collection endpoints that require an existing
+  pending/open state (`offer_not_pending`, `quiet_deal_not_pending`,
+  `order_not_open`, `wanted_ad_closed`, `lot_not_open`).
 - **Atomicity inside a command:** Market order placement matches/fills and
   rests escrow atomically; Vault checkout revalidates all lines and returns
   `409 vault_checkout_conflict` with `changed_lines`/`new_total_cents` without
@@ -436,7 +471,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -2987,7 +3022,10 @@ read via `GET /api/offline-report`.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
   `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
   embedded and run at startup. Saves are serialized and use an optimistic
-  revision check (`WHERE world_state.revision < EXCLUDED.revision`). Startup
+  revision check (`WHERE world_state.revision < EXCLUDED.revision`).
+  Mutations persist the trial snapshot before swapping in-memory state (see
+  **Idempotency, atomicity and optimistic concurrency**); background tick/idle
+  saves use the same lock and fingerprint bump path. Startup
   loads the snapshot, rejects a newer `schema_version`, recovers any persisted
   active session by clearing it and catching up elapsed real time offline at
   x1, and saves an initialized world when no row exists. A configured but

@@ -51,22 +51,17 @@ async fn put_note(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (annotation, revision, world_time_ms, changed) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let before = world.revision;
-        let annotation = world
-            .upsert_trade_journal_note(&owner, &entry_id, &request, now)
-            .map_err(ApiError::from)?;
-        (
-            annotation,
-            world.revision,
-            world.world_time_ms,
-            world.revision != before,
-        )
-    };
+    let ((annotation, changed), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let before = world.revision;
+            let annotation = world
+                .upsert_trade_journal_note(&owner, &entry_id, &request, now)
+                .map_err(ApiError::from)?;
+            Ok((annotation, world.revision != before))
+        })
+        .await?;
     if changed {
-        state.persist_world().await?;
         broadcast_change(&state, "trade_journal_updated").await;
     }
     Ok(Json(json!({
@@ -82,16 +77,15 @@ async fn delete_note(
     Path(entry_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (removed, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let removed = world
-            .remove_trade_journal_note(&owner, &entry_id)
-            .map_err(ApiError::from)?;
-        (removed, world.revision, world.world_time_ms)
-    };
+    let (removed, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .remove_trade_journal_note(&owner, &entry_id)
+                .map_err(ApiError::from)
+        })
+        .await?;
     if removed {
-        state.persist_world().await?;
         broadcast_change(&state, "trade_journal_removed").await;
     }
     Ok(Json(json!({

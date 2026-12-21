@@ -80,7 +80,8 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 `WorldRules`, profiles, active session and speed, ledger, operator codes,
 contact definitions, bots, market, Vault, tape, inventory, MIB, venues,
 progression, world events, leagues, predictions, credit, office, offline
-reports, catch-up progress and catalog index. Snapshots use serde defaults so
+reports, catch-up progress, bounded idempotency-response cache and catalog
+index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
 anchors and content-derived definitions.
 
@@ -114,11 +115,23 @@ Snapshot save/load and tick performance are measured in release mode by
    `join_league`, `advance_ticks`). Engine operations validate before/trial
    mutation so failures leave state untouched; successes return typed views or
    summaries.
-4. The handler calls `AppState::persist_world()` (serialized by `save_lock` and
-   optimistic revision check), updates the last-saved revision/fingerprint and
-   broadcasts a public SSE event (`revision`/`session`/`notification`/`tick` or
-   catch-up events; quiet/private values never broadcast). Mutations return at
-   least `revision` plus their result; lists return `{ items, total, ... }`.
+4. Mutation handlers call `AppState::commit_mutation` (or
+   `commit_idempotent_mutation` for the five idempotency-key endpoints): under
+   the `save_lock` and world mutex it clones the world into a trial, runs the
+   command on the trial, serializes and saves the snapshot with the optimistic
+   revision check, and only after a successful store write swaps the trial into
+   memory and updates the last-saved revision/fingerprint. A failed save
+   discards the trial and returns `500 internal_error`, leaving the in-memory
+   world identical and flipping `GET /api/ready` to 503 until a save succeeds;
+   the returned `revision` is the persisted revision. Supported idempotent
+   endpoints also store a bounded response cache in `World.idempotency` inside
+   the same snapshot (replays return the original body without mutating;
+   `409 idempotency_key_reused` on a different body). Background tick/idle/
+   catch-up saves use `AppState::persist_world()` with the same lock and
+   fingerprint bump path. Handlers then broadcast a public SSE event
+   (`revision`/`session`/`notification`/`tick` or catch-up events; quiet/private
+   values never broadcast). Mutations return at least `revision` plus their
+   result; lists return `{ items, total, ... }`.
 5. Read models (`views.rs`, domain view modules in engine) compute derived
    summaries (net worth, balances, summaries, catalog joins) without mutating
    world state. Cleanup Batch A adds public catalog facets/top movers

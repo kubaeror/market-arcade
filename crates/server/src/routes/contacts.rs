@@ -317,26 +317,26 @@ async fn mark_message_read(
         )
     })?;
     let claims = mutation_claims(&state, &headers)?;
-    let (marked, contact, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let marked = engine::progression::contacts::mark_contact_message_read(
-            &mut world, &owner, contact_id, message_id,
-        )
-        .map_err(ApiError::from)?;
-        let definition = world
-            .contacts
-            .get(&contact_id)
-            .cloned()
-            .ok_or_else(ApiError::not_found)?;
-        let contact = build_contact_view(&state, &world, &definition, Some(&owner));
-        if marked {
-            world.revision = world.revision.saturating_add(1);
-        }
-        (marked, contact, world.revision, world.world_time_ms)
-    };
+    let ((marked, contact), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let marked = engine::progression::contacts::mark_contact_message_read(
+                world, &owner, contact_id, message_id,
+            )
+            .map_err(ApiError::from)?;
+            let definition = world
+                .contacts
+                .get(&contact_id)
+                .cloned()
+                .ok_or_else(ApiError::not_found)?;
+            let contact = build_contact_view(&state, world, &definition, Some(&owner));
+            if marked {
+                world.revision = world.revision.saturating_add(1);
+            }
+            Ok((marked, contact))
+        })
+        .await?;
     if marked {
-        state.persist_world().await?;
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "contact_message_read");
     }
