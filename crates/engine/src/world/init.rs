@@ -532,8 +532,30 @@ impl World {
         if self.rules.predictions == PredictionsConfig::default() {
             self.rules.predictions = config.predictions.clone();
         }
-        if self.catalog.skus.is_empty() {
+        // Snapshots persist the compact CatalogIndex. When the server's catalog
+        // has grown (e.g. the expanded 4,108-SKU catalog), rebuild the derived
+        // index and add missing market seeds so legacy worlds can read/quote new
+        // SKUs instead of returning `sku_not_found`. Existing market state and
+        // prices are preserved; the content-keyed Trade Desk backfill below
+        // adds missing positions while keeping existing unique showcases.
+        let catalog_changed = self.catalog.skus.len() != catalog.skus.len()
+            || self.catalog.bases.len() != catalog.base_items.len()
+            || catalog
+                .skus
+                .iter()
+                .any(|sku| !self.catalog.skus.contains_key(&sku.id))
+            || catalog
+                .base_items
+                .iter()
+                .any(|base| !self.catalog.bases.contains_key(&base.id));
+        if catalog_changed || self.catalog.skus.is_empty() {
             self.catalog = CatalogIndex::from_catalog(catalog);
+            self.catalog_version.clone_from(&catalog.catalog_version);
+            let seed_meta = MarketState::from_catalog(catalog).seeds;
+            for (sku, seed) in seed_meta {
+                self.market.seeds.entry(sku).or_insert(seed);
+            }
+            self.venue_accounts.trade_desk_assortment_seeded = false;
         }
         self.catalog.backfill_display_metadata(catalog);
         for difficulty in Difficulty::ALL {
