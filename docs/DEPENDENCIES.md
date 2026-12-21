@@ -207,7 +207,9 @@ Behavior:
 - **Pull requests:** builds all images with push disabled (validation only).
 - **Push to `main`:** builds and pushes to GHCR with branch tag `main`, `latest`
   on the default branch, `sha-<short>`, and semver tags for `v*` tags.
-- **`workflow_dispatch`:** builds/pushes on demand from the selected ref.
+- **`workflow_dispatch`:** builds/pushes on demand from the selected ref;
+  non-default branches produce `sha-*` (plus `latest` when dispatched on the
+  default branch), while branch-name tags come from branch pushes.
 - Uses `docker/setup-buildx-action`, `docker/login-action` (GHCR with
   `GITHUB_TOKEN` via `packages: write` permission), `docker/metadata-action`
   and `docker/build-push-action` with GitHub Actions cache (`type=gha`, one
@@ -215,17 +217,18 @@ Behavior:
 
 ### How Coolify can consume GHCR images
 
-The existing Coolify production resource builds from the repository checkout
-(`compose.coolify.yaml`); that is intentionally unchanged. To consume the
-prebuilt images, the controller can set each compose service's `image:` to the
-matching GHCR tag (e.g. `ghcr.io/kubaeror/market-arcade-api:main`,
-`...-web:main`, `...-db:main`) while keeping the existing build contexts as a
-fallback. GHCR packages are private by default: either add registry credentials
-for `ghcr.io` in Coolify (a PAT with `read:packages` or a GitHub App token) or
-make the three packages public if the host is appropriately restricted.
-Pin production to a semver tag or `sha-*` digest rather than `latest` for
-rollback clarity. Keep `compose.coolify.yaml` unchanged until the controller
-performs and verifies the switch.
+For the legacy single-resource Coolify Compose deployment, set each service's
+`image:` in `compose.coolify.yaml` to the matching GHCR tag (e.g.
+`ghcr.io/kubaeror/market-arcade-api:main`, `...-web:main`, `...-db:main`)
+while keeping build contexts as fallback. For the split standalone Coolify
+resources (`vault730-api`, `vault730-web`, `vault730-db`), change each
+application's build pack to Docker Image pointing at the matching GHCR tag
+(and pin the database resource image), as documented in `docs/DEPLOY.md` once
+the split-deploy PR is merged. GHCR packages are private by default: either
+add registry credentials for `ghcr.io` in Coolify (a PAT with `read:packages`
+or a GitHub App token) or make the three packages public if the host is
+appropriately restricted. Pin production to a semver tag or `sha-*` digest
+rather than `latest` for rollback clarity.
 
 ## Commands
 
@@ -292,3 +295,9 @@ The audit run verified the following locally:
 - **First image workflow run:** Docker actions `@v4`/`@v6`/`@v7` are current
   stable majors but should be watched on the first GitHub Actions run (the local
   audit validates YAML only).
+- **Audit H-5/H-7 follow-ups (separate CI/security PR):** pin container image
+  digests and GitHub Actions by SHA, make Caddy `go get` pins reproducible
+  (remove `@latest`), add `cargo audit` / `npm audit` / image vulnerability
+  scans / SBOM, add a CI PostgreSQL service running
+  `persistence/tests/postgres_store.rs`, add built-image smoke tests, and add
+  Dependabot/Renovate. See `docs/AUDIT-2026-12-22-PLAN.md` (P0-4).

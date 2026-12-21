@@ -430,15 +430,19 @@ builds the three Dockerfiles and, on pushes to `main`, `v*` tags and
 - `ghcr.io/<owner>/<repo>-db` (`db/Dockerfile`)
 
 Pull requests build all three images without pushing. Tags include `latest`
-(default branch), the branch name, `sha-<short>` and semver tags from `v*`
-releases. GHCR packages are private by default: to let Coolify pull them, add
-registry credentials for `ghcr.io` in Coolify (a token with `read:packages`) or
-make the packages public on a suitably restricted host. To consume them, the
-controller can replace each service's `build:` block in `compose.coolify.yaml`
-with the matching `image:` pinned to a semver or `sha-*` tag (keeping the
-existing build contexts as fallback). This repository's production compose
-file still builds from source; no Coolify change is made here. See
-[`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for the full action/base-image audit.
+(default branch), `main`/branch tags on branch pushes, `sha-<short>` and
+semver tags from `v*` releases (`workflow_dispatch` on a non-default branch
+produces `sha-*`; on the default branch it also updates `latest`). GHCR
+packages are private by default: to let Coolify pull them, add registry
+credentials for `ghcr.io` in Coolify (a token with `read:packages`) or make the
+packages public on a suitably restricted host. For the legacy
+`compose.coolify.yaml` deployment, replace each service's `build:` block with
+the matching `image:` pinned to a semver or `sha-*` tag (keeping build contexts
+as fallback). For the split Coolify resources, switch each standalone
+application's build pack to Docker Image instead (see split-deploy docs); this
+repository's compose file still builds from source and no Coolify change is
+made here. See [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for the full
+action/base-image audit.
 
 ## Local production-like check (optional)
 
