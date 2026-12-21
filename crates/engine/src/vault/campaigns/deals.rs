@@ -1,6 +1,8 @@
 //! CS.MONEY-style deals rows/sections built from real discounted Vault stock.
 //! Scans each SKU with a single market quote (no redundant quote calls).
 
+use std::fmt::Write as _;
+
 use std::collections::BTreeMap;
 
 use crate::error::WorldError;
@@ -146,9 +148,9 @@ impl World {
             let total = items.len();
             let mut link = format!("/vault?promo_only=true&sort={sort}");
             if let Some(category_id) = &category {
-                link.push_str(&format!("&category={category_id}"));
+                let _ = write!(link, "&category={category_id}");
             } else if !categories.is_empty() {
-                link.push_str(&format!("&categories={}", categories.join(",")));
+                let _ = write!(link, "&categories={}", categories.join(","));
             }
             DealSectionView {
                 id: id.to_string(),
