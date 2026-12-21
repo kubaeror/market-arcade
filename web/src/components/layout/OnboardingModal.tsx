@@ -52,7 +52,7 @@ export function OnboardingModal({
             <div>
               <p className="micro-label text-lavender-dim">Welcome to VAULT730</p>
               <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">
-                {profileName}, the world is already <span className="text-gradient-cyan">live</span>.
+                {profileName}, the world is already <span className="text-gradient-brand">live</span>.
               </h2>
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-text2">
                 Trade real CS2 skins against a real order book, shop the VAULT730 storefront and

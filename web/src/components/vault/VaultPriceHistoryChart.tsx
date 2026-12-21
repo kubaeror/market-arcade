@@ -144,7 +144,7 @@ export function VaultPriceHistoryChart({
           Steam ref {formatUsd(referencePriceCents)}
         </text>
 
-        <path d={fvmPath} fill="none" stroke="#98a2b3" strokeWidth="1.3" strokeDasharray="3 4" opacity="0.75" />
+        <path d={fvmPath} fill="none" stroke="#adaabb" strokeWidth="1.3" strokeDasharray="3 4" opacity="0.75" />
         {buybackPath && (
           <path d={buybackPath} fill="none" stroke="#806cf5" strokeWidth="1.4" strokeDasharray="2 3" opacity="0.85" />
         )}
@@ -195,13 +195,13 @@ export function VaultPriceHistoryChart({
           <span className="h-0.5 w-4 rounded bg-[#b7a7ff]" aria-hidden /> Vault sale
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded bg-lavender" aria-hidden /> Buyback
+          <span className="h-0.5 w-4 rounded bg-purple" aria-hidden /> Buyback
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-0.5 w-4 rounded bg-text2" aria-hidden /> FVM
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded bg-purple" aria-hidden /> Steam reference
+          <span className="h-0.5 w-4 rounded bg-lavender" aria-hidden /> Steam reference
         </span>
         {hoveredPoint ? (
           <span className="num ml-auto flex flex-wrap gap-x-3 text-text2">
