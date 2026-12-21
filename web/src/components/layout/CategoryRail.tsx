@@ -57,10 +57,12 @@ export function CategoryRail({
   const go = (next: { category?: string; sale?: boolean }) => {
     const nextParams = new URLSearchParams(location.search)
     nextParams.delete('category')
+    nextParams.delete('categories')
     nextParams.delete('only_discounted')
     nextParams.delete('only_sale')
     nextParams.delete('promo_only')
     nextParams.delete('campaign')
+    nextParams.delete('campaign_applied')
     nextParams.delete('page')
     if (next.category) {
       nextParams.set('category', next.category)
