@@ -352,11 +352,13 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/session/select` | public | `routes::session::select_session` |
 | `GET` | `/api/tape` | public | `tape::tape` |
 | `POST` | `/api/test/armory` | TEST_HELPERS=1 | `grant_armory_credits_route` |
+| `POST` | `/api/test/campaign` | TEST_HELPERS=1 | `set_campaign` |
 | `POST` | `/api/test/contacts` | TEST_HELPERS=1 | `set_contact` |
 | `POST` | `/api/test/events` | TEST_HELPERS=1 | `set_events` |
 | `POST` | `/api/test/fast-forward` | TEST_HELPERS=1 | `fast_forward` |
 | `POST` | `/api/test/funds` | TEST_HELPERS=1 | `grant_funds` |
 | `POST` | `/api/test/items` | TEST_HELPERS=1 | `grant_items` |
+| `POST` | `/api/test/quests` | TEST_HELPERS=1 | `set_quest_state` |
 | `GET` | `/api/test/status` | TEST_HELPERS=1 | `test_status` |
 | `POST` | `/api/test/ticks` | TEST_HELPERS=1 | `advance_ticks` |
 | `POST` | `/api/tradeups/execute` | session cookie | `tradeups_execute` |
@@ -2537,6 +2539,25 @@ sorted/deduplicated.
 No auth. Grants Armory credits to a profile (through the normal credit reward
 path). Body: `{ profile_id, credits }` (1..=10 000). Returns `{ revision,
 profile_id, credits }`.
+
+### `POST /api/test/campaign`
+
+No auth. Marks every shared (non-path) campaign quest in chapters
+`1..=chapter` as claimed for a non-retired profile, advancing campaign
+progress without replaying the full chapter chain (used by E2E tests for Path
+declaration/switching and later-chapter quest choices). Body: `{ profile_id,
+chapter }` (`chapter` 1–16). Returns `{ revision, world_time_ms, profile_id,
+current_chapter, current_act, completed_chapters, paths_unlocked,
+legacy_unlocked }`.
+
+### `POST /api/test/quests`
+
+No auth. Sets a single quest record's lifecycle status for a non-retired
+profile without mutating balances or rewards (used by E2E tests for claim and
+choice flows). Body: `{ profile_id, quest_id, status }` where `status` is
+`available`, `active`, `completed` or `choice_required`. Returns `{ revision,
+world_time_ms, profile_id, quest_id, status, current_chapter, paths_unlocked
+}`. Unknown quest → `404 quest_not_found`.
 
 ### `POST /api/test/fast-forward`
 

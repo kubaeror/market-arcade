@@ -16,6 +16,8 @@ use domain::enums::{ContactId, LockKind};
 use engine::codes::NewCode;
 use engine::contacts::ContactTrustState;
 use engine::progression::contacts::{contact_trust_threshold, unlock_contact};
+use engine::progression::paths::{CAMPAIGN_LAST_CHAPTER, campaign_progress};
+use engine::progression::state::QuestStatus;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -39,6 +41,8 @@ pub fn router() -> Router<AppState> {
         .route("/test/contacts", post(set_contact))
         .route("/test/events", post(set_events))
         .route("/test/armory", post(grant_armory_credits_route))
+        .route("/test/campaign", post(set_campaign))
+        .route("/test/quests", post(set_quest_state))
         .route("/test/fast-forward", post(fast_forward))
         .route("/test/status", get(test_status))
 }
@@ -481,6 +485,174 @@ async fn grant_armory_credits_route(
         "revision": revision,
         "profile_id": request.profile_id,
         "credits": credits,
+    })))
+}
+
+/// Body for `POST /api/test/campaign`.
+#[derive(Debug, Deserialize)]
+pub struct SetCampaignRequest {
+    /// Target profile id.
+    pub profile_id: String,
+    /// Mark shared campaign quests in chapters `1..=chapter` as claimed.
+    pub chapter: u8,
+}
+
+async fn set_campaign(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<SetCampaignRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    ensure_enabled(&state)?;
+    if !(1..=CAMPAIGN_LAST_CHAPTER).contains(&request.chapter) {
+        return Err(ApiError::bad_request(
+            "invalid_chapter",
+            format!("chapter must be between 1 and {CAMPAIGN_LAST_CHAPTER}"),
+        ));
+    }
+    let (campaign, world_time_ms) = {
+        let mut world = state.world.lock().await;
+        require_profile(&world, &request.profile_id)?;
+        let quest_ids: Vec<String> = world
+            .progression
+            .content
+            .quests
+            .values()
+            .filter(|quest| {
+                quest.category == "campaign"
+                    && quest.path.is_none()
+                    && quest
+                        .chapter
+                        .is_some_and(|chapter| chapter <= request.chapter)
+            })
+            .map(|quest| quest.id.clone())
+            .collect();
+        if quest_ids.is_empty() {
+            return Err(ApiError::bad_request(
+                "invalid_chapter",
+                "no shared campaign quests exist for that chapter",
+            ));
+        }
+        let world_time_ms = world.world_time_ms;
+        let progression = world
+            .ensure_progression_mut(&request.profile_id)
+            .map_err(ApiError::from)?;
+        for quest_id in quest_ids {
+            let record = progression.quests.entry(quest_id).or_default();
+            record.status = QuestStatus::Claimed;
+            record.objectives_done = true;
+            record.completed_at_ms.get_or_insert(world_time_ms);
+            record.claimed_at_ms.get_or_insert(world_time_ms);
+        }
+        world.revision = world.revision.saturating_add(1);
+        (
+            campaign_progress(&world, &request.profile_id),
+            world_time_ms,
+        )
+    };
+    let revision = state.persist_world().await?;
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision,
+        "reason": "test_campaign",
+        "profile_id": request.profile_id,
+    }));
+    Ok(Json(json!({
+        "revision": revision,
+        "world_time_ms": world_time_ms,
+        "profile_id": request.profile_id,
+        "current_chapter": campaign.current_chapter,
+        "current_act": campaign.current_act,
+        "completed_chapters": campaign.completed_chapters,
+        "paths_unlocked": campaign.paths_unlocked,
+        "legacy_unlocked": campaign.legacy_unlocked,
+    })))
+}
+
+/// Body for `POST /api/test/quests`.
+#[derive(Debug, Deserialize)]
+pub struct SetQuestStateRequest {
+    /// Target profile id.
+    pub profile_id: String,
+    /// Quest id from the content pack.
+    pub quest_id: String,
+    /// Desired record status: `available`, `active`, `completed` or `choice_required`.
+    pub status: String,
+}
+
+async fn set_quest_state(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<SetQuestStateRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    ensure_enabled(&state)?;
+    let status = match request.status.as_str() {
+        "available" => QuestStatus::Available,
+        "active" => QuestStatus::Active,
+        "completed" => QuestStatus::Completed,
+        "choice_required" => QuestStatus::ChoiceRequired,
+        _ => {
+            return Err(ApiError::bad_request(
+                "invalid_quest_status",
+                "status must be available, active, completed or choice_required",
+            ));
+        }
+    };
+    let (world_time_ms, campaign) = {
+        let mut world = state.world.lock().await;
+        require_profile(&world, &request.profile_id)?;
+        if !world
+            .progression
+            .content
+            .quests
+            .contains_key(&request.quest_id)
+        {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "quest_not_found",
+                "Quest not found",
+            ));
+        }
+        let world_time_ms = world.world_time_ms;
+        let progression = world
+            .ensure_progression_mut(&request.profile_id)
+            .map_err(ApiError::from)?;
+        let record = progression
+            .quests
+            .entry(request.quest_id.clone())
+            .or_default();
+        record.status = status;
+        let done = matches!(status, QuestStatus::Completed | QuestStatus::ChoiceRequired);
+        record.objectives_done = done;
+        match status {
+            QuestStatus::Completed | QuestStatus::ChoiceRequired => {
+                record.completed_at_ms.get_or_insert(world_time_ms);
+            }
+            QuestStatus::Active => {
+                record.accepted_at_ms.get_or_insert(world_time_ms);
+                record.completed_at_ms = None;
+                record.claimed_at_ms = None;
+            }
+            _ => {}
+        }
+        world.revision = world.revision.saturating_add(1);
+        (
+            world_time_ms,
+            campaign_progress(&world, &request.profile_id),
+        )
+    };
+    let revision = state.persist_world().await?;
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision,
+        "reason": "test_quest_state",
+        "profile_id": request.profile_id,
+    }));
+    Ok(Json(json!({
+        "revision": revision,
+        "world_time_ms": world_time_ms,
+        "profile_id": request.profile_id,
+        "quest_id": request.quest_id,
+        "status": request.status,
+        "current_chapter": campaign.current_chapter,
+        "paths_unlocked": campaign.paths_unlocked,
     })))
 }
 
