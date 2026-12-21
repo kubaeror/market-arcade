@@ -208,6 +208,7 @@ fn promo_overhang_persists_and_cools_linearly() {
     let desired = world.sku_fvm_cents(sku).max(1).saturating_mul(2);
     // Exhausted early: cooling starts at consumption time.
     let promo = create_promo(&mut world, sku, 6_000, 1, 2);
+    let original_end = promo.end_at_ms;
     let expected_sale = engine::vault::pricing::round_bps(reference, 4_000).max(1);
     assert_eq!(
         world.promo_aware_max_buy_price_at(sku, desired, world.world_time_ms),
@@ -215,6 +216,16 @@ fn promo_overhang_persists_and_cools_linearly() {
     );
     world.consume_vault_promo(&promo.id, 1);
     let overhang_start = world.world_time_ms;
+    let exhausted_promo = world
+        .vault
+        .promos
+        .iter()
+        .find(|p| p.id == promo.id)
+        .expect("exhausted promo");
+    assert!(
+        exhausted_promo.end_at_ms <= overhang_start,
+        "early exhaustion must clamp the promo record end"
+    );
     assert_eq!(
         world.promo_aware_max_buy_price_at(sku, desired, overhang_start),
         desired.min(expected_sale),
@@ -233,6 +244,18 @@ fn promo_overhang_persists_and_cools_linearly() {
         world.promo_aware_max_buy_price_at(sku, desired, overhang_start + 200_000),
         desired,
         "after cooling window normal bot caps resume"
+    );
+    assert_eq!(
+        world.promo_aware_max_buy_price_at(sku, desired, original_end + 1),
+        desired,
+        "early exhaustion must not restart cooling at the original promo end"
+    );
+    let mut synced = world.clone();
+    synced.sync_promo_overhangs_tick(original_end + 1);
+    assert_eq!(
+        synced.promo_aware_max_buy_price_at(sku, desired, original_end + 2),
+        desired,
+        "tick sync must not resurrect a cooling window at the original end"
     );
     // Persisted serde-default state survives snapshot decode.
     let overhang = world
@@ -383,7 +406,6 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
     )
     .unwrap_or(1);
     let otc_promo_cap = world.promo_aware_max_buy_price(sku, world.sku_fvm_cents(sku).max(1));
-    let vault_before_otc = world.profile(&alice).expect("profile").balances.vault_cents;
     let quote = world
         .quote_otc(
             &alice,
@@ -403,6 +425,71 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
         otc_promo_cap
     );
     assert!(quote.unit_price_cents <= sale);
+    assert!(
+        quote.max_unit_price_cents <= sale,
+        "negotiated OTC sell band max {} must be <= promo sale {}",
+        quote.max_unit_price_cents,
+        sale
+    );
+    assert!(quote.min_unit_price_cents <= quote.max_unit_price_cents);
+    // Negotiating up to the top of the band must still respect the cap.
+    let negotiated = world
+        .quote_otc(
+            &alice,
+            &OtcQuoteRequest {
+                desk: "liquidity".to_string(),
+                side: "sell".to_string(),
+                sku: sku.to_string(),
+                qty: min_qty,
+                unit_price_cents: Some(quote.max_unit_price_cents),
+            },
+        )
+        .expect("negotiated otc quote");
+    assert!(
+        negotiated.unit_price_cents <= sale,
+        "negotiated OTC unit price {} must be <= promo sale {}",
+        negotiated.unit_price_cents,
+        sale
+    );
+    if negotiated.executable {
+        let vault_before_negotiated = world.profile(&alice).expect("profile").balances.vault_cents;
+        world
+            .execute_otc(
+                &alice,
+                &OtcQuoteRequest {
+                    desk: "liquidity".to_string(),
+                    side: "sell".to_string(),
+                    sku: sku.to_string(),
+                    qty: min_qty,
+                    unit_price_cents: Some(quote.max_unit_price_cents),
+                },
+                world.world_time_ms,
+            )
+            .expect("negotiated otc execute");
+        let negotiated_delta = world
+            .profile(&alice)
+            .expect("profile")
+            .balances
+            .vault_cents
+            .saturating_sub(vault_before_negotiated);
+        assert!(
+            negotiated_delta <= sale.saturating_mul(i64::try_from(min_qty).unwrap_or(1)),
+            "negotiated OTC promo resale must not beat cost: delta {negotiated_delta}"
+        );
+    }
+    let quote = world
+        .quote_otc(
+            &alice,
+            &OtcQuoteRequest {
+                desk: "liquidity".to_string(),
+                side: "sell".to_string(),
+                sku: sku.to_string(),
+                qty: min_qty,
+                unit_price_cents: None,
+            },
+        )
+        .expect("otc quote after negotiated");
+    let vault_before_otc = world.profile(&alice).expect("profile").balances.vault_cents;
     if quote.executable {
         world
             .execute_otc(

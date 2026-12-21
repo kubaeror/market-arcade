@@ -444,10 +444,15 @@ impl World {
     fn cancel_overpriced_bot_quotes_for_promos(&mut self, now_ms: i64) {
         let mut caps = BTreeMap::new();
         for sku in self.promo_affected_skus(now_ms) {
-            let desired = self
+            let reference = self
                 .market
                 .state_or_seed(&sku)
                 .map_or(1, |state| state.reference_price_cents.max(1));
+            let fvm = self.sku_fvm_cents(&sku).max(1);
+            // Wanted collectors may bid up to ~116-120% of FVM; using the
+            // highest channel desired value keeps the sweep from cancelling
+            // ads the channel helper itself would allow during cooling.
+            let desired = reference.max(crate::valuation::mul_div_sat(fvm, 12_000, 10_000));
             let cap = self
                 .promo_aware_max_buy_price_at(&sku, desired, now_ms)
                 .max(1);

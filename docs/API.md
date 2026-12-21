@@ -1946,13 +1946,17 @@ include viewer-scoped fields.
   (`promo_aware_max_buy_price_at`) caps every bot/venue buy price paid to a
   user: Market bids/takes/market-maker asks, Wanted ads, all Lot House bot
   channels (BundleBuyNow, auction buy-now/bids, liquidation bids/buy-now,
-  component-wise for multi-item lots), OTC desk bids when the user sells, Quiet
-  counterparty Bid indications/general-deal valuations, and Exchange partner
-  valuations of received items. While a promo is active the cap is the promo
-  sale quote; after expiry or early exhaustion a persisted per-SKU
-  `promo_overhangs` entry (serde default) ramps the cap linearly from the
-  promo sale price back to the normal channel cap over
-  `promos.promo_overhang_ms` (default 2 game days). Market-maker ask is capped
+  component-wise for multi-item lots), OTC desk bids and negotiated sell band
+  (`max_unit_price_cents` is capped at the promo-aware bid) when the user
+  sells, Quiet counterparty Bid indications/general-deal valuations, and
+  Exchange partner valuations of received items. While a promo is active the
+  cap is the promo sale quote; after expiry or early exhaustion a persisted
+  per-SKU `promo_overhangs` entry (serde default, authoritative over promo
+  history) ramps the cap linearly from the promo sale price back to the normal
+  channel cap over `promos.promo_overhang_ms` (default 2 game days). Early
+  exhaustion clamps the promo record's effective `end_at_ms` so cooling starts
+  at exhaustion and never re-triggers at the original end timestamp.
+  Market-maker ask is capped
   consistently with the bid so promo SKU spreads stay narrow, and over-cap bot
   quotes/wanted ads are cancelled on activation and refreshed on the next tick.
   Every promo still obeys the R14 buyback guard and `promo_purchase` marker.
@@ -3026,7 +3030,10 @@ Two trust-gated block desks: `liquidity` (Mara Voss, settles in **Market
 Balance**) and `whale` (Viktor Orlov, settles in **Vault Balance**). Desk
 quotes are mid ± half-spread (liquidity 50 bps base, whale 75 bps, +10 bps per
 unit capped 200 bps), where mid is book mid or FVM. Execution accepts a
-negotiated `unit_price_cents` within ±500 bps of the desk quote. Fee bps is
+negotiated `unit_price_cents` within ±500 bps of the desk quote; on sells the
+upper band edge (`max_unit_price_cents`) is additionally capped at the
+promo-aware bot max buy price so promo stock cannot bypass the floor via
+negotiation. Fee bps is
 read from the contact perk chain (`commission_bps`, clamped to configured OTC
 range; Mara L3 250 / L4 175 / L5 100, Viktor L4 200 / L5 100, fallback
 midpoint 300 at L3). Min ticket = perk `min_volume_cents` (Mara $200, Viktor

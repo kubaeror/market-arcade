@@ -195,21 +195,30 @@ and no guaranteed buyback profit after the promo purchase.
   paying users: Market bids/takes and market-maker bid+ask (both capped
   consistently, measured spread 9 bps on the harness promo SKU), Wanted ads,
   BundleBuyNow/auction/liquidation lots (component-wise for multi-item lots),
-  OTC desk bids when the user sells, Quiet counterparty Bid/general-deal
+  OTC desk bids and the negotiated sell band (`min_unit_price_cents..=
+  max_unit_price_cents` is capped at the promo-aware bid, so negotiating to
+  the top of the band cannot bypass it), Quiet counterparty Bid/general-deal
   valuations, and Exchange partner receipts. After promo expiry or early
   exhaustion a persisted per-SKU `promo_overhangs` window (`promo_overhang_ms`
   default 2d) ramps the cap linearly from the promo sale back to normal;
-  over-cap bot quotes/ads are cancelled on activation and each tick. Legacy
-  hydration defers cancellations/refunds to the first tick. Market flipping of
-  promo items remains possible as gameplay, but bots do not pay above the
+  early exhaustion clamps the promo record end so cooling starts immediately
+  and never re-triggers at the original end timestamp (the persisted map is
+  authoritative; promo history is a legacy fallback only). Over-cap bot
+  quotes/ads are cancelled on activation and each tick. Legacy hydration
+  defers cancellations/refunds to the first tick. Market flipping of promo
+  items remains possible as gameplay, but bots do not pay above the
   active/cooling cap and the harness promo-loop probe is negative in both the
   active window (-124¢) and immediately after expiry (-126¢), best net -36¢
   including buyback, with 0 bot quotes above promo/cooling caps. Engine tests
-  cover active/expired Market, Wanted, BundleBuyNow (single/multi-item),
-  auction bids, liquidation bids, OTC, Quiet Bid, Exchange valuation and the
-  linear persisted cooling formula; R14 buyback guard and promo-purchase marker
-  (including across locker moves) remain enforced; promo checkout and campaign
-  stock depletion are covered by engine/server tests.
+  cover active/expired Market, OTC (quoted and negotiated top-of-band), Quiet
+  Bid, Wanted (active plus configured-long post-expiry probe), and active
+  BundleBuyNow (single/multi-item), auction bids, liquidation bids and
+  Exchange valuation, plus the linear persisted cooling formula and the
+  early-exhaustion original-end regression; R14 buyback guard and
+  promo-purchase marker (including across locker moves) remain enforced;
+  promo checkout and campaign stock depletion are covered by engine/server
+  tests. Lot House and Exchange post-expiry cooling are not separately
+  exercised yet (they share the same helper; active-window caps are tested).
 - **Booms.** Sticker/capsule/case/knife booms climb gradually (+20–80%
   reference/FVM, strong meta/demand, bot volume and public tape), force their
   tied promo campaign live, and unwind naturally: growth shocks stop at 60%,
