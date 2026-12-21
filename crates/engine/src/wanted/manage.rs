@@ -97,6 +97,55 @@ impl crate::world::World {
         }
     }
 
+    /// Bulk promo tick sweep: cancels every open bot wanted ad whose SKU cap
+    /// is exceeded, scanning the ad map once for all affected SKUs.
+    pub(crate) fn cancel_bot_wanted_ads_above_caps(
+        &mut self,
+        caps: &std::collections::BTreeMap<String, i64>,
+        now_ms: i64,
+    ) {
+        if caps.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = self
+            .wanted
+            .ads
+            .values()
+            .filter(|ad| {
+                ad.status == WantedStatus::Open
+                    && ad.poster_kind == "bot"
+                    && ad
+                        .criteria
+                        .sku
+                        .as_deref()
+                        .and_then(|sku| caps.get(sku))
+                        .is_some_and(|cap| ad.price_per_unit_cents > *cap)
+            })
+            .map(|ad| ad.id.clone())
+            .collect();
+        for id in ids {
+            let Some(ad) = self.wanted.ads.get(&id).cloned() else {
+                continue;
+            };
+            let refund = ad.escrow_remaining_cents;
+            if refund > 0 {
+                self.credit_venue_wallet(
+                    &ad.poster_id,
+                    Wallet::Vault,
+                    refund,
+                    LedgerKind::WantedSettlement,
+                    Some(ad.id.clone()),
+                    "Wanted ad cancelled for Vault promo",
+                    now_ms,
+                );
+            }
+            if let Some(stored) = self.wanted.ads.get_mut(&id) {
+                stored.escrow_remaining_cents = 0;
+                stored.status = WantedStatus::Cancelled;
+            }
+        }
+    }
+
     /// Tick hook: expires open ads and refunds remaining escrow.
     pub(crate) fn expire_wanted_ads(&mut self, tick_end_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);

@@ -251,11 +251,17 @@ fn check_promos_and_booms(config: &Config) -> Result<()> {
         || promos.campaign_restock_unique_target == 0
         || promos.campaign_restock_stackable_target == 0
         || promos.upcoming_campaigns > 2
+        || promos.promo_overhang_ms == 0
     {
         bail!("promos configuration anchors are invalid");
     }
     if promos.max_clearance_concurrent >= promos.max_concurrent {
         bail!("promos.max_clearance_concurrent must leave room for hero campaign promos");
+    }
+    let min_hero_promos = u32::from(promos.hero_min_active)
+        .saturating_mul(u32::try_from(promos.featured_skus_range[0]).unwrap_or(u32::MAX));
+    if u32::from(promos.max_concurrent) < min_hero_promos {
+        bail!("promos.max_concurrent must cover hero_min_active × featured_skus_range minimum");
     }
     let booms = &config.booms;
     if booms.cadence_ms == 0

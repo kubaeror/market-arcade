@@ -71,7 +71,8 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   `featured_skus_range` [4, 5], `campaign_duration_range_ms`
   [21600000, 129600000] (6h–36h), `campaign_restock_unique_target` 3,
   `campaign_restock_stackable_target` 14 (top-ups stay below the soft cap),
-  and `upcoming_campaigns` 1. `booms` controls the deterministic
+  `upcoming_campaigns` 1, and `promo_overhang_ms` 172800000 (2-day post-promo
+  bot buy-price cooling window). `booms` controls the deterministic
   category/collection boom scheduler: `enabled` true, `cadence_ms` 21600000
   (6 game hours), `duration_range_ms` [43200000, 129600000] (12h–36h),
   `max_active` 2, `cooldown_ms` 172800000 (2 days; effective per-template
@@ -411,11 +412,17 @@ powers budget rows (Starter Steals under $5). `sort` is one of `discount`,
 `price_asc`, `price_desc`, `demand`, `name`. The engine maps every template to
 real per-SKU promo records/stock (IDs use 8-digit serials:
 `camp_00000001`/`promo_00000001`). `promos.max_concurrent` is enforced across
-all live active+scheduled campaign/clearance records, rotation retries the
-next template when generation fails, natural upcoming→active activation sets
-`last_promo_at_ms` and emits MIB signals, and bots/wanted/market-maker prices
-are capped at the active Vault promo sale quote (bot wanted ads above it are
-cancelled on activation).
+all live active+scheduled campaign/clearance records (campaigns never
+truncate below `featured_skus_range` minimum; config validation requires
+`max_concurrent >= hero_min_active × featured min`), rotation retries the next
+template when generation fails, natural upcoming→active activation sets
+`last_promo_at_ms` and emits MIB signals, and one shared promo-aware helper caps
+all bot/venue buy prices paid to users (Market, Wanted, Lot House bundle/
+auction/liquidation component-wise, OTC desk, Quiet Bid/general valuations and
+Exchange partner receipts) at the active promo sale and then linearly back to
+normal over `promo_overhang_ms` after expiry/early exhaustion (persisted
+`vault.promo_overhangs` with serde default; over-cap bot wanted ads/orders are
+cancelled on activation and each tick).
 
 ### Boom / bust events (Batch P: 7 templates)
 
@@ -446,9 +453,10 @@ unit/FVM/house-share caps so the wave never creates a new `FULL` state;
 `sticker_bust`, `container_correction`. Validation requires unique ids/kinds,
 catalog-valid categories/collections (including at least one catalog
 collection for collection-mode booms), positive ordered ranges, positive
-weights/cooldowns, template duration/reference/demand ranges intersecting
-config where applicable, known promo campaign references, and at least one
-boom and one bust template.
+weights/cooldowns, boom template duration ranges intersecting the `booms`
+config duration range (reference/demand moves are template fields with no config
+range to intersect), known promo campaign references, and at least one boom and
+one bust template.
 
 ### News
 
@@ -558,10 +566,11 @@ the office emits zero economic signals by contract, design §22.3).
 - timing anchors: world `duration_ms` > 0, flash `cooldown_ms` > 0, flash and
   macro `duration_range_ms` `[min, max]` with `0 < min < max`, promo campaign
   and boom duration ranges, discount ranges and featured SKU ranges with
-  positive ordered bounds; template duration/discount ranges must intersect
-  the corresponding `promos`/`booms` config ranges, promo campaign
-  `min_price_cents <= max_price_cents` when both are present, boom
-  reference/demand moves non-zero, prediction
+  positive ordered bounds; template duration/discount/featured ranges must
+  intersect the corresponding `promos`/`booms` config ranges, promo campaign
+  `min_price_cents <= max_price_cents` when both are present,
+  `promo_overhang_ms > 0`, `max_concurrent >= hero_min_active × featured min`,
+  boom reference/demand moves non-zero, prediction
   `duration_range_days` in `1..=7`, `close_before_resolve_ms` positive and
   shorter than the minimum window;
 - uniqueness/range anchors: contacts define trust levels exactly 1..=5 in
@@ -765,9 +774,11 @@ promo tie-ins, capped unwind supply waves and natural
 (downward-only/mean-reverting) unwind. Existing production snapshots hydrate
 the new templates/state via serde defaults and a revision-free hydration pass
 that preserves existing state/MIB/rules without resetting the world or
-changing the stored revision; fresh bootstrap exposes the initial Sticker Boom
-in active event kinds and pending MIB signals. `validate-content` checks
-template schema, catalog references, ordered ranges and config intersections,
+changing the stored revision, deferring bot quote cancellations/wallet refunds
+to the first tick; fresh bootstrap exposes the initial Sticker Boom in active
+event kinds and pending MIB signals. Persisted `vault.promo_overhangs`
+(serde default) drive post-promo cooling. `validate-content` checks template
+schema, catalog references, ordered ranges and config intersections,
 `min <= max` prices, collection-mode catalog collections, boom/promo cross
 references and minimum counts; `gen-content` remains byte-for-byte
 deterministic.

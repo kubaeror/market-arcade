@@ -235,8 +235,17 @@ fn prompt_stepdown_tiers_and_reserve_multipliers_are_monotonic() {
 fn meta_popularity_mean_reverts_and_demand_smooths_with_event_hooks() {
     let mut world = world();
     world.ensure_vault_meta_initialized();
-    // Isolate the controlled meta assertions from the fresh-world campaign
-    // and bootstrap-boom MIB signals (covered by promo_booms tests).
+    // Fresh worlds legitimately queue bootstrap boom/campaign MIB signals
+    // (asserted here and covered in promo_booms). Clear only after verifying
+    // them so this test's controlled meta delta sequence is deterministic.
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::AttentionSignal { reason, .. } if reason == "boom_sticker_boom"
+    )));
+    assert!(world.mib.pending.iter().any(|signal| matches!(
+        signal,
+        MibSignal::DemandSignal { source, .. } if source.starts_with("vault_campaign_")
+    )));
     world.mib.pending.clear();
     let initial_demand = world
         .vault

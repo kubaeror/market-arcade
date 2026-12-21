@@ -540,3 +540,16 @@ fn template_and_config_ranges_must_intersect() {
     bundle.events.payload.boom_events[0].duration_range_ms = vec![1_000, 2_000];
     assert_invalid(&catalog, &bundle, "does not intersect booms config range");
 }
+
+#[test]
+fn promo_config_requires_achievable_hero_capacity_and_cooling() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.promos.promo_overhang_ms = 0;
+    assert_invalid(&catalog, &bundle, "promos configuration anchors");
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.promos.max_concurrent = 8;
+    bundle.config.payload.promos.max_clearance_concurrent = 2;
+    bundle.config.payload.promos.hero_min_active = 3;
+    bundle.config.payload.promos.featured_skus_range = vec![4, 5];
+    assert_invalid(&catalog, &bundle, "promos.max_concurrent must cover");
+}

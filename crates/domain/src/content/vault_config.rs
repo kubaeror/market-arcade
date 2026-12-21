@@ -406,7 +406,8 @@ impl Default for HouseTreasuryConfig {
 /// `promos` section (Batch P: CS.MONEY-style campaigns plus clearance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromoConfig {
-    /// Maximum concurrent active SKU promos across campaigns and clearance.
+    /// Maximum concurrent live SKU promo records across active and scheduled
+    /// hero campaigns, clearance and scheduled promos.
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent: u8,
     /// Maximum concurrent clearance promos (filled after hero campaigns).
@@ -451,6 +452,11 @@ pub struct PromoConfig {
     /// Number of scheduled upcoming hero campaigns kept visible.
     #[serde(default = "default_upcoming_campaigns")]
     pub upcoming_campaigns: u8,
+    /// Post-promo bot buy-price cooling window in game ms. After a promo
+    /// ends/exhausts, bot buy caps ramp linearly from the promo sale price
+    /// back to normal over this window.
+    #[serde(default = "default_promo_overhang_ms")]
+    pub promo_overhang_ms: u64,
 }
 
 const fn default_max_concurrent() -> u8 {
@@ -498,6 +504,9 @@ const fn default_restock_stackable() -> u64 {
 const fn default_upcoming_campaigns() -> u8 {
     1
 }
+const fn default_promo_overhang_ms() -> u64 {
+    172_800_000
+}
 
 impl Default for PromoConfig {
     fn default() -> Self {
@@ -517,6 +526,7 @@ impl Default for PromoConfig {
             campaign_restock_unique_target: default_restock_unique(),
             campaign_restock_stackable_target: default_restock_stackable(),
             upcoming_campaigns: default_upcoming_campaigns(),
+            promo_overhang_ms: default_promo_overhang_ms(),
         }
     }
 }

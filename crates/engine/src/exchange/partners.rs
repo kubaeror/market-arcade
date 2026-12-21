@@ -310,7 +310,10 @@ pub fn partner_line_value_cents(
 ) -> i64 {
     let unit_fvm = world.venue_unit_fvm_cents(sku, instance_id).max(1);
     let multiplier = model_multiplier_bps(world, model, sku, instance_id, side);
-    let unit_value = crate::valuation::mul_div_sat(unit_fvm, multiplier, 10_000).max(1);
+    let mut unit_value = crate::valuation::mul_div_sat(unit_fvm, multiplier, 10_000).max(1);
+    if side == PartnerItemSide::PartnerReceives && model != PartnerModel::Profile {
+        unit_value = world.promo_aware_max_buy_price(sku, unit_value);
+    }
     unit_value.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))
 }
 

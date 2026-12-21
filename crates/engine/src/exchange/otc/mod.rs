@@ -382,11 +382,19 @@ impl crate::world::World {
             (None, None) => self.sku_fvm_cents(&request.sku).max(seed_price),
         };
         let spread = spread_bps(&resolved.info.desk, request.qty);
-        let quote_price = if side == "buy" {
+        let mut quote_price = if side == "buy" {
             crate::valuation::mul_div_sat(mid, 10_000 + spread, 10_000).max(1)
         } else {
             crate::valuation::mul_div_sat(mid, 10_000 - spread, 10_000).max(1)
         };
+        // When the profile sells to the desk, the desk is the final buyer:
+        // cap its bid at the shared promo-aware bot max buy price (active promo
+        // sale or post-promo cooling ramp).
+        if side == "sell" {
+            quote_price = self
+                .promo_aware_max_buy_price(&request.sku, quote_price)
+                .max(1);
+        }
         let band = 500i64;
         let min_unit = crate::valuation::mul_div_sat(quote_price, 10_000 - band, 10_000).max(1);
         let max_unit =

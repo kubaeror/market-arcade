@@ -1,0 +1,1046 @@
+//! Batch P fix round 2: promo-aware bot buy-price caps across every channel
+//! plus persisted post-promo cooling, ensuring promo-bought items cannot be
+//! flipped to bots for guaranteed profit while a promo is active or cooling.
+
+#![allow(clippy::too_many_lines, clippy::similar_names)]
+
+mod common;
+
+use domain::enums::{ContactId, Difficulty, Wallet};
+use engine::exchange::OtcQuoteRequest;
+use engine::market::requests::OrderRequest;
+use engine::quiet::{
+    QuietIndication, QuietIndicationRequest, QuietIndicationSide, QuietQuotePreview,
+};
+use engine::vault::{CheckoutLineRequest, CheckoutRequest, HOUSE_RETAIL_ACTOR, Promo, sku_quote};
+use engine::venues::StackLine;
+use engine::world::{World, initialize_new_world};
+
+const T0: i64 = 1_700_006_400_000;
+const TICK: i64 = 300_000;
+const DAY: i64 = 86_400_000;
+
+fn base_world() -> World {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let config = content.config.clone();
+    let mut world =
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world initializes");
+    // Isolate promo-resale tests from unrelated campaign/boom queues.
+    world.rules.booms.enabled = false;
+    world.world_events.boom_bootstrapped = true;
+    world.world_events.active_booms.clear();
+    world
+        .world_events
+        .events
+        .retain(|event| event.tier != "boom");
+    world.world_events.content.promo_campaigns.clear();
+    world.world_events.content.boom_events.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.promo_overhangs.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world
+        .rules
+        .vault
+        .intake
+        .initial
+        .clearance_candidate_days_of_supply = 1_000_000;
+    world.mib.pending.clear();
+    world.world_time_ms = T0;
+    world
+}
+
+fn advance_ticks_by(world: &mut World, ticks: i64) {
+    world.advance_ticks(u64::try_from(ticks.max(0)).unwrap_or(0));
+}
+
+fn unlock(world: &mut World, profile: &str, contact: ContactId, level: u8) {
+    let state = world
+        .profile_mut(profile)
+        .expect("profile")
+        .contacts
+        .get_mut(&contact)
+        .expect("contact");
+    state.unlocked = true;
+    state.level = level;
+}
+
+fn ensure_house_stack(world: &mut World, sku: &str, qty: u64) {
+    let meta = world.catalog.sku(sku).expect("sku meta").clone();
+    let price = meta.seed_price_cents.max(1);
+    world
+        .mint_stack(
+            HOUSE_RETAIL_ACTOR,
+            sku,
+            qty,
+            price.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)),
+            "test_house_topup",
+            None,
+            None,
+        )
+        .expect("mint house stack");
+    world.vault_adjust_stock(sku, i64::try_from(qty).unwrap_or(i64::MAX));
+    let _ = world.refresh_vault_intake_sku(sku, world.world_time_ms);
+}
+
+fn create_promo(
+    world: &mut World,
+    sku: &str,
+    discount_bps: u64,
+    qty_limit: u64,
+    days: i64,
+) -> Promo {
+    let now = world.world_time_ms;
+    world
+        .create_vault_promo(
+            sku,
+            "scheduled",
+            discount_bps,
+            qty_limit,
+            now,
+            now + days.saturating_mul(DAY),
+        )
+        .expect("promo")
+}
+
+fn buy_stack(world: &mut World, profile: &str, sku: &str, qty: u64) -> (i64, i64) {
+    let quote = sku_quote(world, sku, Some(profile)).expect("quote");
+    let sale = quote.sale_cents;
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.to_string()),
+            qty: Some(qty),
+            expected_unit_price_cents: Some(sale),
+        }],
+        expected_total_cents: Some(sale.saturating_mul(i64::try_from(qty).unwrap_or(1))),
+        accept_changed: true,
+    };
+    let purchased = world
+        .execute_checkout(profile, &request, world.world_time_ms)
+        .expect("promo checkout");
+    (purchased.total_cents, sale)
+}
+
+fn sell_market_once(world: &mut World, profile: &str, sku: &str) -> (i64, u64) {
+    let before = world
+        .profile(profile)
+        .expect("profile")
+        .balances
+        .market_cents;
+    let request = OrderRequest {
+        kind: "market".to_string(),
+        side: "sell".to_string(),
+        sku: sku.to_string(),
+        qty: 1,
+        ..OrderRequest::default()
+    };
+    let mut filled_qty = 0u64;
+    if let Ok(preview) = world.preview_order(profile, &request)
+        && preview.immediate_fill_qty > 0
+        && let Some(confirm) = preview.confirm_price_cents
+    {
+        let request = OrderRequest {
+            min_price_per_unit_cents: Some(confirm),
+            ..request
+        };
+        if let Ok(outcome) = world.place_order(profile, &request, world.world_time_ms) {
+            filled_qty = outcome.trades.iter().map(|trade| trade.qty).sum();
+        }
+    }
+    let net = world
+        .profile(profile)
+        .expect("profile")
+        .balances
+        .market_cents
+        .saturating_sub(before);
+    (net, filled_qty)
+}
+
+fn bot_quotes_above_cap_count(world: &World, sku: &str) -> usize {
+    let cap =
+        world.promo_aware_max_buy_price(sku, world.sku_fvm_cents(sku).max(1).saturating_mul(2));
+    let bot_actors: std::collections::BTreeSet<String> = world
+        .bots
+        .bots
+        .values()
+        .map(|bot| bot.actor_id.clone())
+        .collect();
+    let orders_above = world
+        .market
+        .orders
+        .values()
+        .filter(|order| {
+            order.status.is_open()
+                && order.sku == sku
+                && order.side == engine::market::OrderSide::Buy
+                && bot_actors.contains(&order.owner_id)
+                && order.price_cents.unwrap_or(0) > cap
+        })
+        .count();
+    let wanted_above = world
+        .wanted
+        .ads
+        .values()
+        .filter(|ad| {
+            ad.status == engine::wanted::WantedStatus::Open
+                && ad.poster_kind == "bot"
+                && ad.criteria.sku.as_deref() == Some(sku)
+                && ad.price_per_unit_cents > cap
+        })
+        .count();
+    orders_above + wanted_above
+}
+
+#[test]
+fn promo_overhang_persists_and_cools_linearly() {
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 30);
+    let reference = world
+        .quote(sku, None)
+        .expect("quote")
+        .reference_price_cents
+        .max(1);
+    world.rules.promos.promo_overhang_ms = 200_000;
+    let desired = world.sku_fvm_cents(sku).max(1).saturating_mul(2);
+    // Exhausted early: cooling starts at consumption time.
+    let promo = create_promo(&mut world, sku, 6_000, 1, 2);
+    let expected_sale = engine::vault::pricing::round_bps(reference, 4_000).max(1);
+    assert_eq!(
+        world.promo_aware_max_buy_price_at(sku, desired, world.world_time_ms),
+        desired.min(expected_sale)
+    );
+    world.consume_vault_promo(&promo.id, 1);
+    let overhang_start = world.world_time_ms;
+    assert_eq!(
+        world.promo_aware_max_buy_price_at(sku, desired, overhang_start),
+        desired.min(expected_sale),
+        "at exhaustion cap equals the promo sale price"
+    );
+    let mid = overhang_start + 100_000;
+    let mid_cap = world.promo_aware_max_buy_price_at(sku, desired, mid);
+    let expected_mid = expected_sale.saturating_add(engine::valuation::mul_div_sat(
+        desired.saturating_sub(expected_sale),
+        100_000,
+        200_000,
+    ));
+    assert_eq!(mid_cap, desired.min(expected_mid));
+    assert!(mid_cap > expected_sale && mid_cap < desired);
+    assert_eq!(
+        world.promo_aware_max_buy_price_at(sku, desired, overhang_start + 200_000),
+        desired,
+        "after cooling window normal bot caps resume"
+    );
+    // Persisted serde-default state survives snapshot decode.
+    let overhang = world
+        .vault
+        .promo_overhangs
+        .get(sku)
+        .cloned()
+        .expect("persisted overhang");
+    assert_eq!(overhang.discount_bps, 6_000);
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let decoded = World::from_snapshot_value(snapshot).expect("decode");
+    assert_eq!(decoded.vault.promo_overhangs.get(sku), Some(&overhang));
+    // Legacy snapshot without the map deserializes with an empty default.
+    let mut legacy = world.to_snapshot_value().expect("snapshot");
+    legacy["vault"]
+        .as_object_mut()
+        .expect("vault object")
+        .remove("promo_overhangs");
+    let decoded_legacy = World::from_snapshot_value(legacy).expect("legacy decode");
+    assert!(decoded_legacy.vault.promo_overhangs.is_empty());
+    // Partially sold promo expiring naturally: cap is sale at expiry and ramps.
+    let mut world = base_world();
+    ensure_house_stack(&mut world, sku, 10);
+    let promo2 = create_promo(&mut world, sku, 5_000, 5, 1);
+    let buyer = world
+        .create_profile("Buyer", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let sold = world.execute_checkout(
+        &buyer,
+        &CheckoutRequest {
+            items: vec![CheckoutLineRequest {
+                instance_id: None,
+                sku: Some(sku.to_string()),
+                qty: Some(1),
+                expected_unit_price_cents: None,
+            }],
+            expected_total_cents: None,
+            accept_changed: true,
+        },
+        T0,
+    );
+    let _ = sold;
+    let expiry = promo2.end_at_ms;
+    let partial_cap = world.promo_aware_max_buy_price_at(sku, desired, expiry);
+    let sale2 = sku_quote(&world, sku, None).expect("quote").sale_cents;
+    assert!(
+        partial_cap <= sale2,
+        "at promo expiry bot cap must be <= promo sale ({partial_cap} vs {sale2})"
+    );
+    let window = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+    assert_eq!(
+        world.promo_aware_max_buy_price_at(sku, desired, expiry + window),
+        desired
+    );
+    // Legacy snapshot without the persisted map still derives cooling from the
+    // promo history record at natural expiry.
+    let mut legacy = world.to_snapshot_value().expect("snapshot");
+    legacy["vault"]
+        .as_object_mut()
+        .expect("vault object")
+        .remove("promo_overhangs");
+    let decoded_legacy = World::from_snapshot_value(legacy).expect("legacy decode");
+    assert!(
+        decoded_legacy.promo_aware_max_buy_price_at(sku, desired, expiry + 1) <= sale2.max(1),
+        "fallback promo history must still cool legacy snapshots"
+    );
+}
+
+#[test]
+fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 80);
+    world
+        .vault
+        .skus
+        .entry(sku.to_string())
+        .or_default()
+        .target_units_micro = 200_000_000;
+    let alice = world
+        .create_profile("Alice", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    {
+        let profile = world.profile_mut(&alice).expect("profile");
+        profile.balances.vault_cents = 50_000_000;
+        profile.balances.market_cents = 5_000_000;
+    }
+    world.ensure_bots_initialized(T0);
+    for bot in world.bots.bots.values_mut() {
+        if bot.archetype == "market_maker" {
+            bot.focus_skus = vec![sku.to_string()];
+        }
+    }
+    let promo = create_promo(&mut world, sku, 5_000, 60, 2);
+    let (cost, sale) = buy_stack(&mut world, &alice, sku, 40);
+    assert_eq!(cost, sale.saturating_mul(40));
+    advance_ticks_by(&mut world, 16);
+    assert!(
+        world
+            .vault_active_promo_at(sku, world.world_time_ms)
+            .is_some(),
+        "promo should remain active after lock"
+    );
+    assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
+
+    // Active promo market resale nets <= 0 after fees.
+    let (market_net, market_filled) = sell_market_once(&mut world, &alice, sku);
+    assert!(
+        market_filled > 0,
+        "a bot market bid must exist at the promo-aware cap for a real resale test"
+    );
+    assert!(
+        market_net <= sale,
+        "active promo market resale cannot beat promo cost: net {market_net} cost {sale}"
+    );
+    // One tick refreshes stale resting quotes after the reference moved.
+    advance_ticks_by(&mut world, 1);
+    assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
+
+    // OTC desk sell is capped at the promo-aware bid.
+    unlock(&mut world, &alice, ContactId::MaraVoss, 3);
+    let desk = world
+        .otc_desks(Some(&alice))
+        .into_iter()
+        .find(|desk| desk.desk == "liquidity")
+        .expect("liquidity desk");
+    let wallet = if desk.wallet == "market" {
+        Wallet::Market
+    } else {
+        Wallet::Vault
+    };
+    world.credit_venue_wallet(
+        &desk.actor_id,
+        wallet,
+        100_000_000,
+        engine::ledger::LedgerKind::ExternalFlow,
+        None,
+        "test desk funding",
+        world.world_time_ms,
+    );
+    let min_qty = u64::try_from(
+        desk.min_ticket_cents
+            .saturating_add(sale.saturating_sub(1))
+            .saturating_div(sale.max(1))
+            .max(1),
+    )
+    .unwrap_or(1);
+    let otc_promo_cap = world.promo_aware_max_buy_price(sku, world.sku_fvm_cents(sku).max(1));
+    let vault_before_otc = world.profile(&alice).expect("profile").balances.vault_cents;
+    let quote = world
+        .quote_otc(
+            &alice,
+            &OtcQuoteRequest {
+                desk: "liquidity".to_string(),
+                side: "sell".to_string(),
+                sku: sku.to_string(),
+                qty: min_qty,
+                unit_price_cents: None,
+            },
+        )
+        .expect("otc quote");
+    assert!(
+        quote.unit_price_cents <= otc_promo_cap,
+        "OTC desk bid {} must be <= promo-aware cap {}",
+        quote.unit_price_cents,
+        otc_promo_cap
+    );
+    assert!(quote.unit_price_cents <= sale);
+    if quote.executable {
+        world
+            .execute_otc(
+                &alice,
+                &OtcQuoteRequest {
+                    desk: "liquidity".to_string(),
+                    side: "sell".to_string(),
+                    sku: sku.to_string(),
+                    qty: min_qty,
+                    unit_price_cents: None,
+                },
+                world.world_time_ms,
+            )
+            .expect("otc execute");
+        let vault_delta = world
+            .profile(&alice)
+            .expect("profile")
+            .balances
+            .vault_cents
+            .saturating_sub(vault_before_otc);
+        assert!(
+            vault_delta <= sale.saturating_mul(i64::try_from(min_qty).unwrap_or(1)),
+            "OTC promo resale must not beat cost: delta {vault_delta}"
+        );
+    }
+
+    // Quiet counterparty Bid indication pays capped promo-aware value.
+    unlock(&mut world, &alice, ContactId::CipherNowak, 1);
+    let _ = world.quiet_indications(&alice).expect("quiet books");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("counterparty")
+        .clone();
+    let indication_id = "qind_promo_test".to_string();
+    world.quiet.indications.insert(
+        indication_id.clone(),
+        QuietIndication {
+            id: indication_id.clone(),
+            counterparty_id: cp.id.clone(),
+            label: cp.label.clone(),
+            side: QuietIndicationSide::Bid,
+            sku: sku.to_string(),
+            stackable: true,
+            qty_total: 1,
+            qty_remaining: 1,
+            pct_bps: 12_000,
+            created_at_ms: world.world_time_ms,
+            expires_at_ms: world.world_time_ms + 3 * DAY,
+        },
+    );
+    let quiet_preview: QuietQuotePreview = world
+        .preview_quiet_indication(
+            &alice,
+            &QuietIndicationRequest {
+                indication_id: indication_id.clone(),
+                qty: 1,
+                give_instances: Vec::new(),
+                give_stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 1,
+                }],
+            },
+        )
+        .expect("quiet preview");
+    assert!(
+        quiet_preview.counterparty_topup_cents <= sale,
+        "Quiet Bid payout {} must be <= promo cost {}",
+        quiet_preview.counterparty_topup_cents,
+        sale
+    );
+    assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
+
+    // Linear overhang cap and real post-expiry market resale.
+    let desired = world.sku_fvm_cents(sku).max(1);
+    let expiry = promo.end_at_ms;
+    let promo_sale_at_expiry = world.promo_aware_max_buy_price_at(sku, desired, expiry);
+    assert!(promo_sale_at_expiry <= sale.max(1));
+    // Jump just past expiry + one market-maker cycle (promo remains cooling),
+    // simulating only the final 9 ticks around the target timestamp.
+    let target_time = ((expiry / TICK) + 1) * TICK + 9 * TICK;
+    world.world_time_ms = target_time - 9 * TICK;
+    advance_ticks_by(&mut world, 9);
+    assert!(
+        world
+            .vault_active_promo_at(sku, world.world_time_ms)
+            .is_none(),
+        "promo must be expired in the cooling test"
+    );
+    let cap_after = world.promo_aware_max_buy_price(sku, desired);
+    assert!(
+        cap_after < desired,
+        "post-promo cooling cap must stay below normal cap"
+    );
+    assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
+    // OTC and Quiet valuations also respect the post-expiry cooling cap.
+    let otc_after = world
+        .quote_otc(
+            &alice,
+            &OtcQuoteRequest {
+                desk: "liquidity".to_string(),
+                side: "sell".to_string(),
+                sku: sku.to_string(),
+                qty: 1,
+                unit_price_cents: None,
+            },
+        )
+        .expect("post-expiry otc quote");
+    assert!(
+        otc_after.unit_price_cents <= cap_after.max(1),
+        "post-expiry OTC bid {} must be <= cooling cap {cap_after}",
+        otc_after.unit_price_cents
+    );
+    let quiet_after = world
+        .preview_quiet_indication(
+            &alice,
+            &QuietIndicationRequest {
+                indication_id: indication_id.clone(),
+                qty: 1,
+                give_instances: Vec::new(),
+                give_stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 1,
+                }],
+            },
+        )
+        .expect("post-expiry quiet preview");
+    let quiet_desired = engine::valuation::mul_div_sat(desired, 12_000, 10_000).max(1);
+    let quiet_cooling_cap = world.promo_aware_max_buy_price(sku, quiet_desired);
+    assert!(
+        quiet_after.counterparty_topup_cents <= quiet_cooling_cap.max(1),
+        "post-expiry Quiet Bid payout {} must be <= cooling cap {quiet_cooling_cap}",
+        quiet_after.counterparty_topup_cents
+    );
+    assert!(
+        quiet_after.counterparty_topup_cents <= sale,
+        "post-expiry Quiet Bid payout {} must be <= promo cost {sale}",
+        quiet_after.counterparty_topup_cents
+    );
+    let (market_net_after, market_filled_after) = sell_market_once(&mut world, &alice, sku);
+    assert!(
+        market_filled_after > 0,
+        "a bot market bid must exist during post-promo cooling"
+    );
+    assert!(
+        market_net_after <= sale,
+        "post-expiry cooling resale must not guarantee profit: net {market_net_after} cost {sale} cap {cap_after}"
+    );
+    let buyback = world
+        .preview_buyback(
+            &alice,
+            &engine::vault::BuybackRequest {
+                items: vec![engine::vault::BuybackLineRequest {
+                    instance_id: None,
+                    sku: Some(sku.to_string()),
+                    qty: Some(1),
+                }],
+            },
+        )
+        .expect("buyback preview");
+    assert!(
+        buyback.total_cents <= sale,
+        "R14 buyback after promo purchase stays below promo cost"
+    );
+}
+
+#[test]
+fn promo_buy_lot_channels_never_pay_above_promo_aware_cap() {
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 80);
+    let alice = world
+        .create_profile("Alice", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    {
+        let profile = world.profile_mut(&alice).expect("profile");
+        profile.balances.vault_cents = 50_000_000;
+        profile.balances.market_cents = 5_000_000;
+    }
+    world.ensure_bots_initialized(T0);
+    let _promo = create_promo(&mut world, sku, 5_000, 80, 2);
+    let (cost, sale) = buy_stack(&mut world, &alice, sku, 6);
+    advance_ticks_by(&mut world, 16);
+    assert_eq!(cost, sale.saturating_mul(6));
+    let fvm = world.venue_unit_fvm_cents(sku, None).max(1);
+    let bundle_cap = world.promo_aware_max_buy_price(
+        sku,
+        engine::valuation::mul_div_sat(fvm, 11_000, 10_000).max(1),
+    );
+    assert!(bundle_cap <= sale);
+    // Overpriced bundle lot must never be bought by bots.
+    let bundle = world
+        .create_bundle_lot(
+            &alice,
+            &engine::lots::CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 1,
+                }],
+                price_cents: bundle_cap.saturating_add(1),
+                duration_days: 2,
+                title: "Overpriced promo bundle".to_string(),
+                ..engine::lots::CreateBundleRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("bundle");
+    // An affordable bundle exercises real bot BundleBuyNow participation;
+    // proceeds after commission still cannot exceed the promo cost.
+    let affordable_price = (sale / 2).max(1);
+    let at_cap_bundle = world
+        .create_bundle_lot(
+            &alice,
+            &engine::lots::CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 1,
+                }],
+                price_cents: affordable_price,
+                duration_days: 2,
+                title: "Affordable promo bundle".to_string(),
+                ..engine::lots::CreateBundleRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("affordable bundle");
+    // Multi-item bundle of promo units: the whole-lot cap is the sum of
+    // promo-aware components, not 110% of unadjusted FVM.
+    let multi_bundle_cap = bundle_cap.saturating_mul(2);
+    let multi_bundle = world
+        .create_bundle_lot(
+            &alice,
+            &engine::lots::CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 2,
+                }],
+                price_cents: multi_bundle_cap.saturating_add(1),
+                duration_days: 2,
+                title: "Overpriced multi promo bundle".to_string(),
+                ..engine::lots::CreateBundleRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("multi bundle");
+    // Auction with buy_now above the promo-aware 110% cap; bids must stay at
+    // or below the 95% cap and settle proceeds below cost after commission.
+    unlock(&mut world, &alice, ContactId::IrisChen, 3);
+    let auction_bid_cap = world.promo_aware_max_buy_price(
+        sku,
+        engine::valuation::mul_div_sat(fvm, 9_500, 10_000).max(1),
+    );
+    let auction = world
+        .create_auction_lot(
+            &alice,
+            &engine::lots::CreateAuctionRequest {
+                title: "Promo auction".to_string(),
+                stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 1,
+                }],
+                start_price_cents: 1,
+                buy_now_cents: Some(bundle_cap.saturating_add(50)),
+                duration_ms: 6 * 3_600_000,
+                ..engine::lots::CreateAuctionRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("auction");
+    // Liquidation lot with the same promo SKU: bids/buy-now capped at 85%/90%.
+    let failed = "firm_promo_failed";
+    world
+        .mint_stack(failed, sku, 1, 100, "firm", None, None)
+        .expect("mint failed firm");
+    let liq_bid_cap = world.promo_aware_max_buy_price(
+        sku,
+        engine::valuation::mul_div_sat(fvm, 8_500, 10_000).max(1),
+    );
+    let liquidation = world
+        .create_liquidation_lot(
+            failed,
+            &engine::lots::CreateLiquidationRequest {
+                title: "Promo liquidation".to_string(),
+                description: "Forced sale".to_string(),
+                stacks: vec![StackLine {
+                    sku: sku.to_string(),
+                    qty: 1,
+                }],
+                start_price_cents: 1,
+                buy_now_cents: Some(bundle_cap.saturating_add(50)),
+                duration_ms: 6 * 3_600_000,
+                source: "liquidation:firm_promo_failed".to_string(),
+                ..engine::lots::CreateLiquidationRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("liquidation lot");
+    let starting_balance = world.profile(&alice).expect("profile").balances.vault_cents;
+    // Let bots cycle all Lot House venues.
+    advance_ticks_by(&mut world, 90);
+    assert_eq!(
+        world.lots.lots.get(&bundle.id).map(|lot| lot.status),
+        Some(engine::lots::LotStatus::Live),
+        "overpriced promo bundle must not be bought by bots"
+    );
+    assert_eq!(
+        world.lots.lots.get(&multi_bundle.id).map(|lot| lot.status),
+        Some(engine::lots::LotStatus::Live),
+        "multi-item overpriced promo bundle must not be bought by bots"
+    );
+    let at_cap_lot = world
+        .lots
+        .lots
+        .get(&at_cap_bundle.id)
+        .expect("at-cap bundle stored");
+    let at_cap_settlement = at_cap_lot
+        .settlement
+        .as_ref()
+        .expect("bots should buy the at-cap promo bundle as a real BundleBuyNow case");
+    assert!(at_cap_settlement.hammer_cents <= bundle_cap.max(1));
+    assert!(at_cap_settlement.hammer_cents <= affordable_price);
+    assert!(
+        at_cap_settlement.seller_proceeds_cents <= sale,
+        "bundle sale proceeds {} must not beat promo cost {sale}",
+        at_cap_settlement.seller_proceeds_cents
+    );
+    let auction_lot = world.lots.lots.get(&auction.id).expect("auction stored");
+    assert!(
+        !auction_lot.bids.is_empty() || auction_lot.settlement.is_some(),
+        "bots should participate in the promo auction"
+    );
+    assert!(
+        auction_lot
+            .bids
+            .iter()
+            .all(|bid| bid.amount_cents <= auction_bid_cap.max(1)),
+        "auction bids must stay under promo-aware cap {auction_bid_cap}"
+    );
+    if let Some(settlement) = &auction_lot.settlement {
+        assert!(settlement.hammer_cents <= auction_bid_cap.max(1));
+        assert!(
+            settlement.seller_proceeds_cents <= sale,
+            "auction proceeds must not beat promo cost"
+        );
+    }
+    let liq_lot = world
+        .lots
+        .lots
+        .get(&liquidation.id)
+        .expect("liquidation stored");
+    assert!(
+        !liq_lot.bids.is_empty() || liq_lot.settlement.is_some(),
+        "bots should participate in the promo liquidation"
+    );
+    assert!(
+        liq_lot
+            .bids
+            .iter()
+            .all(|bid| bid.amount_cents <= liq_bid_cap.max(1)),
+        "liquidation bids must stay under promo-aware cap {liq_bid_cap}"
+    );
+    let settled_user_units = i64::try_from(
+        [&bundle, &at_cap_bundle, &auction]
+            .iter()
+            .filter(|lot| {
+                world
+                    .lots
+                    .lots
+                    .get(&lot.id)
+                    .and_then(|stored| stored.settlement.as_ref())
+                    .is_some()
+            })
+            .count(),
+    )
+    .unwrap_or(0);
+    let end_balance = world.profile(&alice).expect("profile").balances.vault_cents;
+    assert!(
+        end_balance.saturating_sub(starting_balance)
+            <= sale.saturating_mul(settled_user_units.max(0)),
+        "seller promo proceeds must not exceed promo cost per settled unit"
+    );
+}
+
+#[test]
+fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
+    use engine::exchange::{
+        ExchangeOfferRequest, PartnerDecision, PartnerItemSide, PartnerModel,
+        partner_line_value_cents,
+    };
+    use engine::wanted::{WantedFulfillRequest, WantedStatus};
+
+    let mut world = base_world();
+    let unique = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents >= 5_000)
+        .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+        .map(|(sku, _)| sku.clone())
+        .expect("unique sku");
+    let meta = world.catalog.sku(&unique).expect("meta").clone();
+    let mut house_instances = Vec::new();
+    for _ in 0..2 {
+        house_instances.push(
+            world
+                .mint_instance(
+                    HOUSE_RETAIL_ACTOR,
+                    &unique,
+                    meta.min_float_micro.unwrap_or(50_000),
+                    meta.wear.clone(),
+                    meta.edition.clone(),
+                    meta.seed_price_cents.max(1),
+                    "test_house_instance",
+                    None,
+                    None,
+                )
+                .expect("mint house instance"),
+        );
+    }
+    world.vault_adjust_stock(&unique, 2);
+    let alice = world
+        .create_profile("Alice", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    {
+        let profile = world.profile_mut(&alice).expect("profile");
+        profile.balances.vault_cents = 50_000_000;
+        profile.balances.market_cents = 5_000_000;
+    }
+    world.ensure_bots_initialized(T0);
+    // Reset wanted board and focus collector funds on the promo unique SKU.
+    world.wanted.ads.clear();
+    let collector_actors: Vec<String> = world
+        .bots
+        .bots
+        .values_mut()
+        .filter(|bot| bot.archetype == "collector_fund" && bot.is_active())
+        .map(|bot| {
+            bot.focus_skus = vec![unique.clone()];
+            bot.weekly_spent_cents = 0;
+            bot.actor_id.clone()
+        })
+        .collect();
+    assert!(!collector_actors.is_empty());
+    for actor in &collector_actors {
+        world.credit_venue_wallet(
+            actor,
+            Wallet::Vault,
+            50_000_000,
+            engine::ledger::LedgerKind::ExternalFlow,
+            None,
+            "test collector funding",
+            T0,
+        );
+    }
+    let promo = create_promo(&mut world, &unique, 6_000, 4, 2);
+    let sale = sku_quote(&world, &unique, Some(&alice))
+        .expect("quote")
+        .sale_cents;
+    let request = CheckoutRequest {
+        items: house_instances
+            .iter()
+            .map(|instance_id| CheckoutLineRequest {
+                instance_id: Some(instance_id.clone()),
+                sku: None,
+                qty: Some(1),
+                expected_unit_price_cents: None,
+            })
+            .collect(),
+        expected_total_cents: None,
+        accept_changed: true,
+    };
+    let purchased = world
+        .execute_checkout(&alice, &request, world.world_time_ms)
+        .expect("unique promo checkout");
+    let cost = purchased.total_cents;
+    assert!(cost >= sale.saturating_mul(2));
+    assert_eq!(purchased.purchased_instances.len(), 2);
+    let bought_instance = purchased.purchased_instances[0].clone();
+    let second_instance = purchased.purchased_instances[1].clone();
+    advance_ticks_by(&mut world, 60);
+    assert!(
+        world
+            .vault_active_promo_at(&unique, world.world_time_ms)
+            .is_some()
+    );
+    assert!(world.wanted.ads.values().all(|ad| {
+        ad.criteria.sku.as_deref() != Some(unique.as_str()) || ad.price_per_unit_cents <= sale
+    }));
+    let ad = world
+        .wanted
+        .ads
+        .values()
+        .find(|ad| {
+            ad.status == WantedStatus::Open
+                && ad.poster_kind == "bot"
+                && ad.criteria.sku.as_deref() == Some(unique.as_str())
+        })
+        .cloned()
+        .expect("collector bot wanted ad on promo SKU");
+    assert!(
+        ad.price_per_unit_cents <= cost,
+        "bot wanted bid {} must be <= promo cost {}",
+        ad.price_per_unit_cents,
+        cost
+    );
+    assert!(
+        ad.price_per_unit_cents
+            <= world.promo_aware_max_buy_price(&unique, world.sku_fvm_cents(&unique).max(1))
+    );
+    let fill = world
+        .fulfill_wanted_ad(
+            &alice,
+            &ad.id,
+            &WantedFulfillRequest {
+                instance_ids: vec![bought_instance],
+                stacks: Vec::new(),
+            },
+            world.world_time_ms,
+        )
+        .expect("fulfill bot wanted ad");
+    assert!(
+        fill.payout_cents <= sale,
+        "wanted resale payout {} must not beat promo unit cost {}",
+        fill.payout_cents,
+        sale
+    );
+
+    // After expiry the collector recreates a wanted ad under the cooling cap.
+    world.wanted.ads.clear();
+    for bot in world.bots.bots.values_mut() {
+        if bot.archetype == "collector_fund" {
+            bot.weekly_spent_cents = 0;
+        }
+    }
+    // Keep this long collector-cycle probe close to the promo price by using
+    // a long configured cooling window (default 2-day formula is tested in
+    // the dedicated overhang and market/OTC/Quiet tests).
+    world.rules.promos.promo_overhang_ms = 1_000 * u64::try_from(DAY).unwrap_or(86_400_000);
+    let tick_ms = world.rules.tick_ms.max(1);
+    let expiry = promo.end_at_ms;
+    let target_time = ((expiry.div_euclid(tick_ms) + 1) * tick_ms) + 9 * tick_ms;
+    world.world_time_ms = target_time - 9 * tick_ms;
+    world.advance_ticks(69);
+    assert!(
+        world
+            .vault_active_promo_at(&unique, world.world_time_ms)
+            .is_none_or(|active| active.id != promo.id),
+        "promo must be expired in the wanted cooling probe"
+    );
+    let cooling_cap = world.promo_aware_max_buy_price(&unique, world.sku_fvm_cents(&unique).max(1));
+    assert!(
+        cooling_cap <= sale,
+        "cooling wanted cap {cooling_cap} must not exceed promo cost {sale}"
+    );
+    let ad_after = world
+        .wanted
+        .ads
+        .values()
+        .find(|ad| {
+            ad.status == WantedStatus::Open
+                && ad.poster_kind == "bot"
+                && ad.criteria.sku.as_deref() == Some(unique.as_str())
+        })
+        .cloned()
+        .expect("collector bot wanted ad during post-promo cooling");
+    assert!(
+        ad_after.price_per_unit_cents <= cooling_cap.max(1),
+        "cooling wanted bid {} must be <= cap {}",
+        ad_after.price_per_unit_cents,
+        cooling_cap
+    );
+    assert!(ad_after.price_per_unit_cents <= sale);
+    let fill_after = world
+        .fulfill_wanted_ad(
+            &alice,
+            &ad_after.id,
+            &WantedFulfillRequest {
+                instance_ids: vec![second_instance],
+                stacks: Vec::new(),
+            },
+            world.world_time_ms,
+        )
+        .expect("fulfill cooling wanted ad");
+    assert!(fill_after.payout_cents <= sale);
+
+    // Exchange partner valuation of a promo-bought stack is capped too.
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 10);
+    let bob = world
+        .create_profile("Bob", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    world
+        .profile_mut(&bob)
+        .expect("profile")
+        .balances
+        .vault_cents = 50_000_000;
+    let _ = create_promo(&mut world, sku, 5_000, 10, 2);
+    let (cost, sale) = buy_stack(&mut world, &bob, sku, 1);
+    assert_eq!(cost, sale);
+    advance_ticks_by(&mut world, 7);
+    let normal = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        sku,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    assert!(
+        normal <= sale,
+        "exchange partner valuation {normal} must be capped at promo cost {sale}"
+    );
+    let request = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        give_stacks: vec![StackLine {
+            sku: sku.to_string(),
+            qty: 1,
+        }],
+        partner_topup_cents: cost,
+        ..ExchangeOfferRequest::default()
+    };
+    let preview = world
+        .preview_exchange_offer(&bob, &request)
+        .expect("exchange preview");
+    assert!(
+        preview.profile_gives_value_cents <= sale,
+        "exchange value {} must be <= promo cost {sale}",
+        preview.profile_gives_value_cents
+    );
+    assert_ne!(
+        preview.decision,
+        PartnerDecision::Accept,
+        "partner must not accept paying promo cost without margin on capped value"
+    );
+}

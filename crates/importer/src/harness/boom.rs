@@ -106,7 +106,8 @@ fn bps_change(before: i64, after: i64) -> i64 {
     }
 }
 
-/// Measured promo→market/buyback round-trip scenario metrics.
+/// Measured promo purchase → lock → market/buyback round-trip metrics across
+/// the active promo window and immediately after expiry/cooling starts.
 #[derive(Debug, Clone, Serialize)]
 pub struct PromoLoopMetrics {
     /// Chosen promo SKU.
@@ -115,24 +116,107 @@ pub struct PromoLoopMetrics {
     pub promo_id: String,
     /// Promo discount in bps.
     pub discount_bps: u64,
-    /// Purchase cost in cents.
-    pub cost_cents: i64,
-    /// Net Market proceeds after seller fee in cents.
-    pub market_proceeds_cents: i64,
+    /// Promo sale price per unit/cost in cents.
+    pub sale_cents: i64,
+    /// Active-promo immediate Market proceeds after seller fee.
+    pub active_market_proceeds_cents: i64,
+    /// Immediate Market proceeds during post-promo cooling.
+    pub expired_market_proceeds_cents: i64,
     /// Vault buyback preview payout in cents (0 when unavailable).
     pub buyback_proceeds_cents: i64,
-    /// Best net result (max proceeds − cost) in cents.
+    /// Best active-window net result (proceeds − promo cost) in cents.
+    pub active_best_net_cents: i64,
+    /// Best post-expiry cooling net result in cents.
+    pub expired_best_net_cents: i64,
+    /// Best net result over active/expired/buyback minus cost in cents.
     pub best_net_cents: i64,
-    /// Open bot buy orders priced above the active promo sale.
+    /// Promo-aware bot max buy cap during post-expiry cooling (cents).
+    pub overhang_cap_cents: i64,
+    /// Market maker best bid on the promo SKU while active (cents).
+    pub active_bid_cents: i64,
+    /// Market maker best ask on the promo SKU while active (cents).
+    pub active_ask_cents: i64,
+    /// Best bid/ask spread in bps while the promo is active.
+    pub active_spread_bps: i64,
+    /// Open bot buy orders priced above the promo-aware cap (active).
     pub bot_orders_above_promo: usize,
-    /// Open bot wanted ads priced above the active promo sale.
+    /// Open bot wanted ads priced above the promo-aware cap (active).
     pub bot_wanted_above_promo: usize,
-    /// Whether the promo was still active after the purchase lock.
+    /// Open bot quotes above the cooling cap after expiry.
+    pub bot_quotes_above_cooling: usize,
+    /// Whether the chosen promo was active after the purchase lock.
     pub promo_active_after_lock: bool,
+    /// Whether the chosen promo was expired in the cooling probe.
+    pub promo_expired_in_cooling_probe: bool,
+}
+
+fn bot_quotes_above_cap(world: &World, sku: &str) -> (usize, usize) {
+    let tick = world.rules.tick_ms.max(1);
+    let cap =
+        world.promo_aware_max_buy_price(sku, world.sku_fvm_cents(sku).max(1).saturating_mul(2));
+    let bot_actors: std::collections::BTreeSet<String> = world
+        .bots
+        .bots
+        .values()
+        .map(|bot| bot.actor_id.clone())
+        .collect();
+    let orders = world
+        .market
+        .orders
+        .values()
+        .filter(|order| {
+            order.status.is_open()
+                && order.sku == sku
+                && order.side == engine::market::OrderSide::Buy
+                && bot_actors.contains(&order.owner_id)
+                && order.price_cents.unwrap_or(0) > cap
+        })
+        .count();
+    let wanted = world
+        .wanted
+        .ads
+        .values()
+        .filter(|ad| {
+            ad.status == engine::wanted::WantedStatus::Open
+                && ad.poster_kind == "bot"
+                && ad.criteria.sku.as_deref() == Some(sku)
+                && ad.price_per_unit_cents > cap
+        })
+        .count();
+    let _ = tick;
+    (orders, wanted)
+}
+
+fn market_sell_once(world: &mut World, profile: &str, sku: &str) -> i64 {
+    let before = world
+        .profile(profile)
+        .map_or(0, |profile| profile.balances.market_cents);
+    let request = engine::market::requests::OrderRequest {
+        kind: "market".to_string(),
+        side: "sell".to_string(),
+        sku: sku.to_string(),
+        qty: 1,
+        ..Default::default()
+    };
+    if let Ok(preview) = world.preview_order(profile, &request)
+        && preview.immediate_fill_qty > 0
+        && let Some(confirm) = preview.confirm_price_cents
+    {
+        let request = engine::market::requests::OrderRequest {
+            min_price_per_unit_cents: Some(confirm),
+            ..request
+        };
+        let _ = world.place_order(profile, &request, world.world_time_ms);
+    }
+    world
+        .profile(profile)
+        .map_or(0, |profile| profile.balances.market_cents)
+        .saturating_sub(before)
 }
 
 /// Runs a deterministic promo purchase → lock → market/buyback resale probe
-/// and verifies no guaranteed promo→market or promo→wanted arbitrage.
+/// (active window and post-expiry cooling) and verifies no guaranteed
+/// promo→market/wanted arborage and no bot quote above the promo-aware cap.
 ///
 /// # Errors
 ///
@@ -146,101 +230,175 @@ pub fn run_promo_loop_scenario(
     let config = content.config.clone();
     let mut world =
         initialize_new_world(catalog, content, &config, seed, T0).map_err(|e| e.to_string())?;
+    // Isolate the focused promo probe from unrelated campaign/boom queues.
+    world.rules.booms.enabled = false;
+    world.world_events.boom_bootstrapped = true;
+    world.world_events.active_booms.clear();
+    world
+        .world_events
+        .events
+        .retain(|event| event.tier != "boom");
+    world.world_events.content.promo_campaigns.clear();
+    world.world_events.content.boom_events.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.promo_overhangs.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world
+        .rules
+        .vault
+        .intake
+        .initial
+        .clearance_candidate_days_of_supply = 1_000_000;
+    world.mib.pending.clear();
+    world.world_time_ms = T0;
+    let sku = "sticker-103_stack".to_string();
+    let meta_symbol = world
+        .catalog
+        .sku(&sku)
+        .cloned()
+        .ok_or_else(|| "missing sticker-103_stack".to_string())?;
+    world
+        .mint_stack(
+            engine::vault::HOUSE_RETAIL_ACTOR,
+            &sku,
+            80,
+            meta_symbol.seed_price_cents.max(1).saturating_mul(80),
+            "harness_house_topup",
+            None,
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    world.vault_adjust_stock(&sku, 80);
+    let _ = world.refresh_vault_intake_sku(&sku, T0);
+    world
+        .vault
+        .skus
+        .entry(sku.clone())
+        .or_default()
+        .target_units_micro = 200_000_000;
     let alice = world
         .create_profile("Promo Loop Harness", Difficulty::Standard, None, T0)
         .map_err(|e| e.to_string())?
         .id;
-    let _ = world.advance_ticks(12);
-    let balance = world
-        .profile(&alice)
-        .map_or(0, |profile| profile.balances.vault_cents);
-    let active_promos = world.vault_active_promos_at(world.world_time_ms);
-    let mut chosen: Option<(u64, u64, String, String, i64)> = None;
-    for promo in &active_promos {
-        let Some(meta) = world.catalog.sku(&promo.sku) else {
-            continue;
-        };
-        if !meta.stackable
-            || promo.campaign_id.is_none()
-            || promo.remaining() < 2
-            || world.vault_stock_units(&promo.sku) == 0
-        {
-            continue;
-        }
-        let Ok(quote) = engine::vault::sku_quote(&world, &promo.sku, Some(&alice)) else {
-            continue;
-        };
-        if quote.sale_cents <= 0 || quote.sale_cents > balance / 2 {
-            continue;
-        }
-        let candidate = (
-            promo.discount_bps,
-            promo.remaining(),
-            promo.sku.clone(),
-            promo.id.clone(),
-            quote.sale_cents,
-        );
-        if chosen
-            .as_ref()
-            .is_none_or(|current| (candidate.0, candidate.1) > (current.0, current.1))
-        {
-            chosen = Some(candidate);
+    if let Some(profile) = world.profile_mut(&alice) {
+        profile.balances.vault_cents = 50_000_000;
+        profile.balances.market_cents = 5_000_000;
+    }
+    world.ensure_bots_initialized(T0);
+    for bot in world.bots.bots.values_mut() {
+        if bot.archetype == "market_maker" {
+            bot.focus_skus = vec![sku.clone()];
         }
     }
-    let (discount_bps, _, sku, promo_id, sale_cents) = chosen
-        .ok_or_else(|| "no stackable active campaign promo with remaining stock".to_string())?;
-    let mut bot_orders_above_promo = 0usize;
-    let mut bot_wanted_above_promo = 0usize;
-    for promo in &active_promos {
-        let Ok(quote) = engine::vault::sku_quote(&world, &promo.sku, None) else {
-            continue;
-        };
-        bot_orders_above_promo += world
-            .market
-            .orders
-            .values()
-            .filter(|order| {
-                order.status.is_open()
-                    && order.sku == promo.sku
-                    && order.side == engine::market::OrderSide::Buy
-                    && order.price_cents.unwrap_or(0) > quote.sale_cents
-            })
-            .count();
-        bot_wanted_above_promo += world
-            .wanted
-            .ads
-            .values()
-            .filter(|ad| {
-                ad.status == engine::wanted::WantedStatus::Open
-                    && ad.poster_kind == "bot"
-                    && ad.criteria.sku.as_deref() == Some(promo.sku.as_str())
-                    && ad.price_per_unit_cents > quote.sale_cents
-            })
-            .count();
+    if let Some(mm_actor) = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.archetype == "market_maker")
+        .map(|bot| bot.actor_id.clone())
+    {
+        world
+            .mint_stack(
+                &mm_actor,
+                &sku,
+                10,
+                meta_symbol.seed_price_cents.max(1).saturating_mul(10),
+                "harness_mm_inventory",
+                None,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
     }
-    if bot_orders_above_promo > 0 || bot_wanted_above_promo > 0 {
-        return Err(format!(
-            "bots priced above active promo: orders {bot_orders_above_promo}, wanted {bot_wanted_above_promo}"
-        ));
-    }
+    let promo = world
+        .create_vault_promo(&sku, "scheduled", 5_000, 80, T0, T0 + 2 * 86_400_000)
+        .map_err(|e| e.to_string())?;
+    let quote = engine::vault::sku_quote(&world, &sku, Some(&alice)).map_err(|e| e.to_string())?;
+    let sale_cents = quote.sale_cents;
+    let cost_cents = sale_cents;
     let request = engine::vault::CheckoutRequest {
         items: vec![engine::vault::CheckoutLineRequest {
             instance_id: None,
             sku: Some(sku.clone()),
-            qty: Some(1),
+            qty: Some(40),
             expected_unit_price_cents: Some(sale_cents),
         }],
-        expected_total_cents: Some(sale_cents),
+        expected_total_cents: Some(sale_cents.saturating_mul(40)),
         accept_changed: true,
     };
     let purchased = world
         .execute_checkout(&alice, &request, world.world_time_ms)
         .map_err(|e| e.to_string())?;
-    let cost_cents = purchased.total_cents;
-    let _ = world.advance_ticks(7);
+    if purchased.total_cents != cost_cents.saturating_mul(40) {
+        return Err("promo checkout total mismatch".to_string());
+    }
+    world.advance_ticks(16);
     let promo_active_after_lock = world
         .vault_active_promo_at(&sku, world.world_time_ms)
-        .is_some_and(|promo| promo.id == promo_id);
+        .is_some_and(|active| active.id == promo.id);
+    let (bot_orders_above_promo, bot_wanted_above_promo) = bot_quotes_above_cap(&world, &sku);
+    if bot_orders_above_promo > 0 || bot_wanted_above_promo > 0 {
+        return Err(format!(
+            "bots priced above active promo cap: orders {bot_orders_above_promo}, wanted {bot_wanted_above_promo}"
+        ));
+    }
+    let target_quote = world.quote(&sku, None).map_err(|e| e.to_string())?;
+    let active_bid_cents = target_quote.best_bid_cents.unwrap_or(0);
+    let active_ask_cents = target_quote.best_ask_cents.unwrap_or(0);
+    let active_spread_bps = if active_bid_cents > 0 && active_ask_cents >= active_bid_cents {
+        engine::valuation::mul_div_sat(
+            active_ask_cents - active_bid_cents,
+            10_000,
+            active_bid_cents,
+        )
+    } else {
+        0
+    };
+    let active_market_proceeds_cents = market_sell_once(&mut world, &alice, &sku);
+    let active_best_net_cents = active_market_proceeds_cents
+        .max(0)
+        .saturating_sub(cost_cents);
+    if promo_active_after_lock && active_best_net_cents > 0 {
+        return Err(format!(
+            "active promo resale guaranteed profit: cost {cost_cents}, market {active_market_proceeds_cents}"
+        ));
+    }
+    // One tick refreshes any stale quote after the reference move.
+    world.advance_ticks(1);
+    let (orders_after_sell, wanted_after_sell) = bot_quotes_above_cap(&world, &sku);
+    if orders_after_sell > 0 || wanted_after_sell > 0 {
+        return Err(format!(
+            "bots still above active promo cap after tick: orders {orders_after_sell}, wanted {wanted_after_sell}"
+        ));
+    }
+    // Jump to post-expiry cooling and run one market-maker cycle.
+    let tick_ms = world.rules.tick_ms.max(1);
+    let expiry = promo.end_at_ms;
+    let target_time = ((expiry.div_euclid(tick_ms) + 1) * tick_ms) + 9 * tick_ms;
+    world.world_time_ms = target_time - 9 * tick_ms;
+    world.advance_ticks(9);
+    let promo_expired_in_cooling_probe = world
+        .vault_active_promo_at(&sku, world.world_time_ms)
+        .is_none_or(|active| active.id != promo.id);
+    let overhang_cap_cents =
+        world.promo_aware_max_buy_price(&sku, world.sku_fvm_cents(&sku).max(1));
+    let (bot_quotes_orders, bot_quotes_wanted) = bot_quotes_above_cap(&world, &sku);
+    let bot_quotes_above_cooling = bot_quotes_orders + bot_quotes_wanted;
+    if bot_quotes_above_cooling > 0 {
+        return Err(format!(
+            "bots priced above cooling cap: orders {bot_quotes_orders}, wanted {bot_quotes_wanted}"
+        ));
+    }
+    let expired_market_proceeds_cents = market_sell_once(&mut world, &alice, &sku);
+    let expired_best_net_cents = expired_market_proceeds_cents
+        .max(0)
+        .saturating_sub(cost_cents);
+    if promo_expired_in_cooling_probe && expired_best_net_cents > 0 {
+        return Err(format!(
+            "post-promo cooling resale guaranteed profit: cost {cost_cents}, market {expired_market_proceeds_cents}, cap {overhang_cap_cents}"
+        ));
+    }
     let buyback_request = engine::vault::BuybackRequest {
         items: vec![engine::vault::BuybackLineRequest {
             instance_id: None,
@@ -251,49 +409,35 @@ pub fn run_promo_loop_scenario(
     let buyback_proceeds_cents = world
         .preview_buyback(&alice, &buyback_request)
         .map_or(0, |preview| preview.total_cents);
-    let market_before = world
-        .profile(&alice)
-        .map_or(0, |profile| profile.balances.market_cents);
-    let sell_request = engine::market::requests::OrderRequest {
-        kind: "market".to_string(),
-        side: "sell".to_string(),
-        sku: sku.clone(),
-        qty: 1,
-        ..Default::default()
-    };
-    if let Ok(preview) = world.preview_order(&alice, &sell_request)
-        && preview.immediate_fill_qty > 0
-        && let Some(confirm) = preview.confirm_price_cents
-    {
-        let sell_request = engine::market::requests::OrderRequest {
-            min_price_per_unit_cents: Some(confirm),
-            ..sell_request
-        };
-        let _ = world.place_order(&alice, &sell_request, world.world_time_ms);
-    }
-    let market_after = world
-        .profile(&alice)
-        .map_or(0, |profile| profile.balances.market_cents);
-    let market_proceeds_cents = market_after.saturating_sub(market_before);
-    let best_net_cents = market_proceeds_cents
+    let best_net_cents = active_market_proceeds_cents
+        .max(expired_market_proceeds_cents)
         .max(buyback_proceeds_cents)
         .saturating_sub(cost_cents);
     if promo_active_after_lock && best_net_cents > 0 {
         return Err(format!(
-            "promo resale guaranteed profit: cost {cost_cents}, market {market_proceeds_cents}, buyback {buyback_proceeds_cents}"
+            "promo round-trip guaranteed profit: cost {cost_cents}, active {active_market_proceeds_cents}, expired {expired_market_proceeds_cents}, buyback {buyback_proceeds_cents}"
         ));
     }
     Ok(PromoLoopMetrics {
         sku,
-        promo_id,
-        discount_bps,
-        cost_cents,
-        market_proceeds_cents,
+        promo_id: promo.id,
+        discount_bps: promo.discount_bps,
+        sale_cents,
+        active_market_proceeds_cents,
+        expired_market_proceeds_cents,
         buyback_proceeds_cents,
+        active_best_net_cents,
+        expired_best_net_cents,
         best_net_cents,
+        overhang_cap_cents,
+        active_bid_cents,
+        active_ask_cents,
+        active_spread_bps,
         bot_orders_above_promo,
         bot_wanted_above_promo,
+        bot_quotes_above_cooling,
         promo_active_after_lock,
+        promo_expired_in_cooling_probe,
     })
 }
 

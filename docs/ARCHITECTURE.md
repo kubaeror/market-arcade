@@ -272,9 +272,14 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   boom scheduler drives category/collection booms/busts (`events.json`
   `boom_events`, effective cooldown `max(template, config cooldown)`,
   collection booms scoped strictly to collection SKUs/keys) through
-  meta/demand/reference/FVM, bots (with bot/wanted/market-maker prices capped
-  at active promo sale quotes and over-promo wanted ads cancelled on
-  activation), newsroom and promo tie-ins. Unwind is natural: growth stops,
+  meta/demand/reference/FVM, bots, newsroom and promo tie-ins. One shared
+  promo-aware max-buy-price helper caps every bot/venue channel paying users
+  (Market buy/take/market-maker bid+ask, Wanted, BundleBuyNow/auction/
+  liquidation lot components, OTC desk sells, Quiet counterparty Bid/general
+  valuations, Exchange partner receipts); after expiry/early exhaustion a
+  persisted per-SKU `promo_overhangs` window ramps the cap linearly from the
+  promo sale to normal over `promos.promo_overhang_ms`, and over-cap bot
+  quotes/ads are cancelled on activation and refreshed on the next tick. Unwind is natural: growth stops,
   non-bust booms only apply bounded downward reference cooling, busts apply no
   unwind reference shocks, meta/demand mean-revert, and supply waves are
   hard-capped strictly below SKU hard caps and category unit/FVM/house-share
@@ -283,7 +288,8 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   idle time without mutating state. Both fresh bootstrap and hydration expose
   the bootstrap Sticker Boom in active event kinds/pending MIB signals; legacy
   hydration preserves existing state/MIB/rules and does not bump or roll back
-  revision. See `docs/API.md` and `docs/BALANCE.md`.
+  revision, deferring bot quote/wallet side effects to the first tick. See
+  `docs/API.md` and `docs/BALANCE.md`.
 - **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
   whose Vault buyback quote is capped at `floor(purchase_basis × (1 −
   min_buyback_margin))` for life (suspended if below the minimum), preserved

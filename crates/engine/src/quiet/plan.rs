@@ -5,7 +5,7 @@ use domain::enums::Wallet;
 
 pub(super) use super::plan_helpers::{
     check_limits, counter_config, estimate_exposure_after, leak_chance_bps, line_fvm_totals,
-    trust_slot, validate_items,
+    promo_aware_line_value_cents, trust_slot, validate_items,
 };
 use super::state::{
     QuietCounterparty, QuietDealRequest, QuietDecision, QuietIndication, QuietIndicationRequest,
@@ -110,11 +110,20 @@ impl crate::world::World {
             &request.receive_instances,
             &request.receive_stacks,
         );
-        let give_value = if give_fvm > 0 {
+        let mut give_value = if give_fvm > 0 {
             crate::valuation::mul_div_sat(give_fvm, give_pct, 10_000).max(1)
         } else {
             0
         };
+        let capped_give = promo_aware_line_value_cents(
+            self,
+            &request.give_instances,
+            &request.give_stacks,
+            give_pct,
+        );
+        if capped_give > 0 {
+            give_value = give_value.min(capped_give);
+        }
         let receive_value = if receive_fvm > 0 {
             crate::valuation::mul_div_sat(receive_fvm, receive_pct, 10_000).max(1)
         } else {
@@ -139,10 +148,8 @@ impl crate::world::World {
             self,
             profile_id,
             &counterparty,
-            give_fvm,
-            receive_fvm,
-            give_pct,
-            receive_pct,
+            give_value,
+            receive_value,
             request.profile_topup_cents,
             request.counterparty_topup_cents,
         );
@@ -362,11 +369,18 @@ impl crate::world::World {
             &receive_instances,
             &receive_stacks,
         );
-        let give_value = if give_fvm > 0 {
+        let mut give_value = if give_fvm > 0 {
             crate::valuation::mul_div_sat(give_fvm, give_pct, 10_000).max(1)
         } else {
             0
         };
+        if indication.side == QuietIndicationSide::Bid {
+            let capped_give =
+                promo_aware_line_value_cents(self, &give_instances, &give_stacks, give_pct);
+            if capped_give > 0 {
+                give_value = give_value.min(capped_give);
+            }
+        }
         let receive_value = if receive_fvm > 0 {
             crate::valuation::mul_div_sat(receive_fvm, receive_pct, 10_000).max(1)
         } else {

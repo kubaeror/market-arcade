@@ -282,7 +282,8 @@
     ],
     "campaign_restock_unique_target": 3,
     "campaign_restock_stackable_target": 14,
-    "upcoming_campaigns": 1
+    "upcoming_campaigns": 1,
+    "promo_overhang_ms": 172800000
   },
   "booms": {
     "enabled": true,

@@ -951,12 +951,18 @@ fn league_tick_path_settles_real_trade_net_worth_change_active_and_promotes() {
         membership.current.as_ref().expect("snapshot").week_index,
         week_index(T0) + 1
     );
-    // Repeating the same tick is idempotent (no duplicate settlement).
+    // Running the next full tick (not a direct hook call) must not duplicate
+    // the already-settled week or reset the membership snapshot.
     let weeks_len = world.leagues.league.weeks.len();
-    let revision = world.revision;
-    world.on_world_events_tick(boundary);
+    let membership_before = world.leagues.league.memberships.get(&alice).cloned();
+    world.world_time_ms = boundary + TICK;
+    engine::sim::advance_ticks(&mut world, 1);
     assert_eq!(world.leagues.league.weeks.len(), weeks_len);
-    assert_eq!(world.revision, revision);
+    assert_eq!(
+        world.leagues.league.memberships.get(&alice).cloned(),
+        membership_before,
+        "next tick must keep the settled week/membership without duplicate settlement"
+    );
     // Catching up multiple week boundaries directly settles each missed week
     // once and advances the snapshot/membership consistently.
     let current_week = week_index(world.world_time_ms);

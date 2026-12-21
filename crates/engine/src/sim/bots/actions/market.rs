@@ -52,6 +52,9 @@ impl World {
             }
             let mut ask = mul_div_sat(fvm, (10_000 + spread + skew).clamp(1_000, 19_000), 10_000)
                 .max(bid + 1);
+            // Cap both sides consistently on promo-affected SKUs so spreads do
+            // not explode while bots still refuse overpaying active/cooling promos.
+            ask = self.bot_promo_aware_max_buy_price(&sku, ask).max(1);
             // Never cross the current public book.
             if let Some(best_ask) = quote.best_ask_cents {
                 bid = bid.min(best_ask.saturating_sub(1).max(1));

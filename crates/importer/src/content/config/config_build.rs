@@ -194,6 +194,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 campaign_restock_unique_target: 3,
                 campaign_restock_stackable_target: 14,
                 upcoming_campaigns: 1,
+                promo_overhang_ms: 172_800_000,
             },
             booms: BoomsRules {
                 enabled: true,

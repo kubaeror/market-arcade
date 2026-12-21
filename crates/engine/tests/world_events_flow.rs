@@ -647,13 +647,19 @@ fn gazette_generation_archive_and_featured_provenance() {
 
 #[test]
 fn gazette_empty_week_formats_full_index_value() {
-    let mut world = new_world();
-    // The no-story week fixture removes the auto-bootstrapped boom event so
-    // the cover falls back to the index summary headline.
-    world.world_events.active_booms.clear();
-    world.world_events.events.clear();
-    world.world_events.articles.clear();
-    let issue = world.build_gazette_issue(week_index(T0), T0);
+    let world = new_world();
+    // Use the next (not-yet-simulated) week so the real bootstrap boom/news
+    // state can remain intact while the issue window has no stories and falls
+    // back to the index-summary headline.
+    assert!(!world.active_boom_views().is_empty());
+    assert!(
+        world
+            .world_events
+            .events
+            .iter()
+            .any(|event| event.tier == "boom" && event.kind == "sticker_boom")
+    );
+    let issue = world.build_gazette_issue(week_index(T0) + 1, T0 + 7 * DAY_MS);
     let expected = format_index_micros(issue.index_summary.index_value_micros);
     assert!(
         expected.contains('.'),

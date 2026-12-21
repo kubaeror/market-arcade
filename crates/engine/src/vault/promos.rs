@@ -8,7 +8,7 @@ use domain::rng::splitmix64;
 use crate::error::WorldError;
 use crate::mib::MibSignal;
 use crate::util::fnv1a;
-use crate::vault::state::Promo;
+use crate::vault::state::{Promo, PromoOverhang};
 
 /// Maximum promo records retained (active + bounded recent history).
 pub const MAX_PROMO_RECORDS: usize = 128;
@@ -18,7 +18,7 @@ pub const MAX_PROMO_RECORDS: usize = 128;
 pub struct PromoView {
     /// Promo id.
     pub id: String,
-    /// Kind (`clearance`, `scheduled`, `config`).
+    /// Kind (`clearance`, `scheduled`, or a hero campaign template kind).
     pub kind: String,
     /// Target SKU.
     pub sku: String,
@@ -149,6 +149,201 @@ impl crate::world::World {
             .collect()
     }
 
+    /// Records a promo's end/discount for post-promo bot buy-price cooling.
+    /// Keeps the latest-ending (then deepest) promo per SKU; an early
+    /// exhaustion lowers the cooling start for the same promo id.
+    pub(crate) fn record_promo_overhang(&mut self, promo: &Promo) {
+        let entry = self
+            .vault
+            .promo_overhangs
+            .entry(promo.sku.clone())
+            .or_insert_with(|| PromoOverhang {
+                promo_id: promo.id.clone(),
+                end_at_ms: promo.end_at_ms,
+                discount_bps: promo.discount_bps,
+            });
+        if entry.promo_id == promo.id {
+            entry.end_at_ms = entry.end_at_ms.min(promo.end_at_ms);
+            entry.discount_bps = entry.discount_bps.max(promo.discount_bps);
+        } else if promo.end_at_ms > entry.end_at_ms
+            || (promo.end_at_ms == entry.end_at_ms && promo.discount_bps >= entry.discount_bps)
+        {
+            entry.promo_id.clone_from(&promo.id);
+            entry.end_at_ms = promo.end_at_ms;
+            entry.discount_bps = promo.discount_bps;
+        }
+    }
+
+    /// Marks a promo as early-exhausted so its cooling window starts now.
+    fn record_promo_exhausted_overhang(&mut self, promo_id: &str, now_ms: i64) {
+        let Some(promo) = self
+            .vault
+            .promos
+            .iter()
+            .find(|promo| promo.id == promo_id)
+            .cloned()
+        else {
+            return;
+        };
+        let cooling_start = now_ms.min(promo.end_at_ms);
+        let entry = self
+            .vault
+            .promo_overhangs
+            .entry(promo.sku.clone())
+            .or_insert_with(|| PromoOverhang {
+                promo_id: promo.id.clone(),
+                end_at_ms: cooling_start,
+                discount_bps: promo.discount_bps,
+            });
+        if entry.promo_id == promo.id {
+            entry.end_at_ms = entry.end_at_ms.min(cooling_start);
+            entry.discount_bps = entry.discount_bps.max(promo.discount_bps);
+        } else if cooling_start >= entry.end_at_ms {
+            entry.promo_id.clone_from(&promo.id);
+            entry.end_at_ms = cooling_start;
+            entry.discount_bps = promo.discount_bps;
+        }
+    }
+
+    /// Deterministic tick maintenance for promo cooling: records any promo
+    /// history not yet in the persisted map (legacy snapshots/exhaustion) and
+    /// prunes entries whose cooling window has fully elapsed.
+    pub fn sync_promo_overhangs_tick(&mut self, now_ms: i64) {
+        let promos = self.vault.promos.clone();
+        for promo in promos {
+            if promo.remaining() == 0 && now_ms >= promo.start_at_ms && now_ms < promo.end_at_ms {
+                self.record_promo_exhausted_overhang(&promo.id, now_ms);
+            } else {
+                self.record_promo_overhang(&promo);
+            }
+        }
+        let window = i64::try_from(self.rules.promos.promo_overhang_ms).unwrap_or(0);
+        if window > 0 {
+            self.vault
+                .promo_overhangs
+                .retain(|_, overhang| now_ms < overhang.end_at_ms.saturating_add(window));
+        }
+    }
+
+    fn sku_promo_sale_cents(&self, sku: &str, discount_bps: u64) -> Option<i64> {
+        let reference = self.market.state_or_seed(sku)?.reference_price_cents.max(1);
+        let discount = i64::try_from(discount_bps).unwrap_or(0).min(9_000);
+        let min_sale = self.rules.vault.pricing.min_sale_cents.max(1);
+        Some(
+            crate::vault::pricing::round_bps(reference, 10_000i64.saturating_sub(discount).max(1))
+                .max(min_sale),
+        )
+    }
+
+    fn promo_overhang_for_sku(&self, sku: &str, now_ms: i64) -> Option<(i64, u64)> {
+        let window = i64::try_from(self.rules.promos.promo_overhang_ms).unwrap_or(0);
+        if window <= 0 {
+            return None;
+        }
+        let in_window =
+            |end_at_ms: i64| now_ms >= end_at_ms && now_ms < end_at_ms.saturating_add(window);
+        let from_map = self
+            .vault
+            .promo_overhangs
+            .get(sku)
+            .filter(|overhang| in_window(overhang.end_at_ms))
+            .map(|overhang| (overhang.end_at_ms, overhang.discount_bps));
+        let from_records = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.sku == sku && in_window(promo.end_at_ms))
+            .max_by(|a, b| {
+                a.end_at_ms
+                    .cmp(&b.end_at_ms)
+                    .then_with(|| a.discount_bps.cmp(&b.discount_bps))
+            })
+            .map(|promo| (promo.end_at_ms, promo.discount_bps));
+        match (from_map, from_records) {
+            (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Shared promo-aware bot buy-price cap: never above the active Vault
+    /// promo sale price, and after promo expiry/exhaustion ramps linearly from
+    /// that promo sale price back to `desired_max_cents` over
+    /// `promos.promo_overhang_ms`. Works for any per-unit desired bid (Market,
+    /// Wanted, lot components, OTC desk bids, Quiet counterparty bids).
+    #[must_use]
+    pub fn promo_aware_max_buy_price_at(
+        &self,
+        sku: &str,
+        desired_max_cents: i64,
+        now_ms: i64,
+    ) -> i64 {
+        let desired = desired_max_cents.max(0);
+        if desired == 0 {
+            return 0;
+        }
+        if let Some(promo) = self.vault_active_promo_at(sku, now_ms)
+            && let Some(sale) = self.sku_promo_sale_cents(sku, promo.discount_bps)
+        {
+            return desired.min(sale.max(1));
+        }
+        let Some((cooling_start, discount)) = self.promo_overhang_for_sku(sku, now_ms) else {
+            return desired;
+        };
+        let Some(promo_sale) = self.sku_promo_sale_cents(sku, discount) else {
+            return desired;
+        };
+        if desired <= promo_sale {
+            return desired;
+        }
+        let window = i64::try_from(self.rules.promos.promo_overhang_ms).unwrap_or(0);
+        if window <= 0 {
+            return desired;
+        }
+        let elapsed = now_ms.saturating_sub(cooling_start).clamp(0, window);
+        let ramp =
+            crate::valuation::mul_div_sat(desired.saturating_sub(promo_sale), elapsed, window);
+        desired.min(promo_sale.saturating_add(ramp))
+    }
+
+    /// Promo-aware max buy price evaluated at the stored world time.
+    #[must_use]
+    pub fn promo_aware_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
+        self.promo_aware_max_buy_price_at(sku, desired_max_cents, self.world_time_ms)
+    }
+
+    /// Live SKUs currently affected by an active promo or cooling window.
+    #[must_use]
+    pub fn promo_affected_skus(&self, now_ms: i64) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| {
+                promo.is_active(now_ms)
+                    || (promo.remaining() == 0
+                        && now_ms >= promo.start_at_ms
+                        && now_ms < promo.end_at_ms)
+            })
+            .map(|promo| promo.sku.clone())
+            .collect();
+        let window = i64::try_from(self.rules.promos.promo_overhang_ms).unwrap_or(0);
+        out.extend(
+            self.vault
+                .promo_overhangs
+                .iter()
+                .filter(|(_, overhang)| {
+                    now_ms >= overhang.end_at_ms
+                        && now_ms < overhang.end_at_ms.saturating_add(window.max(0))
+                })
+                .map(|(sku, _)| sku.clone()),
+        );
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Creates a promo (scheduled/config/clearance) after validation.
     ///
     /// # Errors
@@ -194,6 +389,7 @@ impl crate::world::World {
         };
         self.vault.next_promo_serial = serial.saturating_add(1);
         self.vault.promos.push(promo.clone());
+        self.record_promo_overhang(&promo);
         if self.vault.promos.len() > MAX_PROMO_RECORDS {
             let overflow = self.vault.promos.len() - MAX_PROMO_RECORDS;
             self.vault.promos.drain(0..overflow);
@@ -214,15 +410,31 @@ impl crate::world::World {
                 reason: "vault_promo".to_string(),
                 related_id: Some(promo.id.clone()),
             });
+            if !self.seed_only
+                && let Ok(quote) = crate::vault::pricing::sku_quote(self, sku, None)
+            {
+                let limit = quote.sale_cents.max(1);
+                self.cancel_bot_wanted_ads_above_price(sku, limit, now);
+                self.cancel_bot_buy_orders_above_price(sku, limit, now);
+            }
         }
         self.revision = self.revision.saturating_add(1);
         Ok(promo)
     }
 
     /// Records promo units sold; called by checkout after applying promo price.
+    /// Early exhaustion starts the post-promo cooling window immediately.
     pub fn consume_vault_promo(&mut self, promo_id: &str, qty: u64) {
-        if let Some(promo) = self.vault.promos.iter_mut().find(|p| p.id == promo_id) {
+        let exhausted = if let Some(promo) = self.vault.promos.iter_mut().find(|p| p.id == promo_id)
+        {
             promo.qty_sold = promo.qty_sold.saturating_add(qty).min(promo.qty_limit);
+            promo.remaining() == 0
+        } else {
+            false
+        };
+        if exhausted {
+            let now = self.world_time_ms;
+            self.record_promo_exhausted_overhang(promo_id, now);
         }
     }
 
@@ -366,6 +578,7 @@ impl crate::world::World {
         };
         self.vault.next_promo_serial = serial.saturating_add(1);
         self.vault.promos.push(promo.clone());
+        self.record_promo_overhang(&promo);
         if let Some(state) = self.vault.skus.get_mut(&candidate.sku) {
             state.last_promo_at_ms = Some(now);
         }
