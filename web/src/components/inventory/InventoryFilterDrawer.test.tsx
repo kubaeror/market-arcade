@@ -49,7 +49,6 @@ describe('InventoryFilterDrawer float inputs', () => {
 
     const min = screen.getByLabelText('Float min (0–1)')
     expect(min).toHaveValue('0.05')
-    await user.clear(min)
     fireEvent.change(min, { target: { value: '0.' } })
     expect(min).toHaveValue('0.')
     fireEvent.change(min, { target: { value: '.5' } })
@@ -57,11 +56,11 @@ describe('InventoryFilterDrawer float inputs', () => {
     fireEvent.blur(min)
     expect(onChange).toHaveBeenLastCalledWith({ floatMinMicro: '500000' })
 
-    await user.clear(min)
+    fireEvent.change(min, { target: { value: '' } })
     fireEvent.blur(min)
     expect(onChange).toHaveBeenLastCalledWith({ floatMinMicro: '' })
 
-    await user.type(min, 'not-a-float')
+    fireEvent.change(min, { target: { value: 'not-a-float' } })
     fireEvent.blur(min)
     // Invalid input resets to the committed parent value instead of writing garbage.
     expect(min).toHaveValue('0.05')
