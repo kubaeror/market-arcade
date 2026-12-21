@@ -47,7 +47,7 @@ export function JournalEntriesTable({
               </div>
               <Link
                 to="/replay"
-                className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline"
+                className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
               >
                 Open Tape Replay <ArrowRight className="size-3" aria-hidden />
               </Link>
@@ -135,7 +135,7 @@ export function JournalEntriesTable({
                             ) : (
                               <Link
                                 to={`/market/${encodeURIComponent(entry.sku)}`}
-                                className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-cyan"
+                                className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-lavender-dim"
                                 title={entry.sku}
                               >
                                 {entry.sku}
@@ -150,9 +150,9 @@ export function JournalEntriesTable({
                           <Badge
                             tone={
                               entry.side === 'buy'
-                                ? 'cyan'
+                                ? 'lavender-dim'
                                 : entry.side === 'sell'
-                                  ? 'gold'
+                                  ? 'lavender'
                                   : 'neutral'
                             }
                             className="text-[9px] uppercase"
@@ -186,7 +186,7 @@ export function JournalEntriesTable({
                             ) : (
                               <>
                                 {entry.tags.slice(0, 3).map((tag) => (
-                                  <Badge key={tag} tone="cyan" className="px-1.5 py-0 text-[9px]">
+                                  <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
                                     {tag}
                                   </Badge>
                                 ))}
@@ -220,7 +220,7 @@ export function JournalEntriesTable({
                             {!isQuiet && (
                               <Link
                                 to={`/replay?sku=${encodeURIComponent(entry.sku)}&at=${entry.atMs}`}
-                                className="inline-flex h-7 items-center rounded-lg border border-line px-2 text-[10px] font-semibold text-cyan hover:border-cyan/40 hover:bg-cyan/10"
+                                className="inline-flex h-7 items-center rounded-lg border border-line px-2 text-[10px] font-semibold text-lavender-dim hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
                                 title="Replay this trade on the tape timeline"
                               >
                                 Replay

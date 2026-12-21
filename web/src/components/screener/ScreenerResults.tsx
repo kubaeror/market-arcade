@@ -146,7 +146,7 @@ export function ScreenerResults({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/35 px-4 py-2.5 text-[11px]">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge
-                        tone={selectedSkus.length > 0 ? 'cyan' : 'neutral'}
+                        tone={selectedSkus.length > 0 ? 'lavender-dim' : 'neutral'}
                         mono
                       >
                         {selectedSkus.length} selected
@@ -209,7 +209,7 @@ export function ScreenerResults({
                                 checked={pageAllSelected}
                                 onChange={onTogglePage}
                                 aria-label="Select all rows on this page"
-                                className="size-3.5 accent-cyan"
+                                className="size-3.5 accent-lavender-dim"
                               />
                             </TH>
                             <TH>Item</TH>
@@ -231,7 +231,7 @@ export function ScreenerResults({
                           {pageRows.map((row) => (
                             <TR
                               key={row.sku}
-                              className={cn(selectedSet.has(row.sku) && 'bg-cyan/[0.045]')}
+                              className={cn(selectedSet.has(row.sku) && 'bg-lavender-dim/[0.045]')}
                             >
                               <TD>
                                 <input
@@ -239,7 +239,7 @@ export function ScreenerResults({
                                   checked={selectedSet.has(row.sku)}
                                   onChange={() => onToggleRow(row.sku)}
                                   aria-label={`Select ${row.name}`}
-                                  className="size-3.5 accent-cyan"
+                                  className="size-3.5 accent-lavender-dim"
                                 />
                               </TD>
                               <TD>
@@ -384,7 +384,7 @@ function ScreenerCell({ column, row }: { column: ScreenerColumnId; row: Screener
                 : row.intake_state === 'full'
                   ? 'loss'
                   : row.intake_state === 'reopening'
-                    ? 'cyan'
+                    ? 'lavender-dim'
                     : 'neutral'
           }
         >

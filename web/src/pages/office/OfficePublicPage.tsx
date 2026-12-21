@@ -5,7 +5,7 @@ import { ArrowLeft, Briefcase, Edit3, ExternalLink, Users } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import type { OfficeCatalogView, OfficeLayout } from '../../api/types'
 import { useOffice, useOfficePublic, useVisitOffice } from '../../hooks/officeQueries'
-import { useMe } from '../../hooks/queries'
+import { useWorldStatus } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { OfficeGuestbook } from '../../components/office/OfficeGuestbook'
 import { OfficeScene } from '../../components/office/OfficeScene'
@@ -27,7 +27,7 @@ export function OfficePublicPage() {
   const { profileId } = useParams<{ profileId: string }>()
   const publicQuery = useOfficePublic(profileId)
   const ownOffice = useOffice(true)
-  const meQuery = useMe(true)
+  const worldStatus = useWorldStatus()
   const visitMutation = useVisitOffice()
   const toast = useToast()
 
@@ -73,7 +73,7 @@ export function OfficePublicPage() {
     )
   }
 
-  const isOwn = meQuery.data?.id === view.profile_id
+  const isOwn = worldStatus.data?.active_profile_id === view.profile_id
   const visit = () => {
     if (visitMutation.isPending || !view) return
     visitMutation.mutate(view.profile_id, {
@@ -92,12 +92,12 @@ export function OfficePublicPage() {
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
         <Link
           to="/portfolio?tab=leaderboard"
-          className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-cyan"
+          className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender-dim"
         >
           <ArrowLeft className="size-3.5" aria-hidden /> Leaderboard
         </Link>
         <span aria-hidden>/</span>
-        <Link to="/office" className="text-text2 transition-colors hover:text-cyan">
+        <Link to="/office" className="text-text2 transition-colors hover:text-lavender-dim">
           Office
         </Link>
         <span aria-hidden>/</span>
@@ -122,15 +122,15 @@ export function OfficePublicPage() {
               label={`${view.name} avatar`}
             />
             <div>
-              <p className="micro-label flex items-center gap-1.5 text-gold/80">
+              <p className="micro-label flex items-center gap-1.5 text-lavender/80">
                 <Briefcase className="size-3.5" aria-hidden /> Public office tour
               </p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 {view.name}&apos;s office
               </h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <Badge tone="gold">{view.theme_name || view.theme}</Badge>
-                <Badge tone="cyan">
+                <Badge tone="lavender">{view.theme_name || view.theme}</Badge>
+                <Badge tone="lavender-dim">
                   <Users className="size-3" aria-hidden /> {view.visits} visit
                   {view.visits === 1 ? '' : 's'}
                 </Badge>

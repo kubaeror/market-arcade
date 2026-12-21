@@ -7,15 +7,15 @@ import { formatRateBps, formatUsd } from '../../lib/format'
 /** Static product-rule explainer (no odds computation; values from server config). */
 export function RulesExplainer({ config }: { config?: PredictionConfig | null }) {
   const fee = config ? formatRateBps(config.fee_bps) : '1.00%'
-  const voidPayout = config ? formatUsd(config.void_payout_cents) : '$0.50'
+  const voidPayout = config ? formatUsd(config.void_payout_cents) : null
   const maxPosition = config ? formatUsd(config.max_profile_position_cents) : null
   return (
     <section
       aria-label="Prediction market rules"
-      className="rounded-card border border-cyan/20 bg-cyan/[0.035] p-3.5"
+      className="rounded-card border border-lavender-dim/20 bg-lavender-dim/[0.035] p-3.5"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="flex size-7 items-center justify-center rounded-lg border border-cyan/30 bg-cyan/10 text-cyan">
+        <span className="flex size-7 items-center justify-center rounded-lg border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
           <Info className="size-3.5" aria-hidden />
         </span>
         <h2 className="font-display text-xs font-semibold tracking-wide text-text uppercase">
@@ -38,8 +38,8 @@ export function RulesExplainer({ config }: { config?: PredictionConfig | null })
         />
         <RuleItem
           icon={<ShieldCheck className="size-3.5" aria-hidden />}
-          title={`Void pays ${voidPayout} / share`}
-          body={`If a market cannot be determined at resolution it resolves void and pays ${voidPayout} per share. Winning shares pay 100¢; losing shares pay 0¢.`}
+          title={voidPayout ? `Void pays ${voidPayout} / share` : 'Void payout'}
+          body={`If a market cannot be determined at resolution it resolves void and pays ${voidPayout ?? 'the server-configured payout'} per share. Winning shares pay 100¢; losing shares pay 0¢.`}
         />
         <RuleItem
           icon={<Landmark className="size-3.5" aria-hidden />}
@@ -63,7 +63,7 @@ function RuleItem({
   return (
     <div className="rounded-lg border border-line/70 bg-bg/40 p-2.5">
       <p className="flex items-center gap-1.5 font-display text-[11px] font-semibold text-text">
-        <span className="text-cyan">{icon}</span>
+        <span className="text-lavender-dim">{icon}</span>
         {title}
       </p>
       <p className="mt-1 text-text3">{body}</p>

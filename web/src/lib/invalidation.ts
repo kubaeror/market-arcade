@@ -7,6 +7,7 @@ export function invalidateVaultCommerce(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['vault'] })
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
   void queryClient.invalidateQueries({ queryKey: ['tape'] })
 }
@@ -15,6 +16,7 @@ export function invalidateVaultCommerce(queryClient: QueryClient): void {
 export function invalidateInventoryState(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
 }
 
@@ -22,6 +24,7 @@ export function invalidateInventoryState(queryClient: QueryClient): void {
 export function invalidateItemSystems(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
   void queryClient.invalidateQueries({ queryKey: ['vault'] })
   void queryClient.invalidateQueries({ queryKey: ['pedigree'] })
@@ -36,6 +39,7 @@ export function invalidateVenues(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['lots'] })
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
   void queryClient.invalidateQueries({ queryKey: ['tape'] })
   void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
@@ -48,6 +52,7 @@ export function invalidateProgression(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.journal })
   void queryClient.invalidateQueries({ queryKey: queryKeys.contacts })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.armory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
@@ -57,6 +62,7 @@ export function invalidateProgression(queryClient: QueryClient): void {
 export function invalidateArmory(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.armory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })

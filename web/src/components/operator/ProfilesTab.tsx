@@ -49,7 +49,7 @@ export function ProfilesTab({
     <section className="panel-surface overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
             <Users className="size-4" aria-hidden />
           </span>
           <div>
@@ -127,7 +127,7 @@ export function ProfilesTab({
                   </div>
                 </TD>
                 <TD>
-                  <Badge tone="cyan">{humanizeKey(profile.difficulty)}</Badge>
+                  <Badge tone="lavender-dim">{humanizeKey(profile.difficulty)}</Badge>
                 </TD>
                 <TD>
                   <div className="flex flex-wrap items-center gap-1">
@@ -137,7 +137,7 @@ export function ProfilesTab({
                       <Badge tone="profit">Active</Badge>
                     )}
                     {profile.is_playing && (
-                      <Badge tone="gold" dot>
+                      <Badge tone="lavender" dot>
                         Playing
                       </Badge>
                     )}

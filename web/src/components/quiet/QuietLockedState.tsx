@@ -26,7 +26,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
 
   return (
     <div className="space-y-4">
-      <Card className="relative overflow-hidden border-gold/20 p-0">
+      <Card className="relative overflow-hidden border-lavender/20 p-0">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 opacity-80"
@@ -37,11 +37,11 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
         />
         <div className="relative grid gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:p-8">
           <div className="space-y-4">
-            <Badge tone="gold" className="gap-1.5">
+            <Badge tone="lavender" className="gap-1.5">
               <Lock className="size-3" aria-hidden /> Invite-only desk
             </Badge>
             <div>
-              <p className="micro-label text-gold/80">Quiet Desk</p>
+              <p className="micro-label text-lavender/80">Quiet Desk</p>
               <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-text sm:text-3xl">
                 Private deals, off the public tape.
               </h2>
@@ -71,7 +71,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                 },
               ].map((item) => (
                 <div key={item.title} className="rounded-xl border border-line bg-bg/55 p-3">
-                  <item.icon className="size-4 text-gold" aria-hidden />
+                  <item.icon className="size-4 text-lavender" aria-hidden />
                   <p className="mt-2 font-display text-xs font-semibold text-text">{item.title}</p>
                   <p className="mt-1 text-[11px] leading-relaxed text-text3">{item.body}</p>
                 </div>
@@ -115,10 +115,10 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                     {cipher?.role ?? 'Private broker; owns the Quiet Desk'}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-1">
-                    <Badge tone={cipher?.unlocked ? 'cyan' : 'outline'}>
+                    <Badge tone={cipher?.unlocked ? 'lavender-dim' : 'outline'}>
                       {cipher?.unlocked ? `Trust L${cipher.level}` : 'Not in network'}
                     </Badge>
-                    {cipher && <Badge tone="gold">{cipher.xp} trust XP</Badge>}
+                    {cipher && <Badge tone="lavender">{cipher.xp} trust XP</Badge>}
                   </div>
                 </div>
               </div>
@@ -142,7 +142,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                         <p className="text-[10px] text-text3">Trust L{perk.level}</p>
                       </div>
                       <div className="shrink-0 text-right">
-                        <Badge tone={perk.unlocked ? 'gold' : 'outline'} className="text-[9px]">
+                        <Badge tone={perk.unlocked ? 'lavender' : 'outline'} className="text-[9px]">
                           {perk.unlocked ? 'Active' : 'Locked'}
                         </Badge>
                         {perk.params.cut_bps != null && (

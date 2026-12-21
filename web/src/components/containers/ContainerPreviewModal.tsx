@@ -68,7 +68,7 @@ export function ContainerPreviewModal({
       title={
         preview ? (
           <span className="flex items-center gap-2">
-            <Package className="size-4 text-gold" aria-hidden /> Open {preview.name}
+            <Package className="size-4 text-lavender" aria-hidden /> Open {preview.name}
           </span>
         ) : (
           'Container preview'
@@ -114,7 +114,7 @@ export function ContainerPreviewModal({
             <Stat
               label="Requested opens"
               value={`${formatQty(preview.requested_qty)} / ${formatQty(preview.possible_opens)} possible`}
-              tone="gold"
+              tone="lavender"
             />
             <Stat
               label="Keys needed"
@@ -122,7 +122,7 @@ export function ContainerPreviewModal({
               tone={preview.requires_key ? 'warn' : 'default'}
             />
             <Stat label="EV per open" value={formatUsd(preview.ev_per_open_cents)} />
-            <Stat label="EV total" value={formatUsd(preview.ev_total_cents)} tone="gold" />
+            <Stat label="EV total" value={formatUsd(preview.ev_total_cents)} tone="lavender" />
             <Stat label="Reward lock" value={formatDuration(preview.lock_ms)} />
             <Stat label="Big pull threshold" value={formatUsd(preview.big_pull_threshold_cents)} />
           </div>
@@ -136,16 +136,16 @@ export function ContainerPreviewModal({
             </span>
             {preview.requires_key && (
               <span className="inline-flex items-center gap-1 text-text2">
-                <KeyRound className="size-3.5 text-gold" aria-hidden />
+                <KeyRound className="size-3.5 text-lavender" aria-hidden />
                 Key:{' '}
-                <span className="text-gold">
+                <span className="text-lavender">
                   {preview.key_name ?? prettySkuName(preview.key_sku ?? 'key')}
                 </span>
                 <span className="num text-text3">({preview.key_sku})</span>
               </span>
             )}
             {!preview.requires_key && (
-              <span className="inline-flex items-center gap-1 text-cyan">
+              <span className="inline-flex items-center gap-1 text-lavender-dim">
                 <Sparkles className="size-3.5" aria-hidden /> No key required
               </span>
             )}
@@ -183,14 +183,14 @@ export function ContainerPreviewModal({
                 </thead>
                 <tbody className="divide-y divide-line/70">
                   {odds.map((row, index) => (
-                    <tr key={`${row.target_sku}-${index}`} className={row.is_rare_special ? 'bg-gold/[0.035]' : ''}>
+                    <tr key={`${row.target_sku}-${index}`} className={row.is_rare_special ? 'bg-lavender/[0.035]' : ''}>
                       <td className="px-2.5 py-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-text">
                             {prettySkuName(row.base_id)}
                           </span>
                           {row.is_rare_special && (
-                            <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+                            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
                               Rare special
                             </Badge>
                           )}
@@ -206,7 +206,7 @@ export function ContainerPreviewModal({
                       <td className="px-2.5 py-2 text-right">
                         <span className="num text-text">{formatUsd(row.estimated_value_cents)}</span>
                         {row.stat_trak_chance_bps > 0 && (
-                          <span className="num block text-[9px] text-cyan">
+                          <span className="num block text-[9px] text-lavender-dim">
                             ST {formatPercentBps(row.stat_trak_chance_bps, { signed: false, decimals: 1 })}
                             {row.estimated_stat_trak_value_cents != null
                               ? ` · ${formatUsd(row.estimated_stat_trak_value_cents)}`
@@ -239,7 +239,7 @@ function Stat({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'gold' | 'warn'
+  tone?: 'default' | 'lavender' | 'warn'
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
@@ -247,7 +247,7 @@ function Stat({
       <p
         className={cn(
           'num mt-0.5 text-sm font-semibold',
-          tone === 'gold' ? 'text-gold' : tone === 'warn' ? 'text-warn' : 'text-text',
+          tone === 'lavender' ? 'text-lavender' : tone === 'warn' ? 'text-warn' : 'text-text',
         )}
       >
         {value}

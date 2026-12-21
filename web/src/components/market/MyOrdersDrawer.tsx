@@ -201,7 +201,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="flex items-center gap-2">
-                              <Badge tone={iceberg.side === 'buy' ? 'cyan' : 'loss'}>
+                              <Badge tone={iceberg.side === 'buy' ? 'lavender-dim' : 'loss'}>
                                 {iceberg.side.toUpperCase()}
                               </Badge>
                               <Link
@@ -310,7 +310,7 @@ function OrdersTable({
               </div>
             </TD>
             <TD>
-              <Badge tone={order.side === 'buy' ? 'cyan' : 'loss'}>{order.side.toUpperCase()}</Badge>
+              <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'loss'}>{order.side.toUpperCase()}</Badge>
             </TD>
             <TD className="text-text2 capitalize">{order.kind}</TD>
             <TD className="num text-right text-text">
@@ -380,7 +380,7 @@ function LadderCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={ladder.side === 'buy' ? 'cyan' : 'loss'}>{ladder.side.toUpperCase()}</Badge>
+            <Badge tone={ladder.side === 'buy' ? 'lavender-dim' : 'loss'}>{ladder.side.toUpperCase()}</Badge>
             <Link
               to={`/market/${encodeURIComponent(ladder.sku)}`}
               className="truncate text-xs font-semibold text-text hover:text-lavender-dim"

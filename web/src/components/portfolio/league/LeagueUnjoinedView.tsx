@@ -18,7 +18,7 @@ export function LeagueUnjoinedView({
   const completedSeasons = league.seasons.filter((season) => season.completed).slice().reverse()
   return (
     <div className="space-y-4">
-        <section className="relative overflow-hidden rounded-panel border border-gold/25 bg-surface shadow-card">
+        <section className="relative overflow-hidden rounded-panel border border-lavender/25 bg-surface shadow-card">
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
@@ -29,7 +29,7 @@ export function LeagueUnjoinedView({
           />
           <div className="relative grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-center">
             <div>
-              <p className="micro-label text-gold/80">Trader League · optional competition</p>
+              <p className="micro-label text-lavender/80">Trader League · optional competition</p>
               <h2 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-text">
                 Prove your trading skill, not your voucher codes.
               </h2>
@@ -41,14 +41,14 @@ export function LeagueUnjoinedView({
                 optional and never blocks any mechanic.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                <Badge tone="gold">8-week seasons</Badge>
-                <Badge tone="cyan">Top ~25% promote · bottom ~20% demote</Badge>
+                <Badge tone="lavender">8-week seasons</Badge>
+                <Badge tone="lavender-dim">Top ~25% promote · bottom ~20% demote</Badge>
                 <Badge tone="neutral">Inactive status keeps your division</Badge>
                 <Badge tone="neutral">Cosmetic &amp; optional credit rewards</Badge>
               </div>
             </div>
-            <div className="rounded-card border border-gold/25 bg-bg/50 p-4">
-              <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-gold">
+            <div className="rounded-card border border-lavender/25 bg-bg/50 p-4">
+              <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-lavender">
                 <Trophy className="size-4" aria-hidden /> Ready to enter?
               </p>
               <p className="mt-1.5 text-[11px] leading-relaxed text-text2">
@@ -73,7 +73,7 @@ export function LeagueUnjoinedView({
 
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
               <Shield className="size-4" aria-hidden />
             </span>
             <div>

@@ -74,7 +74,7 @@ export function PathsView({
   return (
     <div className="space-y-4">
       <Panel
-        tone="cyan"
+        tone="lavender-dim"
         title="Skill Paths"
         subtitle="Architect, Curator, Syndicate and Signal — free to declare and switch"
         icon={<Route className="size-4" />}
@@ -89,7 +89,7 @@ export function PathsView({
           <div className="grid gap-2 sm:grid-cols-3">
             <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
               <p className="text-[9px] tracking-wide text-text3 uppercase">Active path</p>
-              <p className="mt-0.5 font-display text-sm font-semibold text-cyan">
+              <p className="mt-0.5 font-display text-sm font-semibold text-lavender-dim">
                 {activePathLabel}
               </p>
             </div>
@@ -101,7 +101,7 @@ export function PathsView({
             </div>
             <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
               <p className="text-[9px] tracking-wide text-text3 uppercase">Capstones completed</p>
-              <p className="num mt-0.5 text-sm font-semibold text-gold">
+              <p className="num mt-0.5 text-sm font-semibold text-lavender">
                 {paths.filter((path) => path.capstone_completed).length} / {paths.length || 4}
               </p>
             </div>
@@ -119,7 +119,7 @@ export function PathsView({
               key={path.id}
               className={cn(
                 'relative flex flex-col gap-3 overflow-hidden rounded-panel border bg-surface p-4 shadow-card',
-                path.active ? 'border-cyan/40' : path.capstone_completed ? 'border-profit/30' : 'border-line',
+                path.active ? 'border-lavender-dim/40' : path.capstone_completed ? 'border-profit/30' : 'border-line',
               )}
               data-testid="path-card"
               data-path={path.id}
@@ -138,7 +138,7 @@ export function PathsView({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h3 className="font-display text-base font-semibold text-text">{path.name}</h3>
                     {path.active && (
-                      <Badge tone="cyan" className="gap-1">
+                      <Badge tone="lavender-dim" className="gap-1">
                         <Check className="size-3" aria-hidden /> Active path
                       </Badge>
                     )}
@@ -156,7 +156,7 @@ export function PathsView({
 
               <div className="grid gap-2 text-[11px]">
                 <div className="flex items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2">
-                  <Users className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden />
+                  <Users className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
                   <div className="min-w-0">
                     <p className="text-[10px] tracking-wide text-text3 uppercase">Patrons & allies</p>
                     <p className="mt-0.5 text-text2">
@@ -170,7 +170,7 @@ export function PathsView({
                   </div>
                 </div>
                 <div className="flex items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2">
-                  <Shield className="mt-0.5 size-3.5 shrink-0 text-cyan" aria-hidden />
+                  <Shield className="mt-0.5 size-3.5 shrink-0 text-lavender-dim" aria-hidden />
                   <div className="min-w-0">
                     <p className="text-[10px] tracking-wide text-text3 uppercase">Capstone & title</p>
                     <p className="mt-0.5 text-text2">
@@ -213,7 +213,7 @@ export function PathsView({
                       : `Reach campaign chapter 8 to declare (currently chapter ${currentChapter}).`}
                 </span>
                 {path.active ? (
-                  <Badge tone="cyan">Current</Badge>
+                  <Badge tone="lavender-dim">Current</Badge>
                 ) : gateLocked ? (
                   <Button
                     variant="secondary"

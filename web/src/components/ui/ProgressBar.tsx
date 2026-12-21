@@ -3,7 +3,7 @@ import { cn } from '../../lib/cn'
 export interface ProgressBarProps {
   value: number
   max?: number
-  tone?: 'gold' | 'cyan' | 'profit' | 'loss' | 'warn'
+  tone?: 'lavender' | 'lavender-dim' | 'profit' | 'loss' | 'warn'
   size?: 'xs' | 'sm' | 'md'
   label?: string
   className?: string
@@ -11,8 +11,8 @@ export interface ProgressBarProps {
 }
 
 const TONES = {
-  gold: 'from-lavender to-lavender-dim',
-  cyan: 'from-purple to-lavender-dim',
+  lavender: 'from-lavender to-lavender-dim',
+  'lavender-dim': 'from-purple to-lavender-dim',
   profit: 'from-profit to-emerald-600',
   loss: 'from-loss to-red-700',
   warn: 'from-warn to-amber-600',
@@ -21,7 +21,7 @@ const TONES = {
 export function ProgressBar({
   value,
   max = 100,
-  tone = 'cyan',
+  tone = 'lavender-dim',
   size = 'sm',
   label,
   className,

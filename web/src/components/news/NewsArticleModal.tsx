@@ -91,7 +91,7 @@ export function NewsArticleModal({
               <Link
                 to={replayLink}
                 onClick={onClose}
-                className="inline-flex items-center gap-1 font-semibold text-cyan hover:underline"
+                className="inline-flex items-center gap-1 font-semibold text-lavender-dim hover:underline"
               >
                 <PlayCircle className="size-4" aria-hidden /> Watch replay
               </Link>
@@ -147,7 +147,7 @@ export function NewsArticleModal({
                 </>
               )}
               {article.gazette_issue != null && (
-                <Badge tone="gold">Gazette #{article.gazette_issue}</Badge>
+                <Badge tone="lavender">Gazette #{article.gazette_issue}</Badge>
               )}
             </div>
           </header>
@@ -189,7 +189,7 @@ export function NewsArticleModal({
                       <div className="min-w-0 flex-1">
                         <Link
                           to={`/market/${encodeURIComponent(sku)}`}
-                          className="block truncate font-display text-[11px] font-semibold text-text hover:text-cyan"
+                          className="block truncate font-display text-[11px] font-semibold text-text hover:text-lavender-dim"
                         >
                           {detail?.name ?? sku}
                         </Link>
@@ -221,10 +221,10 @@ export function NewsArticleModal({
                           )}
                         </div>
                         <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
-                          <Link to={`/market/${encodeURIComponent(sku)}`} className="text-cyan hover:underline">
+                          <Link to={`/market/${encodeURIComponent(sku)}`} className="text-lavender-dim hover:underline">
                             Trade on Market
                           </Link>
-                          <Link to={`/vault/${encodeURIComponent(sku)}`} className="text-gold hover:underline">
+                          <Link to={`/vault/${encodeURIComponent(sku)}`} className="text-lavender hover:underline">
                             VAULT730
                           </Link>
                         </div>
@@ -239,7 +239,7 @@ export function NewsArticleModal({
           {featuredSkus.length > 0 && (
             <section aria-label="Featured items" className="rounded-card border border-line bg-bg/40 p-3">
               <p className="micro-label mb-2 flex items-center gap-1.5 text-text3">
-                <Sparkles className="size-3.5 text-gold" aria-hidden /> Featured items
+                <Sparkles className="size-3.5 text-lavender" aria-hidden /> Featured items
               </p>
               <div className="flex flex-wrap gap-2">
                 {featuredSkus.map((sku) => {
@@ -248,7 +248,7 @@ export function NewsArticleModal({
                     <Link
                       key={sku}
                       to={`/market/${encodeURIComponent(sku)}`}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 text-[11px] text-text2 hover:border-gold/40 hover:text-gold"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 text-[11px] text-text2 hover:border-lavender/40 hover:text-lavender"
                     >
                       <ItemImage
                         image={detail?.image}

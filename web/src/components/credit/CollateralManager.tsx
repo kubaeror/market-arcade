@@ -249,7 +249,7 @@ export function CollateralManager({
                           className={cn(
                             'flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-1.5 transition-colors',
                             checked
-                              ? 'border-cyan/40 bg-cyan/[0.06]'
+                              ? 'border-lavender-dim/40 bg-lavender-dim/[0.06]'
                               : 'border-line bg-bg/35 hover:border-line-strong',
                           )}
                         >
@@ -257,7 +257,7 @@ export function CollateralManager({
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggle(item.id)}
-                            className="size-4 accent-cyan"
+                            className="size-4 accent-lavender-dim"
                             aria-label={`Add ${item.name} to collateral`}
                           />
                           <div className="min-w-0 flex-1">
@@ -322,7 +322,7 @@ export function CollateralManager({
           )}
           {preview && (
             <div className="flex flex-wrap gap-1.5">
-              <Badge tone="gold">
+              <Badge tone="lavender">
                 new limit {formatUsd(preview.summary.credit_limit_cents)}
               </Badge>
               <Badge tone="neutral">LTV checked by server</Badge>
@@ -368,7 +368,7 @@ function CollateralRow({
   onToggle: () => void
 }) {
   return (
-    <tr className={cn(checked && 'bg-cyan/[0.05]')}>
+    <tr className={cn(checked && 'bg-lavender-dim/[0.05]')}>
       {selectable && (
         <td className="px-2 py-1.5">
           <input
@@ -376,7 +376,7 @@ function CollateralRow({
             checked={checked}
             disabled={disabled}
             onChange={onToggle}
-            className="size-4 accent-cyan disabled:opacity-40"
+            className="size-4 accent-lavender-dim disabled:opacity-40"
             aria-label={`Release ${item.sku}`}
           />
         </td>
@@ -391,7 +391,7 @@ function CollateralRow({
       <td className="num px-2 py-1.5 text-right text-text2">
         {formatRateBps(item.haircut_bps)}
       </td>
-      <td className="num px-2 py-1.5 text-right font-medium text-gold">
+      <td className="num px-2 py-1.5 text-right font-medium text-lavender">
         {formatUsd(item.collateral_value_cents)}
       </td>
     </tr>

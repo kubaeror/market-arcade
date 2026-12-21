@@ -41,6 +41,7 @@ import { OfficeHero } from '../../components/office/OfficeHero'
 import { OfficeMobileSummary } from '../../components/office/OfficeMobileSummary'
 import { OfficePreviewModal } from '../../components/office/OfficePreviewModal'
 import {
+  buildOfficeDisplayItems,
   describeSlot,
   firstEmptySlot,
   layoutCounts,
@@ -111,45 +112,10 @@ export function OfficePage() {
     [office?.display_items],
   )
 
-  const displayItems = useMemo<OfficeDisplayView[]>(() => {
-    if (!effectiveDraft) {
-      return []
-    }
-    const out: OfficeDisplayView[] = []
-    effectiveDraft.display.forEach((item, index) => {
-      if (!item) {
-        return
-      }
-      const inv = inventoryByKey.get(item.id)
-      if (inv) {
-        out.push({
-          slot_index: index,
-          kind: item.kind,
-          id: item.id,
-          sku: inv.sku,
-          name: inv.name,
-          category: inv.category_name,
-          stickers: inv.stickers.length,
-        })
-        return
-      }
-      const saved = savedDisplayBySlot.get(index)
-      if (saved && saved.id === item.id) {
-        out.push(saved)
-        return
-      }
-      out.push({
-        slot_index: index,
-        kind: item.kind,
-        id: item.id,
-        sku: item.sku,
-        name: item.sku || 'Showcase item',
-        category: null,
-        stickers: 0,
-      })
-    })
-    return out
-  }, [effectiveDraft, inventoryByKey, savedDisplayBySlot])
+  const displayItems = useMemo(
+    () => buildOfficeDisplayItems(effectiveDraft, inventoryByKey, savedDisplayBySlot),
+    [effectiveDraft, inventoryByKey, savedDisplayBySlot],
+  )
   const displaySkus = useMemo(
     () => [...new Set(displayItems.map((item) => item.sku).filter(Boolean))],
     [displayItems],
@@ -398,7 +364,7 @@ export function OfficePage() {
           />
 
           <div className="flex flex-wrap items-center gap-2 rounded-card border border-line/70 bg-surface/60 px-3.5 py-2.5 text-[11px] text-text3">
-            <Sparkles className="size-3.5 text-gold" aria-hidden />
+            <Sparkles className="size-3.5 text-lavender" aria-hidden />
             {displayItems.length === 0
               ? 'Your showcase is empty — place a trophy or an inventory item in the Trophies & Showcase tab to bring the office to life.'
               : `${displayItems.length} item${displayItems.length === 1 ? '' : 's'} on display. Selling or trading an item empties its showcase slot automatically.`}

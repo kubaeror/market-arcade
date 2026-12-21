@@ -31,10 +31,10 @@ export function lotStatusLabel(status: string): string {
   }
 }
 
-export function lotStatusTone(status: string): 'cyan' | 'profit' | 'neutral' | 'loss' | 'outline' {
+export function lotStatusTone(status: string): 'lavender-dim' | 'profit' | 'neutral' | 'loss' | 'outline' {
   switch (status) {
     case 'live':
-      return 'cyan'
+      return 'lavender-dim'
     case 'settled':
       return 'profit'
     case 'unsold':
@@ -59,15 +59,6 @@ export function minNextBidCents(lot: Pick<LotView, 'min_next_bid_cents' | 'statu
     return lot.start_price_cents
   }
   return lot.current_price_cents + Math.max(0, lot.min_increment_cents)
-}
-
-/**
- * Fallback increment rule mirroring the design document for display when an
- * API payload omits `min_increment_cents`: max($0.50, 2% of current price).
- * The server always validates the actual bid amount.
- */
-export function fallbackMinIncrementCents(currentPriceCents: number): number {
-  return Math.max(50, Math.round(currentPriceCents * 0.02))
 }
 
 export function lotFvmTotalCents(items: LotItemView[]): number {

@@ -24,7 +24,7 @@ export function QuestObjectives({
       ))}
       {optionalObjectives.length > 0 && (
         <div className={cn('space-y-2 rounded-lg border border-dashed border-line p-2.5', compact && 'space-y-1.5 p-2')}>
-          <p className="micro-label text-[9px] text-gold/80">Optional bonus objectives</p>
+          <p className="micro-label text-[9px] text-lavender/80">Optional bonus objectives</p>
           {optionalObjectives.map((objective, index) => (
             <ObjectiveRow key={`opt:${objective.kind}:${index}`} objective={objective} optional compact={compact} />
           ))}
@@ -44,7 +44,7 @@ function ObjectiveRow({
   compact?: boolean
 }) {
   const display = formatObjectiveObjective(objective)
-  const tone = objective.completed ? 'profit' : optional ? 'gold' : 'cyan'
+  const tone = objective.completed ? 'profit' : optional ? 'lavender' : 'lavender-dim'
   return (
     <div className={cn('space-y-1', compact && 'space-y-0.5')}>
       <div className="flex items-start justify-between gap-2 text-[11px]">

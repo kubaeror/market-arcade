@@ -42,7 +42,10 @@ export function formatPredictionCents(priceCents: number): string {
   return `${Math.round(priceCents)}¢`
 }
 
-export function predictionStatusLabel(status: PredictionStatus | string): string {
+export function predictionStatusLabel(
+  status: PredictionStatus | string,
+  voidPayoutCents?: number | null,
+): string {
   switch (status) {
     case 'open':
       return 'Open'
@@ -51,7 +54,9 @@ export function predictionStatusLabel(status: PredictionStatus | string): string
     case 'resolved':
       return 'Resolved'
     case 'void':
-      return 'Void · 50¢ / share'
+      return voidPayoutCents != null && Number.isFinite(voidPayoutCents)
+        ? `Void · ${formatPredictionCents(voidPayoutCents)} / share`
+        : 'Void · configured payout'
     default:
       return status
   }
@@ -59,10 +64,10 @@ export function predictionStatusLabel(status: PredictionStatus | string): string
 
 export function predictionStatusTone(
   status: PredictionStatus | string,
-): 'cyan' | 'warn' | 'profit' | 'neutral' {
+): 'lavender-dim' | 'warn' | 'profit' | 'neutral' {
   switch (status) {
     case 'open':
-      return 'cyan'
+      return 'lavender-dim'
     case 'closed':
       return 'warn'
     case 'resolved':
@@ -75,9 +80,12 @@ export function predictionStatusTone(
 export function predictionOutcomeLabel(
   status: PredictionStatus | string,
   outcome: boolean | null | undefined,
+  voidPayoutCents?: number | null,
 ): string {
   if (status === 'void') {
-    return 'Void — 50¢ per share'
+    return voidPayoutCents != null && Number.isFinite(voidPayoutCents)
+      ? `Void — ${formatPredictionCents(voidPayoutCents)} per share`
+      : 'Void — server-configured payout per share'
   }
   if (outcome === true) {
     return 'YES won — 100¢ per share'
@@ -96,16 +104,6 @@ export function positionSharesForSide(
     return 0
   }
   return side === 'yes' ? position.yes_micro : position.no_micro
-}
-
-export function positionCostForSide(
-  position: PredictionPositionRaw | null | undefined,
-  side: PredictionSide,
-): number {
-  if (!position) {
-    return 0
-  }
-  return side === 'yes' ? position.yes_cost_cents : position.no_cost_cents
 }
 
 export interface PredictionBuyPayoff {

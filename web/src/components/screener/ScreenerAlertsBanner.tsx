@@ -17,10 +17,10 @@ export function ScreenerAlertsBanner({
                   <div
                     key={alert.screenId}
                     role="status"
-                    className="flex items-start justify-between gap-3 rounded-panel border border-gold/35 bg-gold/[0.07] px-4 py-3 text-xs"
+                    className="flex items-start justify-between gap-3 rounded-panel border border-lavender/35 bg-lavender/[0.07] px-4 py-3 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 font-display font-semibold text-gold">
+                      <p className="flex items-center gap-1.5 font-display font-semibold text-lavender">
                         <BellRing className="size-3.5" aria-hidden /> New matches for “{alert.screenName}”
                       </p>
                       <p className="mt-1 break-words text-text2">
@@ -28,7 +28,7 @@ export function ScreenerAlertsBanner({
                           <button
                             key={sku}
                             type="button"
-                            className="num mr-1.5 text-cyan hover:underline"
+                            className="num mr-1.5 text-lavender-dim hover:underline"
                             onClick={() => onSelectSku(sku)}
                           >
                             {sku}

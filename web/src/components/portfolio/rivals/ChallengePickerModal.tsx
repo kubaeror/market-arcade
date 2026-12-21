@@ -64,7 +64,7 @@ export function ChallengePickerModal({
               className={cn(
                 'w-full rounded-card border p-3 text-left transition-colors',
                 selected
-                  ? 'border-gold/50 bg-gold/[0.06]'
+                  ? 'border-lavender/50 bg-lavender/[0.06]'
                   : 'border-line bg-bg/35 hover:border-line-strong',
               )}
             >
@@ -72,7 +72,7 @@ export function ChallengePickerModal({
                 <p className="font-display text-xs font-semibold text-text">{template.name}</p>
                 <div className="flex items-center gap-1.5">
                   <Badge tone="neutral">{template.duration_days}d</Badge>
-                  <Badge tone="gold">{humanizeKey(template.objective_kind)}</Badge>
+                  <Badge tone="lavender">{humanizeKey(template.objective_kind)}</Badge>
                 </div>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-text2">{template.description}</p>

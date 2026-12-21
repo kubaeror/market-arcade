@@ -101,12 +101,12 @@ export function NetworkPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(70% 120% at 5% 0%, rgba(91,168,255,0.16), transparent 58%), radial-gradient(65% 110% at 95% 0%, rgba(128,108,245,0.12), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
+              'radial-gradient(70% 120% at 5% 0%, rgba(183,167,255,0.16), transparent 58%), radial-gradient(65% 110% at 95% 0%, rgba(128,108,245,0.12), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
           }}
         />
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-center lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-info/35 bg-info/10 text-info shadow-[0_0_28px_-10px_rgba(91,168,255,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-info/35 bg-info/10 text-info shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
               <Network className="size-5.5" aria-hidden />
             </span>
             <div>
@@ -121,12 +121,12 @@ export function NetworkPage() {
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {activePath && (
-                  <Badge tone="gold">
+                  <Badge tone="lavender">
                     Active path: {paths.find((path) => path.id === activePath)?.name ?? humanizeKey(activePath)}
                   </Badge>
                 )}
                 {campaign && (
-                  <Badge tone="cyan">
+                  <Badge tone="lavender-dim">
                     Campaign chapter {campaign.current_chapter}/16 · Act {campaign.current_act}
                   </Badge>
                 )}
@@ -148,7 +148,7 @@ export function NetworkPage() {
                 {summary.unlocked} / {summary.total || 12} contacts
               </span>
             </div>
-            <ProgressBar value={summary.unlocked} max={Math.max(1, summary.total)} tone="cyan" size="md" showValue />
+            <ProgressBar value={summary.unlocked} max={Math.max(1, summary.total)} tone="lavender-dim" size="md" showValue />
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
                 <p className="text-[9px] tracking-wide text-text3 uppercase">Trust levels</p>
@@ -156,11 +156,11 @@ export function NetworkPage() {
               </div>
               <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
                 <p className="text-[9px] tracking-wide text-text3 uppercase">Active perks</p>
-                <p className="num mt-0.5 text-sm font-semibold text-gold">{summary.activePerks}</p>
+                <p className="num mt-0.5 text-sm font-semibold text-lavender">{summary.activePerks}</p>
               </div>
               <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
                 <p className="text-[9px] tracking-wide text-text3 uppercase">Paths unlocked</p>
-                <p className="mt-0.5 text-sm font-semibold text-cyan">
+                <p className="mt-0.5 text-sm font-semibold text-lavender-dim">
                   {campaign?.paths_unlocked ? 'Yes' : 'Ch. 8'}
                 </p>
               </div>
@@ -250,7 +250,7 @@ export function NetworkPage() {
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-text3">
         <span className="inline-flex items-center gap-1">
-          <Sparkles className="size-3 text-gold" aria-hidden /> Active perks apply immediately across Market,
+          <Sparkles className="size-3 text-lavender" aria-hidden /> Active perks apply immediately across Market,
           VAULT730, Exchange, Lot House and Armory.
         </span>
         <span>Selected contact: {selectedContactName ?? selectedId ?? 'none'}</span>

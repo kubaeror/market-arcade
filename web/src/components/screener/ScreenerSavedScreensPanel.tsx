@@ -49,7 +49,7 @@ export function ScreenerSavedScreensPanel({
                     value={screenName}
                     onChange={(event) => setScreenName(event.target.value)}
                     placeholder="Screen name (e.g. Vault Open Discounts)"
-                    className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-cyan/50"
+                    className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
                     aria-label="New saved screen name"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -58,7 +58,7 @@ export function ScreenerSavedScreensPanel({
                         type="checkbox"
                         checked={alertOnSave}
                         onChange={(event) => setAlertOnSave(event.target.checked)}
-                        className="size-3.5 accent-gold"
+                        className="size-3.5 accent-lavender"
                       />
                       Alert on new matches
                     </label>
@@ -101,7 +101,7 @@ export function ScreenerSavedScreensPanel({
                                   : `${screen.config.logic.toUpperCase()} · ${screen.config.conditions.map(conditionSummary).join(' · ')}`}
                               </p>
                             </div>
-                            <Badge tone={matchedCount > 0 ? 'cyan' : 'neutral'} mono>
+                            <Badge tone={matchedCount > 0 ? 'lavender-dim' : 'neutral'} mono>
                               {matchedCount} match{matchedCount === 1 ? '' : 'es'}
                             </Badge>
                           </div>
@@ -119,7 +119,7 @@ export function ScreenerSavedScreensPanel({
                               className={cn(
                                 'inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors',
                                 screen.alertEnabled
-                                  ? 'border-gold/40 bg-gold/12 text-gold'
+                                  ? 'border-lavender/40 bg-lavender/12 text-lavender'
                                   : 'border-line bg-white/4 text-text3 hover:text-text2',
                               )}
                               title="Toggle new-match alert for this saved screen"

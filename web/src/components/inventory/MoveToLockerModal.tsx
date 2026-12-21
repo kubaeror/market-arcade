@@ -137,7 +137,7 @@ export function MoveToLockerModal({
       onClose={onClose}
       title={
         <span className="flex items-center gap-2">
-          <FolderInput className="size-4 text-gold" aria-hidden /> Move to locker
+          <FolderInput className="size-4 text-lavender" aria-hidden /> Move to locker
         </span>
       }
       description="Choose a destination locker. Partial stack moves split the stack and preserve average cost basis, locks and source."
@@ -178,7 +178,7 @@ export function MoveToLockerModal({
                   className={cn(
                     'flex items-center gap-2 rounded-control border px-2.5 py-2 text-left transition-colors',
                     active
-                      ? 'border-gold/45 bg-gold/10 text-gold'
+                      ? 'border-lavender/45 bg-lavender/10 text-lavender'
                       : 'border-line bg-bg/45 text-text2 hover:border-line-strong hover:text-text',
                   )}
                 >

@@ -98,14 +98,14 @@ export function LotDetailContent({
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
         <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
-        {own && <Badge tone="gold">Your lot</Badge>}
+        {own && <Badge tone="lavender">Your lot</Badge>}
         {leading && live && (
           <Badge tone="profit" dot>
             You are the highest bidder
           </Badge>
         )}
         {myBids.length > 0 && !leading && <Badge tone="neutral">{myBids.length} bid(s) from you</Badge>}
-        {lot.watching && <Badge tone="cyan">Watching</Badge>}
+        {lot.watching && <Badge tone="lavender-dim">Watching</Badge>}
         {reserveLabel && <Badge tone={reserveLabel === 'No reserve' ? 'profit' : 'outline'}>{reserveLabel}</Badge>}
         {lot.kind === 'liquidation' && (
           <Badge tone="warn">Former firm: {sourceFirm}</Badge>
@@ -128,7 +128,7 @@ export function LotDetailContent({
                 : 'Starting price'
           }
           value={formatUsd(lot.kind === 'bundle_buy_now' ? price : currentBid)}
-          tone="gold"
+          tone="lavender"
           sub={
             discountBps != null
               ? `${discountBps >= 0 ? '−' : '+'}${Math.abs(Math.round(discountBps / 100))}% vs FVM ${formatUsd(fvmTotal)}`
@@ -174,7 +174,7 @@ export function LotDetailContent({
         </span>
         {lot.buy_now_cents != null && (
           <span>
-            Buy now <span className="num text-gold">{formatUsd(lot.buy_now_cents)}</span>
+            Buy now <span className="num text-lavender">{formatUsd(lot.buy_now_cents)}</span>
           </span>
         )}
         {lot.extensions > 0 && (
@@ -184,7 +184,7 @@ export function LotDetailContent({
 
       {auctionLike && live && (
         <p className="flex items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2 text-[11px] leading-relaxed text-text3">
-          <Clock3 className="mt-0.5 size-3.5 shrink-0 text-cyan" aria-hidden />
+          <Clock3 className="mt-0.5 size-3.5 shrink-0 text-lavender-dim" aria-hidden />
           <span>
             <span className="font-semibold text-text2">Anti-snipe:</span> a bid in the final 5 game minutes extends
             the end time by 5 minutes, up to 6 extensions. {lot.reserve_price_cents == null && !lot.preview_locked
@@ -242,7 +242,7 @@ export function LotDetailContent({
                 </THead>
                 <TBody>
                   {[...lot.bids].reverse().map((bid: LotBid) => (
-                    <TR key={bid.id} className={bid.bidder_id === profileId ? 'bg-cyan/5' : undefined}>
+                    <TR key={bid.id} className={bid.bidder_id === profileId ? 'bg-lavender-dim/5' : undefined}>
                       <TD className="text-text2">{bidderLabel(bid.bidder_id, profileId)}</TD>
                       <TD className="num text-right font-semibold text-text">{formatUsd(bid.amount_cents)}</TD>
                       <TD>
@@ -305,7 +305,7 @@ export function LotDetailContent({
       )}
 
       {live && !own && auctionLike && (
-        <section className="space-y-3 rounded-xl border border-cyan/25 bg-cyan/4 p-3">
+        <section className="space-y-3 rounded-xl border border-lavender-dim/25 bg-lavender-dim/4 p-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-[180px] flex-1 space-y-1">
               <label className="block">
@@ -322,7 +322,7 @@ export function LotDetailContent({
                       'num h-10 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
                       (bidError || bidBelowMin || bidShortfall) && bidInput
                         ? 'border-loss/60'
-                        : 'border-line focus:border-cyan/50',
+                        : 'border-line focus:border-lavender-dim/50',
                     )}
                     aria-label="Bid amount in USD"
                   />
@@ -332,7 +332,7 @@ export function LotDetailContent({
                 <button
                   type="button"
                   onClick={() => setBidInput(centsToInput(minNext))}
-                  className="rounded border border-line px-1.5 py-0.5 hover:border-cyan/40 hover:text-cyan"
+                  className="rounded border border-line px-1.5 py-0.5 hover:border-lavender-dim/40 hover:text-lavender-dim"
                 >
                   Min {formatUsd(minNext)}
                 </button>
@@ -344,7 +344,7 @@ export function LotDetailContent({
                       key={percent}
                       type="button"
                       onClick={() => setBidInput(centsToInput(bump))}
-                      className="rounded border border-line px-1.5 py-0.5 hover:border-cyan/40 hover:text-cyan"
+                      className="rounded border border-line px-1.5 py-0.5 hover:border-lavender-dim/40 hover:text-lavender-dim"
                     >
                       +{percent}%
                     </button>
@@ -393,8 +393,8 @@ export function LotDetailContent({
       )}
 
       {live && own && (
-        <div className="flex items-start gap-2 rounded-xl border border-gold/25 bg-gold/6 px-3 py-2.5 text-[11px] leading-relaxed text-text2">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden />
+        <div className="flex items-start gap-2 rounded-xl border border-lavender/25 bg-lavender/6 px-3 py-2.5 text-[11px] leading-relaxed text-text2">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
           <span>
             You own this lot. Self-bidding and self-buying are blocked by the engine.
             {lot.kind !== 'bundle_buy_now' && lot.bid_count > 0
@@ -418,7 +418,7 @@ function Stat({
   label: string
   value: string
   sub?: string
-  tone?: 'default' | 'gold' | 'warn'
+  tone?: 'default' | 'lavender' | 'warn'
 }) {
   return (
     <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
@@ -426,7 +426,7 @@ function Stat({
       <p
         className={cn(
           'num mt-0.5 text-sm font-semibold',
-          tone === 'gold' ? 'text-gold' : tone === 'warn' ? 'text-warn' : 'text-text',
+          tone === 'lavender' ? 'text-lavender' : tone === 'warn' ? 'text-warn' : 'text-text',
         )}
       >
         {value}

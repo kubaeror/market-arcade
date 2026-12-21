@@ -63,8 +63,8 @@ export function ArmoryOffersGrid({
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 font-display text-base font-semibold text-text">
-            <Gift className="size-4 text-gold" aria-hidden /> Rotation offers
-            <Badge tone="gold" className="num">
+            <Gift className="size-4 text-lavender" aria-hidden /> Rotation offers
+            <Badge tone="lavender" className="num">
               {offers.length}
             </Badge>
           </h2>
@@ -75,7 +75,7 @@ export function ArmoryOffersGrid({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge tone="cyan" className="gap-1">
+          <Badge tone="lavender-dim" className="gap-1">
             <Ticket className="size-3" aria-hidden /> {formatQty(credits)} credits available
           </Badge>
           {onRefresh && (
@@ -110,7 +110,7 @@ export function ArmoryOffersGrid({
                 key={offer.id}
                 className={cn(
                   'group relative flex flex-col overflow-hidden p-2.5 transition-all duration-200',
-                  offer.can_redeem ? 'hover:-translate-y-0.5 hover:border-gold/35 hover:shadow-pop' : 'opacity-90',
+                  offer.can_redeem ? 'hover:-translate-y-0.5 hover:border-lavender/35 hover:shadow-pop' : 'opacity-90',
                 )}
                 data-testid="armory-offer-card"
                 data-offer={offer.id}
@@ -123,11 +123,11 @@ export function ArmoryOffersGrid({
                 >
                   <ItemImage image={detail?.image} alt={name} className="size-full p-3" glowColor={rarityColor} />
                   <span className="absolute top-2 left-2">
-                    <Badge tone="gold" className="gap-1 px-2 py-0.5 text-[10px]">
+                    <Badge tone="lavender" className="gap-1 px-2 py-0.5 text-[10px]">
                       <Sparkles className="size-3" aria-hidden /> {offer.theme}
                     </Badge>
                   </span>
-                  <span className="num absolute top-2 right-2 rounded-lg border border-gold/45 bg-black/75 px-2 py-0.5 text-[11px] font-bold text-gold">
+                  <span className="num absolute top-2 right-2 rounded-lg border border-lavender/45 bg-black/75 px-2 py-0.5 text-[11px] font-bold text-lavender">
                     {offer.cost_credits} cr
                   </span>
                   {offer.qty > 1 && (
@@ -162,7 +162,7 @@ export function ArmoryOffersGrid({
                         {humanizeKey(offer.rarity)}
                       </Badge>
                     )}
-                    <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
                       EV est. {formatUsd(offer.estimated_fvm_cents)}
                     </Badge>
                     {valuePerCredit != null && (
@@ -245,7 +245,7 @@ export function ArmoryOffersGrid({
             </div>
             <div className="flex justify-between">
               <span className="text-text3">Credit cost</span>
-              <span className="num font-semibold text-gold">{formatQty(target.cost_credits)} credits</span>
+              <span className="num font-semibold text-lavender">{formatQty(target.cost_credits)} credits</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text3">Credits after</span>

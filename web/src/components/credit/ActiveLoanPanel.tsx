@@ -143,7 +143,7 @@ export function ActiveLoanPanel({
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
                 <Wallet className="size-4" aria-hidden />
               </span>
               <div>
@@ -161,7 +161,7 @@ export function ActiveLoanPanel({
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <LoanStat label="Principal" value={formatUsd(loan.principal_cents)} />
               <LoanStat label="Accrued interest" value={formatUsd(loan.accrued_interest_cents)} />
-              <LoanStat label="Payoff total" value={formatUsd(loan.debt_cents)} tone="gold" />
+              <LoanStat label="Payoff total" value={formatUsd(loan.debt_cents)} tone="lavender" />
               <LoanStat label="Daily rate" value={`${formatRateBps(loan.daily_rate_bps)} / day`} />
               <LoanStat label="Origination fee paid" value={formatUsd(loan.origination_fee_cents)} />
               <LoanStat label="Collateral value" value={formatUsd(summary.collateral_value_cents)} />
@@ -171,7 +171,7 @@ export function ActiveLoanPanel({
               Interest accrues on principal + accrued interest from game time; early repayment has
               no penalty. Repaying in full closes the loan and releases all pledged collateral.
               Repayments always come from Vault Balance (available{' '}
-              <span className="num text-gold">{formatUsd(summary.balance_vault_cents)}</span>).
+              <span className="num text-lavender">{formatUsd(summary.balance_vault_cents)}</span>).
             </div>
           </div>
         </section>
@@ -184,7 +184,7 @@ export function ActiveLoanPanel({
                 Vault Balance source · preview updates automatically
               </p>
             </div>
-            <Badge tone="gold" mono>
+            <Badge tone="lavender" mono>
               Vault {formatUsd(summary.balance_vault_cents)}
             </Badge>
           </header>
@@ -206,7 +206,7 @@ export function ActiveLoanPanel({
                   className={cn(
                     'rounded-full border px-3 py-1 text-[11px] font-medium capitalize transition-colors',
                     mode === option
-                      ? 'border-gold/40 bg-gold/12 text-gold'
+                      ? 'border-lavender/40 bg-lavender/12 text-lavender'
                       : 'border-line bg-white/4 text-text2 hover:text-text',
                   )}
                 >
@@ -218,7 +218,7 @@ export function ActiveLoanPanel({
             {mode === 'partial' ? (
               <label className="block">
                 <span className="mb-1.5 block text-xs font-medium text-text2">Amount to repay (USD)</span>
-                <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-gold/50">
+                <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-lavender/50">
                   <span className="num pl-3 text-sm text-text3">$</span>
                   <input
                     type="text"
@@ -312,12 +312,12 @@ function LoanStat({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'gold'
+  tone?: 'default' | 'lavender'
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
       <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
-      <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'gold' ? 'text-gold' : 'text-text')}>
+      <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'lavender' ? 'text-lavender' : 'text-text')}>
         {value}
       </p>
     </div>

@@ -2,7 +2,7 @@
 
 import type { IntakeState } from '../api/types'
 
-export type IntakeTone = 'profit' | 'warn' | 'loss' | 'info' | 'gold'
+export type IntakeTone = 'profit' | 'warn' | 'loss' | 'info' | 'lavender'
 
 export interface IntakeMeta {
   label: string
@@ -50,7 +50,7 @@ export function intakeMeta(state: string | null | undefined): IntakeMeta {
     label: 'Unknown',
     shortLabel: 'Unknown',
     description: 'Intake state is not available for this item.',
-    tone: 'gold',
+    tone: 'lavender',
   }
 }
 

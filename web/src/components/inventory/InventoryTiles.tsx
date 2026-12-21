@@ -64,7 +64,7 @@ export function InventoryTileCard({
       className={cn(
         'group card-surface relative flex overflow-hidden p-2.5 transition-all duration-150 hover:border-line-strong',
         layout === 'grid' ? 'flex-col' : 'flex-col gap-3 sm:flex-row sm:items-center',
-        selected && 'border-gold/45 ring-1 ring-gold/25',
+        selected && 'border-lavender/45 ring-1 ring-lavender/25',
       )}
       data-testid="inventory-tile"
       data-kind={tile.kind}
@@ -73,7 +73,7 @@ export function InventoryTileCard({
       <button
         type="button"
         onClick={() => onOpenEntry(entry)}
-        className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-gold"
+        className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-lavender"
         aria-label={`Open ${name} details`}
       />
       {selectMode && (
@@ -108,7 +108,7 @@ export function InventoryTileCard({
             className={cn(
               'num pointer-events-none absolute z-20 rounded-md border px-1.5 py-0.5 text-[11px] font-bold shadow-sm',
               tile.qty > 1
-                ? 'border-gold/50 bg-black/75 text-gold'
+                ? 'border-lavender/50 bg-black/75 text-lavender'
                 : 'border-line-strong bg-black/60 text-text2',
               selectMode ? 'top-9 right-2' : 'top-2 right-2',
             )}

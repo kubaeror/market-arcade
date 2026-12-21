@@ -59,7 +59,7 @@ export function ApplyRulesPreviewModal({
         ) : preview ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge tone="gold">{preview.moves.length} planned move(s)</Badge>
+              <Badge tone="lavender">{preview.moves.length} planned move(s)</Badge>
               <span className="num text-text3">
                 {preview.moved_instances} instance(s) · {preview.moved_stacks} stack row(s)
               </span>
@@ -88,7 +88,7 @@ export function ApplyRulesPreviewModal({
                       </td>
                       <td className="px-2 py-1.5 text-text2 capitalize">{move.kind}</td>
                       <td className="px-2 py-1.5 text-text3">{lockerName(move.from_locker_id)}</td>
-                      <td className="px-2 py-1.5 font-medium text-gold">
+                      <td className="px-2 py-1.5 font-medium text-lavender">
                         {lockerName(move.to_locker_id)}
                       </td>
                       <td className="num px-2 py-1.5 text-text3">{move.rule_id}</td>

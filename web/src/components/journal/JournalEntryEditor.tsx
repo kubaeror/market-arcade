@@ -78,7 +78,7 @@ export function JournalEntryEditor({
       size="md"
       title={
         <span className="flex flex-wrap items-center gap-2">
-          <Edit3 className="size-4 text-cyan" aria-hidden /> Journal entry
+          <Edit3 className="size-4 text-lavender-dim" aria-hidden /> Journal entry
           <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
           </Badge>
@@ -137,7 +137,7 @@ export function JournalEntryEditor({
             {tags.map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-1 rounded-full border border-cyan/30 bg-cyan/10 px-2 py-0.5 text-[11px] text-cyan"
+                className="inline-flex items-center gap-1 rounded-full border border-lavender-dim/30 bg-lavender-dim/10 px-2 py-0.5 text-[11px] text-lavender-dim"
               >
                 {tag}
                 <button
@@ -164,7 +164,7 @@ export function JournalEntryEditor({
               }}
               maxLength={TAG_LENGTH + 8}
               placeholder="Add a tag and press Enter…"
-              className="h-9 flex-1 rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-cyan/50"
+              className="h-9 flex-1 rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
               aria-label="New strategy tag"
             />
             <Button variant="secondary" size="sm" onClick={addTag} leftIcon={<Plus className="size-3.5" />}>
@@ -184,7 +184,7 @@ export function JournalEntryEditor({
             rows={3}
             maxLength={2000}
             placeholder="What happened on this trade? Execution, timing, mistakes…"
-            className="w-full resize-y rounded-control border border-line bg-bg/70 px-3 py-2 text-xs leading-relaxed text-text outline-none placeholder:text-text3 focus:border-cyan/50"
+            className="w-full resize-y rounded-control border border-line bg-bg/70 px-3 py-2 text-xs leading-relaxed text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
           />
           <span className="num mt-0.5 block text-right text-[10px] text-text3">{note.length}/2000</span>
         </label>
@@ -197,7 +197,7 @@ export function JournalEntryEditor({
             rows={3}
             maxLength={2000}
             placeholder="Why did you take the position? Catalysts, float, regime, invalidation…"
-            className="w-full resize-y rounded-control border border-line bg-bg/70 px-3 py-2 text-xs leading-relaxed text-text outline-none placeholder:text-text3 focus:border-cyan/50"
+            className="w-full resize-y rounded-control border border-line bg-bg/70 px-3 py-2 text-xs leading-relaxed text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
           />
           <span className="num mt-0.5 block text-right text-[10px] text-text3">{thesis.length}/2000</span>
         </label>

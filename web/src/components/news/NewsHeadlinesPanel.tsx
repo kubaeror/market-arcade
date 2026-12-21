@@ -45,7 +45,7 @@ export function NewsHeadlinesPanel({
       title="Latest headlines"
       subtitle="Generated deterministically from world data, tape prints, events and rumors"
       icon={<Newspaper className="size-4" aria-hidden />}
-      tone="gold"
+      tone="lavender"
       action={
         hasData ? <span className="num text-[11px] text-text3">{total} stories</span> : undefined
       }
@@ -62,7 +62,7 @@ export function NewsHeadlinesPanel({
           title="The newsroom is warming up"
           description="Stories are written from real world data as ticks, big prints, macro events, rumors and Armory rotations happen. Check the world calendar for what is coming next."
           action={
-            <Link to="/news?tab=calendar" className="text-xs font-semibold text-cyan hover:underline">
+            <Link to="/news?tab=calendar" className="text-xs font-semibold text-lavender-dim hover:underline">
               Open calendar
             </Link>
           }
@@ -88,7 +88,7 @@ export function NewsHeadlinesPanel({
                         article.category === 'vault'
                           ? 'radial-gradient(70% 120% at 10% 0%, rgba(128,108,245,0.35), transparent 65%)'
                           : article.category === 'whale_watch'
-                            ? 'radial-gradient(70% 120% at 10% 0%, rgba(91,168,255,0.35), transparent 65%)'
+                            ? 'radial-gradient(70% 120% at 10% 0%, rgba(183,167,255,0.35), transparent 65%)'
                             : 'radial-gradient(70% 120% at 10% 0%, rgba(183,167,255,0.3), transparent 65%)',
                     }}
                   />
@@ -111,7 +111,7 @@ export function NewsHeadlinesPanel({
                   )}
                 </div>
                 <div className="flex flex-1 flex-col p-3.5">
-                  <h3 className="font-display text-sm leading-snug font-semibold text-text group-hover:text-cyan">
+                  <h3 className="font-display text-sm leading-snug font-semibold text-text group-hover:text-lavender-dim">
                     {article.headline}
                   </h3>
                   <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-text2">

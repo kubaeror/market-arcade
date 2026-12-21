@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Handshake, Lock, ShieldAlert } from 'lucide-react'
+import { Lock } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
 import { quietApi } from '../../api/endpoints'
@@ -14,20 +14,16 @@ import type {
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { cn } from '../../lib/cn'
-import { formatUsd, parseUsdToCents } from '../../lib/format'
+import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
+import { bpsToInput, parsePct, parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
 import { quietPctLabel } from '../../lib/quiet'
 import { prettySkuName } from '../../lib/skuDisplay'
-import { Badge } from '../ui/Badge'
-import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
-import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { QuantityStepper } from '../ui/QuantityControls'
-import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
-import { ItemPicker } from '../venues/ItemPicker'
-import { QuietQuoteSummary } from './QuietQuoteSummary'
+import { QuietDealConfirmDialog } from './QuietDealConfirmDialog'
+import { QuietGivePanel } from './QuietGivePanel'
 import { QuietTermsPanel } from './QuietTermsPanel'
 import { QuietReceivePicker } from './QuietReceivePicker'
 
@@ -44,45 +40,6 @@ interface QuietDealBuilderProps {
   counterpartiesLoading: boolean
   coolingOff: boolean
   onDone: (deal: QuietDeal) => void
-}
-
-function parseTopup(raw: string): { cents: number | null; error: string | null } {
-  const trimmed = raw.trim()
-  if (!trimmed) {
-    return { cents: 0, error: null }
-  }
-  if (/^\$?0+(\.0{1,2})?$/.test(trimmed.replace(/[,\s]/g, ''))) {
-    return { cents: 0, error: null }
-  }
-  const cents = parseUsdToCents(trimmed)
-  return cents == null
-    ? { cents: null, error: 'Enter a USD amount like 12.50' }
-    : { cents, error: null }
-}
-
-function parsePct(raw: string): { bps: number | null; error: string | null } {
-  const trimmed = raw.trim()
-  if (!trimmed) {
-    return { bps: null, error: null }
-  }
-  if (!/^\d+(\.\d{0,2})?$/.test(trimmed)) {
-    return { bps: null, error: 'Enter a percent like 98.50' }
-  }
-  const pct = Number(trimmed)
-  const bps = Math.round(pct * 100)
-  if (bps < 1 || bps > 30_000) {
-    return { bps: null, error: 'Percent of FVM must be between 0.01 and 300.' }
-  }
-  return { bps, error: null }
-}
-
-function bpsToInput(bps: number): string {
-  const pct = bps / 100
-  return Number.isInteger(pct) ? String(pct) : pct.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
-}
-
-function unitCount(selection: ItemSelection): number {
-  return selection.instances.length + selection.stacks.reduce((sum, line) => sum + line.qty, 0)
 }
 
 export function QuietDealBuilder({
@@ -161,7 +118,7 @@ export function QuietDealBuilder({
   const topupError = giveTopupParsed.error ?? cpTopupParsed.error
   const pctError = givePctParsed.error ?? receivePctParsed.error
 
-  const bidQty = unitCount(give)
+  const bidQty = selectionUnitCount(give)
   const bidQtyValid = !indication || indication.side !== 'bid' || bidQty === indicationQty
 
   const dealBody = useMemo<QuietDealRequest | null>(() => {
@@ -353,105 +310,22 @@ export function QuietDealBuilder({
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_350px]">
-      <Panel
-        title="You give"
-        subtitle={
-          indication?.side === 'bid'
-            ? `Indication requires ${indicationQty} unit${indicationQty === 1 ? '' : 's'} of ${prettySkuName(indication.sku)}`
-            : 'Items from your unlocked inventory'
-        }
-        icon={<Handshake className="size-4" />}
-        action={
-          !lockedForIndication ? (
-            <Button variant="ghost" size="xs" onClick={resetTerms}>
-              Clear
-            </Button>
-          ) : null
-        }
-      >
-        <div className="space-y-3">
-          {mode === 'indication' && indication ? (
-            <div className="rounded-xl border border-gold/25 bg-gold/6 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="micro-label text-gold/80">
-                    {indication.side === 'bid' ? 'Quiet bid' : 'Quiet ask'} · {indication.label}
-                  </p>
-                  <p className="mt-0.5 font-display text-sm font-semibold text-text">
-                    {prettySkuName(indication.sku)}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-text3">
-                    {indication.side === 'bid'
-                      ? `Counterparty bids ${quietPctLabel(indication.pct_bps)} · ${indication.qty_remaining} unit(s) left`
-                      : `Counterparty asks ${quietPctLabel(indication.pct_bps)} · ${indication.qty_remaining} unit(s) left`}
-                  </p>
-                </div>
-                <Badge tone="gold">{indication.side.toUpperCase()}</Badge>
-              </div>
-              <div className="mt-3 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-text2">Units to trade</span>
-                <QuantityStepper
-                  value={indicationQty}
-                  min={1}
-                  max={Math.max(1, indication.qty_remaining)}
-                  onChange={setIndicationQty}
-                  label="Indication quantity"
-                  className="[&_button]:size-7 [&_button]:text-xs [&_input]:h-7 [&_input]:w-12 [&_input]:text-xs"
-                />
-              </div>
-            </div>
-          ) : (
-            <label className="block space-y-1">
-              <span className="micro-label text-text3">+ Vault Balance top-up</span>
-              <div className="relative">
-                <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs text-text3">$</span>
-                <input
-                  value={profileTopup}
-                  onChange={(event) => setProfileTopup(event.target.value)}
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  aria-label="Your Vault top-up"
-                  className={cn(
-                    'num h-9 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
-                    giveTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-gold/50',
-                  )}
-                />
-              </div>
-              {giveTopupParsed.error && <span className="text-[11px] text-loss">{giveTopupParsed.error}</span>}
-            </label>
-          )}
-
-          {mode === 'indication' && indication?.side === 'ask' ? (
-            <div className="rounded-xl border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
-              This is a counterparty <span className="font-semibold text-text">ask</span>. You pay from your Vault
-              Balance and receive the items; no items leave your inventory. Review the quote for required Vault
-              Balance, Cipher’s cut, Exposure and leak risk.
-            </div>
-          ) : (
-            <>
-              {mode === 'indication' && bidQty !== indicationQty && (
-                <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
-                  Selected {bidQty} of {indicationQty} required unit{indicationQty === 1 ? '' : 's'} for this bid.
-                </p>
-              )}
-              <ItemPicker
-                items={mode === 'indication' ? indicationInventory : inventory}
-                selection={give}
-                onChange={setGive}
-                emptyTitle={
-                  mode === 'indication' ? 'No matching items in inventory' : 'No available inventory'
-                }
-                emptyDescription={
-                  mode === 'indication'
-                    ? `You need unlocked units of ${indication ? prettySkuName(indication.sku) : 'the indicated SKU'} to fulfill this bid.`
-                    : 'Locked, listed or escrowed items cannot be traded quietly.'
-                }
-                heightClass="max-h-[360px]"
-              />
-            </>
-          )}
-        </div>
-      </Panel>
+      <QuietGivePanel
+        mode={mode}
+        indication={indication}
+        indicationQty={indicationQty}
+        onIndicationQtyChange={setIndicationQty}
+        lockedForIndication={lockedForIndication}
+        onClear={resetTerms}
+        profileTopup={profileTopup}
+        onProfileTopupChange={setProfileTopup}
+        profileTopupError={giveTopupParsed.error}
+        bidQty={bidQty}
+        inventory={inventory}
+        indicationInventory={indicationInventory}
+        give={give}
+        onGiveChange={setGive}
+      />
 
       <Panel
         title="You receive"
@@ -476,7 +350,7 @@ export function QuietDealBuilder({
                   aria-label="Counterparty Vault top-up"
                   className={cn(
                     'num h-9 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
-                    cpTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-gold/50',
+                    cpTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-lavender/50',
                   )}
                 />
               </div>
@@ -548,55 +422,20 @@ export function QuietDealBuilder({
         }}
       />
 
-      <ConfirmDialog
-        open={confirmOpen && preview != null}
+      <QuietDealConfirmDialog
+        open={confirmOpen}
+        mode={mode}
+        preview={preview}
+        canSubmit={canSubmit}
+        isPending={mutation.isPending}
+        submitError={submitError}
         onClose={() => {
           if (!mutation.isPending) {
             setConfirmOpen(false)
           }
         }}
-        title={
-          mode === 'counter'
-            ? 'Send Quiet counter offer?'
-            : mode === 'indication'
-              ? 'Confirm Quiet deal?'
-              : 'Send Quiet offer?'
-        }
-        description="This is a private, financial transaction. Once accepted it settles atomically and cannot be reversed."
-        confirmLabel={
-          mode === 'counter'
-            ? 'Send counter offer'
-            : mode === 'indication'
-              ? 'Confirm Quiet deal'
-              : 'Send Quiet offer'
-        }
-        variant="primary"
-        loading={mutation.isPending}
-        disabled={!canSubmit}
         onConfirm={() => mutation.mutate()}
-      >
-        {preview && (
-          <div className="space-y-3">
-            <QuietQuoteSummary preview={preview} />
-            <div className="flex items-start gap-2 rounded-xl border border-warn/35 bg-warn/8 px-3 py-2.5 text-[11px] leading-relaxed text-warn">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <div>
-                <p className="font-semibold">Explicit quiet-trade warning</p>
-                <p className="text-text2">
-                  No public print, tape entry, FVM move or SSE event is emitted. Cipher’s cut is charged from your
-                  Vault Balance. Exposure rises by{' '}
-                  <span className="num">{preview.exposure_after - preview.exposure_before}</span> to{' '}
-                  <span className="num">{preview.exposure_after}</span>/100, with an estimated leak chance of{' '}
-                  <span className="num">{(preview.leak_chance_bps / 100).toFixed(2)}%</span>. A leak can surface a
-                  Rumor, Whale Watch or named Exposé and move markets later. Received items are locked for 30 game
-                  minutes.
-                </p>
-              </div>
-            </div>
-            {submitError != null && <InlineError error={submitError} />}
-          </div>
-        )}
-      </ConfirmDialog>
+      />
     </div>
   )
 }

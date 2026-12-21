@@ -113,7 +113,7 @@ export function QuotaSummaryLine({
         Used {quota.used_units} units · per-SKU cap {quota.per_sku_limit_units}
       </span>
       {quota.mina_bonus_bps > 0 && (
-        <Badge tone="gold">Mina priority +{(quota.mina_bonus_bps / 100).toFixed(0)}%</Badge>
+        <Badge tone="lavender">Mina priority +{(quota.mina_bonus_bps / 100).toFixed(0)}%</Badge>
       )}
       <span className="num ml-auto inline-flex items-center gap-1 text-text3">
         <Timer className="size-3" aria-hidden />

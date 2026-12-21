@@ -152,7 +152,7 @@ export function BorrowPanel({
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-gold">
+            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
               <Coins className="size-4" aria-hidden />
             </span>
             <div>
@@ -191,7 +191,7 @@ export function BorrowPanel({
                       className={cn(
                         'flex cursor-pointer items-center gap-3 rounded-card border px-2.5 py-2 transition-colors',
                         checked
-                          ? 'border-gold/40 bg-gold/[0.07]'
+                          ? 'border-lavender/40 bg-lavender/[0.07]'
                           : 'border-line bg-bg/35 hover:border-line-strong',
                       )}
                     >
@@ -199,7 +199,7 @@ export function BorrowPanel({
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleItem(item.id)}
-                        className="size-4 shrink-0 accent-gold"
+                        className="size-4 shrink-0 accent-lavender"
                         aria-label={`Select ${item.name} as collateral`}
                       />
                       <ItemImage
@@ -249,14 +249,14 @@ export function BorrowPanel({
               <h2 className="font-display text-sm font-semibold text-text">Borrow</h2>
               <p className="text-[11px] text-text3">One active loan per profile · settled in Vault Balance</p>
             </div>
-            <Badge tone="gold" mono>
+            <Badge tone="lavender" mono>
               Vault {formatUsd(summary.balance_vault_cents)}
             </Badge>
           </header>
           <div className="space-y-3.5 p-4">
             <div className="rounded-card border border-line bg-bg/40 p-3 text-[11px] leading-relaxed text-text2">
               <p className="flex items-center gap-1.5 font-display text-[11px] font-semibold text-text">
-                <ShieldCheck className="size-3.5 text-cyan" aria-hidden /> How Lombard credit works
+                <ShieldCheck className="size-3.5 text-lavender-dim" aria-hidden /> How Lombard credit works
               </p>
               <p className="mt-1 text-text3">
                 Pledge unlocked inventory and borrow Vault Balance up to{' '}
@@ -277,7 +277,7 @@ export function BorrowPanel({
                   </span>
                 )}
               </span>
-              <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-gold/50">
+              <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-lavender/50">
                 <span className="num pl-3 text-sm text-text3">$</span>
                 <input
                   type="text"
@@ -297,7 +297,7 @@ export function BorrowPanel({
                       setAmountInput((preview.max_borrow_cents / 100).toFixed(2))
                       setError(null)
                     }}
-                    className="pr-3 text-[10px] font-semibold text-gold uppercase hover:text-text"
+                    className="pr-3 text-[10px] font-semibold text-lavender uppercase hover:text-text"
                   >
                     Max
                   </button>
@@ -337,7 +337,7 @@ export function BorrowPanel({
                   <BorrowMetric
                     label="Max borrow"
                     value={preview ? formatUsd(preview.max_borrow_cents) : '…'}
-                    tone="gold"
+                    tone="lavender"
                   />
                 </div>
                 {preview && (
@@ -379,7 +379,7 @@ export function BorrowPanel({
                     ) : (
                       <p className="text-[11px] leading-relaxed text-text3">
                         Enter a borrow amount up to{' '}
-                        <span className="num text-gold">
+                        <span className="num text-lavender">
                           {formatUsd(preview.max_borrow_cents)}
                         </span>{' '}
                         to preview origination fee, daily interest, LTV after and net disbursement.
@@ -427,12 +427,12 @@ function BorrowMetric({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'gold'
+  tone?: 'default' | 'lavender'
 }) {
   return (
     <div className="rounded-lg border border-line/70 bg-bg/40 px-2.5 py-2">
       <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
-      <p className={cn('num mt-0.5 text-xs font-semibold', tone === 'gold' ? 'text-gold' : 'text-text')}>
+      <p className={cn('num mt-0.5 text-xs font-semibold', tone === 'lavender' ? 'text-lavender' : 'text-text')}>
         {value}
       </p>
     </div>

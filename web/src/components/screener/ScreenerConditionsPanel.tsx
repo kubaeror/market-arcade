@@ -121,7 +121,7 @@ export function ScreenerConditionsPanel({
                               updateCondition(condition.id, { value: event.target.value })
                             }
                             placeholder={fieldDef?.unit ? fieldDef.unit : 'value'}
-                            className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none placeholder:text-text3 focus:border-cyan/50"
+                            className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
                             aria-label={`Value for condition ${index + 1}`}
                           />
                         </div>

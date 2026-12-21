@@ -18,7 +18,7 @@ export function MiniKpi({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'cyan' | 'gold' | 'loss'
+  tone?: 'default' | 'lavender-dim' | 'lavender' | 'loss'
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/45 px-3 py-2.5">
@@ -26,10 +26,10 @@ export function MiniKpi({
       <p
         className={cn(
           'num mt-1 text-sm font-semibold',
-          tone === 'cyan'
-            ? 'text-cyan'
-            : tone === 'gold'
-              ? 'text-gold'
+          tone === 'lavender-dim'
+            ? 'text-lavender-dim'
+            : tone === 'lavender'
+              ? 'text-lavender'
               : tone === 'loss'
                 ? 'text-loss'
                 : 'text-text',
@@ -126,7 +126,7 @@ export function ShortcutLink({ to, label, hint }: { to: string; label: string; h
   return (
     <Link
       to={to}
-      className="flex items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-xs transition-colors hover:border-cyan/40 hover:bg-cyan/[0.04]"
+      className="flex items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-xs transition-colors hover:border-lavender-dim/40 hover:bg-lavender-dim/[0.04]"
     >
       <span className="min-w-0">
         <span className="block truncate font-display font-semibold text-text">{label}</span>

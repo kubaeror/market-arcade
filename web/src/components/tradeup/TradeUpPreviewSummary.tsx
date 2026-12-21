@@ -45,9 +45,9 @@ export function TradeUpPreviewSummary({
   return (
     <div className="space-y-3.5" data-testid="tradeup-preview">
       <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
-        <div className="rounded-card border border-gold/25 bg-gold/[0.035] px-2.5 py-2">
+        <div className="rounded-card border border-lavender/25 bg-lavender/[0.035] px-2.5 py-2">
           <p className="text-[9px] tracking-wide text-text3 uppercase">Contract EV</p>
-          <p className="num mt-0.5 text-base font-bold text-gold">{formatUsd(preview.ev_cents)}</p>
+          <p className="num mt-0.5 text-base font-bold text-lavender">{formatUsd(preview.ev_cents)}</p>
           <p className="num text-[10px] text-text3">
             basis {formatUsd(preview.input_cost_basis_cents)}
           </p>
@@ -117,13 +117,13 @@ export function TradeUpPreviewSummary({
                       {share.eligible_outputs} output{share.eligible_outputs === 1 ? '' : 's'}
                     </span>
                   </span>
-                  <span className="num font-semibold text-gold">
+                  <span className="num font-semibold text-lavender">
                     {formatPercentBps(share.probability_bps, { signed: false, decimals: 2 })}
                   </span>
                 </div>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/8">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#d6d9ff] to-gold"
+                    className="h-full rounded-full bg-gradient-to-r from-[#d6d9ff] to-lavender"
                     style={{ width: `${Math.min(100, share.probability_bps / 100)}%` }}
                   />
                 </div>
@@ -169,7 +169,7 @@ export function TradeUpPreviewSummary({
                     <td className="num px-2 py-1.5 text-right text-text2">
                       {formatUsd(output.estimated_value_cents)}
                     </td>
-                    <td className="num px-2 py-1.5 text-right text-gold">
+                    <td className="num px-2 py-1.5 text-right text-lavender">
                       {formatUsd(evShare)}
                     </td>
                   </tr>

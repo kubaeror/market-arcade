@@ -18,6 +18,7 @@ import { LotHouse } from '../../components/lots/LotHouse'
 import { Badge } from '../../components/ui/Badge'
 import { Tabs } from '../../components/ui/Tabs'
 import { FullScreenLoader } from '../../components/layout/AppShell'
+import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
 
 type ExchangeTab = 'trade' | 'offers' | 'wanted' | 'quiet' | 'lots' | 'history'
 
@@ -101,13 +102,13 @@ export function ExchangePage() {
         />
         <div className="relative flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan/35 bg-cyan/10 text-cyan shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
               <ArrowLeftRight className="size-5.5" aria-hidden />
             </span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <p className="micro-label text-cyan/80">Secondary venues</p>
-                <Badge tone="gold">Vault Balance settles trades</Badge>
+                <p className="micro-label text-lavender-dim/80">Secondary venues</p>
+                <Badge tone="lavender">Vault Balance settles trades</Badge>
               </div>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 Exchange <span className="text-text3">·</span> Wanted Board{' '}
@@ -118,14 +119,15 @@ export function ExchangePage() {
                 Trade inventory against partners, firms and local profiles with live partner valuation, escrowed
                 Wanted ads, Cipher’s private Quiet Desk, and escrowed Lot House bundles, auctions and liquidations.
               </p>
+              <CampaignBoomBadges className="mt-2.5" />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:shrink-0">
             <div className="rounded-xl border border-line bg-bg/55 px-3 py-2">
               <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
-                <Vault className="size-3 text-gold" aria-hidden /> Vault Balance
+                <Vault className="size-3 text-lavender" aria-hidden /> Vault Balance
               </p>
-              <p className="num mt-0.5 text-sm font-semibold text-gold">{formatUsd(me.balances.vault_cents)}</p>
+              <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatUsd(me.balances.vault_cents)}</p>
             </div>
             <div className="rounded-xl border border-line bg-bg/55 px-3 py-2">
               <p className="text-[9px] tracking-wide text-text3 uppercase">Escrow held</p>
@@ -133,7 +135,7 @@ export function ExchangePage() {
             </div>
             <div className="col-span-2 rounded-xl border border-line bg-bg/55 px-3 py-2 sm:col-span-1">
               <p className="text-[9px] tracking-wide text-text3 uppercase">Inventory FVM</p>
-              <p className="num mt-0.5 text-sm font-semibold text-cyan">{formatUsd(me.inventory_fvm_cents)}</p>
+              <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">{formatUsd(me.inventory_fvm_cents)}</p>
             </div>
           </div>
         </div>

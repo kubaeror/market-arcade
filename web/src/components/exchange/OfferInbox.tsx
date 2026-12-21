@@ -251,7 +251,7 @@ export function OfferInbox({
                   value={declineReason}
                   onChange={(event) => setDeclineReason(event.target.value.slice(0, 160))}
                   placeholder="Not interested in these terms"
-                  className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none focus:border-cyan/50"
+                  className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none focus:border-lavender-dim/50"
                 />
               </label>
             )}

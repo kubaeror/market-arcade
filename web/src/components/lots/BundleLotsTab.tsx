@@ -220,7 +220,7 @@ export function BundleLotsTab({
             </div>
             <div className="flex justify-between">
               <span className="text-text3">Lot price</span>
-              <span className="num font-semibold text-gold">{formatUsd(buyPrice)}</span>
+              <span className="num font-semibold text-lavender">{formatUsd(buyPrice)}</span>
             </div>
             <div className="my-2 border-t border-line" />
             <div className="flex justify-between">

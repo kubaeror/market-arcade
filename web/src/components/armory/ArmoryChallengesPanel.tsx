@@ -23,7 +23,7 @@ export function ArmoryChallengesPanel() {
 
   return (
     <Panel
-      tone="gold"
+      tone="lavender"
       icon={<Shield className="size-4" />}
       title="Armory challenges"
       subtitle={

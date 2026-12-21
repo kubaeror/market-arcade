@@ -164,7 +164,7 @@ export function InstanceDetailDrawer({
               glowColor={entry.rarity_color}
             />
             {isStack && (
-              <span className="num absolute top-1.5 right-1.5 rounded-md border border-gold/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-gold">
+              <span className="num absolute top-1.5 right-1.5 rounded-md border border-lavender/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-lavender">
                 ×{entry.qty}
               </span>
             )}
@@ -173,7 +173,7 @@ export function InstanceDetailDrawer({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone="neutral">{entry.category_name}</Badge>
-              <Badge tone={entry.provenance_eligible ? 'cyan' : 'neutral'}>
+              <Badge tone={entry.provenance_eligible ? 'lavender-dim' : 'neutral'}>
                 <ShieldCheck className="size-3" aria-hidden />
                 {entry.provenance_eligible ? 'Pedigree eligible' : 'Standard item'}
               </Badge>
@@ -183,7 +183,7 @@ export function InstanceDetailDrawer({
                 </Badge>
               )}
               {entry.is_container && (
-                <Badge tone="gold">Container</Badge>
+                <Badge tone="lavender">Container</Badge>
               )}
             </div>
             <p className="mt-1.5 text-[11px] text-text3">
@@ -251,7 +251,7 @@ export function InstanceDetailDrawer({
                   </p>
                   <Link
                     to={`/tape?sku=${encodeURIComponent(entry.sku)}`}
-                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-cyan hover:underline"
+                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-lavender-dim hover:underline"
                   >
                     Open SKU on Global Tape <ExternalLink className="size-3" aria-hidden />
                   </Link>

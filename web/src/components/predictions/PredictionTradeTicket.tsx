@@ -17,7 +17,6 @@ import {
   formatPredictionPercent,
   formatSharesMicro,
   parseSharesInput,
-  predictionBuyPayoff,
   predictionErrorGuidance,
   predictionOutcomeLabel,
   predictionSellProceeds,
@@ -26,6 +25,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
+import { BuyScenarios, Row } from './PredictionTradeTicketParts'
 
 export function PredictionTradeTicket({
   detail,
@@ -155,8 +155,8 @@ export function PredictionTradeTicket({
           )}
         </div>
         <p className="text-[11px] leading-relaxed text-text3">
-          Winning shares pay 100¢ each, losing shares 0¢. Void markets pay 50¢ per share. Payouts
-          credit Vault Balance automatically.
+          Winning shares pay 100¢ each, losing shares 0¢. Void markets pay the server-configured
+          void payout per share. Payouts credit Vault Balance automatically.
         </p>
       </section>
     )
@@ -173,7 +173,7 @@ export function PredictionTradeTicket({
           <h2 className="font-display text-sm font-semibold text-text">Trade ticket</h2>
           <p className="text-[11px] text-text3">Settles in Vault Balance</p>
         </div>
-        <Badge tone="gold" mono>
+        <Badge tone="lavender" mono>
           Vault {formatUsd(vaultBalanceCents)}
         </Badge>
       </header>
@@ -250,7 +250,7 @@ export function PredictionTradeTicket({
               <span>Amount to spend (USD)</span>
               <span className="text-[10px] text-text3">fee added on top</span>
             </span>
-            <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-cyan/50">
+            <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-lavender-dim/50">
               <span className="num pl-3 text-sm text-text3">$</span>
               <input
                 type="text"
@@ -279,14 +279,14 @@ export function PredictionTradeTicket({
                   setSellAll(event.target.checked)
                   resetPreview()
                 }}
-                className="size-4 accent-cyan"
+                className="size-4 accent-lavender-dim"
               />
               Sell all {formatSharesMicro(heldShares)} {side.toUpperCase()} shares
             </label>
             {!sellAll && (
               <label className="block">
                 <span className="mb-1.5 block text-xs font-medium text-text2">Shares to sell</span>
-                <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-cyan/50">
+                <div className="flex items-center rounded-control border border-line bg-bg/70 focus-within:border-lavender-dim/50">
                   <input
                     type="text"
                     inputMode="decimal"
@@ -339,8 +339,8 @@ export function PredictionTradeTicket({
         )}
 
         {preview && (
-          <div className="rounded-card border border-cyan/25 bg-cyan/[0.04] p-3 text-xs">
-            <p className="mb-2 flex items-center gap-1.5 font-display text-[11px] font-semibold tracking-wide text-cyan uppercase">
+          <div className="rounded-card border border-lavender-dim/25 bg-lavender-dim/[0.04] p-3 text-xs">
+            <p className="mb-2 flex items-center gap-1.5 font-display text-[11px] font-semibold tracking-wide text-lavender-dim uppercase">
               <Info className="size-3.5" aria-hidden /> Preview
             </p>
             <dl className="space-y-1.5">
@@ -413,45 +413,10 @@ export function PredictionTradeTicket({
           )}
           <p className="text-center text-[10px] leading-relaxed text-text3">
             No shorting · no leverage · max loss on a buy is stake + fee · winning shares pay 100¢,
-            void pays 50¢.
+            void markets pay the configured void payout.
           </p>
         </div>
       </div>
     </section>
-  )
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="text-text3">{label}</dt>
-      <dd className="num font-medium text-text">{value}</dd>
-    </div>
-  )
-}
-
-function BuyScenarios({
-  preview,
-  side,
-}: {
-  preview: PredictionTradePreview
-  side: PredictionSide
-}) {
-  const payoff = predictionBuyPayoff(preview)
-  return (
-    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-      <div className="rounded-lg border border-profit/25 bg-profit/8 px-2.5 py-2 text-[11px]">
-        <p className="font-semibold text-profit">If {side.toUpperCase()} wins</p>
-        <p className="num mt-0.5 text-text">
-          Payout {formatUsd(payoff.maxPayoutCents)} · profit {formatSignedUsd(payoff.profitIfWinCents)}
-        </p>
-      </div>
-      <div className="rounded-lg border border-loss/25 bg-loss/8 px-2.5 py-2 text-[11px]">
-        <p className="font-semibold text-loss">If {side.toUpperCase()} loses</p>
-        <p className="num mt-0.5 text-text">
-          Amount at risk {formatSignedUsd(payoff.lossIfLoseCents)}
-        </p>
-      </div>
-    </div>
   )
 }

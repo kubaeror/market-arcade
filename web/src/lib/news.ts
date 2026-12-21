@@ -33,9 +33,9 @@ export const VENUE_LABEL: Record<string, string> = {
 }
 
 export const VENUE_TONE: Record<string, BadgeTone> = {
-  market: 'cyan',
-  vault_retail: 'gold',
-  vault_buyback: 'gold',
+  market: 'lavender-dim',
+  vault_retail: 'lavender',
+  vault_buyback: 'lavender',
   exchange: 'info',
   wanted: 'info',
   otc: 'info',
@@ -64,9 +64,9 @@ export function newsCategoryLabel(category: string): string {
 export function newsCategoryTone(category: string): BadgeTone {
   switch (category.toLowerCase()) {
     case 'market':
-      return 'cyan'
+      return 'lavender-dim'
     case 'vault':
-      return 'gold'
+      return 'lavender'
     case 'rumours':
     case 'rumors':
       return 'warn'
@@ -117,8 +117,8 @@ export function tapeTimeRangeFromMs(range: TapeTimeRange, nowMs: number): number
 }
 
 export const WIRE_CHANNELS = [
-  { id: 'unboxing_wire', label: 'Unboxing Wire', tone: 'gold' as BadgeTone },
-  { id: 'armory_wire', label: 'Armory Wire', tone: 'cyan' as BadgeTone },
+  { id: 'unboxing_wire', label: 'Unboxing Wire', tone: 'lavender' as BadgeTone },
+  { id: 'armory_wire', label: 'Armory Wire', tone: 'lavender-dim' as BadgeTone },
   { id: 'liquidation_wire', label: 'Liquidation Wire', tone: 'loss' as BadgeTone },
   { id: 'market_wire', label: 'Market Wire', tone: 'info' as BadgeTone },
 ] as const

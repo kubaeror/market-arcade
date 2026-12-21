@@ -53,7 +53,7 @@ export function TradeUpRevealModal({
       onClose={onClose}
       title={
         <span className="flex items-center gap-2">
-          <Sparkles className="size-4 text-gold" aria-hidden /> Trade-Up complete
+          <Sparkles className="size-4 text-lavender" aria-hidden /> Trade-Up complete
         </span>
       }
       description="The contract rolled on the server — inputs were consumed and the forged instance is now locked in your inventory."
@@ -78,7 +78,7 @@ export function TradeUpRevealModal({
         >
           <div className="bg-grid pointer-events-none absolute inset-0 opacity-25" aria-hidden />
           <div className="relative flex flex-col items-center text-center">
-            <Badge tone="gold">
+            <Badge tone="lavender">
               <Sparkles className="size-3" aria-hidden /> Forged · {editionLabel(result.edition) ?? result.edition}
             </Badge>
             <div className="relative mt-3 flex size-36 items-center justify-center rounded-2xl border border-line-strong bg-black/30 shadow-pop">

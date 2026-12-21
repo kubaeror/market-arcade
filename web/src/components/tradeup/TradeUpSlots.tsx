@@ -61,7 +61,7 @@ export function TradeUpSlots({
             role="listitem"
             data-testid="tradeup-slot"
             data-filled="true"
-            className="group relative flex min-h-[112px] flex-col overflow-hidden rounded-card border border-gold/40 bg-gold/[0.04] p-1.5"
+            className="group relative flex min-h-[112px] flex-col overflow-hidden rounded-card border border-lavender/40 bg-lavender/[0.04] p-1.5"
             title={item.name}
           >
             <div

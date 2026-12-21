@@ -28,17 +28,6 @@ export type OfficeSlotRef =
   | { kind: 'trophy'; index: number }
   | { kind: 'display'; index: number }
 
-export function emptyOfficeLayout(): OfficeLayout {
-  return {
-    theme: 'theme_default',
-    furniture: {},
-    wall: [null, null, null, null],
-    floor: [null, null, null, null],
-    trophies: [null, null, null, null, null, null, null, null, null, null, null, null],
-    display: [null, null, null, null, null, null, null, null, null, null, null, null],
-  }
-}
-
 export function officeLayoutFromView(office: OfficeView): OfficeLayout {
   return {
     theme: office.theme,

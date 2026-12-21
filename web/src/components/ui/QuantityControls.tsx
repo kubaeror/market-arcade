@@ -1,9 +1,7 @@
 import { Minus, Plus } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { cn } from '../../lib/cn'
-import { Button } from './Button'
-import { Modal } from './Modal'
 
 export interface QuantityStepperProps {
   value: number
@@ -139,76 +137,5 @@ export function QuantityStepper({
         </div>
       )}
     </div>
-  )
-}
-
-export interface QuantityModalProps {
-  open: boolean
-  onClose: () => void
-  title: string
-  description?: string
-  value: number
-  min?: number
-  max: number
-  onChange: (value: number) => void
-  onConfirm: () => void
-  confirmLabel: string
-  confirmVariant?: 'primary' | 'market' | 'danger' | 'success'
-  loading?: boolean
-  disabled?: boolean
-  children?: ReactNode
-}
-
-export function QuantityModal({
-  open,
-  onClose,
-  title,
-  description,
-  value,
-  min = 1,
-  max,
-  onChange,
-  onConfirm,
-  confirmLabel,
-  confirmVariant = 'primary',
-  loading = false,
-  disabled = false,
-  children,
-}: QuantityModalProps) {
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={title}
-      description={description}
-      size="sm"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button
-            variant={confirmVariant}
-            onClick={onConfirm}
-            loading={loading}
-            disabled={disabled || value < min || value > max}
-          >
-            {confirmLabel}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <QuantityStepper
-          value={value}
-          min={min}
-          max={max}
-          onChange={onChange}
-          showSlider
-          presets={[1, 5, 10].filter((preset) => preset >= min && preset <= max && preset !== value)}
-        />
-        {children}
-      </div>
-    </Modal>
   )
 }

@@ -7,6 +7,7 @@ import { cn } from '../../lib/cn'
 import { formatIndexMicros, formatPercentBps, humanizeKey } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Countdown } from '../ui/Countdown'
+import { CampaignBoomBadges } from '../storefront/CampaignBoomBadges'
 
 /** Market pulse / active macro strip shown at the top of the catalog and detail pages (§13.5). */
 export function MarketPulseBar() {
@@ -48,7 +49,7 @@ export function MarketPulseBar() {
             status.regime === 'crash' || status.regime === 'fear'
               ? 'loss'
               : status.regime === 'euphoria'
-                ? 'gold'
+                ? 'lavender'
                 : 'profit'
           }
           className="ml-1"
@@ -93,6 +94,7 @@ export function MarketPulseBar() {
             {humanizeKey(id)}
           </Badge>
         ))}
+        <CampaignBoomBadges status={status} maxBooms={1} />
       </div>
 
       <div className="flex shrink-0 items-center gap-3 text-[11px] text-text3">

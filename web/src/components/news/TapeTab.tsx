@@ -112,7 +112,7 @@ export function TapeTab() {
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-cyan">
+            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
               <Radio className="size-4" aria-hidden />
             </span>
             <div>
@@ -145,7 +145,7 @@ export function TapeTab() {
               SKU / item search
             </label>
             {selectedSku ? (
-              <div className="flex h-10 items-center justify-between gap-2 rounded-control border border-cyan/35 bg-cyan/[0.06] px-3">
+              <div className="flex h-10 items-center justify-between gap-2 rounded-control border border-lavender-dim/35 bg-lavender-dim/[0.06] px-3">
                 <span className="truncate text-xs text-text">
                   {lookup.get(selectedSku)?.name ?? selectedSku}
                 </span>
@@ -232,7 +232,7 @@ export function TapeTab() {
               value={actorInput}
               onChange={(event) => setActorInput(event.target.value)}
               placeholder={meId || 'profile or bot id'}
-              className="num h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-cyan/50"
+              className="num h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
               aria-label="Filter tape by actor id"
             />
           </label>
@@ -253,9 +253,9 @@ export function TapeTab() {
                 type="checkbox"
                 checked={bigOnly}
                 onChange={(event) => setBigOnly(event.target.checked)}
-                className="size-4 accent-gold"
+                className="size-4 accent-lavender"
               />
-              <Filter className="size-3.5 text-gold" aria-hidden /> Big prints only
+              <Filter className="size-3.5 text-lavender" aria-hidden /> Big prints only
             </label>
           </div>
 
@@ -324,7 +324,7 @@ export function TapeTab() {
                       key={entry.id}
                       className={cn(
                         entry.big_print &&
-                          'bg-gold/[0.055] hover:bg-gold/[0.08]',
+                          'bg-lavender/[0.055] hover:bg-lavender/[0.08]',
                       )}
                     >
                       <TD className="num whitespace-nowrap text-[11px] text-text3">
@@ -336,7 +336,7 @@ export function TapeTab() {
                             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                           </Badge>
                           {entry.big_print && (
-                            <Badge tone="gold" className="text-[9px] font-bold">
+                            <Badge tone="lavender" className="text-[9px] font-bold">
                               BIG PRINT
                             </Badge>
                           )}
@@ -352,7 +352,7 @@ export function TapeTab() {
                           <div className="min-w-0">
                             <Link
                               to={`/market/${encodeURIComponent(entry.sku)}`}
-                              className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-cyan"
+                              className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-lavender-dim"
                               title={detail?.name ?? entry.sku}
                             >
                               {detail?.name ?? entry.sku}
@@ -375,7 +375,7 @@ export function TapeTab() {
                           <span
                             className={cn(
                               'truncate',
-                              entry.buyer_id === meId ? 'font-semibold text-cyan' : 'text-text2',
+                              entry.buyer_id === meId ? 'font-semibold text-lavender-dim' : 'text-text2',
                             )}
                             title={entry.buyer_id}
                           >
@@ -385,7 +385,7 @@ export function TapeTab() {
                           <span
                             className={cn(
                               'truncate',
-                              entry.seller_id === meId ? 'font-semibold text-gold' : 'text-text2',
+                              entry.seller_id === meId ? 'font-semibold text-lavender' : 'text-text2',
                             )}
                             title={entry.seller_id}
                           >
@@ -396,7 +396,7 @@ export function TapeTab() {
                       <TD className="text-right">
                         <Link
                           to={`/replay?sku=${encodeURIComponent(entry.sku)}&at=${entry.world_time_ms}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[10px] font-semibold text-cyan transition-colors hover:border-cyan/40 hover:bg-cyan/10"
+                          className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[10px] font-semibold text-lavender-dim transition-colors hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
                           title="Replay this print on the tape timeline"
                           aria-label={`Replay ${entry.sku} print from ${formatWorldTime(entry.world_time_ms)}`}
                         >

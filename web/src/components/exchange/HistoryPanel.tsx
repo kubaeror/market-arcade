@@ -68,7 +68,7 @@ export function HistoryPanel({
     <div className="space-y-4">
       <div className="panel-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-gold/30 bg-gold/10 text-gold">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-lavender/30 bg-lavender/10 text-lavender">
             <History className="size-5" aria-hidden />
           </span>
           <div>
@@ -108,7 +108,7 @@ export function HistoryPanel({
         title="Closed Exchange offers"
         subtitle={`${closedOffers.length} closed offer${closedOffers.length === 1 ? '' : 's'} · ${worldTimeMs > 0 ? 'all time' : ''}`}
         icon={<ArrowLeftRight className="size-4" />}
-        tone="cyan"
+        tone="lavender-dim"
         action={
           <Button variant="ghost" size="xs" onClick={() => onOpenTab('offers')}>
             Open inbox
@@ -163,7 +163,7 @@ export function HistoryPanel({
         title="Wanted ad fills"
         subtitle={`${myAds.length} of your ad${myAds.length === 1 ? '' : 's'} · ${adsWithFills.length} with fills`}
         icon={<Target className="size-4" />}
-        tone="gold"
+        tone="lavender"
         action={
           <Button variant="ghost" size="xs" onClick={() => onOpenTab('wanted')}>
             Open Wanted board
@@ -230,7 +230,7 @@ export function HistoryPanel({
                             <TD className="num text-[10px] text-text3">{fill.id}</TD>
                             <TD className="text-[11px] text-text2">{fill.seller_id}</TD>
                             <TD className="num text-right text-text">{fill.qty}</TD>
-                            <TD className="num text-right text-gold">{formatUsd(fill.total_cents)}</TD>
+                            <TD className="num text-right text-lavender">{formatUsd(fill.total_cents)}</TD>
                             <TD className="text-[11px] text-text3">{formatWorldTime(fill.at_ms)}</TD>
                           </TR>
                         ))}

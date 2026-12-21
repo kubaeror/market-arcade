@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 
 import { Button } from './ui/Button'
 
@@ -35,7 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="card-surface w-full max-w-md p-8 text-center">
           <img src="/vault-mark.svg" alt="" className="mx-auto size-12" />
-          <p className="micro-label mt-4 text-gold">VAULT730</p>
+          <p className="micro-label mt-4 text-lavender">VAULT730</p>
           <h1 className="mt-2 font-display text-xl font-bold">Something broke in the storefront</h1>
           <p className="mt-2 text-sm text-text2">
             {this.state.message || 'The interface hit an unexpected error.'}
@@ -52,16 +52,4 @@ export class ErrorBoundary extends Component<Props, State> {
       </div>
     )
   }
-}
-
-export function RouteErrorFallback({ label }: { label?: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-panel border border-loss/25 bg-loss/5 p-10 text-center">
-      <AlertTriangle className="size-6 text-loss" />
-      <p className="font-display text-sm font-semibold">{label ?? 'This view failed to render'}</p>
-      <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>
-        Reload page
-      </Button>
-    </div>
-  )
 }

@@ -47,7 +47,7 @@ export function ScreenerColumnsPanel({
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleColumn(column.id)}
-                          className="mt-0.5 size-3.5 accent-cyan"
+                          className="mt-0.5 size-3.5 accent-lavender-dim"
                         />
                         <span>{column.label}</span>
                       </label>

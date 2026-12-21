@@ -136,15 +136,15 @@ export function formatReward(reward: RewardDef, contactNames: Record<string, str
 
 export interface StatusMeta {
   label: string
-  tone: 'neutral' | 'cyan' | 'gold' | 'profit' | 'loss' | 'outline' | 'info' | 'warn'
+  tone: 'neutral' | 'lavender-dim' | 'lavender' | 'profit' | 'loss' | 'outline' | 'info' | 'warn'
 }
 
 export function questStatusMeta(status: QuestStatus | string): StatusMeta {
   switch (status) {
     case 'available':
-      return { label: 'Available', tone: 'cyan' }
+      return { label: 'Available', tone: 'lavender-dim' }
     case 'active':
-      return { label: 'Active', tone: 'gold' }
+      return { label: 'Active', tone: 'lavender' }
     case 'choice_required':
       return { label: 'Choice required', tone: 'warn' }
     case 'completed':
@@ -183,10 +183,6 @@ export function questCategoryLabel(category: string): string {
 
 export function romanAct(act: number): string {
   return ['I', 'II', 'III', 'IV'][act - 1] ?? String(act)
-}
-
-export function questIsBoardCategory(category: string): boolean {
-  return category === 'daily' || category === 'job' || category === 'legacy'
 }
 
 export function choiceConsequenceHints(choice: ChoiceDef, contactNames: Record<string, string> = {}): string[] {

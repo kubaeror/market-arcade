@@ -60,13 +60,13 @@ export function ArmoryPassPanel({
 
   return (
     <Panel
-      tone="gold"
+      tone="lavender"
       icon={<Ticket className="size-4" />}
       title="Armory Passes"
       subtitle={`${passSlotLabel(passes.active_count, passes.max_active_passes)} · ${passes.credits_per_pass} credits per pass · 1 credit / ${passes.xp_per_credit} XP`}
       action={
         <div className="flex items-center gap-2">
-          <Badge tone="gold" className="hidden sm:inline-flex">
+          <Badge tone="lavender" className="hidden sm:inline-flex">
             {formatQty(credits)} credits available
           </Badge>
           <Button
@@ -95,7 +95,7 @@ export function ArmoryPassPanel({
                   className={cn(
                     'flex size-6 items-center justify-center rounded-lg border text-[10px] font-bold',
                     index < passes.active_count
-                      ? 'border-gold/50 bg-gold/15 text-gold'
+                      ? 'border-lavender/50 bg-lavender/15 text-lavender'
                       : 'border-line text-text3',
                   )}
                 >
@@ -134,7 +134,7 @@ export function ArmoryPassPanel({
         {activePasses.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center">
             <p className="flex items-center justify-center gap-1.5 font-display text-sm font-semibold text-text">
-              <Sparkles className="size-4 text-gold" aria-hidden /> Start earning Armory Credits
+              <Sparkles className="size-4 text-lavender" aria-hidden /> Start earning Armory Credits
             </p>
             <p className="mx-auto mt-1 max-w-md text-[11px] leading-relaxed text-text3">
               Activate a pass for {formatUsd(passes.pass_price_cents)} from Vault Balance. Every{' '}
@@ -190,7 +190,7 @@ export function ArmoryPassPanel({
         <div className="space-y-2 text-xs">
           <div className="flex justify-between">
             <span className="text-text3">Pass price</span>
-            <span className="num font-semibold text-gold">{formatUsd(passes.pass_price_cents)}</span>
+            <span className="num font-semibold text-lavender">{formatUsd(passes.pass_price_cents)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-text3">Vault Balance</span>
@@ -244,14 +244,14 @@ function PassCard({
       <header className="flex items-start justify-between gap-2">
         <div>
           <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
-            <Ticket className={cn('size-3.5', completed ? 'text-profit' : 'text-gold')} aria-hidden />
+            <Ticket className={cn('size-3.5', completed ? 'text-profit' : 'text-lavender')} aria-hidden />
             {pass.id}
           </p>
           <p className="mt-0.5 text-[10px] text-text3">
             Activated {formatWorldTime(pass.activated_at_ms)} · rotation #{pass.rotation_index}
           </p>
         </div>
-        <Badge tone={completed ? 'profit' : 'gold'} className="gap-1">
+        <Badge tone={completed ? 'profit' : 'lavender'} className="gap-1">
           {completed && <CheckCircle2 className="size-3" aria-hidden />}
           {completed ? 'Completed · slot freed' : 'Active'}
         </Badge>
@@ -267,7 +267,7 @@ function PassCard({
           <ProgressBar
             value={progress.creditsEarned}
             max={progress.creditsCap}
-            tone={completed ? 'profit' : 'gold'}
+            tone={completed ? 'profit' : 'lavender'}
             size="sm"
             className="mt-1"
           />
@@ -279,7 +279,7 @@ function PassCard({
               {formatQty(progress.xpProgress)} / {formatQty(progress.xpTarget)} XP
             </span>
           </div>
-          <ProgressBar value={progress.xpProgress} max={progress.xpTarget} tone="cyan" size="xs" className="mt-1" />
+          <ProgressBar value={progress.xpProgress} max={progress.xpTarget} tone="lavender-dim" size="xs" className="mt-1" />
         </div>
         <p className="text-[10px] text-text3">
           {completed

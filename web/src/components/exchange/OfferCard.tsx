@@ -108,7 +108,7 @@ export function OfferCard({
   const names = inventoryNames ?? new Map<string, string>()
 
   return (
-    <Card className={cn('space-y-3', incoming && open && 'border-cyan/25')} data-testid="offer-card">
+    <Card className={cn('space-y-3', incoming && open && 'border-lavender-dim/25')} data-testid="offer-card">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <PartnerAvatar
@@ -132,7 +132,7 @@ export function OfferCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="font-display text-sm font-semibold text-text">{partnerName}</h3>
-              <Badge tone={incoming ? 'cyan' : 'gold'}>{incoming ? 'Incoming' : 'Outgoing'}</Badge>
+              <Badge tone={incoming ? 'lavender-dim' : 'lavender'}>{incoming ? 'Incoming' : 'Outgoing'}</Badge>
               <Badge tone={status.tone}>{status.label}</Badge>
             </div>
             <p className="mt-0.5 text-[10px] text-text3">
@@ -179,7 +179,7 @@ export function OfferCard({
             emptyLabel="No items — Vault top-up only"
           />
           {effectiveTopup > 0 && (
-            <p className="num mt-2 text-[11px] text-gold">+ {formatUsd(effectiveTopup)} Vault top-up</p>
+            <p className="num mt-2 text-[11px] text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
           )}
         </div>
         <div className="rounded-xl border border-line bg-bg/50 p-3">
@@ -196,7 +196,7 @@ export function OfferCard({
             emptyLabel="No items — partner top-up only"
           />
           {theirTopup > 0 && (
-            <p className="num mt-2 text-[11px] text-cyan">+ {formatUsd(theirTopup)} partner top-up</p>
+            <p className="num mt-2 text-[11px] text-lavender-dim">+ {formatUsd(theirTopup)} partner top-up</p>
           )}
         </div>
       </div>
@@ -209,7 +209,7 @@ export function OfferCard({
           </Tooltip>
         </span>
         {offer.status === 'countered' && !swapped && offer.counter_profile_topup_cents != null && (
-          <Badge tone="gold">
+          <Badge tone="lavender">
             Counter asks for +{formatUsd(offer.counter_profile_topup_cents)} Vault top-up
           </Badge>
         )}

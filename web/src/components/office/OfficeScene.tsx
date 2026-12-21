@@ -260,8 +260,8 @@ export function OfficeScene({
         >
           <span aria-hidden className="absolute inset-x-1 top-1/3 h-px bg-black/45" />
           <span aria-hidden className="absolute inset-x-1 top-2/3 h-px bg-black/45" />
-          <span aria-hidden className="absolute top-[12%] left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-gold/60" />
-          <span aria-hidden className="absolute top-[45%] left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-cyan/60" />
+          <span aria-hidden className="absolute top-[12%] left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-lavender/60" />
+          <span aria-hidden className="absolute top-[45%] left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-lavender-dim/60" />
         </div>
 
         {/* Rug */}

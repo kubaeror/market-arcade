@@ -66,7 +66,7 @@ export function OnboardingModal({
         <div className="grid gap-3 md:grid-cols-3">
           <InfoCard
             icon={<Wallet className="size-4" />}
-            tone="cyan"
+            tone="lavender-dim"
             title="Two separate balances"
             text={
               <>
@@ -78,7 +78,7 @@ export function OnboardingModal({
           />
           <InfoCard
             icon={<Clock3 className="size-4" />}
-            tone="gold"
+            tone="lavender"
             title="One living world clock"
             text={
               <>
@@ -90,7 +90,7 @@ export function OnboardingModal({
           />
           <InfoCard
             icon={<ShieldCheck className="size-4" />}
-            tone="cyan"
+            tone="lavender-dim"
             title="Server-authoritative"
             text={
               <>
@@ -122,13 +122,13 @@ function InfoCard({
   icon: ReactNode
   title: string
   text: ReactNode
-  tone: 'cyan' | 'gold'
+  tone: 'lavender-dim' | 'lavender'
 }) {
   return (
     <div className="rounded-card border border-line bg-raised/40 p-3.5">
       <div
         className={`mb-2 flex size-8 items-center justify-center rounded-[9px] border ${
-          tone === 'cyan'
+          tone === 'lavender-dim'
             ? 'border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim'
             : 'border-purple/35 bg-purple/15 text-lavender-dim'
         }`}

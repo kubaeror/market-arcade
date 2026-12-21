@@ -7,7 +7,6 @@ import { exchangeApi } from '../../api/endpoints'
 import type {
   ExchangeOffer,
   ExchangeOfferRequest,
-  ExchangeOfferStatus,
   ExchangePreview,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
@@ -15,7 +14,8 @@ import { useContacts } from '../../hooks/queries'
 import { useExchangePartners, usePartnerDetail } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
 import { exchangePreviewDecisionMeta } from '../../lib/exchange'
-import { formatUsd, parseUsdToCents } from '../../lib/format'
+import { parseTopupInput, statusToast } from '../../lib/exchangeOfferForm'
+import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
   clearSelection,
@@ -44,50 +44,6 @@ interface TradeBuilderProps {
   initialPartnerId?: string
   onDraftConsumed: () => void
   onCreated: (offer: ExchangeOffer) => void
-}
-
-function parseTopupInput(raw: string): { cents: number | null; error: string | null } {
-  const trimmed = raw.trim()
-  if (!trimmed) {
-    return { cents: 0, error: null }
-  }
-  if (/^\$?0+(\.0{1,2})?$/.test(trimmed.replace(/[,\s]/g, ''))) {
-    return { cents: 0, error: null }
-  }
-  const cents = parseUsdToCents(trimmed)
-  if (cents == null) {
-    return { cents: null, error: 'Enter a USD amount like 12.50' }
-  }
-  return { cents, error: null }
-}
-
-function statusToast(status: ExchangeOfferStatus): { tone: 'success' | 'info' | 'warning'; title: string; message: string } {
-  switch (status) {
-    case 'accepted':
-      return {
-        tone: 'success',
-        title: 'Trade accepted',
-        message: 'The offer settled immediately — items and Vault top-ups moved atomically.',
-      }
-    case 'countered':
-      return {
-        tone: 'warning',
-        title: 'Partner countered',
-        message: 'Open the offer in your inbox to review the requested top-up.',
-      }
-    case 'declined':
-      return {
-        tone: 'warning',
-        title: 'Offer declined',
-        message: 'The partner declined these terms. Adjust the offer and try again.',
-      }
-    default:
-      return {
-        tone: 'info',
-        title: 'Offer sent',
-        message: 'Waiting in the other profile’s inbox for manual acceptance.',
-      }
-  }
 }
 
 export function TradeBuilder({
@@ -351,7 +307,7 @@ export function TradeBuilder({
                 aria-label="Your Vault top-up amount"
                 className={cn(
                   'num h-9 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
-                  profileTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-cyan/50',
+                  profileTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-lavender-dim/50',
                 )}
               />
             </div>
@@ -415,7 +371,7 @@ export function TradeBuilder({
                 aria-label="Partner Vault top-up amount"
                 className={cn(
                   'num h-9 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
-                  partnerTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-cyan/50',
+                  partnerTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-lavender-dim/50',
                 )}
               />
             </div>

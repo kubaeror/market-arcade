@@ -70,13 +70,13 @@ export function partnerKindLabel(kind: string): string {
 
 export interface OfferStatusMeta {
   label: string
-  tone: 'neutral' | 'gold' | 'cyan' | 'profit' | 'loss' | 'warn' | 'info' | 'outline'
+  tone: 'neutral' | 'lavender' | 'lavender-dim' | 'profit' | 'loss' | 'warn' | 'info' | 'outline'
 }
 
 export const OFFER_STATUS_META: Record<string, OfferStatusMeta> = {
   pending: { label: 'Pending', tone: 'info' },
   accepted: { label: 'Accepted', tone: 'profit' },
-  countered: { label: 'Countered', tone: 'gold' },
+  countered: { label: 'Countered', tone: 'lavender' },
   declined: { label: 'Declined', tone: 'loss' },
   cancelled: { label: 'Cancelled', tone: 'neutral' },
   expired: { label: 'Expired', tone: 'outline' },
@@ -109,13 +109,9 @@ export function offerCanAccept(offer: ExchangeOffer, profileId: string): boolean
   return offer.status === 'pending' && isIncomingOffer(offer, profileId)
 }
 
-export function offerCanCounter(offer: ExchangeOffer, profileId: string): boolean {
-  return offerCanAccept(offer, profileId) || (offer.status === 'pending' && offer.profile_id === profileId)
-}
-
 export function exchangePreviewDecisionMeta(decision: string): {
   label: string
-  tone: 'profit' | 'gold' | 'loss' | 'info'
+  tone: 'profit' | 'lavender' | 'loss' | 'info'
   note: string
 } {
   switch (decision) {
@@ -128,7 +124,7 @@ export function exchangePreviewDecisionMeta(decision: string): {
     case 'counter':
       return {
         label: 'Partner will counter',
-        tone: 'gold',
+        tone: 'lavender',
         note: 'The partner will ask for an adjusted Vault top-up.',
       }
     case 'decline':
@@ -144,9 +140,4 @@ export function exchangePreviewDecisionMeta(decision: string): {
         note: 'The other profile reviews this offer in their inbox.',
       }
   }
-}
-
-/** Human summary of item positions in an offer's give/receive sides. */
-export function countOfferUnits(instances: string[], stacks: Array<{ qty: number }>): number {
-  return instances.length + stacks.reduce((total, line) => total + line.qty, 0)
 }

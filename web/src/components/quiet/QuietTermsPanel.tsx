@@ -86,7 +86,7 @@ export function QuietTermsPanel({
       title="Quiet deal"
       subtitle={`${counterpartyLabel}${archetypeKey ? ` · ${quietArchetypeLabel(archetypeKey)}` : ''}`}
       icon={<ShieldAlert className="size-4" />}
-      tone="gold"
+      tone="lavender"
       className="xl:sticky xl:top-24"
     >
       <div className="space-y-3">
@@ -114,7 +114,7 @@ export function QuietTermsPanel({
           </div>
         )}
         {mode === 'counter' && counterDeal && (
-          <div className="rounded-control border border-gold/30 bg-gold/8 px-3 py-2 text-[11px] text-gold">
+          <div className="rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-[11px] text-lavender">
             Countering {counterDeal.id} from {counterDeal.label}. Sending replaces the existing offer terms.
           </div>
         )}
@@ -130,7 +130,7 @@ export function QuietTermsPanel({
                 placeholder="Default"
                 className={cn(
                   'num h-8 w-full rounded-control border bg-bg/70 px-2 text-xs text-text outline-none',
-                  givePctError ? 'border-loss/60' : 'border-line focus:border-gold/50',
+                  givePctError ? 'border-loss/60' : 'border-line focus:border-lavender/50',
                 )}
               />
             </label>
@@ -143,7 +143,7 @@ export function QuietTermsPanel({
                 placeholder="Default"
                 className={cn(
                   'num h-8 w-full rounded-control border bg-bg/70 px-2 text-xs text-text outline-none',
-                  receivePctError ? 'border-loss/60' : 'border-line focus:border-gold/50',
+                  receivePctError ? 'border-loss/60' : 'border-line focus:border-lavender/50',
                 )}
               />
             </label>
@@ -195,7 +195,7 @@ export function QuietTermsPanel({
               onChange={(event) => onMessageChange(event.target.value.slice(0, 240))}
               rows={2}
               placeholder="Note for the counterparty via Cipher…"
-              className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-gold/50"
+              className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-lavender/50"
             />
           </label>
         )}

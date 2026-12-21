@@ -133,7 +133,7 @@ export function QuietDealsPanel({
   return (
     <div className="space-y-3">
       <p className="flex items-center gap-2 text-[11px] leading-relaxed text-text3">
-        <EyeOff className="size-3.5 text-gold" aria-hidden />
+        <EyeOff className="size-3.5 text-lavender" aria-hidden />
         Counterparties are anonymized by code and archetype. Only your own profile sees these deal terms and the
         private Quiet Ledger.
       </p>
@@ -156,14 +156,14 @@ export function QuietDealsPanel({
             : deal.profile_topup_cents
         const busy = busyId === deal.id
         return (
-          <Card key={deal.id} className={cn('space-y-3', needsAnswer && 'border-cyan/30')}>
+          <Card key={deal.id} className={cn('space-y-3', needsAnswer && 'border-lavender-dim/30')}>
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <h3 className="font-display text-sm font-semibold text-text">{deal.label}</h3>
                   <Badge tone={statusTone}>{quietDealStatusLabel(deal.status)}</Badge>
                   <Badge tone="outline">{quietArchetypeLabel(deal.archetype)}</Badge>
-                  <Badge tone={deal.initiator === 'profile' ? 'gold' : 'cyan'}>
+                  <Badge tone={deal.initiator === 'profile' ? 'lavender' : 'lavender-dim'}>
                     {deal.initiator === 'profile' ? 'You initiated' : 'Counterparty initiated'}
                   </Badge>
                 </div>
@@ -195,7 +195,7 @@ export function QuietDealsPanel({
                 <LineSummary instances={deal.give_instances} stacks={deal.give_stacks} />
                 <p className="num mt-1 text-[10px] text-text3">FVM {formatUsd(deal.give_fvm_cents)}</p>
                 {effectiveTopup > 0 && (
-                  <p className="num mt-1 text-gold">+ {formatUsd(effectiveTopup)} Vault top-up</p>
+                  <p className="num mt-1 text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
                 )}
               </div>
               <div className="rounded-xl border border-line bg-bg/50 p-2.5 text-[11px]">
@@ -206,13 +206,13 @@ export function QuietDealsPanel({
                 <LineSummary instances={deal.receive_instances} stacks={deal.receive_stacks} />
                 <p className="num mt-1 text-[10px] text-text3">FVM {formatUsd(deal.receive_fvm_cents)}</p>
                 {deal.counterparty_topup_cents > 0 && (
-                  <p className="num mt-1 text-cyan">+ {formatUsd(deal.counterparty_topup_cents)} counterparty top-up</p>
+                  <p className="num mt-1 text-lavender-dim">+ {formatUsd(deal.counterparty_topup_cents)} counterparty top-up</p>
                 )}
               </div>
             </div>
 
             {deal.status === 'countered' && deal.counter_profile_topup_cents != null && (
-              <p className="rounded-control border border-gold/30 bg-gold/8 px-3 py-2 text-[11px] text-gold">
+              <p className="rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-[11px] text-lavender">
                 Counteroffer asks for a Vault top-up of{' '}
                 <span className="num">{formatUsd(deal.counter_profile_topup_cents)}</span>.
                 {deal.decline_reason ? ` ${deal.decline_reason}` : ''}
@@ -229,10 +229,26 @@ export function QuietDealsPanel({
               </p>
             )}
             {deal.escrow && (
-              <p className="text-[10px] text-text3">
-                Escrow locked: <span className="num">{formatUsd(deal.escrow.locked_cash_cents)}</span> cash ·{' '}
-                {deal.escrow.instance_ids.length} instance(s) · {deal.escrow.stack_lots.length} stack line(s)
-              </p>
+              <div className="space-y-1">
+                <p className="text-[10px] text-text3">
+                  Escrow locked: <span className="num">{formatUsd(deal.escrow.locked_cash_cents)}</span> cash ·{' '}
+                  {deal.escrow.instance_ids.length} instance(s) · {deal.escrow.stack_lots.length} stack line(s)
+                </p>
+                {deal.escrow.stack_lots.some((lot) => lot.promo_purchase) && (
+                  <p className="flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
+                    <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                      Promo basis
+                    </Badge>
+                    Promo-bought stack lots carry the capped buyback guard:{' '}
+                    <span className="num text-text2">
+                      {deal.escrow.stack_lots
+                        .filter((lot) => lot.promo_purchase)
+                        .map((lot) => `${lot.sku} ×${lot.qty}`)
+                        .join(', ')}
+                    </span>
+                  </p>
+                )}
+              </div>
             )}
             {deal.settlement && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-profit/25 bg-profit/6 px-3 py-2 text-[11px]">

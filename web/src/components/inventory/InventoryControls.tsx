@@ -92,7 +92,7 @@ export function InventoryControls({
           type="button"
           onClick={() => onChange({ sortDir: filters.sortDir === 'asc' ? 'desc' : 'asc' })}
           title={filters.sortDir === 'desc' ? 'Descending — click for ascending' : 'Ascending — click for descending'}
-          className="inline-flex h-8 items-center gap-1 rounded-control border border-line bg-bg/60 px-2.5 text-[11px] text-text2 transition-colors hover:border-gold/40 hover:text-gold"
+          className="inline-flex h-8 items-center gap-1 rounded-control border border-line bg-bg/60 px-2.5 text-[11px] text-text2 transition-colors hover:border-lavender/40 hover:text-lavender"
         >
           {filters.sortDir === 'desc' ? (
             <ArrowDown className="size-3.5" aria-hidden />
@@ -128,7 +128,7 @@ export function InventoryControls({
                 onClick={() => onChange({ view: option.id })}
                 className={cn(
                   'flex size-7 items-center justify-center rounded-lg transition-colors',
-                  active ? 'bg-gold/15 text-gold' : 'text-text3 hover:text-text',
+                  active ? 'bg-lavender/15 text-lavender' : 'text-text3 hover:text-text',
                 )}
               >
                 <Icon className="size-3.5" aria-hidden />
@@ -145,7 +145,7 @@ export function InventoryControls({
         >
           Filters
           {activeCount > 0 && (
-            <span className="num rounded-full bg-gold px-1.5 text-[10px] font-bold text-[#100f14]">
+            <span className="num rounded-full bg-lavender px-1.5 text-[10px] font-bold text-[#100f14]">
               {activeCount}
             </span>
           )}
@@ -191,7 +191,7 @@ export function InventoryControls({
               className={cn(
                 'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors',
                 active
-                  ? 'border-gold/45 bg-gold/12 text-gold'
+                  ? 'border-lavender/45 bg-lavender/12 text-lavender'
                   : 'border-line bg-white/3 text-text2 hover:border-line-strong hover:text-text',
               )}
             >

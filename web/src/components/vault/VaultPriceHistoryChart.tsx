@@ -144,7 +144,7 @@ export function VaultPriceHistoryChart({
           Steam ref {formatUsd(referencePriceCents)}
         </text>
 
-        <path d={fvmPath} fill="none" stroke="#adaabb" strokeWidth="1.3" strokeDasharray="3 4" opacity="0.75" />
+        <path d={fvmPath} fill="none" stroke="#bbb9c7" strokeWidth="1.3" strokeDasharray="3 4" opacity="0.75" />
         {buybackPath && (
           <path d={buybackPath} fill="none" stroke="#806cf5" strokeWidth="1.4" strokeDasharray="2 3" opacity="0.85" />
         )}

@@ -169,7 +169,7 @@ export function CandleChart({
                 y={bodyTop}
                 width={bodyW}
                 height={bodyHeight}
-                fill={isUp ? 'rgba(61,220,151,0.28)' : 'rgba(255,107,107,0.32)'}
+                fill={isUp ? 'rgba(38,255,133,0.28)' : 'rgba(240,95,117,0.32)'}
                 stroke={color}
                 strokeWidth="1"
                 rx="0.6"

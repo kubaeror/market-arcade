@@ -72,7 +72,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}
                 className={cn(
                   'rounded-[10px] border bg-bg/50 transition-colors',
-                  active ? 'border-gold/40 bg-gold/6' : 'border-line hover:border-line-strong',
+                  active ? 'border-lavender/40 bg-lavender/6' : 'border-line hover:border-line-strong',
                 )}
               >
                 <div className="flex items-center gap-2.5 p-2">
@@ -83,7 +83,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                       onClick={() => onChange(toggleSelectionInstance(selection, instanceId))}
                       className={cn(
                         'size-8 shrink-0 rounded-lg border text-[10px] font-semibold transition-colors',
-                        selectedInstance ? 'border-gold bg-gold/20 text-gold' : 'border-line bg-raised text-text3',
+                        selectedInstance ? 'border-lavender bg-lavender/20 text-lavender' : 'border-line bg-raised text-text3',
                       )}
                     >
                       {selectedInstance ? '✓' : 'ID'}

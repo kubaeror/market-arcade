@@ -1,0 +1,142 @@
+import { Link } from 'react-router-dom'
+import { AlertTriangle, Trash2 } from 'lucide-react'
+
+import { cn } from '../../lib/cn'
+import { formatUsd } from '../../lib/format'
+import type { CartPreviewMatch, VaultCartLine } from '../../lib/vaultCart'
+import { Badge } from '../ui/Badge'
+import { IconButton } from '../ui/IconButton'
+import { ItemImage } from '../ui/ItemImage'
+import { QuantityStepper } from '../ui/QuantityControls'
+
+/** Single VAULT730 cart line with revalidated stock/price/promo/change state. */
+export function VaultCartLineRow({
+  line,
+  match,
+  submitting,
+  onClose,
+  onRemove,
+  onUpdateQty,
+}: {
+  line: VaultCartLine
+  match: CartPreviewMatch | undefined
+  submitting: boolean
+  onClose: () => void
+  onRemove: () => void
+  onUpdateQty: (qty: number) => void
+}) {
+  const previewLine = match?.line
+  const changed = match?.change
+  const available = previewLine?.available ?? line.stockLimit ?? line.qty
+  const unitPrice = previewLine?.unit_price_cents ?? line.unitPriceCents
+  const lineTotal = previewLine?.line_total_cents ?? unitPrice * line.qty
+  const invalidLine = previewLine ? !previewLine.valid : false
+
+  return (
+    <div
+      className={cn(
+        'rounded-card border p-2.5',
+        changed || invalidLine || (previewLine && available < line.qty)
+          ? 'border-warn/35 bg-warn/[0.04]'
+          : 'border-line bg-canvas/45',
+      )}
+      data-testid="vault-cart-line"
+    >
+      <div className="flex items-start gap-2.5">
+        <Link
+          to={`/vault/${encodeURIComponent(line.sku)}`}
+          onClick={onClose}
+          className="size-14 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
+          style={{
+            background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, #16141d 72%)`,
+          }}
+        >
+          <ItemImage image={line.image} alt={line.name} className="size-full p-1" />
+        </Link>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <Link
+                to={`/vault/${encodeURIComponent(line.sku)}`}
+                onClick={onClose}
+                className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender"
+                title={line.name}
+              >
+                {line.name}
+              </Link>
+              <p className="mt-0.5 truncate text-[10px] text-text3">
+                {line.kind === 'instance'
+                  ? `${line.variantLine || 'Unique instance'} · instance ${line.instanceId?.slice(-6) ?? ''}`
+                  : line.variantLine || 'Stackable'}
+              </p>
+            </div>
+            <IconButton
+              label={`Remove ${line.name} from cart`}
+              size="sm"
+              tone="ghost"
+              disabled={submitting}
+              onClick={onRemove}
+            >
+              <Trash2 className="size-3.5" />
+            </IconButton>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
+            <div className="min-w-[120px]">
+              {line.kind === 'stack' ? (
+                <QuantityStepper
+                  value={Math.min(line.qty, Math.max(1, available))}
+                  min={1}
+                  max={Math.max(1, available)}
+                  onChange={onUpdateQty}
+                  label={`Quantity for ${line.name}`}
+                  disabled={submitting}
+                  quickMax={false}
+                />
+              ) : (
+                <span className="inline-flex items-center rounded-control border border-line bg-bg/60 px-2.5 py-1.5 text-[11px] text-text2">
+                  Unique · qty 1
+                </span>
+              )}
+              {line.kind === 'stack' && (
+                <p className="num mt-1 text-[10px] text-text3">
+                  {available} available{previewLine?.promo_id ? ' · promo price' : ''}
+                </p>
+              )}
+            </div>
+            <div className="text-right text-[11px]">
+              <p className="num text-text2">
+                {formatUsd(unitPrice)} <span className="text-text3">× {line.qty}</span>
+              </p>
+              <p className="num mt-0.5 text-sm font-semibold text-text">{formatUsd(lineTotal)}</p>
+              {previewLine?.promo_id && (
+                <Badge tone="mint" className="mt-1">
+                  Promo applied
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          {changed && (
+            <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-warn">
+              <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
+              {changed.message}
+            </p>
+          )}
+          {previewLine && !previewLine.valid && !changed && (
+            <p className="mt-1.5 text-[11px] text-loss">
+              {previewLine.reason
+                ? `Unavailable (${previewLine.reason.replace(/_/g, ' ')})`
+                : 'Unavailable at checkout'}
+            </p>
+          )}
+          {previewLine && previewLine.valid && available < line.qty && (
+            <p className="mt-1.5 text-[11px] text-loss">
+              Only {available} left — reduce quantity or return to cart.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

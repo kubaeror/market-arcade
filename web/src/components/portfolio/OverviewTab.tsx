@@ -23,6 +23,7 @@ import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 import { Usd } from '../ui/Usd'
+import { NetWorthHistoryPanel } from './overview/NetWorthHistoryPanel'
 import { OverviewHero } from './overview/OverviewHero'
 import { OverviewSidePanels } from './overview/OverviewSidePanels'
 import { BalanceRow, derivedRoiBps } from './overview/overviewParts'
@@ -57,8 +58,7 @@ export function OverviewTab() {
 
   const inventory = inventoryQuery.data
   const items = useMemo(() => inventory?.items ?? [], [inventory?.items])
-  const inventoryValue = inventory?.total_value_cents ?? 0
-  const unrealized = inventory?.total_pnl_cents ?? 0
+  const inventoryValue = me?.inventory_fvm_cents ?? inventory?.total_value_cents ?? 0
   const predictionValue = positionsQuery.data?.total_value_cents ?? 0
   const allocation = useMemo(() => {
     const groups = new Map<string, number>()
@@ -108,8 +108,6 @@ export function OverviewTab() {
         me={me}
         inventory={inventory}
         items={items}
-        inventoryValue={inventoryValue}
-        unrealized={unrealized}
         predictionValue={predictionValue}
         openPositions={positionsQuery.data?.total ?? 0}
         roiBps={roiBps}
@@ -118,11 +116,13 @@ export function OverviewTab() {
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] xl:items-start">
         <div className="min-w-0 space-y-4">
+          <NetWorthHistoryPanel />
+
           <Panel
             title="Allocation by category"
-            subtitle="Current inventory FVM distribution (no historical net-worth series is stored in v1)"
+            subtitle="Current inventory FVM distribution by category"
             icon={<PieIcon className="size-4" aria-hidden />}
-            tone="cyan"
+            tone="lavender-dim"
           >
             {inventoryQuery.isLoading && !inventory ? (
               <SkeletonRows rows={4} />
@@ -161,7 +161,7 @@ export function OverviewTab() {
             subtitle="Largest inventory holdings by FVM"
             icon={<BarChart3 className="size-4" aria-hidden />}
             action={
-              <Link to="/inventory" className="text-[11px] text-cyan hover:underline">
+              <Link to="/inventory" className="text-[11px] text-lavender-dim hover:underline">
                 Full inventory
               </Link>
             }
@@ -194,7 +194,7 @@ export function OverviewTab() {
                           <div className="min-w-0">
                             <Link
                               to={`/market/${encodeURIComponent(item.sku)}`}
-                              className="block max-w-[200px] truncate text-xs font-medium text-text hover:text-cyan"
+                              className="block max-w-[200px] truncate text-xs font-medium text-text hover:text-lavender-dim"
                             >
                               {item.name}
                             </Link>
@@ -237,7 +237,7 @@ export function OverviewTab() {
             subtitle="Public fills involving your profile"
             icon={<Coins className="size-4" aria-hidden />}
             action={
-              <Link to="/news?tab=tape" className="inline-flex items-center gap-1 text-[11px] text-cyan hover:underline">
+              <Link to="/news?tab=tape" className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline">
                 Global Tape <ArrowRight className="size-3" aria-hidden />
               </Link>
             }
@@ -267,7 +267,7 @@ export function OverviewTab() {
                           <span
                             className={cn(
                               'text-[9px] font-semibold uppercase',
-                              isBuy ? 'text-cyan' : 'text-gold',
+                              isBuy ? 'text-lavender-dim' : 'text-lavender',
                             )}
                           >
                             {isBuy ? 'Buy' : 'Sell'}

@@ -110,7 +110,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}
                 className={cn(
                   'rounded-[10px] border bg-bg/50 transition-colors',
-                  active ? 'border-cyan/40 bg-cyan/6' : 'border-line hover:border-line-strong',
+                  active ? 'border-lavender-dim/40 bg-lavender-dim/6' : 'border-line hover:border-line-strong',
                 )}
               >
                 <div className="flex items-center gap-2.5 p-2">
@@ -122,13 +122,13 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                       onClick={() => onChange(toggleSelectionInstance(selection, instanceId))}
                       className={cn(
                         'relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border',
-                        selectedInstance ? 'border-cyan' : 'border-line',
+                        selectedInstance ? 'border-lavender-dim' : 'border-line',
                       )}
                       style={{ background: `radial-gradient(circle at 50% 30%, ${rarityColor}30, #16141d 80%)` }}
                     >
                       <ItemImage image={detail?.image} alt={label} className="size-full p-1" />
                       {selectedInstance && (
-                        <span className="absolute inset-x-0 bottom-0 bg-cyan/85 py-0.5 text-center text-[8px] font-bold text-[#100f14]">
+                        <span className="absolute inset-x-0 bottom-0 bg-lavender-dim/85 py-0.5 text-center text-[8px] font-bold text-[#100f14]">
                           ADDED
                         </span>
                       )}
@@ -162,14 +162,14 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                             <span className="num text-[10px] text-text3">{formatFloatMicro(item.float_micro)}</span>
                           )}
                           {item.pattern_tier && (
-                            <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">{item.pattern_tier}</Badge>
+                            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">{item.pattern_tier}</Badge>
                           )}
                         </>
                       ) : (
                         <span className="num text-[10px] text-text3">×{formatQty(item.qty)} available</span>
                       )}
                       {item.sticker_count > 0 && (
-                        <Badge tone="gold" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
                           {item.sticker_count} sticker{item.sticker_count === 1 ? '' : 's'}
                         </Badge>
                       )}

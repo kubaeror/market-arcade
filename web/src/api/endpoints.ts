@@ -24,9 +24,8 @@ import type {
   MyLotsResponse,
   PartnerDetailResponse,
   PathView,
-  TradeItemsResponse,
-  TradeSort,
   PathsResponse,
+  PortfolioHistoryResponse,
   QuietCounterpartiesResponse,
   QuietDeal,
   QuietDealRequest,
@@ -42,6 +41,8 @@ import type {
   QuestView,
   QuestsResponse,
   TrackQuestResult,
+  TradeItemsResponse,
+  TradeSort,
   WantedAd,
   WantedAdRequest,
   WantedAdsResponse,
@@ -270,6 +271,7 @@ export const marketApi = {
 }
 
 export const portfolioApi = {
+  history: (limit = 90) => api.get<PortfolioHistoryResponse>('/portfolio/history', { limit }),
   watchlist: () => api.get<WatchlistResponse>('/watchlist'),
   toggleWatchlist: (sku: string, watched?: boolean) =>
     api.post<WatchlistResponse>('/watchlist', { sku, watched }),

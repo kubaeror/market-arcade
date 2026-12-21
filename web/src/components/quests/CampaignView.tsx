@@ -102,7 +102,7 @@ export function CampaignView({
   return (
     <div className="space-y-4">
       <Panel
-        tone="gold"
+        tone="lavender"
         title="The Vault Files · Campaign"
         subtitle={`Act ${romanAct(campaign.current_act)} · Chapter ${campaign.current_chapter} of 16${activePathName ? ` · ${activePathName} path` : ''}`}
         icon={<BookOpen className="size-4" />}
@@ -124,9 +124,9 @@ export function CampaignView({
               <span className="num text-text2">{byChapter.size}</span> chapter{byChapter.size === 1 ? '' : 's'} in
               your current pool
             </span>
-            <Badge tone={chapterProgress >= 100 ? 'profit' : 'gold'}>{chapterProgress}% campaign</Badge>
+            <Badge tone={chapterProgress >= 100 ? 'profit' : 'lavender'}>{chapterProgress}% campaign</Badge>
           </div>
-          <ProgressBar value={chapterProgress} max={100} tone="gold" size="md" />
+          <ProgressBar value={chapterProgress} max={100} tone="lavender" size="md" />
 
           <div className="grid gap-3 lg:grid-cols-4">
             {ACTS.map((act) => {
@@ -137,7 +137,7 @@ export function CampaignView({
                   key={act.act}
                   className={cn(
                     'rounded-2xl border p-3',
-                    activeAct ? 'border-gold/35 bg-gold/[0.04]' : 'border-line bg-bg/40',
+                    activeAct ? 'border-lavender/35 bg-lavender/[0.04]' : 'border-line bg-bg/40',
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -150,7 +150,7 @@ export function CampaignView({
                         <Check className="size-3" aria-hidden /> Clear
                       </Badge>
                     ) : activeAct ? (
-                      <Badge tone="gold">Current</Badge>
+                      <Badge tone="lavender">Current</Badge>
                     ) : (
                       <Badge tone="outline">Locked</Badge>
                     )}
@@ -175,7 +175,7 @@ export function CampaignView({
                           className={cn(
                             'relative flex w-full items-center gap-2.5 rounded-xl border px-2 py-1.5 text-left transition-colors',
                             selected
-                              ? 'border-gold/55 bg-gold/[0.06]'
+                              ? 'border-lavender/55 bg-lavender/[0.06]'
                               : 'border-transparent hover:border-line-strong hover:bg-white/[0.02]',
                           )}
                         >
@@ -185,7 +185,7 @@ export function CampaignView({
                               completed
                                 ? 'border-profit/45 bg-profit/15 text-profit'
                                 : current
-                                  ? 'border-gold bg-gold/20 text-gold shadow-[0_0_14px_-4px_rgba(128,108,245,0.8)]'
+                                  ? 'border-lavender bg-lavender/20 text-lavender shadow-[0_0_14px_-4px_rgba(128,108,245,0.8)]'
                                   : 'border-line bg-surface text-text3',
                             )}
                           >
@@ -225,11 +225,11 @@ export function CampaignView({
         <div>
           <h2 className="flex items-center gap-2 font-display text-base font-semibold text-text">
             Chapter {selectedChapter}
-            <Badge tone={selectedCompleted ? 'profit' : selectedCurrent ? 'gold' : 'outline'}>
+            <Badge tone={selectedCompleted ? 'profit' : selectedCurrent ? 'lavender' : 'outline'}>
               {selectedCompleted ? 'Completed' : selectedCurrent ? 'Active chapter' : chapterStatusLabel(selectedChapter)}
             </Badge>
             {activePathName && selectedChapter >= 13 && (
-              <Badge tone="cyan" className="gap-1">
+              <Badge tone="lavender-dim" className="gap-1">
                 <Route className="size-3" aria-hidden /> {activePathName} variant
               </Badge>
             )}
@@ -290,7 +290,7 @@ export function CampaignView({
       )}
 
       <p className="flex items-center gap-1.5 text-[10px] text-text3">
-        <Sparkles className="size-3 text-gold" aria-hidden /> Campaign quests auto-activate when their chapter opens.
+        <Sparkles className="size-3 text-lavender" aria-hidden /> Campaign quests auto-activate when their chapter opens.
         Chapter 16 has a distinct finale and capstone per declared path
         {activePath ? ` (${humanizeKey(activePath)}).` : '.'}
       </p>

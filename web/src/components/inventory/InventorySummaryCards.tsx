@@ -25,7 +25,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
   return (
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="inventory-summary">
       <Card className="flex items-center gap-3 p-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-cyan/30 bg-cyan/10 text-cyan">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
           <Wallet className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">
@@ -81,7 +81,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-gold/30 bg-gold/10 text-gold">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-lavender/30 bg-lavender/10 text-lavender">
           <Layers className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">

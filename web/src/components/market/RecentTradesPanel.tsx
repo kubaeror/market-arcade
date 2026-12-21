@@ -64,7 +64,7 @@ export function RecentTradesPanel({
                     }
                   >
                     {entry.side === 'buy' ? 'Buy' : 'Sell'}
-                    {entry.big_print && <Badge tone="gold">BIG</Badge>}
+                    {entry.big_print && <Badge tone="lavender">BIG</Badge>}
                   </span>
                 </TD>
                 <TD className="num text-right font-semibold text-text">

@@ -10,7 +10,7 @@ export interface LineChartPoint {
 export interface LineChartProps {
   data: LineChartPoint[]
   height?: number
-  color?: 'cyan' | 'gold' | 'profit' | 'loss'
+  color?: 'lavender' | 'purple' | 'profit' | 'loss'
   formatValue?: (value: number) => string
   formatTime?: (t: number) => string
   ariaLabel?: string
@@ -22,8 +22,8 @@ export interface LineChartProps {
 }
 
 const COLORS: Record<NonNullable<LineChartProps['color']>, string> = {
-  cyan: '#ccd2ff',
-  gold: '#806cf5',
+  lavender: '#ccd2ff',
+  purple: '#806cf5',
   profit: '#26ff85',
   loss: '#f05f75',
 }
@@ -32,7 +32,7 @@ const COLORS: Record<NonNullable<LineChartProps['color']>, string> = {
 export function LineChart({
   data,
   height = 200,
-  color = 'cyan',
+  color = 'lavender',
   formatValue = (value) => value.toLocaleString('en-US'),
   formatTime = (t) => new Date(t).toISOString().slice(11, 16),
   ariaLabel,

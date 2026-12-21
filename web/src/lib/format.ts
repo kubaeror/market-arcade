@@ -14,11 +14,6 @@ const usdFormatter = new Intl.NumberFormat('en-US', {
 
 const qtyFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 
-const compactFormatter = new Intl.NumberFormat('en-US', {
-  notation: 'compact',
-  maximumFractionDigits: 1,
-})
-
 /**
  * Formats an integer amount of cents as a USD string.
  *
@@ -101,14 +96,6 @@ export function formatFloatMicro(micro: number | null | undefined): string {
   return (micro / 1_000_000).toFixed(4)
 }
 
-/** Formats a micro-unit value as a readable percent (value 250000 → 25.00%). */
-export function formatMicroPercent(micro: number | null | undefined, decimals = 2): string {
-  if (micro == null || !Number.isFinite(micro)) {
-    return '—'
-  }
-  return `${(micro / 10_000).toFixed(decimals)}%`
-}
-
 /** Formats a rate stored in bps without a sign (`500` → `5.00%`). */
 export function formatRateBps(bps: number, decimals = 2): string {
   if (!Number.isFinite(bps)) {
@@ -123,14 +110,6 @@ export function formatQty(qty: number | null | undefined): string {
     return '—'
   }
   return qtyFormatter.format(qty)
-}
-
-/** Compact numbers for dense tickers (`12345` → `12.3K`). */
-export function formatCompact(value: number): string {
-  if (!Number.isFinite(value)) {
-    return '—'
-  }
-  return compactFormatter.format(value)
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -233,13 +212,4 @@ export function formatIndexMicros(micros: number): string {
 export function humanizeKey(value: string): string {
   const words = value.replace(/_/g, ' ').trim()
   return words.length === 0 ? '' : words[0].toUpperCase() + words.slice(1)
-}
-
-/** Formats a signed integer with separators (`+1,203`). */
-export function formatSignedInt(value: number): string {
-  if (!Number.isFinite(value)) {
-    return '—'
-  }
-  const sign = value > 0 ? '+' : value < 0 ? '-' : ''
-  return `${sign}${Math.abs(value).toLocaleString('en-US')}`
 }

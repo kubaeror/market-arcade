@@ -23,7 +23,7 @@ export function ArmoryHistoryPanel() {
 
   return (
     <Panel
-      tone="gold"
+      tone="lavender"
       icon={<History className="size-4" />}
       title="Armory history"
       subtitle="Lifetime credits, redemptions and rotation records"
@@ -47,7 +47,7 @@ export function ArmoryHistoryPanel() {
       ) : (
         <div className="space-y-4">
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <HistoryStat label="Credits wallet" value={formatQty(history.credits)} tone="gold" />
+            <HistoryStat label="Credits wallet" value={formatQty(history.credits)} tone="lavender" />
             <HistoryStat label="Lifetime credits earned" value={formatQty(history.lifetime_credits_earned)} />
             <HistoryStat label="Lifetime credits spent" value={formatQty(history.lifetime_credits_spent)} />
             <HistoryStat label="Lifetime redemptions" value={formatQty(history.lifetime_redemptions)} />
@@ -89,7 +89,7 @@ export function ArmoryHistoryPanel() {
                           <p className="num text-[10px] text-text3">{redemption.offer_id}</p>
                         </TD>
                         <TD className="num text-right text-text">×{formatQty(redemption.qty)}</TD>
-                        <TD className="num text-right font-semibold text-gold">
+                        <TD className="num text-right font-semibold text-lavender">
                           {formatQty(redemption.cost_credits)}
                         </TD>
                         <TD className="text-[11px] text-text2">
@@ -151,12 +151,12 @@ function HistoryStat({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'gold'
+  tone?: 'default' | 'lavender'
 }) {
   return (
     <div className="rounded-xl border border-line bg-bg/40 px-3 py-2">
       <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
-      <p className={`num mt-1 font-display text-lg font-bold ${tone === 'gold' ? 'text-gold' : 'text-text'}`}>
+      <p className={`num mt-1 font-display text-lg font-bold ${tone === 'lavender' ? 'text-lavender' : 'text-text'}`}>
         {value}
       </p>
     </div>

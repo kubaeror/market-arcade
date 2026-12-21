@@ -56,7 +56,7 @@ export function OfflineReportSummaryContent({
             <Stat
               label="Fills"
               value={report ? String(fills.length) : String(summary?.fills_count ?? 0)}
-              tone={fills.length > 0 ? 'cyan' : 'default'}
+              tone={fills.length > 0 ? 'lavender-dim' : 'default'}
             />
           </div>
 
@@ -207,13 +207,13 @@ export function OfflineReportSummaryContent({
               </Badge>
             ))}
             {watchlistAlerts.length > 0 && (
-              <Badge tone="cyan">{watchlistAlerts.length} watchlist alert(s)</Badge>
+              <Badge tone="lavender-dim">{watchlistAlerts.length} watchlist alert(s)</Badge>
             )}
             {missedCount > 0 && <Badge tone="warn">{missedCount} missed item(s)</Badge>}
             {autoFileEvents.length > 0 && (
               <Badge tone="profit">{autoFileEvents.length} auto-file move(s)</Badge>
             )}
-            {promos.length > 0 && <Badge tone="gold">{promos.length} promo change(s)</Badge>}
+            {promos.length > 0 && <Badge tone="lavender">{promos.length} promo change(s)</Badge>}
           </div>
 
           {/* Always-visible highlights */}
@@ -271,12 +271,12 @@ function Stat({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'cyan'
+  tone?: 'default' | 'lavender-dim'
 }) {
   return (
     <div className="rounded-card border border-line bg-raised/35 px-3 py-2">
       <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
-      <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'cyan' ? 'text-lavender-dim' : 'text-text')}>
+      <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'lavender-dim' ? 'text-lavender-dim' : 'text-text')}>
         {value}
       </p>
     </div>

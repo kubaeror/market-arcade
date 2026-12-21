@@ -5,7 +5,6 @@ import {
   DEFAULT_MARKET_FILTERS,
   filtersForSavedView,
   marketFiltersToApiParams,
-  marketFiltersToQueryString,
   marketFiltersToSearch,
   parseMarketFilters,
 } from './filters'
@@ -50,7 +49,7 @@ describe('market URL filter state', () => {
       view: 'list' as const,
       onlyDiscounted: true,
     }
-    const query = marketFiltersToQueryString(filters)
+    const query = marketFiltersToSearch(filters).toString()
     expect(query).toContain('search=Redline')
     expect(query).toContain('category=rifles')
     expect(query).toContain('sort=price_desc')
@@ -61,7 +60,6 @@ describe('market URL filter state', () => {
 
     const search = marketFiltersToSearch(DEFAULT_MARKET_FILTERS)
     expect(search.toString()).toBe('')
-    expect(marketFiltersToQueryString(DEFAULT_MARKET_FILTERS)).toBe('')
   })
 
   it('converts filters to API params', () => {

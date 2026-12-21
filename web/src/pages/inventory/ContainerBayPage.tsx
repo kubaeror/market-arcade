@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, KeyRound, Package, RotateCcw, Search } from 'lucide-react'
+import { Package, Search } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { containersApi } from '../../api/endpoints'
@@ -16,7 +16,6 @@ import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatQty } from '../../lib/format'
 import {
-  CONTAINER_SORTS,
   containerTileFromStacks,
   groupContainerTiles,
   sortContainerTiles,
@@ -31,13 +30,12 @@ import {
 } from '../../lib/outcomes'
 import { ContainerPreviewModal } from '../../components/containers/ContainerPreviewModal'
 import { ContainerResultsModal, type OutcomeLookupEntry } from '../../components/containers/ContainerResultsModal'
-import { ContainerTileCard } from '../../components/containers/ContainerTile'
+import { ContainerBayHeader } from '../../components/containers/ContainerBayHeader'
+import { ContainerTileCard, type ContainerServerLimits } from '../../components/containers/ContainerTile'
 import { BulkMarketLinksModal, type MarketLinkEntry } from '../../components/inventory/BulkMarketLinksModal'
 import { MoveToLockerModal, type MoveSourceItem } from '../../components/inventory/MoveToLockerModal'
 import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
 import { Button } from '../../components/ui/Button'
-import { SearchInput } from '../../components/ui/SearchInput'
-import { Select } from '../../components/ui/Select'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
@@ -63,6 +61,7 @@ export function ContainerBayPage() {
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<unknown>(null)
   const [previewReload, setPreviewReload] = useState(0)
+  const [serverLimits, setServerLimits] = useState<Record<string, ContainerServerLimits>>({})
   const [confirming, setConfirming] = useState(false)
   const [openError, setOpenError] = useState<unknown>(null)
   const [lastOpenRequest, setLastOpenRequest] = useState<ContainerOpenRequest | null>(null)
@@ -94,6 +93,10 @@ export function ContainerBayPage() {
       .then((data) => {
         if (!cancelled) {
           setPreview(data)
+          setServerLimits((current) => ({
+            ...current,
+            [data.sku]: { maxBulkOpen: data.max_bulk_open, maxOpens: data.max_opens },
+          }))
           setPreviewLoading(false)
         }
       })
@@ -254,94 +257,20 @@ export function ContainerBayPage() {
 
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
-        <Link to="/inventory" className="inline-flex items-center gap-1 text-text2 hover:text-gold">
-          <ArrowLeft className="size-3.5" aria-hidden /> Inventory
-        </Link>
-        <span aria-hidden>·</span>
-        <span className="text-text2">Container Bay</span>
-      </nav>
-
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="flex items-center gap-2 font-display text-2xl font-bold tracking-tight text-text">
-              <Package className="size-6 text-gold" aria-hidden /> Container Bay
-            </h1>
-            <span className="rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-gold uppercase">
-              Cases · capsules · packages
-            </span>
-            {inventoryQuery.isFetching && (
-              <span className="text-[11px] text-text3">Syncing supply…</span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-text2">
-            Every owned container in one place — matching keys, openable count and current-FVM EV.
-            Open singly or in bulk with a full odds preview.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="Search containers or keys…"
-            inputSize="sm"
-            containerClassName="w-60"
-          />
-          <label className="flex items-center gap-1.5 text-[11px] text-text3">
-            <span className="hidden sm:inline">Sort</span>
-            <Select
-              aria-label="Sort containers"
-              size="sm"
-              value={sort}
-              onChange={(value) => setSort(value as ContainerSort)}
-              options={CONTAINER_SORTS}
-              containerClassName="w-40"
-            />
-          </label>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void inventoryQuery.refetch()}
-            leftIcon={<RotateCcw className="size-3.5" />}
-          >
-            Refresh
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface/70 px-3 py-2 text-[11px] text-text3">
-        <span className="inline-flex items-center gap-1.5">
-          <Package className="size-3.5 text-gold" aria-hidden /> Containers owned{' '}
-          <span className="num font-semibold text-text">{formatQty(totalContainers)}</span>
-        </span>
-        <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
-        <span>
-          Openable now <span className="num font-semibold text-gold">{formatQty(totalOpenable)}</span>
-        </span>
-        <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
-        <span>
-          Keyless <span className="num font-semibold text-cyan">{formatQty(keylessContainers)}</span>
-        </span>
-        <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
-        <span className="inline-flex items-center gap-1">
-          <KeyRound className="size-3.5 text-warn" aria-hidden /> Stacks needing keys{' '}
-          <span className="num font-semibold text-warn">{keySkusMissing}</span>
-        </span>
-        {focusSku && (
-          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[11px] text-gold">
-            Focus: <span className="num">{focusSku}</span>
-            <button
-              type="button"
-              onClick={() => setSearchParams({}, { replace: true })}
-              className="font-semibold underline"
-            >
-              Clear
-            </button>
-          </span>
-        )}
-      </div>
+      <ContainerBayHeader
+        search={search}
+        onSearchChange={setSearch}
+        sort={sort}
+        onSortChange={setSort}
+        fetching={inventoryQuery.isFetching}
+        onRefresh={() => void inventoryQuery.refetch()}
+        focusSku={focusSku}
+        onClearFocus={() => setSearchParams({}, { replace: true })}
+        totalContainers={totalContainers}
+        totalOpenable={totalOpenable}
+        keylessContainers={keylessContainers}
+        keySkusMissing={keySkusMissing}
+      />
 
       {inventoryQuery.isLoading && !inventoryQuery.data ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
@@ -368,7 +297,7 @@ export function ContainerBayPage() {
             <div className="flex flex-wrap justify-center gap-2">
               <Link
                 to="/vault?category=cases_capsules"
-                className="inline-flex h-8 items-center rounded-[9px] bg-gradient-to-b from-[#b7a7ff] to-gold px-3 text-xs font-semibold text-[#100f14]"
+                className="inline-flex h-8 items-center rounded-[9px] bg-gradient-to-b from-[#b7a7ff] to-lavender px-3 text-xs font-semibold text-[#100f14]"
               >
                 Browse cases &amp; capsules
               </Link>
@@ -422,7 +351,12 @@ export function ContainerBayPage() {
               </header>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                 {section.tiles.map((tile) => (
-                  <ContainerTileCard key={tile.sku} tile={tile} onOpen={startPreview} />
+                  <ContainerTileCard
+                    key={tile.sku}
+                    tile={tile}
+                    serverLimits={serverLimits[tile.sku]}
+                    onOpen={startPreview}
+                  />
                 ))}
               </div>
             </section>

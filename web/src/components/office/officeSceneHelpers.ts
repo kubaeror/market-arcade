@@ -76,8 +76,8 @@ export function officeSlotClass(
   return cn(
     'relative rounded-[9px] transition-all duration-150',
     editable &&
-      'cursor-pointer hover:ring-2 hover:ring-cyan/50 focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-cyan',
-    selected && 'z-30 ring-2 ring-cyan ring-offset-1 ring-offset-[#100f14]',
+      'cursor-pointer hover:ring-2 hover:ring-lavender-dim/50 focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-lavender-dim',
+    selected && 'z-30 ring-2 ring-lavender-dim ring-offset-1 ring-offset-[#100f14]',
     extra,
   )
 }
@@ -121,7 +121,7 @@ export function furnitureSlotEntries(
       slot,
       label: slot.charAt(0).toUpperCase() + slot.slice(1),
       itemName: item?.name ?? 'Default',
-      color: item?.color ?? '#667085',
+      color: item?.color ?? '#adaabb',
     }
   })
 }

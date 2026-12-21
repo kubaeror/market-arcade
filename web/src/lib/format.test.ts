@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   centsToInput,
-  formatCompact,
   formatCountdown,
   formatDateTime,
   formatDiscountBps,
@@ -12,7 +11,6 @@ import {
   formatPercentBps,
   formatQty,
   formatRateBps,
-  formatSignedInt,
   formatSignedUsd,
   formatUsd,
   formatWorldTime,
@@ -91,18 +89,11 @@ describe('percent / basis points / floats', () => {
   })
 })
 
-describe('quantities and compact numbers', () => {
+describe('quantities', () => {
   it('formats integer quantities with separators', () => {
     expect(formatQty(12345)).toBe('12,345')
     expect(formatQty(0)).toBe('0')
     expect(formatQty(null)).toBe('—')
-  })
-
-  it('formats compact values and signed ints', () => {
-    expect(formatCompact(12345)).toBe('12.3K')
-    expect(formatSignedInt(1203)).toBe('+1,203')
-    expect(formatSignedInt(-42)).toBe('-42')
-    expect(formatSignedInt(0)).toBe('0')
   })
 })
 

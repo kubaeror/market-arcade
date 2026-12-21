@@ -46,7 +46,7 @@ export function ReplayPrintsPanel({
                           </THead>
                           <TBody>
                             {snapshotPrints.slice(0, 80).map((entry) => (
-                              <TR key={entry.id} className={cn(entry.big_print && 'bg-gold/[0.055]')}>
+                              <TR key={entry.id} className={cn(entry.big_print && 'bg-lavender/[0.055]')}>
                                 <TD className="num whitespace-nowrap text-[10px] text-text3">
                                   {formatWorldTime(entry.world_time_ms)}
                                 </TD>
@@ -56,7 +56,7 @@ export function ReplayPrintsPanel({
                                       {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                                     </Badge>
                                     {entry.big_print && (
-                                      <Badge tone="gold" className="text-[9px] font-bold">
+                                      <Badge tone="lavender" className="text-[9px] font-bold">
                                         BIG
                                       </Badge>
                                     )}

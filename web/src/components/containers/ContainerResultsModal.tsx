@@ -11,19 +11,13 @@ import {
 } from 'lucide-react'
 
 import type { ContainerOpenResultResponse, ContainerOutcome } from '../../api/types'
-import { rarityColor, rarityLabel } from '../../lib/catalogFacets'
 import { cn } from '../../lib/cn'
-import {
-  formatFloatMicro,
-  formatUsd,
-  formatWorldTime,
-  humanizeKey,
-} from '../../lib/format'
+import { formatUsd, formatWorldTime } from '../../lib/format'
 import { isHitOutcome } from '../../lib/containers'
 import { prettySkuName } from '../../lib/skuDisplay'
-import { Badge, RarityPill } from '../ui/Badge'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { ItemImage } from '../ui/ItemImage'
+import { ContainerOutcomeCard } from './ContainerOutcomeCard'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { Tooltip } from '../ui/Tooltip'
@@ -55,7 +49,7 @@ function ResultAction({
   disabled: boolean
   onClick: () => void
   icon: ReactNode
-  tone?: 'gold' | 'cyan'
+  tone?: 'lavender' | 'lavender-dim'
 }) {
   const button = (
     <Button
@@ -64,7 +58,7 @@ function ResultAction({
       disabled={disabled}
       onClick={onClick}
       leftIcon={icon}
-      className={cn(tone === 'gold' && 'border-gold/35 text-gold', tone === 'cyan' && 'border-cyan/35 text-cyan')}
+      className={cn(tone === 'lavender' && 'border-lavender/35 text-lavender', tone === 'lavender-dim' && 'border-lavender-dim/35 text-lavender-dim')}
     >
       {label}
     </Button>
@@ -202,7 +196,7 @@ export function ContainerResultsModal({
         <span className="flex items-center gap-2">
           {result.opened_qty > 1 ? `Opened ${result.opened_qty} containers` : 'Container opened'}
           {result.big_pulls > 0 && (
-            <Badge tone="gold" className="px-1.5 py-0 text-[10px]">
+            <Badge tone="lavender" className="px-1.5 py-0 text-[10px]">
               <Flame className="size-3" aria-hidden /> {result.big_pulls} BIG PULL
               {result.big_pulls === 1 ? '' : 'S'}
             </Badge>
@@ -218,7 +212,7 @@ export function ContainerResultsModal({
               type="checkbox"
               checked={skipAnimation}
               onChange={(event) => setSkipAnimation(event.target.checked)}
-              className="size-3.5 accent-gold"
+              className="size-3.5 accent-lavender"
             />
             Skip animation
           </label>
@@ -252,7 +246,7 @@ export function ContainerResultsModal({
           </div>
           <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
             <p className="text-[9px] tracking-wide text-text3 uppercase">Total est. value</p>
-            <p className="num mt-0.5 text-sm font-semibold text-gold">
+            <p className="num mt-0.5 text-sm font-semibold text-lavender">
               {formatUsd(result.total_estimated_value_cents)}
             </p>
           </div>
@@ -284,7 +278,7 @@ export function ContainerResultsModal({
               type="checkbox"
               checked={hitsOnly}
               onChange={(event) => setHitsOnly(event.target.checked)}
-              className="size-3.5 accent-gold"
+              className="size-3.5 accent-lavender"
             />
             HIT only (≥ {formatUsd(bigPullThresholdCents)})
           </label>
@@ -297,7 +291,7 @@ export function ContainerResultsModal({
               onChange={(event) => setMinValueDollars(event.target.value.replace(/[^\d.]/g, ''))}
               placeholder="0.00"
               aria-label="Minimum result value in USD"
-              className="num h-8 w-20 rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-gold/50"
+              className="num h-8 w-20 rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
             />
           </label>
           <span className="num ml-auto text-[11px] text-text3">
@@ -307,7 +301,7 @@ export function ContainerResultsModal({
 
         <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-line bg-bg/45 px-2.5 py-2">
           <span className="mr-auto text-[11px] text-text3">
-            <span className="num font-semibold text-gold">{selectedCount}</span> selected
+            <span className="num font-semibold text-lavender">{selectedCount}</span> selected
           </span>
           <Button
             variant="ghost"
@@ -320,7 +314,7 @@ export function ContainerResultsModal({
           <ResultAction
             label="Sell selected to VAULT730"
             icon={<Tag className="size-3.5" />}
-            tone="gold"
+            tone="lavender"
             disabled={selectedCount === 0 || outcomesLocked}
             hint={outcomesLocked ? lockReason : noneSelected}
             onClick={() => onSellSelected(selectedOutcomes)}
@@ -328,7 +322,7 @@ export function ContainerResultsModal({
           <ResultAction
             label="List selected"
             icon={<Tag className="size-3.5" />}
-            tone="cyan"
+            tone="lavender-dim"
             disabled={selectedCount === 0}
             hint={noneSelected}
             onClick={() => onListSelected(selectedOutcomes)}
@@ -365,98 +359,19 @@ export function ContainerResultsModal({
           </p>
         ) : (
           <div className="grid max-h-[min(48vh,460px)] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
-            {filtered.map(({ outcome, index }) => {
-              const hit = isHitOutcome(outcome, bigPullThresholdCents)
-              const checked = selected.has(index)
-              const displayName = nameFor(outcome)
-              const image = lookup.get(outcome.sku)?.image ?? null
-              const color = rarityColor(outcome.rarity)
-              const variant = [
-                outcome.wear,
-                outcome.edition && outcome.edition !== 'normal' ? outcome.edition : null,
-                outcome.stat_trak ? 'StatTrak' : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')
-              return (
-                <div
-                  key={`${index}-${outcome.sku}`}
-                  className={cn(
-                    'relative flex items-start gap-2.5 rounded-card border p-2.5 transition-colors',
-                    hit
-                      ? 'border-gold/50 bg-gold/[0.055] shadow-[0_0_0_1px_rgba(128,108,245,0.15)]'
-                      : 'border-line bg-bg/40',
-                    checked && 'border-gold/60 ring-1 ring-gold/30',
-                    !skipAnimation && 'animate-slide-up',
-                  )}
-                  style={{
-                    background: hit
-                      ? undefined
-                      : `radial-gradient(120% 140% at 0% 0%, ${color}14 0%, transparent 55%), #100f14`,
-                  }}
-                  data-testid="container-result"
-                  data-hit={hit ? 'true' : 'false'}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggle(index)}
-                    aria-label={`Select ${displayName}`}
-                    className="mt-1 size-4 shrink-0 accent-gold"
-                  />
-                  <span
-                    className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
-                    style={{
-                      background: `radial-gradient(100% 100% at 50% 0%, ${color}2e, #16141d 72%)`,
-                    }}
-                  >
-                    <ItemImage image={image} alt={displayName} className="size-full p-1" glowColor={color} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="line-clamp-1 text-xs font-semibold text-text" title={displayName}>
-                          {displayName}
-                        </p>
-                        <p className="mt-0.5 truncate text-[10px] text-text3">
-                          {variant || 'Stackable item'}
-                          {outcome.float_micro != null ? ` · ${formatFloatMicro(outcome.float_micro)}` : ''}
-                          {outcome.pattern_label ? ` · ${outcome.pattern_label}` : ''}
-                        </p>
-                      </div>
-                      <span className="num shrink-0 text-sm font-bold text-text">
-                        {formatUsd(outcome.estimated_value_cents)}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                      <RarityPill
-                        label={rarityLabel(outcome.rarity)}
-                        color={color}
-                        className="px-1.5 py-0 text-[9px]"
-                      />
-                      {hit && (
-                        <Badge tone="gold" className="px-1.5 py-0 text-[9px] font-bold">
-                          <Flame className="size-2.5" aria-hidden /> HIT
-                          {outcome.big_pull ? ' · BIG PULL' : ''}
-                        </Badge>
-                      )}
-                      {outcome.stat_trak && (
-                        <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">StatTrak</Badge>
-                      )}
-                      {outcome.is_rare_special && (
-                        <Badge tone="gold" className="px-1.5 py-0 text-[9px]">Rare special</Badge>
-                      )}
-                      <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
-                        {humanizeKey(outcome.group)}
-                      </Badge>
-                    </div>
-                    {outcome.instance_id && (
-                      <p className="num mt-1 truncate text-[9px] text-text3">{outcome.instance_id}</p>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
+            {filtered.map(({ outcome, index }) => (
+              <ContainerOutcomeCard
+                key={`${index}-${outcome.sku}`}
+                outcome={outcome}
+                index={index}
+                checked={selected.has(index)}
+                skipAnimation={skipAnimation}
+                bigPullThresholdCents={bigPullThresholdCents}
+                displayName={nameFor(outcome)}
+                image={lookup.get(outcome.sku)?.image ?? null}
+                onToggle={toggle}
+              />
+            ))}
           </div>
         )}
 

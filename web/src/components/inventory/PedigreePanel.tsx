@@ -73,9 +73,9 @@ export function RecentTradesList({
           <Badge
             tone={
               trade.venue === 'vault_retail'
-                ? 'gold'
+                ? 'lavender'
                 : trade.venue === 'vault_buyback'
-                  ? 'cyan'
+                  ? 'lavender-dim'
                   : 'neutral'
             }
             className="px-1.5 py-0 text-[9px]"
@@ -85,7 +85,7 @@ export function RecentTradesList({
           <span className="num text-text2">
             {trade.qty} × {formatUsd(trade.unit_price_cents)}
           </span>
-          {trade.big_print && <Badge tone="gold" className="px-1.5 py-0 text-[9px]">BIG PRINT</Badge>}
+          {trade.big_print && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">BIG PRINT</Badge>}
           <span className="num ml-auto text-[10px] text-text3">
             {formatWorldTime(trade.world_time_ms)}
           </span>
@@ -158,7 +158,7 @@ export function PedigreePanel({
               </p>
               <Link
                 to={`/tape?sku=${encodeURIComponent(sku)}`}
-                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-cyan hover:underline"
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-lavender-dim hover:underline"
               >
                 Open this SKU on the Global Tape <ChevronRight className="size-3" aria-hidden />
               </Link>
@@ -209,7 +209,7 @@ export function PedigreePanel({
                   <p className="font-display text-sm font-semibold text-text">
                     {certificateTierLabel(view.certificate.tier)}
                   </p>
-                  {view.featured && <Badge tone="gold">Featured</Badge>}
+                  {view.featured && <Badge tone="lavender">Featured</Badge>}
                   <Badge tone="profit">Seal {view.certificate.id}</Badge>
                 </div>
                 <p className="mt-1 text-[11px] text-text2">
@@ -264,17 +264,17 @@ export function PedigreePanel({
                     </span>
                     <div className="rounded-lg border border-line/80 bg-bg/40 px-2.5 py-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone={entry.kind === 'certified' ? 'profit' : entry.kind === 'unboxed' || entry.kind === 'forged' ? 'gold' : 'neutral'} className="px-1.5 py-0 text-[9px]">
+                        <Badge tone={entry.kind === 'certified' ? 'profit' : entry.kind === 'unboxed' || entry.kind === 'forged' ? 'lavender' : 'neutral'} className="px-1.5 py-0 text-[9px]">
                           {humanizeKey(entry.kind)}
                         </Badge>
-                        {entry.big_pull && <Badge tone="gold" className="px-1.5 py-0 text-[9px]">BIG PULL</Badge>}
+                        {entry.big_pull && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">BIG PULL</Badge>}
                         {entry.venue && (
-                          <Badge tone="cyan" className="px-1.5 py-0 text-[9px]">
+                          <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
                             {humanizeKey(entry.venue)}
                           </Badge>
                         )}
                         {entry.price_cents != null && (
-                          <span className="num text-[10px] text-gold">
+                          <span className="num text-[10px] text-lavender">
                             {formatUsd(entry.price_cents)}
                           </span>
                         )}

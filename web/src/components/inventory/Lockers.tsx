@@ -132,12 +132,12 @@ export function LockerSidebar({
       <div className="panel-surface p-3">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="micro-label flex items-center gap-1.5 text-text2">
-            <Lock className="size-3.5 text-gold" aria-hidden /> Lockers
+            <Lock className="size-3.5 text-lavender" aria-hidden /> Lockers
           </h2>
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-1 rounded-lg border border-gold/30 px-2 py-1 text-[11px] font-semibold text-gold transition-colors hover:bg-gold/10"
+            className="inline-flex items-center gap-1 rounded-lg border border-lavender/30 px-2 py-1 text-[11px] font-semibold text-lavender transition-colors hover:bg-lavender/10"
           >
             <Plus className="size-3" aria-hidden /> New
           </button>
@@ -154,7 +154,7 @@ export function LockerSidebar({
               className={cn(
                 'flex w-full items-center gap-2 rounded-control border px-2.5 py-2 text-left transition-colors',
                 activeLockerId === ''
-                  ? 'border-gold/40 bg-gold/10 text-gold'
+                  ? 'border-lavender/40 bg-lavender/10 text-lavender'
                   : 'border-transparent text-text2 hover:border-line hover:bg-white/4 hover:text-text',
               )}
             >
@@ -177,7 +177,7 @@ export function LockerSidebar({
                   className={cn(
                     'group flex items-center gap-1 rounded-control border transition-colors',
                     active
-                      ? 'border-gold/40 bg-gold/10'
+                      ? 'border-lavender/40 bg-lavender/10'
                       : 'border-transparent hover:border-line hover:bg-white/4',
                   )}
                 >
@@ -187,7 +187,7 @@ export function LockerSidebar({
                     aria-pressed={active}
                     className={cn(
                       'flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left',
-                      active ? 'text-gold' : 'text-text2 hover:text-text',
+                      active ? 'text-lavender' : 'text-text2 hover:text-text',
                     )}
                   >
                     <span
@@ -322,7 +322,7 @@ function LockerFormModal({
             onChange={(event) => onChange({ ...draft, name: event.target.value })}
             placeholder="e.g. Trade-Up Inputs"
             aria-label="Locker name"
-            className="h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none focus:border-gold/55"
+            className="h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none focus:border-lavender/55"
           />
         </label>
 
@@ -342,7 +342,7 @@ function LockerFormModal({
                   className={cn(
                     'flex h-9 items-center justify-center rounded-control border transition-colors',
                     active
-                      ? 'border-gold/50 bg-gold/12 text-gold'
+                      ? 'border-lavender/50 bg-lavender/12 text-lavender'
                       : 'border-line bg-bg/50 text-text3 hover:border-line-strong hover:text-text',
                   )}
                 >

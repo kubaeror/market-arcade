@@ -105,7 +105,7 @@ export function OfficeCabinet({
                 cn(
                   'relative flex aspect-square items-center justify-center overflow-hidden rounded-md border',
                   resolved
-                    ? 'border-cyan/25 bg-gradient-to-b from-white/[0.07] to-black/30'
+                    ? 'border-lavender-dim/25 bg-gradient-to-b from-white/[0.07] to-black/30'
                     : 'border-dashed border-white/15 bg-white/[0.02]',
                 ),
               )}
@@ -127,7 +127,7 @@ export function OfficeCabinet({
                 editable && <Plus className="size-3 text-white/25" aria-hidden />
               )}
               {resolved && resolved.stickers > 0 && (
-                <span className="num absolute top-0.5 right-0.5 rounded bg-cyan/80 px-0.5 text-[7px] font-bold text-[#100f14]">
+                <span className="num absolute top-0.5 right-0.5 rounded bg-lavender-dim/80 px-0.5 text-[7px] font-bold text-[#100f14]">
                   +{resolved.stickers}
                 </span>
               )}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, CheckCircle2, Gift, RefreshCw, ShoppingCart, Trash2 } from 'lucide-react'
+import { CheckCircle2, ShoppingCart, Trash2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../../api/client'
@@ -8,7 +8,6 @@ import { vaultApi } from '../../api/endpoints'
 import type { CheckoutResultResponse, CheckoutPreviewResponse } from '../../api/types'
 import { useVaultCart } from '../../context/VaultCartContext'
 import { useMe } from '../../hooks/queries'
-import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime } from '../../lib/format'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
@@ -18,16 +17,13 @@ import {
   previewNeedsConflictReview,
   remainingAfterCents,
 } from '../../lib/vaultCart'
-import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Drawer } from '../ui/Drawer'
-import { IconButton } from '../ui/IconButton'
-import { ItemImage } from '../ui/ItemImage'
-import { QuantityStepper } from '../ui/QuantityControls'
-import { EmptyState, InlineError } from '../ui/States'
+import { EmptyState } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
-import { Usd } from '../ui/Usd'
 import { CartConflictModal, conflictConfirmable } from './CartConflictModal'
+import { VaultCartFooter } from './VaultCartFooter'
+import { VaultCartLineRow } from './VaultCartLineRow'
 
 /** Global VAULT730 slide-over cart: revalidated totals, conflicts and atomic checkout. */
 export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -214,109 +210,22 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               Continue shopping
             </Button>
           ) : cart.lines.length > 0 ? (
-            <div className="space-y-2.5">
-              {previewError != null && (
-                <InlineError
-                  error={previewError}
-                  onRetry={() => setReloadNonce((value) => value + 1)}
-                />
-              )}
-              {checkoutError != null && (
-                <p role="alert" className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss">
-                  {isApiError(checkoutError)
-                    ? `${checkoutError.code}: ${checkoutError.message}`
-                    : errorMessage(checkoutError)}
-                </p>
-              )}
-              <div className="space-y-2 rounded-card border border-line bg-canvas/60 px-3 py-3 text-xs">
-                <p className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
-                  Order summary
-                </p>
-                <div className="flex items-center justify-between">
-                  <span className="text-text2">Vault Balance</span>
-                  <Usd cents={balanceCents} className="font-semibold text-lavender" />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-text2">Total</span>
-                  {previewLoading && !preview ? (
-                    <span className="text-[11px] text-text3">Revalidating…</span>
-                  ) : (
-                    <Usd cents={displayTotal} className="text-base font-bold text-white" />
-                  )}
-                </div>
-                <div className="flex items-center justify-between border-t border-line pt-2">
-                  <span className="text-text2">Remaining</span>
-                  <span
-                    className={cn(
-                      'num text-sm font-semibold',
-                      remaining < 0 ? 'text-loss' : 'text-mint',
-                    )}
-                  >
-                    {formatUsd(remaining)}
-                  </span>
-                </div>
-              </div>
-
-              {activePreview && !activePreview.sufficient && (
-                <div
-                  className="space-y-2 rounded-card border border-loss/30 bg-loss/[0.05] p-3 text-xs"
-                  data-testid="insufficient-balance"
-                >
-                  <p className="flex items-start gap-2 text-loss">
-                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                    <span>
-                      Vault Balance is short by{' '}
-                      <span className="num font-semibold">{formatUsd(activePreview.shortfall_cents)}</span>.
-                      Redeem a code or sell items to VAULT730 Balance first.
-                    </span>
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={openRedeem}
-                      leftIcon={<Gift className="size-3.5" />}
-                    >
-                      Redeem code
-                    </Button>
-                    <Link
-                      to="/inventory"
-                      onClick={onClose}
-                      className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-purple/50 hover:text-lavender"
-                    >
-                      Sell items to VAULT730
-                    </Link>
-                  </div>
-                </div>
-              )}
-
-              {conflictReview && activePreview && (
-                <p className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn/8 px-2.5 py-2 text-[11px] text-warn">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  Prices or stock changed since these items were added. Checkout will show every
-                  change and ask you to confirm the new total.
-                </p>
-              )}
-
-              <Button
-                variant={conflictReview && !previewLoading ? 'primary' : 'mint'}
-                fullWidth
-                loading={submitting || previewLoading}
-                disabled={checkoutDisabled}
-                onClick={handleCheckoutClick}
-                leftIcon={
-                  conflictReview && !previewLoading ? (
-                    <RefreshCw className="size-4" />
-                  ) : undefined
-                }
-              >
-                {previewLoading
-                  ? 'Revalidating…'
-                  : conflictReview
-                    ? 'Review changes'
-                    : `Checkout · ${formatUsd(displayTotal)}`}
-              </Button>
-            </div>
+            <VaultCartFooter
+              preview={activePreview}
+              previewLoading={previewLoading}
+              previewError={previewError}
+              checkoutError={checkoutError}
+              balanceCents={balanceCents}
+              displayTotal={displayTotal}
+              remaining={remaining}
+              conflictReview={conflictReview}
+              checkoutDisabled={checkoutDisabled}
+              submitting={submitting}
+              onRetryPreview={() => setReloadNonce((value) => value + 1)}
+              onCheckout={handleCheckoutClick}
+              onOpenRedeem={openRedeem}
+              onClose={onClose}
+            />
           ) : null
         }
       >
@@ -399,125 +308,17 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               </button>
             </div>
 
-            {cart.lines.map((line) => {
-              const match = previewMatches.get(line.id)
-              const previewLine = match?.line
-              const changed = match?.change
-              const available = previewLine?.available ?? line.stockLimit ?? line.qty
-              const unitPrice = previewLine?.unit_price_cents ?? line.unitPriceCents
-              const lineTotal = previewLine?.line_total_cents ?? unitPrice * line.qty
-              const invalidLine = previewLine ? !previewLine.valid : false
-              return (
-                <div
-                  key={line.id}
-                  className={cn(
-                    'rounded-card border p-2.5',
-                    changed || invalidLine || (previewLine && available < line.qty)
-                      ? 'border-warn/35 bg-warn/[0.04]'
-                      : 'border-line bg-canvas/45',
-                  )}
-                  data-testid="vault-cart-line"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <Link
-                      to={`/vault/${encodeURIComponent(line.sku)}`}
-                      onClick={onClose}
-                      className="size-14 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
-                      style={{
-                        background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, #16141d 72%)`,
-                      }}
-                    >
-                      <ItemImage image={line.image} alt={line.name} className="size-full p-1" />
-                    </Link>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/vault/${encodeURIComponent(line.sku)}`}
-                            onClick={onClose}
-                            className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender"
-                            title={line.name}
-                          >
-                            {line.name}
-                          </Link>
-                          <p className="mt-0.5 truncate text-[10px] text-text3">
-                            {line.kind === 'instance'
-                              ? `${line.variantLine || 'Unique instance'} · instance ${line.instanceId?.slice(-6) ?? ''}`
-                              : line.variantLine || 'Stackable'}
-                          </p>
-                        </div>
-                        <IconButton
-                          label={`Remove ${line.name} from cart`}
-                          size="sm"
-                          tone="ghost"
-                          disabled={submitting}
-                          onClick={() => cart.remove(line.id)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </IconButton>
-                      </div>
-
-                      <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
-                        <div className="min-w-[120px]">
-                          {line.kind === 'stack' ? (
-                            <QuantityStepper
-                              value={Math.min(line.qty, Math.max(1, available))}
-                              min={1}
-                              max={Math.max(1, available)}
-                              onChange={(value) => cart.updateQty(line.id, value)}
-                              label={`Quantity for ${line.name}`}
-                              disabled={submitting}
-                              quickMax={false}
-                            />
-                          ) : (
-                            <span className="inline-flex items-center rounded-control border border-line bg-bg/60 px-2.5 py-1.5 text-[11px] text-text2">
-                              Unique · qty 1
-                            </span>
-                          )}
-                          {line.kind === 'stack' && (
-                            <p className="num mt-1 text-[10px] text-text3">
-                              {available} available{previewLine?.promo_id ? ' · promo price' : ''}
-                            </p>
-                          )}
-                        </div>
-                        <div className="text-right text-[11px]">
-                          <p className="num text-text2">
-                            {formatUsd(unitPrice)} <span className="text-text3">× {line.qty}</span>
-                          </p>
-                          <p className="num mt-0.5 text-sm font-semibold text-text">
-                            {formatUsd(lineTotal)}
-                          </p>
-                          {previewLine?.promo_id && (
-                            <Badge tone="mint" className="mt-1">
-                              Promo applied
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-
-                      {changed && (
-                        <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-warn">
-                          <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
-                          {changed.message}
-                        </p>
-                      )}
-                      {previewLine && !previewLine.valid && !changed && (
-                        <p className="mt-1.5 text-[11px] text-loss">
-                          {previewLine.reason
-                            ? `Unavailable (${previewLine.reason.replace(/_/g, ' ')})`
-                            : 'Unavailable at checkout'}
-                        </p>
-                      )}
-                      {previewLine && previewLine.valid && available < line.qty && (
-                        <p className="mt-1.5 text-[11px] text-loss">
-                          Only {available} left — reduce quantity or return to cart.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
+            {cart.lines.map((line) => (
+              <VaultCartLineRow
+                key={line.id}
+                line={line}
+                match={previewMatches.get(line.id)}
+                submitting={submitting}
+                onClose={onClose}
+                onRemove={() => cart.remove(line.id)}
+                onUpdateQty={(value) => cart.updateQty(line.id, value)}
+              />
+            ))}
 
             {activePreview && !previewLoading && !conflictReview && activePreview.all_available && (
               <p className="text-[11px] text-text3">

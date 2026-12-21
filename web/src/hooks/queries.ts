@@ -14,7 +14,6 @@ import type {
   BootstrapResponse,
   CandleInterval,
   CreateProfileRequest,
-  OrderRequest,
   SelectSessionResponse,
   WorldStatusResponse,
 } from '../api/types'
@@ -131,15 +130,6 @@ export function useMarketBook(sku: string | undefined) {
   })
 }
 
-export function useMarketTrades(sku: string | undefined, params: TapeParams = {}) {
-  return useQuery({
-    queryKey: queryKeys.market.trades(sku ?? '', params),
-    queryFn: () => marketApi.trades(sku ?? '', params),
-    enabled: Boolean(sku),
-    staleTime: 2_000,
-  })
-}
-
 export function useMarketCandles(
   sku: string | undefined,
   interval: CandleInterval,
@@ -177,15 +167,6 @@ export function useMarketFacets(enabled = true) {
     queryFn: marketApi.facets,
     enabled,
     staleTime: 60_000,
-  })
-}
-
-export function useMarketMovers(limit = 6, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.market.movers(limit),
-    queryFn: () => marketApi.movers(limit),
-    enabled,
-    staleTime: 15_000,
   })
 }
 
@@ -308,11 +289,5 @@ export function useRedeemCode() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.me })
       void queryClient.invalidateQueries({ queryKey: queryKeys.status })
     },
-  })
-}
-
-export function usePreviewOrder(sku: string) {
-  return useMutation({
-    mutationFn: (body: OrderRequest) => marketApi.previewOrder({ ...body, sku }),
   })
 }

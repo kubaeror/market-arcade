@@ -1,0 +1,91 @@
+import { Sparkles } from 'lucide-react'
+
+import type { InventoryItem, StickerCraftPreviewResponse } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { formatUsd } from '../../lib/format'
+import { prettySkuName } from '../../lib/skuDisplay'
+import { Badge } from '../ui/Badge'
+import { ItemImage } from '../ui/ItemImage'
+
+/** Instance header + 4-slot sticker placement preview for the sticker craft modal. */
+export function StickerSlotPreview({
+  instance,
+  existingStickers,
+  planned,
+  totalSelected,
+  freeSlots,
+  slotsTotal,
+}: {
+  instance: InventoryItem
+  existingStickers: InventoryItem['stickers']
+  planned: StickerCraftPreviewResponse['planned'] | undefined
+  totalSelected: number
+  freeSlots: number
+  slotsTotal: number
+}) {
+  const slotIndexes = Array.from({ length: 4 }, (_, index) => index)
+  return (
+    <>
+      <div className="flex items-center gap-3 rounded-card border border-line bg-bg/45 p-3">
+        <span
+          className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
+          style={{
+            background: `radial-gradient(100% 100% at 50% 0%, ${instance.rarity_color}30, #16141d 72%)`,
+          }}
+        >
+          <ItemImage
+            image={instance.image}
+            alt={instance.name}
+            className="size-full p-1"
+            glowColor={instance.rarity_color}
+          />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-display text-sm font-semibold text-text">{instance.name}</p>
+          <p className="mt-0.5 text-[11px] text-text3">
+            {existingStickers.length}/{slotsTotal} slots used · {freeSlots} free
+          </p>
+          <div className="mt-1.5">
+            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+              <Sparkles className="size-2.5" aria-hidden /> {totalSelected} / {freeSlots} picked
+            </Badge>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-4 gap-2" aria-label="Sticker slot preview">
+        {slotIndexes.map((slot) => {
+          const existing = existingStickers.find((sticker) => sticker.slot === slot)
+          const plannedSlot = planned?.find((plan) => plan.slot === slot)
+          return (
+            <div
+              key={slot}
+              className={cn(
+                'flex min-h-[72px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
+                existing
+                  ? 'border-line bg-bg/45 text-text2'
+                  : plannedSlot
+                    ? 'border-lavender/45 bg-lavender/10 text-lavender'
+                    : 'border-dashed border-line text-text3',
+              )}
+            >
+              <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
+              <span className="mt-1 line-clamp-2 break-all">
+                {existing
+                  ? prettySkuName(existing.sticker_sku)
+                  : plannedSlot
+                    ? prettySkuName(plannedSlot.sticker_sku)
+                    : 'Open slot'}
+              </span>
+              {plannedSlot && (
+                <span className="num mt-0.5 text-[9px] text-text3">
+                  basis {formatUsd(plannedSlot.cost_basis_cents)}
+                </span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}

@@ -51,30 +51,3 @@ export function ChangeBadge({
     </span>
   )
 }
-
-/** Small coin icon + balance value for the dual Market/Vault pills. */
-export function CoinAmount({
-  label,
-  cents,
-  tone,
-  className,
-}: {
-  label: string
-  cents: number
-  tone: 'cyan' | 'gold'
-  className?: string
-}) {
-  return (
-    <span className={cn('inline-flex items-center gap-1.5', className)}>
-      <span
-        aria-hidden
-        className={cn(
-          'size-2 rounded-full',
-          tone === 'cyan' ? 'bg-lavender shadow-[0_0_8px_#ccd2ff]' : 'bg-purple shadow-[0_0_8px_#806cf5]',
-        )}
-      />
-      <span className="sr-only">{label}</span>
-      <Usd cents={cents} className={cn('text-sm font-semibold', tone === 'cyan' ? 'text-lavender' : 'text-lavender-dim')} />
-    </span>
-  )
-}

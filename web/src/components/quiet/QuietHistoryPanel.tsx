@@ -57,7 +57,7 @@ export function QuietHistoryPanel({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-[11px] leading-relaxed text-text3">
-          <EyeOff className="size-3.5 text-gold" aria-hidden />
+          <EyeOff className="size-3.5 text-lavender" aria-hidden />
           Private Quiet Ledger · visible only to your profile. Realized P&amp;L total:{' '}
           <span className={cn('num font-semibold', totalPnl >= 0 ? 'text-profit' : 'text-loss')}>
             {formatSignedUsd(totalPnl)}
@@ -99,7 +99,7 @@ export function QuietHistoryPanel({
                 <TD>
                   <p className="font-display text-xs font-semibold text-text">{entry.label}</p>
                   <p className="text-[10px] text-text3">{quietArchetypeLabel(entry.archetype)}</p>
-                  <Badge tone={entry.initiator === 'profile' ? 'gold' : 'cyan'} className="mt-1 text-[9px]">
+                  <Badge tone={entry.initiator === 'profile' ? 'lavender' : 'lavender-dim'} className="mt-1 text-[9px]">
                     {entry.initiator === 'profile' ? 'You initiated' : 'Counterparty'}
                   </Badge>
                 </TD>
@@ -128,7 +128,7 @@ export function QuietHistoryPanel({
                 <TD className="num text-right text-[11px] text-text2">
                   {entry.profile_topup_cents > 0 ? `+${formatUsd(entry.profile_topup_cents)}` : '—'}
                   {entry.counterparty_topup_cents > 0 && (
-                    <span className="block text-cyan">−{formatUsd(entry.counterparty_topup_cents)}</span>
+                    <span className="block text-lavender-dim">−{formatUsd(entry.counterparty_topup_cents)}</span>
                   )}
                   <span className="block text-[10px] text-text3">
                     basis {formatUsd(entry.received_cost_basis_cents)}
@@ -142,7 +142,7 @@ export function QuietHistoryPanel({
                 </TD>
                 <TD>
                   {entry.leaked ? (
-                    <Badge tone={entry.leak_tier === 'expose' ? 'loss' : entry.leak_tier === 'whale_watch' ? 'warn' : 'gold'} className="gap-1">
+                    <Badge tone={entry.leak_tier === 'expose' ? 'loss' : entry.leak_tier === 'whale_watch' ? 'warn' : 'lavender'} className="gap-1">
                       <ShieldAlert className="size-3" aria-hidden />
                       {leakTierLabel(entry.leak_tier)}
                     </Badge>

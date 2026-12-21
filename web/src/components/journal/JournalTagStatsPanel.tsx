@@ -36,7 +36,7 @@ export function JournalTagStatsPanel({
                       className={cn(
                         'rounded-card border px-3 py-2.5 text-[11px]',
                         tagFilter.toLowerCase() === tag.tag.toLowerCase()
-                          ? 'border-cyan/40 bg-cyan/[0.05]'
+                          ? 'border-lavender-dim/40 bg-lavender-dim/[0.05]'
                           : 'border-line bg-bg/35',
                       )}
                     >
@@ -52,7 +52,7 @@ export function JournalTagStatsPanel({
                                   : tag.tag,
                             )
                           }
-                          className="font-display text-xs font-semibold text-text hover:text-cyan"
+                          className="font-display text-xs font-semibold text-text hover:text-lavender-dim"
                         >
                           {tag.tag === 'untagged' ? 'Untagged' : tag.tag}
                         </button>

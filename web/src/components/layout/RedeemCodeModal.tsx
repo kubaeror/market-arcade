@@ -117,7 +117,7 @@ export function RedeemCodeModal({ open, onClose }: { open: boolean; onClose: () 
               <p className="num mt-0.5 text-text2">{result.remaining_redemptions}</p>
             </div>
           </div>
-          <Badge tone="gold">Simulated funds — no real value</Badge>
+          <Badge tone="lavender">Simulated funds — no real value</Badge>
         </div>
       ) : (
         <div className="space-y-3">

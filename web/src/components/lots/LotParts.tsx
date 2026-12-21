@@ -140,7 +140,7 @@ export function LotContents({
             >
               <ItemImage image={detail?.image} alt={detail?.name ?? entry.sku} className="size-full p-1" />
               {entry.qty > 1 && (
-                <span className="num absolute right-1 bottom-1 rounded border border-gold/40 bg-black/75 px-1 text-[9px] font-bold text-gold">
+                <span className="num absolute right-1 bottom-1 rounded border border-lavender/40 bg-black/75 px-1 text-[9px] font-bold text-lavender">
                   ×{formatQty(entry.qty)}
                 </span>
               )}
@@ -192,7 +192,7 @@ export function LotContents({
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
-            className="flex w-full items-center justify-center gap-1 border-t border-line px-2 py-1.5 text-[11px] font-semibold text-cyan hover:bg-cyan/5"
+            className="flex w-full items-center justify-center gap-1 border-t border-line px-2 py-1.5 text-[11px] font-semibold text-lavender-dim hover:bg-lavender-dim/5"
           >
             {expanded ? (
               <>

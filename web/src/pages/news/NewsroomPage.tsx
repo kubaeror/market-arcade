@@ -10,6 +10,7 @@ import { TapeTab } from '../../components/news/TapeTab'
 import { GazetteTab } from '../../components/news/GazetteTab'
 import { WiresTab } from '../../components/news/WiresTab'
 import { CalendarTab } from '../../components/news/CalendarTab'
+import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
 import { Tabs } from '../../components/ui/Tabs'
 
 const TAB_ICONS: Record<NewsTab, ReactNode> = {
@@ -78,11 +79,11 @@ export function NewsroomPage() {
         />
         <div className="relative flex flex-wrap items-center justify-between gap-3 p-4 lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan/35 bg-cyan/10 text-cyan shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
               <Newspaper className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-cyan/80">Newsroom · Tape · Gazette · Wires</p>
+              <p className="micro-label text-lavender-dim/80">Newsroom · Tape · Gazette · Wires</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 The market writes its own news.
               </h1>
@@ -91,6 +92,7 @@ export function NewsroomPage() {
                 the live Global Tape, four wire feeds, weekly Vault Gazette issues and the world
                 calendar with rumours and countdowns.
               </p>
+              <CampaignBoomBadges className="mt-2.5" />
             </div>
           </div>
         </div>

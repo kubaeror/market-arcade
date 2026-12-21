@@ -111,7 +111,7 @@ export function OperatorPage() {
             }
           }}
           placeholder="Bearer token"
-          className="num h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none focus:border-gold/60"
+          className="num h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none focus:border-lavender/60"
         />
       </label>
       <div className="flex flex-wrap items-center gap-2">
@@ -135,22 +135,22 @@ export function OperatorPage() {
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <section className="relative overflow-hidden rounded-panel border border-gold/25 bg-surface shadow-card">
+      <section className="relative overflow-hidden rounded-panel border border-lavender/25 bg-surface shadow-card">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(255,107,107,0.08), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
+              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(240,95,117,0.08), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
           }}
         />
         <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
           <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-gold/35 bg-gold/10 text-gold shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender/35 bg-lavender/10 text-lavender shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
               <TerminalSquare className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="micro-label text-gold/80">Operator only · Control Room</p>
+              <p className="micro-label text-lavender/80">Operator only · Control Room</p>
               <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
                 World control, voucher codes &amp; profiles.
               </h1>

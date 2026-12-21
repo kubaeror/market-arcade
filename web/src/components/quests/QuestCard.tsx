@@ -30,13 +30,13 @@ import { QuestChoiceModal } from './QuestChoiceModal'
 import { QuestObjectives } from './QuestObjectives'
 import { RewardChips } from './QuestRewards'
 
-const CATEGORY_TONE: Record<string, 'gold' | 'cyan' | 'info' | 'profit' | 'warn' | 'outline'> = {
-  campaign: 'gold',
-  contact: 'cyan',
+const CATEGORY_TONE: Record<string, 'lavender' | 'lavender-dim' | 'info' | 'profit' | 'warn' | 'outline'> = {
+  campaign: 'lavender',
+  contact: 'lavender-dim',
   weekly: 'info',
   daily: 'profit',
   job: 'warn',
-  armory: 'gold',
+  armory: 'lavender',
   legacy: 'outline',
 }
 
@@ -135,7 +135,7 @@ export function QuestCard({
       <Card
         className={cn(
           'flex flex-col gap-3 transition-colors',
-          highlight && 'border-gold/30 bg-gold/[0.03]',
+          highlight && 'border-lavender/30 bg-lavender/[0.03]',
           quest.status === 'completed' && 'border-profit/25',
           quest.status === 'choice_required' && 'border-warn/30',
         )}
@@ -184,7 +184,7 @@ export function QuestCard({
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <Badge tone={status.tone}>{status.label}</Badge>
             {quest.tracked && (
-              <Badge tone="gold" className="gap-1">
+              <Badge tone="lavender" className="gap-1">
                 <Pin className="size-2.5" aria-hidden /> Tracked
               </Badge>
             )}
@@ -215,7 +215,7 @@ export function QuestCard({
 
         <div className="flex flex-wrap items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2">
           <span className="micro-label flex shrink-0 items-center gap-1 pt-0.5 text-[9px] text-text3">
-            <Sparkles className="size-3 text-gold" aria-hidden /> Rewards
+            <Sparkles className="size-3 text-lavender" aria-hidden /> Rewards
           </span>
           <RewardChips rewards={quest.rewards} contactNames={contactNames} compact className="flex-1" />
         </div>

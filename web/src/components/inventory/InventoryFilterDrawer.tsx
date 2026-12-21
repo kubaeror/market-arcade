@@ -63,7 +63,7 @@ function MoneyField({
               event.currentTarget.blur()
             }
           }}
-          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-gold/50"
+          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-lavender/50"
         />
       </div>
     </label>
@@ -107,7 +107,7 @@ export function InventoryFilterDrawer({
       side="bottom"
       title={
         <span className="flex items-center gap-2">
-          <SlidersHorizontal className="size-4 text-gold" aria-hidden /> Inventory filters
+          <SlidersHorizontal className="size-4 text-lavender" aria-hidden /> Inventory filters
         </span>
       }
       subtitle="Server-side filters combine with smart chips and your locker selection"
@@ -240,7 +240,7 @@ export function InventoryFilterDrawer({
             type="checkbox"
             checked={filters.hasStickers}
             onChange={(event) => onChange({ hasStickers: event.target.checked })}
-            className="mt-0.5 size-4 accent-gold"
+            className="mt-0.5 size-4 accent-lavender"
           />
           <span>
             <span className="block text-xs font-medium text-text">Has applied stickers</span>

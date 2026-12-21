@@ -45,14 +45,14 @@ export function GazetteCover({
           All issues
         </Button>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone="gold">Issue #{issue.issue_number}</Badge>
+          <Badge tone="lavender">Issue #{issue.issue_number}</Badge>
           <Badge tone={published ? 'profit' : 'warn'}>
             {published ? `Published ${formatWorldTime(issue.published_at_ms)}` : 'Current week preview (unpublished)'}
           </Badge>
         </div>
       </div>
 
-      <section className="relative overflow-hidden rounded-panel border border-line bg-[#0f1318] shadow-card">
+      <section className="relative overflow-hidden rounded-panel border border-line bg-[#16141d] shadow-card">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 opacity-80"
@@ -88,7 +88,7 @@ export function GazetteCover({
                   <Link
                     key={sku}
                     to={`/market/${encodeURIComponent(sku)}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-gold/25 bg-gold/[0.06] px-2 py-0.5 text-[10px] text-gold hover:border-gold/50"
+                    className="inline-flex items-center gap-1 rounded-full border border-lavender/25 bg-lavender/[0.06] px-2 py-0.5 text-[10px] text-lavender hover:border-lavender/50"
                   >
                     {lookup.get(sku)?.name ?? sku}
                     <ArrowRight className="size-2.5" aria-hidden />
@@ -99,17 +99,17 @@ export function GazetteCover({
           </div>
           <div className="flex flex-col items-center gap-3">
             {cover && (
-              <div className="flex w-full items-center gap-3 rounded-card border border-gold/25 bg-bg/50 p-3">
+              <div className="flex w-full items-center gap-3 rounded-card border border-lavender/25 bg-bg/50 p-3">
                 <ItemImage
                   image={cover.image}
                   alt={cover.name}
                   className="size-20 shrink-0 rounded-lg"
                 />
                 <div className="min-w-0">
-                  <p className="micro-label text-gold/80">Cover item</p>
+                  <p className="micro-label text-lavender/80">Cover item</p>
                   <Link
                     to={`/market/${encodeURIComponent(cover.sku)}`}
-                    className="mt-0.5 block truncate font-display text-xs font-semibold text-text hover:text-gold"
+                    className="mt-0.5 block truncate font-display text-xs font-semibold text-text hover:text-lavender"
                   >
                     {cover.name}
                   </Link>
@@ -136,7 +136,7 @@ export function GazetteCover({
               />
               <IndexStat label="Volume" value={index ? formatUsd(index.volume_gross_cents) : '—'} />
             </div>
-            <Badge tone="gold" className="capitalize">
+            <Badge tone="lavender" className="capitalize">
               {humanizeKey(index?.regime || 'calm')} regime
             </Badge>
           </div>
