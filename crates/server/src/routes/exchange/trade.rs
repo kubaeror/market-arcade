@@ -59,11 +59,11 @@ fn parse_selection(
         keys.push(list_key);
     }
     for key in keys {
-        if let Some(raw) = query.get(key).map(|value| value.trim()) {
-            if !raw.is_empty() {
-                for token in raw.split(',') {
-                    push(token)?;
-                }
+        if let Some(raw) = query.get(key).map(|value| value.trim())
+            && !raw.is_empty()
+        {
+            for token in raw.split(',') {
+                push(token)?;
             }
         }
     }
@@ -102,11 +102,11 @@ fn parse_categories(
     {
         push(value)?;
     }
-    if let Some(raw) = query.get("categories").map(|value| value.trim()) {
-        if !raw.is_empty() {
-            for token in raw.split(',') {
-                push(token)?;
-            }
+    if let Some(raw) = query.get("categories").map(|value| value.trim())
+        && !raw.is_empty()
+    {
+        for token in raw.split(',') {
+            push(token)?;
         }
     }
     Ok(categories)
@@ -127,9 +127,8 @@ fn parse_trade_query(
     let sort = TradeSort::parse(&sort_raw).ok_or_else(|| {
         ApiError::bad_request("invalid_request", format!("unknown sort `{sort_raw}`"))
     })?;
-    let lock_raw = get("lock")
-        .map(|value| value.to_ascii_lowercase())
-        .unwrap_or_else(|| "any".to_string());
+    let lock_raw =
+        get("lock").map_or_else(|| "any".to_string(), |value| value.to_ascii_lowercase());
     let lock_instant_only = match lock_raw.as_str() {
         "any" => false,
         "instant" => true,

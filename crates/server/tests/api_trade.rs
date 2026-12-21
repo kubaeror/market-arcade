@@ -24,13 +24,14 @@ async fn post(app: &Router, uri: &str, cookie: Option<&str>, body: Value) -> Tes
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn trade_items_endpoint_filters_sorts_facets_and_errors() {
     let (app, _state) = test_app(730).await;
     let response = get(&app, "/api/exchange/trade/items", None).await;
     assert_eq!(response.status, StatusCode::OK);
     let total = response.json["total"].as_u64().expect("total");
-    assert!(total >= 60 && total <= 120, "total {total}");
+    assert!((60..=120).contains(&total), "total {total}");
     assert_eq!(response.json["partner"]["id"], "trade_desk");
     assert_eq!(response.json["page"], 1);
     assert_eq!(response.json["per_page"], 24);

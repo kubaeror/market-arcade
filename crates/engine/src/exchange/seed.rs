@@ -9,6 +9,22 @@ use crate::error::WorldError;
 use crate::venues::{bot_actor, contact_actor};
 use domain::enums::LockKind;
 
+type PlannedUnique = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+);
+type CandidateUnique = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+);
+
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     for byte in bytes {
@@ -219,22 +235,9 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
         ("smgs", 8),
         ("heavy", 8),
     ];
-    let mut planned: Vec<(
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-    )> = Vec::new();
+    let mut planned: Vec<PlannedUnique> = Vec::new();
     for (category, target) in category_targets {
-        let mut list: Vec<(
-            String,
-            Option<String>,
-            Option<String>,
-            Option<i64>,
-            Option<i64>,
-        )> = world
+        let mut list: Vec<CandidateUnique> = world
             .catalog
             .skus
             .iter()

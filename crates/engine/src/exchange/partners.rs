@@ -421,6 +421,7 @@ pub fn list_partners(world: &crate::world::World, viewer: Option<&str>) -> Vec<P
 }
 
 /// Current available partner inventory (unlocked, unescrowed).
+#[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn partner_inventory(
     world: &crate::world::World,
@@ -478,8 +479,7 @@ pub fn partner_inventory(
                 .unwrap_or_default(),
             rarity_color: meta
                 .as_ref()
-                .map(|m| m.rarity_color.clone())
-                .unwrap_or_else(|| "#8b8b8b".to_string()),
+                .map_or_else(|| "#8b8b8b".to_string(), |m| m.rarity_color.clone()),
             collection: meta.as_ref().and_then(|m| m.collection.clone()),
             collection_name: meta.as_ref().and_then(|m| m.collection_name.clone()),
             wear_name: meta.as_ref().and_then(|m| m.wear_name.clone()),
@@ -545,8 +545,7 @@ pub fn partner_inventory(
                 .unwrap_or_default(),
             rarity_color: meta
                 .as_ref()
-                .map(|m| m.rarity_color.clone())
-                .unwrap_or_else(|| "#8b8b8b".to_string()),
+                .map_or_else(|| "#8b8b8b".to_string(), |m| m.rarity_color.clone()),
             collection: meta.as_ref().and_then(|m| m.collection.clone()),
             collection_name: meta.as_ref().and_then(|m| m.collection_name.clone()),
             wear_name: None,

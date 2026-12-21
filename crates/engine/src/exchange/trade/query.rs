@@ -125,7 +125,7 @@ fn collect_trade_items(
             continue;
         };
         item.kind = "instance".to_string();
-        item.pattern_tier = instance.pattern_tier.clone();
+        item.pattern_tier.clone_from(&instance.pattern_tier);
         item.float_micro = Some(instance.float_micro);
         item.wear = instance.wear.clone().or(item.wear);
         item.wear_name = item.wear.as_deref().map(wear_name).map(str::to_string);

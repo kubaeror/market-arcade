@@ -99,6 +99,7 @@ fn fresh_trade_desk_has_rich_below_steam_book_and_previews() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn trade_filters_sorts_and_facets_are_deterministic() {
     let (world, alice) = setup();
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
@@ -405,6 +406,7 @@ fn trade_desk_pricing_is_all_in_below_steam_on_fresh_world() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn cross_partner_receive_cap_blocks_trade_desk_to_collector_arbitrage() {
     use engine::exchange::{
         ExchangeOfferRequest, PARTNER_RECEIVE_CAP_BPS, PartnerItemSide, PartnerModel, StackLine,
@@ -535,6 +537,7 @@ fn cross_partner_receive_cap_blocks_trade_desk_to_collector_arbitrage() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn trade_query_covers_remaining_filters_sorts_and_uppercase_inputs() {
     let (world, alice) = setup();
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
