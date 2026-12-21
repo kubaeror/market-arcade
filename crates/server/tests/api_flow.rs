@@ -33,8 +33,8 @@ async fn post_cookie(
 fn assert_bootstrap_body(bootstrap: &Value) {
     assert_eq!(bootstrap["catalog_version"], "1.0.0");
     assert_eq!(bootstrap["content_version"], "1.0.0");
-    assert_eq!(bootstrap["catalog_counts"]["base_items"], 153);
-    assert_eq!(bootstrap["catalog_counts"]["skus"], 1233);
+    assert_eq!(bootstrap["catalog_counts"]["base_items"], 550);
+    assert_eq!(bootstrap["catalog_counts"]["skus"], 4108);
     assert_eq!(bootstrap["content_counts"]["contacts"], 12);
     assert_eq!(bootstrap["content_counts"]["quests"], 271);
     assert_eq!(bootstrap["categories"].as_array().map(Vec::len), Some(10));

@@ -12,8 +12,9 @@ use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
 use crate::source::{
-    SourceBundle, SourceCollectible, SourceCollection, SourceCrate, SourceKey, SourceSkin,
-    SourceSticker, SourceVariant,
+    SourceAgent, SourceBundle, SourceCollectible, SourceCollection, SourceCrate, SourceGraffiti,
+    SourceKey, SourceKeychain, SourceMusicKit, SourcePatch, SourceSkin, SourceSticker,
+    SourceVariant,
 };
 
 /// English CSGO-API base URL used when no override is supplied.
@@ -21,15 +22,34 @@ pub const DEFAULT_SOURCE_BASE_URL: &str =
     "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/";
 
 /// Source files consumed by the importer, in deterministic sorted order.
-pub const SOURCE_FILES: [&str; 7] = [
+pub const SOURCE_FILES: [&str; 12] = [
+    "agents.json",
     "collectibles.json",
     "collections.json",
     "crates.json",
+    "graffiti.json",
+    "keychains.json",
     "keys.json",
+    "music_kits.json",
+    "patches.json",
     "skins.json",
     "skins_not_grouped.json",
     "stickers.json",
 ];
+
+/// Newer category datasets that may be absent in older source mirrors; when
+/// missing they are treated as empty lists instead of failing the whole load.
+pub const OPTIONAL_SOURCE_FILES: [&str; 5] = [
+    "agents.json",
+    "graffiti.json",
+    "keychains.json",
+    "music_kits.json",
+    "patches.json",
+];
+
+fn is_optional(file: &str) -> bool {
+    OPTIONAL_SOURCE_FILES.contains(&file)
+}
 
 const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const SOURCE_TIMEOUT_SECS: u64 = 240;
@@ -105,29 +125,59 @@ pub fn load_source(
     let mut raw_files: Vec<(String, Vec<u8>)> = Vec::with_capacity(SOURCE_FILES.len());
     let cache_root = cache_dir.join("source").join("en");
     for file in SOURCE_FILES {
+        let optional = is_optional(file);
         let bytes = if let Some(dir) = source_dir {
-            std::fs::read(dir.join(file)).with_context(|| {
-                format!("failed to read source file `{}`", dir.join(file).display())
-            })?
+            match std::fs::read(dir.join(file)) {
+                Ok(bytes) => bytes,
+                Err(_) if optional => {
+                    eprintln!("source warning: optional file `{file}` missing, using empty list");
+                    b"[]".to_vec()
+                }
+                Err(err) => {
+                    return Err(anyhow::Error::new(err).context(format!(
+                        "failed to read source file `{}`",
+                        dir.join(file).display()
+                    )));
+                }
+            }
         } else {
             let cached_path: PathBuf = cache_root.join(file);
             if cached_path.is_file() && !refresh {
                 std::fs::read(&cached_path)
                     .with_context(|| format!("failed to read cached `{}`", cached_path.display()))?
             } else if offline {
-                bail!(
-                    "offline mode: source file `{file}` is not cached at `{}`",
-                    cached_path.display()
-                );
+                if optional {
+                    eprintln!(
+                        "source warning: optional file `{file}` not cached, using empty list"
+                    );
+                    b"[]".to_vec()
+                } else {
+                    bail!(
+                        "offline mode: source file `{file}` is not cached at `{}`",
+                        cached_path.display()
+                    );
+                }
             } else {
                 let url = format!("{}/{}", base_url.trim_end_matches('/'), file);
                 eprintln!("downloading {url}");
-                let downloaded = http_get(&url, MAX_SOURCE_BYTES, SOURCE_TIMEOUT_SECS)?;
-                std::fs::create_dir_all(&cache_root)
-                    .with_context(|| format!("failed to create `{}`", cache_root.display()))?;
-                std::fs::write(&cached_path, &downloaded.bytes)
-                    .with_context(|| format!("failed to cache `{}`", cached_path.display()))?;
-                downloaded.bytes
+                match http_get(&url, MAX_SOURCE_BYTES, SOURCE_TIMEOUT_SECS) {
+                    Ok(downloaded) => {
+                        std::fs::create_dir_all(&cache_root).with_context(|| {
+                            format!("failed to create `{}`", cache_root.display())
+                        })?;
+                        std::fs::write(&cached_path, &downloaded.bytes).with_context(|| {
+                            format!("failed to cache `{}`", cached_path.display())
+                        })?;
+                        downloaded.bytes
+                    }
+                    Err(err) if optional => {
+                        eprintln!(
+                            "source warning: optional file `{file}` unavailable ({err:#}), using empty list"
+                        );
+                        b"[]".to_vec()
+                    }
+                    Err(err) => return Err(err),
+                }
             }
         };
         raw_files.push((file.to_owned(), bytes));
@@ -185,6 +235,11 @@ fn bundle_from_raw(raw_files: &[(String, Vec<u8>)]) -> Result<SourceBundle> {
             "collections.json",
             get("collections.json")?,
         )?,
+        keychains: parse_file::<Vec<SourceKeychain>>("keychains.json", get("keychains.json")?)?,
+        agents: parse_file::<Vec<SourceAgent>>("agents.json", get("agents.json")?)?,
+        music_kits: parse_file::<Vec<SourceMusicKit>>("music_kits.json", get("music_kits.json")?)?,
+        patches: parse_file::<Vec<SourcePatch>>("patches.json", get("patches.json")?)?,
+        graffiti: parse_file::<Vec<SourceGraffiti>>("graffiti.json", get("graffiti.json")?)?,
         snapshot_sha256,
     })
 }

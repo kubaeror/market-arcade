@@ -25,8 +25,8 @@ runbook and a post-deploy smoke script are included (`compose.coolify.yaml`,
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
-- Curated real CS2 launch catalog under `data/` (153 base items, 1,233 SKUs,
-  14 containers with explicit 10,000-bps drop tables, cached images) and the
+- Curated real CS2 catalog under `data/` (550 base items across 16 categories,
+  4,108 SKUs, 29 containers with explicit 10,000-bps drop tables, cached WebP images) and the
   full content data pack (config anchors, 12 contacts / 60 perks, 271 quest
   definitions, events/news/titles/predictions/rivals, office catalog, 28 named
   firms) — see `docs/CATALOG.md` and `docs/CONTENT.md`.

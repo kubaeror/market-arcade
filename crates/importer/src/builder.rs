@@ -13,11 +13,14 @@ use crate::model::{
     BaseItem, CATALOG_VERSION, Catalog, Category, Collection, Rarity, SCHEMA_VERSION, Sku,
     SourceInfo, rarity_tier,
 };
-use crate::selection::{CATEGORIES, Selection};
+use crate::selection::{CATEGORIES, Selection, container_kind};
 use crate::source::{SourceBundle, SourceCollection, SourceCrate};
 
-use items::{build_skin, container_kind, edition_order, select_unique, wear_order};
-use stackables::{build_collectible, build_container_base, build_key, build_sticker};
+use items::{build_skin, edition_order, select_unique, wear_order};
+use stackables::{
+    build_agent, build_charm, build_collectible, build_container_base, build_graffiti, build_key,
+    build_music_kit, build_patch, build_pin, build_sticker,
+};
 
 /// Attribution text embedded in catalog metadata.
 pub const ATTRIBUTION: &str = "CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.";
@@ -124,6 +127,29 @@ fn select_crates<'a>(
     Ok(selected)
 }
 
+fn select_skins<'a>(
+    source: &'a SourceBundle,
+    selection: &Selection,
+) -> Result<Vec<&'a crate::source::SourceSkin>> {
+    let mut selected = select_unique(&source.skins, |s| &s.name, selection.skin_names, "skin")?;
+    let mut by_id: BTreeMap<&str, &crate::source::SourceSkin> = BTreeMap::new();
+    for skin in &source.skins {
+        if by_id.insert(skin.id.as_str(), skin).is_some() {
+            bail!("duplicate skin id `{}` in source data", skin.id);
+        }
+    }
+    let mut seen: BTreeSet<&str> = selected.iter().map(|skin| skin.id.as_str()).collect();
+    for &requested in selection.skin_ids {
+        let skin = by_id
+            .get(requested)
+            .with_context(|| format!("skin id `{requested}` not found in source data"))?;
+        if seen.insert(skin.id.as_str()) {
+            selected.push(skin);
+        }
+    }
+    Ok(selected)
+}
+
 fn add_skins(source: &SourceBundle, selection: &Selection, state: &mut BuildState) -> Result<()> {
     let mut variants_by_skin: BTreeMap<&str, Vec<&crate::source::SourceVariant>> = BTreeMap::new();
     for variant in &source.variants {
@@ -132,7 +158,7 @@ fn add_skins(source: &SourceBundle, selection: &Selection, state: &mut BuildStat
             .or_default()
             .push(variant);
     }
-    let selected = select_unique(&source.skins, |s| &s.name, selection.skin_names, "skin")?;
+    let selected = select_skins(source, selection)?;
     for skin in selected {
         let variants = variants_by_skin
             .get(skin.id.as_str())
@@ -204,6 +230,118 @@ fn add_keys(source: &SourceBundle, selection: &Selection, state: &mut BuildState
     Ok(())
 }
 
+fn add_charms(source: &SourceBundle, selection: &Selection, state: &mut BuildState) -> Result<()> {
+    let selected = select_unique(
+        &source.keychains,
+        |c| &c.name,
+        selection.charm_names,
+        "charm",
+    )?;
+    for item in selected {
+        let (base, sku) = build_charm(item, &mut state.rarities, &mut state.collections)?;
+        state
+            .image_sources
+            .insert(base.id.clone(), item.image.clone());
+        state.base_items.push(base);
+        state.skus.push(sku);
+    }
+    Ok(())
+}
+
+fn add_agents(source: &SourceBundle, selection: &Selection, state: &mut BuildState) -> Result<()> {
+    let selected = select_unique(&source.agents, |a| &a.name, selection.agent_names, "agent")?;
+    for item in selected {
+        let (base, sku) = build_agent(item, &mut state.rarities, &mut state.collections)?;
+        state
+            .image_sources
+            .insert(base.id.clone(), item.image.clone());
+        state.base_items.push(base);
+        state.skus.push(sku);
+    }
+    Ok(())
+}
+
+fn add_music_kits(
+    source: &SourceBundle,
+    selection: &Selection,
+    state: &mut BuildState,
+) -> Result<()> {
+    let selected = select_unique(
+        &source.music_kits,
+        |m| &m.name,
+        selection.music_kit_names,
+        "music kit",
+    )?;
+    for item in selected {
+        let (base, sku) = build_music_kit(item, &mut state.rarities)?;
+        state
+            .image_sources
+            .insert(base.id.clone(), item.image.clone());
+        state.base_items.push(base);
+        state.skus.push(sku);
+    }
+    Ok(())
+}
+
+fn add_pins(source: &SourceBundle, selection: &Selection, state: &mut BuildState) -> Result<()> {
+    let selected = select_unique(
+        &source.collectibles,
+        |c| &c.name,
+        selection.pin_names,
+        "pin",
+    )?;
+    for item in selected {
+        if item.collectible_type.as_deref() != Some("Pin") {
+            bail!(
+                "collectible `{}` selected as pin is not type Pin",
+                item.name
+            );
+        }
+        let (base, sku) = build_pin(item, &mut state.rarities)?;
+        state
+            .image_sources
+            .insert(base.id.clone(), item.image.clone());
+        state.base_items.push(base);
+        state.skus.push(sku);
+    }
+    Ok(())
+}
+
+fn add_patches(source: &SourceBundle, selection: &Selection, state: &mut BuildState) -> Result<()> {
+    let selected = select_unique(&source.patches, |p| &p.name, selection.patch_names, "patch")?;
+    for item in selected {
+        let (base, sku) = build_patch(item, &mut state.rarities)?;
+        state
+            .image_sources
+            .insert(base.id.clone(), item.image.clone());
+        state.base_items.push(base);
+        state.skus.push(sku);
+    }
+    Ok(())
+}
+
+fn add_graffiti(
+    source: &SourceBundle,
+    selection: &Selection,
+    state: &mut BuildState,
+) -> Result<()> {
+    let selected = select_unique(
+        &source.graffiti,
+        |g| &g.name,
+        selection.graffiti_names,
+        "graffiti",
+    )?;
+    for item in selected {
+        let (base, sku) = build_graffiti(item, &mut state.rarities)?;
+        state
+            .image_sources
+            .insert(base.id.clone(), item.image.clone());
+        state.base_items.push(base);
+        state.skus.push(sku);
+    }
+    Ok(())
+}
+
 fn add_container_bases(selected_crates: &[SelectedCrate], state: &mut BuildState) -> Result<()> {
     for selected in selected_crates {
         let (base, sku) = build_container_base(
@@ -269,15 +407,18 @@ fn sort_skus(skus: &mut [Sku], base_items: &[BaseItem]) {
 
 fn unique_base_lookup(base_items: &[BaseItem]) -> Result<BTreeMap<&str, &BaseItem>> {
     let mut ids: BTreeSet<&str> = BTreeSet::new();
-    let mut names: BTreeMap<&str, &BaseItem> = BTreeMap::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for base in base_items {
         if !ids.insert(base.id.as_str()) {
             bail!("duplicate base item id `{}`", base.id);
         }
-        if names.insert(base.name.as_str(), base).is_some() {
-            bail!("duplicate base item name `{}`", base.name);
-        }
+        *counts.entry(base.name.as_str()).or_insert(0) += 1;
     }
+    let names = base_items
+        .iter()
+        .filter(|base| counts.get(base.name.as_str()) == Some(&1))
+        .map(|base| (base.name.as_str(), base))
+        .collect();
     Ok(names)
 }
 
@@ -361,6 +502,12 @@ pub fn build_catalog(
     add_stickers(source, selection, &mut state)?;
     add_collectibles(source, selection, &mut state)?;
     add_keys(source, selection, &mut state)?;
+    add_charms(source, selection, &mut state)?;
+    add_agents(source, selection, &mut state)?;
+    add_music_kits(source, selection, &mut state)?;
+    add_pins(source, selection, &mut state)?;
+    add_patches(source, selection, &mut state)?;
+    add_graffiti(source, selection, &mut state)?;
     add_container_bases(&selected_crates, &mut state)?;
     apply_collection_release_dates(&mut state.collections, &source.collections);
     sort_base_items(&mut state.base_items);

@@ -148,10 +148,20 @@
         "medium": 14
       },
       "category_caps": {
+        "agents": {
+          "max_units": 800,
+          "max_fvm_cents": 4000000,
+          "max_share_house_bps": 1500
+        },
         "cases_capsules": {
-          "max_units": 750,
+          "max_units": 1400,
           "max_fvm_cents": 4000000,
           "max_share_house_bps": 800
+        },
+        "charms": {
+          "max_units": 1000,
+          "max_fvm_cents": 4000000,
+          "max_share_house_bps": 1000
         },
         "collectibles": {
           "max_units": 400,
@@ -159,42 +169,62 @@
           "max_share_house_bps": 1200
         },
         "gloves": {
-          "max_units": 190,
+          "max_units": 400,
           "max_fvm_cents": 15000000,
           "max_share_house_bps": 3000
         },
+        "graffiti": {
+          "max_units": 850,
+          "max_fvm_cents": 1500000,
+          "max_share_house_bps": 400
+        },
         "heavy": {
-          "max_units": 650,
+          "max_units": 2600,
           "max_fvm_cents": 8000000,
           "max_share_house_bps": 1500
         },
         "keys": {
-          "max_units": 450,
+          "max_units": 950,
           "max_fvm_cents": 5000000,
           "max_share_house_bps": 1000
         },
         "knives": {
-          "max_units": 320,
-          "max_fvm_cents": 20000000,
+          "max_units": 800,
+          "max_fvm_cents": 50000000,
           "max_share_house_bps": 4000
         },
-        "pistols": {
+        "music_kits": {
           "max_units": 1000,
-          "max_fvm_cents": 8000000,
+          "max_fvm_cents": 3000000,
+          "max_share_house_bps": 800
+        },
+        "patches": {
+          "max_units": 900,
+          "max_fvm_cents": 2500000,
+          "max_share_house_bps": 600
+        },
+        "pins": {
+          "max_units": 1100,
+          "max_fvm_cents": 4000000,
+          "max_share_house_bps": 800
+        },
+        "pistols": {
+          "max_units": 5100,
+          "max_fvm_cents": 10000000,
           "max_share_house_bps": 1500
         },
         "rifles": {
-          "max_units": 2200,
-          "max_fvm_cents": 12000000,
+          "max_units": 6200,
+          "max_fvm_cents": 30000000,
           "max_share_house_bps": 2500
         },
         "smgs": {
-          "max_units": 1100,
+          "max_units": 3700,
           "max_fvm_cents": 8000000,
           "max_share_house_bps": 1500
         },
         "stickers": {
-          "max_units": 1100,
+          "max_units": 4000,
           "max_fvm_cents": 3000000,
           "max_share_house_bps": 600
         }
@@ -420,12 +450,18 @@
     },
     "interest_accrual_interval_ms": 86400000,
     "haircut_bps": {
+      "agents": 2000,
       "cases_capsules": 1500,
+      "charms": 2500,
       "collectibles": 2500,
       "gloves": 3000,
+      "graffiti": 3000,
       "heavy": 1500,
       "keys": 800,
       "knives": 3000,
+      "music_kits": 2000,
+      "patches": 3000,
+      "pins": 2500,
       "pistols": 1500,
       "rifles": 1500,
       "smgs": 1500,

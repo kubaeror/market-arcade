@@ -1,11 +1,9 @@
 # VAULT730 Catalog (`data/catalog.json`)
 
-
-> Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
-
 Real Counter-Strike 2 item names, rarities, images, container odds and deterministic seed prices
-for the curated VAULT730 launch catalog. Everything here is simulated game data for a private,
-non-commercial fan project with no affiliation to Valve or CS.MONEY.
+for the curated VAULT730 catalog (skins, stickers, cases, keys, collectibles, charms, agents,
+music kits, pins, patches and sealed graffiti). Everything here is simulated game data for a
+private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 
 ## Snapshot and source
 
@@ -13,39 +11,45 @@ non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | --- | --- |
 | Catalog version | `1.0.0` |
 | Schema version | `1` |
-| Generated at (UTC) | `2026-12-20T03:55:00Z` |
+| Generated at (UTC) | `2026-12-21T18:50:00Z` |
 | Source | [ByMykel/CSGO-API](https://github.com/ByMykel/CSGO-API) (MIT) |
 | Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/` |
-| Source files | `collectibles.json`, `collections.json`, `crates.json`, `keys.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
-| Source snapshot SHA-256 | `b0d4a2997680ba374d1b0a42429be9e45ebc494e66d3e249ad97fd6b9300a181` |
-| Committed `catalog.json` | 1153155 bytes |
-| Committed `data/images/` | 154 files, 15707829 bytes |
+| Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
+| Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
+| Committed `catalog.json` | 3869743 bytes |
+| Committed `data/images/` | 551 files, 5944488 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
 
 ## Counts
 
-- Base items: **153** (target 120–160)
-- SKUs: **1233** (stackable: 53, unique_skin_variant: 1180)
-- Containers: **14** (case: 8, pins_capsule: 1, souvenir_package: 2, sticker_capsule: 3)
-- Keyless containers: **5**
-- Key-required weapon cases: **8**
-- Distinct image filenames referenced: **153**
+- Base items: **550** (target 350–550)
+- SKUs: **4108** (stackable: 251, unique_skin_variant: 3857)
+- Containers: **29** (case: 18, pins_capsule: 3, souvenir_package: 2, sticker_capsule: 6)
+- Keyless containers: **9**
+- Key-required weapon cases: **18**
+- Distinct image filenames referenced: **550**
 
 ### Base items by category
 
 | Category id | Name | Count | Minimum |
 | --- | --- | ---: | ---: |
-| `knives` | Knives | 12 | 10 |
-| `gloves` | Gloves | 8 | 6 |
-| `rifles` | Rifles | 34 | 20 |
-| `pistols` | Pistols | 18 | 12 |
-| `smgs` | SMGs | 18 | 10 |
-| `heavy` | Heavy | 10 | 8 |
-| `stickers` | Stickers | 22 | 15 |
-| `cases_capsules` | Cases & Capsules | 14 | 8 |
-| `keys` | Keys | 9 | 5 |
+| `knives` | Knives | 28 | 10 |
+| `gloves` | Gloves | 16 | 6 |
+| `rifles` | Rifles | 90 | 20 |
+| `pistols` | Pistols | 74 | 12 |
+| `smgs` | SMGs | 54 | 10 |
+| `heavy` | Heavy | 37 | 8 |
+| `stickers` | Stickers | 82 | 15 |
+| `cases_capsules` | Cases & Capsules | 29 | 8 |
+| `keys` | Keys | 19 | 5 |
 | `collectibles` | Collectibles | 8 | 5 |
+| `charms` | Charms | 20 | 12 |
+| `agents` | Agents | 16 | 10 |
+| `music_kits` | Music Kits | 20 | 10 |
+| `pins` | Pins | 22 | 12 |
+| `patches` | Patches | 18 | 10 |
+| `graffiti` | Graffiti | 17 | 10 |
 
 ## JSON schema (`schema_version = 1`)
 
@@ -64,10 +68,12 @@ Conventions:
   `bs` Battle-Scarred.
 - **Editions:** `normal`, `stattrak`, `souvenir`.
 - **SKU kinds:** `unique_skin_variant` (one instance per unit, bound to `wear`/`edition`)
-  or `stackable` (quantity-based stickers, containers, keys, collectibles).
+  or `stackable` (quantity-based stickers, containers, keys, collectibles, charms, agents,
+  music kits, pins, patches and sealed graffiti — none of these carry wear or float).
 - **IDs:** base ids use the source id (`skin-…`, `sticker-…`, `crate-…`, `key-…`,
-  `collectible-…`); SKU ids are `<base>_<wear>_<edition>` for skins and `<base>_stack`
-  for stackables. Container `id` equals its container base item id.
+  `collectible-…`, `keychain-…`, `agent-…`, `music_kit-…`, `patch-…`, `graffiti-…`);
+  SKU ids are `<base>_<wear>_<edition>` for skins and `<base>_stack` for stackables.
+  Container `id` equals its container base item id.
 
 ### `source`
 
@@ -84,12 +90,16 @@ Conventions:
 
 ### `base_items[]`
 
-`id`, `name`, `type` (`skin`, `sticker`, `container`, `key`, `collectible`), `weapon`
-(skins only), `kind` (container kind / collectible subtype, nullable), `category`,
+`id`, `name`, `type` (`skin`, `sticker`, `container`, `key`, `collectible`, `charm`,
+`agent`, `music_kit`, `pin`, `patch`, `graffiti`), `weapon` (skins only), `kind`
+(container kind / collectible or stackable subtype / agent team, nullable), `category`,
 `rarity`, `collection` (nullable id), `image` (filename inside `data/images/`),
 `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`
 (skins only), `wear_available[]`, `editions_available[]`, `stackable`,
-`provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`.
+`provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,
+optional `pattern` (source finish name) and optional `phase` (source Doppler/Gamma
+Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`).
+Optional metadata fields are omitted when absent and serde-defaulted for older snapshots.
 
 ### `skus[]`
 
@@ -97,7 +107,8 @@ Conventions:
 `edition`, `min_float_micro`/`max_float_micro` (unique variants, source range),
 `display_name` (full English variant name), `market_hash_name` (nullable),
 `image`, `seed_price_cents`, `liquidity_tier` (`high`, `medium`, `low`), `tags[]`,
-`stackable`, `provenance_class`, `provenance_eligible`.
+`stackable`, `provenance_class`, `provenance_eligible`, optional `phase` mirrored from
+the base item (skins only).
 
 ### `containers[]`
 
@@ -107,7 +118,8 @@ Conventions:
 otherwise), `drop_table[]`.
 
 Each `drop_table[]` row: `target_base_id`, `target_sku`, `target_kind`
-(`unique_skin_variant` or `stackable`), `target_type` (`skin`, `sticker`, `collectible`),
+(`unique_skin_variant` or `stackable`), `target_type` (`skin`, `sticker`, `collectible`,
+`pin`),
 `rarity`, `group` (rarity id, or `rare_special`), `probability_bps`, `is_rare_special`,
 `stat_trak_chance_bps` (0 or 1000), `stat_trak_sku` (nullable matching StatTrak SKU at the
 same wear).
@@ -140,19 +152,34 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Container | Kind | Requires key | Key | Rows | Rare rows | Sum bps |
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | CS20 Case (`crate-4669`) | `case` | true | CS20 Case Key | 9 | 2 | 10000 |
+| Chroma Case (`crate-4061`) | `case` | true | Chroma Case Key | 18 | 4 | 10000 |
+| Clutch Case (`crate-4471`) | `case` | true | Clutch Case Key | 22 | 5 | 10000 |
+| Danger Zone Case (`crate-4548`) | `case` | true | Danger Zone Case Key | 19 | 2 | 10000 |
 | Dreams & Nightmares Case (`crate-4818`) | `case` | true | Dreams & Nightmares Case Key | 10 | 3 | 10000 |
 | Fever Case (`crate-7007`) | `case` | true | Fever Case Key | 8 | 1 | 10000 |
-| Fracture Case (`crate-4698`) | `case` | true | Fracture Case Key | 10 | 3 | 10000 |
+| Fracture Case (`crate-4698`) | `case` | true | Fracture Case Key | 11 | 3 | 10000 |
 | Gallery Case (`crate-7003`) | `case` | true | Gallery Case Key | 9 | 2 | 10000 |
+| Gamma Case (`crate-4236`) | `case` | true | Gamma Case Key | 21 | 4 | 10000 |
+| Glove Case (`crate-4288`) | `case` | true | Glove Case Key | 24 | 7 | 10000 |
+| Horizon Case (`crate-4482`) | `case` | true | Horizon Case Key | 19 | 2 | 10000 |
 | Kilowatt Case (`crate-4904`) | `case` | true | Kilowatt Case Key | 9 | 2 | 10000 |
-| Recoil Case (`crate-4846`) | `case` | true | Recoil Case Key | 10 | 3 | 10000 |
-| Revolution Case (`crate-4880`) | `case` | true | Revolution Case Key | 11 | 4 | 10000 |
+| Operation Wildfire Case (`crate-4187`) | `case` | true | Operation Wildfire Case Key | 17 | 1 | 10000 |
+| Prisma Case (`crate-4598`) | `case` | true | Prisma Case Key | 19 | 2 | 10000 |
+| Recoil Case (`crate-4846`) | `case` | true | Recoil Case Key | 11 | 4 | 10000 |
+| Revolution Case (`crate-4880`) | `case` | true | Revolution Case Key | 12 | 5 | 10000 |
+| Snakebite Case (`crate-4747`) | `case` | true | Snakebite Case Key | 21 | 4 | 10000 |
+| Spectrum Case (`crate-4351`) | `case` | true | Spectrum Case Key | 19 | 2 | 10000 |
+| Bestiary Capsule (`crate-4283`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
 | Enfu Sticker Capsule (`crate-4090`) | `sticker_capsule` | false | — | 5 | 0 | 10000 |
+| Perfect World Sticker Capsule 1 (`crate-4404`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
 | Slid3 Capsule (`crate-4184`) | `sticker_capsule` | false | — | 6 | 0 | 10000 |
+| Sticker Capsule (`crate-4007`) | `sticker_capsule` | true | CS:GO Capsule Key | 15 | 0 | 10000 |
 | Sticker Capsule 2 (`crate-4012`) | `sticker_capsule` | true | CS:GO Capsule Key | 6 | 0 | 10000 |
 | Berlin 2019 Vertigo Souvenir Package (`crate-4666`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
 | ESL One Cologne 2014 Inferno Souvenir Package (`crate-4023`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
 | Collectible Pins Capsule Series 1 (`crate-4235`) | `pins_capsule` | false | — | 6 | 0 | 10000 |
+| Collectible Pins Capsule Series 2 (`crate-4284`) | `pins_capsule` | false | — | 11 | 0 | 10000 |
+| Collectible Pins Capsule Series 3 (`crate-4481`) | `pins_capsule` | false | — | 11 | 0 | 10000 |
 
 ## Seed price heuristics (placeholder until snapshot prices)
 
@@ -171,6 +198,12 @@ calls external price APIs. Every price applies an FNV-1a 64-bit hash jitter to t
 | Keys | 249 | 9600–10400 | 30–3000 |
 | Containers: Case 900, Sticker capsule 300, Pins capsule 600, Souvenir package 800 | hash jitter (case 4000–24000, sticker capsule 7000–18000, pins 8000–16000, package 5000–22000) | 30–3000 |
 | Collectibles rarity base: High Grade 80, Remarkable 180, Exotic 450, Extraordinary 1600, Contraband 2000 | hash jitter | 7500–12500 | 30–3000 |
+| Charms rarity base: High Grade 250, Remarkable 650, Exotic 1800, Extraordinary 4500 | hash jitter 7500–12500 | 50–8000 |
+| Agents rarity base: Distinguished 400, Exceptional 900, Superior 2200, Master 5000 | hash jitter 7500–12500 | 100–12000 |
+| Music kits: standard 320, StatTrak 520 | hash jitter 7500–12500 | 100–3000 |
+| Pins rarity base: Base Grade 100, High Grade 220, Remarkable 520, Exotic 1400, Extraordinary 3200 | hash jitter 7500–12500 | 50–8000 |
+| Patches rarity base: High Grade 100, Remarkable 300, Exotic 1200, Extraordinary 2800 | hash jitter 7500–12500 | 30–5000 |
+| Graffiti rarity base: Base Grade 50, High Grade 150, Remarkable 600, Exotic 1800, Extraordinary 3000 | hash jitter 7500–12500 | 25–5000 |
 
 Wear multipliers (unique skins): Factory New 1.00; Minimal Wear 0.82 (knives/gloves) or
 0.80 (weapons); Field-Tested 0.62 (knives/gloves) or 0.60 (weapons); Well-Worn 0.48;
@@ -180,8 +213,10 @@ StatTrak 1.35, Souvenir 1.25. Each multiplier is applied with integer half-up ro
 Liquidity tiers and provenance classes are deterministic tables in `crates/importer/src/pricing.rs`
 (knives/gloves/Covert/Contraband are low-liquidity and provenance-eligible; common items are
 high-liquidity; only non-stackable knives, gloves, Covert, Contraband and Classified skins
-are marked provenance-eligible). Pattern families are optional for later expansion and are
-not present in this curated v1 catalog.
+are marked provenance-eligible). Skin `pattern` and `phase` metadata comes directly from
+the ByMykel source (`pattern.name` / `phase`); Doppler and Gamma Doppler
+phases are real source values, not heuristics. Paint-seed-derived Fade/Case Hardened
+percentages are intentionally not fabricated here and remain a follow-up.
 
 ## Images
 
@@ -194,6 +229,8 @@ references). Missing, invalid, oversized, or failed downloads fall back to it gr
 the validator accepts the placeholder wherever an image file exists.
 - All images are committed and served locally (`/images/<filename>`); runtime never hotlinks
 or depends on the network. Files are cached under `data/` and reused on re-import.
+- Committed images are downscaled/optimized to WebP to keep the repository and Docker image
+compact; the importer reuses existing PNG/JPEG/WebP files by base id on offline imports.
 
 ## Validation and CI
 
@@ -203,17 +240,17 @@ cargo run -p importer -- validate --data-dir data
 
 The validator checks: schema/top-level unit constants and source attribution; unique
 categories/rarities/collections/base items/SKUs/containers; safe ids and filenames; base
-references and minimum counts per category plus total 120–160; SKU-to-base/category/rarity
+references and minimum counts per category plus total 350–550; SKU-to-base/category/rarity
 references; positive integer seed prices; SKU kind/stackable consistency; wear/edition/
-float ranges and per-base availability; image files exist and match extension magic (or
-placeholder SVG); container/key SKU references; drop-table probabilities sum to exactly
-10000 bps, are positive, group-uniform within 1 bps, and obey kind/edition/StatTrak rules;
-at least one keyless container and one key-required case. Negative tests mutate a valid
-catalog to prove each corruption fails (`crates/importer/tests/catalog_validation.rs`).
-CI runs the validator as a dedicated step; `cargo test --workspace` also validates the
-committed catalog.
+float ranges and per-base availability; optional phase values; image files exist and match
+extension magic (or placeholder SVG); container/key SKU references; drop-table
+probabilities sum to exactly 10000 bps, are positive, group-uniform within 1 bps, and
+obey kind/edition/StatTrak rules; at least one keyless container and one key-required case.
+Negative tests mutate a valid catalog to prove each corruption fails
+(`crates/importer/tests/catalog_validation.rs`). CI runs the validator as a dedicated step;
+`cargo test --workspace` also validates the committed catalog.
 
-Minimum per-category counts enforced: `knives` ≥ 10, `gloves` ≥ 6, `rifles` ≥ 20, `pistols` ≥ 12, `smgs` ≥ 10, `heavy` ≥ 8, `stickers` ≥ 15, `cases_capsules` ≥ 8, `keys` ≥ 5, `collectibles` ≥ 5.
+Minimum per-category counts enforced: `knives` ≥ 10, `gloves` ≥ 6, `rifles` ≥ 20, `pistols` ≥ 12, `smgs` ≥ 10, `heavy` ≥ 8, `stickers` ≥ 15, `cases_capsules` ≥ 8, `keys` ≥ 5, `collectibles` ≥ 5, `charms` ≥ 12, `agents` ≥ 10, `music_kits` ≥ 10, `pins` ≥ 12, `patches` ≥ 10, `graffiti` ≥ 10.
 
 ## Regenerating
 
@@ -221,12 +258,14 @@ Minimum per-category counts enforced: `knives` ≥ 10, `gloves` ≥ 6, `rifles` 
 # Use cached downloads when present; pass --refresh to fetch the latest upstream data
 cargo run -p importer -- import-catalog --data-dir data --docs-dir docs --refresh \
 --generated-at 2026-12-20T00:00:00Z
-# Reproducible offline build from a local directory of the seven source JSON files
+# Reproducible offline build from a local directory of the source JSON files
 cargo run -p importer -- import-catalog --source-dir /path/to/csgo-api/en --offline
 ```
 
 `generated_at` is the only time-varying field; pass `--generated-at` to reproduce byte-for-byte
 identical JSON and docs. Transient download caches live under `data/.cache/` (gitignored).
+Newer optional source files (`agents.json`, `graffiti.json`, `keychains.json`,
+`music_kits.json`, `patches.json`) are tolerated as missing (treated as empty lists).
 
 ## Attribution and licence
 

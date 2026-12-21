@@ -1,35 +1,59 @@
-//! Stackable base-item builders: stickers, containers, keys and collectibles.
+//! Stackable base-item builders: stickers, charms, agents, music kits, pins,
+//! patches, graffiti, containers, keys and collectibles.
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 
-use crate::model::{BaseItem, Sku};
+use crate::model::{BaseItem, Collection, Sku};
 use crate::pricing::{liquidity_tier, stackable_seed_price_cents};
-use crate::source::{SourceCollectible, SourceCrate, SourceKey, SourceSticker};
+use crate::source::{
+    SourceAgent, SourceCollectible, SourceCrate, SourceGraffiti, SourceKey, SourceKeychain,
+    SourceMusicKit, SourceNamed, SourcePatch, SourceSticker,
+};
 use crate::text::plain_description;
 
 use super::items::record_rarity;
 
+fn normalize_kind(raw: &str) -> Option<String> {
+    let mut cleaned = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        cleaned.push(if ch.is_ascii_alphanumeric() {
+            ch.to_ascii_lowercase()
+        } else {
+            '_'
+        });
+    }
+    let trimmed = cleaned.trim_matches('_').to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
 fn collectible_kind(item: &SourceCollectible) -> Option<String> {
     if let Some(kind) = &item.collectible_type {
-        let mut cleaned = String::with_capacity(kind.len());
-        for ch in kind.chars() {
-            cleaned.push(if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '_'
-            });
-        }
-        let trimmed = cleaned.trim_matches('_').to_owned();
-        if !trimmed.is_empty() {
-            return Some(trimmed);
+        if let Some(normalized) = normalize_kind(kind) {
+            return Some(normalized);
         }
     }
     item.name
         .to_ascii_lowercase()
         .contains("coin")
         .then(|| "coin".to_owned())
+}
+
+fn record_collection(
+    collections: &mut BTreeMap<String, Collection>,
+    source: Option<&SourceNamed>,
+) -> Option<String> {
+    source.map(|collection| {
+        collections
+            .entry(collection.id.clone())
+            .or_insert_with(|| Collection {
+                id: collection.id.clone(),
+                name: collection.name.clone(),
+                release_date: None,
+            });
+        collection.id.clone()
+    })
 }
 
 fn stackable_sku(
@@ -63,26 +87,38 @@ fn stackable_sku(
         stackable: true,
         provenance_class: "none".to_owned(),
         provenance_eligible: false,
+        phase: None,
     }
 }
 
-/// Builds a stackable sticker base item and SKU.
-pub(super) fn build_sticker(
-    sticker: &SourceSticker,
+struct StackableInput<'a> {
+    id: &'a str,
+    name: &'a str,
+    item_type: &'a str,
+    kind: Option<String>,
+    category: &'a str,
+    description: Option<&'a str>,
+    collection: Option<String>,
+    market_hash_name: Option<String>,
+}
+
+fn build_stackable_base(
+    input: StackableInput<'_>,
+    rarity: &crate::source::SourceRarity,
     rarities: &mut BTreeMap<String, (String, String)>,
 ) -> Result<(BaseItem, Sku)> {
-    record_rarity(rarities, &sticker.rarity)?;
+    record_rarity(rarities, rarity)?;
     let base = BaseItem {
-        id: sticker.id.clone(),
-        name: sticker.name.clone(),
-        item_type: "sticker".to_owned(),
+        id: input.id.to_owned(),
+        name: input.name.to_owned(),
+        item_type: input.item_type.to_owned(),
         weapon: None,
-        kind: None,
-        category: "stickers".to_owned(),
-        rarity: sticker.rarity.id.clone(),
-        collection: None,
+        kind: input.kind,
+        category: input.category.to_owned(),
+        rarity: rarity.id.clone(),
+        collection: input.collection,
         image: "placeholder-item.svg".to_owned(),
-        description: plain_description(sticker.description.as_deref()),
+        description: plain_description(input.description),
         min_float_micro: None,
         max_float_micro: None,
         wear_available: Vec::new(),
@@ -90,17 +126,181 @@ pub(super) fn build_sticker(
         stackable: true,
         provenance_class: "none".to_owned(),
         provenance_eligible: false,
+        pattern: None,
+        phase: None,
     };
     let sku_id = format!("{}_stack", base.id);
-    let price = stackable_seed_price_cents("stickers", None, &base.rarity, &sku_id);
+    let price =
+        stackable_seed_price_cents(input.category, base.kind.as_deref(), &base.rarity, &sku_id);
     let sku = stackable_sku(
         &base,
         sku_id,
         price,
-        liquidity_tier("stickers", &sticker.rarity.id, None),
-        sticker.market_hash_name.clone(),
+        liquidity_tier(input.category, &rarity.id, base.kind.as_deref()),
+        input.market_hash_name,
     );
     Ok((base, sku))
+}
+
+/// Builds a stackable sticker base item and SKU.
+pub(super) fn build_sticker(
+    sticker: &SourceSticker,
+    rarities: &mut BTreeMap<String, (String, String)>,
+) -> Result<(BaseItem, Sku)> {
+    build_stackable_base(
+        StackableInput {
+            id: &sticker.id,
+            name: &sticker.name,
+            item_type: "sticker",
+            kind: None,
+            category: "stickers",
+            description: sticker.description.as_deref(),
+            collection: None,
+            market_hash_name: sticker.market_hash_name.clone(),
+        },
+        &sticker.rarity,
+        rarities,
+    )
+}
+
+/// Builds a stackable charm base item and SKU.
+pub(super) fn build_charm(
+    item: &SourceKeychain,
+    rarities: &mut BTreeMap<String, (String, String)>,
+    collections: &mut BTreeMap<String, Collection>,
+) -> Result<(BaseItem, Sku)> {
+    let collection = record_collection(collections, item.collections.first());
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "charm",
+            kind: Some("charm".to_owned()),
+            category: "charms",
+            description: item.description.as_deref(),
+            collection,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
+}
+
+/// Builds a stackable agent base item and SKU.
+pub(super) fn build_agent(
+    item: &SourceAgent,
+    rarities: &mut BTreeMap<String, (String, String)>,
+    collections: &mut BTreeMap<String, Collection>,
+) -> Result<(BaseItem, Sku)> {
+    let collection = record_collection(collections, item.collections.first());
+    let kind = item
+        .team
+        .as_ref()
+        .and_then(|team| normalize_kind(&team.name))
+        .or_else(|| Some("agent".to_owned()));
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "agent",
+            kind,
+            category: "agents",
+            description: item.description.as_deref(),
+            collection,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
+}
+
+/// Builds a stackable music kit base item and SKU.
+pub(super) fn build_music_kit(
+    item: &SourceMusicKit,
+    rarities: &mut BTreeMap<String, (String, String)>,
+) -> Result<(BaseItem, Sku)> {
+    let kind = if item.name.starts_with("StatTrak") {
+        "stattrak"
+    } else {
+        "standard"
+    };
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "music_kit",
+            kind: Some(kind.to_owned()),
+            category: "music_kits",
+            description: item.description.as_deref(),
+            collection: None,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
+}
+
+/// Builds a stackable pin base item and SKU from a collectible source entry.
+pub(super) fn build_pin(
+    item: &SourceCollectible,
+    rarities: &mut BTreeMap<String, (String, String)>,
+) -> Result<(BaseItem, Sku)> {
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "pin",
+            kind: Some("pin".to_owned()),
+            category: "pins",
+            description: item.description.as_deref(),
+            collection: None,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
+}
+
+/// Builds a stackable patch base item and SKU.
+pub(super) fn build_patch(
+    item: &SourcePatch,
+    rarities: &mut BTreeMap<String, (String, String)>,
+) -> Result<(BaseItem, Sku)> {
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "patch",
+            kind: Some("patch".to_owned()),
+            category: "patches",
+            description: item.description.as_deref(),
+            collection: None,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
+}
+
+/// Builds a stackable sealed graffiti base item and SKU.
+pub(super) fn build_graffiti(
+    item: &SourceGraffiti,
+    rarities: &mut BTreeMap<String, (String, String)>,
+) -> Result<(BaseItem, Sku)> {
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "graffiti",
+            kind: Some("graffiti".to_owned()),
+            category: "graffiti",
+            description: item.description.as_deref(),
+            collection: None,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
 }
 
 /// Builds a stackable container base item and SKU (drop table is added later).
@@ -110,36 +310,20 @@ pub(super) fn build_container_base(
     collection: Option<String>,
     rarities: &mut BTreeMap<String, (String, String)>,
 ) -> Result<(BaseItem, Sku)> {
-    record_rarity(rarities, &krate.rarity)?;
-    let base = BaseItem {
-        id: krate.id.clone(),
-        name: krate.name.clone(),
-        item_type: "container".to_owned(),
-        weapon: None,
-        kind: Some(kind.to_owned()),
-        category: "cases_capsules".to_owned(),
-        rarity: krate.rarity.id.clone(),
-        collection,
-        image: "placeholder-item.svg".to_owned(),
-        description: plain_description(krate.description.as_deref()),
-        min_float_micro: None,
-        max_float_micro: None,
-        wear_available: Vec::new(),
-        editions_available: Vec::new(),
-        stackable: true,
-        provenance_class: "none".to_owned(),
-        provenance_eligible: false,
-    };
-    let sku_id = format!("{}_stack", base.id);
-    let price = stackable_seed_price_cents("cases_capsules", Some(kind), &base.rarity, &sku_id);
-    let sku = stackable_sku(
-        &base,
-        sku_id,
-        price,
-        liquidity_tier("cases_capsules", &krate.rarity.id, Some(kind)),
-        None,
-    );
-    Ok((base, sku))
+    build_stackable_base(
+        StackableInput {
+            id: &krate.id,
+            name: &krate.name,
+            item_type: "container",
+            kind: Some(kind.to_owned()),
+            category: "cases_capsules",
+            description: krate.description.as_deref(),
+            collection,
+            market_hash_name: None,
+        },
+        &krate.rarity,
+        rarities,
+    )
 }
 
 /// Builds a stackable key base item and SKU.
@@ -168,6 +352,8 @@ pub(super) fn build_key(
         stackable: true,
         provenance_class: "none".to_owned(),
         provenance_eligible: false,
+        pattern: None,
+        phase: None,
     };
     let sku_id = format!("{}_stack", base.id);
     let price = stackable_seed_price_cents("keys", None, "rarity_common", &sku_id);
@@ -180,35 +366,19 @@ pub(super) fn build_collectible(
     item: &SourceCollectible,
     rarities: &mut BTreeMap<String, (String, String)>,
 ) -> Result<(BaseItem, Sku)> {
-    record_rarity(rarities, &item.rarity)?;
     let kind = collectible_kind(item);
-    let base = BaseItem {
-        id: item.id.clone(),
-        name: item.name.clone(),
-        item_type: "collectible".to_owned(),
-        weapon: None,
-        kind: kind.clone(),
-        category: "collectibles".to_owned(),
-        rarity: item.rarity.id.clone(),
-        collection: None,
-        image: "placeholder-item.svg".to_owned(),
-        description: plain_description(item.description.as_deref()),
-        min_float_micro: None,
-        max_float_micro: None,
-        wear_available: Vec::new(),
-        editions_available: Vec::new(),
-        stackable: true,
-        provenance_class: "none".to_owned(),
-        provenance_eligible: false,
-    };
-    let sku_id = format!("{}_stack", base.id);
-    let price = stackable_seed_price_cents("collectibles", kind.as_deref(), &base.rarity, &sku_id);
-    let sku = stackable_sku(
-        &base,
-        sku_id,
-        price,
-        liquidity_tier("collectibles", &item.rarity.id, None),
-        item.market_hash_name.clone(),
-    );
-    Ok((base, sku))
+    build_stackable_base(
+        StackableInput {
+            id: &item.id,
+            name: &item.name,
+            item_type: "collectible",
+            kind,
+            category: "collectibles",
+            description: item.description.as_deref(),
+            collection: None,
+            market_hash_name: item.market_hash_name.clone(),
+        },
+        &item.rarity,
+        rarities,
+    )
 }

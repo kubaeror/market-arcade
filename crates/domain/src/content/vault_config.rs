@@ -126,16 +126,22 @@ fn default_target_units() -> BTreeMap<String, u64> {
 fn default_category_caps() -> BTreeMap<String, CategoryCapConfig> {
     let mut caps = BTreeMap::new();
     for (id, max_units, max_fvm, share) in [
-        ("knives", 320, 20_000_000, 4_000),
-        ("gloves", 190, 15_000_000, 3_000),
-        ("rifles", 2_200, 12_000_000, 2_500),
-        ("pistols", 1_000, 8_000_000, 1_500),
-        ("smgs", 1_100, 8_000_000, 1_500),
-        ("heavy", 650, 8_000_000, 1_500),
-        ("stickers", 1_100, 3_000_000, 600),
-        ("cases_capsules", 750, 4_000_000, 800),
-        ("keys", 450, 5_000_000, 1_000),
+        ("knives", 800, 50_000_000, 4_000),
+        ("gloves", 400, 15_000_000, 3_000),
+        ("rifles", 6_200, 30_000_000, 2_500),
+        ("pistols", 5_100, 10_000_000, 1_500),
+        ("smgs", 3_700, 8_000_000, 1_500),
+        ("heavy", 2_600, 8_000_000, 1_500),
+        ("stickers", 4_000, 3_000_000, 600),
+        ("cases_capsules", 1_400, 4_000_000, 800),
+        ("keys", 950, 5_000_000, 1_000),
         ("collectibles", 400, 6_000_000, 1_200),
+        ("charms", 1_000, 4_000_000, 1_000),
+        ("agents", 800, 4_000_000, 1_500),
+        ("music_kits", 1_000, 3_000_000, 800),
+        ("pins", 1_100, 4_000_000, 800),
+        ("patches", 900, 2_500_000, 600),
+        ("graffiti", 850, 1_500_000, 400),
     ] {
         caps.insert(
             id.to_string(),

@@ -32,7 +32,7 @@ async fn market_facets_and_movers_are_public_and_stable() {
     let (app, state) = test_app(31).await;
     let facets = get(&app, "/api/market/facets", None).await;
     assert_eq!(facets.status, StatusCode::OK);
-    assert_eq!(facets.json["total_skus"], 1233);
+    assert_eq!(facets.json["total_skus"], 4108);
     assert_eq!(facets.json["catalog_version"], "1.0.0");
     let categories = facets.json["categories"].as_array().expect("categories");
     assert_eq!(categories.len(), 10);

@@ -109,9 +109,28 @@ pub(super) fn validate_base_items<'a>(
     Ok(bases)
 }
 
+const PHASE_VALUES: [&str; 8] = [
+    "Ruby",
+    "Sapphire",
+    "Emerald",
+    "Black Pearl",
+    "Phase 1",
+    "Phase 2",
+    "Phase 3",
+    "Phase 4",
+];
+
 fn validate_skin_base(base: &BaseItem) -> Result<()> {
     if base.weapon.as_deref().unwrap_or("").trim().is_empty() || base.kind.is_some() {
         bail!("skin `{}` must have a weapon and no subtype kind", base.id);
+    }
+    if let Some(phase) = &base.phase
+        && !PHASE_VALUES.contains(&phase.as_str())
+    {
+        bail!("skin `{}` has unknown phase `{phase}`", base.id);
+    }
+    if base.pattern.as_deref().is_some_and(str::is_empty) {
+        bail!("skin `{}` has an empty pattern name", base.id);
     }
     let (Some(min), Some(max)) = (base.min_float_micro, base.max_float_micro) else {
         bail!("skin `{}` must have min/max float", base.id);
@@ -155,6 +174,8 @@ fn validate_stackable_base(base: &BaseItem) -> Result<()> {
         || !base.wear_available.is_empty()
         || !base.editions_available.is_empty()
         || base.provenance_class != "none"
+        || base.phase.is_some()
+        || base.pattern.is_some()
     {
         bail!("stackable base `{}` carries skin-only fields", base.id);
     }
@@ -164,7 +185,8 @@ fn validate_stackable_base(base: &BaseItem) -> Result<()> {
                 bail!("container base `{}` has invalid kind", base.id);
             }
         }
-        "collectible" | "sticker" | "key" => {
+        "collectible" | "sticker" | "key" | "charm" | "agent" | "music_kit" | "pin" | "patch"
+        | "graffiti" => {
             if base.kind.as_deref().is_some_and(str::is_empty) {
                 bail!("base `{}` has empty kind", base.id);
             }

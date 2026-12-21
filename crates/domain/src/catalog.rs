@@ -28,10 +28,10 @@ pub fn rarity_tier(rarity_id: &str) -> Option<i64> {
         "rarity_common" => Some(0),
         "rarity_common_weapon" => Some(1),
         "rarity_uncommon_weapon" => Some(2),
-        "rarity_rare" | "rarity_rare_weapon" => Some(3),
-        "rarity_mythical" | "rarity_mythical_weapon" => Some(4),
-        "rarity_legendary" | "rarity_legendary_weapon" => Some(5),
-        "rarity_ancient" | "rarity_ancient_weapon" => Some(6),
+        "rarity_rare" | "rarity_rare_weapon" | "rarity_rare_character" => Some(3),
+        "rarity_mythical" | "rarity_mythical_weapon" | "rarity_mythical_character" => Some(4),
+        "rarity_legendary" | "rarity_legendary_weapon" | "rarity_legendary_character" => Some(5),
+        "rarity_ancient" | "rarity_ancient_weapon" | "rarity_ancient_character" => Some(6),
         "rarity_contraband" | "rarity_contraband_weapon" => Some(7),
         _ => None,
     }
@@ -135,12 +135,14 @@ pub struct BaseItem {
     pub id: String,
     /// English item name without variant suffix.
     pub name: String,
-    /// One of `skin`, `sticker`, `container`, `key`, `collectible`.
+    /// One of `skin`, `sticker`, `container`, `key`, `collectible`, `charm`,
+    /// `agent`, `music_kit`, `pin`, `patch`, `graffiti`.
     #[serde(rename = "type")]
     pub item_type: String,
     /// Weapon name for skins (`AK-47`, `Nomad Knife`, `Hand Wraps`), else `null`.
     pub weapon: Option<String>,
-    /// Subtype: container kind (`case`, …), collectible kind (`pin`, `coin`), else `null`.
+    /// Subtype: container kind (`case`, …), collectible kind (`pin`, `coin`),
+    /// agent team id or stackable category marker, else `null`.
     pub kind: Option<String>,
     /// Category id matching [`Catalog::categories`].
     pub category: String,
@@ -166,6 +168,14 @@ pub struct BaseItem {
     pub provenance_class: String,
     /// Convenience flag: `provenance_class != "none"`.
     pub provenance_eligible: bool,
+    /// Source finish/pattern display name for skins when present (for example
+    /// `Doppler` or `Case Hardened`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    /// Source-provided phase for phased finishes (`Ruby`, `Sapphire`,
+    /// `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`), when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
 }
 
 /// A tradeable SKU: one unique skin variant or one stackable base item.
@@ -209,6 +219,9 @@ pub struct Sku {
     pub provenance_class: String,
     /// Provenance eligibility copied from the base item.
     pub provenance_eligible: bool,
+    /// Source-provided phase for phased finishes, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
 }
 
 /// An openable container entity with key mapping and drop odds.

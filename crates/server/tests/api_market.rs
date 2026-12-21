@@ -51,7 +51,7 @@ async fn public_market_catalog_reads_filters_and_errors() {
     let (app, _state) = test_app(7).await;
     let items = get(&app, "/api/market/items").await;
     assert_eq!(items.status, StatusCode::OK);
-    assert_eq!(items.json["total"], 1233);
+    assert_eq!(items.json["total"], 4108);
     assert_eq!(items.json["page"], 1);
     assert_eq!(items.json["per_page"], 24);
     assert_eq!(items.json["total_pages"], 52);

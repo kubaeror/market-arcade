@@ -52,17 +52,6 @@ pub(super) fn edition_order(edition: &str) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// Maps a source crate type to the catalog container kind.
-pub(super) fn container_kind(source_type: Option<&str>) -> Option<&'static str> {
-    match source_type? {
-        "Case" => Some("case"),
-        "Sticker Capsule" => Some("sticker_capsule"),
-        "Souvenir" => Some("souvenir_package"),
-        "Pins" => Some("pins_capsule"),
-        _ => None,
-    }
-}
-
 /// Records source rarity metadata, rejecting conflicting duplicates.
 pub(super) fn record_rarity(
     rarities: &mut BTreeMap<String, (String, String)>,
@@ -128,6 +117,10 @@ fn derive_variants(
     base_range: (i64, i64),
 ) -> Result<VariantSet> {
     let (min_float, max_float) = base_range;
+    let phase = skin
+        .phase
+        .clone()
+        .or_else(|| variants.iter().find_map(|variant| variant.phase.clone()));
     let mut skus = Vec::new();
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut wear_set: BTreeSet<String> = BTreeSet::new();
@@ -178,6 +171,7 @@ fn derive_variants(
             stackable: false,
             provenance_class: prov_class.to_owned(),
             provenance_eligible: prov_class != "none",
+            phase: phase.clone(),
         });
         wear_set.insert(wear.to_owned());
         edition_set.insert(edition.to_owned());
@@ -240,6 +234,11 @@ pub(super) fn build_skin(
     });
     let prov_class = provenance_class("skin", category, rarity);
     let derived = derive_variants(skin, variants, category, rarity, prov_class, range)?;
+    let pattern = skin.pattern.as_ref().map(|pattern| pattern.name.clone());
+    let phase = skin
+        .phase
+        .clone()
+        .or_else(|| variants.iter().find_map(|variant| variant.phase.clone()));
     let base = BaseItem {
         id: skin.id.clone(),
         name: skin.name.clone(),
@@ -258,6 +257,8 @@ pub(super) fn build_skin(
         stackable: false,
         provenance_class: prov_class.to_owned(),
         provenance_eligible: prov_class != "none",
+        pattern,
+        phase,
     };
     Ok((base, derived.skus, skin.image.clone()))
 }

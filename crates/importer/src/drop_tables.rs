@@ -103,11 +103,11 @@ pub fn allocate_uniform(total_bps: i64, count: usize) -> Result<Vec<i64>> {
     normalize_weights(&weights, total_bps)
 }
 
-fn expected_base_type(kind: &str) -> Option<&'static str> {
+fn expected_base_types(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
-        "case" | "souvenir_package" => Some("skin"),
-        "sticker_capsule" => Some("sticker"),
-        "pins_capsule" => Some("collectible"),
+        "case" | "souvenir_package" => Some(&["skin"]),
+        "sticker_capsule" => Some(&["sticker"]),
+        "pins_capsule" => Some(&["collectible", "pin"]),
         _ => None,
     }
 }
@@ -117,16 +117,16 @@ fn resolve_base<'a>(
     item_name: &str,
     bases_by_name: &'a BTreeMap<&str, &'a BaseItem>,
 ) -> Option<&'a BaseItem> {
-    let expected = expected_base_type(kind)?;
+    let expected = expected_base_types(kind)?;
     if let Some(base) = bases_by_name.get(item_name)
-        && base.item_type == expected
+        && expected.contains(&base.item_type.as_str())
     {
         return Some(*base);
     }
     if kind == "sticker_capsule" {
         let prefixed = format!("Sticker | {item_name}");
         if let Some(base) = bases_by_name.get(prefixed.as_str())
-            && base.item_type == expected
+            && expected.contains(&base.item_type.as_str())
         {
             return Some(*base);
         }
@@ -393,7 +393,7 @@ pub fn build_drop_table(
     bases_by_name: &BTreeMap<&str, &BaseItem>,
     skus: &[Sku],
 ) -> Result<Vec<DropEntry>> {
-    match expected_base_type(kind) {
+    match expected_base_types(kind) {
         Some(_) => {}
         None => bail!("unsupported container kind `{kind}`"),
     }

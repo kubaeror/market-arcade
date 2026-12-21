@@ -59,9 +59,9 @@ const bootstrap: BootstrapResponse = {
     categories: 10,
     rarities: 13,
     collections: 19,
-    base_items: 153,
-    skus: 1233,
-    containers: 14,
+    base_items: 550,
+    skus: 4108,
+    containers: 29,
   },
   content_counts: {
     contacts: 12,

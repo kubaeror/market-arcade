@@ -148,9 +148,10 @@ default 10000 bps that macro events temporarily change.
   of the target stock), `base_target_units` per liquidity tier, per-category
   `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`; the
   committed unit caps are calibrated to the curated catalog variant counts so
-  seeded initial stock starts open rather than immediately FULL: knives 320,
-  gloves 190, rifles 2200, pistols 1000, smgs 1100, heavy 650, stickers 1100,
-  cases_capsules 750, keys 450, collectibles 400),
+  seeded initial stock starts open rather than immediately FULL: knives 800,
+  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 4000,
+  cases_capsules 1400, keys 950, collectibles 400, charms 1000, agents 800,
+  music_kits 1000, pins 1100, patches 900, graffiti 850),
   per-profile rolling 24 h `quota` (units, value, per-SKU, Mina Park bonus
   bps), intake `states` (`limited_tier_multipliers_bps` [9500, 8800, 8000],
   `resume_threshold_bps` 8000 hysteresis, `state_min_duration_ms`,

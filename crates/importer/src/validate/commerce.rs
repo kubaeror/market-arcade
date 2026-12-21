@@ -60,6 +60,9 @@ pub(super) fn validate_skus<'a>(
         if sku.stackable != base.stackable {
             bail!("SKU `{}` stackable flag disagrees with base", sku.id);
         }
+        if sku.phase != base.phase {
+            bail!("SKU `{}` phase disagrees with base", sku.id);
+        }
         match base.item_type.as_str() {
             "skin" => validate_unique_sku(
                 sku,
