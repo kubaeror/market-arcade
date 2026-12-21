@@ -114,3 +114,18 @@ describe('market URL filter state', () => {
     expect(saved.category).toBe('knives')
   })
 })
+
+describe('market float range filters', () => {
+  it('parses and serializes float_min_micro/float_max_micro with API params', () => {
+    const parsed = parseMarketFilters('float_min_micro=150000&float_max_micro=400000')
+    expect(parsed.floatMinMicro).toBe('150000')
+    expect(parsed.floatMaxMicro).toBe('400000')
+    expect(activeMarketFilterCount(parsed)).toBe(2)
+    const api = marketFiltersToApiParams(parsed)
+    expect(api.float_min_micro).toBe(150000)
+    expect(api.float_max_micro).toBe(400000)
+    const query = marketFiltersToSearch(parsed).toString()
+    expect(query).toContain('float_min_micro=150000')
+    expect(query).toContain('float_max_micro=400000')
+  })
+})

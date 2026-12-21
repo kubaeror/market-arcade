@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   activeVaultFilterCount,
+  applyCampaignFilter,
   DEFAULT_VAULT_FILTERS,
   parseVaultFilters,
   vaultFiltersToApiParams,
@@ -79,5 +80,71 @@ describe('vault filters URL sync', () => {
       page: 1,
       per_page: 24,
     })
+  })
+})
+
+describe('campaign CTA links on /vault', () => {
+  it('translates promo_only into only_sale and keeps campaign id', () => {
+    const parsed = parseVaultFilters('?campaign=camp_00000001&promo_only=true')
+    expect(parsed.campaign).toBe('camp_00000001')
+    expect(parsed.onlySale).toBe(true)
+    const api = vaultFiltersToApiParams(parsed)
+    expect(api.only_sale).toBe(true)
+    const search = vaultFiltersToSearch(parsed)
+    expect(search.get('campaign')).toBe('camp_00000001')
+    expect(search.get('only_sale')).toBe('1')
+  })
+
+  it('applies campaign filter metadata on top of URL filters', () => {
+    const base = parseVaultFilters('campaign=camp_00000001&promo_only=true')
+    const effective = applyCampaignFilter(base, {
+      categories: ['stickers'],
+      category: 'stickers',
+      collection: null,
+      promo_only: true,
+      max_price_cents: 500,
+      sort: 'discount',
+    })
+    expect(effective.category).toBe('stickers')
+    expect(effective.priceMaxCents).toBe('500')
+    expect(effective.sort).toBe('discount')
+    expect(effective.onlySale).toBe(true)
+    const api = vaultFiltersToApiParams(effective)
+    expect(api).toMatchObject({
+      category: 'stickers',
+      max_price_cents: 500,
+      sort: 'discount',
+      only_sale: true,
+    })
+
+    // Multi-category campaigns without a single primary category do not narrow
+    // to just the first category.
+    const multi = applyCampaignFilter(DEFAULT_VAULT_FILTERS, {
+      categories: ['knives', 'gloves'],
+      category: null,
+      collection: null,
+      promo_only: true,
+      max_price_cents: null,
+      sort: 'discount',
+    })
+    expect(multi.category).toBe('')
+    expect(multi.onlySale).toBe(true)
+  })
+
+  it('keeps explicit user overrides when they differ from campaign defaults', () => {
+    const base = parseVaultFilters(
+      'campaign=camp_00000001&category=knives&sort=price_asc&only_sale=1',
+    )
+    const effective = applyCampaignFilter(base, {
+      categories: ['stickers'],
+      category: 'stickers',
+      collection: null,
+      promo_only: true,
+      max_price_cents: 500,
+      sort: 'discount',
+    })
+    expect(effective.category).toBe('knives')
+    expect(effective.sort).toBe('price_asc')
+    expect(effective.priceMaxCents).toBe('500')
   })
 })

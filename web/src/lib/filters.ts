@@ -17,6 +17,8 @@ export interface MarketFilters {
   edition: string
   priceMinCents: string
   priceMaxCents: string
+  floatMinMicro: string
+  floatMaxMicro: string
   sort: MarketSort
   page: number
   view: MarketView
@@ -44,6 +46,8 @@ export const DEFAULT_MARKET_FILTERS: MarketFilters = {
   edition: '',
   priceMinCents: '',
   priceMaxCents: '',
+  floatMinMicro: '',
+  floatMaxMicro: '',
   sort: 'best_price',
   page: 1,
   view: 'grid',
@@ -87,6 +91,8 @@ export function parseMarketFilters(input: string | URLSearchParams): MarketFilte
     edition: get('edition'),
     priceMinCents: parseNonNegativeInt(get('price_min_cents')),
     priceMaxCents: parseNonNegativeInt(get('price_max_cents')),
+    floatMinMicro: parseNonNegativeInt(get('float_min_micro')),
+    floatMaxMicro: parseNonNegativeInt(get('float_max_micro')),
     sort,
     page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1,
     view,
@@ -107,6 +113,8 @@ export function marketFiltersToSearch(filters: MarketFilters): URLSearchParams {
   if (filters.edition) params.set('edition', filters.edition)
   if (filters.priceMinCents) params.set('price_min_cents', filters.priceMinCents)
   if (filters.priceMaxCents) params.set('price_max_cents', filters.priceMaxCents)
+  if (filters.floatMinMicro) params.set('float_min_micro', filters.floatMinMicro)
+  if (filters.floatMaxMicro) params.set('float_max_micro', filters.floatMaxMicro)
   if (filters.sort !== DEFAULT_MARKET_FILTERS.sort) params.set('sort', filters.sort)
   if (filters.page > 1) params.set('page', String(filters.page))
   if (filters.view !== DEFAULT_MARKET_FILTERS.view) params.set('view', filters.view)
@@ -143,6 +151,14 @@ export function marketFiltersToApiParams(filters: MarketFilters): MarketItemsPar
   if (Number.isFinite(max) && max >= 0 && filters.priceMaxCents !== '') {
     params.price_max_cents = max
   }
+  const fmin = Number.parseInt(filters.floatMinMicro, 10)
+  const fmax = Number.parseInt(filters.floatMaxMicro, 10)
+  if (Number.isFinite(fmin) && fmin >= 0 && filters.floatMinMicro !== '') {
+    params.float_min_micro = fmin
+  }
+  if (Number.isFinite(fmax) && fmax >= 0 && filters.floatMaxMicro !== '') {
+    params.float_max_micro = fmax
+  }
   if (filters.onlyDiscounted) params.only_discounted = true
   if (filters.onlyWithOrders) params.only_with_orders = true
   return params
@@ -159,6 +175,8 @@ export function activeMarketFilterCount(filters: MarketFilters): number {
   if (filters.edition) count += 1
   if (filters.priceMinCents) count += 1
   if (filters.priceMaxCents) count += 1
+  if (filters.floatMinMicro) count += 1
+  if (filters.floatMaxMicro) count += 1
   if (filters.onlyDiscounted) count += 1
   if (filters.onlyWithOrders) count += 1
   return count

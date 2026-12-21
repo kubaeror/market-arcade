@@ -22,6 +22,7 @@ export interface VaultFilters {
   onlySale: boolean
   inStock: boolean
   intakeState: string
+  campaign: string
   sort: VaultSort
   page: number
   view: VaultView
@@ -61,6 +62,7 @@ export const DEFAULT_VAULT_FILTERS: VaultFilters = {
   onlySale: false,
   inStock: false,
   intakeState: '',
+  campaign: '',
   sort: 'discount',
   page: 1,
   view: 'grid',
@@ -93,6 +95,7 @@ export function parseVaultFilters(input: string | URLSearchParams): VaultFilters
   const intakeState = ['open', 'limited', 'full', 'reopening'].includes(intakeRaw)
     ? intakeRaw
     : ''
+  const promoOnly = ['1', 'true'].includes(get('promo_only'))
   return {
     search: get('search'),
     category: get('category'),
@@ -103,9 +106,10 @@ export function parseVaultFilters(input: string | URLSearchParams): VaultFilters
     priceMinCents: parseNonNegativeInt(get('price_min_cents')),
     priceMaxCents: parseNonNegativeInt(get('price_max_cents')),
     minDiscountBps: parseNonNegativeInt(get('min_discount_bps')),
-    onlySale: ['1', 'true'].includes(get('only_sale')),
+    onlySale: promoOnly || ['1', 'true'].includes(get('only_sale')),
     inStock: ['1', 'true'].includes(get('in_stock')),
     intakeState,
+    campaign: get('campaign'),
     sort,
     page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1,
     view,
@@ -127,6 +131,7 @@ export function vaultFiltersToSearch(filters: VaultFilters): URLSearchParams {
   if (filters.onlySale) params.set('only_sale', '1')
   if (filters.inStock) params.set('in_stock', '1')
   if (filters.intakeState) params.set('intake_state', filters.intakeState)
+  if (filters.campaign) params.set('campaign', filters.campaign)
   if (filters.sort !== DEFAULT_VAULT_FILTERS.sort) params.set('sort', filters.sort)
   if (filters.page > 1) params.set('page', String(filters.page))
   if (filters.view !== DEFAULT_VAULT_FILTERS.view) params.set('view', filters.view)
@@ -180,5 +185,63 @@ export function activeVaultFilterCount(filters: VaultFilters): number {
   if (filters.onlySale) count += 1
   if (filters.inStock) count += 1
   if (filters.intakeState) count += 1
+  if (filters.campaign) count += 1
   return count
+}
+
+/**
+ * Applies a campaign CTA filter on top of URL filter state. Campaign links
+ * carry `/vault?campaign=...&promo_only=true`; `promo_only` is translated to
+ * the API's `only_sale` plus the filter metadata from `/api/vault/campaigns`.
+ */
+export function applyCampaignFilter(
+  filters: VaultFilters,
+  filter:
+    | {
+        categories?: string[]
+        category?: string | null
+        collection?: string | null
+        promo_only?: boolean
+        max_price_cents?: number | null
+        sort?: string
+      }
+    | null
+    | undefined,
+): VaultFilters {
+  if (!filter) {
+    return filters
+  }
+  const categories = filter.categories ?? []
+  const category =
+    filters.category ||
+    filter.category ||
+    (categories.length === 1 ? categories[0] : '')
+  const collection = filters.collection || filter.collection || ''
+  const priceMaxCents =
+    filters.priceMaxCents ||
+    (filter.max_price_cents != null ? String(filter.max_price_cents) : '')
+  const sort =
+    filters.sort !== DEFAULT_VAULT_FILTERS.sort
+      ? filters.sort
+      : filter.sort && SORT_VALUES.has(filter.sort)
+        ? (filter.sort as VaultSort)
+        : filters.sort
+  const onlySale = filters.onlySale || Boolean(filter.promo_only)
+  if (
+    category === filters.category &&
+    collection === filters.collection &&
+    priceMaxCents === filters.priceMaxCents &&
+    sort === filters.sort &&
+    onlySale === filters.onlySale
+  ) {
+    return filters
+  }
+  return {
+    ...filters,
+    category,
+    collection,
+    priceMaxCents,
+    sort,
+    onlySale,
+  }
 }

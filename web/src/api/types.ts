@@ -122,6 +122,7 @@ export interface BootstrapResponse {
   clock: ClockInfo
   active_session: SessionInfo | null
   server_time_ms: number
+  campaign_summary?: CampaignSummary
 }
 
 export interface IndexSummary {
@@ -213,6 +214,119 @@ export interface WorldStatusResponse {
   regime: string
   regime_probabilities_bps: Record<string, number>
   index_summary: IndexSummary
+  active_boom_kinds?: string[]
+  active_booms?: BoomView[]
+  campaign_summary?: CampaignSummary
+}
+
+export interface CampaignHeadline {
+  id: string
+  kind: string
+  title: string
+  badge: string
+  theme: string
+  accent: string
+  discount_bps: number
+  ends_at_ms: number
+  countdown_ms: number
+}
+
+export interface CampaignSummary {
+  active_campaigns: number
+  upcoming_campaigns: number
+  active_promos: number
+  active_boom_kinds: string[]
+  headline: CampaignHeadline | null
+}
+
+export interface BoomView {
+  id: string
+  template_id: string
+  kind: string
+  title: string
+  description: string
+  target_mode: string
+  categories: string[]
+  collections: string[]
+  targets: string[]
+  phase: string
+  started_at_ms: number
+  ends_at_ms: number
+  countdown_ms: number
+  progress_bps: number
+  reference_rise_bps: number
+  demand_rise_bps: number
+  reference_applied_bps: number
+  demand_applied_bps: number
+  attention_bps: number
+  supply_wave_qty: number
+  supply_injected_qty: number
+  promo_campaign_id: string | null
+  is_bust: boolean
+  active: boolean
+}
+
+export interface MarketFacetCategory {
+  id: string
+  name: string
+  slug: string
+  order: number
+  count: number
+}
+
+export interface MarketFacetRarity {
+  id: string
+  name: string
+  color: string
+  tier: number
+  count: number
+}
+
+export interface MarketFacetOption {
+  id: string
+  name: string
+  count: number
+}
+
+export interface MarketFacetsResponse {
+  categories: MarketFacetCategory[]
+  rarities: MarketFacetRarity[]
+  collections: MarketFacetOption[]
+  wears: MarketFacetOption[]
+  editions: MarketFacetOption[]
+  total_skus: number
+  catalog_version: string
+}
+
+export interface MarketMover {
+  sku: string
+  name: string
+  category: string
+  rarity: string
+  image: string
+  price_cents: number
+  last_price_cents: number | null
+  fvm_cents: number
+  reference_price_cents: number
+  change_24h_bps: number | null
+  change_7d_bps: number | null
+  volume_24h_qty: number
+  sparkline: number[]
+}
+
+export interface MarketMoversResponse {
+  limit: number
+  gainers: MarketMover[]
+  losers: MarketMover[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface NotificationReadResponse {
+  revision: number
+  world_time_ms: number
+  marked_read: number
+  unread_count: number
 }
 
 export interface ProfilesResponse {
@@ -1348,6 +1462,112 @@ export interface PromoView {
   start_at_ms: number
   end_at_ms: number
   active: boolean
+  campaign_id?: string | null
+  campaign_kind?: string | null
+}
+
+export interface CampaignFilterView {
+  categories: string[]
+  category: string | null
+  collection: string | null
+  promo_only: boolean
+  max_price_cents: number | null
+  sort: string
+}
+
+export interface CampaignCtaView {
+  label: string
+  link: string
+  filter: CampaignFilterView
+}
+
+export interface CampaignDiscountView {
+  min_bps: number
+  max_bps: number
+  actual_bps: number
+}
+
+export interface CampaignItemView {
+  sku: string
+  base_id: string
+  name: string
+  base_name: string
+  image: string
+  category: string
+  rarity: string
+  collection: string | null
+  stackable: boolean
+  reference_price_cents: number
+  fvm_cents: number
+  price_cents: number
+  sale_price_cents: number
+  discount_bps: number
+  promo_id: string | null
+  promo_discount_bps: number | null
+  stock_units: number
+  promo_remaining: number
+}
+
+export interface PromoCampaignView {
+  id: string
+  template_id: string
+  kind: string
+  state: string
+  title: string
+  subtitle: string
+  eyebrow: string
+  badge: string
+  cta: CampaignCtaView
+  discount_bps: CampaignDiscountView
+  starts_at_ms: number
+  ends_at_ms: number
+  countdown_ms: number
+  theme: string
+  accent: string
+  gradient: string
+  banner_art: string
+  category: string | null
+  collection: string | null
+  categories: string[]
+  collections: string[]
+  stock_total: number
+  stock_left: number
+  featured_skus: string[]
+  items: CampaignItemView[]
+  boom_kinds: string[]
+}
+
+export interface CampaignsResponse {
+  active: PromoCampaignView[]
+  upcoming: PromoCampaignView[]
+  items: PromoCampaignView[]
+  total: number
+  active_boom_kinds: string[]
+  active_booms: BoomView[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface DealSectionView {
+  id: string
+  title: string
+  subtitle: string
+  badge: string
+  kind: string
+  theme: string
+  accent: string
+  gradient: string
+  campaign_id: string | null
+  cta: CampaignCtaView
+  items: CampaignItemView[]
+  total: number
+}
+
+export interface DealsResponse {
+  sections: DealSectionView[]
+  total: number
+  revision: number
+  world_time_ms: number
 }
 
 export interface VaultItemSummary {

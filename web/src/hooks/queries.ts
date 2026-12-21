@@ -171,10 +171,41 @@ export function useMarketTape(params: TapeParams = {}, enabled = true) {
   })
 }
 
+export function useMarketFacets(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.market.facets,
+    queryFn: marketApi.facets,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+export function useMarketMovers(limit = 6, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.market.movers(limit),
+    queryFn: () => marketApi.movers(limit),
+    enabled,
+    staleTime: 15_000,
+  })
+}
+
+/** Top movers for the slim ticker: `/api/market/movers` with top-volume fallback. */
 export function useTickerMovers() {
   return useQuery({
     queryKey: queryKeys.tickerMovers,
-    queryFn: () => marketApi.items({ sort: 'top_volume', per_page: 30, page: 1 }),
+    queryFn: async () => {
+      try {
+        const movers = await marketApi.movers(6)
+        const combined = [...movers.gainers, ...movers.losers]
+        if (combined.length > 0) {
+          return { items: combined }
+        }
+      } catch {
+        // Fall through to the catalog top-volume fallback below.
+      }
+      const fallback = await marketApi.items({ sort: 'top_volume', per_page: 30, page: 1 })
+      return { items: fallback.items }
+    },
     staleTime: 15_000,
   })
 }

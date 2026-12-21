@@ -38,3 +38,21 @@ export function useVaultPromos(enabled = true) {
     staleTime: 4_000,
   })
 }
+
+export function useVaultCampaigns(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.vault.campaigns,
+    queryFn: () => vaultApi.campaigns(),
+    enabled,
+    staleTime: 4_000,
+  })
+}
+
+export function useVaultDeals(limit = 8, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.vault.deals(limit),
+    queryFn: () => vaultApi.deals(limit),
+    enabled,
+    staleTime: 4_000,
+  })
+}

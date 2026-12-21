@@ -58,6 +58,11 @@ import type {
   BuybackRequest,
   BuybackResultResponse,
   CalendarResponse,
+  CampaignsResponse,
+  DealsResponse,
+  MarketFacetsResponse,
+  MarketMoversResponse,
+  NotificationReadResponse,
   CancelLadderResponse,
   CancelOrderResponse,
   CandleInterval,
@@ -192,6 +197,10 @@ export const worldApi = {
   offlineReport: () => api.get<OfflineReportResponse>('/offline-report'),
   ackOfflineReport: () => api.post<OfflineReportResponse>('/offline-report/ack', {}),
   calendar: () => api.get<CalendarResponse>('/calendar'),
+  markNotificationsRead: (body: { ids?: number[]; all?: boolean }) =>
+    api.post<NotificationReadResponse>('/me/notifications/read', body),
+  markNotificationRead: (id: number) =>
+    api.post<NotificationReadResponse>(`/me/notifications/${id}/read`, {}),
 }
 
 export type MarketItemsQuery = MarketItemsParams & QueryParams
@@ -229,6 +238,8 @@ export const marketApi = {
   executeBasket: (body: BasketRequest) =>
     api.post<BasketExecuteResponse>('/market/baskets/execute', body),
   tape: (params: TapeParams = {}) => api.get<TapeResponse>('/tape', params as QueryParams),
+  facets: () => api.get<MarketFacetsResponse>('/market/facets'),
+  movers: (limit = 6) => api.get<MarketMoversResponse>('/market/movers', { limit }),
 }
 
 export const portfolioApi = {
@@ -269,6 +280,9 @@ export const vaultApi = {
   intake: () => api.get<VaultIntakeResponse>('/vault/intake'),
   promos: (includeHistory = false) =>
     api.get<VaultPromosResponse>('/vault/promos', includeHistory ? { include_history: true } : {}),
+  campaigns: (includeEnded = false) =>
+    api.get<CampaignsResponse>('/vault/campaigns', includeEnded ? { include_ended: true } : {}),
+  deals: (limit = 8) => api.get<DealsResponse>('/vault/deals', { limit }),
 }
 
 export const inventoryApi = {

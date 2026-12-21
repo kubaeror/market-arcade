@@ -1,10 +1,8 @@
 /**
- * Static display facets mirrored from the committed launch catalog (v1.0.0).
- * The Market API accepts filter ids (`rarity`, `collection`, `wear`,
- * `edition`) but does not expose a facets endpoint yet; keeping the label maps
- * here lets the deep filter panel offer real options without shipping the
- * 1.2 MB catalog file in the browser bundle. Unknown ids returned by future
- * catalogs still render via humanized fallback labels.
+ * Fallback display facets mirrored from the committed launch catalog (v1.0.0).
+ * The Market and VAULT730 filter panels prefer `GET /api/market/facets`
+ * (see `facetVocabularyFromApi` below); these label maps are kept only as an
+ * error/empty fallback so filters still work offline or during rollout.
  */
 
 export interface FacetOption {
@@ -94,4 +92,44 @@ export function editionLabel(id: string | null | undefined): string | null {
     return 'StatTrak™'
   }
   return EDITION_OPTIONS.find((item) => item.value === id)?.label ?? id
+}
+
+export interface FacetVocabulary {
+  wears: FacetOption[]
+  editions: FacetOption[]
+  rarities: FacetOption[]
+  collections: FacetOption[]
+}
+
+/**
+ * Builds filter-panel vocabulary from `GET /api/market/facets`, with the
+ * static launch-catalog lists above kept only as an error/empty fallback.
+ */
+export function facetVocabularyFromApi(
+  data:
+    | {
+        wears?: Array<{ id: string; name: string; count: number }>
+        editions?: Array<{ id: string; name: string; count: number }>
+        rarities?: Array<{ id: string; name: string; color: string; count: number }>
+        collections?: Array<{ id: string; name: string; count: number }>
+      }
+    | undefined,
+): FacetVocabulary {
+  const wears = (data?.wears ?? []).map((item) => ({ value: item.id, label: item.name }))
+  const editions = (data?.editions ?? []).map((item) => ({ value: item.id, label: item.name }))
+  const rarities = (data?.rarities ?? []).map((item) => ({
+    value: item.id,
+    label: item.name,
+    color: item.color,
+  }))
+  const collections = (data?.collections ?? []).map((item) => ({
+    value: item.id,
+    label: item.name,
+  }))
+  return {
+    wears: wears.length > 0 ? wears : WEAR_OPTIONS,
+    editions: editions.length > 0 ? editions : EDITION_OPTIONS,
+    rarities: rarities.length > 0 ? rarities : RARITY_OPTIONS,
+    collections: collections.length > 0 ? collections : COLLECTION_OPTIONS,
+  }
 }
