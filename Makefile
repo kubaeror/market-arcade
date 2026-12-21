@@ -22,9 +22,9 @@ dev-web:
 # All workspace and frontend tests.
 test:
 	cargo test --workspace
-	cargo run -p importer -- validate --data-dir data
-	cargo run -p importer -- validate-content --data-dir data
-	cargo run -p importer -- harness --data-dir data
+	cargo run --locked -p importer -- validate --data-dir data
+	cargo run --locked -p importer -- validate-content --data-dir data
+	cargo run --locked -p importer -- harness --data-dir data
 	npm --prefix web test -- --run
 
 # Playwright E2E against a disposable in-memory API with TEST_HELPERS=1.
@@ -42,7 +42,7 @@ validate-content:
 
 # Regenerate the deterministic content data pack (validates before writing).
 gen-content:
-	cargo run -p importer -- gen-content --data-dir data
+	cargo run --locked -p importer -- gen-content --data-dir data
 
 # Verify gen-content reproduces the committed data/content/*.json byte-for-byte.
 gen-content-check: gen-content
@@ -50,11 +50,11 @@ gen-content-check: gen-content
 
 # Headless balance harness (short CI suite: 1 game day per difficulty).
 harness:
-	cargo run -p importer -- harness --data-dir data
+	cargo run --locked -p importer -- harness --data-dir data
 
 # Long balance harness (2 simulated weeks per difficulty; use --release locally).
 harness-long:
-	cargo run --release -p importer -- harness --long --data-dir data
+	cargo run --locked --release -p importer -- harness --long --data-dir data
 
 # Release performance check: snapshot encode/decode, 7-day catch-up, x1000 day.
 perf:

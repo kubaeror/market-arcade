@@ -4,7 +4,7 @@
 //! are placeholders for future snapshot prices and are documented in
 //! `docs/CATALOG.md`.
 
-use crate::model::{BPS_DENOMINATOR, WEAR_CODES};
+use crate::model::BPS_DENOMINATOR;
 
 /// FNV-1a 64-bit hash with fixed parameters (stable across platforms/releases).
 #[must_use]
@@ -207,12 +207,6 @@ pub fn provenance_class(item_type: &str, category: &str, rarity: &str) -> &'stat
         return "rare";
     }
     "none"
-}
-
-/// Returns true when a wear code is one of the five supported CS2 wears.
-#[must_use]
-pub fn is_valid_wear(code: &str) -> bool {
-    WEAR_CODES.contains(&code)
 }
 
 #[cfg(test)]

@@ -155,7 +155,14 @@ fn existing_image(images_dir: &Path, base_id: &str) -> Option<String> {
 }
 
 fn write_placeholder(images_dir: &Path) -> Result<()> {
-    std::fs::write(images_dir.join(PLACEHOLDER_FILENAME), PLACEHOLDER_SVG)
+    let path = images_dir.join(PLACEHOLDER_FILENAME);
+    if std::fs::read(&path)
+        .ok()
+        .is_some_and(|existing| existing == PLACEHOLDER_SVG.as_bytes())
+    {
+        return Ok(());
+    }
+    std::fs::write(&path, PLACEHOLDER_SVG)
         .with_context(|| format!("failed to write placeholder into {}", images_dir.display()))
 }
 
@@ -323,4 +330,26 @@ pub fn ensure_images_online(
         offline,
         &mut |url| fetch_remote_image(url),
     )
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::{PLACEHOLDER_FILENAME, PLACEHOLDER_SVG, write_placeholder};
+
+    #[test]
+    fn placeholder_is_written_only_when_missing_or_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PLACEHOLDER_FILENAME);
+        assert!(!path.exists());
+        write_placeholder(dir.path()).unwrap();
+        let first = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_placeholder(dir.path()).unwrap();
+        let second = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(first, second, "unchanged placeholder must not be rewritten");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PLACEHOLDER_SVG);
+        std::fs::write(&path, "<svg/>").unwrap();
+        write_placeholder(dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PLACEHOLDER_SVG);
+    }
 }

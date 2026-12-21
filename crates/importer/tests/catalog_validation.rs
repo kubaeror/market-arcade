@@ -247,18 +247,15 @@ fn placeholder_svg_is_allowed_for_catalog_entries() {
 
 #[test]
 fn decimal_price_fails_json_decoding() {
-    let raw = std::fs::read_to_string(data_dir().join("catalog.json")).unwrap();
-    let key = "\"seed_price_cents\":";
-    let key_idx = raw.find(key).unwrap();
-    let value_start = key_idx + key.len();
-    let value_start = value_start
-        + raw[value_start..]
-            .find(|ch: char| ch.is_ascii_digit())
-            .unwrap();
-    let value_end = value_start
-        + raw[value_start..]
-            .find(|ch: char| !ch.is_ascii_digit())
-            .unwrap();
-    let mutated = format!("{}12.5{}", &raw[..value_start], &raw[value_end..]);
-    assert!(serde_json::from_str::<Catalog>(&mutated).is_err());
+    let (catalog, _) = committed();
+    let mut value = serde_json::to_value(&catalog).unwrap();
+    value["skus"][0]["seed_price_cents"] = serde_json::json!(12.5);
+    assert!(serde_json::from_value::<Catalog>(value).is_err());
+}
+
+#[test]
+fn non_rfc3339_generated_at_is_rejected() {
+    let (mut catalog, dir) = committed();
+    catalog.generated_at = "2026-12-20 00:00:00".to_owned();
+    assert_invalid(&catalog, &dir, "RFC 3339");
 }

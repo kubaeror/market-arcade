@@ -263,4 +263,12 @@ fn missing_or_ambiguous_curated_names_fail_loudly() {
 
     let err = build_catalog(&fixture(), &SELECTION, " ", "https://example.invalid/").unwrap_err();
     assert!(format!("{err:#}").contains("generated_at"));
+    let err = build_catalog(
+        &fixture(),
+        &SELECTION,
+        "20-12-2026",
+        "https://example.invalid/",
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("RFC 3339"));
 }

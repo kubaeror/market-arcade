@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::model::{Catalog, SCHEMA_VERSION, rarity_tier};
 use crate::selection::CATEGORIES;
@@ -154,6 +156,13 @@ pub(super) fn is_safe_filename(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
 }
 
+pub(super) fn validate_rfc3339(value: &str, label: &str) -> Result<()> {
+    validate_nonempty(value, label)?;
+    OffsetDateTime::parse(value.trim(), &Rfc3339)
+        .map_err(|err| anyhow::anyhow!("{label} must be an RFC 3339 timestamp: {err}"))?;
+    Ok(())
+}
+
 pub(super) fn validate_nonempty(value: &str, label: &str) -> Result<()> {
     if value.trim().is_empty() {
         bail!("{label} must not be empty");
@@ -169,7 +178,7 @@ fn validate_top_level(catalog: &Catalog) -> Result<()> {
         );
     }
     validate_nonempty(&catalog.catalog_version, "catalog_version")?;
-    validate_nonempty(&catalog.generated_at, "generated_at")?;
+    validate_rfc3339(&catalog.generated_at, "generated_at")?;
     validate_nonempty(&catalog.game, "game")?;
     if catalog.currency != "USD" {
         bail!("currency must be USD, got `{}`", catalog.currency);

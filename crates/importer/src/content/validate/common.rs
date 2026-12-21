@@ -64,7 +64,12 @@ pub(crate) fn check_envelope<T>(envelope: &ContentEnvelope<T>, file: &str) -> Re
     }
     check_text(&envelope.content_version, "content_version", 32)?;
     check_text(&envelope.generated_at, "generated_at", 32)?;
-    if !envelope.generated_at.ends_with('Z') {
+    let parsed = time::OffsetDateTime::parse(
+        envelope.generated_at.trim(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_err(|err| anyhow::anyhow!("generated_at must be a UTC RFC 3339 timestamp: {err}"))?;
+    if parsed.offset() != time::UtcOffset::UTC {
         bail!("generated_at must be a UTC RFC 3339 timestamp");
     }
     Ok(())

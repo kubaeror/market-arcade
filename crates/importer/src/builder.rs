@@ -347,6 +347,14 @@ pub fn build_catalog(
     if generated_at.trim().is_empty() {
         bail!("generated_at must not be empty");
     }
+    if time::OffsetDateTime::parse(
+        generated_at.trim(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .is_err()
+    {
+        bail!("generated_at must be an RFC 3339 timestamp");
+    }
     let mut state = BuildState::new();
     let selected_crates = select_crates(source, selection, &mut state.collections)?;
     add_skins(source, selection, &mut state)?;

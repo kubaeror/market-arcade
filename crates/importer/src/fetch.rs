@@ -5,6 +5,7 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -33,6 +34,15 @@ pub const SOURCE_FILES: [&str; 7] = [
 const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const SOURCE_TIMEOUT_SECS: u64 = 240;
 
+fn shared_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .build()
+            .into()
+    })
+}
+
 /// Raw HTTP response payload plus content type.
 #[derive(Debug, Clone)]
 pub struct Downloaded {
@@ -49,12 +59,12 @@ pub struct Downloaded {
 /// Returns an error for transport failures, non-2xx status codes, or bodies
 /// exceeding `max_bytes`.
 pub fn http_get(url: &str, max_bytes: u64, timeout_secs: u64) -> Result<Downloaded> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(timeout_secs)))
-        .build()
-        .into();
-    let mut response = agent
+    let request = shared_agent()
         .get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .build();
+    let mut response = request
         .call()
         .with_context(|| format!("request failed for {url}"))?;
     let status = response.status();
