@@ -467,6 +467,59 @@
       "params": {
         "promo_depth_bps": 1000
       }
+    },
+    {
+      "id": "evt_armory_drop",
+      "kind": "armory_drop",
+      "name": "Armory Drop",
+      "description": "A mid-rotation Armory drop reveals fresh themed offers and discounts; pass demand and offer attention jump.",
+      "duration_range_ms": [
+        21600000,
+        172800000
+      ],
+      "cooldown_ms": 1209600000,
+      "weight_bps": 750,
+      "favored_regimes": [
+        "calm",
+        "recovery",
+        "bull"
+      ],
+      "channels": [
+        "attention",
+        "capital",
+        "demand"
+      ],
+      "params": {
+        "drop_attention_bps": 2800
+      }
+    },
+    {
+      "id": "evt_vault_flash_sale",
+      "kind": "vault_flash_sale",
+      "name": "Vault Flash Sale",
+      "description": "A short storefront flash sale clears selected SKUs with deep discounts and limited stock.",
+      "duration_range_ms": [
+        7200000,
+        43200000
+      ],
+      "cooldown_ms": 259200000,
+      "weight_bps": 800,
+      "favored_regimes": [
+        "calm",
+        "bull"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "supply"
+      ],
+      "params": {
+        "discount_range_bps": [
+          2500,
+          5500
+        ],
+        "sku_count": 3
+      }
     }
   ],
   "macro_events": [
@@ -891,6 +944,149 @@
       "banner_art": "campaigns/boomer-wave",
       "boom_kinds": [],
       "sort": "discount"
+    },
+    {
+      "id": "camp_seasonal_cheer",
+      "kind": "seasonal_cheer",
+      "title": "Seasonal Vault Cheer",
+      "subtitle": "Winter deals across the whole Vault with frosty cuts and limited stock.",
+      "eyebrow": "SEASONAL",
+      "badge": "UP TO -55%",
+      "cta_label": "Unwrap deals",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        2500,
+        5500
+      ],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1100,
+      "theme": "seasonal_snow",
+      "accent": "#38bdf8",
+      "gradient": "linear-gradient(135deg,#0ea5e9,#a855f7)",
+      "banner_art": "campaigns/seasonal-cheer",
+      "boom_kinds": [
+        "rifle_meta_boom"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_case_opening_party",
+      "kind": "case_opening",
+      "title": "Case Opening Party",
+      "subtitle": "Cases, capsules and keys at party prices before the next drop.",
+      "eyebrow": "OPENING NIGHT",
+      "badge": "UP TO -50%",
+      "cta_label": "Open cases",
+      "categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        2500,
+        5000
+      ],
+      "duration_range_ms": [
+        14400000,
+        86400000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 1050,
+      "theme": "case_party",
+      "accent": "#f97316",
+      "gradient": "linear-gradient(135deg,#f97316,#db2777)",
+      "banner_art": "campaigns/case-opening-party",
+      "boom_kinds": [
+        "case_opening_frenzy",
+        "capsule_boom"
+      ],
+      "sort": "discount"
+    },
+    {
+      "id": "camp_collector_carousel",
+      "kind": "collector_carousel",
+      "title": "Collector Carousel",
+      "subtitle": "Music kits, pins, patches and graffiti rotate through the spotlight at up to -45%.",
+      "eyebrow": "COLLECTOR",
+      "badge": "UP TO -45%",
+      "cta_label": "Browse collectibles",
+      "categories": [
+        "music_kits",
+        "pins",
+        "patches",
+        "graffiti"
+      ],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        2000,
+        4500
+      ],
+      "duration_range_ms": [
+        21600000,
+        86400000
+      ],
+      "featured_skus_range": [
+        4,
+        5
+      ],
+      "weight_bps": 900,
+      "theme": "collector_carousel",
+      "accent": "#14b8a6",
+      "gradient": "linear-gradient(135deg,#14b8a6,#6366f1)",
+      "banner_art": "campaigns/collector-carousel",
+      "boom_kinds": [
+        "charm_agent_boom"
+      ],
+      "sort": "demand"
+    },
+    {
+      "id": "camp_anniversary_week",
+      "kind": "anniversary_sale",
+      "title": "Anniversary Week",
+      "subtitle": "A birthday week of headline cuts and limited bundles across VAULT730.",
+      "eyebrow": "ANNIVERSARY",
+      "badge": "UP TO -60%",
+      "cta_label": "Shop the celebration",
+      "categories": [],
+      "collections": [],
+      "min_price_cents": null,
+      "max_price_cents": null,
+      "discount_range_bps": [
+        3000,
+        6000
+      ],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "featured_skus_range": [
+        4,
+        6
+      ],
+      "weight_bps": 850,
+      "theme": "anniversary_gold",
+      "accent": "#d97706",
+      "gradient": "linear-gradient(135deg,#d97706,#be123c)",
+      "banner_art": "campaigns/anniversary-week",
+      "boom_kinds": [],
+      "sort": "discount"
     }
   ],
   "boom_events": [
@@ -1136,6 +1332,81 @@
         "camp_category_clearance"
       ],
       "is_bust": true
+    },
+    {
+      "id": "boom_charm_agent",
+      "kind": "charm_agent_boom",
+      "name": "Charm & Agent Boom",
+      "description": "Collectors chase charms, agents and other small collectibles; a wave of new stock cools the move later.",
+      "target_mode": "category",
+      "categories": [
+        "collectibles",
+        "charms",
+        "agents"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        86400000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 900,
+      "favored_regimes": [
+        "calm",
+        "bull",
+        "recovery"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "capital"
+      ],
+      "reference_rise_bps": 2200,
+      "demand_rise_bps": 3800,
+      "attention_bps": 2400,
+      "supply_wave_qty": 18,
+      "promo_campaign_kinds": [
+        "camp_collector_carousel"
+      ],
+      "is_bust": false
+    },
+    {
+      "id": "boom_rifle_meta",
+      "kind": "rifle_meta_boom",
+      "name": "Rifle Meta Boom",
+      "description": "A balance-patch meta favours rifles and pistols; demand spreads across weapon collections.",
+      "target_mode": "category",
+      "categories": [
+        "rifles",
+        "pistols",
+        "smgs",
+        "heavy"
+      ],
+      "collections": [],
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "cooldown_ms": 172800000,
+      "weight_bps": 850,
+      "favored_regimes": [
+        "calm",
+        "bull",
+        "recovery"
+      ],
+      "channels": [
+        "demand",
+        "attention",
+        "capital"
+      ],
+      "reference_rise_bps": 2000,
+      "demand_rise_bps": 3500,
+      "attention_bps": 2600,
+      "supply_wave_qty": 24,
+      "promo_campaign_kinds": [
+        "camp_seasonal_cheer"
+      ],
+      "is_bust": false
     }
   ],
   "news": {
@@ -1243,6 +1514,18 @@
         "channel": "gazette",
         "trigger": "record_break",
         "template": "Record: {item} changed hands at {price}, the week's biggest flip by {handle}."
+      },
+      {
+        "id": "wire_market_armory_drop",
+        "channel": "market_wire",
+        "trigger": "armory_drop",
+        "template": "{event}: fresh Armory offers lift {category} attention across the desks."
+      },
+      {
+        "id": "wire_market_flash_sale",
+        "channel": "market_wire",
+        "trigger": "vault_flash_sale",
+        "template": "{event}: storefront flash discounts on {category} draw heavy demand."
       }
     ],
     "headline_templates": [
@@ -1285,6 +1568,21 @@
         "id": "head_regime",
         "section": "market_pulse",
         "template": "Market regime shifts to {regime} after {trigger}."
+      },
+      {
+        "id": "head_boom",
+        "section": "calendar",
+        "template": "{event} sweeps {category}: {summary}"
+      },
+      {
+        "id": "head_rumor_verdict",
+        "section": "rumor_mill",
+        "template": "Verdict watch ({credibility}): {rumor_text}"
+      },
+      {
+        "id": "head_vault_today",
+        "section": "in_the_vault",
+        "template": "Daily Vault recap: {regime} tape with {item} leading."
       }
     ],
     "gazette_sections": [
@@ -1751,6 +2049,22 @@
       "kind": "certificate",
       "condition_hint": "Featured item.",
       "reward_text": "Pedigree entry."
+    },
+    {
+      "id": "title_streak_week",
+      "name": "Seven-Day Regular",
+      "description": "Check in on seven consecutive game days.",
+      "kind": "achievement",
+      "condition_hint": "Seven-day check-in streak.",
+      "reward_text": "Profile badge and a regular's nod from the newsroom."
+    },
+    {
+      "id": "title_streak_month",
+      "name": "Desk Veteran",
+      "description": "Check in on thirty consecutive game days.",
+      "kind": "achievement",
+      "condition_hint": "Thirty-day check-in streak.",
+      "reward_text": "Profile badge and a Gazette profile."
     }
   ],
   "predictions": [
@@ -2006,6 +2320,50 @@
           "kind": "cash",
           "wallet": "market",
           "amount_cents": 1000,
+          "title_id": null,
+          "note": null
+        }
+      ]
+    },
+    {
+      "id": "rival_newsroom_sprint",
+      "name": "Newsroom Sprint",
+      "description": "Read five newsroom or Gazette articles this week.",
+      "duration_days": 7,
+      "objective": {
+        "kind": "read_article",
+        "count": 5,
+        "min_value_cents": null,
+        "category": null
+      },
+      "sponsor": "theo_ghost",
+      "rewards": [
+        {
+          "kind": "cash",
+          "wallet": "vault",
+          "amount_cents": 600,
+          "title_id": null,
+          "note": null
+        }
+      ]
+    },
+    {
+      "id": "rival_armory_push",
+      "name": "Armory Push",
+      "description": "Activate two Armory Passes and keep grinding.",
+      "duration_days": 7,
+      "objective": {
+        "kind": "armory_pass",
+        "count": 2,
+        "min_value_cents": null,
+        "category": null
+      },
+      "sponsor": "hana_sato",
+      "rewards": [
+        {
+          "kind": "cash",
+          "wallet": "market",
+          "amount_cents": 700,
           "title_id": null,
           "note": null
         }

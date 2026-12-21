@@ -293,6 +293,33 @@ pub(super) fn flash_events() -> Vec<FlashEvent> {
             &["demand", "supply"],
             &[("promo_depth_bps", Param::int(1_000))],
         ),
+        flash(
+            "evt_armory_drop",
+            "armory_drop",
+            "Armory Drop",
+            "A mid-rotation Armory drop reveals fresh themed offers and discounts; pass demand and offer attention jump.",
+            &[21_600_000, 172_800_000],
+            1_209_600_000,
+            750,
+            &["calm", "recovery", "bull"],
+            &["attention", "capital", "demand"],
+            &[("drop_attention_bps", Param::int(2_800))],
+        ),
+        flash(
+            "evt_vault_flash_sale",
+            "vault_flash_sale",
+            "Vault Flash Sale",
+            "A short storefront flash sale clears selected SKUs with deep discounts and limited stock.",
+            &[7_200_000, 43_200_000],
+            259_200_000,
+            800,
+            &["calm", "bull"],
+            &["demand", "attention", "supply"],
+            &[
+                ("discount_range_bps", Param::ints(&[2_500, 5_500])),
+                ("sku_count", Param::int(3)),
+            ],
+        ),
     ]
 }
 
