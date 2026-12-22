@@ -73,7 +73,7 @@ where
     }
 }
 
-/// Top-level `config.json` document (envelope plus Task 4 sections).
+/// Top-level `config.json` document (envelope plus all config sections).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
     /// Content schema version; must be `1`.
@@ -101,50 +101,49 @@ pub struct GameConfig {
     /// Commission rates.
     #[serde(default)]
     pub fees: VenueFeesConfig,
-    /// Market order-book anchors (Task 5).
+    /// Market order-book anchors.
     #[serde(default)]
     pub market: MarketConfig,
-    /// Reference price / FVM valuation parameters (Task 5).
+    /// Reference price / FVM valuation parameters.
     #[serde(default)]
     pub valuation: ValuationConfig,
     /// Risk/limit caps.
     #[serde(default)]
     pub risk_caps: RiskCapsConfig,
-    /// VAULT730 pricing, intake and house anchors (Task 6).
+    /// VAULT730 pricing, intake and house anchors.
     #[serde(default)]
     pub vault: VaultConfig,
-    /// Promo defaults (Task 6) and hero campaign anchors (Batch P).
+    /// Promo defaults and hero campaign anchors.
     #[serde(default)]
     pub promos: PromoConfig,
-    /// Deterministic category/collection boom scheduler anchors (Batch P).
+    /// Deterministic category/collection boom scheduler anchors.
     #[serde(default)]
     pub booms: BoomsConfig,
-    /// Provenance eligibility, premium caps and certification (Task 6).
+    /// Provenance eligibility, premium caps and certification.
     #[serde(default)]
     pub provenance: ProvenanceConfig,
-    /// Container, trade-up, sticker craft and unique pricing config
-    /// (Task 6).
+    /// Container, trade-up, sticker craft and unique pricing config.
     #[serde(default)]
     pub crafting: CraftingConfig,
-    /// Quiet Desk anchors (Task 7).
+    /// Quiet Desk anchors.
     #[serde(default)]
     pub quiet_desk: QuietDeskConfig,
-    /// Lot House anchors (Task 7).
+    /// Lot House anchors.
     #[serde(default)]
     pub lot_house: LotHouseConfig,
-    /// Armory Pass, credit and rotation anchors (Task 8).
+    /// Armory Pass, credit and rotation anchors.
     #[serde(default)]
     pub armory: ArmoryConfig,
-    /// Trader league rules (Task 9).
+    /// Trader league rules.
     #[serde(default)]
     pub leagues: LeaguesConfig,
-    /// Bot ecosystem capital tiers and counts (Task 9/11).
+    /// Bot ecosystem capital tiers and counts.
     #[serde(default)]
     pub bots: BotsConfig,
-    /// Credit / Inventory Lombard anchors (Task 10).
+    /// Credit / Inventory Lombard anchors.
     #[serde(default)]
     pub credit: CreditConfig,
-    /// Prediction market anchors (Task 10).
+    /// Prediction market anchors.
     #[serde(default)]
     pub predictions: PredictionsConfig,
 }

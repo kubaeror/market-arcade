@@ -183,7 +183,7 @@ impl crate::world::World {
         Ok(lot)
     }
 
-    /// Creates a Liquidation lot from failed-firm inventory (Task 11 hook).
+    /// Creates a Liquidation lot from failed-firm inventory.
     /// No listing fee; seller commission 5%; public prints use `LIQUIDATION`.
     ///
     /// # Errors

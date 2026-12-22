@@ -498,9 +498,8 @@ impl crate::world::World {
 }
 
 impl crate::world::World {
-    /// Deterministic secondary-venue tick hook. Task 11 calls this from the
-    /// fixed tick pipeline before vault/market ticks (and `sim::advance_ticks`
-    /// already wires it that way):
+    /// Deterministic secondary-venue tick hook called by `sim::advance_ticks`
+    /// from the fixed tick pipeline before vault/market ticks:
     /// - Exchange offer expiry + Trade Desk recap from House Treasury;
     /// - Wanted ad expiry with escrow refunds;
     /// - Quiet Desk deal expiry, exposure decay/cooling-off recovery and

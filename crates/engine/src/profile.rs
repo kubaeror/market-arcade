@@ -249,22 +249,22 @@ pub struct Profile {
     pub retired_at_ms: Option<i64>,
     /// Available wallet balances.
     pub balances: Balances,
-    /// Funds held in escrow (counted in net worth; Task 5+ fills it).
+    /// Funds held in escrow (counted in net worth).
     #[serde(default)]
     pub escrow: Balances,
-    /// Cached FVM of owned inventory (Task 6 keeps this updated).
+    /// Cached FVM of owned inventory.
     #[serde(default)]
     pub inventory_fvm_cents: i64,
-    /// Outstanding credit principal plus accrued interest (Task 10).
+    /// Outstanding credit principal plus accrued interest.
     #[serde(default)]
     pub debt_cents: i64,
-    /// Mark-to-market value of open prediction positions (Task 10).
+    /// Mark-to-market value of open prediction positions.
     #[serde(default)]
     pub prediction_value_cents: i64,
-    /// Last observed price per watched SKU for price alerts (Task 11).
+    /// Last observed price per watched SKU for price alerts.
     #[serde(default)]
     pub watchlist_last_price_cents: BTreeMap<String, i64>,
-    /// Promo ids already alerted for watched SKUs (Task 11).
+    /// Promo ids already alerted for watched SKUs.
     #[serde(default)]
     pub watchlist_seen_promos: BTreeSet<String>,
     /// Cumulative external inflows (starting balances, codes, cash rewards).
@@ -294,7 +294,7 @@ pub struct Profile {
     /// Owned lockers (defaults created at profile creation).
     #[serde(default)]
     pub lockers: Vec<Locker>,
-    /// Ordered auto-file rules (Task 6).
+    /// Ordered auto-file rules.
     #[serde(default)]
     pub auto_file_rules: Vec<crate::inventory::AutoFileRule>,
     /// User-set price alert thresholds keyed by SKU.
@@ -309,7 +309,7 @@ pub struct Profile {
     /// Last game day index with a recorded check-in.
     #[serde(default)]
     pub last_login_day: Option<u64>,
-    /// Watched SKUs (Task 6 R8; alerts arrive in Task 11).
+    /// Watched SKUs (price alert targets live in `price_alerts`).
     #[serde(default)]
     pub watchlist: BTreeSet<String>,
     /// Trade page favorite SKUs (server-persisted per profile).
@@ -377,8 +377,8 @@ impl Profile {
         self.balances.get(wallet)
     }
 
-    /// Basic net worth: available wallets + escrow + placeholder inventory
-    /// value − debt. Task 6 replaces the inventory placeholder with real FVM.
+    /// Net worth: available wallets + escrow + cached inventory FVM +
+    /// prediction value − debt.
     #[must_use]
     pub fn net_worth_cents(&self) -> i64 {
         let parts = [
@@ -523,8 +523,8 @@ impl Profile {
     }
 }
 
-/// Basic net worth helper matching design §5.5 for the Task 4 skeleton
-/// (wallets + escrow + placeholder inventory value − debt).
+/// Computes net worth in cents (available wallets + escrow + cached inventory
+/// FVM + prediction value − debt).
 #[must_use]
 pub fn compute_net_worth_basic(profile: &Profile) -> Money {
     profile.net_worth()

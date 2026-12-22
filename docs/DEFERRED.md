@@ -3,10 +3,11 @@
 > Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
 
 This file is the single inventory of consciously accepted residual behavior
-after the 2026-12-21/22 Trade/Trade+/Catalog/Promo/U1/U2/cleanup deferred-minor
-pass. There are no open deferred review minors from those batches; the items
-below are intentional design choices or source-data limits, each with its
-rationale and verification reference.
+and deferred follow-ups after the 2026-12-22 PR waves (#1–#29, #32) merged to
+`main` @ `8da47e7`. There are no open deferred review Critical/Important
+items from those batches; items below are intentional design choices,
+operator-dependent checks or source-data limits, each with rationale/status
+and verification reference.
 
 ## Resolved in the deferred-minor cleanup
 
@@ -65,17 +66,33 @@ import may redownload source PNG/JPEG files unless the offline WebP
 optimization step is added to the importer. This is an operational follow-up
 only and does not affect the committed catalog or runtime.
 
-## Residual observations collected after the 2026-12-22 PR wave
+## Residual observations and follow-ups after the merged wave
 
-These are non-blocking observations from the open PR reviews/audits; none is a
-functional bug in the merged/deployed baseline (`main` @ dadebcf). Tracked here
-so they are not lost:
+Non-blocking observations and consciously deferred items are tracked here.
+The 2026-12-22 architecture audit's critical/high findings (fail-closed startup,
+atomic commit/rollback, readiness/writer lock, bounded catch-up, retire/purge
+cleanup, backups/restore tooling, metrics/access logs, read-model/N+1
+reduction, ETag/304, SSE replay/resync, media streaming, CI PostgreSQL/image
+scan/dependency audit) are implemented in the merged PRs; roadmap items not
+started remain listed at the end.
 
-| Source PR/branch | Item | Status / plan |
+| Source | Item | Status / plan |
 | --- | --- | --- |
-| #4 F2 SkinCard | List-mode checkbox overlays the image while the top row reserves a gap; `FloatField` commits on unchanged blur | Cosmetic; follow-up polish PR or fold into next UI batch |
-| #7 P0 persistence/atomicity | CLI `reset_database` still clear-then-save; repeated already-read contact mark / re-ack existing offline report still saves; small doc wording/test note | Non-blocking; follow-up with P1 persistence/read-model work |
-| #2 audit H-5/H-7 | Shas/digest pinning, Caddy `@latest` removal, cargo/npm/image audit + SBOM, CI PostgreSQL migration test service, built-image smoke, Dependabot/Renovate | Planned in `docs/AUDIT-2026-12-22-PLAN.md` P0-4 (not in #3) |
-| #2 audit follow-ups | P0-5 observability/metrics/access-log baseline; P1 read-model scan/caching; snapshot write amplification; catch-up/shutdown drain; full retire cleanup; typed contract generation; large-module splits; web 97 lint warnings | Pr-sized roadmap P0–P3 in audit plan; #7 starts P0-1/P0-2, #6 starts P0-3 |
-| #3 deps | Major migrations planned: `sqlx 0.9`, Rust `1.100`, Debian trixie runtime, PostgreSQL `19`, web major review; GHCR private-package access for Coolify | Documented in `docs/DEPENDENCIES.md`; run dedicated PRs with checks |
-| #6 ops backup | Offsite/S3 copy hook and automated restore drill are operator follow-ups; local Coolify schedule configured daily 03:00 UTC retention 7 | Follow-up ops runbook/cron |
+| #7/#19 P0 persistence/lock | CLI `reset` now takes the PostgreSQL writer advisory lock and uses atomic `WorldStore::replace` (no clear-then-save window) — resolved in #19. Repeated already-read contact mark / re-ack of an existing offline report can still save a revision-neutral/no-op snapshot | Reset resolved; no-op skip-save minor remains for a future persistence/read-model pass |
+| #10 observability | Global client-error 10/min limiter can be starved by one noisy client; `http.in_flight` uses a drop guard; persist serialization-failure counter | Accepted for private-LAN diagnostics; optional token-bucket/metrics polish |
+| #11 catch-up lifecycle | PostgreSQL checkpoint SQL integration test not in CI; chain/lifecycle tests use explicit checkpoints; custom-store fallback pays strict save | Unit/server coverage present; optional dedicated PG checkpoint test |
+| #14 read models | `/api/world/status` fields still poll every 15 s while connected; benign out-of-order poll invalidations; catalog public debug assertion | Accepted; monitor client polling load |
+| #16 auth/abuse hardening | Production operator must set `CADDY_TRUSTED_PROXIES` to the exact Traefik IP/CIDR(s); mutation request-body reads are bounded by Caddy `read_body 30s` rather than the API timeout; pedigree GET is a timeout-exempt lazy commit | Documented in `docs/DEPLOY.md`/`docs/API.md`; operator checklist item |
+| #17 snapshot persistence | Readiness race test runtime realism; backoff timing measured from attempt start | Test-only acknowledgment |
+| #18 media cache | Symlink containment is not canonicalized for baked read-only `data/`; no injected mid-stream error test; Caddy global `encode` may compress SVG and alter validators | Accepted for read-only production media; canonicalize/exclude encode if `DATA_DIR` becomes writable |
+| #20 devcontainer | `github-cli` feature version defaults to latest within the pinned feature; full devcontainer boot not verified in this environment | Docs/verification follow-up; host workflow documented |
+| #22/#23/#25 module/error splits | Partial historical `Task N` labels in older narrative docs/tests; config validation helper module-cycle note; error-extras test breadth/docs wording | Live-code placeholder/future-task comment labels cleaned in P0-6 docs-drift pass; optional further test breadth |
+| #24 revisioned reads/SSE | `resyncs_total`/`replayed_events_total` count accepted/planned resyncs before frame delivery; `subscriber_count` briefly overcounts during lag swap | Metrics precision only; accepted |
+| #27 quality gates/nightly | Nightly timing margins/timeout sum, bundle-size script CSS parse fallback, tie determinism, duplicate Vitest run in CI | Follow-up quality/test polish; gates fail safe |
+| #28 offsite backup drill | `age`/offsite/encrypted restore drill tests use stub `age`/copy hooks; real offsite credentials, rclone/S3 bucket, key custody and live scratch-PG drill remain operator-dependent; Coolify daily local backup (03:00 UTC, retention 7) is configured | Operator runbook in `docs/BACKUP.md`; no secrets in repo |
+| #29 web bundle polish | Route-prefetch gating, operator route prefetch, `MarketCard` memoization overstatement, `staleTime` on skipped roots, silent overlay fallback | Follow-up UX polish; budgets pass |
+| Audit H-5/H-7 follow-ups | CI PostgreSQL integration, cargo/npm audits, pinned actions/base digests, Caddy Go pins, image builds/Trivy scans/SBOM now implemented; built-image smoke and `read_only`/`cap_drop`/`pids_limit`/non-root Caddy remain open | Documented in `docs/DEPLOY.md` remaining container hardening / `docs/DEPENDENCIES.md` |
+| Audit H-8 observability | `/api/metrics`, `/api/client-errors`, JSON logs/request IDs/access logs and readiness have landed; no bundled Prometheus/alert-manager monitoring | Alert hooks documented in `docs/DEPLOY.md`; follow-up ops integration |
+| Web quality/test follow-ups | Manual/periodic visual regression screenshots, WebKit/Firefox smoke, Lighthouse/Core Web Vitals budget and Rust coverage baseline remain deferred; `make check` is a fast local subset of CI | Documented in `docs/TESTING.md` |
+| #3 dependencies | API runtime is now pinned `debian:trixie-slim` (hotfix #33, matching the trixie build stage after deploy caught `GLIBC_2.38`). Major migrations still planned: `sqlx 0.9`, Rust `1.100`, PostgreSQL `19` (needs PG18→19 volume/dump-restore plan), web major review; GHCR private-package access configured when switching Coolify apps to image tags | Documented in `docs/DEPENDENCIES.md`; dedicated PRs with checks |
+| Remaining audit roadmap | P1-5 generated DTO/OpenAPI/TS contract, P2-6 content-authoring extraction, remaining P1-6 module splits (`world_events`/`world init`/server routes), P3-2/P3-3 follow-ups, F5 visual/operator/UX batch | Tracked in `docs/AUDIT-2026-12-22-PLAN.md` |

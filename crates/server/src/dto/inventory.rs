@@ -1,4 +1,4 @@
-//! Inventory list/grouping DTOs (Task 6).
+//! Inventory list/grouping DTOs.
 
 use engine::inventory::{
     AppliedSticker, AutoFileMove, AutoFileRule, DeleteLockerResult, InventorySnapshot,

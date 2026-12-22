@@ -1,4 +1,4 @@
-//! Task 7 Quiet Desk routes: Cipher-gated, own-profile only. No public SSE
+//! Quiet Desk routes: Cipher-gated, own-profile only. No public SSE
 //! broadcasts are emitted for Quiet reads or mutations.
 
 use std::collections::BTreeMap;

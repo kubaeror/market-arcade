@@ -22,7 +22,7 @@ export default defineConfig({
     },
   },
   build: {
-    // Main shell chunk is ~504 kB minified (~150 kB gzip); pages are split
+    // Main shell chunk is ~440 kB minified (~135 kB gzip); pages are split
     // per-route. Keep the advisory above that baseline without hiding growth.
     chunkSizeWarningLimit: 650,
   },
@@ -44,9 +44,10 @@ export default defineConfig({
         'src/api/types.ts',
         'src/main.tsx',
       ],
-      // Ratchet baseline: full-src coverage on 2026-12-22 was about
-      // statements 38.6%, branches 31.0%, functions 31.2%, lines 39.1%.
-      // Keep thresholds slightly below measured values; raise them with new tests.
+      // Coverage baseline measured on 2026-12-22 after the merged F2/F4/
+      // read-model/web-quality waves: statements 44.3%, branches 36.5%,
+      // functions 36.0%, lines 45.0%. Thresholds keep the conservative floor
+      // established at the initial gate; raise them with new tests.
       thresholds: {
         statements: 38,
         branches: 30,

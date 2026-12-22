@@ -1,12 +1,11 @@
-//! Progression tick hook contract for Task 11.
+//! Progression tick hook contract.
 //!
-//! Fixed order in [`crate::sim::advance_ticks`]:
-//! `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
-//! `on_progression_tick`. The hook is pure, deterministic and idempotent per
-//! tick index (`ProgressionState::last_tick_index`). On cycle boundaries it
-//! expires unclaimed/active reset-group quests, rolls the Armory rotation,
-//! re-arms Armory challenges and refreshes auto-active pools, live-objective
-//! quests, contact unlocks and achievements for every profile.
+//! Called last in the fixed tick order documented in [`crate::sim`]. The hook
+//! is pure, deterministic and idempotent per tick index
+//! (`ProgressionState::last_tick_index`). On cycle boundaries it expires
+//! unclaimed/active reset-group quests, rolls the Armory rotation, re-arms
+//! Armory challenges and refreshes auto-active pools, live-objective quests,
+//! contact unlocks and achievements for every profile.
 
 use super::time::{
     RESET_GROUP_ARMORY, RESET_GROUP_DAILY, RESET_GROUP_WEEKLY, day_index, rotation_index,

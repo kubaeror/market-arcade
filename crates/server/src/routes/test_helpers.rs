@@ -2,7 +2,7 @@
 //!
 //! Registered only when the server starts with `TEST_HELPERS=1`; in every
 //! other configuration the routes do not exist (unknown-route `404`). These
-//! endpoints let the E2E suite (Task 17) seed deterministic worlds quickly:
+//! endpoints let the E2E suite seed deterministic worlds quickly:
 //! grant wallet funds, mint items/instances, advance ticks, force contact
 //! unlock/trust, set active event kinds and backdate the clock so the next
 //! session select performs offline catch-up. They never expose secrets.

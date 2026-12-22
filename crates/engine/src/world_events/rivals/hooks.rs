@@ -1,4 +1,5 @@
-//! Task 11 hooks, bankruptcy obituaries, rival day/week/tick hooks and Gazette rows.
+//! Rival/bot hooks, bankruptcy obituaries, rival day/week/tick hooks and
+//! Gazette rows.
 
 use std::collections::BTreeMap;
 
@@ -8,7 +9,7 @@ use crate::progression::time::day_index;
 use crate::world::World;
 
 impl World {
-    /// Hook for Task 11 bots: records an outbid event in the Rivalry Ledger and
+    /// Bot/rival hook: records an outbid event in the Rivalry Ledger and
     /// sends a rival comment to the inbox.
     pub fn record_rival_outbid(
         &mut self,
@@ -40,7 +41,7 @@ impl World {
         self.push_rival_message(profile_id, rival_id, "Outbid past budget", &body, now_ms);
     }
 
-    /// Generic Task 11 hook for rival public moves/comments.
+    /// Generic hook for rival public moves/comments.
     #[allow(clippy::too_many_arguments)]
     pub fn record_rival_activity(
         &mut self,
@@ -159,7 +160,8 @@ impl World {
         self.recompute_macro_state(now_ms);
     }
 
-    /// Re-enables a replacement firm id after Task 11 seeds a new firm.
+    /// Re-enables a replacement firm id after the bot ecosystem seeds a new
+    /// firm.
     pub fn clear_rival_bankrupt(&mut self, firm_id: &str) {
         self.leagues.bankrupt_firms.remove(firm_id);
     }

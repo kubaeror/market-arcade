@@ -13,19 +13,20 @@ every 5 game minutes, 24/7 — even while you are away — and can be sped up
 
 ## Status
 
-The **v1 product is feature-complete and release-ready**: backend Tasks 1–12
-and the React frontend Tasks 13–17 (Market, VAULT730, Inventory, Container
+The **v1 product is feature-complete and release-ready**: the Rust backend and
+React frontend (Market, VAULT730, Inventory, Container
 Bay, Trade-Up, Exchange/Wanted/Quiet Desk/Lot House, Quests/Paths/Armory,
 Predictions, Credit, Office, Newsroom/Tape/Gazette,
 Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control
 Room, Offline Report) are in place with Vitest and Playwright end-to-end
-coverage. Production Compose for Coolify/Traefik, deployment/backup/restore
-runbook, backup/restore tooling and a post-deploy smoke script are included
-(`compose.coolify.yaml`, [`docs/DEPLOY.md`](docs/DEPLOY.md),
-[`docs/BACKUP.md`](docs/BACKUP.md), `scripts/post-deploy-smoke.sh`,
-`scripts/backup-db.sh`, `scripts/restore-db.sh`); the
-controller performs the external GitHub push and Coolify deployment at
-`market.local`.
+coverage. Production runs as three standalone Coolify resources
+(`vault730-db`, `vault730-api`, `vault730-web`) with the legacy
+single-resource `compose.coolify.yaml` supported as a fallback; the runbook,
+verified backup/restore tooling and post-deploy smoke script live in
+[`docs/DEPLOY.md`](docs/DEPLOY.md), [`docs/BACKUP.md`](docs/BACKUP.md),
+`scripts/post-deploy-smoke.sh`, `scripts/backup-db.sh` and
+`scripts/restore-db.sh`. The controller performs external GitHub pushes and
+Coolify deployments at `market.local`.
 
 - **VAULT730 Faza 2 (shared SkinCard + 1:1 storefront):** every Trade,
   Market, VAULT730 and Inventory grid uses one CS.MONEY-style `SkinCard`
@@ -115,18 +116,26 @@ controller performs the external GitHub push and Coolify deployment at
   [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md),
   [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (dependency/container/action
   baseline, updates and major-migration plan), [`docs/TESTING.md`](docs/TESTING.md)
-  (CI/nightly gates, web coverage baseline, bundle-size budget).
-- Production assets: `compose.coolify.yaml` (web-only Traefik exposure,
-  private api/db, required secrets, `TEST_HELPERS=0`, healthchecks, log
-  rotation, resource limits, `pgdata` volume + read-only catalog mount) and
-  `scripts/post-deploy-smoke.sh` (health/bootstrap/SPA/catalog/image/
-  profile/code/trade checks without printing secrets).
+  (CI/nightly gates, web coverage baseline, bundle-size budget),
+  [`docs/DEFERRED.md`](docs/DEFERRED.md) (accepted residuals and deferred
+  follow-ups), [`docs/AUDIT-2026-12-22.md`](docs/AUDIT-2026-12-22.md) and
+  [`docs/AUDIT-2026-12-22-PLAN.md`](docs/AUDIT-2026-12-22-PLAN.md) (architecture
+  audit findings and P0–P3 remediation roadmap).
+- Production assets: three standalone Coolify resources (`vault730-db`,
+  `vault730-api`, `vault730-web`) documented in `docs/DEPLOY.md`; the legacy
+  [`compose.coolify.yaml`](compose.coolify.yaml) single-resource fallback
+  (web-only Traefik exposure, private api/db, required secrets,
+  `TEST_HELPERS=0`, healthchecks, log rotation, resource limits, `pgdata`
+  volume + read-only catalog mount); and `scripts/post-deploy-smoke.sh`
+  (health/bootstrap/SPA/catalog/image/profile/code/trade/retire checks without
+  printing secrets).
 
 ## Architecture (summary of the §0.3 rulings and R1–R14)
 
 - **Modular monolith (R1):** one `api` container hosts the Axum server and the
   in-process engine behind a Tokio mutex. `crates/engine` stays a pure crate
-  with no HTTP/DB/file I/O, so a later process split is mechanical.
+  with no HTTP/DB/file I/O, keeping persistence/frontend separation clean while
+  the single API writer remains authoritative.
 - **PostgreSQL 18 JSONB snapshot store:** one Postgres service, no TimescaleDB,
   no Valkey. The world is persisted as a versioned JSONB snapshot with
   optimistic revision checks and migrations via SQLx; bounded history windows
@@ -151,7 +160,8 @@ controller performs the external GitHub push and Coolify deployment at
 ## Prerequisites
 
 - Rust stable (1.98+, edition 2024); CI and the devcontainer pin 1.98.1
-  (`Dockerfile` uses `rust:1.98-slim`)
+  (`Dockerfile` build stage uses `rust:1.98.1-slim` pinned by digest; API
+  runtime uses pinned `debian:trixie-slim` matching the trixie build stage)
 - Node 26 + npm 11 (for `web/`)
 - Docker (Compose v2) for the container stack; optional for pure Rust/web dev
   except `make dev-db`
@@ -239,7 +249,7 @@ operator lot cancel. Operator routes require `Authorization: Bearer
 
 ### Test helpers (non-production)
 
-For frontend E2E tests (Task 17) and integration tests, start the API with
+For frontend E2E and integration tests, start the API with
 env `TEST_HELPERS=1` to enable `/api/test/*` routes; when unset/0 every
 `/api/test/*` path is a standard `404 not_found` and no handlers are
 registered. Never enable in production. Helpers: `GET /api/test/status`,
@@ -252,7 +262,8 @@ examples are in `docs/API.md`.
 ## Verification and data tooling
 
 ```sh
-# Fast CI parity (excludes E2E): lint + test + content determinism +
+# Fast local CI-style gate (excludes E2E, coverage/bundle budgets, Postgres
+# integration, audits and image builds): lint + test + content determinism +
 # both compose configs (Playwright E2E stays in make e2e)
 make check
 
@@ -294,26 +305,32 @@ docker compose config -q
 docker compose up --build -d && curl -fsS localhost:8080/api/health && docker compose down
 ```
 
-Task 12 integration evidence lives in `crates/server/tests`:
+Integration evidence lives in `crates/server/tests`:
 `api_journey_core.rs`, `api_journey_inventory_items.rs`,
 `api_journey_venues.rs`, `api_journey_progression_world.rs`,
 `api_journey_special.rs` (full HTTP journeys across every system, envelopes,
 401/403/409 errors, Quiet privacy, non-negative balances),
 `api_docs_inventory.rs` (every registered route is documented in
-`docs/API.md`), and `perf.rs` (ignored release benchmark).
+`docs/API.md`), `api_error_codes.rs` (error-code index/mapping parity),
+`api_readiness.rs` / `api_hardening.rs` / `api_catchup_lifecycle.rs`
+(readiness, hardening, bounded catch-up), `api_snapshot_migrations.rs`, and
+`perf.rs` (ignored release benchmark).
 `crates/engine/tests/riskless_loops.rs` covers targeted no-arbitrage loops
 (promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
 prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
-tests, `validate`, `validate-content`, `gen-content` determinism diff, the
-short harness, web typecheck/Vitest/coverage/lint/build/bundle budget,
-Playwright E2E (Chromium, axe + responsive) and `docker compose config -q`
-for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
-and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
-`ghcr.io/<owner>/<repo>-{api,web,db}` on `main`, `v*` tags and
-`workflow_dispatch`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for
-image tags, Coolify consumption notes and the dependency/migration baseline.
-A daily `Nightly` workflow runs the ignored PostgreSQL/release perf/30-day
-catch-up tests and the long balance harness, uploading logs as artifacts; see
+tests, PostgreSQL integration tests (`postgres_store`, `postgres_bootstrap`),
+validators, `gen-content` determinism diff, the short harness, `cargo audit`,
+`npm audit --omit=dev --audit-level=high`, web
+typecheck/Vitest/coverage/lint/build/bundle budget, Playwright E2E (Chromium,
+axe + responsive) and `docker compose config -q` for both local and production
+compose files. A separate `Container Images` workflow builds the `api`, `web`
+and `db` Dockerfiles on pull requests (no push), scans them with Trivy and
+publishes them to GHCR as `ghcr.io/<owner>/<repo>-{api,web,db}` on `main`,
+`v*` tags and `workflow_dispatch`; see
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for image tags, Coolify
+consumption notes and the dependency/migration baseline. A daily `Nightly`
+workflow runs the ignored PostgreSQL/release perf/30-day catch-up tests and
+the long balance harness, uploading logs as artifacts; see
 [`docs/TESTING.md`](docs/TESTING.md) for the nightly workflow, web coverage
 thresholds (enforced in PR CI) and the bundle-size budget.
 
@@ -327,30 +344,49 @@ DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
 
 ## Environment variables
 
-See `.env.example`. All compose variables have safe local-dev defaults;
-production values (secrets) live in Coolify, never in git.
+All defaults live in `.env.example`; production secrets live in Coolify, never
+in git. Full production and backup/restore variable reference:
+[`docs/DEPLOY.md`](docs/DEPLOY.md) and [`docs/BACKUP.md`](docs/BACKUP.md).
 
-| Variable         | Used by | Meaning                                            |
-| ---------------- | ------- | -------------------------------------------------- |
-| `DATABASE_URL`   | api     | Postgres connection string; `db:5432` inside compose, `localhost:5432` for `make dev-api` |
-| `OPERATOR_KEY`   | api     | Bearer token for `/api/operator/*`                 |
-| `SESSION_SECRET` | api     | HMAC key for the signed `vault_session` cookie     |
-| `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
-| `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
-| `TEST_HELPERS`   | api     | Non-production: exactly `1` registers `/api/test/*` helpers (default disabled) |
-| `ALLOW_MEMORY_STORE` | api | Explicit local-dev/E2E opt-in (`1`) for the ephemeral in-memory store when `DATABASE_URL` is unset; startup refuses to boot otherwise |
-| `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
-| `PORT`           | api     | API listen port (default 8080)                     |
-| `RUST_LOG`       | api     | tracing filter (default `info`)                    |
-| `LOG_FORMAT`     | api     | `human` (default) or `json` structured logs        |
-| `TICK_PERSIST_INTERVAL_MS` | api | Coalesced tick snapshot cadence in ms (default `1500`; positive integer, invalid/0 fails startup). Mutations/session/catch-up checkpoints and shutdown stay immediately durable |
-| `STARTUP_CATCHUP_MAX_TICKS` | api | Synchronous restart-recovery catch-up budget in ticks (default `32` = 160 game minutes; unsigned u64, invalid fails startup). Remaining recovery is deferred to the resumable background worker |
-| `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`); domain routing is Coolify-managed via `docker_compose_domains` for service `web` (`http://market.local`) |
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `VAULT_ENV` | api | `development` (default) or `production`; production requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`, `ALLOW_MEMORY_STORE=0` |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | db / compose | Postgres role, password and database (local defaults `vault`/`vault`/`vault`; production password required) |
+| `DB_PORT` | dev db | Host loopback port for `make dev-db` (default `5432`) |
+| `DATABASE_URL` | api | Postgres connection string; required in production/split deployment, `db:5432` in compose or the `vault730-db` UUID hostname in split Coolify |
+| `OPERATOR_KEY` | api | Operator Bearer token for `/api/operator/*`; required, min 16 bytes with ≥6 distinct values |
+| `SESSION_SECRET` | api | HMAC key for the signed `vault_session` cookie; required, min 32 bytes with ≥6 distinct values |
+| `DATA_DIR` | api | Catalog/content/images root (default `data`; absolute `/data` in production, baked read-only into the api image) |
+| `PORT` | api | API listen port (default `8080`; must be `1..=65535`) |
+| `WORLD_SEED` | api | Optional u64 seed for initializing a brand-new world (random when unset; ignored when a snapshot exists) |
+| `TEST_HELPERS` | api | Non-production: exactly `1` registers `/api/test/*` helpers; must be `0` in production |
+| `ALLOW_MEMORY_STORE` | api | Explicit dev/E2E opt-in (`1`) for the ephemeral in-memory store only when `DATABASE_URL` is unset; must be `0` in production; configured/unreachable DB aborts startup |
+| `TICK_PERSIST_INTERVAL_MS` | api | Coalesced tick snapshot cadence in ms (default `1500`; positive integer, invalid/0 fails startup); mutations/session/catch-up checkpoints/shutdown stay immediately durable |
+| `STARTUP_CATCHUP_MAX_TICKS` | api | Synchronous restart-recovery catch-up budget in ticks (default `32` = 160 game minutes; unsigned u64, `0` defers all recovery ticks, invalid fails startup) |
+| `SSE_REPLAY_EVENTS` | api | In-memory SSE `Last-Event-ID` replay ring bound (default `256`, max `4096`; `0` disables replay) |
+| `RUST_LOG` | api | Tracing filter (default `info`; invalid filter aborts startup) |
+| `LOG_FORMAT` | api | `human` (default) or `json` structured logs with request ids/access fields |
+| `TRUST_PROXY_HEADERS` | api | `1` (default) trusts rightmost `X-Forwarded-*` from the trusted edge; `0` ignores forwarded headers and uses the TCP peer |
+| `SESSION_MAX_AGE_HOURS` | api | Signed cookie max lifetime in hours (default `168` = 7 days; `1..=8760`); heartbeat rolls active sessions forward |
+| `REQUEST_TIMEOUT_SECS` | api | Read-only GET/HEAD timeout in seconds (default `30`; `1..=3600`; SSE, lazy pedigree GET and mutations exempt) |
+| `RATE_LIMIT_MUTATIONS_PER_MINUTE` | api | Per-client mutating-request budget per 60 s window (default `120`) |
+| `RATE_LIMIT_READS_PER_MINUTE` | api | Per-client GET/HEAD budget per 60 s window (default `1200`) |
+| `OPERATOR_AUTH_MAX_FAILURES` | api | Failed operator-auth attempts per client/window before `429` (default `10`) |
+| `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` | api | Global failed operator-auth budget/window (default `50`) |
+| `OPERATOR_AUTH_WINDOW_SECS` | api | Operator-auth failure window seconds (default `300`; `1..=86400`) |
+| `SSE_MAX_SUBSCRIBERS` | api | Max concurrent `/api/events` streams (default `64`; excess returns `503 sse_unavailable`) |
+| `CADDY_TRUSTED_PROXIES` | web/Caddy | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*` (default loopback `127.0.0.1/32 ::1`; set exact Traefik IP/CIDR in production) |
+| `API_UPSTREAM` | web/Caddy | Optional API proxy upstream (default `api:8080`, matching the compose service and split Coolify network alias) |
+| `COOLIFY_NETWORK` | legacy compose | External Traefik Docker network name for legacy `compose.coolify.yaml` (default `coolify`); split resources join Coolify's network individually |
+| `WEB_DOMAIN` / `TRAEFIK_ENTRYPOINT` | legacy compose | Unused with Coolify-managed per-service domains (`docker_compose_domains` for `web` → `http://market.local`) |
+| `VITE_CLIENT_ERROR_ENDPOINT` | web build | Client error reporting endpoint (default `/api/client-errors`; `off` disables) |
+| `BACKUP_DIR` / `BACKUP_RETENTION_DAYS` / `BACKUP_RETENTION_COUNT` / `BACKUP_OFFSITE_CMD` | backup/restore scripts | Backup output/retention/offsite-hook settings; see [`docs/BACKUP.md`](docs/BACKUP.md) |
 
 Production-only keys (`POSTGRES_PASSWORD`, required `DATABASE_URL`,
-`OPERATOR_KEY`, `SESSION_SECRET`, `COOLIFY_NETWORK`, `TEST_HELPERS=0`) plus the
-Coolify-managed per-service domain (`docker_compose_domains` for `web`) are documented with secret generation
-and Coolify steps in [`docs/DEPLOY.md`](docs/DEPLOY.md); keep all real secret
+`OPERATOR_KEY`, `SESSION_SECRET`, `VAULT_ENV=production`, `TEST_HELPERS=0`,
+`ALLOW_MEMORY_STORE=0`) plus the Coolify-managed domain and edge proxy list
+(`CADDY_TRUSTED_PROXIES`) are documented with secret generation and split
+deploy steps in [`docs/DEPLOY.md`](docs/DEPLOY.md); keep all real secret
 values in Coolify, never in git.
 
 ## Repository layout
@@ -363,10 +399,10 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, TESTING.md
+docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, TESTING.md, AUDIT-2026-12-22.md, AUDIT-2026-12-22-PLAN.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
-compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
-Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
+compose.coolify.yaml Legacy single-resource Coolify/Traefik compose fallback (web only public)
+Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers; API_UPSTREAM default api:8080
 scripts/             post-deploy-smoke.sh, backup-db.sh, restore-db.sh, tests/test-backup-restore.sh, dev-up/dev-down/dev-seed (local lifecycle)
 .devcontainer/       Ubuntu 24.04 devcontainer (Rust 1.98.1, Node 26, Docker-in-Docker)
 Dockerfile           api multi-stage build (non-root)
@@ -376,23 +412,28 @@ web/Dockerfile       web build + Caddy serve
 
 ## Deployment
 
-The production resource is [`compose.coolify.yaml`](compose.coolify.yaml),
-deployed as a single Docker Compose resource on the existing Coolify host
-(Traefik 3.8) at `http://market.local`: only `web` is routed by Traefik;
-`api` and `db` have no host ports and stay on the private network; `pgdata`
-is the persistent Postgres volume and catalog/content/images are baked
-read-only into the `api` image at `/data` (local dev `compose.yaml` bind-mounts
-`./data:/data:ro`). Production secrets live in Coolify env, `TEST_HELPERS` is pinned
-to `0`, and containers have healthchecks, restart policy, log rotation and
-resource limits.
+Production runs as **three standalone Coolify resources** in project
+`vault730` on the existing Coolify host (Traefik 3.8) at
+`http://market.local`: `vault730-db` (PostgreSQL 18, private), `vault730-api`
+(Rust API, no public domain, custom network alias `api`, exactly one writer)
+and `vault730-web` (Caddy SPA, Traefik-routed container port 80). Only `web` is
+public; `api` and `db` stay on the private network. Catalog/content/images are
+baked read-only into the `api` image at `/data` (local dev `compose.yaml`
+bind-mounts `./data:/data:ro`). Production secrets live in Coolify env,
+`TEST_HELPERS=0` and `ALLOW_MEMORY_STORE=0`; containers have healthchecks,
+restart policy, log rotation and resource limits.
 
-See [`docs/DEPLOY.md`](docs/DEPLOY.md) for the exact Coolify steps, env vars
-and secret generation, Coolify-managed per-service domain
-(`docker_compose_domains` for `web` → `http://market.local`) plus hosts-file
-mapping for `.local`, post-deploy verification and `scripts/post-deploy-smoke.sh`,
-operator key handling, backup/restore commands, world reset, upgrade/rollback
-and security notes. The controller handles GitHub push and the external
-Coolify deployment.
+The legacy single-resource [`compose.coolify.yaml`](compose.coolify.yaml)
+stack remains supported as a local-equivalent fallback/rollback reference
+(web routed by Traefik, private api/db, `pgdata` volume). Git/Dockerfile
+build packs remain the default until GHCR image tags are switched in Coolify.
+
+See [`docs/DEPLOY.md`](docs/DEPLOY.md) for the split-resource topology, exact
+env vars, secret generation, deploy order (`db` → migrations → single `api` →
+`web`), `CADDY_TRUSTED_PROXIES` setup, post-deploy verification and
+`scripts/post-deploy-smoke.sh`, operator key handling, backup/restore
+commands, world reset, upgrade/rollback and security notes. The controller
+handles GitHub push and the external Coolify deployment.
 
 ## Data and attribution
 

@@ -326,7 +326,7 @@ impl World {
         action
     }
 
-    /// Hook for Task 11 bots: update a rival firm's public capital snapshot.
+    /// Hook for simulation bots: update a rival firm's public capital snapshot.
     #[allow(clippy::too_many_arguments)]
     pub fn update_rival_capital_observation(
         &mut self,

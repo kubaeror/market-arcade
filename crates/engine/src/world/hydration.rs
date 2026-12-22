@@ -1,6 +1,6 @@
 //! Per-subsystem snapshot hydration.
 //!
-//! Older snapshots may omit newer fields (serde defaults), carry placeholder
+//! Older snapshots may omit newer fields (serde defaults), carry empty
 //! subsystem state, or have been created against an older catalog/content
 //! pack. Hydration is split by subsystem so each step is deterministic,
 //! idempotent and does not overwrite existing state:
@@ -72,9 +72,9 @@ impl World {
     }
 
     /// Hydrates market/valuation anchors missing from a legacy snapshot
-    /// (for example a Task 4 snapshot whose `market` and `tape` fields were
-    /// empty placeholders) using the catalog and current config. Existing
-    /// state is never overwritten.
+    /// (for example a legacy snapshot whose `market` and `tape` fields were
+    /// empty) using the catalog and current config. Existing state is never
+    /// overwritten.
     ///
     /// # Errors
     ///

@@ -17,7 +17,7 @@ stack. Production/Coolify deployment is covered in
 
 The repository ships `.devcontainer/` (Ubuntu 24.04 base pinned by digest) with:
 
-- Rust **1.98.1** (matches CI/devcontainer pin; `Dockerfile` uses `rust:1.98-slim`; workspace `rust-version = 1.98`)
+- Rust **1.98.1** (matches CI/devcontainer pin; `Dockerfile` uses pinned `rust:1.98.1-slim`; workspace `rust-version = 1.98`; API runtime pinned `debian:trixie-slim`)
 - Node **26.13.1** + npm (CI and `web/Dockerfile` track the Node 26 line)
 - Docker-in-Docker with the Compose plugin
 - `git`, `gh`, `curl`, `jq`, `psql` (postgresql-client)
@@ -109,8 +109,9 @@ existing `web` container rather than leaving host port `8080` published.
 | Disposable E2E stack | `npm run e2e` uses isolated in-memory API `127.0.0.1:8080` + Vite `127.0.0.1:5173` | same |
 
 `compose.yaml` publishes the dev `web` port `8080` on all interfaces and
-`db` only on loopback; it is **not** the production manifest (see
-`compose.coolify.yaml` and `docs/DEPLOY.md`).
+`db` only on loopback; it is **not** the production manifest (production uses
+the split Coolify resources or the legacy fallback described in
+[`docs/DEPLOY.md`](DEPLOY.md)).
 
 ### Demo profile, credentials and cookies
 
@@ -142,8 +143,19 @@ Local defaults (public, localhost-only; from `.env.example` / `compose.yaml` /
 | `POSTGRES_PASSWORD` | `vault` | Local-only; use hex random for anything shared |
 | `DATABASE_URL` | `postgres://vault:vault@db:5432/vault` in compose; `postgres://vault:vault@localhost:5432/vault` for host `make dev-api` | Change hostname/port if `DB_PORT` is overridden |
 | `OPERATOR_KEY` | `dev-operator-key-change-me` | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset) |
-| `SESSION_SECRET` | `dev-session-secret-change-me` | Signs `vault_session`; changing it invalidates cookies |
+| `SESSION_SECRET` | `dev-session-secret-change-me-32bytes-min` | Signs `vault_session`; changing it invalidates cookies |
 | `TEST_HELPERS` | `0` | Do not use with the compose stack: `compose.yaml` does not forward it and `/api/test/*` stays disabled (404). Host `make dev-api` inherits an exported `TEST_HELPERS=1` (disposable local debugging only); E2E's isolated API sets it internally. Never enable on shared/public deployments. |
+
+All other runtime/hardening settings (for example `VAULT_ENV`,
+`ALLOW_MEMORY_STORE`, `LOG_FORMAT`, `RUST_LOG`, `TRUST_PROXY_HEADERS`,
+`SESSION_MAX_AGE_HOURS`, `REQUEST_TIMEOUT_SECS`, `RATE_LIMIT_*`,
+`OPERATOR_AUTH_*`, `SSE_MAX_SUBSCRIBERS`, `SSE_REPLAY_EVENTS`,
+`TICK_PERSIST_INTERVAL_MS`, `STARTUP_CATCHUP_MAX_TICKS`,
+`CADDY_TRUSTED_PROXIES`) have documented defaults in `.env.example` and the
+full reference in [`README.md`](../README.md#environment-variables) and
+[`docs/DEPLOY.md`](DEPLOY.md#production-environment-variables). The compose
+stack starts an explicit local database (no memory fallback). Host development
+without `DATABASE_URL` requires the explicit `ALLOW_MEMORY_STORE=1` opt-in.
 
 Override by creating a gitignored `.env` from `.env.example` with new
 local-only values. To generate secret values (prints hex, never commit them):
@@ -199,7 +211,7 @@ From the repository root:
 | Command | Scope |
 | --- | --- |
 | `make test` | Rust workspace tests, catalog/content validators, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
-| `make check` | **Fast CI parity (excludes E2E):** `lint` + `test` + `gen-content-check` (byte-for-byte content determinism diff) + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml`. |
+| `make check` | **Fast local gate (subset of CI; excludes E2E, coverage/bundle budgets, Postgres integration, dependency audits and image builds):** `lint` + `test` + `gen-content-check` (byte-for-byte content determinism diff) + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml`. |
 | `make lint` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, web typecheck + oxlint (`--deny-warnings`). |
 | `make gen-content-check` | Regenerates content and asserts no diff under `data/content`. |
 | `make e2e` | Playwright Chromium E2E against an isolated in-memory API (`TEST_HELPERS=1`) and Vite dev server. Requires Chromium once: `cd web && npx playwright install chromium` (or `--with-deps chromium` on Linux/CI). |
@@ -228,18 +240,22 @@ make check && make e2e
 
 What runs when:
 
-- **Every PR check locally:** `make check` matches CI fast gates except E2E
-  (CI runs the same fmt/clippy/workspace tests/validators/gen-content
-  determinism/short harness, web install/typecheck/test/lint/build and both
-  compose config validations). `make check` is the **fast CI parity (excludes
-  E2E)** target.
+- **Before every push:** `make check` covers the fast local gate (fmt/clippy/
+  web typecheck+lint, workspace tests, validators, short harness, web
+  Vitest/build, gen-content determinism and both compose config validations).
+  CI additionally runs PostgreSQL integration tests, `cargo audit`,
+  `npm audit --omit=dev --audit-level=high`, web coverage thresholds and the
+  bundle-size budget, Playwright E2E, image builds/scans, and the nightly
+  long-running jobs; see [`docs/TESTING.md`](TESTING.md).
 - **UI/E2E changes and before merge when Playwright may be affected:** run
   `make e2e` (CI runs it in its own `e2e` job as part of the workflow, not an
   optional/continue-on-error job).
 - **Long-running manual commands:** `make harness-long` and `make perf` are
-  not part of `make test`/`make check`, and there is no scheduled/nightly
-  workflow yet. Run them manually on a beefy host before merging balance/engine
-  or persistence/snapshot changes (for example `make harness-long && make
+  not part of `make test`/`make check`. A daily `Nightly` workflow
+  (`.github/workflows/nightly.yml`, 03:17 UTC) runs the ignored PostgreSQL/
+  release perf/30-day catch-up tests and the long balance harness; run them
+  manually on a beefy host before merging balance/engine or
+  persistence/snapshot changes (for example `make harness-long && make
   perf`). `make gen-content-check` is in `make check` and CI; `make build` is
   covered by `make test` for web and by release builds for containers.
 
@@ -268,9 +284,11 @@ What runs when:
 - Runtime world reset (keeps the stack/volume; wipes the world snapshot and
   profiles): use the operator API with your local `OPERATOR_KEY`, e.g.
   `POST http://localhost:8080/api/operator/world/reset` with body
-  `{"confirm":"RESET","seed":730}`. For the CLI reset (`vault730-server
-  reset --confirm RESET ...`) stop the running API first so its in-memory
-  world cannot overwrite the reset snapshot; see [`docs/DEPLOY.md`](DEPLOY.md).
+  `{"confirm":"RESET","seed":730}`. The CLI reset (`vault730-server reset
+  --confirm RESET ...`) acquires the same PostgreSQL writer advisory lock and
+  atomically replaces (`WorldStore::replace`) the stored snapshot; it refuses
+  safely while a live API holds the lock, so stop the running API before using
+  the CLI path. See [`docs/DEPLOY.md`](DEPLOY.md).
 
 ## 6. Troubleshooting
 
@@ -279,9 +297,9 @@ What runs when:
 | `make dev-up` fails binding port `5432` | Another Postgres uses host `5432`. Set `DB_PORT=5433` in `.env` (or env) and rerun; for host `make dev-api`, also export `DATABASE_URL=postgres://vault:vault@localhost:5433/vault`. |
 | `make dev-up` fails binding port `8080` | Compose `web` always publishes `8080:80` locally. Stop the conflicting service or use the host hybrid flow (`make dev-db`, `make dev-api`, `make dev-web` on `5173`) after stopping any compose web. `make dev-up DEV_UP_ARGS="--no-web"` (or `scripts/dev-up.sh --no-web`) stops/removes an existing `web` container and starts db+api only. |
 | Readiness timeout / `API ready=false` | First build compiles Rust release + web and happens before the readiness wait. If containers started but never healthy, run `make dev-logs`; check `db` is healthy, `DATABASE_URL` matches `POSTGRES_PASSWORD`/`DB_PORT`, and raise `DEV_READY_TIMEOUT` only if the host is very slow. |
-| `/api/health` shows `database: "unavailable"` | The API falls back to memory if Postgres is unreachable. Check `docker compose ps`, `make dev-logs`, credentials and the `pgdata` volume; fix env and restart `make dev-up`. |
+| `/api/health` shows `database: "unavailable"` | The API is fail-closed: a configured but unreachable DB aborts startup instead of falling back to memory. Check `docker compose ps`, `make dev-logs`, `DATABASE_URL` credentials and the `pgdata` volume; fix env/DB and restart `make dev-up`. Memory mode is used only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` (local/E2E). |
 | Seed says profile session is active / `409 session_active` | Only one session can be active. Open the web UI, leave the playing profile (or use the picker's replace flow), then rerun `make dev-seed`. Use `make dev-reset` for a fresh world. |
-| `rustc`/`cargo` version mismatch | Install Rust `1.98.1`: `rustup toolchain install 1.98.1 && rustup default 1.98.1`; in the devcontainer rebuild/reopen or check `post-create.sh`. CI and the devcontainer pin `1.98.1`; `Dockerfile` uses the `rust:1.98-slim` minor-line tag. |
+| `rustc`/`cargo` version mismatch | Install Rust `1.98.1`: `rustup toolchain install 1.98.1 && rustup default 1.98.1`; in the devcontainer rebuild/reopen or check `post-create.sh`. CI and the devcontainer pin `1.98.1`; `Dockerfile` build stage pins `rust:1.98.1-slim` by digest (runtime `debian:trixie-slim` matches its Debian 13 build stage). |
 | `node`/`npm` version mismatch | Install Node `26` with npm 11 (e.g. `nvm install 26`) and re-run `npm --prefix web ci`. Restart the devcontainer if its Node feature is stale. |
 | `docker: Cannot connect to the Docker daemon` in devcontainer | Docker-in-Docker needs a privileged/nested-capable devcontainer host; check Docker feature status/rebuild the container. Host-Docker socket workaround and caveats are in `.devcontainer/README.md`. |
 | `jq`/`curl` missing | Install them (devcontainer `postCreateCommand` does this; on host use your package manager). |

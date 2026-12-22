@@ -117,7 +117,7 @@ impl World {
         self.build_gazette_issue(current_week, now_ms)
     }
 
-    /// Article / wire helper used by tests and Task 11: submits a firm report
+    /// Article / wire helper used by tests and bot hooks: submits a firm report
     /// for the current week so it appears in the next Gazette's Firm Reports.
     pub fn submit_firm_report(
         &mut self,

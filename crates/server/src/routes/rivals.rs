@@ -1,4 +1,4 @@
-//! Rivals, Rivalry Ledger, challenges and rival inbox routes (Task 9).
+//! Rivals, Rivalry Ledger, challenges and rival inbox routes.
 
 use axum::Json;
 use axum::extract::{Path, State};

@@ -130,7 +130,7 @@ pub struct WorldStatusResponse {
     pub speed: u64,
     /// Real UTC timestamp when the last session ended.
     pub session_ended_at_ms: Option<i64>,
-    /// Placeholder catch-up flag.
+    /// Whether deferred offline catch-up or restart recovery is running.
     pub catching_up: bool,
     /// Total ticks processed since world creation.
     pub ticks_processed: u64,
@@ -295,7 +295,7 @@ pub struct MeResponse {
     pub achievements: Vec<String>,
     /// Owned lockers (lock summary).
     pub lockers: Vec<LockerDto>,
-    /// Auto-file rules (placeholder for Task 6).
+    /// Ordered auto-file rules.
     pub auto_file_rules: Vec<engine::inventory::AutoFileRule>,
     /// Active lock rules.
     pub lock_rules: LockRulesDto,

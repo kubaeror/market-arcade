@@ -11,7 +11,7 @@ use crate::mib::MibSignal;
 use crate::world::World;
 
 /// Buys and activates one Armory Pass from Vault Balance ($9.99). Works for
-/// profiles and non-profile venue-account actors/bots (Task 11 hook).
+/// profiles and non-profile venue-account actors/bots.
 /// Requires a free slot (max 5 concurrent active passes).
 ///
 /// # Errors

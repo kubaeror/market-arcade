@@ -1,4 +1,4 @@
-//! Task 7 Exchange and OTC routes: partners, offer builder/preview/inbox,
+//! Exchange and OTC routes: partners, offer builder/preview/inbox,
 //! OTC desk quote/execute/history.
 
 use std::collections::BTreeMap;

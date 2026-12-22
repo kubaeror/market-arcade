@@ -1,5 +1,5 @@
 //! The single persistent game world: profiles, sessions, virtual clock,
-//! ledger, codes, contact catalogue and placeholder subsystem state.
+//! ledger, codes, contact catalogue and subsystem state.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -114,13 +114,13 @@ pub struct World {
     /// Total ticks processed since world creation.
     #[serde(default)]
     pub ticks_processed: u64,
-    /// Bot subsystem placeholder.
+    /// Bot ecosystem state.
     #[serde(default)]
     pub bots: BotsState,
-    /// Market subsystem placeholder.
+    /// Market order books, valuation/candle state and terminal history.
     #[serde(default)]
     pub market: MarketState,
-    /// VAULT730 subsystem placeholder.
+    /// VAULT730 storefront, intake, promo and house state.
     #[serde(default)]
     pub vault: VaultState,
     /// Global Tape history.
@@ -154,22 +154,22 @@ pub struct World {
     /// Finite non-profile actor accounts for secondary venues.
     #[serde(default)]
     pub venue_accounts: VenueAccountsState,
-    /// Progression placeholder.
+    /// Contacts, quests, paths, Armory and progression state.
     #[serde(default)]
     pub progression: ProgressionState,
-    /// World events placeholder.
+    /// World events, director/macro, newsroom/Gazette/wires and rival state.
     #[serde(default)]
     pub world_events: WorldEventsState,
-    /// Leagues placeholder.
+    /// Trader league seasons and memberships.
     #[serde(default)]
     pub leagues: LeaguesState,
-    /// Predictions placeholder.
+    /// Prediction markets and positions.
     #[serde(default)]
     pub predictions: PredictionsState,
-    /// Credit placeholder.
+    /// Credit / Inventory Lombard state.
     #[serde(default)]
     pub credit: CreditState,
-    /// Office placeholder.
+    /// Cosmetic office / HQ state.
     #[serde(default)]
     pub office: OfficeState,
     /// Profile-scoped trade journal annotations (tags, notes, thesis).
@@ -179,10 +179,11 @@ pub struct World {
     /// commands; persisted so retries survive restarts.
     #[serde(default)]
     pub idempotency: crate::idempotency::IdempotencyState,
-    /// Most recent Offline Report per profile (bounded, Task 11).
+    /// Most recent Offline Report per profile (bounded, latest per profile).
     #[serde(default)]
     pub offline_reports: BTreeMap<String, crate::sim::offline::OfflineReport>,
-    /// Chunked offline catch-up progress while catching up (Task 11).
+    /// Chunked offline catch-up progress while catching up (persisted for
+    /// restart resume).
     #[serde(default)]
     pub catchup_progress: Option<crate::sim::catchup::CatchupProgress>,
     /// Last tick index processed by the simulation watchlist alert hook.
@@ -192,7 +193,7 @@ pub struct World {
     /// (`instance_id:unlock_at_ms` or `stack:stack_id:unlock_at_ms`).
     #[serde(default)]
     pub trade_lock_notified: std::collections::BTreeSet<String>,
-    /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
+    /// Compact catalog metadata index (hydrated for legacy snapshots).
     /// Wrapped in `Arc` so snapshot/trial world clones share the immutable
     /// catalog metadata instead of deep-copying thousands of SKU entries.
     #[serde(default)]
@@ -255,7 +256,8 @@ impl World {
         self.profile(&session.profile_id)
     }
 
-    /// − debt).
+    /// Net worth of a profile in cents: available wallets + escrow + cached
+    /// inventory FVM + prediction value − debt.
     #[must_use]
     pub fn net_worth_cents(&self, profile_id: &str) -> Option<i64> {
         self.profile(profile_id).map(Profile::net_worth_cents)

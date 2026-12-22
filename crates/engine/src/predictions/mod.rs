@@ -1,5 +1,5 @@
 //! Vault Predictions (design §22.1): deterministic binary YES/NO markets
-//! created from Task 3 templates, integer CPMM trading in Vault Balance,
+//! created from content templates, integer CPMM trading in Vault Balance,
 //! automatic deterministic resolution and a private-free Prediction Tape.
 //! Predictions never create Global Tape prints or touch Steam Price.
 

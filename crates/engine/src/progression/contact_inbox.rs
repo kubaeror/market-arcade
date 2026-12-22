@@ -57,9 +57,9 @@ pub fn push_contact_message(
 }
 
 /// Contacts are protected world characters: they are never liquidated or
-/// removed from the network. Task 11 bot recapitalization hooks must respect
-/// this invariant and call the external-flow recap helpers instead of
-/// liquidating a contact partner.
+/// removed from the network. Bot recapitalization hooks must respect this
+/// invariant and call the external-flow recap helpers instead of liquidating
+/// a contact partner.
 #[must_use]
 pub const fn contact_is_protected(_contact: ContactId) -> bool {
     true

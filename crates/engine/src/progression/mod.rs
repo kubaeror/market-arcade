@@ -1,7 +1,7 @@
 //! Progression: contacts/trust/perks, quests, campaign, paths, jobs, Legacy
 //! and Armory Pass. All functions are pure and deterministic; the server is a
-//! thin transport and Task 11 composes [`World::on_progression_tick`] in the
-//! fixed tick order documented in [`tick`].
+//! thin transport and the simulation pipeline composes
+//! [`World::on_progression_tick`] in the fixed tick order documented in [`tick`].
 
 pub mod achievements;
 pub mod armory;

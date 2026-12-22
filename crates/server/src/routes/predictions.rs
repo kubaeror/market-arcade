@@ -1,4 +1,4 @@
-//! Task 10 Vault Predictions routes: public market list/detail/history,
+//! Vault Predictions routes: public market list/detail/history,
 //! owner positions and session-authenticated trade preview/execute.
 
 use std::collections::BTreeMap;

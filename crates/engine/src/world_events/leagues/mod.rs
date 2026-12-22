@@ -55,16 +55,16 @@ pub const fn league_score_cents(delta_net_worth_cents: i64, external_inflows_cen
 
 impl World {
     /// World helper for league net worth: includes credit liabilities through
-    /// `Profile::debt_cents` (Task 10 maintains it). Task 11 can override by
-    /// calling `league_settle_week_with_values`.
+    /// `Profile::debt_cents`. Callers can override by calling
+    /// `league_settle_week_with_values`.
     #[must_use]
     pub fn league_profile_net_worth_cents(&self, profile_id: &str) -> i64 {
         self.profile(profile_id)
             .map_or(0, super::super::profile::Profile::net_worth_cents)
     }
 
-    /// World helper for cumulative external inflows (Task 10 loan
-    /// disbursements are NOT recorded in `external_inflow_cents`, per R4).
+    /// World helper for cumulative external inflows (loan disbursements are
+    /// NOT recorded in `external_inflow_cents`, per R4).
     #[must_use]
     pub fn league_profile_external_inflows_cents(&self, profile_id: &str) -> i64 {
         self.profile(profile_id)
@@ -195,13 +195,13 @@ impl World {
         }
     }
 
-    /// Task 11 hook: records explicit league action units for a profile.
+    /// Bot hook: records explicit league action units for a profile.
     pub fn note_league_activity(&mut self, profile_id: &str, units: u64) {
         self.record_profile_action_units(profile_id, "explicit", units);
     }
 
     /// Public helper to update the current week snapshot's activity stats for
-    /// tests/Task 11 without full settlement.
+    /// tests and bots without full settlement.
     pub fn refresh_league_current_snapshot(&mut self, profile_id: &str, now_ms: i64) {
         let current_week = week_index(now_ms);
         let stale = self
@@ -424,7 +424,7 @@ impl World {
         }
     }
 
-    /// Task 11 hook: registers a Task 11 bot result for one league week.
+    /// Bot hook: registers a bot result for one league week.
     #[allow(clippy::too_many_arguments)]
     pub fn record_league_bot_week_result(
         &mut self,
@@ -452,7 +452,7 @@ impl World {
         );
     }
 
-    /// Task 11 hook: registers a public bot net worth snapshot for rankings.
+    /// Bot hook: registers a public bot net worth snapshot for rankings.
     pub fn update_league_bot_snapshot(
         &mut self,
         firm_id: &str,

@@ -13,8 +13,10 @@ under `data/` are committed in git and rebuilt into the API image, and runtime
 secrets live in Coolify environment variables (they are not in the dump).
 
 As of the expanded catalog and Trade+ content, the logical world snapshot is
-approximately **19–24 MB** (JSONB). A compressed custom-format dump is
-therefore small and fast enough for a daily schedule.
+approximately **19–24 MB** (JSONB; the release perf benchmark measured ~22.1 MB
+after 7-day catch-up, with 1-day/14-day harness snapshots around 19 MB/23–24 MB).
+A compressed custom-format dump is therefore small and fast enough for a daily
+schedule.
 
 ## Current production setup (2026-12-22)
 

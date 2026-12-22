@@ -19,7 +19,7 @@ mod tick;
 /// Maximum total fee cut in bps across stacked macro policies.
 pub const MAX_FEE_CUT_BPS: i64 = 400;
 
-/// Structured event director trigger handled by Task 11 bots.
+/// Structured event director trigger handled by simulation bots.
 #[must_use]
 pub fn fire_chance_bps_for_difficulty(world: &World) -> i64 {
     let difficulty = world
@@ -105,8 +105,8 @@ impl World {
     }
 
     /// Triggers a flash or macro event by its content template id (or by kind
-    /// when `template_id` matches a kind). Exposed for tests, quests and Task
-    /// 11 scenario hooks. Deterministic given the world seed and serial.
+    /// when `template_id` matches a kind). Exposed for tests, quests and bot
+    /// scenario hooks. Deterministic given the world seed and serial.
     ///
     /// # Errors
     ///

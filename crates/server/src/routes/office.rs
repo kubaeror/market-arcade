@@ -1,4 +1,4 @@
-//! Task 10 office/HQ routes: owner office, layout update, guestbook refresh,
+//! Office / HQ routes: owner office, layout update, guestbook refresh,
 //! visits and public office view. Cosmetic only (zero economic effects).
 
 use axum::Json;

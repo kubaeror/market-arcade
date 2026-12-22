@@ -182,7 +182,11 @@ progression, world events, leagues, predictions, credit, office, offline
 reports, catch-up progress, bounded idempotency-response cache and catalog
 index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
-anchors and content-derived definitions.
+anchors and content-derived definitions. At current catalog/content scale a
+serialized snapshot is ~19–24 MB JSONB (1-day harness ~19 MB, 14-day harness
+~23–24 MB, release perf benchmark ~22 MB after 7-day catch-up); bounded
+histories keep it below the `<32 MB` snapshot test guard (see
+[`docs/BALANCE.md`](BALANCE.md)).
 
 ### Snapshot schema versioning and migrations
 
@@ -707,36 +711,37 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 
 - **R1 (§0.3)**: Modular monolith — one `api` container hosts Axum plus the
   in-process engine behind a Tokio mutex; `engine` remains a pure crate with no
-  HTTP/DB dependencies so a later process split is mechanical. PostgreSQL 18
+  HTTP/DB dependencies so deployment layers stay separable. PostgreSQL 18
   JSONB snapshot + single service (no TimescaleDB/Valkey). REST + SSE instead of
   WebSocket. Curated catalog (550 base items across 16 categories, 4 108 SKUs, 29
   containers) with cached WebP images.
-- **R2**: Task 5 owns inventory instance/stack primitives, escrow and locks;
-  Task 6 extends with lockers/containers/trade-up/stickers/provenance without
-  breaking contracts.
-- **R3**: Contact trust gating reads world contacts state/config thresholds
-  (Tasks 6/7 helper; Task 8 full semantics); tests may prime direct state.
+- **R2**: Inventory instance/stack primitives, escrow and locks live in the
+  shared inventory layer; locker/container/trade-up/sticker/provenance systems
+  extend it without breaking contracts.
+- **R3**: Contact trust gating reads world contacts state/config thresholds;
+  all contacts are full progression entities; tests may prime direct state.
 - **R4**: Net Worth and League Score include credit liabilities; loan
-  disbursement is internal (not external inflow); Task 9 league hooks accept
-  final net worth; Task 11 runs the integration tests.
-- **R5**: Task 16 may add minimal Journal/Screener endpoints with tests/docs;
-  no economic rules client-side.
+  disbursement is internal (not external inflow); league settlement accepts
+  final net worth and integration tests cover it.
+- **R5**: Trade Journal/Screener endpoints have minimal profile-scoped
+  persistence with tests/docs; no economic rules run client-side.
 - **R6**: Controller owns pushes, Coolify deployment and final verification;
-  Task 18 finalized production manifests (`compose.coolify.yaml`), docs
-  (`docs/DEPLOY.md`) and smoke (`scripts/post-deploy-smoke.sh`).
+  production manifests (`compose.coolify.yaml` and split Coolify resources),
+  docs (`docs/DEPLOY.md`) and smoke (`scripts/post-deploy-smoke.sh`) are kept in
+  sync.
 - **R7**: 5 extra quest objective kinds (`place_orders`, `read_article`,
   `witness_event`, `complete_quests`, `acquire_item`) accepted; all 29 kinds
   are implemented/validated.
-- **R8**: Watchlist state/endpoints owned by Task 6, consumed by UI/alerts.
-- **R9**: QuietLeak record + RumorSignal/LeakSignal hook is the leak output
-  until Task 9 wires newsroom rendering (now consumed).
-- **R10**: Task 8 active world-event-kinds hook is populated by Task 9 event
-  director for quest `event_kinds` filters.
+- **R8**: Watchlist state/endpoints are server-owned and consumed by UI/alerts.
+- **R9**: QuietLeak record + RumorSignal/LeakSignal hook is the leak output and
+  is consumed by the newsroom/wires (R9).
+- **R10**: Active world-event-kinds hook is populated by the event director for
+  quest `event_kinds` filters.
 - **R11**: Performance targets measured in release mode and documented;
-  vault tick orchestration preserves Task 6 per-tick semantics (no silent
+  vault tick orchestration preserves per-tick meta/intake semantics (no silent
   throttling). See `docs/BALANCE.md`.
-- **R12**: Bot actors are unified with Task 7 seeded partner/venue accounts so
-  hooks and bot wallets/inventory share finite-capital state.
+- **R12**: Bot actors are unified with seeded partner/venue accounts so hooks
+  and bot wallets/inventory share finite-capital state.
 - **R13**: Prediction resolver targets are snapshotted at market creation and
   settled against the snapshot plus real simulation `RegimeState` / house-backed
   solvency; no look-ahead or virtual bankroll.
@@ -844,9 +849,9 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - Rust tests live next to modules (`#[cfg(test)]`) and in crate integration
   suites: `crates/engine/tests/*` (per-system flows, invariants, riskless-loop
   and simulation checks), `crates/server/tests/*` (HTTP integration per domain,
-  operator/persistence/SSE, Task 12 journeys, docs route inventory, ignored
-  release perf benchmark) and `crates/persistence/tests`.
-- Task 12 integration evidence: five HTTP journey suites
+  operator/persistence/SSE, full journeys, docs route/error/env parity checks,
+  ignored release perf benchmark) and `crates/persistence/tests`.
+- Integration evidence: five HTTP journey suites
   (`api_journey_core.rs`, `api_journey_inventory_items.rs`,
   `api_journey_venues.rs`, `api_journey_progression_world.rs`,
   `api_journey_special.rs`) exercise the complete flow from

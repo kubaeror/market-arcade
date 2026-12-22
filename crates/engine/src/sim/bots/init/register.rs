@@ -34,8 +34,8 @@ impl World {
         let goods_budget = mul_div_sat(total_capital, goods_pct, 10_000).max(0);
         let mut focus = self.bot_focus_skus(&actor_id, &seed.home_categories, &seed.archetype);
         let goods_basis = if shared_seeded_actor {
-            // Reuse the Task 7 seeded venue actor's inventory and account
-            // (R12). Merge its SKUs into focus and count inventory basis
+            // Reuse the seeded venue actor's inventory and account (R12).
+            // Merge its SKUs into focus and count inventory basis
             // against finite capital without re-seeding duplicate stock.
             let mut existing_skus: Vec<String> = self
                 .inventory

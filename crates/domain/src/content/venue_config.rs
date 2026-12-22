@@ -1,5 +1,5 @@
-//! Task 7 secondary-venue configuration sections: fees, Quiet Desk and Lot
-//! House anchors. Every field has a serde default matching the committed
+//! Secondary-venue configuration sections: fees, Quiet Desk and Lot House
+//! anchors. Every field has a serde default matching the committed
 //! `data/content/config.json` so older snapshots and fixtures keep working.
 
 use serde::{Deserialize, Serialize};

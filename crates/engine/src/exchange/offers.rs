@@ -391,7 +391,8 @@ impl crate::world::World {
     }
 
     /// Creates an incoming offer from a contact/bot partner to `profile_id`
-    /// for Task 11 hooks. Partner valuation/decision is still deterministic.
+    /// for counterparty/bot event hooks. Partner valuation/decision is still
+    /// deterministic.
     ///
     /// # Errors
     ///

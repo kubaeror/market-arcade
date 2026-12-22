@@ -1,10 +1,10 @@
 //! Runtime view of the content data pack under `data/content/`.
 //!
 //! Parsers decode the six JSON documents supplied by the caller (never
-//! touching the filesystem). Typed models exist for the parts Task 4 consumes
-//! (config anchors, contacts, titles); the full documents stay available as
-//! raw [`serde_json::Value`] in [`ContentBundle::raw`] so later tasks can add
-//! typed sections without re-reading files.
+//! touching the filesystem). Typed models cover config anchors, contacts,
+//! titles, quests, events, office and firms; the full documents stay available
+//! as raw [`serde_json::Value`] in [`ContentBundle::raw`] so new typed
+//! sections can be added without re-reading files.
 
 pub mod config;
 pub mod contacts;
@@ -97,13 +97,13 @@ pub struct ContentCounts {
 /// Loaded content data pack.
 #[derive(Debug, Clone)]
 pub struct ContentBundle {
-    /// Typed config anchors used by Task 4.
+    /// Typed config anchors.
     pub config: GameConfig,
     /// Typed contacts.
     pub contacts: Vec<Contact>,
     /// Title/achievement definitions.
     pub titles: Vec<Title>,
-    /// Typed quests, paths, flags and campaign metadata (Task 8).
+    /// Typed quests, paths, flags and campaign metadata.
     pub quests: QuestsDoc,
     /// Content schema version (shared envelope).
     pub schema_version: u32,

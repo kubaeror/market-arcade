@@ -1,5 +1,5 @@
-//! Task 6 `provenance` config section: eligibility, premium caps and
-//! curator certification fee/cap anchors.
+//! `provenance` config section: eligibility, premium caps and curator
+//! certification fee/cap anchors.
 
 use std::collections::BTreeMap;
 

@@ -1,10 +1,10 @@
 //! Typed progression events emitted by game systems and consumed by active
 //! quest objectives, lifetime stats, contact unlocks and achievements.
 //!
-//! Existing systems emit signals at settlement points; Task 9/10/11 systems
-//! can call the public `record_*` helpers for events (articles, witnessed
-//! world events, predictions, credit repayments, league joins). Events never
-//! mutate money or items by themselves; they only advance progression.
+//! Game systems call the public `record_*` helpers for events (articles,
+//! witnessed world events, predictions, credit repayments, league joins).
+//! Events never mutate money or items by themselves; they only advance
+//! progression.
 
 use domain::enums::ObjectiveKind;
 use serde::{Deserialize, Serialize};
@@ -171,8 +171,8 @@ impl ProgressEvent {
 }
 
 impl World {
-    /// Sets the current active world/flash/macro event kinds (Task 9 event
-    /// director hook). Replaces the previous set; `&[]` clears all. Kinds are
+    /// Sets the current active world/flash/macro event kinds (event director
+    /// hook). Replaces the previous set; `&[]` clears all. Kinds are
     /// trimmed/deduplicated and sorted deterministically.
     pub fn set_active_event_kinds(&mut self, kinds: &[String]) {
         let mut next: Vec<String> = kinds
@@ -316,8 +316,8 @@ impl World {
         achievements::evaluate_achievements(self, profile_id, at_ms);
     }
 
-    /// Records a newsroom/Gazette article read (Task 9 calls this; also used
-    /// by onboarding). `channel` must be a content news channel key.
+    /// Records a newsroom/Gazette article read (also used by onboarding).
+    /// `channel` must be a content news channel key.
     pub fn record_article_read(&mut self, profile_id: &str, channel: &str, rumor: bool) {
         let mut event = ProgressEvent::new(ObjectiveKind::ReadArticle, 1);
         event.article_channel = Some(channel.to_string());
@@ -327,7 +327,8 @@ impl World {
     }
 
     /// Records that a profile witnessed an active world event of `kind`
-    /// (Task 9/11 call this when a scheduled/flash/macro event is active).
+    /// (called by event-driven systems when a scheduled/flash/macro event is
+    /// active).
     pub fn record_event_witness(&mut self, profile_id: &str, event_kind: &str) {
         let mut event = ProgressEvent::new(ObjectiveKind::WitnessEvent, 1);
         event.event_kind = Some(event_kind.to_string());
@@ -335,21 +336,21 @@ impl World {
         self.revision = self.revision.saturating_add(1);
     }
 
-    /// Records a prediction market trade (Task 10 calls this).
+    /// Records a prediction market trade.
     pub fn record_prediction_trade(&mut self, profile_id: &str, qty: u64) {
         let event = ProgressEvent::new(ObjectiveKind::PredictionTrade, qty.max(1));
         self.record_progress_event(profile_id, event);
         self.revision = self.revision.saturating_add(1);
     }
 
-    /// Records a credit repayment (Task 10 calls this).
+    /// Records a credit repayment.
     pub fn record_credit_repay(&mut self, profile_id: &str, qty: u64) {
         let event = ProgressEvent::new(ObjectiveKind::CreditRepay, qty.max(1));
         self.record_progress_event(profile_id, event);
         self.revision = self.revision.saturating_add(1);
     }
 
-    /// Records that a profile joined a league (Task 9 calls this).
+    /// Records that a profile joined a league.
     pub fn record_league_join(&mut self, profile_id: &str) {
         let event = ProgressEvent::new(ObjectiveKind::LeagueJoin, 1);
         self.record_progress_event(profile_id, event);

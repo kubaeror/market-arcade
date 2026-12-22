@@ -1,4 +1,4 @@
-//! Task 10 Credit / Inventory Lombard routes: summary, limit, loan, rates,
+//! Credit / Inventory Lombard routes: summary, limit, loan, rates,
 //! collateral, preview, borrow, repay, collateral add/remove and history.
 
 use axum::Json;

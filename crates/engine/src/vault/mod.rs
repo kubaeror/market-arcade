@@ -1,4 +1,4 @@
-//! VAULT730 storefront subsystem (Task 6): retail/trade-desk/house books,
+//! VAULT730 storefront subsystem: retail/trade-desk/house books,
 //! dynamic pricing, intake/flood/meta, promos, checkout, buyback and tick
 //! hooks.
 

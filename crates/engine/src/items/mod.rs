@@ -1,5 +1,5 @@
-//! Item systems (Task 6): Container Bay openings, Trade-Up contracts, sticker
-//! craft and provenance/certification.
+//! Item systems: Container Bay openings, Trade-Up contracts, sticker craft
+//! and provenance/certification.
 
 pub mod containers;
 pub mod provenance;

@@ -1,4 +1,4 @@
-//! Task 6 item routes: Container Bay preview/open, Trade-Up preview/execute,
+//! Item routes: Container Bay preview/open, Trade-Up preview/execute,
 //! sticker craft preview/apply, public pedigree and curator certification.
 
 use axum::Json;

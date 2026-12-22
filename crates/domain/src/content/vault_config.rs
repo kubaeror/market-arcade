@@ -1,7 +1,7 @@
-//! Task 6 vault configuration: VAULT730 pricing, intake and house anchors,
-//! plus re-exports of the promo and boom sections. Every field has a serde
-//! default matching the committed `data/content/config.json` so legacy
-//! snapshots and fixtures keep working.
+//! Vault configuration: VAULT730 pricing, intake and house anchors, plus
+//! re-exports of the promo and boom sections. Every field has a serde default
+//! matching the committed `data/content/config.json` so legacy snapshots and
+//! fixtures keep working.
 
 use std::collections::BTreeMap;
 

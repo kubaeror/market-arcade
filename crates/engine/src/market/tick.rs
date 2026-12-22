@@ -186,7 +186,8 @@ impl crate::world::World {
         Ok(reference)
     }
 
-    /// Optional Vault quote hook (Task 6 sets a mid quote; default absent).
+    /// Optional Vault quote hook (set to a mid quote when active; default
+    /// absent).
     ///
     /// # Errors
     ///

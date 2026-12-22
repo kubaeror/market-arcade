@@ -277,7 +277,7 @@ impl crate::world::World {
     }
 
     /// Creates a Wanted ad posted by a contact/bot actor, escrowing Vault
-    /// funds from its finite venue account (Task 11 hook).
+    /// funds from its finite venue account (bot/actor hook).
     ///
     /// # Errors
     ///

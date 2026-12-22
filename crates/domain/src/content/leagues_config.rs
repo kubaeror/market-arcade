@@ -1,8 +1,8 @@
-//! `leagues` configuration section (Task 9).
+//! `leagues` configuration section.
 
 use serde::{Deserialize, Serialize};
 
-/// `leagues` section (Task 9).
+/// `leagues` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaguesConfig {
     /// Weeks in one season (8).
