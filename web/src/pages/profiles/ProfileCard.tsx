@@ -81,7 +81,7 @@ export function ProfileCard({
       </dl>
 
       <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="num truncate text-[10px] text-text3">
+        <span className="num truncate text-[10px] text-text3" data-testid="profile-created">
           Created {formatDateTime(profile.created_at_ms)}
         </span>
         <Button

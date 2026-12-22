@@ -115,7 +115,7 @@ export function QuotaSummaryLine({
       {quota.mina_bonus_bps > 0 && (
         <Badge tone="lavender">Mina priority +{(quota.mina_bonus_bps / 100).toFixed(0)}%</Badge>
       )}
-      <span className="num ml-auto inline-flex items-center gap-1 text-text3">
+      <span className="num ml-auto inline-flex items-center gap-1 text-text3" data-testid="countdown">
         <Timer className="size-3" aria-hidden />
         {resetTarget != null && resetTarget > worldTimeMs
           ? `Resets in ${formatCountdown(resetTarget - worldTimeMs)}`

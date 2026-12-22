@@ -284,10 +284,13 @@ make perf
 npm --prefix web run test:coverage
 npm --prefix web run build && npm --prefix web run bundle:check   # or: make bundle-check
 
-# Frontend E2E (Playwright Chromium against an isolated in-memory API with TEST_HELPERS=1)
-cd web && npx playwright install chromium   # first run only
+# Frontend E2E (Playwright Chromium incl. visual snapshots; isolated in-memory API)
+cd web && npx playwright install --with-deps chromium firefox webkit   # first run only
 npm run e2e
-npm run e2e:ui                              # interactive mode (optional)
+npm run e2e:visual
+npm run e2e:visual:update                    # intentional UI baseline changes only
+npm run e2e:matrix                           # Chromium/Firefox/WebKit smoke
+npm run e2e:ui                               # interactive mode (optional)
 
 # Compose checks
 docker compose config -q
@@ -306,8 +309,8 @@ Task 12 integration evidence lives in `crates/server/tests`:
 prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
 tests, `validate`, `validate-content`, `gen-content` determinism diff, the
 short harness, web typecheck/Vitest/coverage/lint/build/bundle budget,
-Playwright E2E (Chromium, axe + responsive) and `docker compose config -q`
-for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
+Playwright E2E (Chromium incl. visual snapshots, axe + responsive, plus
+Firefox/WebKit smoke matrix) and `docker compose config -q` for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
 and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
 `ghcr.io/<owner>/<repo>-{api,web,db}` on `main`, `v*` tags and
 `workflow_dispatch`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for

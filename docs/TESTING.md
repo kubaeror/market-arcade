@@ -13,7 +13,7 @@ and how to run/update them locally. For dependency/action pins see
 | PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
 | `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
 | Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
-| Playwright E2E (Chromium, axe, responsive) | `ci.yml` → `e2e` | same | Serial deterministic stack; HTML report on failure |
+| Playwright E2E (Chromium, axe, responsive), **visual snapshots**, **Firefox/WebKit smoke matrix** | `ci.yml` → `e2e` | same | Serial deterministic stack; baselines in `web/e2e/__screenshots__/`; report + diffs uploaded on failure |
 | Compose config validation (local + production) | `ci.yml` → `compose` | same | Dummy env values only |
 | Container image builds/scans | `images.yml` | PR, push `main`/`v*`, dispatch | Trivy HIGH/CRITICAL gate; GHCR push on non-PR |
 | Nightly long tests, release benchmarks, long harness | `nightly.yml` | Daily `03:17 UTC` + dispatch | Logs uploaded as artifacts |
@@ -46,10 +46,11 @@ Jobs:
   difficulty), step timeout 35 minutes, log artifact
   `nightly-harness-long-logs` (14-day retention).
 
-**Web E2E repeat is intentionally not duplicated nightly.** PR CI already runs
-the full Chromium E2E suite on every change; a nightly repeat-each run would
-only add cost without new coverage. When investigating E2E flakiness manually,
-use:
+**Web E2E, visual snapshots and the browser matrix are intentionally not
+duplicated nightly.** PR CI already runs the full Chromium E2E suite (including
+visual snapshots) and the Firefox/WebKit smoke matrix on every change; a
+nightly repeat would only add cost without new coverage. When investigating E2E
+flakiness manually, use:
 
 ```sh
 npm --prefix web run e2e -- --repeat-each=2
@@ -131,6 +132,92 @@ same change.
 Chunk filenames are content-hashed, so the script identifies entries from
 `index.html` rather than hard-coding names.
 
+## Playwright visual regression snapshots
+
+Spec: `web/e2e/09-visual.spec.ts`; baselines are committed under
+`web/e2e/__screenshots__/chromium/` (custom `snapshotPathTemplate` in
+`web/playwright.config.ts`). The suite captures 14 screenshots: seven views at
+desktop (`1440×900`) and mobile (`390×844`) widths.
+
+| View | Test data / snapshot prefix |
+| --- | --- |
+| Landing profile picker (`#profiles` section) | two deterministic profiles, no active session (`profiles-picker-{desktop,mobile}.png`) |
+| Market catalog | seeded world `730`, fixed funds/items (`market-catalog-*`) |
+| Market detail | `sticker-34_stack` detail with order ticket (`market-detail-*`) |
+| VAULT730 storefront | seeded catalog/promos (`vault-*`) |
+| Inventory | deterministic banana stack + cost basis (`inventory-*`) |
+| Trade workspace | seeded trade desk + deterministic inventory (`trade-*`) |
+| Public office showcase | deterministic `Visual Trader` profile (`public-office-showcase-*`) |
+
+Determinism rules in the spec:
+
+- `reducedMotion: 'reduce'` plus Playwright `animations: 'disabled'`,
+  `caret: 'hide'`, `scale: 'css'` and `web/e2e/visual.css` (hides scrollbars and
+  carets during capture).
+- `page.clock.setFixedTime(...)` freezes `Date.now` while timers keep running.
+- Each visual test resets the in-memory E2E world via
+  `POST /api/operator/world/reset` (`{"confirm":"RESET","seed":730}`) so
+  screenshots do not depend on earlier specs' mutations or spec order.
+- `waitForRouteReady` + explicit waits for fonts, viewport images and two
+  animation frames; no fixed sleeps.
+- Dynamic regions are masked: `[data-testid="countdown"]` (ticker, campaigns,
+  promos, intake quota, quests), `[data-testid="quest-tracker"]`,
+  `[data-testid="profile-created"]` (server wall-clock timestamps) and
+  `[aria-label^="Trade locked"]`. Ticker/pulse prices, balances and price
+  flashes remain unmasked so seeded-world UI regressions are visible; the
+  seeded world does not cross a market tick boundary during capture.
+
+**Baseline update policy:** intentional UI changes must regenerate baselines in
+the same PR with:
+
+```sh
+npm --prefix web run e2e:visual:update
+```
+
+Inspect the resulting PNG diffs before committing/requesting review; a reviewer
+must be able to explain every changed snapshot. Never update baselines just to
+silence an unexpected diff. Add new tests with both desktop and mobile
+snapshots. Baselines are tied to the Linux Chromium build pinned by
+`web/package-lock.json` (`@playwright/test` 1.66.1 / Chromium 1260) and to the
+bundled Inter font; Firefox/WebKit and non-Linux hosts do not use these
+baselines, and a Playwright/Chromium or font upgrade that changes rasterization
+should update baselines in the same dependency PR with a note. On failure CI
+uploads `web/playwright-report` and `web/test-results` as artifact
+`playwright-report` (actual/expected/diff PNGs + traces); runtime locally is
+~55 s for the 7 visual tests.
+
+Local mismatch verification can be done by temporarily copying a different
+PNG over a baseline (expect `toHaveScreenshot` to fail with a diff) and then
+restoring it.
+
+## Playwright browser matrix smoke
+
+`web/e2e/matrix-smoke.spec.ts` is a small cross-engine subset (two tests, ~6
+test runs across three projects) that runs on Chromium, Firefox and WebKit:
+
+- Profile onboarding dismissal, market search/catalog card, item detail order
+  ticket, plus axe WCAG A/AA critical/serious scan on the detail page.
+- VAULT730/inventory/trade/public office render checks with seeded items and
+  mobile navigation drawer at `390×844`.
+
+Projects are defined in `web/playwright.config.ts`: `chromium` runs the full
+suite, while `firefox` and `webkit` are restricted via `testMatch` to
+`matrix-smoke.spec.ts`. Smoke tests share the same isolated in-memory API +
+Vite stack and deterministic helpers as Chromium E2E.
+
+```sh
+# First run: install all three browsers (Linux apt deps may need sudo):
+cd web && npx playwright install --with-deps chromium firefox webkit
+npm run e2e:matrix        # Chromium + Firefox + WebKit (2 tests each)
+```
+
+CI's existing `e2e` job installs all three browsers (same pinned Playwright
+version) and runs `npm run e2e:matrix` after the Chromium suite. Verified
+locally on 2026-12-22: 6/6 passed in ~2.3 min. The matrix deliberately stays a
+smoke subset (no visual snapshots or full journeys on every engine) to keep PR
+runtime bounded; full Chromium journeys and visual snapshots remain the primary
+UI gate.
+
 ## Rust coverage — deferred (with next step)
 
 `cargo llvm-cov` coverage is **not** enabled yet. Reasons:
@@ -156,11 +243,9 @@ Measured next step (after the nightly workflow has run green for a few days):
 
 ## What remains manual / follow-ups
 
-- **Visual regression screenshots:** not part of this gate subset; track
-  deterministic screenshot baselines (reduced-motion, fixed viewports) as a
-  separate Playwright project/script.
-- **Browser matrix:** E2E currently runs Chromium only; add a WebKit/Firefox
-  smoke project (or manual release check) separately.
+- **Visual baseline portability:** committed screenshots target the pinned
+  Linux Chromium build only; do not regenerate them on macOS/Windows (use CI
+  or Docker/Linux) and refresh them only for reviewed intentional UI changes.
 - **Core Web Vitals / Lighthouse:** the bundle-size budget is the automated
   performance gate; Lighthouse runs remain manual/periodic until a dedicated
   job is added.
@@ -182,6 +267,13 @@ npm --prefix web run test:coverage
 npm --prefix web run build
 npm --prefix web run bundle:check
 make bundle-check
+
+# Playwright E2E (Chromium suite incl. visual snapshots; first run install browsers)
+# Matrix needs firefox + webkit too: npx playwright install --with-deps chromium firefox webkit
+npm --prefix web run e2e
+npm --prefix web run e2e:visual
+npm --prefix web run e2e:visual:update    # intentional UI changes only
+npm --prefix web run e2e:matrix           # Chromium + Firefox + WebKit smoke
 
 # Nightly-style long checks (release, slow)
 cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture
