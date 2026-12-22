@@ -46,13 +46,18 @@ crates.io API on 2026-12-21.
 | `rand_chacha` (domain) | `0.10.1` | `0.10.1` | `0.10.1` | up to date |
 | `sha2` (importer/server) | `0.11.3` | `0.11.3` (plus `0.10.9` via sqlx) | `0.11.3` | up to date |
 | `time` (importer) | `0.3.55` | `0.3.55` | `0.3.55` | up to date |
-| `ureq` (importer) | `3.6.0` | `3.6.0` | `3.6.0` | up to date |
+| `ureq` (importer, `brotli` feature) | `3.6.0` | `3.6.0` | `3.6.0` | up to date |
 | `async-trait` (persistence/server dev) | `0.1.92` | `0.1.92` | `0.1.92` | up to date |
 | `hmac` (server) | `0.13.0` | `0.13.0` | `0.13.0` | up to date |
 | `base64` (server) | `0.23.1` | `0.23.1` | `0.23.1` | up to date |
 | `subtle` (server) | `2.6.1` | `2.6.1` | `2.6.1` | up to date |
 | `futures-util` (server) | `0.3` | `0.3.34` | `0.3.34` | up to date |
 | `tokio-stream` (server) | `0.1` | `0.1.19` | `0.1.19` | up to date |
+
+The `brotli` feature on `ureq` (importer only, used by `import-pricebook`)
+pulls the transitive `brotli-decompressor` `5.0.3`, `alloc-no-stdlib`
+`2.0.4` and `alloc-stdlib` `0.2.4` crates. The feature is required for the
+Skinport public API's Brotli-encoded responses (see `docs/PRICEBOOK.md`).
 
 `generic-array` (`0.14.7`, latest `0.14.9`) and `matchit` (`0.8.4`, latest
 `0.8.6`) remain at their locked versions because upstream crates pin them

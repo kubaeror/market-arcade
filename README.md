@@ -272,6 +272,14 @@ cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data
 make gen-content-check          # regenerates and asserts no diff in data/content
 
+# Offline PriceBook (schema/importer/validator; see docs/PRICEBOOK.md)
+cargo run -p importer -- import-pricebook --data-dir data \
+  --source-dir crates/importer/tests/fixtures/pricebook \
+  --fetched-at 2026-12-22T00:00:00Z
+cargo run -p importer -- validate-pricebook --data-dir data
+# Network refresh (Skinport public API, 8 req/5 min shared, cached 5 min):
+# cargo run -p importer -- import-pricebook --data-dir data --refresh
+
 # Headless balance harness (no HTTP): scripted profiles + bots, metrics, invariants
 make harness                    # short CI suite: 1 game day per difficulty
 make harness-long               # release: 2 simulated weeks per difficulty
@@ -356,14 +364,14 @@ values in Coolify, never in git.
 ## Repository layout
 
 ```
-crates/domain        Pure types, JSON parsing, catalog/content schemas (zero I/O)
+crates/domain        Pure types, JSON parsing, catalog/content/pricebook schemas (zero I/O)
 crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
 crates/persistence   Postgres snapshot store, migrations, in-memory store
 crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CLI, test helpers
-crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
+crates/importer      Catalog/content/PriceBook CLI: import-catalog, import-pricebook, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
-data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, TESTING.md
+data/                Committed catalog.json + images/ + content/ JSON (pricebook.json generated offline)
+docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, PRICEBOOK.md, TESTING.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
@@ -402,10 +410,16 @@ Coolify deployment.
   **MIT license**. The committed `data/catalog.json` records the source file
   list, snapshot SHA-256 and generation timestamp; `data/images/` caches the
   original item images and an original VAULT730 SVG placeholder.
+- Offline PriceBook snapshots use the public **Skinport API**
+  (<https://skinport.com>, see [`docs/PRICEBOOK.md`](docs/PRICEBOOK.md)).
+  Market data remains subject to Skinport's terms and attribution
+  requirements; the snapshot is an offline reference (live prices only when
+  `quantity > 0`, never a live quote) and is fetched only by the importer CLI,
+  never by runtime servers.
 - “Steam Price” is VAULT730's *simulated* reference price — not the Steam
   Community Market price. All prices, balances and odds in the game are
   simulated integers computed by the engine. Seed prices are deterministic
   heuristics documented in `docs/CATALOG.md`, not live market data. Runtime
-  servers load the committed JSON and images locally and never call external
-  item or price APIs.
+  servers load committed JSON and images locally and never call external item
+  or price APIs.
 - Original branding, logo, typography, copy and component design.

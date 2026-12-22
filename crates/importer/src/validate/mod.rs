@@ -8,6 +8,12 @@ mod commerce;
 mod drop_tables;
 mod items;
 mod media;
+mod pricebook;
+
+pub use pricebook::{
+    PriceBookValidationSummary, load_pricebook_file, validate_pricebook, validate_pricebook_dir,
+    validate_pricebook_file,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

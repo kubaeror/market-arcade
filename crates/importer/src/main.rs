@@ -9,7 +9,10 @@ use clap::{Args, Parser, Subcommand};
 
 use importer::fetch::DEFAULT_SOURCE_BASE_URL;
 use importer::import::{ImportOptions, run_import};
-use importer::validate::validate_data_dir;
+use importer::pricebook::{PriceBookImportOptions, import_pricebook};
+use importer::validate::{
+    PriceBookValidationSummary, validate_data_dir, validate_pricebook_dir, validate_pricebook_file,
+};
 
 /// CLI entry point for VAULT730 data tooling.
 #[derive(Debug, Parser)]
@@ -34,6 +37,10 @@ enum Command {
     GenContent(GenContentArgs),
     /// Validate data/catalog.json and data/content/*.json against all content invariants
     ValidateContent(ValidateContentArgs),
+    /// Import the offline Skinport `PriceBook` snapshot into data/pricebook.json
+    ImportPricebook(ImportPricebookArgs),
+    /// Validate data/pricebook.json against all `PriceBook` invariants
+    ValidatePricebook(ValidatePricebookArgs),
     /// Run the headless balance harness (scripted profiles + bots, metrics)
     Harness(HarnessArgs),
 }
@@ -94,6 +101,38 @@ struct ValidateContentArgs {
 }
 
 #[derive(Debug, Args)]
+struct ImportPricebookArgs {
+    /// Data directory used for default output and the `.cache/skinport` cache
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Output path (defaults to <data-dir>/pricebook.json)
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// Read `items.json` and `sales_history.json` from this local directory (no network)
+    #[arg(long)]
+    source_dir: Option<PathBuf>,
+    /// Re-download both endpoints even when a fresh cache entry exists
+    #[arg(long)]
+    refresh: bool,
+    /// Currency to request (only USD is supported)
+    #[arg(long, default_value = "USD")]
+    currency: String,
+    /// Explicit RFC 3339 UTC fetch timestamp for reproducible output (defaults to now)
+    #[arg(long)]
+    fetched_at: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct ValidatePricebookArgs {
+    /// Data directory containing pricebook.json (unless --input is given)
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Explicit pricebook JSON path
+    #[arg(long)]
+    input: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
 struct HarnessArgs {
     /// Data directory containing catalog.json and content/
     #[arg(long, default_value = "data")]
@@ -120,8 +159,51 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Validate(args) => run_validate_command(&args),
         Command::GenContent(args) => run_gen_content_command(&args),
         Command::ValidateContent(args) => run_validate_content_command(&args),
+        Command::ImportPricebook(args) => run_import_pricebook_command(&args),
+        Command::ValidatePricebook(args) => run_validate_pricebook_command(&args),
         Command::Harness(args) => run_harness_command(&args),
     }
+}
+
+fn print_pricebook_summary(label: &str, summary: &PriceBookValidationSummary) {
+    println!(
+        "{label}: {} entries ({} live, {} suggested-only, {} unavailable, {} illiquid), history: {} entries, fetched_at: {}, snapshot_sha256: {}",
+        summary.total_entries,
+        summary.live_listing,
+        summary.suggested_only,
+        summary.unavailable,
+        summary.illiquid_entries,
+        summary.with_history,
+        summary.fetched_at,
+        summary.snapshot_sha256
+    );
+}
+
+fn run_import_pricebook_command(args: &ImportPricebookArgs) -> anyhow::Result<()> {
+    let output = args
+        .output
+        .clone()
+        .unwrap_or_else(|| args.data_dir.join("pricebook.json"));
+    let summary = import_pricebook(&PriceBookImportOptions {
+        data_dir: args.data_dir.clone(),
+        output: output.clone(),
+        source_dir: args.source_dir.clone(),
+        refresh: args.refresh,
+        currency: args.currency.clone(),
+        fetched_at: args.fetched_at.clone(),
+    })?;
+    print_pricebook_summary("pricebook imported", &summary.validation);
+    println!("output: {}", summary.output.display());
+    Ok(())
+}
+
+fn run_validate_pricebook_command(args: &ValidatePricebookArgs) -> anyhow::Result<()> {
+    let summary = match &args.input {
+        Some(path) => validate_pricebook_file(path)?,
+        None => validate_pricebook_dir(&args.data_dir)?,
+    };
+    print_pricebook_summary("pricebook valid", &summary);
+    Ok(())
 }
 
 fn run_harness_command(args: &HarnessArgs) -> anyhow::Result<()> {
@@ -196,6 +278,11 @@ fn run_validate_command(args: &ValidateArgs) -> anyhow::Result<()> {
     println!("container kinds:");
     for (kind, count) in &summary.container_kinds {
         println!("  {kind}: {count}");
+    }
+    let pricebook_path = args.data_dir.join("pricebook.json");
+    if pricebook_path.is_file() {
+        let summary = validate_pricebook_file(&pricebook_path)?;
+        print_pricebook_summary("pricebook valid", &summary);
     }
     Ok(())
 }

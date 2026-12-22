@@ -15,7 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
-ureq = "3.6.0"
+ureq = { version = "3.6.0", features = ["brotli"] }
 
 [[bin]]
 name = "vault730-importer"

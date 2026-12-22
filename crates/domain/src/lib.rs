@@ -13,6 +13,7 @@ pub mod content;
 pub mod enums;
 pub mod error;
 pub mod money;
+pub mod pricebook;
 pub mod rng;
 
 pub use enums::{

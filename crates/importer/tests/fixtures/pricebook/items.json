@@ -1,0 +1,74 @@
+[
+  {
+    "market_hash_name": "Sticker | Banana",
+    "version": null,
+    "currency": "USD",
+    "suggested_price": null,
+    "min_price": 0.02,
+    "max_price": 0.05,
+    "mean_price": 0.03,
+    "median_price": 0.03,
+    "quantity": 7,
+    "updated_at": 1700000000
+  },
+  {
+    "market_hash_name": "Glock-18 | Gamma Doppler (Factory New)",
+    "version": "Sapphire",
+    "currency": "USD",
+    "suggested_price": 1100.0,
+    "min_price": null,
+    "max_price": null,
+    "mean_price": null,
+    "median_price": null,
+    "quantity": 0,
+    "updated_at": 1700000000
+  },
+  {
+    "market_hash_name": "Souvenir AK-47 | Blue Laminate (Factory New)",
+    "version": null,
+    "currency": "USD",
+    "suggested_price": null,
+    "min_price": null,
+    "max_price": null,
+    "mean_price": null,
+    "median_price": null,
+    "quantity": 0,
+    "updated_at": 1700000000
+  },
+  {
+    "market_hash_name": "Glock-18 | Gamma Doppler (Factory New)",
+    "version": "Ruby",
+    "currency": "USD",
+    "suggested_price": 700,
+    "min_price": 650.0,
+    "max_price": 900.0,
+    "mean_price": 720.0,
+    "median_price": 700.0,
+    "quantity": 2,
+    "updated_at": 1700000000
+  },
+  {
+    "market_hash_name": "MAC-10 | Gold Brick (Well-Worn)",
+    "version": null,
+    "currency": "USD",
+    "suggested_price": 17.42,
+    "min_price": null,
+    "max_price": null,
+    "mean_price": null,
+    "median_price": null,
+    "quantity": 0,
+    "updated_at": 1700000000
+  },
+  {
+    "market_hash_name": "AK-47 | Redline (Field-Tested)",
+    "version": null,
+    "currency": "USD",
+    "suggested_price": 20,
+    "min_price": 18.5,
+    "max_price": 35,
+    "mean_price": 22.75,
+    "median_price": 21,
+    "quantity": 42,
+    "updated_at": 1700000000
+  }
+]
