@@ -14,13 +14,19 @@ use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
 
-fn insert_order(
+#[allow(clippy::too_many_arguments)]
+fn insert_order_full(
     world: &mut World,
     serial: u64,
     sku: &str,
     side: OrderSide,
     price: i64,
     owner: &str,
+    kind: OrderKind,
+    status: OrderStatus,
+    remaining_qty: u64,
+    ladder_id: Option<&str>,
+    iceberg_id: Option<&str>,
 ) {
     let id = format!("ord_test_{serial:08}");
     let now = world.world_time_ms;
@@ -31,22 +37,45 @@ fn insert_order(
             owner_id: owner.to_string(),
             sku: sku.to_string(),
             side,
-            kind: OrderKind::Limit,
+            kind,
             price_cents: Some(price),
             qty: 5,
-            remaining_qty: 5,
-            filled_qty: 0,
+            remaining_qty,
+            filled_qty: 5u64.saturating_sub(remaining_qty),
             filled_notional_cents: 0,
-            status: OrderStatus::Open,
+            status,
             created_at_ms: now.saturating_add(i64::try_from(serial).unwrap_or(i64::MAX)),
             updated_at_ms: now,
             seq: serial,
-            ladder_id: None,
-            iceberg_id: None,
+            ladder_id: ladder_id.map(str::to_string),
+            iceberg_id: iceberg_id.map(str::to_string),
             escrow: OrderEscrow::default(),
             budget_charged_cents: 0,
             budget_week: 0,
         },
+    );
+}
+
+fn insert_order(
+    world: &mut World,
+    serial: u64,
+    sku: &str,
+    side: OrderSide,
+    price: i64,
+    owner: &str,
+) {
+    insert_order_full(
+        world,
+        serial,
+        sku,
+        side,
+        price,
+        owner,
+        OrderKind::Limit,
+        OrderStatus::Open,
+        5,
+        None,
+        None,
     );
 }
 
@@ -95,6 +124,7 @@ fn assert_quote_parity(world: &World, skus: &[String], viewer: Option<&str>) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn top_of_book_snapshot_and_quotes_match_direct_scans() {
     let (mut world, catalog) = market_world(T0);
     let skus: Vec<String> = catalog
@@ -131,6 +161,80 @@ fn top_of_book_snapshot_and_quotes_match_direct_scans() {
             serial += 1;
         }
     }
+    // Ladder children and iceberg tips are resting Limit orders and must be
+    // included exactly like the direct scan; Market IOC orders and exhausted
+    // remainders must be ignored.
+    let ladder_sku = skus[1].clone();
+    let ladder_seed = world
+        .market
+        .seed(&ladder_sku)
+        .map_or(1_000, |s| s.seed_price_cents);
+    insert_order_full(
+        &mut world,
+        serial,
+        &ladder_sku,
+        OrderSide::Buy,
+        ladder_seed.saturating_sub(1),
+        "bot_ladder",
+        OrderKind::Limit,
+        OrderStatus::PartiallyFilled,
+        3,
+        Some("lad_test_1"),
+        None,
+    );
+    serial += 1;
+    insert_order_full(
+        &mut world,
+        serial,
+        &ladder_sku,
+        OrderSide::Sell,
+        ladder_seed + 1,
+        "viewer_a",
+        OrderKind::Limit,
+        OrderStatus::Open,
+        2,
+        None,
+        Some("ice_test_1"),
+    );
+    serial += 1;
+    insert_order_full(
+        &mut world,
+        serial,
+        &ladder_sku,
+        OrderSide::Sell,
+        ladder_seed.saturating_sub(50).max(1),
+        "bot_market",
+        OrderKind::Market,
+        OrderStatus::Open,
+        4,
+        None,
+        None,
+    );
+    serial += 1;
+    insert_order_full(
+        &mut world,
+        serial,
+        &ladder_sku,
+        OrderSide::Buy,
+        1,
+        "bot_empty",
+        OrderKind::Limit,
+        OrderStatus::Open,
+        0,
+        None,
+        None,
+    );
+    serial += 1;
+    let (public_bid, public_ask) =
+        TopOfBookSnapshot::new(&world.market, None).public_book(&ladder_sku);
+    let (scan_bid, scan_ask) = engine::valuation::top_of_book(&world.market, &ladder_sku, None);
+    assert_eq!((public_bid, public_ask), (scan_bid, scan_ask));
+    assert_eq!(
+        public_bid.map(|(price, _)| price),
+        Some(ladder_seed.saturating_sub(1))
+    );
+    assert_eq!(public_ask.map(|(price, _)| price), Some(ladder_seed + 1));
+
     // Seed a candle so 24h stats/volume fields are populated.
     let tick_ms = world.rules.tick_ms.max(1);
     let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
