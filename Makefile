@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web test e2e lint build up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -39,6 +39,9 @@ validate-catalog:
 # Validate the committed content data pack against the catalog.
 validate-content:
 	cargo run --locked -p importer -- validate-content --data-dir data
+
+# Validate both data layers (the API Docker build runs the same checks).
+validate-data: validate-catalog validate-content
 
 # Regenerate the deterministic content data pack (validates before writing).
 gen-content:
