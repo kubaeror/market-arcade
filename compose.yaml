@@ -18,6 +18,7 @@ services:
       WORLD_SEED: ${WORLD_SEED:-}
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
+      TICK_PERSIST_INTERVAL_MS: ${TICK_PERSIST_INTERVAL_MS:-1500}
     volumes:
       - ./data:/data:ro
     depends_on:

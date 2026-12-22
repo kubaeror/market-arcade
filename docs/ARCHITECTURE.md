@@ -26,7 +26,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
 | `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`. Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
-| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
+| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
@@ -65,8 +65,9 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
    `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
    image names, operator/session secrets, commit/save lock, last-saved
-   revision/fingerprint, last-persistence-failed flag (readiness), and the
-   chunked catch-up task slot.
+   revision/fingerprint, last-persistence-failed flag (readiness), lock-free
+   persistence stats, the coalesced tick persistence control (`TICK_PERSIST_INTERVAL_MS`,
+   default 1500 ms) and the chunked catch-up task slot.
 6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
    [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
    PostgreSQL, runs migrations, initializes a fresh world for the seed (plus
@@ -102,6 +103,59 @@ fingerprint even when the engine revision did not bump.
 Snapshot save/load and tick performance are measured in release mode by
 `crates/server/tests/perf.rs`; see `docs/BALANCE.md` for numbers and budgets.
 
+### Snapshot persistence pipeline, cadence and stats
+
+- **Capture under lock, serialize/off-lock:** `World` clones are shallow for
+  the immutable `Arc<CatalogIndex>` catalog metadata and cover only mutable
+  state. `AppState` clones the world while holding the world mutex just long
+  enough to capture a consistent point-in-time snapshot, then releases the
+  mutex. `serde_json` value conversion, streaming FNV-1a fingerprinting/byte
+  counting and `StoredWorld` construction run on Tokio's blocking pool
+  (`tokio::task::spawn_blocking`) and the store write is awaited without the
+  world mutex. The save/commit lock (`save_lock`) still serializes mutations,
+  idle/catch-up saves and coalesced tick saves so snapshots cannot overlap or
+  overwrite newer revisions; reads only take the world mutex.
+- **Immediate vs coalesced durability:** HTTP mutations
+  (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
+  idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
+  catch-up completion all persist immediately and fail as before. Only
+  background tick-boundary snapshots are coalesced: `tick_once` marks one
+  latest-wins pending flag and a single worker flushes at most once per
+  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms). The worker holds no
+  queued snapshot copy; each flush captures the latest world under lock, so
+  pending memory is O(1) and no saves overlap. A crash can therefore lose at
+  most the tick-only interval window, while commands/session state remain
+  durable immediately.
+- **Failures and stale saves:** a failed coalesced tick save marks
+  `persistence: "failed"` (readiness 503) and re-arms the pending flag for the
+  next cadence; a later successful save clears it. A coalesced tick save that
+  hits an optimistic `RevisionConflict` is treated as stale (recorded as
+  `save_skipped_stale`, not a failure): it never surfaces to clients,
+  never degrades readiness, advances the last-saved revision to the store's
+  newer revision and re-arms pending so the next cadence writes the latest
+  world with a fresh revision. Mutation conflicts/failures still return `500`
+  and roll back the trial.
+- **Shutdown:** SIGINT/SIGTERM stops the ticker/idle tasks, calls
+  `AppState::shutdown_persistence()` to stop the tick persistence worker and
+  await any in-flight coalesced save, then `persist_world()` writes the latest
+  coherent world once (a no-op when the drained save already persisted it).
+- **Stats and observability:** `state.persistence_metrics()` returns lock-free
+  `save_attempted`/`save_succeeded`/`save_failed`/
+  `save_skipped_unchanged`/`save_skipped_stale` counters,
+  `tick_persist_requests`/`tick_persist_coalesced`/`tick_persist_flushes`,
+  last duration/serialization/store-write ms, serialized bytes and save/world
+  lock wait & hold last/max ms. Coalesced saves log at `debug` and failures at
+  `warn` without per-tick info noise or secrets. Snapshot size bound remains
+  `<32 MB` (enforced by the server snapshot tests).
+- **Merge hooks (in-flight branches):** PR #10 `/api/metrics` should read
+  `state.persistence_metrics()` (map `save_succeeded`/`save_failed` to its
+  persistence counters and use `last_save_duration_ms`/serialized bytes);
+  PR #11 `save_checkpoint`/`persist_checkpoint` and shutdown drain should route
+  through the same off-lock preparation/save-lock helpers and call
+  `shutdown_persistence()` from `shutdown_background_tasks` alongside the
+  catch-up join; PR #16 config validation/compose env work should include
+  `TICK_PERSIST_INTERVAL_MS` (already passed through local/Coolify compose).
+
 ## Command flow (HTTP → engine → snapshot)
 
 1. Axum extracts path/query/JSON (`ApiJson`, 64 KiB body limit) and DTOs;
@@ -135,11 +189,17 @@ Snapshot save/load and tick performance are measured in release mode by
    Supported idempotent endpoints check the cache on the live world before
    cloning (replays do not clone or save; only mutating successes are cached)
    and store the bounded response cache in `World.idempotency` inside the same
-   snapshot (`409 idempotency_key_reused` on a different body). Background
-   tick/idle/catch-up saves use `AppState::persist_world()` with the same lock
-   and fingerprint bump path. Operator reset uses `WorldStore::replace`, a
-   single atomic unconditional upsert so failed resets leave the old stored
-   snapshot intact. Handlers then broadcast a public SSE event
+   snapshot (`409 idempotency_key_reused` on a different body). Trial
+   serialization runs after releasing the world mutex on Tokio's blocking
+   pool; the save lock still prevents concurrent mutations/ticks from
+   interleaving with the trial. Background tick-boundary saves are coalesced
+   through the latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
+   1500 ms); idle-session end, catch-up checkpoints/final save and shutdown
+   use immediate `AppState::persist_world()` with the same lock and
+   fingerprint bump path (see *Snapshot persistence pipeline, cadence and
+   stats*). Operator reset uses `WorldStore::replace`, a single atomic
+   unconditional upsert so failed resets leave the old stored snapshot intact.
+   Handlers then broadcast a public SSE event
    (`revision`/`session`/`notification`/`tick` or catch-up events; quiet/private
    values never broadcast). Mutations return at least `revision` plus their
    result; lists return `{ items, total, ... }`.
@@ -167,13 +227,20 @@ Snapshot save/load and tick performance are measured in release mode by
   available; the idle watchdog does not end a catching-up session.
 - The background clock ticker runs every 250 ms: while a session is active and
   not catching up it advances `world_time_ms` by elapsed real time × speed via
-  `World::advance_online_to`, persists when tick boundaries crossed and emits
-  a throttled `tick` event. The idle watchdog runs every second and ends a
-  session after the configured inactivity window (30 s), returning speed to
-  x1. Speed presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always
-  x1. Catch-up parity with live x1 is covered by server/engine tests.
-- Graceful SIGINT/SIGTERM shutdown aborts background tasks, saves the final
-  snapshot when dirty and drains connections.
+  `World::advance_online_to`, requests a coalesced snapshot when tick
+  boundaries crossed and emits a throttled `tick` event. Coalesced tick saves
+  flush at most every `TICK_PERSIST_INTERVAL_MS` (default 1500 ms) via a
+  single-flight latest-wins worker, so high-speed ticks do not serialize and
+  write the whole snapshot on every tick. Tick mutations take `save_lock` so
+  they cannot race a committed mutation's trial/swap. The idle watchdog runs
+  every second, ends a session after the configured inactivity window (30 s),
+  returns speed to x1 and persists the session change immediately. Speed
+  presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.
+  Catch-up checkpoints remain every 200 ticks. Catch-up parity with live x1 is
+  covered by server/engine tests.
+- Graceful SIGINT/SIGTERM shutdown aborts the ticker/idle tasks, drains the
+  coalesced tick persistence worker (including any in-flight save), saves the
+  final snapshot when dirty once and drains connections.
 
 ## Engine tick pipeline and hook order
 

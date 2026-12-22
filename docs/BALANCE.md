@@ -336,7 +336,42 @@ Tape 5 000, 500 tick candles/SKU, 100 recent trades/SKU, 1 000 terminal market
 orders, ledger tail 5 000, per-profile journal/notifications/story/contact
 messages/progression history, regime/index history 600, whale alerts 200,
 float estimates 120, quiet ledger/leaks, lot bid history, latest Offline Report
-per profile, watchlist seen-promo history). These bounds keep 7-day and 14-day
+per profile, watchlist seen-promo history).
+
+### Snapshot persistence efficiency and tick coalescing (P1-2 / H-1)
+
+- **Cadence trade-off:** ticker tick boundaries previously persisted the full
+  snapshot on every boundary; at high speed (~250 ms ticker) that approaches
+  four full JSONB writes per second. Tick-only saves now coalesce through a
+  single-flight, latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
+  **1500 ms**), reducing steady-state high-speed tick write attempts by up to
+  ~6× and bounding them to one save per interval with O(1) pending memory.
+  Mutations, idle-session end, operator reset, catch-up checkpoints (every 200
+  ticks), catch-up completion and shutdown remain immediately durable; a hard
+  crash can lose at most the tick-only interval window. Failed coalesced tick
+  saves mark readiness failed and retry on the next cadence; stale coalesced
+  saves are dropped and retried latest (no client error).
+- **Lock hold reduction (debug workspace measurement, fresh catalog world
+  ~13.3 MB JSON):** `World::clone` (with `Arc<CatalogIndex>`, removing ~6 ms
+  of deep catalog-index copy) measured ~15–20 ms in debug; `serde_json` value
+  conversion measured ~229 ms and serialized-payload fingerprint/byte
+  counting ~337–364 ms. Before P1-2 the lock-held prepare path did value
+  conversion plus fingerprint serialization (~570 ms debug) under the world
+  mutex; now the world mutex is held only for the snapshot clone (~15–20 ms
+  debug, ~30× less) and serialization/fingerprinting/save run off the lock
+  and off the async executor. Release build snapshot encode remains ~13 ms
+  (table above) and `tests/perf.rs` now also prints `world_clone_avg_ms`,
+  `snapshot_to_value_avg_ms` and `snapshot_fingerprint_avg_ms`; exact
+  serialized bytes still match `serde_json::to_vec` and stay `<32 MB`
+  (verified by `api_persistence_efficiency.rs` and the perf test).
+- **Instrumentation:** `AppState::persistence_metrics()` exposes save
+  attempted/succeeded/failed/skipped-unchanged/skipped-stale, tick
+  requests/coalesced/flushes, last total/serialize/store-save ms, serialized
+  bytes, and save/world lock wait & hold last/max ms for `/api/ready` health,
+  logs and the PR #10 `/api/metrics` merge hook. The new server integration
+  suite `crates/server/tests/api_persistence_efficiency.rs` validates
+  coalescing with a fake clock, stale-save safety, retry/readiness, shutdown
+  drain, snapshot round-trip parity and concurrent request/tick stress. These bounds keep 7-day and 14-day
 snapshots around 10–12.3 MB (Batch P) without unbounded growth during long
 catch-ups.
 
