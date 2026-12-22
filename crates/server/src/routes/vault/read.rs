@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use engine::inventory::ItemInstance;
 use engine::items::stickers::sticker_previews_for_instance;
@@ -19,11 +20,52 @@ use crate::dto::vault::{
     VaultItemDetail, VaultItemSummary, VaultItemsResponse, VaultVariantSummary,
 };
 use crate::error::ApiError;
+use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
 mod filters;
 use filters::parse_filters;
+
+fn list_etag(
+    state: &AppState,
+    world: &World,
+    viewer: Option<&str>,
+    filters: &filters::ListFilters,
+) -> String {
+    let categories = filters.categories.as_ref().map(|list| {
+        let mut sorted = list.clone();
+        sorted.sort();
+        sorted.join(",")
+    });
+    EtagBuilder::new("vault.items")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .opt_field("viewer", viewer)
+        .opt_field("category", filters.category.clone())
+        .opt_field("categories", categories)
+        .opt_field("rarity", filters.rarity.clone())
+        .opt_field("collection", filters.collection.clone())
+        .opt_field("wear", filters.wear.clone())
+        .opt_field("edition", filters.edition.clone())
+        .opt_field("search", filters.search.clone())
+        .opt_field("min_price", filters.min_price.map(|v| v.to_string()))
+        .opt_field("max_price", filters.max_price.map(|v| v.to_string()))
+        .opt_field(
+            "min_discount_bps",
+            filters.min_discount_bps.map(|v| v.to_string()),
+        )
+        .bool_field("only_sale", filters.only_sale)
+        .bool_field("below_steam", filters.below_steam)
+        .bool_field("in_stock", filters.in_stock)
+        .opt_field("intake_state", filters.intake_state.clone())
+        .field("sort", filters.sort.as_str())
+        .field("page", filters.page.to_string())
+        .field("per_page", filters.per_page.to_string())
+        .finish()
+}
 
 struct VaultListRow<'a> {
     sku: &'a Sku,
@@ -145,7 +187,7 @@ pub async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<VaultItemsResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let filters = parse_filters(&query)?;
     if let Some(categories) = &filters.categories {
         for category in categories {
@@ -164,6 +206,14 @@ pub async fn list_items(
     }
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let cache = CacheMeta::optional_viewer(
+        list_etag(&state, &world, viewer.as_deref(), &filters),
+        viewer.is_some(),
+    );
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
     let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let previews = preview_instances_by_sku(&world);
@@ -327,15 +377,19 @@ pub async fn list_items(
         }
         (page_items, total, total_pages)
     };
-    Ok(Json(VaultItemsResponse {
-        items: page_items,
-        total,
-        page: filters.page,
-        per_page: filters.per_page,
-        total_pages,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(VaultItemsResponse {
+            items: page_items,
+            total,
+            page: filters.page,
+            per_page: filters.per_page,
+            total_pages,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 /// `GET /api/vault/items/{sku}` — public detail with variants, available
@@ -344,17 +398,31 @@ pub async fn list_items(
 /// # Errors
 ///
 /// Returns `404 sku_not_found` for unknown SKUs.
+#[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sku_id): Path<String>,
-) -> Result<Json<VaultItemDetail>, ApiError> {
+) -> Result<Response, ApiError> {
     let index = state.catalog_lookup();
     let Some(sku) = index.sku(&sku_id) else {
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let etag = EtagBuilder::new("vault.item_detail")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("sku", sku.id.as_str())
+        .opt_field("viewer", viewer.clone())
+        .finish();
+    let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
     let previews = preview_instances_by_sku(&world);
     let preview_instance = previews.get(sku.id.as_str()).copied();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
@@ -431,18 +499,22 @@ pub async fn item_detail(
             ..TapeFilter::default()
         })
         .items;
-    Ok(Json(VaultItemDetail {
-        item,
-        description,
-        variants,
-        instances,
-        quote,
-        quota: viewer_quota,
-        history,
-        recent_trades,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(VaultItemDetail {
+            item,
+            description,
+            variants,
+            instances,
+            quote,
+            quota: viewer_quota,
+            history,
+            recent_trades,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 /// `GET /api/vault/intake` — public category/SKU intake summaries plus the

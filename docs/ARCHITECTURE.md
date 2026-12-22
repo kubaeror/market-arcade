@@ -67,22 +67,50 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    migrations (rejecting newer/missing/invalid `schema_version`), decodes JSON
    and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
    market/progression/world content per subsystem
-   (`World::hydrate_loaded_snapshot`), checks snapshot metadata drift
-   (legacy snapshots without metadata are accepted and have metadata attached
-   in memory, persisted on the next snapshot write), validates the hydrated
-   catalog index against loaded data, verifies the row revision
-   matches the snapshot revision, and runs `recover_after_restart(now)` — clears
-   any persisted active session, finishes deferred catch-up if present,
-   catches up elapsed real time offline at x1 through the full tick pipeline
-   and persists the recovered snapshot. Fatal catalog/content/snapshot
-   validation errors fail startup with a clear message.
+   (`World::hydrate_loaded_snapshot`), checks snapshot metadata drift (legacy
+   snapshots without metadata are accepted and have metadata attached in
+   memory, persisted on the next snapshot write), validates the hydrated
+   catalog index against loaded data and verifies the row revision matches the
+   snapshot revision. Any persisted active session is recovered with
+   `recover_after_restart_with_budget(now, budget)`: it clears the session
+   (recording `session_ended_at_ms`, speed x1 and the profile's
+   `last_played_at_ms`), applies up to the bounded synchronous budget
+   (`STARTUP_CATCHUP_MAX_TICKS` / `ServerConfig.startup_catchup_max_ticks`,
+   default 32 ticks = 160 game minutes) through the exact offline x1 tick
+   pipeline and persists the checkpoint. Finishing a persisted deferred
+   session catch-up builds its profile Offline Report; any remaining deferred
+   ticks and additional offline time are stored as `catchup_progress`
+   (`origin: restart_deferred` then `restart_offline`) and processed by the
+   existing chunked catch-up worker with periodic revision-neutral checkpoints
+   after serving starts. Restart resume from a mid-recovery snapshot continues
+   the same progress exactly once (extending the offline target to the new
+   boot time) and produces the same tick state as the unbounded synchronous
+   path, only differing in intermediate progress snapshots. Public reads and
+   `/api/world/status` (`catching_up: true`, `catchup_progress`, `active_session:
+   null`) remain available while recovery runs; session-scoped GETs return
+   `409 no_active_session` because the active session was cleared; writable
+   routes, profile creation and session select/leave/heartbeat return
+   `409 catching_up`. An idle snapshot with no active session does not run
+   startup catch-up; elapsed idle time is projected read-only and applied
+   lazily on the next select. If the chunked catch-up worker exits unexpectedly
+   while catch-up is still pending, readiness fails with
+   `catchup_worker_failed` until restart recovery. Revision-neutral checkpoint
+   saves use `WorldStore::save_checkpoint` (same-revision overwrite, strictly
+   older rows still rejected) while normal saves keep the strict
+   `stored.revision < snapshot.revision` optimistic check. Fatal catalog/
+   content/snapshot validation errors fail startup with a clear message.
 5. `AppState` holds `Arc<WorldStore>`, optional `Arc<dyn WriterGuard>` (held
-   for PostgreSQL, `None` in memory mode), parsed catalog/content/config,
-   `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
-   image names, operator/session secrets, commit/save lock, last-saved
-   revision/fingerprint, last-persistence-failed flag (readiness), lock-free
-   persistence stats, the coalesced tick persistence control (`TICK_PERSIST_INTERVAL_MS`,
-   default 1500 ms) and the chunked catch-up task slot.
+   for PostgreSQL, `None` in memory mode), parsed catalog/content/config with
+   the shared `catalog_index::CatalogIndex`, `Arc<Mutex<World>>`, the SSE hub
+   (`SseHub`: monotonic epoch-qualified ids, bounded replay ring configured by
+   `SSE_REPLAY_EVENTS`, bounded broadcast fan-out and legacy raw test
+   channel), optional `PgPool`, allowlisted image names, operator/session
+   secrets, commit/save lock, last-saved revision/fingerprint, last-persistence-
+   failed flag (readiness), lock-free persistence stats, the coalesced tick
+   persistence control (`TICK_PERSIST_INTERVAL_MS`, default 1500 ms), the
+   shared cooperative `CancelToken` shutdown signal, the chunked catch-up task
+   slot (empty session token for startup/restart recovery), the runtime
+   hardening limits state and a conditional-GET read-model build counter.
 6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
    [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
    PostgreSQL, acquires the same exclusive writer guard first (refusing safely
@@ -121,15 +149,19 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
   `/api/health` liveness stays 200. The server does not auto-reacquire
   (which could race a replacement writer); restart it after confirming no
   other API writer is running. If the catch-up worker exits unexpectedly while
-  its session is still `catching_up`, readiness fails with
-  `catchup_worker_failed` instead of leaving a wedged session; restart recovers
-  the catch-up.
-- **Shutdown and errors:** graceful SIGINT/SIGTERM drains HTTP, aborts/awaits
-  background workers (including any catch-up worker), attempts the final
-  `persist_world`, then releases the advisory lock and closes the dedicated
-  connection; bootstrap errors and panics drop the guard, whose `Drop` closes
-  the connection (PostgreSQL releases session locks when the session ends).
-  The lock connection is never returned to the pool holding a session lock.
+  its session is still `catching_up` or restart recovery progress is still
+  pending, readiness fails with `catchup_worker_failed` instead of leaving a
+  wedged recovery; restart recovers the catch-up from persisted progress.
+- **Shutdown and errors:** graceful SIGINT/SIGTERM drains HTTP, cancels the
+  shared `CancelToken` and joins ticker/idle/keepalive workers plus any
+  registered catch-up worker cooperatively (leaving resumable progress),
+  drains the coalesced tick persistence worker (`shutdown_persistence`),
+  persists the final coherent snapshot (revision-neutral checkpoint while
+  catch-up progress is pending, otherwise `persist_world`), then releases the
+  advisory lock and closes the dedicated connection even if the final save
+  fails; bootstrap errors and panics drop the guard, whose `Drop` closes the
+  connection (PostgreSQL releases session locks when the session ends). The
+  lock connection is never returned to the pool holding a session lock.
 - **Maintenance reset / migrations:** CLI `reset` takes the same lock before
   migrations and atomically replaces the stored snapshot (`WorldStore::replace`,
   no clear-then-save window), releasing the lock on success and on failure;
@@ -358,15 +390,19 @@ Snapshot save/load and tick performance are measured in release mode by
   readiness are updated before awaiting the world lock for the trial/reset
   swap; if a handler future is cancelled while waiting for that lock, the next
   save sees the persisted revision and bumps past it to heal (the in-memory
-  world can lag the store until that next save, tracked as a residual for the
-  cooperative-shutdown merge).
-- **Shutdown:** SIGINT/SIGTERM stops the ticker/idle tasks, calls
-  `AppState::shutdown_persistence()` to stop the tick persistence worker and
-  await any in-flight coalesced save, then `persist_world()` writes the latest
-  coherent world once (a no-op when the drained save already persisted it).
-  The drain await has no internal timeout and is bounded by store/database
-  timeouts and the compose stop grace period; pending unsaved tick state is
-  left dirty for the final `persist_world`.
+  world can lag the store until that next save; final shutdown persistence
+  reconciles it before release).
+- **Shutdown:** SIGINT/SIGTERM cancels the shared `CancelToken`, joins the
+  ticker/idle-watchdog/writer-keepalive tasks and any registered catch-up
+  worker cooperatively (leaving resumable progress on interruption), then
+  calls `AppState::shutdown_persistence()` to stop the tick persistence worker
+  and await any in-flight coalesced save. The final snapshot is then persisted
+  once — a revision-neutral checkpoint while catch-up progress is pending or
+  `persist_world()` otherwise (a no-op when the drained save already persisted
+  it) — and the exclusive writer guard is released even when the final save
+  fails. The drain await has no internal timeout and is bounded by
+  store/database timeouts and the compose stop grace period; pending unsaved
+  tick state is left dirty for the final snapshot.
 - **Stats and observability:** `state.persistence_metrics()` returns lock-free
   `save_attempted`/`save_succeeded`/`save_failed`/
   `save_skipped_unchanged`/`save_skipped_stale` counters,
@@ -375,13 +411,19 @@ Snapshot save/load and tick performance are measured in release mode by
   lock wait & hold last/max ms. Coalesced saves log at `debug` and failures at
   `warn` without per-tick info noise or secrets. Snapshot size bound remains
   `<32 MB` (enforced by the server snapshot tests).
-- **Integration hooks:** `/api/metrics` reads
+- **Integration hooks:** `/api/metrics` (not yet exposed) reads
   `state.persistence_metrics()` (map `save_succeeded`/`save_failed` to its
-  persistence counters and use `last_save_duration_ms`/serialized bytes);
-  checkpoint helpers and shutdown drain route through the same off-lock
-  preparation/save-lock helpers and call `shutdown_persistence()` alongside
-  the catch-up join; `TICK_PERSIST_INTERVAL_MS` is validated by `config.rs`
-  and passed through both local and Coolify compose files.
+  persistence counters and use `last_save_duration_ms`/serialized bytes) plus
+  `state.event_hub.subscriber_count()`/`connections_total()`/`resyncs_total()`/
+  `replayed_events_total()` (not the legacy raw `state.events` channel), and
+  `state.read_model_builds` (conditional-GET read-model build counter;
+  observability hooks in `AppState::broadcast` and `events` are documented
+  inline); checkpoint helpers (`persist_checkpoint`/
+  `prepare_checkpoint_snapshot_off_executor`) and shutdown drain route through
+  the same off-lock preparation/save-lock helpers and call
+  `shutdown_persistence()` alongside the catch-up join;
+  `TICK_PERSIST_INTERVAL_MS` and `STARTUP_CATCHUP_MAX_TICKS` are validated by
+  `config.rs` and passed through both local and Coolify compose files.
 
 ## Command flow (HTTP → engine → snapshot)
 
@@ -466,12 +508,44 @@ Snapshot save/load and tick performance are measured in release mode by
   `/api/vault/items` uses compact `vault_list_key` pricing keys (shared with
   `sku_quote`) and builds full summaries only for the requested page;
   `/api/vault/intake` filters and paginates SKU rows before building summaries
-  (default 100, max 500). `/api/market/facets` serves a strong ETag with 304
-  revalidation.
+  (default 100, max 500). `http_cache` provides strong SHA-256 ETags,
+  RFC-9110 weak `If-None-Match` parsing (`*`, `W/`, lists, whitespace, duplicate
+  headers, malformed tokens ignored) and cache policy headers: high-value reads
+  (`/api/market/items`, market detail, movers, `/api/vault/items`, vault detail,
+  `/api/catalog/lookup`, plus facets' body hash) return 304 with
+  `Cache-Control`/`Vary: Cookie` before catalog/quote work. ETags include world
+  revision + `world_time_ms`, immutable catalog/content versions, normalized
+  query parameters and resolved viewer profile id for optional-cookie reads;
+  validation/errors run first and never become 304. Anonymous public reads are
+  `public, no-cache, must-revalidate`; viewer-specific reads are
+  `private, no-cache` with `Vary: Cookie`.
 - **Batch catalog lookup:** `GET /api/catalog/lookup?skus=...` resolves up to
   100 unique SKUs in one request with `MarketItemSummary` rows and a `missing`
   list; the web `useSkuLookup` hook chunks larger sets into bounded react-query
   cached batches instead of one detail request per SKU.
+- **SSE ids/replay/resync:** `SseHub` embeds a per-process boot epoch in every
+  event id (`<boot-epoch>-<seq>`) and a monotonic sequence within that epoch,
+  assigns ids to every broadcast payload (all existing event kinds), appends to
+  a bounded replay ring (`SSE_REPLAY_EVENTS`, default 256, max 4096), and fans
+  out via a bounded broadcast channel (min 256/max 8192). The boot epoch
+  isolates sequence spaces across restarts, so any `Last-Event-ID` from a
+  previous process triggers `resync_required` even if its sequence falls inside
+  the new process range. `/api/events` atomically subscribes then snapshots the
+  ring under the hub lock: no `Last-Event-ID` sends the initial `revision`
+  snapshot with the current `<epoch>-<latest_seq>` id (`<epoch>-0` before any
+  event); a valid retained id in the current epoch replays every later event
+  once then continues live; a caught-up id replays nothing;
+  malformed/epoch-mismatch/future/evicted ids or a lagged subscriber receive a
+  named `resync_required` event with current revision/status and string
+  `current_event_id` (`client_lagged` renews the receiver at the resync
+  boundary first so no gap can follow). Keepalive comments never carry ids.
+  Keepalive/state ids are in-memory per process; only one API writer runs.
+  `SseHub` exposes observability stats: `subscriber_count()`,
+  `connections_total()`, `resyncs_total()`, `replayed_events_total()` plus
+  `record_connection()` (called by the handler); the legacy `state.events` raw
+  channel is only for existing white-box tests and must not be used for SSE
+  subscriber metrics. See `docs/API.md` for the protocol, subscriber caps and
+  metrics hooks.
 - **Client invalidation:** `LiveEventsProvider` uses
   `LiveInvalidationScheduler`: tick-driven invalidation is throttled to 4 s and
   skips static facets and low-churn roots (profiles, quests, paths, contacts,
@@ -480,7 +554,15 @@ Snapshot save/load and tick performance are measured in release mode by
   near-live. Revision/notification events keep the fast 250 ms broad
   invalidation (except screener/operator/bootstrap/trade-journal and the
   SSE-patched `world.status` query), and session events still invalidate
-  everything. `LiveEventsProvider` records the last SSE-applied revision so
+  everything. `resync_required` (named SSE event or JSON `type`) cancels
+  pending throttled work and immediately invalidates all queries (which marks
+  the active `/api/world/status` query stale and refetches it once, without a
+  separate duplicate `refetchQueries`), resets throttled/revision tracking and
+  SSE revision ref so `StatusRevisionBridge` does not double-invalidate that
+  refetch. Transient
+  EventSource errors rely on native reconnect (which sends `Last-Event-ID`);
+  only a permanently `CLOSED` stream reopens, at most once with a single timer.
+  `LiveEventsProvider` records the last SSE-applied revision so
   `StatusRevisionBridge` only treats *polled* revision changes as missed-event
   reconciliation, preventing SSE status patches from bypassing the tick
   throttle; `/api/world/status` polling remains the fallback and still
@@ -494,15 +576,21 @@ Snapshot save/load and tick performance are measured in release mode by
 
 - `POST /api/session/select` enforces one active session; `replace: true`
   ends the previous profile session first. Offline elapsed real time since the
-  last clock anchor is mapped to x1 ticks. Zero-tick/sub-tick catch-up is
-  synchronous; ≥1 tick uses deferred chunked catch-up: the response returns
+  last clock anchor is mapped to x1 ticks. Zero-tick, sub-tick and 1–2 tick
+  gaps are applied synchronously so the session is immediately writable; more
+  than 2 ticks uses deferred chunked catch-up: the response returns
   immediately with `catching_up = true`/`offline_report_pending = true` and a
   background Tokio task runs `World::advance_catchup_step(10)` chunks, yields
   between chunks, broadcasts throttled `catchup_progress` (≤4 Hz), persists
-  checkpoints every 200 ticks, then finishes with `catchup_completed`,
-  `offline_report` ready and the profile's Offline Report. While catching up,
-  writable mutations and select/leave return `409 catching_up`; reads remain
-  available; the idle watchdog does not end a catching-up session.
+  revision-neutral checkpoints every 200 ticks (same stored revision, no
+  simulation revision bump), then finishes with `catchup_completed`,
+  `offline_report` ready and the profile's Offline Report. While a session or
+  startup/restart recovery is catching up, writable mutations and session
+  select/leave return `409 catching_up`; session-owned catch-up keeps its active
+  session so reads remain available, while restart recovery has no active
+  session (public reads remain available; session-scoped GETs return
+  `409 no_active_session`); the idle watchdog does not end a catching-up
+  session.
 - The background clock ticker runs every 250 ms: while a session is active and
   not catching up it advances `world_time_ms` by elapsed real time × speed via
   `World::advance_online_to`, requests a coalesced snapshot when tick
@@ -514,11 +602,24 @@ Snapshot save/load and tick performance are measured in release mode by
   every second, ends a session after the configured inactivity window (30 s),
   returns speed to x1 and persists the session change immediately. Speed
   presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.
-  Catch-up checkpoints remain every 200 ticks. Catch-up parity with live x1 is
-  covered by server/engine tests.
-- Graceful SIGINT/SIGTERM shutdown aborts the ticker/idle tasks, drains the
-  coalesced tick persistence worker (including any in-flight save), saves the
-  final snapshot when dirty once and drains connections.
+  Catch-up progress checkpoints every 200 ticks use a revision-neutral store
+  checkpoint (`WorldStore::save_checkpoint`), updating the stored progress/time
+  snapshot without advancing the simulation `revision`; normal mutation saves
+  keep the strict `stored.revision < snapshot.revision` optimistic check. This
+  keeps final revision and tape-entry revisions identical to unbounded
+  synchronous recovery. Catch-up parity with live x1 is covered by
+  server/engine tests.
+- Graceful SIGINT/SIGTERM shutdown signals the shared cooperative
+  `CancelToken`, stops and joins the ticker/idle-watchdog/keepalive tasks,
+  cancels and awaits the active catch-up worker (session-owned or restart
+  recovery), drains the coalesced tick persistence worker via
+  `AppState::shutdown_persistence()` (including any in-flight save), then takes
+  the single coherent final snapshot (revision-neutral checkpoint while
+  catch-up progress is pending, otherwise normal persistence) under the
+  save/world locks, releases the exclusive writer guard and connection, and
+  drains HTTP connections. A worker stopped between chunks leaves resumable
+  `catchup_progress` (or completed session state) in the final snapshot; no
+  background task can mutate or persist concurrently with or after that save.
 
 ## Engine tick pipeline and hook order
 
@@ -695,8 +796,8 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   (length + mtime)/`If-None-Match` 304 validation and `Cache-Control: public,
   max-age=86400, stale-while-revalidate=604800` (filenames are not
   content-hashed, so no `immutable`; symlink containment is an accepted
-  residual for baked read-only data; Caddy `encode`/edge-cache alignment is a
-  follow-up with PR #16).
+  residual for baked read-only data; Caddy `encode`/edge-cache alignment is
+  documented in `docs/DEPLOY.md`).
 
 ## Testing, tooling and operations
 
@@ -752,13 +853,17 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   port for local dev) + `web` (Caddy serving SPA and proxying `/api/*`,
   `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and
   cache headers; API media `ETag`/`Cache-Control` are forwarded by
-  `reverse_proxy`, with Caddy `encode`/edge-cache alignment tracked for PR #16;
-  web published on localhost:8080). `compose.coolify.yaml` is the
+  `reverse_proxy`, with Caddy `encode`/edge-cache alignment documented in
+  `docs/DEPLOY.md`; web published on localhost:8080). `compose.coolify.yaml` is the
   production Coolify resource: only `web` is routed by Traefik on
   `market.local` via explicit labels on the external `coolify` network; `api`
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
   pinned to `0`, containers have healthchecks/restart/log rotation/resource
-  limits, and `pgdata` persists Postgres data. The split Coolify topology
+  limits, and `pgdata` persists Postgres data. Exactly one `api` process must
+  own the world/ticker/SSE hub (single writer; SSE ids and replay are
+  process-local). Caddy proxies `/api/events` with `flush_interval -1` and must
+  not buffer SSE or cache `/api/*`; ETag/304 revalidation and `Cache-Control`
+  headers are produced by the API. The split Coolify topology
   (`vault730-db`, `vault730-api` with one API writer replica/private alias
   `api`, and `vault730-web`) uses separate resources; the single-writer
   advisory lock is mandatory for both topologies and horizontal API replicas

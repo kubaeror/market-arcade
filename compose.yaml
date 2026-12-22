@@ -29,6 +29,8 @@ services:
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
       TICK_PERSIST_INTERVAL_MS: ${TICK_PERSIST_INTERVAL_MS:-1500}
+      STARTUP_CATCHUP_MAX_TICKS: ${STARTUP_CATCHUP_MAX_TICKS:-32}
+      SSE_REPLAY_EVENTS: ${SSE_REPLAY_EVENTS:-256}
     volumes:
       - ./data:/data:ro
     depends_on:

@@ -85,6 +85,10 @@ pub struct ServeEnv {
     pub session_secret: String,
     /// Optional world seed for a brand-new world.
     pub world_seed: Option<u64>,
+    /// Maximum catch-up ticks applied synchronously during restart recovery
+    /// before the remainder is deferred to the background worker (env
+    /// `STARTUP_CATCHUP_MAX_TICKS`); `None` uses the engine default.
+    pub startup_catchup_max_ticks: Option<u64>,
     /// Whether `/api/test/*` helper routes are enabled.
     pub test_helpers: bool,
     /// Whether the explicit ephemeral in-memory store opt-in is enabled.
@@ -113,6 +117,7 @@ impl fmt::Debug for ServeEnv {
             .field("operator_key", &"<redacted>")
             .field("session_secret", &"<redacted>")
             .field("world_seed", &self.world_seed)
+            .field("startup_catchup_max_ticks", &self.startup_catchup_max_ticks)
             .field("test_helpers", &self.test_helpers)
             .field("allow_memory_store", &self.allow_memory_store)
             .field("tick_persist_interval_ms", &self.tick_persist_interval_ms)
@@ -185,6 +190,20 @@ fn parse_tick_persist_interval_ms<F: Fn(&str) -> Option<String>>(
         ));
     }
     Ok(Some(value))
+}
+
+fn parse_startup_catchup_max_ticks<F: Fn(&str) -> Option<String>>(
+    get: &F,
+) -> Result<Option<u64>, ConfigError> {
+    let Some(raw) = trimmed(get, "STARTUP_CATCHUP_MAX_TICKS").filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    raw.parse::<u64>().map(Some).map_err(|_| {
+        ConfigError::new(
+            "STARTUP_CATCHUP_MAX_TICKS",
+            "must be an unsigned 64-bit integer",
+        )
+    })
 }
 
 fn validate_secret(
@@ -363,6 +382,8 @@ where
             })?),
         };
 
+    let startup_catchup_max_ticks = parse_startup_catchup_max_ticks(&get)?;
+
     if let Some(raw) = trimmed(&get, "RUST_LOG").filter(|raw| !raw.is_empty())
         && EnvFilter::try_new(&raw).is_err()
     {
@@ -499,6 +520,7 @@ where
         operator_key,
         session_secret,
         world_seed,
+        startup_catchup_max_ticks,
         test_helpers,
         allow_memory_store,
         tick_persist_interval_ms,
@@ -553,6 +575,7 @@ mod tests {
         assert_eq!(env.data_dir, std::path::PathBuf::from("data"));
         assert!(env.database_url.is_none());
         assert!(env.world_seed.is_none());
+        assert!(env.startup_catchup_max_ticks.is_none());
         assert!(!env.test_helpers);
         assert!(!env.allow_memory_store);
         assert!(env.tick_persist_interval_ms.is_none());
@@ -773,6 +796,38 @@ mod tests {
             base(&[("ALLOW_MEMORY_STORE", "2")]).unwrap_err().variable,
             "ALLOW_MEMORY_STORE"
         );
+    }
+
+    #[test]
+    fn startup_catchup_max_ticks_defaults_trims_and_rejects_invalid() {
+        assert!(
+            base(&[("STARTUP_CATCHUP_MAX_TICKS", "")])
+                .unwrap()
+                .startup_catchup_max_ticks
+                .is_none()
+        );
+        assert!(
+            base(&[("STARTUP_CATCHUP_MAX_TICKS", "   ")])
+                .unwrap()
+                .startup_catchup_max_ticks
+                .is_none()
+        );
+        assert_eq!(
+            base(&[("STARTUP_CATCHUP_MAX_TICKS", " 42 ")])
+                .unwrap()
+                .startup_catchup_max_ticks,
+            Some(42)
+        );
+        assert_eq!(
+            base(&[("STARTUP_CATCHUP_MAX_TICKS", "0")])
+                .unwrap()
+                .startup_catchup_max_ticks,
+            Some(0)
+        );
+        for bad in ["nope", "-1", "1.5", "18446744073709551616"] {
+            let err = base(&[("STARTUP_CATCHUP_MAX_TICKS", bad)]).unwrap_err();
+            assert_eq!(err.variable, "STARTUP_CATCHUP_MAX_TICKS", "{bad}: {err}");
+        }
     }
 
     #[test]

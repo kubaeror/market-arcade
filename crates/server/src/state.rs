@@ -18,20 +18,66 @@ use engine::world::World;
 use persistence::{StoreError, StoredWorld, WorldStore, WriterGuard};
 use serde_json::Value;
 use sqlx::PgPool;
-use tokio::sync::{Mutex, Notify, broadcast};
+use tokio::sync::{Mutex, Notify, broadcast, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
 pub use crate::snapshot::snapshot_fingerprint;
 use crate::snapshot::{
     PersistenceStats, PersistenceStatsSnapshot, PreparedSnapshot, SnapshotPrepOutcome,
-    patch_idempotency_snapshot, prepare_snapshot_off_executor,
-    prepare_unconditional_snapshot_off_executor,
+    patch_idempotency_snapshot, prepare_checkpoint_snapshot_off_executor,
+    prepare_snapshot_off_executor, prepare_unconditional_snapshot_off_executor,
 };
 
 /// Stored chunked catch-up task handle keyed by owning session token.
 pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
+/// Cooperative cancellation token shared by background tasks. Cancellation
+/// wakes all clones; tasks check [`CancelToken::is_cancelled`] or await
+/// [`CancelToken::cancelled`] and exit at the next safe boundary.
+#[derive(Clone)]
+pub struct CancelToken {
+    tx: Arc<watch::Sender<bool>>,
+}
+
+impl Default for CancelToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CancelToken {
+    /// Creates a fresh, non-cancelled token.
+    #[must_use]
+    pub fn new() -> Self {
+        let (tx, _) = watch::channel(false);
+        Self { tx: Arc::new(tx) }
+    }
+
+    /// Signals cancellation to every clone.
+    pub fn cancel(&self) {
+        let _ = self.tx.send_replace(true);
+    }
+
+    /// Whether cancellation has been signalled.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+
+    /// Resolves once cancellation has been signalled.
+    pub async fn cancelled(&self) {
+        let mut rx = self.tx.subscribe();
+        if *rx.borrow() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if *rx.borrow() {
+                return;
+            }
+        }
+    }
+}
 use crate::catalog_index::CatalogIndex;
 
 /// Default coalesced tick persistence interval (`TICK_PERSIST_INTERVAL_MS`).
@@ -40,6 +86,7 @@ pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 use crate::error::ApiError;
 use crate::hardening::HardeningState;
+use crate::sse::SseHub;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
 #[must_use]
@@ -263,8 +310,15 @@ pub struct AppState {
     pub config: Arc<GameConfig>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
-    /// SSE broadcast channel of JSON event payloads.
+    /// Legacy raw SSE broadcast channel of JSON event payloads.
+    ///
+    /// Kept for existing white-box tests/back-compat; production `/api/events`
+    /// and replay/resync use [`Self::event_hub`]. Metrics/observability (#10)
+    /// must report `event_hub.subscriber_count()` rather than
+    /// `events.receiver_count()` (the legacy channel is not subscribed by SSE).
     pub events: broadcast::Sender<Value>,
+    /// SSE hub with monotonic ids, bounded replay ring and lag resync.
+    pub event_hub: Arc<SseHub>,
     /// Optional PostgreSQL pool for `/api/health` and `/api/ready`.
     pub db: Option<PgPool>,
     /// Root data directory (`DATA_DIR`).
@@ -302,11 +356,19 @@ pub struct AppState {
     /// Single-flight, latest-wins coalesced tick persistence control.
     pub tick_persist: Arc<TickPersistControl>,
     /// Set when the chunked catch-up worker exits unexpectedly while its
-    /// session is still marked `catching_up`; drives readiness failure until
-    /// restart/new worker.
+    /// session/restart recovery is still catching up; drives readiness failure
+    /// until restart/new worker.
     pub catchup_failed: Arc<AtomicBool>,
-    /// Currently spawned chunked catch-up worker keyed by session token.
+    /// Cooperative shutdown token shared by the ticker, idle watchdog,
+    /// writer-lock keepalive, coalesced tick persistence worker and catch-up
+    /// workers. Cancelled before draining persistence and the final snapshot.
+    pub shutdown: CancelToken,
+    /// Currently spawned chunked catch-up worker keyed by session token (empty
+    /// token for startup/restart recovery).
     pub catchup_task: CatchupTaskSlot,
+    /// Count of expensive read-model builds executed after conditional-GET
+    /// misses (observability and tests proving 304 responses avoid work).
+    pub read_model_builds: Arc<AtomicU64>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -314,8 +376,20 @@ pub struct AppState {
 
 impl AppState {
     /// Broadcasts an SSE event payload; ignored when no clients are connected.
+    /// The hub assigns the epoch-qualified monotonic event id and retains the
+    /// event for replay; the legacy raw channel is also fed for existing tests.
+    ///
+    /// Observability hook (metrics endpoint not yet merged): once available,
+    /// call `self.observability.metrics().record_broadcast();` at the top of
+    /// this method alongside `event_hub.publish(...)`.
     pub fn broadcast(&self, event: Value) {
+        self.event_hub.publish(event.clone());
         let _ = self.events.send(event);
+    }
+
+    /// Records one expensive read-model build (conditional-GET miss).
+    pub fn record_read_model_build(&self) {
+        self.read_model_builds.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Snapshot of the shared persistence counters.
@@ -500,16 +574,23 @@ impl AppState {
         let handle = tokio::spawn(async move {
             loop {
                 let control = Arc::clone(&state.tick_persist);
-                if control.is_stopped() {
+                if control.is_stopped() || state.shutdown.is_cancelled() {
                     break;
                 }
                 if !control.is_pending() {
-                    control.wait_for_request().await;
+                    tokio::select! {
+                        biased;
+                        () = state.shutdown.cancelled() => break,
+                        () = control.wait_for_request() => {}
+                    }
                     if control.is_stopped() {
                         break;
                     }
                 }
-                while control.is_pending() && !control.is_stopped() {
+                while control.is_pending()
+                    && !control.is_stopped()
+                    && !state.shutdown.is_cancelled()
+                {
                     let now = now_ms();
                     let interval = i64::try_from(state.tick_persist_effective_interval_ms())
                         .unwrap_or(i64::MAX);
@@ -521,9 +602,13 @@ impl AppState {
                         u64::try_from(interval.saturating_sub(elapsed).max(0)).unwrap_or(0)
                     };
                     if wait_ms > 0 {
-                        control.wait_for_cadence_or_stop(wait_ms).await;
+                        tokio::select! {
+                            biased;
+                            () = state.shutdown.cancelled() => break,
+                            () = control.wait_for_cadence_or_stop(wait_ms) => {}
+                        }
                     }
-                    if control.is_stopped() {
+                    if control.is_stopped() || state.shutdown.is_cancelled() {
                         break;
                     }
                     let _ = state.flush_tick_persist_due_now().await;
@@ -629,20 +714,24 @@ impl AppState {
     }
 
     /// Marks catch-up failed when the worker exited while its session is still
-    /// in `catching_up` state, so readiness fails closed instead of leaving a
-    /// wedged session with no worker.
-    pub(crate) async fn mark_catchup_failed_if_stuck(&self, session_id: &str) {
+    /// in `catching_up` state (or restart recovery progress is still pending),
+    /// so readiness fails closed instead of leaving wedged catch-up with no
+    /// worker. `session_id` is `None` for startup/restart recovery workers.
+    pub(crate) async fn mark_catchup_failed_if_stuck(&self, session_id: Option<&str>) {
         let stuck = {
             let world = self.world.lock().await;
-            world
-                .active_session
-                .as_ref()
-                .is_some_and(|session| session.id == session_id && session.catching_up)
+            match session_id {
+                Some(session_id) => world
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|session| session.id == session_id && session.catching_up),
+                None => world.restart_catchup_pending(),
+            }
         };
         if stuck && !self.catchup_failed.swap(true, Ordering::SeqCst) {
             tracing::error!(
-                session_id,
-                "chunked catch-up worker exited while session is still catching up; /api/ready will fail until restart"
+                session_id = session_id.unwrap_or("<startup-recovery>"),
+                "chunked catch-up worker exited while catch-up is still pending; /api/ready will fail until restart"
             );
         }
     }
@@ -653,25 +742,25 @@ impl AppState {
         self.catchup_failed.store(false, Ordering::SeqCst);
     }
 
-    /// Graceful shutdown ordering: stop background workers, attempt the final
-    /// snapshot save, then release the exclusive writer guard. The guard is
-    /// released even when the final save fails (the task called for stopping
-    /// writers and saving before releasing; the lock connection's close
-    /// releases the session advisory lock in all error paths).
+    /// Graceful shutdown ordering: cancel and join background workers
+    /// (ticker/idle/keepalive/catch-up) cooperatively, drain the coalesced tick
+    /// persistence worker, attempt the final snapshot save (revision-neutral
+    /// checkpoint when catch-up progress is still pending, otherwise normal
+    /// persistence), then release the exclusive writer guard. The guard is
+    /// released even when the final save fails; the lock connection's close
+    /// releases the session advisory lock in all error paths.
     ///
     /// # Errors
     ///
     /// Returns the final snapshot persistence error, if any.
     pub async fn finalize_shutdown(&self, workers: Vec<JoinHandle<()>>) -> Result<u64, ApiError> {
-        self.abort_catchup_task().await;
-        for worker in &workers {
-            worker.abort();
-        }
-        for worker in workers {
-            let _ = worker.await;
-        }
-        self.shutdown_persistence().await;
-        let result = self.persist_world().await;
+        crate::clock::shutdown_background_tasks(self, workers).await;
+        let catchup_pending = self.world.lock().await.catchup_in_progress();
+        let result = if catchup_pending {
+            self.persist_checkpoint().await
+        } else {
+            self.persist_world().await
+        };
         if let Some(guard) = &self.writer_guard
             && let Err(err) = guard.release().await
         {
@@ -706,6 +795,195 @@ impl AppState {
                 .record_save_lock_wait(save_wait.elapsed());
             let outcome = self.persist_world_locked(ConflictPolicy::Strict).await?;
             Ok(outcome.revision())
+        })
+    }
+
+    /// Persists a revision-neutral catch-up checkpoint. Updates the stored
+    /// snapshot and saved fingerprint bookkeeping when state changed without
+    /// bumping `world.revision` (for example chunked progress or clock/time
+    /// inside one engine revision). Same-revision rows use
+    /// [`WorldStore::save_checkpoint`] while strictly newer revisions use the
+    /// normal optimistic [`WorldStore::save`], so normal mutation persistence
+    /// keeps its stricter contract. Bookkeeping, readiness markers and
+    /// persistence metrics follow the same transaction as [`Self::persist_world`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a generic `500 internal_error` error when serialization or the
+    /// store fails (detail logged server-side).
+    #[allow(clippy::too_many_lines)]
+    pub fn persist_checkpoint(&self) -> impl Future<Output = Result<u64, ApiError>> + '_ {
+        Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
+            let attempt_start = Instant::now();
+            let save_wait = Instant::now();
+            let _guard = self.save_lock.lock().await;
+            self.ensure_writer_lock_healthy()?;
+            self.persistence_stats
+                .record_save_lock_wait(save_wait.elapsed());
+            let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
+            let last_fingerprint = self.saved_fingerprint();
+            let world_wait = Instant::now();
+            let world = self.world.lock().await;
+            self.persistence_stats
+                .record_world_lock_wait(world_wait.elapsed());
+            let hold_start = Instant::now();
+            let captured = world.clone();
+            self.persistence_stats
+                .record_world_lock_hold(hold_start.elapsed());
+            drop(world);
+            let prep =
+                prepare_checkpoint_snapshot_off_executor(captured, last_revision, last_fingerprint)
+                    .await;
+            let prepared = match prep {
+                Ok(prepared) => prepared,
+                Err(message) => {
+                    self.mark_persistence_failed();
+                    self.persistence_stats
+                        .record_failed_attempt(attempt_start.elapsed(), now_ms());
+                    return Err(persistence_error(message));
+                }
+            };
+            let Some(prepared) = prepared else {
+                self.persistence_stats.record_skipped_unchanged();
+                return Ok(last_revision);
+            };
+            self.ensure_writer_lock_healthy()?;
+            self.probe_writer_lock_writable().await?;
+            let prepared = PreparedWorld::from(prepared);
+            self.persistence_stats.record_attempt();
+            self.persistence_stats
+                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            let store_start = Instant::now();
+            let save_result = if prepared.revision == last_revision {
+                self.store.save_checkpoint(prepared.snapshot).await
+            } else {
+                self.store.save(prepared.snapshot).await
+            };
+            self.persistence_stats
+                .record_store_save(store_start.elapsed());
+            if let Err(err) = save_result {
+                self.mark_persistence_failed();
+                self.persistence_stats
+                    .record_failure(attempt_start.elapsed(), now_ms());
+                return Err(persistence_error(err.to_string()));
+            }
+            self.last_saved_revision
+                .store(prepared.revision, Ordering::SeqCst);
+            self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.mark_persistence_ok();
+            self.persistence_stats
+                .record_success(attempt_start.elapsed(), now_ms());
+            Ok(prepared.revision)
+        })
+    }
+
+    /// Atomically finishes a deferred catch-up phase and persists its
+    /// resulting snapshot before swapping the trial world in. Progress stays
+    /// visible to readers (and in the stored row) until the final persisted
+    /// state is safely installed, so `catching_up` never reports completion
+    /// ahead of the durable snapshot. Uses revision-neutral checkpoint save
+    /// semantics when the phase did not bump the engine revision.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors and returns generic `500 internal_error`
+    /// errors on serialization/writer-lock/store failure (trial discarded).
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn commit_catchup_finish<'a, T, F>(
+        &'a self,
+        apply: F,
+    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    where
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+    {
+        Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
+            let attempt_start = Instant::now();
+            let save_wait = Instant::now();
+            let _guard = self.save_lock.lock().await;
+            self.ensure_writer_lock_healthy()?;
+            self.persistence_stats
+                .record_save_lock_wait(save_wait.elapsed());
+            let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
+            let last_fingerprint = self.saved_fingerprint();
+            let world_wait = Instant::now();
+            let mut trial = {
+                let world = self.world.lock().await;
+                self.persistence_stats
+                    .record_world_lock_wait(world_wait.elapsed());
+                let hold = Instant::now();
+                let cloned = world.clone();
+                self.persistence_stats
+                    .record_world_lock_hold(hold.elapsed());
+                cloned
+            };
+            let value = apply(&mut trial)?;
+            let world_time_ms = trial.world_time_ms;
+            let trial_revision = trial.revision;
+            let prep = prepare_checkpoint_snapshot_off_executor(
+                trial.clone(),
+                last_revision,
+                last_fingerprint,
+            )
+            .await;
+            let prepared = match prep {
+                Ok(prepared) => prepared,
+                Err(message) => {
+                    self.mark_persistence_failed();
+                    self.persistence_stats
+                        .record_failed_attempt(attempt_start.elapsed(), now_ms());
+                    return Err(persistence_error(message));
+                }
+            };
+            let Some(prepared) = prepared else {
+                self.persistence_stats.record_skipped_unchanged();
+                let wait = Instant::now();
+                let mut world = self.world.lock().await;
+                self.persistence_stats
+                    .record_world_lock_wait(wait.elapsed());
+                let hold = Instant::now();
+                *world = trial;
+                self.persistence_stats
+                    .record_world_lock_hold(hold.elapsed());
+                return Ok((value, trial_revision, world_time_ms));
+            };
+            self.ensure_writer_lock_healthy()?;
+            self.probe_writer_lock_writable().await?;
+            let prepared = PreparedWorld::from(prepared);
+            self.persistence_stats.record_attempt();
+            self.persistence_stats
+                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            let store_start = Instant::now();
+            let save_result = if prepared.revision == last_revision {
+                self.store.save_checkpoint(prepared.snapshot).await
+            } else {
+                self.store.save(prepared.snapshot).await
+            };
+            self.persistence_stats
+                .record_store_save(store_start.elapsed());
+            if let Err(err) = save_result {
+                self.mark_persistence_failed();
+                self.persistence_stats
+                    .record_failure(attempt_start.elapsed(), now_ms());
+                return Err(persistence_error(err.to_string()));
+            }
+            self.last_saved_revision
+                .store(prepared.revision, Ordering::SeqCst);
+            self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.mark_persistence_ok();
+            self.persistence_stats
+                .record_success(attempt_start.elapsed(), now_ms());
+            let wait = Instant::now();
+            let mut world = self.world.lock().await;
+            self.persistence_stats
+                .record_world_lock_wait(wait.elapsed());
+            let hold = Instant::now();
+            *world = trial;
+            self.persistence_stats
+                .record_world_lock_hold(hold.elapsed());
+            drop(world);
+            Ok((value, prepared.revision, world_time_ms))
         })
     }
 

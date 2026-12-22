@@ -18,6 +18,7 @@ use crate::dto::market::{
     TapeResponse,
 };
 use crate::error::ApiError;
+use crate::http_cache::{CacheMeta, EtagBuilder, body_etag, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
@@ -33,13 +34,26 @@ pub async fn item_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sku_id): Path<String>,
-) -> Result<Json<MarketItemDetail>, ApiError> {
+) -> Result<Response, ApiError> {
     let index = state.catalog_lookup();
     let Some(sku) = index.sku(&sku_id) else {
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let etag = EtagBuilder::new("market.item_detail")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("sku", sku.id.as_str())
+        .opt_field("viewer", viewer.clone())
+        .finish();
+    let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let cheapest_asks = cheapest_asks_by_sku(&world);
     let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
@@ -104,16 +118,20 @@ pub async fn item_detail(
         })
         .items;
     let consensus = world.analyst_consensus_for_sku(&sku.id, world.world_time_ms);
-    Ok(Json(MarketItemDetail {
-        item,
-        description,
-        variants,
-        recent_trades,
-        stats: quote,
-        consensus,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(MarketItemDetail {
+            item,
+            description,
+            variants,
+            recent_trades,
+            stats: quote,
+            consensus,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 /// `GET /api/market/items/{sku}/book` — aggregated top-20 book (iceberg tips
@@ -205,27 +223,6 @@ pub async fn item_candles(
         fvm_cents: quote.fvm_cents,
         world_time_ms: world.world_time_ms,
     }))
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    hash
-}
-
-fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
-    headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value.split(',').any(|candidate| {
-                let candidate = candidate.trim();
-                candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
-            })
-        })
 }
 
 /// `GET /api/market/facets` — public filter vocabulary derived from catalog.
@@ -338,23 +335,16 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let etag = format!("\"{:016x}\"", fnv1a64(&body));
-    let status = if if_none_match(&headers, &etag) {
-        StatusCode::NOT_MODIFIED
-    } else {
-        StatusCode::OK
-    };
-    let body = if status == StatusCode::NOT_MODIFIED {
-        Body::empty()
-    } else {
-        Body::from(body)
-    };
-    Response::builder()
-        .status(status)
-        .header(header::ETAG, etag)
+    let cache = CacheMeta::public(body_etag(&body));
+    if let Some(response) = not_modified(&headers, &cache) {
+        return response;
+    }
+    let response = Response::builder()
+        .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        .body(Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    with_cache_headers(response, &cache)
 }
 
 /// `GET /api/market/movers` — public top 24h gainers and losers for the ticker.
@@ -364,10 +354,23 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
 /// Returns `400 invalid_request` for a non-integer `limit`.
 pub async fn movers(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<MarketMoversResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(6).clamp(1, 20)).unwrap_or(6);
     let world = state.world.lock().await;
+    let etag = EtagBuilder::new("market.movers")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("limit", limit.to_string())
+        .finish();
+    let cache = CacheMeta::public(etag);
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
     let books = TopOfBookSnapshot::new(&world.market, None);
     let mut gainers: Vec<MoverCandidate<'_>> = Vec::new();
     let mut losers: Vec<MoverCandidate<'_>> = Vec::new();
@@ -411,13 +414,17 @@ pub async fn movers(
     };
     let gainers = gainers.iter().map(to_row).collect::<Result<Vec<_>, _>>()?;
     let losers = losers.iter().map(to_row).collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(MarketMoversResponse {
-        limit,
-        gainers,
-        losers,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(MarketMoversResponse {
+            limit,
+            gainers,
+            losers,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 struct MoverCandidate<'a> {

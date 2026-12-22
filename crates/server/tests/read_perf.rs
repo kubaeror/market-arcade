@@ -14,9 +14,13 @@ mod common;
 use std::time::Instant;
 
 use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
 use common::{get_raw, test_app};
 use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus};
+use http_body_util::BodyExt;
 use server::state::AppState;
+use tower::ServiceExt;
 
 const ITERATIONS: usize = 5;
 
@@ -132,6 +136,64 @@ async fn bench(app: &Router, label: &str, uri: &str) {
     println!("read_perf: {label} avg_ms={avg_ms:.2} bytes={last_len}");
 }
 
+async fn bench_conditional(app: &Router, label: &str, uri: &str) {
+    let (status, headers, bytes) = get_raw(app, uri).await;
+    assert_eq!(status, StatusCode::OK, "warmup {uri}");
+    let etag = headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("etag header")
+        .to_string();
+
+    let start_200 = Instant::now();
+    let mut last_200_len = bytes.len();
+    for _ in 0..ITERATIONS {
+        let (status, _headers, bytes) = get_raw(app, uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        last_200_len = bytes.len();
+    }
+    let elapsed_200 = start_200.elapsed();
+
+    let start_304 = Instant::now();
+    for _ in 0..ITERATIONS {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header(header::IF_NONE_MATCH, etag.as_str())
+            .body(Body::empty())
+            .expect("request builds");
+        let response = app.clone().oneshot(request).await.expect("router responds");
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED, "{uri}");
+        assert_eq!(
+            response
+                .headers()
+                .get(header::ETAG)
+                .and_then(|value| value.to_str().ok()),
+            Some(etag.as_str())
+        );
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body collects")
+            .to_bytes();
+        assert!(body.is_empty(), "304 body must be empty");
+    }
+    let elapsed_304 = start_304.elapsed();
+
+    let iterations = f64::from(u32::try_from(ITERATIONS).unwrap_or(1));
+    let avg_200_ms = elapsed_200.as_secs_f64() * 1_000.0 / iterations;
+    let avg_304_ms = elapsed_304.as_secs_f64() * 1_000.0 / iterations;
+    let speedup = if avg_304_ms > 0.0 {
+        avg_200_ms / avg_304_ms
+    } else {
+        0.0
+    };
+    println!(
+        "read_perf: {label} 200_avg_ms={avg_200_ms:.2} 200_bytes={last_200_len} 304_avg_ms={avg_304_ms:.2} 304_bytes=0 speedup={speedup:.1}x"
+    );
+}
+
 #[test]
 #[ignore = "read-model microbenchmark; run with --ignored --nocapture"]
 fn perf_public_read_models_with_open_book() {
@@ -145,6 +207,12 @@ fn perf_public_read_models_with_open_book() {
         bench(
             &app,
             "market_items_default",
+            "/api/market/items?per_page=24",
+        )
+        .await;
+        bench_conditional(
+            &app,
+            "market_items_conditional",
             "/api/market/items?per_page=24",
         )
         .await;
@@ -162,6 +230,12 @@ fn perf_public_read_models_with_open_book() {
         .await;
         bench(&app, "market_movers", "/api/market/movers?limit=6").await;
         bench(&app, "vault_items_default", "/api/vault/items?per_page=24").await;
+        bench_conditional(
+            &app,
+            "vault_items_conditional",
+            "/api/vault/items?per_page=24",
+        )
+        .await;
         bench(
             &app,
             "vault_items_price",

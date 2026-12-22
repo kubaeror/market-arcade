@@ -18,6 +18,7 @@ pub mod dto;
 pub mod error;
 pub mod extract;
 pub mod hardening;
+pub mod http_cache;
 pub mod idempotency;
 pub mod media;
 pub mod operator_auth;

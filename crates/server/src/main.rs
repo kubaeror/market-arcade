@@ -179,6 +179,7 @@ async fn run_serve() -> anyhow::Result<()> {
         world_seed: serve_env.world_seed,
         version: env!("CARGO_PKG_VERSION"),
         test_helpers: serve_env.test_helpers,
+        startup_catchup_max_ticks: serve_env.startup_catchup_max_ticks,
         allow_memory_store: serve_env.allow_memory_store,
         database_connect_attempts: None,
         tick_persist_interval_ms: serve_env.tick_persist_interval_ms,

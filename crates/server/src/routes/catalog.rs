@@ -7,10 +7,12 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
 use crate::dto::market::CatalogLookupResponse;
 use crate::error::ApiError;
+use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::optional_viewer;
 use crate::routes::market::read_list::summary_for;
 use crate::state::AppState;
@@ -80,7 +82,7 @@ pub async fn lookup(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<CatalogLookupResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let raw = query.get("skus").ok_or_else(|| {
         ApiError::bad_request("invalid_request", "missing required `skus` query parameter")
     })?;
@@ -88,6 +90,19 @@ pub async fn lookup(
     let index = state.catalog_lookup();
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let etag = EtagBuilder::new("catalog.lookup")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("skus", requested.join(","))
+        .opt_field("viewer", viewer.clone())
+        .finish();
+    let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
     let books = engine::valuation::TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let mut items = Vec::new();
     let mut missing = Vec::new();
@@ -107,10 +122,14 @@ pub async fn lookup(
             missing.push(sku_id);
         }
     }
-    Ok(Json(CatalogLookupResponse {
-        items,
-        missing,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(CatalogLookupResponse {
+            items,
+            missing,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }

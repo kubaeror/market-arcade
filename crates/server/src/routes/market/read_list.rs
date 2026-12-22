@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use engine::items::stickers::sticker_previews_for_instance;
 use engine::market::{Order, OrderSide};
@@ -15,6 +16,7 @@ use engine::world::World;
 use crate::catalog_index::CatalogIndex;
 use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
+use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
 use crate::state::AppState;
 
@@ -219,6 +221,37 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
     })
 }
 
+fn etag_for(
+    state: &AppState,
+    world: &World,
+    viewer: Option<&str>,
+    filters: &MarketListFilters,
+) -> String {
+    EtagBuilder::new("market.items")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .opt_field("viewer", viewer)
+        .opt_field("search", filters.search.clone())
+        .opt_field("category", filters.category.clone())
+        .opt_field("rarity", filters.rarity.clone())
+        .opt_field("collection", filters.collection.clone())
+        .opt_field("wear", filters.wear.clone())
+        .opt_field("edition", filters.edition.clone())
+        .opt_field("min_price", filters.min_price.map(|v| v.to_string()))
+        .opt_field("max_price", filters.max_price.map(|v| v.to_string()))
+        .opt_field("float_min", filters.float_min.map(|v| v.to_string()))
+        .opt_field("float_max", filters.float_max.map(|v| v.to_string()))
+        .bool_field("only_discounted", filters.only_discounted)
+        .bool_field("only_with_orders", filters.only_with_orders)
+        .bool_field("only_listed", filters.only_listed)
+        .field("sort", filters.sort.as_str())
+        .field("page", filters.page.to_string())
+        .field("per_page", filters.per_page.to_string())
+        .finish()
+}
+
 fn static_filters_match(index: &CatalogIndex, sku: &Sku, filters: &MarketListFilters) -> bool {
     if filters
         .category
@@ -381,14 +414,23 @@ fn newest_listed_by_sku(world: &World) -> BTreeMap<&str, i64> {
 ///
 /// Returns structured `400 invalid_request` / `invalid_sort` for bad query
 /// parameters.
+#[allow(clippy::too_many_lines)]
 pub(super) async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<MarketItemsResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let filters = parse_list_filters(&query)?;
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
+    let cache = CacheMeta::optional_viewer(
+        etag_for(&state, &world, viewer.as_deref(), &filters),
+        viewer.is_some(),
+    );
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
     let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let newest_listed = newest_listed_by_sku(&world);
@@ -464,13 +506,17 @@ pub(super) async fn list_items(
         )?);
     }
     let total_pages = total.div_ceil(filters.per_page).max(1);
-    Ok(Json(MarketItemsResponse {
-        items,
-        total,
-        page: filters.page,
-        per_page: filters.per_page,
-        total_pages,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(MarketItemsResponse {
+            items,
+            total,
+            page: filters.page,
+            per_page: filters.per_page,
+            total_pages,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }

@@ -79,6 +79,43 @@ code, operator, SSE and media contracts anchor the route sections below.
   mutations and on tick boundaries; the store rejects non-increasing
   revisions (optimistic concurrency).
 
+### Conditional GET (ETag / 304)
+
+High-value read endpoints support strong, deterministic ETag revalidation via
+`If-None-Match`:
+
+- `GET /api/market/items` (normalized filters/search/sort/page/per_page),
+- `GET /api/market/items/{sku}`,
+- `GET /api/market/movers` (`limit`),
+- `GET /api/vault/items` (normalized filters/search/sort/page/per_page),
+- `GET /api/vault/items/{sku}`,
+- `GET /api/catalog/lookup` (parsed, deduplicated `skus` order),
+- `GET /api/market/facets` (catalog-derived body hash).
+
+Except `/api/market/facets` (which hashes its catalog-derived response body),
+each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
+world `revision` and `world_time_ms`, catalog/content versions, every
+normalized query parameter that affects the body, and the resolved active
+viewer profile id for optional-cookie reads. A matching `If-None-Match` returns
+**304 Not Modified** with the same `ETag`, `Cache-Control` and `Vary` headers
+and an empty body. Comparison is weak per RFC 9110 (`W/` prefixes ignored) and
+accepts `*`, comma-separated lists, surrounding whitespace and duplicate
+`If-None-Match` headers; malformed tokens never match. `HEAD` is supported on
+the same routes (matching `HEAD` returns 304; mismatch returns 200 with no
+body).
+
+Headers: anonymous public reads send `Cache-Control: public, no-cache,
+must-revalidate`; optional-cookie reads always send `Vary: Cookie` and send
+`Cache-Control: private, no-cache` when a valid active-session viewer is
+attached (public policy otherwise). Session/profile validation (cookie
+signature, active session match, retired profile) always runs before the
+conditional check; request validation and lookup errors (400/404 etc.) are
+returned even when `If-None-Match: *` is present and never become 304. The
+conditional check happens before expensive read-model work (top-of-book
+snapshots, catalog scans, quoting and card materialization), so a 304 avoids
+that work while `200` bodies remain byte-identical to unconditional GETs.
+`If-None-Match` is ignored on mutations.
+
 ### Authentication
 
 - **Session cookie:** `vault_session` is an HMAC-SHA256 signed, HttpOnly,
@@ -185,9 +222,9 @@ parentheses; all validated at startup by the server):
    session_active` with the active profile summary). Selection sets
    `speed = default_speed` (x1), records `session_ended_at_ms = null`, computes
    offline elapsed real time since the last clock anchor and either performs
-   zero/sub-tick catch-up synchronously or starts deferred chunked x1 catch-up
-   (`session.catching_up = true`, `offline_report_pending = true`). The response
-   sets the signed HttpOnly `vault_session` cookie.
+   zero/sub-tick or 1–2 tick catch-up synchronously or starts deferred chunked
+   x1 catch-up (`session.catching_up = true`, `offline_report_pending = true`).
+   The response sets the signed HttpOnly `vault_session` cookie.
 3. While a session is active, every writable route requires the cookie;
    `POST /api/session/heartbeat` refreshes liveness (every 10 s expected).
    `POST /api/world/speed` changes the allowed speed preset for the active
@@ -207,8 +244,21 @@ parentheses; all validated at startup by the server):
    30 days) in bounded batches. `POST /api/operator/world/reset` requires
    `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
 6. Restart recovery: startup loads the persisted snapshot, clears any
-   persisted active session, advances elapsed real time offline at x1 (exact
-   catch-up pipeline) and saves the recovered snapshot.
+   persisted active session, advances at most the bounded startup budget
+   (default 32 ticks = 160 game minutes; `STARTUP_CATCHUP_MAX_TICKS`) offline at
+   x1 through the exact catch-up pipeline and persists the checkpoint. Any
+   remainder is reported by `/api/world/status` with `catching_up: true`,
+   `active_session: null` and `catchup_progress`, and is processed by the
+   background catch-up worker (resumable across another restart, extending the
+   offline target to the new boot time). Public read-only GETs (world status,
+   bootstrap, profiles picker/list, public market/catalog/regime reads, health,
+   static images) stay available; session-scoped GETs that require an active
+   session cookie (for example credit, predictions positions, offline report,
+   inventory/wanted/Exchange/Lot/Quiet session reads) return
+   `409 no_active_session` because restart recovery clears the active session.
+   Profile creation, session select/leave, heartbeats and writable-session
+   mutations return `409 catching_up` until recovery completes and clears
+   progress. Final ticks/state equal the unbounded synchronous recovery path.
 
 ### Idempotency, atomicity and optimistic concurrency
 
@@ -251,8 +301,8 @@ parentheses; all validated at startup by the server):
   the revision that was actually persisted for that commit. Persistence
   counters (`save_attempted`/`save_succeeded`/`save_failed`/`save_skipped_stale`/
   tick coalescing, last duration, serialized bytes and lock wait/hold stats)
-  are exposed on `AppState::persistence_metrics()` for logs/health and the PR
-  #10 `/api/metrics` endpoint. Operator
+  are exposed on `AppState::persistence_metrics()` for logs/health and the
+  planned `/api/metrics` endpoint. Operator
   `POST /api/operator/world/reset` uses `WorldStore::replace` (single atomic
   row upsert regardless of prior revision), so a failed reset leaves both the
   old stored snapshot and old in-memory world intact.
@@ -634,7 +684,8 @@ Readiness probe for container orchestration and deploy gates. No auth.
 Returns **200 OK** only when the configured snapshot store/database is
 reachable, the most recent snapshot save has not failed, (in PostgreSQL mode)
 this process still holds its exclusive writer advisory lock, and no chunked
-catch-up worker exited while leaving a session stuck `catching_up`; otherwise
+catch-up worker exited while leaving a session stuck `catching_up` or restart
+recovery progress pending; otherwise
 returns **503 Service Unavailable** with the same JSON shape and
 `ready: false`. Database and writer-lock probes run concurrently under bounded
 timeouts (worst case ~2 s, below the 5 s Compose healthcheck timeout).
@@ -709,8 +760,9 @@ changing the stored or in-memory world, and background tick/idle/catch-up
 workers stop; `/api/health` remains liveness-only (HTTP 200 while serving).
 The server does not auto-reacquire a lost lock — restart it after confirming
 no other API writer is running. If the catch-up worker exits while its
-session is still `catching_up`, `/api/ready` reports
-`reason: "catchup_worker_failed"` until restart recovers catch-up. Production
+session is still `catching_up` or restart recovery progress is still pending,
+`/api/ready` reports `reason: "catchup_worker_failed"` until restart recovers
+catch-up from the persisted progress. Production
 startup is fail-closed: when `DATABASE_URL` is set, an unreachable database,
 a writer lock already held by another API/reset process (`WriterLockHeld`) or
 a migration error aborts startup instead of falling back to memory. With
@@ -846,9 +898,11 @@ active, `world_time_ms` is the stored clock; while idle (no active session),
 `world_time_ms` (along with `week_index`, `day_index`, active events and
 `index_summary`) is a read-only projection adding elapsed real time at the
 offline x1 speed since `last_clock_real_ms`, without mutating world state.
-The actual offline catch-up still runs on the next session select or restart.
+The actual offline catch-up still runs on the next session select or restart
+(active-session restart recovery only; an idle snapshot is not caught up).
 `last_catchup` is `null` until an offline catch-up has run. `catching_up` is `true` while
-deferred catch-up is running; `catchup_progress` carries
+session-owned deferred catch-up or bounded startup/restart recovery is running
+(`active_session` is `null` during restart recovery); `catchup_progress` carries
 `{profile_id, total_ticks, processed_ticks, progress_bps, world_time_ms,
 target_world_time_ms, elapsed_real_ms, game_ms, start_real_ms,
 target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
@@ -973,13 +1027,19 @@ Task 11 adds `offline_report` (compact summary when catch-up completed
 synchronously) and `offline_report_pending` (`true` when deferred catch-up is
 running and the full report will be available from `GET /api/offline-report`
 after `catching_up` becomes `false`). While `catching_up` is true, session
-mutations, `POST /api/session/leave`/`select`, speed changes, code redemption,
-trading/preview mutations and other writable-session endpoints return
-`409 catching_up`; read-only GET endpoints (for example `GET /api/credit*`,
+mutations, `POST /api/profiles`, `POST /api/session/leave`/`select`/`heartbeat`,
+speed changes, code redemption, trading/preview mutations and other
+writable-session endpoints return `409 catching_up`. During session-owned
+catch-up the active session still exists, so public and session-scoped reads
+remain available; during startup/restart recovery `active_session` is `null`,
+so only public read-only GETs (`/api/world/status`, `/api/profiles`,
+`/api/bootstrap`, public market/catalog/regime reads, `/api/health`, images)
+remain available, while session-scoped GETs (`GET /api/credit*`,
 `GET /api/predictions/positions`, `GET /api/offline-report`, inventory/wanted/
-Exchange/Lot/Quiet reads) remain available for inspection. A concurrent
-select/leave during catch-up is rejected with `409 catching_up`; progress is
-bound to the owning session token and stale progress is cleared on restart.
+Exchange/Lot/Quiet session reads) return `409 no_active_session`. A concurrent
+select/leave during catch-up is rejected with `409 catching_up`; session
+progress is bound to the owning session token, startup progress is persisted
+for restart resume, and stale progress is cleared on restart.
 
 **Errors:** `404 profile_not_found`; `409 session_active` (+
 `active_profile`), `409 profile_retired`; `500 internal_error`.
@@ -1551,9 +1611,10 @@ panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "count" }], "editions": [{ "id", "name", "count" }], "total_skus",
 "catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
 `editions` is `normal/stattrak/souvenir`, and counts are SKU counts. Responses
-include a strong `ETag`; a matching `If-None-Match` (including `*`, weak
-`W/` tags and comma-separated tag lists) returns **304 Not Modified** with an
-empty body.
+include a strong `ETag` (SHA-256 of the response body) and public revalidation
+headers (`Cache-Control: public, no-cache, must-revalidate`); a matching
+`If-None-Match` (including `*`, weak `W/` tags, comma-separated/whitespace
+lists and duplicate headers) returns **304 Not Modified** with an empty body.
 
 ### `GET /api/market/movers`
 
@@ -1568,7 +1629,10 @@ most-negative first (deterministic SKU tie-break); when no SKU has a 24h
 change both arrays are empty. `price_cents` is last trade price else FVM.
 The handler builds one top-of-book snapshot per request and scans lightweight
 quotes to pick candidates before materializing full rows for the selected
-movers. **Errors:** `400 invalid_request` for a non-integer `limit`.
+movers. Responses carry a strong public `ETag` and support `If-None-Match` 304
+before the scan; the ETag includes `limit`, world revision/time and
+catalog/content versions. **Errors:** `400 invalid_request` for a non-integer
+`limit` (errors are never 304).
 
 ### `GET /api/market/items`
 
@@ -1668,7 +1732,11 @@ attached); `delivery_lock_ms` is the effective purchase lock applied to fills
 `false` on Market cards (capped-buyback promo marker belongs to Vault
 purchases).
 
-**Errors:** `400 invalid_sort`, `400 invalid_request`.
+**Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a
+strong `ETag` keyed by normalized filters/page/sort/search, world revision/time,
+catalog/content versions and optional viewer profile; `If-None-Match` returns
+304 with `Vary: Cookie` (and `private, no-cache` when authenticated) before any
+catalog scan/quoting work. Invalid query params still return 400, never 304.
 
 ### `GET /api/catalog/lookup`
 
@@ -1679,9 +1747,11 @@ first-seen order; max 100 unique SKUs and 8,192 raw bytes). Optional session
 cookie applies own-quote-excluded FVM like the market summary reads. **200
 OK** returns `{ "items": [MarketItemSummary], "missing": ["sku"], "revision",
 "world_time_ms" }`; known SKUs appear in request order, unknown ids are
-reported in `missing` instead of failing the whole request. **Errors:** `400
-invalid_request` for a missing/empty/blank-token/malformed/oversized `skus`
-list.
+reported in `missing` instead of failing the whole request. Supports strong
+`ETag` / `If-None-Match` 304 keyed by the parsed SKU order, viewer, revision/time
+and catalog/content versions; invalid `skus` requests return 400, never 304.
+**Errors:** `400 invalid_request` for a
+missing/empty/blank-token/malformed/oversized `skus` list.
 
 ### `GET /api/market/items/{sku}`
 
@@ -1713,7 +1783,10 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
 }
 ```
 
-**Errors:** `404 sku_not_found`.
+**Errors:** `404 sku_not_found` (never 304 even with `If-None-Match: *`).
+Responses carry a strong `ETag` keyed by SKU, world revision/time, catalog/
+content versions and optional viewer; `If-None-Match` 304 skips snapshot,
+variants, trades and consensus work.
 
 ### `GET /api/market/items/{sku}/book`
 
@@ -2422,7 +2495,11 @@ locked/escrowed) with SKU wear/edition fallback; `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker).
 
-**Errors:** `400 invalid_sort`, `400 invalid_request`.
+**Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
+`ETag` keyed by normalized filters/search/sort/page/per_page, world
+revision/time, catalog/content versions and optional viewer profile; matching
+`If-None-Match` returns 304 with `Vary: Cookie` (and `private, no-cache` when
+authenticated) before catalog filters/quoting work. Errors are never 304.
 
 ### `GET /api/vault/items/{sku}`
 
@@ -2438,8 +2515,11 @@ target, stock health, days of supply, demand, intake/category states, promo,
 quota summary when authenticated, else `null`), `history` (bounded
 `VaultPricePoint[]` with `at_ms`, `sale_cents`, `buyback_cents`, `fvm_cents`,
 `promo_id`), recent public `recent_trades`, `revision`, `world_time_ms`.
+Supports strong `ETag` / `If-None-Match` 304 keyed by SKU, world revision/time,
+catalog/content versions and optional viewer (304 skips variants, instances,
+quotes, history and trades work).
 
-**Errors:** `404 sku_not_found`.
+**Errors:** `404 sku_not_found` (never 304).
 
 ### `POST /api/vault/checkout/preview` and `POST /api/vault/cart/revalidate`
 
@@ -3127,13 +3207,55 @@ rejected; the daily cap resets per game day.
 
 ### `GET /api/events`
 
-No auth. Returns `Content-Type: text/event-stream`. Immediately sends an
+No auth. Returns `Content-Type: text/event-stream` and `Cache-Control:
+no-cache` (Caddy/Traefik must stream it without buffering; see
+`docs/DEPLOY.md`). Without `Last-Event-ID`, the server immediately sends an
 initial `revision` snapshot event, then broadcasts live JSON payloads as
 default SSE `data:` frames (no custom event name; parse `JSON.parse(event.data)`
-and switch on `type`). A comment keepalive (`: keepalive`) is sent every 15 s.
-Clients should refetch via TanStack Query when the revision changes and fall
-back to `GET /api/world/status` after reconnect/gaps.
+and switch on `type`). A comment keepalive (`: keepalive`) is sent every 15 s;
+comments do not carry or advance event ids. Clients should refetch via TanStack
+Query when the revision changes and fall back to `GET /api/world/status` after
+reconnect/gaps.
 
+**Event ids and replay.** Every data frame has an SSE `id:` line of the form
+`<boot-epoch>-<seq>`: `<boot-epoch>` is a per-process identifier generated at
+API startup and `<seq>` is a process-local monotonic decimal sequence within
+that epoch (initial snapshot uses the current `<boot-epoch>-<latest_seq>` id,
+which is `<boot-epoch>-0` before any event; published events start at
+`<boot-epoch>-1`). The epoch isolates sequence spaces across process
+restarts, so a stale `Last-Event-ID` from a previous process always triggers
+`resync_required` even when its numeric sequence would fall inside the new
+process's range. The API keeps a bounded in-memory replay ring of the last
+`SSE_REPLAY_EVENTS` published events (default 256, max clamp 4096; `0`
+disables replay and forces resync when behind). All event kinds (`revision`,
+`tick`, `session`, `notification`, `catchup_progress`, `offline_report`, and
+any future generic payload) go through the same ring. A reconnect with
+`Last-Event-ID: <boot-epoch>-<seq>` in the current epoch atomically subscribes
+first and then replays every retained event with sequence `> seq` in order
+exactly once before continuing live; a reconnect at the current latest id
+replays nothing and waits for new events. Repeated duplicate `Last-Event-ID`
+headers resolve the same id; conflicting duplicates are malformed. The live
+broadcast queue is bounded too (derived from the ring capacity, min 256/max
+8192).
+
+If `Last-Event-ID` is malformed/non-UTF-8/negative (including legacy numeric
+ids without an epoch), refers to a different boot epoch, refers to a future
+sequence, or refers to an event already evicted from the ring, the server
+sends an explicit named SSE event `event: resync_required` whose JSON payload
+has the same shape as an initial snapshot plus `type: "resync_required"`,
+`reason` (`malformed_last_event_id`, `last_event_id_epoch_mismatch`,
+`last_event_id_future`, `last_event_id_evicted`, or `client_lagged`),
+`current_event_id` (the full `<boot-epoch>-<seq>` resync boundary id as a
+string). The stream then continues with events after the
+resync boundary. A slow client that lags the broadcast channel also receives
+`resync_required` (with current world revision/time/session status and latest
+id) instead of silently dropping events; clients must invalidate all cached
+queries and refetch `/api/world/status` on it. Event ids/replay are in-memory
+per process; after a restart the new boot epoch is different, so any reconnect
+with an id from the previous process receives `resync_required` regardless of
+sequence overlap. Repeated ids on reconnect are not replayed, and replay +
+live delivery never duplicate an event id. The API logs emitted resyncs at
+`debug` level (`RUST_LOG=debug`).
 Initial event:
 
 ```json
@@ -3197,6 +3319,12 @@ Live event shapes (all include `type` and `revision`):
   "revision", "world_time_ms", "ready": bool, "profile_id": string|null }`.
   The report payload itself is never broadcast; fetch it via
   `GET /api/offline-report` with the session cookie.
+- `resync_required` — named SSE event (also JSON `type: "resync_required"`):
+  `{ "type":"resync_required", "revision", "world_time_ms", "speed",
+  "active_session": SessionInfo|null, "reason", "current_event_id" }`, where
+  `current_event_id` is the full `<boot-epoch>-<seq>` string. Sent on
+  malformed/evicted/future/other-epoch `Last-Event-ID` or slow-client lag;
+  clients must invalidate all queries and refetch world status.
 - `tick` events are also emitted by the `/api/test/*` tick helper (only when
   `TEST_HELPERS=1`) with `reason: "test_ticks"`.
 
@@ -3243,7 +3371,7 @@ via length/mtime change is what invalidates it. Caddy's `reverse_proxy`
 forwards API headers, but Caddy's global `encode zstd gzip` can compress
 compressible responses (such as SVG) and may alter representation headers or
 validators; verifying/handling `encode` behavior and any edge cache policy is
-a follow-up with PR #16 (Caddy hardening).
+documented as an operational follow-up in `docs/DEPLOY.md`.
 
 **Filesystem note:** allowlisted names are opened inside `DATA_DIR/images`;
 symlink containment is not canonicalized. Production `data/` is baked
@@ -3366,36 +3494,47 @@ read via `GET /api/offline-report`.
   event.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
   `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
-  embedded and run at startup. A fixed database-scoped PostgreSQL session
-  advisory lock (`writer_lock` guard) is held on a dedicated pooled connection
-  for the server lifetime; bootstrap probes it before loading, before both
-  direct bootstrap saves (recovery and fresh-world initialization) and before
+  embedded and run at startup. Normal saves are serialized and use an
+  optimistic revision check (`WHERE world_state.revision < EXCLUDED.revision`);
+  catch-up progress checkpoints persist revision-neutrally (same row revision
+  while updating progress/time snapshot bookkeeping, never bumping
+  `world.revision`), so final revision/tape metadata stays identical to
+  unbounded recovery. A fixed database-scoped PostgreSQL session advisory lock
+  (`writer_lock` guard) is held on a dedicated pooled connection for the
+  server lifetime; bootstrap probes it before loading, before both direct
+  bootstrap saves (recovery and fresh-world initialization) and before
   serving. `/api/ready` reports `writer_lock: "ok" | "lost" | "not_applicable"`
-  and per-probe reasons. Saves are serialized, use an optimistic revision check
-  (`WHERE world_state.revision < EXCLUDED.revision`), and actively probe the
-  writer guard before every store write; lost lock fails closed with HTTP
+  and per-probe reasons. Saves are serialized, use the optimistic revision
+  check (`WHERE world_state.revision < EXCLUDED.revision`), and actively probe
+  the writer guard before every store write; lost lock fails closed with HTTP
   `503 writer_lock_lost` and latches until restart. Mutations persist the
   trial snapshot before swapping in-memory state (see **Idempotency, atomicity
   and optimistic concurrency**); background tick/idle/catch-up saves use the
-  same lock and fingerprint bump path. Startup validates the loaded
-  catalog/content pack, applies ordered snapshot schema migrations (rejecting
-  a newer, missing or malformed `schema_version`), hydrates legacy fields per
-  subsystem, accepts legacy snapshots without metadata and attaches it in
-  memory (persisted on the next snapshot write), logs catalog/content/config
-  fingerprint drift as a warning, validates the hydrated world against the
-  loaded catalog, recovers any persisted active session by clearing it and
-  catching up elapsed real time offline at x1, and saves an initialized world
-  when no row exists. A configured but unreachable database or held writer lock
-  aborts startup (no silent memory fallback); the in-memory store is used only
+  same lock and fingerprint bump path (catch-up progress uses revision-neutral
+  checkpoints). Startup validates the loaded catalog/content pack, applies
+  ordered snapshot schema migrations (rejecting a newer, missing or malformed
+  `schema_version`), hydrates legacy fields per subsystem, accepts legacy
+  snapshots without metadata (attached in memory and persisted on the next
+  snapshot write) and logs catalog/content/config fingerprint drift as a
+  warning. Any persisted active session is recovered by clearing it and
+  catching up elapsed real time offline at x1 within the bounded startup budget
+  (`STARTUP_CATCHUP_MAX_TICKS`, default 32 ticks; deferring the remainder to
+  the background catch-up worker with persisted `catchup_progress`
+  revision-neutral checkpoints), and an initialized world is saved when no row
+  exists. A configured but unreachable database or held writer lock aborts
+  startup (no silent memory fallback); the in-memory store is used only
   without `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` (local
   dev/E2E), where `/api/health` reports `database: "unavailable"` and
   `/api/ready` reports `store: "memory"`, `database: "not_configured"`,
-  `writer_lock: "not_applicable"`. Graceful shutdown stops/joins background
-  workers (including catch-up), saves the final dirty snapshot, then releases
-  the writer lock/connection. CLI `reset` takes the same lock and atomically
-  replaces the snapshot, releasing the lock on success or failure. Schema
-  versioning, golden fixtures and the version-bump procedure are described in
-  `docs/ARCHITECTURE.md`.
+  `writer_lock: "not_applicable"`. Graceful shutdown cancels and joins
+  background workers (ticker/idle/keepalive/catch-up) cooperatively, drains
+  the coalesced tick persistence worker, persists the single final coherent
+  snapshot (revision-neutral checkpoint while catch-up progress is pending),
+  then releases the writer lock/connection even if the final save fails;
+  interrupted catch-up remains resumable from that snapshot. CLI `reset` takes
+  the same lock and atomically replaces the snapshot, releasing the lock on
+  success or failure. Schema versioning, golden fixtures and the version-bump
+  procedure are described in `docs/ARCHITECTURE.md`.
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 
 All secondary-venue money uses integer USD cents and Vault Balance unless an
@@ -4970,22 +5109,36 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
 - `GET /api/world/status` additionally returns `catchup_progress`, `regime`,
   `regime_probabilities_bps`, `index_summary` (see Bootstrap section).
 - `POST /api/session/select` uses deferred chunked catch-up when offline real
-  time maps to ≥1 game tick: response returns immediately with
+  time maps to more than 2 game ticks (1–2 ticks stay synchronous): response
+  returns immediately with
   `session.catching_up = true`, `offline_report_pending = true` and planned
   `offline.{elapsed_real_ms, game_ms, ticks, world_time_ms}`; a background task
   advances chunks (~10 ticks), yields between chunks so APIs stay responsive,
   broadcasts throttled `catchup_progress` (≤4 Hz), persists periodic
-  checkpoints, then `session` (`reason: "catchup_completed"`) and
-  `offline_report` (`ready: true`, no private payload) and stores the Offline
-  Report. While `catching_up`, writable-session requests and concurrent
-  session select/leave return `409 catching_up`, read-only GETs remain
-  available, and the clock ticker skips online advancement; the idle watchdog
-  does not end a catching-up session. Catch-up progress carries the owning
-  session token; restart recovery finishes remaining deferred ticks and clears
-  stale progress. Zero-tick/sub-tick catch-up completes synchronously and
-  embeds `offline_report` summary in the select response. Exact x1 catch-up
-  uses the same `advance_ticks` pipeline and is snapshot-equivalent to live x1
-  (same seed/commands) apart from session/catch-up metadata.
+  revision-neutral checkpoints, then `session` (`reason: "catchup_completed"`)
+  and `offline_report` (`ready: true`, no private payload) and stores the
+  Offline Report. While `catching_up`, writable-session requests and concurrent
+  session select/leave return `409 catching_up`, public and session-scoped
+  read-only GETs remain available (the session exists), and the clock ticker
+  skips online advancement; the idle watchdog does not end a catching-up
+  session. Catch-up progress carries the owning session token (or a restart
+  recovery origin); restart recovery clears the active session and processes up
+  to the bounded startup budget (default 32 ticks, `STARTUP_CATCHUP_MAX_TICKS`)
+  synchronously, deferring the remainder to the same background worker with
+  persisted checkpoint progress and resuming exactly once on another restart.
+  While startup recovery runs, `/api/world/status` reports `catching_up: true`
+  with `active_session: null` and `catchup_progress`; public read-only GETs stay
+  available, session-scoped GETs return `409 no_active_session`, and profile
+  creation, session select/leave and writable routes return `409 catching_up`.
+  Zero-tick/sub-tick/1–2 tick catch-up completes synchronously and embeds
+  `offline_report` summary in the select response. Exact x1 catch-up uses the
+  same `advance_ticks` pipeline and is snapshot-equivalent to live x1 (same
+  seed/commands) apart from session/catch-up metadata; bounded restart
+  recovery with checkpoints/worker drain produces the same final tick state,
+  revision and tape metadata as unbounded recovery (checkpoints persist without
+  bumping the simulation revision), and graceful shutdown cancels/awaits the
+  catch-up worker before the single final snapshot so progress is resumable
+  with no stale overwrite.
 - `GET /api/offline-report` — requires session; returns `{revision,
   world_time_ms, report: OfflineReport|null}`. The bounded latest report per
   profile includes elapsed real/game time, ticks, balances/escrow/net worth/
@@ -5007,9 +5160,12 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   `recent_buy_units`, `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`);
   unknown SKU → `404 sku_not_found`.
 - SSE `/api/events` carries at most ~4 updates/second (`tick`, `session`,
-  `revision`, `catchup_progress`, `offline_report` ready flag); it never
-  contains Quiet Ledger details, private top-ups, balances or Offline Report
-  payloads. Quiet settlements still produce no public tape prints/newsroom
+  `revision`, `catchup_progress`, `offline_report` ready flag) with
+  epoch-qualified monotonic `<boot-epoch>-<seq>` `id:` frames, bounded
+  `SSE_REPLAY_EVENTS` `Last-Event-ID` replay within one epoch and explicit
+  `resync_required` on malformed/evicted/future/epoch-mismatch/lagged streams;
+  it never contains Quiet Ledger details, private top-ups, balances or Offline
+  Report payloads. Quiet settlements still produce no public tape prints/newsroom
   data until a deterministic leak record is consumed (R9).
 
 ### Task 11 error additions

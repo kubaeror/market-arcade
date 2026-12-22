@@ -21,8 +21,10 @@ use tracing::{info, warn};
 
 use crate::hardening::{HardeningConfig, HardeningState};
 use crate::snapshot::PersistenceStats;
+use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{
-    AppState, DEFAULT_TICK_PERSIST_INTERVAL_MS, TickPersistControl, now_ms, snapshot_fingerprint,
+    AppState, CancelToken, DEFAULT_TICK_PERSIST_INTERVAL_MS, TickPersistControl, now_ms,
+    snapshot_fingerprint,
 };
 
 /// Attempts made when connecting to PostgreSQL at startup before aborting
@@ -74,6 +76,10 @@ pub struct ServerConfig {
     pub version: &'static str,
     /// Expose `/api/test/*` helper routes (env `TEST_HELPERS=1`; never in production).
     pub test_helpers: bool,
+    /// Maximum catch-up ticks applied synchronously during restart recovery
+    /// before the remainder is deferred to the background worker. Defaults to
+    /// `engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS`.
+    pub startup_catchup_max_ticks: Option<u64>,
     /// Explicit local/dev opt-in to run with the in-memory store when no
     /// `DATABASE_URL` is configured (env `ALLOW_MEMORY_STORE=1`).
     pub allow_memory_store: bool,
@@ -336,14 +342,49 @@ async fn bootstrap_inner(
                 snapshot: world.revision,
             });
         }
-        if world.recover_after_restart(now).is_some() {
+        let budget = config
+            .startup_catchup_max_ticks
+            .unwrap_or(engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS);
+        let had_catchup_progress = world.catchup_progress.is_some();
+        let recovered = world.recover_after_restart_with_budget(now, budget);
+        let restart_pending = world.restart_catchup_pending();
+        if recovered.is_some() || restart_pending || had_catchup_progress {
             let snapshot = snapshot_from_world(&world, now)?;
             probe_writer_guard(writer_guard.as_ref()).await?;
-            store.save(snapshot).await?;
-            info!(
-                revision = world.revision,
-                "recovered persisted active session as offline x1"
-            );
+            if world.revision > row_revision {
+                store.save(snapshot).await?;
+            } else {
+                // Resume progress/checkpoint changes advance ticks/time
+                // without a logic revision bump; persist revision-neutrally
+                // so final revision/tape parity matches unbounded recovery.
+                store.save_checkpoint(snapshot).await?;
+            }
+            if restart_pending {
+                info!(
+                    revision = world.revision,
+                    world_time_ms = world.world_time_ms,
+                    processed_ticks = world
+                        .catchup_progress
+                        .as_ref()
+                        .map_or(0, |progress| progress.processed_ticks),
+                    total_ticks = world
+                        .catchup_progress
+                        .as_ref()
+                        .map_or(0, |progress| progress.total_ticks),
+                    "deferred restart catch-up to background worker"
+                );
+            } else if recovered.is_some() {
+                info!(
+                    revision = world.revision,
+                    "recovered persisted active session as offline x1"
+                );
+            } else {
+                info!(
+                    revision = world.revision,
+                    world_time_ms = world.world_time_ms,
+                    "persisted completed/cleared restart recovery state"
+                );
+            }
         } else {
             info!(
                 revision = world.revision,
@@ -373,12 +414,16 @@ async fn bootstrap_inner(
         content_version = %content.content_version,
         "loaded catalog and content"
     );
+    let restart_pending = world.restart_catchup_pending();
     let fingerprint_value = world.to_snapshot_value()?;
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
     probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
-    Ok(AppState {
+    let sse_replay_events = replay_events_from_env();
+    info!(sse_replay_events, "configured SSE replay buffer");
+    let event_hub = Arc::new(SseHub::new(sse_replay_events));
+    let state = AppState {
         store,
         writer_guard,
         catalog,
@@ -387,6 +432,7 @@ async fn bootstrap_inner(
         config: Arc::new(game_config),
         world: Arc::new(Mutex::new(world)),
         events,
+        event_hub,
         db,
         data_dir: config.data_dir,
         allowed_images,
@@ -405,9 +451,16 @@ async fn bootstrap_inner(
             .max(1),
         tick_persist: Arc::new(TickPersistControl::default()),
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
+        read_model_builds: Arc::new(AtomicU64::new(0)),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),
-    })
+    };
+    if restart_pending {
+        let handle = crate::clock::spawn_recovery_catchup_task(state.clone());
+        *state.catchup_task.lock().await = Some((String::new(), handle));
+    }
+    Ok(state)
 }
 
 /// Helper used by tests: loads the repository `data/` directory path.
