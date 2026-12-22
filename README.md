@@ -72,7 +72,9 @@ controller performs the external GitHub push and Coolify deployment at
   error index, SSE reference, test helpers, idempotency/atomicity),
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
-  [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md).
+  [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md),
+  [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (dependency/container/action
+  baseline, updates and major-migration plan).
 - Production assets: `compose.coolify.yaml` (web-only Traefik exposure,
   private api/db, required secrets, `TEST_HELPERS=0`, healthchecks, log
   rotation, resource limits, `pgdata` volume + read-only catalog mount) and
@@ -218,7 +220,11 @@ prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
 tests, `validate`, `validate-content`, `gen-content` determinism diff, the
 short harness, web typecheck/Vitest/lint/build, Playwright E2E (Chromium, axe
 + responsive) and `docker compose config -q` for both local and production
-compose files.
+compose files. A separate `Container Images` workflow builds the `api`, `web`
+and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
+`ghcr.io/<owner>/<repo>-{api,web,db}` on `main`, `v*` tags and
+`workflow_dispatch`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for
+image tags, Coolify consumption notes and the dependency/migration baseline.
 
 ```sh
 # Validate both compose manifests (production compose requires env vars to be
@@ -262,14 +268,14 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
+docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPENDENCIES.md, DEPLOY.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
 scripts/             post-deploy-smoke.sh (health/bootstrap/catalog/image/profile/code/trade smoke)
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
-.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files)
+.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files) + Container Images (api/web/db builds on PRs, GHCR push on main/tags)
 ```
 
 ## Deployment
