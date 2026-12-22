@@ -77,21 +77,21 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-22 (225 tests / 49 files):
+Measured baseline on 2026-12-22 after the merged F2/F4/read-model/
+web-quality waves (321 tests / 77 files):
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 38.58% (5,086 / 13,182) | 38% |
-| Branches | 31.03% (5,072 / 16,343) | 30% |
-| Functions | 31.17% (1,367 / 4,385) | 30% |
-| Lines | 39.12% (4,822 / 12,326) | 38% |
+| Statements | 44.31% (6,056 / 13,667) | 38% |
+| Branches | 36.49% (6,209 / 17,015) | 30% |
+| Functions | 35.97% (1,664 / 4,625) | 30% |
+| Lines | 45.03% (5,764 / 12,798) | 38% |
 
-The thresholds are a ratchet slightly below the measured baseline (coverage
-can vary by a single statement between runs). CI fails if any metric falls
-below its threshold, adds the total table to the GitHub Actions job summary,
-and uploads `web/coverage` as the `web-coverage` artifact (7-day retention).
-When adding tests, update the thresholds and the baseline table together;
-never lower a threshold without a documented reason.
+The thresholds remain the conservative floor established with the initial
+coverage gate (slightly below the current measured baseline); raise them and
+this table together when adding tests. CI fails if any metric falls below its
+threshold, adds the total table to the GitHub Actions job summary, and uploads
+`web/coverage` as the `web-coverage` artifact (7-day retention).
 
 ## Web bundle-size budget
 
@@ -110,19 +110,20 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-22 (Node 26, Vite production build):
+Measured baseline on 2026-12-22 after the merged F2/F4/web-bundle/code-split
+waves (Node 26, Vite 8.4.5 production build):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (166 chunks) | 1,960,592 B | 2,100,000 B | 600,008 B | 650,000 B |
-| Total CSS (1 file) | 150,164 B | 165,000 B | 20,254 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 436,412 B | 600,000 B | 133,972 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 436,412 B | 600,000 B | 133,972 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 150,164 B | 165,000 B | 20,254 B | 22,500 B |
+| Total JS (171 chunks) | 1,997,529 B | 2,100,000 B | 613,213 B | 650,000 B |
+| Total CSS (1 file) | 151,885 B | 165,000 B | 20,439 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 440,291 B | 600,000 B | 135,077 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 440,291 B | 600,000 B | 135,077 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 151,885 B | 165,000 B | 20,439 B | 22,500 B |
 
-Budgets carry ~8–10% headroom over the baseline. Route/overlay code-splitting
-reduces the entry payload substantially (`543→436 kB` raw) while aggregate
-gzip rises ~13% because chunks compress independently; the total-JS gzip
+Budgets carry headroom over the baseline. Route/overlay code-splitting
+reduces the entry payload (`543→440 kB` raw across the merged waves) while
+aggregate gzip rises because chunks compress independently; the total-JS gzip
 budget was raised deliberately to 650,000 B for that trade-off. To update
 after an intentional size change: run the build and script, confirm the
 increase is expected/reviewed (e.g. a new dependency or route), then update
