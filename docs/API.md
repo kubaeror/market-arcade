@@ -376,6 +376,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/armory/rotation` | public | `rotation` |
 | `GET` | `/api/bootstrap` | public | `routes::world::bootstrap` |
 | `GET` | `/api/calendar` | public | `calendar` |
+| `GET` | `/api/catalog/lookup` | optional cookie | `lookup` |
 | `POST` | `/api/certify/execute` | session cookie | `certify_execute` |
 | `POST` | `/api/certify/preview` | session cookie | `certify_preview` |
 | `GET` | `/api/challenges` | optional cookie | `list_challenges` |
@@ -1572,7 +1573,10 @@ panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "collections": [{ "id", "name", "count" }], "wears": [{ "id", "name",
 "count" }], "editions": [{ "id", "name", "count" }], "total_skus",
 "catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
-`editions` is `normal/stattrak/souvenir`, and counts are SKU counts.
+`editions` is `normal/stattrak/souvenir`, and counts are SKU counts. Responses
+include a strong `ETag`; a matching `If-None-Match` (including `*`, weak
+`W/` tags and comma-separated tag lists) returns **304 Not Modified** with an
+empty body.
 
 ### `GET /api/market/movers`
 
@@ -1585,7 +1589,9 @@ Public top movers for the ticker. Query `limit` defaults to 6 and clamps to
 are positive 24h-change SKUs sorted descending, losers negative SKUs sorted
 most-negative first (deterministic SKU tie-break); when no SKU has a 24h
 change both arrays are empty. `price_cents` is last trade price else FVM.
-**Errors:** `400 invalid_request` for a non-integer `limit`.
+The handler builds one top-of-book snapshot per request and scans lightweight
+quotes to pick candidates before materializing full rows for the selected
+movers. **Errors:** `400 invalid_request` for a non-integer `limit`.
 
 ### `GET /api/market/items`
 
@@ -1664,9 +1670,25 @@ is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
 `heating`/`steady`/`cooling`) filled by the Task 6 meta tick.
 `discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
-(oldest to newest).
+(oldest to newest). The server computes one top-of-book snapshot per request,
+applies static search/filter predicates and lightweight sort keys before
+pagination, and only builds full summary cards for the requested page; the
+response contract is unchanged.
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`.
+
+### `GET /api/catalog/lookup`
+
+Public bounded batch lookup used by list/news/venue views instead of one
+`GET /api/market/items/{sku}` request per SKU. Query `skus` is required: a
+comma-separated list of SKU ids (tokens trimmed, duplicates removed preserving
+first-seen order; max 100 unique SKUs and 8,192 raw bytes). Optional session
+cookie applies own-quote-excluded FVM like the market summary reads. **200
+OK** returns `{ "items": [MarketItemSummary], "missing": ["sku"], "revision",
+"world_time_ms" }`; known SKUs appear in request order, unknown ids are
+reported in `missing` instead of failing the whole request. **Errors:** `400
+invalid_request` for a missing/empty/blank-token/malformed/oversized `skus`
+list.
 
 ### `GET /api/market/items/{sku}`
 
@@ -2389,6 +2411,11 @@ validated against the catalog — empty, blank-token or unknown categories retur
 }
 ```
 
+The default `sort=name` path (without price/discount/promo filters) filters
+and sorts static SKU fields first and only quotes the requested page; dynamic
+sort/filter modes use compact per-SKU pricing keys and still build full
+summaries only for the page. Response contract unchanged.
+
 **Errors:** `400 invalid_sort`, `400 invalid_request`.
 
 ### `GET /api/vault/items/{sku}`
@@ -2535,15 +2562,22 @@ public provenance trades for eligible instances and returns `sold_instances`,
 
 ### `GET /api/vault/intake`
 
-Public intake summary; optional session cookie adds viewer quota. **200 OK**:
-`categories` (one per catalog category with display `name` plus
-`CategoryCapStatus`: `category`, `units`, `max_units`, `fvm_cents`,
-`max_fvm_cents`, `capital_share_bps`, `max_share_house_bps`, `at_cap`,
-`near_cap`, `state`), `items` (all SKU summaries: `sku`, `category`,
-`stock_units`, `target_units_micro`, `soft_cap_units`, `hard_cap_units`,
-`intake_state`, `category_state`, `demand_score_bps`, `demand_label`,
-`days_of_supply`), `total`, `user_quota`, `quota_reset_at_ms`, `window_ms`,
-`revision`, `world_time_ms`.
+Public intake summary; optional session cookie adds viewer quota. SKU rows are
+paginated (sorted by SKU id): query `page` (1-based, default 1), `per_page`
+(default 100, clamps to `1..=500`), optional `category` (category id filter),
+optional `skus` (comma-separated filter bounded to 100 unique SKUs with the
+same validation as `/api/catalog/lookup`). **200 OK**: `categories` (one per
+catalog category with display `name` plus `CategoryCapStatus`: `category`,
+`units`, `max_units`, `fvm_cents`, `max_fvm_cents`, `capital_share_bps`,
+`max_share_house_bps`, `at_cap`, `near_cap`, `state`), `items` (page of SKU
+summaries: `sku`, `category`, `stock_units`, `target_units_micro`,
+`soft_cap_units`, `hard_cap_units`, `intake_state`, `category_state`,
+`demand_score_bps`, `demand_label`, `days_of_supply`), `total` (matching SKU
+count before pagination), `page`, `per_page`, `total_pages`, `user_quota`,
+`quota_reset_at_ms`, `window_ms`, `revision`, `world_time_ms`. The default
+page cap keeps the response bounded (~100 rows instead of all 4,108); clients
+that need every row (Screener) fetch pages of 500. **Errors:** `400
+invalid_request` for malformed pagination or an invalid `skus` list.
 
 ### `GET /api/vault/promos`
 
@@ -3160,18 +3194,48 @@ strings, balances or Offline Report payloads.
 
 ## Static media
 
-### `GET /images/{file}`
+### `GET /images/{file}` (and `HEAD /images/{file}`)
 
 Serves a catalog image from `DATA_DIR/images` (read-only). No auth. Only
 filenames referenced by the loaded catalog plus `placeholder-item.svg` are
 served; any other name, path separator, `..`, leading dot or unsupported
 extension returns `404` with the structured envelope (`code:
-"image_not_found"`). Traversal attempts are rejected.
+"image_not_found"`). Traversal attempts are rejected. Missing allowlisted
+files also return `image_not_found`; other read failures return `500
+image_unavailable`.
 
 **200 OK** headers: `Content-Type` from extension (`image/png`, `image/jpeg`,
-`image/webp`, `image/svg+xml`, `image/gif`), `Cache-Control: public,
-max-age=86400`, `X-Content-Type-Options: nosniff`. Body is the raw image
-bytes.
+`image/webp`, `image/svg+xml`, `image/gif`), `Content-Length`, quoted `ETag`
+derived from file length and modification time (stable across restarts for an
+unchanged file; changes on normal replacement via length or mtime),
+`Cache-Control: public, max-age=86400, stale-while-revalidate=604800`,
+`X-Content-Type-Options: nosniff`. Body is the raw image bytes streamed from disk with each read
+bounded to at most 32 KiB and capped at the declared `Content-Length` (current
+catalog images are all ≤30,406 B, so they finish in one chunk; larger files
+stream in multiple chunks). `HEAD` returns the same headers with an empty
+body.
+
+**Conditional requests:** `If-None-Match` uses weak entity-tag comparison and
+accepts an exact quoted tag, a `W/`-prefixed form, a comma-separated list, or
+`*`. A match returns `304 Not Modified` with an empty body and includes
+`ETag`, `Cache-Control` and `X-Content-Type-Options: nosniff`; the file body
+is not read. `Last-Modified` is not emitted, so `If-Modified-Since` is
+ignored. Catalog filenames (`<base_id>.<ext>`) are stable rather than
+content-hashed, so responses are not marked `immutable`; clients revalidate
+via `ETag` after `max-age`. The validator is metadata-based, not a content
+hash: a same-length replacement that preserves mtime (or a pre-epoch/unknown
+mtime falling back to `0`) can produce the same ETag, so normal replacement
+via length/mtime change is what invalidates it. Caddy's `reverse_proxy`
+forwards API headers, but Caddy's global `encode zstd gzip` can compress
+compressible responses (such as SVG) and may alter representation headers or
+validators; verifying/handling `encode` behavior and any edge cache policy is
+documented as an operational follow-up in `docs/DEPLOY.md`.
+
+**Filesystem note:** allowlisted names are opened inside `DATA_DIR/images`;
+symlink containment is not canonicalized. Production `data/` is baked
+read-only with no upload/write route, so this is an accepted residual; if
+`DATA_DIR` becomes writable or untrusted, canonicalize and reject escaping
+symlinks before opening.
 
 ## Test helpers (non-production, `TEST_HELPERS=1`)
 
@@ -3305,22 +3369,30 @@ read via `GET /api/offline-report`.
   trial snapshot before swapping in-memory state (see **Idempotency, atomicity
   and optimistic concurrency**); background tick/idle/catch-up saves use the
   same lock and fingerprint bump path (catch-up progress uses revision-neutral
-  checkpoints). Startup loads the snapshot, rejects a newer `schema_version`,
-  recovers any persisted active session by clearing it and catching up elapsed
-  real time offline at x1 within the bounded startup budget (deferring the
-  remainder to the background catch-up worker with persisted `catchup_progress`
-  checkpoints), and saves an initialized world when no row exists. A configured
-  but unreachable database or held writer lock aborts startup (no silent memory
-  fallback); the in-memory store is used only without `DATABASE_URL` and with
-  explicit `ALLOW_MEMORY_STORE=1` (local dev/E2E), where `/api/health` reports
-  `database: "unavailable"` and `/api/ready` reports `store: "memory"`,
-  `database: "not_configured"`, `writer_lock: "not_applicable"`. Graceful
-  shutdown cancels and joins background workers (ticker/idle/keepalive/catch-up
-  and coalesced tick persistence drain), persists the single final coherent
+  checkpoints). Startup validates the loaded catalog/content pack, applies
+  ordered snapshot schema migrations (rejecting a newer, missing or malformed
+  `schema_version`), hydrates legacy fields per subsystem, accepts legacy
+  snapshots without metadata (attached in memory and persisted on the next
+  snapshot write) and logs catalog/content/config fingerprint drift as a
+  warning. Any persisted active session is recovered by clearing it and
+  catching up elapsed real time offline at x1 within the bounded startup budget
+  (`STARTUP_CATCHUP_MAX_TICKS`, default 32 ticks; deferring the remainder to
+  the background catch-up worker with persisted `catchup_progress`
+  revision-neutral checkpoints), and an initialized world is saved when no row
+  exists. A configured but unreachable database or held writer lock aborts
+  startup (no silent memory fallback); the in-memory store is used only
+  without `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` (local
+  dev/E2E), where `/api/health` reports `database: "unavailable"` and
+  `/api/ready` reports `store: "memory"`, `database: "not_configured"`,
+  `writer_lock: "not_applicable"`. Graceful shutdown cancels and joins
+  background workers (ticker/idle/keepalive/catch-up) cooperatively, drains
+  the coalesced tick persistence worker, persists the single final coherent
   snapshot (revision-neutral checkpoint while catch-up progress is pending),
-  then releases the writer lock/connection; interrupted catch-up remains
-  resumable from that snapshot. CLI `reset` takes the same lock and atomically
-  replaces the snapshot, releasing the lock on success or failure.
+  then releases the writer lock/connection even if the final save fails;
+  interrupted catch-up remains resumable from that snapshot. CLI `reset` takes
+  the same lock and atomically replaces the snapshot, releasing the lock on
+  success or failure. Schema versioning, golden fixtures and the version-bump
+  procedure are described in `docs/ARCHITECTURE.md`.
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 
 All secondary-venue money uses integer USD cents and Vault Balance unless an

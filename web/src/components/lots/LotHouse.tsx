@@ -1,30 +1,56 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { Building2, Gavel, History, Layers } from 'lucide-react'
 
+import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { lazyNamed } from '../../lib/lazyNamed'
 import { Tabs } from '../ui/Tabs'
-import { AuctionsTab } from './AuctionsTab'
-import { BundleLotsTab } from './BundleLotsTab'
-import { LiquidationTab } from './LiquidationTab'
-import { LotDetailModal } from './LotDetailModal'
-import { MyLotsPanel } from './MyLotsPanel'
+import { SectionSkeleton } from '../layout/RouteSkeleton'
 
-type LotTab = 'bundle' | 'auctions' | 'liquidation' | 'history'
+const BundleLotsTab = lazyNamed<{
+  profileId: string
+  onOpenLot: (lotId: string) => void
+}>(() => import('./BundleLotsTab'), 'BundleLotsTab')
+const AuctionsTab = lazyNamed<{
+  profileId: string
+  vaultBalanceCents: number
+  onOpenLot: (lotId: string) => void
+  onOpenMyLots: () => void
+}>(() => import('./AuctionsTab'), 'AuctionsTab')
+const LiquidationTab = lazyNamed<{
+  profileId: string
+  onOpenLot: (lotId: string) => void
+}>(() => import('./LiquidationTab'), 'LiquidationTab')
+const MyLotsPanel = lazyNamed<{
+  profileId: string
+  onOpenLot: (lotId: string) => void
+}>(() => import('./MyLotsPanel'), 'MyLotsPanel')
+const LotDetailModal = lazyNamed<{
+  lotId: string | null
+  open: boolean
+  profileId: string
+  vaultBalanceCents: number
+  onClose: () => void
+}>(() => import('./LotDetailModal'), 'LotDetailModal')
+
+export type LotTab = 'bundle' | 'auctions' | 'liquidation' | 'history'
+
+export interface LotHouseProps {
+  profileId: string
+  vaultBalanceCents: number
+  initialTab?: LotTab
+}
 
 export function LotHouse({
   profileId,
   vaultBalanceCents,
   initialTab = 'bundle',
-}: {
-  profileId: string
-  vaultBalanceCents: number
-  initialTab?: LotTab
-}) {
+}: LotHouseProps) {
   const [tab, setTab] = useState<LotTab>(initialTab)
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null)
 
-  useEffect(() => {
+  useResetOnChange(initialTab, () => {
     setTab(initialTab)
-  }, [initialTab])
+  })
 
   const openLot = (lotId: string) => setSelectedLotId(lotId)
 
@@ -71,37 +97,43 @@ export function LotHouse({
         ariaLabel="Lot House sections"
       />
 
-      {tab === 'bundle' && (
-        <BundleLotsTab
-          profileId={profileId}
-          onOpenLot={openLot}
-        />
-      )}
-      {tab === 'auctions' && (
-        <AuctionsTab
-          profileId={profileId}
-          vaultBalanceCents={vaultBalanceCents}
-          onOpenLot={openLot}
-          onOpenMyLots={() => setTab('history')}
-        />
-      )}
-      {tab === 'liquidation' && (
-        <LiquidationTab profileId={profileId} onOpenLot={openLot} />
-      )}
-      {tab === 'history' && <MyLotsPanel profileId={profileId} onOpenLot={openLot} />}
+      <Suspense fallback={<SectionSkeleton label="Loading lots section…" />}>
+        {tab === 'bundle' && (
+          <BundleLotsTab
+            profileId={profileId}
+            onOpenLot={openLot}
+          />
+        )}
+        {tab === 'auctions' && (
+          <AuctionsTab
+            profileId={profileId}
+            vaultBalanceCents={vaultBalanceCents}
+            onOpenLot={openLot}
+            onOpenMyLots={() => setTab('history')}
+          />
+        )}
+        {tab === 'liquidation' && (
+          <LiquidationTab profileId={profileId} onOpenLot={openLot} />
+        )}
+        {tab === 'history' && <MyLotsPanel profileId={profileId} onOpenLot={openLot} />}
+      </Suspense>
 
       <div className="flex items-center gap-2 text-[10px] text-text3">
         <History className="size-3" aria-hidden />
         Lot House history keeps settled, unsold and cancelled lots with fees, hammer prices and your bid outcomes.
       </div>
 
-      <LotDetailModal
-        lotId={selectedLotId}
-        open={selectedLotId != null}
-        profileId={profileId}
-        vaultBalanceCents={vaultBalanceCents}
-        onClose={() => setSelectedLotId(null)}
-      />
+      {selectedLotId != null && (
+        <Suspense fallback={null}>
+          <LotDetailModal
+            lotId={selectedLotId}
+            open
+            profileId={profileId}
+            vaultBalanceCents={vaultBalanceCents}
+            onClose={() => setSelectedLotId(null)}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

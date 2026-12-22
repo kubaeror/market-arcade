@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
 import type { Category, MarketFacetsResponse } from '../../api/types'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { Select } from '../ui/Select'
 import { SearchInput } from '../ui/SearchInput'
@@ -22,9 +23,9 @@ function PriceField({
   onCommit: (cents: string) => void
 }) {
   const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
-  useEffect(() => {
+  useResetOnChange(cents, () => {
     setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-  }, [cents])
+  })
 
   const commit = () => {
     const trimmed = draft.trim().replace(/[$,\s]/g, '')

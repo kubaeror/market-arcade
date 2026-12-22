@@ -33,7 +33,7 @@ import { Countdown } from '../../components/ui/Countdown'
 import { LineChart } from '../../components/ui/LineChart'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
-import { buttonClasses } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 
 export function PredictionDetailPage() {
   const { id } = useParams<{ id: string }>()

@@ -281,11 +281,14 @@ pub struct DropEntry {
 }
 
 /// Parses `catalog.json` text into a [`Catalog`] without performing any I/O.
+/// The parsed catalog is also checked for the lightweight runtime invariants
+/// in [`Catalog::validate_runtime`].
 ///
 /// # Errors
 ///
 /// Returns [`crate::error::DomainError::Validation`] when the JSON is
-/// malformed or does not match the catalog schema.
+/// malformed, does not match the catalog schema or violates a runtime
+/// reference invariant.
 pub fn parse_catalog(json: &str) -> Result<Catalog, crate::error::DomainError> {
     let value: Value = serde_json::from_str(json).map_err(|source| {
         crate::error::DomainError::Validation(format!("invalid catalog JSON: {source}"))
@@ -294,15 +297,19 @@ pub fn parse_catalog(json: &str) -> Result<Catalog, crate::error::DomainError> {
 }
 
 /// Parses a decoded JSON value into a [`Catalog`] without performing any I/O.
+/// The parsed catalog is also checked for the lightweight runtime invariants
+/// in [`Catalog::validate_runtime`].
 ///
 /// # Errors
 ///
 /// Returns [`crate::error::DomainError::Validation`] when the value does not
-/// match the catalog schema.
+/// match the catalog schema or violates a runtime reference invariant.
 pub fn parse_catalog_value(value: Value) -> Result<Catalog, crate::error::DomainError> {
-    serde_json::from_value(value).map_err(|source| {
+    let catalog: Catalog = serde_json::from_value(value).map_err(|source| {
         crate::error::DomainError::Validation(format!("invalid catalog JSON: {source}"))
-    })
+    })?;
+    catalog.validate_runtime()?;
+    Ok(catalog)
 }
 
 /// Counts of the entities in a catalog, used by `/api/bootstrap` and logs.
@@ -322,7 +329,240 @@ pub struct CatalogCounts {
     pub containers: usize,
 }
 
+fn unique_catalog_ids<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    what: &str,
+) -> Result<std::collections::BTreeSet<&'a str>, crate::error::DomainError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for id in ids {
+        if id.trim().is_empty() {
+            return Err(crate::error::DomainError::Validation(format!(
+                "catalog {what} id must not be empty"
+            )));
+        }
+        if !seen.insert(id) {
+            return Err(crate::error::DomainError::Validation(format!(
+                "duplicate catalog {what} id `{id}`"
+            )));
+        }
+    }
+    Ok(seen)
+}
+
 impl Catalog {
+    /// Lightweight runtime data validation performed at startup and whenever
+    /// a snapshot is validated against loaded data.
+    ///
+    /// Checks schema/version sanity, unique ids and the cross-entity
+    /// references the engine relies on (SKU -> base/category/rarity,
+    /// container -> base/SKU/key/drop targets, key requirements, non-positive
+    /// drop probabilities and drop-table probability sums).
+    /// It intentionally does not duplicate the full importer validation
+    /// (text hygiene, image files, curated minimum counts), which runs in CI
+    /// and during the Docker build.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::DomainError::Validation`] with a specific
+    /// message naming the offending entity/field.
+    pub fn validate_runtime(&self) -> Result<(), crate::error::DomainError> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(crate::error::DomainError::Validation(format!(
+                "catalog schema_version is {}, expected {SCHEMA_VERSION}",
+                self.schema_version
+            )));
+        }
+        if self.catalog_version.trim().is_empty() {
+            return Err(crate::error::DomainError::Validation(
+                "catalog catalog_version must not be empty".to_string(),
+            ));
+        }
+        if self.categories.is_empty()
+            || self.rarities.is_empty()
+            || self.base_items.is_empty()
+            || self.skus.is_empty()
+        {
+            return Err(crate::error::DomainError::Validation(
+                "catalog is missing core entities (categories/rarities/base_items/skus)"
+                    .to_string(),
+            ));
+        }
+        let category_ids = unique_catalog_ids(
+            self.categories.iter().map(|entry| entry.id.as_str()),
+            "category",
+        )?;
+        let rarity_ids = unique_catalog_ids(
+            self.rarities.iter().map(|entry| entry.id.as_str()),
+            "rarity",
+        )?;
+        let collection_ids = unique_catalog_ids(
+            self.collections.iter().map(|entry| entry.id.as_str()),
+            "collection",
+        )?;
+        let base_ids = unique_catalog_ids(
+            self.base_items.iter().map(|item| item.id.as_str()),
+            "base item",
+        )?;
+        let sku_ids = unique_catalog_ids(self.skus.iter().map(|sku| sku.id.as_str()), "sku")?;
+        let _container_ids = unique_catalog_ids(
+            self.containers
+                .iter()
+                .map(|container| container.id.as_str()),
+            "container",
+        )?;
+
+        for item in &self.base_items {
+            if !category_ids.contains(item.category.as_str()) {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "base item `{}` references unknown category `{}`",
+                    item.id, item.category
+                )));
+            }
+            if !rarity_ids.contains(item.rarity.as_str()) {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "base item `{}` references unknown rarity `{}`",
+                    item.id, item.rarity
+                )));
+            }
+            if let Some(collection) = item.collection.as_deref()
+                && !collection_ids.contains(collection)
+            {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "base item `{}` references unknown collection `{collection}`",
+                    item.id
+                )));
+            }
+        }
+        for sku in &self.skus {
+            let Some(base) = self.base_items.iter().find(|base| base.id == sku.base_id) else {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "sku `{}` references unknown base item `{}`",
+                    sku.id, sku.base_id
+                )));
+            };
+            if !category_ids.contains(sku.category.as_str())
+                || sku.category != base.category
+                || !rarity_ids.contains(sku.rarity.as_str())
+                || sku.rarity != base.rarity
+            {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "sku `{}` category/rarity does not match its base item",
+                    sku.id
+                )));
+            }
+            if sku.seed_price_cents <= 0 {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "sku `{}` has non-positive seed price",
+                    sku.id
+                )));
+            }
+        }
+        self.validate_container_refs(&base_ids, &sku_ids)
+    }
+
+    fn validate_container_refs(
+        &self,
+        base_ids: &std::collections::BTreeSet<&str>,
+        sku_ids: &std::collections::BTreeSet<&str>,
+    ) -> Result<(), crate::error::DomainError> {
+        for container in &self.containers {
+            if !base_ids.contains(container.base_id.as_str()) {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "container `{}` references unknown base item `{}`",
+                    container.id, container.base_id
+                )));
+            }
+            if !sku_ids.contains(container.sku.as_str()) {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "container `{}` references unknown sku `{}`",
+                    container.id, container.sku
+                )));
+            }
+            if container.requires_key {
+                let Some(key_base) = container
+                    .key_base_id
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                else {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` requires_key but has no key_base_id",
+                        container.id
+                    )));
+                };
+                if !base_ids.contains(key_base) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` references unknown key base `{key_base}`",
+                        container.id
+                    )));
+                }
+                let Some(key_sku) = container
+                    .key_sku
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                else {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` requires_key but has no key_sku",
+                        container.id
+                    )));
+                };
+                if !sku_ids.contains(key_sku) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` references unknown key sku `{key_sku}`",
+                        container.id
+                    )));
+                }
+            } else if container.key_base_id.is_some() || container.key_sku.is_some() {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "container `{}` declares key fields but requires_key is false",
+                    container.id
+                )));
+            }
+            let mut probability_sum = 0_i64;
+            for entry in &container.drop_table {
+                if entry.probability_bps <= 0 {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` has non-positive drop probability {} bps",
+                        container.id, entry.probability_bps
+                    )));
+                }
+                if !(0..=BPS_DENOMINATOR).contains(&entry.stat_trak_chance_bps) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` has invalid StatTrak chance {} bps",
+                        container.id, entry.stat_trak_chance_bps
+                    )));
+                }
+                if !base_ids.contains(entry.target_base_id.as_str()) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` drop entry references unknown base `{}`",
+                        container.id, entry.target_base_id
+                    )));
+                }
+                if !sku_ids.contains(entry.target_sku.as_str()) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` drop entry references unknown sku `{}`",
+                        container.id, entry.target_sku
+                    )));
+                }
+                if let Some(stat_trak) = entry.stat_trak_sku.as_deref()
+                    && !sku_ids.contains(stat_trak)
+                {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` drop entry references unknown StatTrak sku `{stat_trak}`",
+                        container.id
+                    )));
+                }
+                probability_sum = probability_sum.saturating_add(entry.probability_bps);
+            }
+            if probability_sum != BPS_DENOMINATOR {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "container `{}` drop table sums to {probability_sum} bps, expected {BPS_DENOMINATOR}",
+                    container.id
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Summarises entity counts for the bootstrap payload.
     #[must_use]
     pub fn counts(&self) -> CatalogCounts {

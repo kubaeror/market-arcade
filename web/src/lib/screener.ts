@@ -7,6 +7,7 @@ import type {
   MarketItemSummary,
   VaultIntakeResponse,
 } from '../api/types'
+import { STORAGE_KEYS } from './storage'
 
 export interface ScreenerRow {
   sku: string
@@ -311,9 +312,9 @@ export function computeScreenAlerts(
 }
 
 export function screensStorageKey(profileId: string): string {
-  return `vault_screener_screens_${profileId}`
+  return STORAGE_KEYS.screenerScreens(profileId)
 }
 
 export function alertsStorageKey(profileId: string): string {
-  return `vault_screener_alerts_${profileId}`
+  return STORAGE_KEYS.screenerAlerts(profileId)
 }

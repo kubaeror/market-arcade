@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, RotateCcw, SlidersHorizontal, Store } from '
 
 import { errorMessage } from '../../api/client'
 import type { CampaignItemView, VaultItemSummary } from '../../api/types'
-import { useVaultCart } from '../../context/VaultCartContext'
+import { useVaultCart } from '../../context/vaultCart'
 import {
   useBootstrap,
   useMarketFacets,
@@ -41,7 +41,8 @@ import { CampaignCarousel } from '../../components/storefront/CampaignCarousel'
 import { DealRow } from '../../components/storefront/DealRow'
 import { VaultBuyNowModal, type BuyNowTarget } from '../../components/vault/VaultBuyNowModal'
 import { VaultCampaignBanner } from '../../components/vault/VaultCampaignBanner'
-import { VaultCard, maxOrderableQty, variantLineFor } from '../../components/vault/VaultCard'
+import { VaultCard } from '../../components/vault/VaultCard'
+import { maxOrderableQty, variantLineFor } from '../../components/vault/vaultCardHelpers'
 import { VaultListRow } from '../../components/vault/VaultListRow'
 import { VaultFiltersPanel } from '../../components/vault/VaultFiltersPanel'
 import { FlashDealsStrip } from '../../components/vault/FlashDealsStrip'
@@ -61,7 +62,7 @@ export function VaultPage() {
   const parsedFilters = useMemo(() => parseVaultFilters(searchParams), [searchParams])
   const campaignsQuery = useVaultCampaigns()
   const dealsQuery = useVaultDeals(8)
-  const intakeQuery = useVaultIntake()
+  const intakeQuery = useVaultIntake({ per_page: 1 })
   const facetsQuery = useMarketFacets()
 
   const activeCampaign = useMemo(() => {

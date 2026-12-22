@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import { Briefcase, Check, Eye, ExternalLink, RotateCcw, Save } from 'lucide-react'
 
 import { Badge } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 
 export function OfficeHero({
   profileId,

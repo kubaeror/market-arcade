@@ -5,7 +5,7 @@ import { ArrowRight, BookOpen, Download, Tags } from 'lucide-react'
 import { useTradeJournal } from '../../hooks/journalQueries'
 import { formatDateTime, humanizeKey } from '../../lib/format'
 import { Badge } from '../ui/Badge'
-import { buttonClasses } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   CheckSquare,
@@ -13,6 +13,7 @@ import {
 import type { ContainerOpenResultResponse, ContainerOutcome } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime } from '../../lib/format'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { isHitOutcome } from '../../lib/containers'
 import { prettySkuName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
@@ -109,22 +110,25 @@ export function ContainerResultsModal({
   const [minValueDollars, setMinValueDollars] = useState('')
   const [skipAnimation, setSkipAnimation] = useState(false)
 
-  useEffect(() => {
+  useResetOnChange(open ? result : null, () => {
     if (open) {
       setSelected(new Set())
       setSort('value_desc')
       setHitsOnly(false)
       setMinValueDollars('')
     }
-  }, [result, open])
+  })
 
   const indexed = useMemo(
     () => (result ? result.results.map((outcome, index) => ({ outcome, index })) : []),
     [result],
   )
 
-  const nameFor = (outcome: ContainerOutcome) =>
-    lookup.get(outcome.sku)?.name ?? prettySkuName(outcome.base_id || outcome.sku)
+  const nameFor = useCallback(
+    (outcome: ContainerOutcome) =>
+      lookup.get(outcome.sku)?.name ?? prettySkuName(outcome.base_id || outcome.sku),
+    [lookup],
+  )
 
   const filtered = useMemo(() => {
     const minDollars = Number(minValueDollars)
@@ -154,8 +158,7 @@ export function ContainerResultsModal({
             return b.outcome.estimated_value_cents - a.outcome.estimated_value_cents
         }
       })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indexed, hitsOnly, minValueDollars, sort, bigPullThresholdCents, lookup])
+  }, [indexed, hitsOnly, minValueDollars, sort, bigPullThresholdCents, nameFor])
 
   const selectedOutcomes = useMemo(
     () => indexed.filter(({ index }) => selected.has(index)).map(({ outcome }) => outcome),

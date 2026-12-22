@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Gift } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type { CheckoutPreviewResponse, CheckoutResultResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime } from '../../lib/format'
@@ -20,7 +22,7 @@ import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
-import { conflictConfirmable } from './CartConflictModal'
+import { conflictConfirmable } from './cartConflict'
 
 export interface BuyNowTarget extends BuyNowLineInput {
   name: string
@@ -45,46 +47,23 @@ export function VaultBuyNowModal({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const toast = useToast()
-  const [preview, setPreview] = useState<CheckoutPreviewResponse | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [checkoutError, setCheckoutError] = useState<unknown>(null)
   const [success, setSuccess] = useState<CheckoutResultResponse | null>(null)
-  const seqRef = useRef(0)
-
-  useEffect(() => {
-    if (!open || !target) {
-      setPreview(null)
-      setPreviewError(null)
-      setCheckoutError(null)
-      setSuccess(null)
-      setPreviewLoading(false)
-      seqRef.current += 1
-      return
-    }
-    const seq = ++seqRef.current
-    setPreviewLoading(true)
-    setPreviewError(null)
+  const targetKey = target ? JSON.stringify(target) : ''
+  useResetOnChange(`${open}:${targetKey}:${reloadNonce}`, () => {
     setCheckoutError(null)
     setSuccess(null)
-    vaultApi
-      .checkoutPreview(buildBuyNowRequest(target))
-      .then((data) => {
-        if (seq === seqRef.current) {
-          setPreview(data)
-          setPreviewLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (seq === seqRef.current) {
-          setPreview(null)
-          setPreviewError(error)
-          setPreviewLoading(false)
-        }
-      })
-  }, [open, target, reloadNonce])
+  })
+  const previewKey = open && target ? `${targetKey}:${reloadNonce}` : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<CheckoutPreviewResponse>(previewKey, () =>
+    vaultApi.checkoutPreview(buildBuyNowRequest(target as BuyNowTarget)),
+  )
 
   const conflict = previewNeedsConflictReview(preview)
   const confirmable = Boolean(preview && conflictConfirmable(preview) && preview.sufficient)

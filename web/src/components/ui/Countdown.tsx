@@ -6,8 +6,8 @@ import { cn } from '../../lib/cn'
 export interface CountdownProps {
   /** Target timestamp in the relevant clock (world time for events, real UTC for promos). */
   targetMs: number
-  /** Current time in that same clock. Defaults to `Date.now()`. */
-  nowMs?: number
+  /** Current time in that same clock (owned by the caller; no render-time clock reads). */
+  nowMs: number
   className?: string
   prefix?: string
   showIcon?: boolean
@@ -23,8 +23,7 @@ export function Countdown({
   showIcon = false,
   expiredLabel = 'Ended',
 }: CountdownProps) {
-  const now = nowMs ?? Date.now()
-  const remaining = targetMs - now
+  const remaining = targetMs - nowMs
   const expired = remaining <= 0
   return (
     <span

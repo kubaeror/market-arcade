@@ -1,27 +1,8 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { BasketLeg } from '../api/types'
-import { readJson, writeJson } from '../lib/storage'
-
-export interface BasketItem {
-  id: string
-  sku: string
-  name: string
-  image: string
-  rarityColor: string
-  leg: BasketLeg
-  addedAt: number
-}
-
-interface BasketContextValue {
-  items: BasketItem[]
-  count: number
-  addItem: (meta: Omit<BasketItem, 'id' | 'addedAt' | 'leg'>, leg: BasketLeg) => void
-  removeItem: (id: string) => void
-  clear: () => void
-}
-
-const BasketContext = createContext<BasketContextValue | null>(null)
+import { BasketContext, type BasketContextValue, type BasketItem } from './basket'
+import { readBasket, writeBasket } from '../lib/storage'
 
 function normalizeLeg(leg: BasketLeg): BasketLeg {
   return {
@@ -54,18 +35,17 @@ function legsEqual(a: BasketLeg, b: BasketLeg): boolean {
 
 /** Profile-scoped Market basket persisted in localStorage (§6.5). */
 export function BasketProvider({ profileId, children }: { profileId: string; children: ReactNode }) {
-  const storageKey = `vault_basket_${profileId}`
-  const [items, setItems] = useState<BasketItem[]>(() => readJson<BasketItem[]>(storageKey, []))
-  const [loadedKey, setLoadedKey] = useState(storageKey)
+  const [items, setItems] = useState<BasketItem[]>(() => readBasket<BasketItem>(profileId))
+  const [loadedProfileId, setLoadedProfileId] = useState(profileId)
 
-  if (loadedKey !== storageKey) {
-    setLoadedKey(storageKey)
-    setItems(readJson<BasketItem[]>(storageKey, []))
+  if (loadedProfileId !== profileId) {
+    setLoadedProfileId(profileId)
+    setItems(readBasket<BasketItem>(profileId))
   }
 
   useEffect(() => {
-    writeJson(storageKey, items)
-  }, [storageKey, items])
+    writeBasket(profileId, items)
+  }, [profileId, items])
 
   const addItem = useCallback((meta: Omit<BasketItem, 'id' | 'addedAt' | 'leg'>, leg: BasketLeg) => {
     const cleanLeg = normalizeLeg(leg)
@@ -114,12 +94,4 @@ export function BasketProvider({ profileId, children }: { profileId: string; chi
   )
 
   return <BasketContext.Provider value={value}>{children}</BasketContext.Provider>
-}
-
-export function useBasket(): BasketContextValue {
-  const context = useContext(BasketContext)
-  if (!context) {
-    throw new Error('useBasket must be used inside BasketProvider')
-  }
-  return context
 }

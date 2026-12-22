@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 
-import type { ConsensusSnapshot, MarketItemDetail } from '../../api/types'
+import type { ConsensusSnapshot, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import {
   formatPercentBps,
@@ -18,7 +18,7 @@ export function ConsensusRow({
   isFocus,
 }: {
   row: ConsensusSnapshot
-  detail: MarketItemDetail | undefined
+  detail: MarketItemSummary | undefined
   isFocus: boolean
 }) {
   const demand = detail?.demand

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Suspense, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   BarChart3,
@@ -16,18 +16,39 @@ import { useMe } from '../../hooks/queries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
-import { AnalystTab } from '../../components/portfolio/AnalystTab'
-import { LeaderboardTab } from '../../components/portfolio/LeaderboardTab'
-import { LeagueTab } from '../../components/portfolio/LeagueTab'
-import { OverviewTab } from '../../components/portfolio/OverviewTab'
-import { PortfolioJournalTab } from '../../components/portfolio/PortfolioJournalTab'
-import { RivalsTab } from '../../components/portfolio/RivalsTab'
+import { lazyNamed } from '../../lib/lazyNamed'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
-import { buttonClasses } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
+import { SectionSkeleton } from '../../components/layout/RouteSkeleton'
+
+const OverviewTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/portfolio/OverviewTab'),
+  'OverviewTab',
+)
+const LeaderboardTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/portfolio/LeaderboardTab'),
+  'LeaderboardTab',
+)
+const RivalsTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/portfolio/RivalsTab'),
+  'RivalsTab',
+)
+const AnalystTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/portfolio/AnalystTab'),
+  'AnalystTab',
+)
+const LeagueTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/portfolio/LeagueTab'),
+  'LeagueTab',
+)
+const PortfolioJournalTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/portfolio/PortfolioJournalTab'),
+  'PortfolioJournalTab',
+)
 
 type PortfolioTab = 'overview' | 'leaderboard' | 'rivals' | 'analyst' | 'league' | 'journal'
 
@@ -172,12 +193,14 @@ export function PortfolioPage() {
         })}
       </div>
 
-      {tab === 'overview' && <OverviewTab />}
-      {tab === 'leaderboard' && <LeaderboardTab />}
-      {tab === 'rivals' && <RivalsTab />}
-      {tab === 'analyst' && <AnalystTab />}
-      {tab === 'league' && <LeagueTab />}
-      {tab === 'journal' && <PortfolioJournalTab />}
+      <Suspense fallback={<SectionSkeleton label="Loading portfolio section…" />}>
+        {tab === 'overview' && <OverviewTab />}
+        {tab === 'leaderboard' && <LeaderboardTab />}
+        {tab === 'rivals' && <RivalsTab />}
+        {tab === 'analyst' && <AnalystTab />}
+        {tab === 'league' && <LeagueTab />}
+        {tab === 'journal' && <PortfolioJournalTab />}
+      </Suspense>
     </div>
   )
 }

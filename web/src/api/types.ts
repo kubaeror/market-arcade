@@ -591,6 +591,13 @@ export interface MarketItemsResponse {
   world_time_ms: number
 }
 
+export interface CatalogLookupResponse {
+  items: MarketItemSummary[]
+  missing: string[]
+  revision: number
+  world_time_ms: number
+}
+
 export interface MarketVariantSummary {
   sku: string
   name: string
@@ -1760,6 +1767,9 @@ export interface VaultIntakeResponse {
   categories: VaultCategorySummary[]
   items: VaultIntakeSkuSummary[]
   total: number
+  page: number
+  per_page: number
+  total_pages: number
   user_quota: QuotaSummary | null
   quota_reset_at_ms: number | null
   window_ms: number
