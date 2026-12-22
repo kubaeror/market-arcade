@@ -173,6 +173,7 @@ impl crate::world::World {
                 stored.pool_cash_cents = stored.pool_cash_cents.saturating_sub(from_pool);
                 stored.house_bankroll_cents =
                     stored.house_bankroll_cents.saturating_sub(from_house);
+                stored.total_payout_cents = stored.total_payout_cents.saturating_add(payout);
                 stored.positions.remove(profile_id);
             }
             self.predictions.total_house_payouts_cents = self

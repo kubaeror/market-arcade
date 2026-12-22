@@ -66,13 +66,30 @@ impl World {
         if retired {
             return Err(WorldError::ProfileAlreadyRetired);
         }
-        if self
+        if let Some(active) = self
             .active_session
             .as_ref()
-            .is_some_and(|active| active.profile_id == profile_id)
+            .filter(|active| active.profile_id == profile_id)
+            .cloned()
         {
-            self.advance_online_to(now_ms);
-            self.end_active_session(now_ms);
+            if active.catching_up {
+                // Abort deferred catch-up for the retired profile instead of
+                // layering online ticks on top of the chunked target; the
+                // clock anchor stays at the deferred start so a later session
+                // still catches up remaining offline time.
+                self.catchup_progress = None;
+                self.end_active_session(now_ms);
+            } else {
+                self.advance_online_to(now_ms);
+                self.end_active_session(now_ms);
+            }
+        }
+        if self
+            .catchup_progress
+            .as_ref()
+            .is_some_and(|progress| progress.profile_id == profile_id)
+        {
+            self.catchup_progress = None;
         }
         self.cleanup_profile_state_for_retirement(profile_id, now_ms);
         let profile = self
@@ -137,7 +154,8 @@ impl World {
     }
 
     /// Purges one specific retired profile (used by explicit operator smoke
-    /// cleanup) when quiesced. Returns `true` when removed (or already gone).
+    /// cleanup) when quiesced. Returns `true` when the profile was removed,
+    /// and `false` for a missing, active or non-quiesced profile.
     #[must_use]
     pub fn purge_retired_profile(&mut self, profile_id: &str) -> bool {
         let Some(profile) = self.profile(profile_id).cloned() else {
@@ -413,6 +431,8 @@ impl World {
         }
 
         // 10. Profile-scoped transient state and residual escrow safety.
+        // (When F4 `feat/immersion-events` lands, also clear
+        // `profile.price_alerts` here and include it in the dirty check.)
         if let Some(profile) = self.profile_mut(profile_id) {
             if !profile.watchlist.is_empty()
                 || !profile.watchlist_last_price_cents.is_empty()
@@ -719,11 +739,18 @@ impl World {
             }
         }
 
-        // Predictions: positions are already gone; scrub resolved subject refs
-        // and this actor's tape rows.
+        // Predictions: positions are already gone; scrub resolved/void subject
+        // refs and this actor's tape rows. Keep an active Open/Closed subject
+        // id so `profile_upper_half` resolves NO (missing profile) rather than
+        // VOID (missing parameter).
         for market in self.predictions.markets.values_mut() {
             market.positions.remove(profile_id);
-            if market.params.profile_id.as_deref() == Some(profile_id) {
+            let active = matches!(
+                market.status,
+                crate::predictions::PredictionMarketStatus::Open
+                    | crate::predictions::PredictionMarketStatus::Closed
+            );
+            if !active && market.params.profile_id.as_deref() == Some(profile_id) {
                 market.params.profile_id = None;
             }
         }

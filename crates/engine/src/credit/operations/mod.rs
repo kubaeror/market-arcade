@@ -345,7 +345,7 @@ impl World {
         let mut changed = false;
         let mut released_any = false;
         if account_before.loan.is_some() {
-            self.credit_sync_actor(profile_id, self.world_time_ms);
+            self.credit_sync_actor(profile_id, now_ms);
             let loan = self
                 .credit
                 .accounts
