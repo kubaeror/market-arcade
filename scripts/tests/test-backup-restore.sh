@@ -149,6 +149,14 @@ while (($# > 0)); do
   esac
 done
 [[ -n "$input" && -n "$out" ]] || { printf 'stub age: input and -o required\n' >&2; exit 1; }
+if [[ -n "${STUB_AGE_FAIL_ON:-}" ]]; then
+  case "$(basename "$input")" in
+    $STUB_AGE_FAIL_ON)
+      printf 'stub age: forced failure\n' >&2
+      exit 1
+      ;;
+  esac
+fi
 umask 077
 case "$mode" in
   encrypt)
@@ -490,6 +498,72 @@ test_backup_retention_count_and_validation() {
   pass "backup count retention + validation"
 }
 
+test_backup_retention_skips_symlinks() {
+  local case_dir="$TMPROOT/backup-retention-symlinks"
+  local log="$TMPROOT/backup-retention-symlinks.log"
+  mkdir -p "$case_dir"
+  local stamp_old stamp_mixed stamp_dangling stamp_prune
+  stamp_old="$(date -u -d '10 days ago' +%Y%m%dT%H%M%SZ)"
+  stamp_mixed="$(date -u -d '9 days ago' +%Y%m%dT%H%M%SZ)"
+  stamp_dangling="$(date -u -d '8 days ago' +%Y%m%dT%H%M%SZ)"
+  stamp_prune="$(date -u -d '15 days ago' +%Y%m%dT%H%M%SZ)"
+  local target="$case_dir/nonmatching-target"
+  local target_sha="$case_dir/nonmatching-target-sha"
+  printf 'target' >"$target"
+  printf 'target-sha' >"$target_sha"
+
+  # Matching old dump name that is a symlink (plus paired symlink checksum).
+  local symlink_dump="$case_dir/vault730-db-${stamp_old}.dump"
+  ln -s "$target" "$symlink_dump"
+  ln -s "$target_sha" "${symlink_dump}.sha256"
+
+  # Regular old dump paired with a symlink checksum: skip the whole pair.
+  local mixed_dump="$case_dir/vault730-db-${stamp_mixed}.dump"
+  printf 'old-dump' >"$mixed_dump"
+  ln -s "$target_sha" "${mixed_dump}.sha256"
+
+  # Dangling symlink with matching dump name.
+  local dangling_dump="$case_dir/vault730-db-${stamp_dangling}.dump"
+  ln -s "$case_dir/does-not-exist" "$dangling_dump"
+
+  # A normal old regular pair must still be pruned.
+  local prune_dump="$case_dir/vault730-db-${stamp_prune}.dump"
+  printf 'prune-me' >"$prune_dump"
+  printf 'prune-me-sha' >"${prune_dump}.sha256"
+
+  run_env "$log" BACKUP_DIR="$case_dir" DATABASE_URL="$FAKE_URL" \
+    BACKUP_RETENTION_DAYS=7 "$BACKUP_SCRIPT"
+  assert_eq 0 "$RC" "backup with symlink retention exit code"
+  assert_contains "$OUT" "backup ok" "backup with symlink retention succeeded"
+  assert_no_file "$prune_dump" "old regular matching dump pruned"
+  assert_no_file "${prune_dump}.sha256" "old regular matching checksum pruned"
+  [[ -L "$symlink_dump" ]] || fail "matching symlink dump preserved"
+  [[ -L "${symlink_dump}.sha256" ]] || fail "matching symlink checksum preserved"
+  assert_file "$target" "symlink dump target preserved"
+  assert_file "$target_sha" "symlink checksum target preserved"
+  assert_file "$mixed_dump" "old regular dump with symlink checksum skipped"
+  [[ -L "${mixed_dump}.sha256" ]] || fail "paired symlink checksum preserved"
+  [[ -L "$dangling_dump" ]] || fail "dangling matching symlink preserved"
+
+  # Count retention must also ignore symlinks and prune only regular dumps.
+  local count_dir="$TMPROOT/backup-retention-symlinks-count"
+  mkdir -p "$count_dir"
+  local count_regular="$count_dir/vault730-db-${stamp_old}.dump"
+  printf 'old-regular' >"$count_regular"
+  printf 'old-regular-sha' >"${count_regular}.sha256"
+  local count_symlink="$count_dir/vault730-db-${stamp_mixed}.dump"
+  ln -s "$target" "$count_symlink"
+
+  run_env "$TMPROOT/backup-retention-symlinks-count.log" BACKUP_DIR="$count_dir" \
+    DATABASE_URL="$FAKE_URL" BACKUP_RETENTION_COUNT=1 "$BACKUP_SCRIPT"
+  assert_eq 0 "$RC" "backup with symlink count retention exit code"
+  assert_no_file "$count_regular" "count retention prunes old regular dump"
+  assert_no_file "${count_regular}.sha256" "count retention prunes old regular checksum"
+  [[ -L "$count_symlink" ]] || fail "count retention preserves matching symlink"
+  assert_file "$target" "count retention preserves symlink target"
+  pass "retention skips symlink/non-regular entries and preserves targets"
+}
+
 test_backup_offsite_hook() {
   local case_dir="$TMPROOT/backup-offsite"
   local log="$TMPROOT/backup-offsite.log"
@@ -684,8 +758,8 @@ test_offsite_encrypted_pipeline_roundtrip() {
   assert_file "$offsite_dir/${base}.sha256.age" "encrypted offsite checksum stored"
   assert_no_file "$offsite_dir/$base" "plaintext dump not stored offsite"
   assert_no_file "$offsite_dir/${base}.sha256" "plaintext checksum not stored offsite"
-  assert_eq "0" "$(find "$local_dir" -maxdepth 1 -name '*.age' | wc -l | tr -d ' ')" \
-    "encrypted hook temp files cleaned up"
+  assert_eq "0" "$(find "$TMPROOT" -maxdepth 1 -name 'vault730-offsite-enc.*' | wc -l | tr -d ' ')" \
+    "encrypted hook temp dir/files cleaned up"
   assert_contains "$(head -n 1 "$offsite_dir/${base}.age")" "age-stub-v1" \
     "offsite artifact is wrapped ciphertext"
 
@@ -717,6 +791,43 @@ test_offsite_encrypted_pipeline_roundtrip() {
   assert_contains "$(cat "$restore_log")" \
     "RESTORE_ARGS:--clean --if-exists --no-owner --exit-on-error --no-password" \
     "encrypted offsite restore uses safe flags"
+
+  # Failure path: second encryption fails after the first temp ciphertext was
+  # written; the hook cleanup trap must still remove the temp dir/files, backup
+  # must exit 7, and the verified local backup must remain.
+  local fail_local="$TMPROOT/offsite-enc-fail-local"
+  local fail_offsite="$TMPROOT/offsite-enc-fail-remote"
+  local fail_log="$TMPROOT/offsite-enc-fail.log"
+  mkdir -p "$fail_offsite"
+  # Single quotes are intentional: the hook expands variables in its own sh -c.
+  # shellcheck disable=SC2016
+  run_env "$fail_log" BACKUP_DIR="$fail_local" DATABASE_URL="$FAKE_URL" \
+    OFFSITE_DIR="$fail_offsite" AGE_RECIPIENT="$recipient" TMPDIR="$TMPROOT" \
+    STUB_AGE_FAIL_ON='*.sha256' \
+    BACKUP_OFFSITE_CMD='
+      set -eu
+      tmp="$(mktemp -d "${TMPDIR:-/tmp}/vault730-offsite-enc.XXXXXX")"
+      cleanup() {
+        rm -f -- "$tmp"/*.age 2>/dev/null || true
+        rmdir -- "$tmp" 2>/dev/null || true
+      }
+      trap cleanup EXIT
+      age -r "$AGE_RECIPIENT" -o "$tmp/$(basename "$1").age" "$1"
+      age -r "$AGE_RECIPIENT" -o "$tmp/$(basename "$2").age" "$2"
+      cp -- "$tmp"/*.age "$OFFSITE_DIR"/
+    ' "$BACKUP_SCRIPT"
+  assert_eq 7 "$RC" "encrypted hook failure exit code"
+  assert_no_secrets "$OUT" "encrypted hook failure output"
+  assert_not_contains "$OUT" "AGE-SECRET-KEY-TEST-ONLY-NOT-REAL" \
+    "age identity not printed on failure"
+  local fail_dump
+  fail_dump="$(only_dump "$fail_local")"
+  assert_file "$fail_dump" "local dump kept after encrypted hook failure"
+  assert_file "${fail_dump}.sha256" "local checksum kept after encrypted hook failure"
+  assert_eq "0" "$(find "$TMPROOT" -maxdepth 1 -name 'vault730-offsite-enc.*' | wc -l | tr -d ' ')" \
+    "encrypted hook temp dir/files cleaned up after failure"
+  assert_eq "0" "$(find "$fail_offsite" -mindepth 1 | wc -l | tr -d ' ')" \
+    "nothing copied offsite after encrypted hook failure"
   pass "encrypted offsite hook (stub age) roundtrip restores after decrypt + checksum"
 }
 
@@ -922,6 +1033,7 @@ for test_fn in \
   test_backup_verify_failure_cleanup \
   test_backup_retention_days \
   test_backup_retention_count_and_validation \
+  test_backup_retention_skips_symlinks \
   test_backup_offsite_hook \
   test_offsite_roundtrip_restore_drill \
   test_offsite_corrupted_copy_refused \
