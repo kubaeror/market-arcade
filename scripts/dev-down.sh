@@ -3,14 +3,16 @@
 #
 # By default this preserves the local Postgres volume (vault730_pgdata).
 # `--volumes` additionally deletes ONLY the project's `pgdata` volume after
-# safety checks (project name + Docker volume labels); it requires `--yes` or
-# an interactive confirmation and is never implied by plain `make dev-down`.
+# safety checks (project name + Docker volume labels); it requires `--yes` in
+# non-interactive shells and otherwise prompts interactively. Never implied by
+# plain `make dev-down`.
 #
 # Usage:
 #   scripts/dev-down.sh [--volumes [--yes]]
 #
 # Environment:
 #   COMPOSE_PROJECT_NAME Optional dev-only compose project override
+#                        (accepted names: vault730 or vault730-*)
 #
 # Requires: bash, docker with Compose v2+, jq.
 
@@ -67,7 +69,7 @@ PROJECT="$(jq -er '.name' <<<"${config_json}")" || fail "compose project name is
 VOLUME="$(jq -er '.volumes.pgdata.name // empty' <<<"${config_json}")" || true
 
 case "${PROJECT}" in
-  vault730 | vault730-* | vault730_* | vault730.*) ;;
+  vault730 | vault730-*) ;;
   *) fail "refusing to operate on unexpected compose project '${PROJECT}' (expected vault730 or vault730-*)" ;;
 esac
 

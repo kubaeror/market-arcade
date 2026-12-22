@@ -4,6 +4,7 @@
 
 DEV_UP_ARGS ?=
 DEV_DOWN_ARGS ?=
+CONFIRM_RESET ?=
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -34,16 +35,21 @@ dev-down:
 dev-logs:
 	docker compose logs -f
 
-# DANGER (local dev only): delete the vault730_pgdata volume, then start fresh.
+# DANGER (local dev only): prompt to delete vault730_pgdata, then start fresh.
+# Interactive: confirm at the prompt. Non-interactive requires CONFIRM_RESET=1.
 dev-reset:
-	scripts/dev-down.sh --volumes --yes
+	@if [ "$${CONFIRM_RESET:-}" = "1" ]; then \
+		scripts/dev-down.sh --volumes --yes; \
+	else \
+		scripts/dev-down.sh --volumes; \
+	fi
 	scripts/dev-up.sh $(DEV_UP_ARGS)
 
 # Re-create the disposable demo profile via the public API (no secrets).
 dev-seed:
 	scripts/dev-seed.sh
 
-# Workspace and frontend tests (Rust + web CI checks except gen-content determinism and E2E).
+# Workspace/frontend tests (excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
 test:
 	cargo test --workspace
 	cargo run --locked -p importer -- validate --data-dir data

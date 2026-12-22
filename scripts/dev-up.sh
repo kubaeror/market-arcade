@@ -15,6 +15,7 @@
 #   DEV_DEMO_DIFFICULTY  casual | standard | hardcore (default "standard")
 #   DEV_DEMO_SEED        Set to 0 to skip seeding (same as --no-seed)
 #   COMPOSE_PROJECT_NAME Optional dev-only compose project override
+#                        (accepted names: vault730 or vault730-*)
 #   DB_PORT              Host loopback Postgres port from compose/.env (default 5432)
 #
 # Requires: bash, docker with Compose v2+, curl, jq.
@@ -39,8 +40,8 @@ difficulty) via the public API unless --no-seed is given.
 
 Options:
   --no-seed            Do not create the demo profile
-  --no-web             Start only db + api (API stays internal; no host URL is
-                       published, so seeding is skipped)
+  --no-web             Start only db + api (stops/removes any existing web
+                       container; API stays internal, so seeding is skipped)
   -h, --help           Show this help
 
 Environment: DEV_READY_TIMEOUT, DEV_DEMO_PROFILE, DEV_DEMO_DIFFICULTY,
@@ -79,13 +80,17 @@ compose=(docker compose)
 config_json="$("${compose[@]}" config --format json)" || fail "failed to read compose.yaml (check docker and .env)"
 PROJECT="$(jq -er '.name' <<<"${config_json}")" || fail "compose project name is missing"
 case "${PROJECT}" in
-  vault730 | vault730-* | vault730_* | vault730.*) ;;
+  vault730 | vault730-*) ;;
   *) fail "refusing to start unexpected compose project '${PROJECT}' (expected vault730 or vault730-*)" ;;
 esac
 
 if [[ "${WITH_WEB}" == 1 ]]; then
   services=(db api web)
 else
+  if [[ -n "$("${compose[@]}" ps -aq web 2>/dev/null || true)" ]]; then
+    echo "Removing existing web container (--no-web keeps host port 8080 free)."
+    "${compose[@]}" rm -sf web >/dev/null
+  fi
   services=(db api)
 fi
 
@@ -152,4 +157,4 @@ else
 fi
 echo "Logs:  make dev-logs"
 echo "Stop:  make dev-down (keeps local pgdata volume)"
-echo "Reset: make dev-reset (deletes local pgdata volume, then restarts fresh)"
+echo "Reset: make dev-reset (prompts before deleting local pgdata volume, then restarts fresh)"
