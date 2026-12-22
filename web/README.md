@@ -14,10 +14,23 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
 | `npm run preview`   | Serve the production bundle                                           |
 | `npm run typecheck` | `tsc -b` (strict)                                                     |
 | `npm test -- --run` | Vitest (+ Testing Library), one-shot                                  |
-| `npm run lint`      | oxlint                                                                |
+| `npm run lint`      | oxlint with `--deny-warnings` (warnings fail the build)               |
 | `npm run e2e`       | Playwright Chromium E2E suite (starts isolated API + Vite dev stack)  |
 | `npm run e2e:headed`| Same suite with a visible browser                                     |
 | `npm run e2e:ui`    | Playwright interactive UI mode                                        |
+
+## Quality gates
+
+`npm run lint` fails on any warning (`oxlint --deny-warnings`). From the repo
+root, `make lint` runs Rust fmt/clippy plus web typecheck and lint, `make test`
+runs workspace tests, validators, harness and web typecheck/lint/Vitest/build
+(excluding Rust fmt/clippy, content determinism, E2E and long harness/perf),
+and `make check` adds content determinism plus both compose config validations
+for fast CI parity (excludes E2E; Playwright E2E remains `make e2e`). CI runs
+the same `npm run lint`, `npm run typecheck`, `npm test -- --run` and
+`npm run build` commands in `web/`; E2E runs in a dedicated CI `e2e` job.
+Local devcontainer/stack quickstart and troubleshooting live in
+[`../docs/DEVELOPMENT.md`](../docs/DEVELOPMENT.md).
 
 ## End-to-end tests (Playwright)
 
@@ -68,7 +81,7 @@ Credit borrow/repay; Office save; Newsroom/Tape/Gazette; world speed,
 fast-forward Offline Report details; operator code generation → redeem; plus
 axe WCAG 2 A/AA scans of key routes, dialog scroll-lock/focus/keyboard/mobile
 nav checks, and horizontal-overflow checks at 360–1680 px. CI runs the same
-suite in the optional `e2e` job (see `.github/workflows/ci.yml`).
+suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
 
 ## Architecture
 

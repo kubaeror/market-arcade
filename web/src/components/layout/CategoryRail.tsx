@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Flame, Sparkles } from 'lucide-react'
 
@@ -61,7 +61,7 @@ function orderIndex(id: string, trade = false): number {
  * Selection is synced with URL query params (`category`, `only_discounted` /
  * `only_sale`); the rail remains horizontally scrollable on mobile.
  */
-export function CategoryRail({
+export const CategoryRail = memo(function CategoryRail({
   categories,
   variant,
 }: {
@@ -77,8 +77,14 @@ export function CategoryRail({
       ? params.get('only_sale') === '1' || params.get('promo_only') === 'true'
       : params.get('only_discounted') === '1'
   const basePath = variant === 'trade' ? '/trade' : variant === 'vault' ? '/vault' : '/market'
-  const sorted = [...(categories ?? [])].sort(
-    (a, b) => orderIndex(a.id, variant === 'trade') - orderIndex(b.id, variant === 'trade') || a.order - b.order,
+  const sorted = useMemo(
+    () =>
+      [...(categories ?? [])].sort(
+        (a, b) =>
+          orderIndex(a.id, variant === 'trade') - orderIndex(b.id, variant === 'trade') ||
+          a.order - b.order,
+      ),
+    [categories, variant],
   )
 
   const go = (next: { category?: string; sale?: boolean }) => {
@@ -139,7 +145,7 @@ export function CategoryRail({
       </div>
     </nav>
   )
-}
+})
 
 function RailButton({
   active,

@@ -1,19 +1,21 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ChevronRight, History, ShoppingCart } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import type { VaultInstanceSummary } from '../../api/types'
-import { useVaultCart } from '../../context/VaultCartContext'
+import { useVaultCart } from '../../context/vaultCart'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import { useVaultIntake, useVaultItemDetail } from '../../hooks/vaultQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro } from '../../lib/format'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
-import { Button, buttonClasses } from '../../components/ui/Button'
+import { Button } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 import { Badge } from '../../components/ui/Badge'
 import { Panel } from '../../components/ui/Card'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
@@ -27,7 +29,7 @@ import { VaultInstanceList } from '../../components/vault/VaultInstanceList'
 import { VaultPriceHistoryChart } from '../../components/vault/VaultPriceHistoryChart'
 import { VaultRecentTradesPanel } from '../../components/vault/VaultRecentTradesPanel'
 import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
-import { maxOrderableQty, variantLineFor } from '../../components/vault/VaultCard'
+import { maxOrderableQty, variantLineFor } from '../../components/vault/vaultCardHelpers'
 
 function instanceVariantLine(instance: VaultInstanceSummary): string {
   return [
@@ -42,7 +44,7 @@ function instanceVariantLine(instance: VaultInstanceSummary): string {
 export function VaultDetailPage() {
   const { sku } = useParams<{ sku: string }>()
   const detailQuery = useVaultItemDetail(sku)
-  const intakeQuery = useVaultIntake()
+  const intakeQuery = useVaultIntake({ per_page: 1 })
   const worldTimeMs = useWorldNow()
   const cart = useVaultCart()
   const toast = useToast()
@@ -56,9 +58,9 @@ export function VaultDetailPage() {
   const [buyTarget, setBuyTarget] = useState<BuyNowTarget | null>(null)
   const [sellOpen, setSellOpen] = useState(false)
 
-  useEffect(() => {
+  useResetOnChange(sku, () => {
     setQty(1)
-  }, [sku])
+  })
 
   const detail = detailQuery.data
   const ownedEntries = useMemo(

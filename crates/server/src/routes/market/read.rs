@@ -3,11 +3,14 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
-use engine::market::CandleInterval;
+use engine::market::{CandleInterval, MarketQuote};
 use engine::tape::TapeFilter;
+use engine::valuation::TopOfBookSnapshot;
 
 use crate::dto::market::{
     CandlesResponse, FacetCategory, FacetOptionCount, FacetRarity, MarketFacetsResponse,
@@ -15,10 +18,11 @@ use crate::dto::market::{
     TapeResponse,
 };
 use crate::error::ApiError;
+use crate::http_cache::{CacheMeta, EtagBuilder, body_etag, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
-use super::read_list::{CatalogIndex, summary_for};
+use super::read_list::summary_for;
 
 /// `GET /api/market/items/{sku}` — full item detail with variants, stats and
 /// recent public prints.
@@ -30,20 +34,33 @@ pub async fn item_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sku_id): Path<String>,
-) -> Result<Json<MarketItemDetail>, ApiError> {
-    let Some(sku) = state.catalog.sku(&sku_id) else {
+) -> Result<Response, ApiError> {
+    let index = state.catalog_lookup();
+    let Some(sku) = index.sku(&sku_id) else {
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let index = CatalogIndex::new(&state.catalog);
-    let item = summary_for(&index, &world, sku, viewer.as_deref())?;
+    let etag = EtagBuilder::new("market.item_detail")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("sku", sku.id.as_str())
+        .opt_field("viewer", viewer.clone())
+        .finish();
+    let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
+    let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
+    let item = summary_for(index, &world, sku, viewer.as_deref(), &books)?;
     let quote = world
-        .quote(&sku.id, viewer.as_deref())
+        .quote_with_book(&sku.id, viewer.as_deref(), &books)
         .map_err(ApiError::from)?;
     let description = index
-        .bases
-        .get(sku.base_id.as_str())
+        .base(sku.base_id.as_str())
         .and_then(|base| base.description.clone());
     let mut variant_skus: Vec<&Sku> = state
         .catalog
@@ -74,7 +91,7 @@ pub async fn item_detail(
     let mut variants = Vec::with_capacity(variant_skus.len());
     for variant in variant_skus {
         let variant_quote = world
-            .quote(&variant.id, viewer.as_deref())
+            .quote_with_book(&variant.id, viewer.as_deref(), &books)
             .map_err(ApiError::from)?;
         variants.push(MarketVariantSummary {
             sku: variant.id.clone(),
@@ -99,16 +116,20 @@ pub async fn item_detail(
         })
         .items;
     let consensus = world.analyst_consensus_for_sku(&sku.id, world.world_time_ms);
-    Ok(Json(MarketItemDetail {
-        item,
-        description,
-        variants,
-        recent_trades,
-        stats: quote,
-        consensus,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(MarketItemDetail {
+            item,
+            description,
+            variants,
+            recent_trades,
+            stats: quote,
+            consensus,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 /// `GET /api/market/items/{sku}/book` — aggregated top-20 book (iceberg tips
@@ -124,7 +145,7 @@ pub async fn item_book(
     Path(sku_id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<OrderBookResponse>, ApiError> {
-    if state.catalog.sku(&sku_id).is_none() {
+    if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
     let depth =
@@ -151,7 +172,7 @@ pub async fn item_trades(
     Path(sku_id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<TapeResponse>, ApiError> {
-    if state.catalog.sku(&sku_id).is_none() {
+    if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
     let filter = super::tape::parse_tape_filter(&query, Some(sku_id))?;
@@ -174,7 +195,7 @@ pub async fn item_candles(
     Path(sku_id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<CandlesResponse>, ApiError> {
-    if state.catalog.sku(&sku_id).is_none() {
+    if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
     let interval_raw = query
@@ -203,7 +224,10 @@ pub async fn item_candles(
 }
 
 /// `GET /api/market/facets` — public filter vocabulary derived from catalog.
-pub async fn facets(State(state): State<AppState>) -> Json<MarketFacetsResponse> {
+/// Returns a strong `ETag` and `304 Not Modified` for matching
+/// `If-None-Match` requests.
+#[allow(clippy::too_many_lines)]
+pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let catalog = &state.catalog;
     let mut category_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut rarity_counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -293,7 +317,7 @@ pub async fn facets(State(state): State<AppState>) -> Json<MarketFacetsResponse>
             count: edition_counts.get(id).copied().unwrap_or(0),
         })
         .collect();
-    Json(MarketFacetsResponse {
+    let response = MarketFacetsResponse {
         categories,
         rarities,
         collections,
@@ -301,7 +325,24 @@ pub async fn facets(State(state): State<AppState>) -> Json<MarketFacetsResponse>
         editions,
         total_skus: catalog.skus.len(),
         catalog_version: catalog.catalog_version.clone(),
-    })
+    };
+    let body = match serde_json::to_vec(&response) {
+        Ok(body) => body,
+        Err(err) => {
+            tracing::error!(?err, "failed to encode market facets");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let cache = CacheMeta::public(body_etag(&body));
+    if let Some(response) = not_modified(&headers, &cache) {
+        return response;
+    }
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    with_cache_headers(response, &cache)
 }
 
 /// `GET /api/market/movers` — public top 24h gainers and losers for the ticker.
@@ -311,59 +352,98 @@ pub async fn facets(State(state): State<AppState>) -> Json<MarketFacetsResponse>
 /// Returns `400 invalid_request` for a non-integer `limit`.
 pub async fn movers(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<MarketMoversResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(6).clamp(1, 20)).unwrap_or(6);
     let world = state.world.lock().await;
-    let mut rows = Vec::new();
-    for sku in &state.catalog.skus {
-        let quote = world.quote(&sku.id, None).map_err(ApiError::from)?;
-        if quote.change_24h_bps.is_none() {
-            continue;
-        }
-        rows.push(MarketMover {
-            sku: sku.id.clone(),
-            name: sku.display_name.clone(),
-            category: sku.category.clone(),
-            rarity: sku.rarity.clone(),
-            image: sku.image.clone(),
-            price_cents: quote.last_price_cents.unwrap_or(quote.fvm_cents),
-            last_price_cents: quote.last_price_cents,
-            fvm_cents: quote.fvm_cents,
-            reference_price_cents: quote.reference_price_cents,
-            change_24h_bps: quote.change_24h_bps,
-            change_7d_bps: quote.change_7d_bps,
-            volume_24h_qty: quote.volume_24h_qty,
-            sparkline: quote.sparkline,
-        });
+    let etag = EtagBuilder::new("market.movers")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("limit", limit.to_string())
+        .finish();
+    let cache = CacheMeta::public(etag);
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
     }
-    let mut gainers: Vec<MarketMover> = rows
-        .iter()
-        .filter(|row| row.change_24h_bps.unwrap_or(0) > 0)
-        .cloned()
-        .collect();
+    state.record_read_model_build();
+    let books = TopOfBookSnapshot::new(&world.market, None);
+    let mut gainers: Vec<MoverCandidate<'_>> = Vec::new();
+    let mut losers: Vec<MoverCandidate<'_>> = Vec::new();
+    for sku in &state.catalog.skus {
+        let lite = world
+            .quote_lite_with_book(&sku.id, None, &books)
+            .map_err(ApiError::from)?;
+        let Some(change) = lite.change_24h_bps else {
+            continue;
+        };
+        if change > 0 {
+            gainers.push(MoverCandidate {
+                sku,
+                change_24h_bps: change,
+            });
+        } else if change < 0 {
+            losers.push(MoverCandidate {
+                sku,
+                change_24h_bps: change,
+            });
+        }
+    }
     gainers.sort_by(|a, b| {
         b.change_24h_bps
             .cmp(&a.change_24h_bps)
-            .then_with(|| a.sku.cmp(&b.sku))
+            .then_with(|| a.sku.id.cmp(&b.sku.id))
     });
     gainers.truncate(limit);
-    let mut losers: Vec<MarketMover> = rows
-        .iter()
-        .filter(|row| row.change_24h_bps.unwrap_or(0) < 0)
-        .cloned()
-        .collect();
     losers.sort_by(|a, b| {
         a.change_24h_bps
             .cmp(&b.change_24h_bps)
-            .then_with(|| a.sku.cmp(&b.sku))
+            .then_with(|| a.sku.id.cmp(&b.sku.id))
     });
     losers.truncate(limit);
-    Ok(Json(MarketMoversResponse {
-        limit,
-        gainers,
-        losers,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    let to_row = |candidate: &MoverCandidate<'_>| -> Result<MarketMover, ApiError> {
+        let quote = world
+            .quote_with_book(&candidate.sku.id, None, &books)
+            .map_err(ApiError::from)?;
+        let sku = candidate.sku;
+        Ok(mover_from_quote(sku, quote))
+    };
+    let gainers = gainers.iter().map(to_row).collect::<Result<Vec<_>, _>>()?;
+    let losers = losers.iter().map(to_row).collect::<Result<Vec<_>, _>>()?;
+    Ok(with_cache_headers(
+        Json(MarketMoversResponse {
+            limit,
+            gainers,
+            losers,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
+}
+
+struct MoverCandidate<'a> {
+    sku: &'a Sku,
+    change_24h_bps: i64,
+}
+
+fn mover_from_quote(sku: &Sku, quote: MarketQuote) -> MarketMover {
+    MarketMover {
+        sku: sku.id.clone(),
+        name: sku.display_name.clone(),
+        category: sku.category.clone(),
+        rarity: sku.rarity.clone(),
+        image: sku.image.clone(),
+        price_cents: quote.last_price_cents.unwrap_or(quote.fvm_cents),
+        last_price_cents: quote.last_price_cents,
+        fvm_cents: quote.fvm_cents,
+        reference_price_cents: quote.reference_price_cents,
+        change_24h_bps: quote.change_24h_bps,
+        change_7d_bps: quote.change_7d_bps,
+        volume_24h_qty: quote.volume_24h_qty,
+        sparkline: quote.sparkline,
+    }
 }

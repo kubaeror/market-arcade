@@ -1,20 +1,10 @@
 import { AlertTriangle, ChevronRight, Layers, ShieldAlert, Sparkles } from 'lucide-react'
 
 import type { TradeUpPreviewResponse } from '../../api/types'
-import { COLLECTION_OPTIONS, editionLabel, rarityLabel, wearLabel } from '../../lib/catalogFacets'
-import { formatDuration, formatPercentBps, formatUsd, humanizeKey } from '../../lib/format'
+import { collectionLabel, editionLabel, rarityLabel, wearLabel } from '../../lib/catalogFacets'
+import { formatDuration, formatPercentBps, formatUsd } from '../../lib/format'
 import { formatNormalizedFloatPercent } from '../../lib/vault'
 import { SkeletonRows } from '../ui/Skeleton'
-
-export function collectionLabel(collection: string | null): string {
-  if (!collection) {
-    return 'Shared knife / glove pool'
-  }
-  return (
-    COLLECTION_OPTIONS.find((option) => option.value === collection)?.label ??
-    humanizeKey(collection.replace(/^collection-set-/, '').replace(/-/g, ' '))
-  )
-}
 
 /** Deterministic server-rendered trade-up preview: shares, outputs, EV and float. */
 export function TradeUpPreviewSummary({

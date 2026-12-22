@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Minus, Plus, Tag } from 'lucide-react'
@@ -11,6 +11,8 @@ import type {
   StickerCraftResultResponse,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
@@ -49,14 +51,9 @@ export function StickerCraftModal({
   const freeSlots = Math.max(0, slotsTotal - existingStickers.length)
   const [search, setSearch] = useState('')
   const [selection, setSelection] = useState<Record<string, number>>({})
-  const [preview, setPreview] = useState<StickerCraftPreviewResponse | null>(null)
-  const [previewFor, setPreviewFor] = useState<string | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [applyError, setApplyError] = useState<unknown>(null)
   const [success, setSuccess] = useState<StickerCraftResultResponse | null>(null)
-  const seqRef = useRef(0)
 
   const stacksQuery = useInventoryList(
     { group_by: 'none', kind: 'stack', category: 'stickers' },
@@ -77,28 +74,13 @@ export function StickerCraftModal({
     [stacksQuery.data?.items],
   )
 
-  useEffect(() => {
-    if (!open) {
-      seqRef.current += 1
-      setSelection({})
-      setSearch('')
-      setPreview(null)
-      setPreviewFor(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      setApplyError(null)
-      setSuccess(null)
-      setSlotsTotal(TOTAL_SLOTS)
-      return
-    }
+  useResetOnChange(`${open}:${instanceId}`, () => {
     setSelection({})
     setSearch('')
-    setPreview(null)
-    setPreviewFor(null)
-    setPreviewError(null)
     setApplyError(null)
     setSuccess(null)
-  }, [open, instanceId])
+    setSlotsTotal(TOTAL_SLOTS)
+  })
 
   const requestLines = useMemo(
     () =>
@@ -109,42 +91,22 @@ export function StickerCraftModal({
   )
   const requestSignature = useMemo(() => JSON.stringify(requestLines), [requestLines])
   const totalSelected = requestLines.reduce((sum, line) => sum + line.qty, 0)
-  const previewFresh = preview != null && previewFor === requestSignature && !previewLoading
+  const previewKey =
+    open && instanceId && !success && requestLines.length > 0 && freeSlots > 0
+      ? `${instanceId}:${requestSignature}:${freeSlots}`
+      : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<StickerCraftPreviewResponse>(
+    previewKey,
+    () => itemSystemsApi.stickerPreview(instanceId, { stickers: requestLines }),
+    0,
+    (data) => setSlotsTotal(data.slots_total || TOTAL_SLOTS),
+  )
+  const previewFresh = preview != null && !previewLoading
   const activePreview = previewFresh ? preview : null
-
-  useEffect(() => {
-    if (!open || !instanceId || success || requestLines.length === 0 || freeSlots <= 0) {
-      setPreview(null)
-      setPreviewFor(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      return
-    }
-    const seq = ++seqRef.current
-    setPreviewLoading(true)
-    setPreviewError(null)
-    setPreview(null)
-    setPreviewFor(null)
-    itemSystemsApi
-      .stickerPreview(instanceId, { stickers: requestLines })
-      .then((data) => {
-        if (seq === seqRef.current) {
-          setPreview(data)
-          setPreviewFor(requestSignature)
-          setSlotsTotal(data.slots_total || TOTAL_SLOTS)
-          setPreviewLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (seq === seqRef.current) {
-          setPreview(null)
-          setPreviewFor(null)
-          setPreviewError(error)
-          setPreviewLoading(false)
-        }
-      })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, instanceId, requestSignature, freeSlots, success])
 
   if (!instance) {
     return null

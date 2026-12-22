@@ -11,6 +11,7 @@ import {
 import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
 import { type ConnectionState } from '../../hooks/useEventStream'
 import { cn } from '../../lib/cn'
+import { routePrefetchHandlers } from '../../lib/routePrefetch'
 import { Tooltip } from '../ui/Tooltip'
 import { BalancePills } from './BalancePills'
 import { ConnectionIndicator } from './ConnectionIndicator'
@@ -71,7 +72,12 @@ export function TopBar({
           <Menu className="size-4.5" />
         </button>
 
-        <Link to="/market" aria-label="VAULT730 Market" className="flex shrink-0 items-center gap-2">
+        <Link
+          to="/market"
+          aria-label="VAULT730 Market"
+          {...routePrefetchHandlers('/market')}
+          className="flex shrink-0 items-center gap-2"
+        >
           <span className="flex size-8 items-center justify-center rounded-[9px] border border-purple/35 bg-raised">
             <img src="/vault-mark.svg" alt="" className="size-6.5" />
           </span>
@@ -91,6 +97,7 @@ export function TopBar({
                 key={item.to}
                 to={item.to}
                 aria-current={active ? 'page' : undefined}
+                {...routePrefetchHandlers(item.to)}
                 className={cn(
                   'relative rounded-lg px-1 py-1.5 text-[12px] font-medium whitespace-nowrap transition-colors',
                   active ? 'text-white' : 'text-text2 hover:text-white',

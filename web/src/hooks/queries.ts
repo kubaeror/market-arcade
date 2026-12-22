@@ -10,6 +10,7 @@ import {
   type TapeParams,
 } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
+import { QUERY_STALE_MS } from '../api/queryConfig'
 import type {
   BootstrapResponse,
   CandleInterval,
@@ -23,7 +24,7 @@ export function useBootstrap() {
   return useQuery({
     queryKey: queryKeys.bootstrap,
     queryFn: worldApi.bootstrap,
-    staleTime: 30_000,
+    staleTime: QUERY_STALE_MS.catalog,
   })
 }
 
@@ -54,7 +55,7 @@ export function useProfiles() {
   return useQuery({
     queryKey: queryKeys.profiles,
     queryFn: worldApi.profiles,
-    staleTime: 2_000,
+    staleTime: QUERY_STALE_MS.profile,
   })
 }
 
@@ -77,7 +78,7 @@ export function useContacts() {
   return useQuery({
     queryKey: queryKeys.contacts,
     queryFn: () => contactsApi.list(),
-    staleTime: 30_000,
+    staleTime: QUERY_STALE_MS.staticContent,
   })
 }
 
@@ -216,7 +217,7 @@ export function useMarketFacets(enabled = true) {
     queryKey: queryKeys.market.facets,
     queryFn: marketApi.facets,
     enabled,
-    staleTime: 60_000,
+    staleTime: QUERY_STALE_MS.catalog,
   })
 }
 
@@ -245,7 +246,7 @@ export function useCalendar() {
   return useQuery({
     queryKey: queryKeys.calendar,
     queryFn: worldApi.calendar,
-    staleTime: 15_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 

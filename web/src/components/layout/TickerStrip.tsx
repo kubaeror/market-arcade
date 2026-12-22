@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, Flame, Radio, Sparkles, Tag, TrendingUp, Zap } from 'lucide-react'
 
@@ -48,24 +49,45 @@ export function TickerStrip({
   const index = status.index_summary
   const regime = status.regime || index.regime
   const regimeClass = REGIME_TONE[regime] ?? 'text-text2 border-line bg-white/5'
-  const movers = [...(moversQuery.data?.items ?? [])]
-    .filter((item) => item.change_24h_bps != null)
-    .sort((a, b) => Math.abs(b.change_24h_bps ?? 0) - Math.abs(a.change_24h_bps ?? 0))
-    .slice(0, 2)
-  const prints = (tape.data?.items ?? []).slice(0, 2)
-  const activeEvents = status.active_events ?? calendar.data?.active_events ?? []
+  const movers = useMemo(
+    () =>
+      [...(moversQuery.data?.items ?? [])]
+        .filter((item) => item.change_24h_bps != null)
+        .sort((a, b) => Math.abs(b.change_24h_bps ?? 0) - Math.abs(a.change_24h_bps ?? 0))
+        .slice(0, 2),
+    [moversQuery.data?.items],
+  )
+  const prints = useMemo(
+    () => (tape.data?.items ?? []).slice(0, 2),
+    [tape.data?.items],
+  )
+  const activeEvents = useMemo(
+    () => status.active_events ?? calendar.data?.active_events ?? [],
+    [status.active_events, calendar.data?.active_events],
+  )
   const macroIds = status.macro_state?.active_macro_ids ?? []
-  const upcoming = [...(calendar.data?.known_events ?? [])]
-    .filter((event) => !event.active && event.starts_at_ms > worldTime)
-    .sort((a, b) => a.starts_at_ms - b.starts_at_ms)[0]
-  const nextKnownEnd = activeEvents
-    .filter((event) => event.end_at_ms > worldTime)
-    .sort((a, b) => a.end_at_ms - b.end_at_ms)[0]
+  const upcoming = useMemo(
+    () =>
+      [...(calendar.data?.known_events ?? [])]
+        .filter((event) => !event.active && event.starts_at_ms > worldTime)
+        .sort((a, b) => a.starts_at_ms - b.starts_at_ms)[0],
+    [calendar.data?.known_events, worldTime],
+  )
+  const nextKnownEnd = useMemo(
+    () =>
+      activeEvents
+        .filter((event) => event.end_at_ms > worldTime)
+        .sort((a, b) => a.end_at_ms - b.end_at_ms)[0],
+    [activeEvents, worldTime],
+  )
   const progress = status.catchup_progress
-  const promos = promosQuery.data?.items ?? []
-  const activePromo = [...promos]
-    .filter((promo) => promo.active && promo.end_at_ms > worldTime)
-    .sort((a, b) => a.end_at_ms - b.end_at_ms)[0]
+  const activePromo = useMemo(
+    () =>
+      [...(promosQuery.data?.items ?? [])]
+        .filter((promo) => promo.active && promo.end_at_ms > worldTime)
+        .sort((a, b) => a.end_at_ms - b.end_at_ms)[0],
+    [promosQuery.data?.items, worldTime],
+  )
   const summary = status.campaign_summary
   const headline = summary?.headline ?? null
   const boom = (status.active_booms ?? [])[0]

@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, BarChart3, Coins, PieChart as PieIcon } from 'lucide-react'
 
-import type { MarketItemDetail } from '../../api/types'
+import type { MarketItemSummary } from '../../api/types'
 import { usePredictionPositions } from '../../hooks/predictionsQueries'
 import { useInventory, useMarketTape, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -15,7 +15,7 @@ import {
 } from '../../lib/format'
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
 import { Badge } from '../ui/Badge'
-import { buttonClasses } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Panel } from '../ui/Card'
 import { DonutChart } from '../ui/DonutChart'
 import { ItemImage } from '../ui/ItemImage'
@@ -26,7 +26,8 @@ import { Usd } from '../ui/Usd'
 import { NetWorthHistoryPanel } from './overview/NetWorthHistoryPanel'
 import { OverviewHero } from './overview/OverviewHero'
 import { OverviewSidePanels } from './overview/OverviewSidePanels'
-import { BalanceRow, derivedRoiBps } from './overview/overviewParts'
+import { BalanceRow } from './overview/overviewParts'
+import { derivedRoiBps } from './overview/derivedRoi'
 
 const ALLOCATION_COLORS = [
   '#ccd2ff',
@@ -253,7 +254,7 @@ export function OverviewTab() {
               <ul className="space-y-1.5">
                 {tapeItems.map((entry) => {
                   const isBuy = entry.buyer_id === me.id
-                  const detail: MarketItemDetail | undefined = tapeLookup.get(entry.sku)
+                  const detail: MarketItemSummary | undefined = tapeLookup.get(entry.sku)
                   return (
                     <li key={entry.id}>
                       <Link

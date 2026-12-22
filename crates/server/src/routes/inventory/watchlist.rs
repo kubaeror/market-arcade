@@ -46,15 +46,15 @@ async fn watchlist_toggle(
     request: &WatchlistToggleRequest,
 ) -> Result<Json<WatchlistResponse>, ApiError> {
     let claims = mutation_claims(state, headers)?;
-    let (toggle, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let toggle = world
-            .set_profile_watchlist(&owner, &request.sku, request.watched)
-            .map_err(ApiError::from)?;
-        (toggle, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (toggle, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let toggle = world
+                .set_profile_watchlist(&owner, &request.sku, request.watched)
+                .map_err(ApiError::from)?;
+            Ok(toggle)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(state, &world, "watchlist");
     Ok(Json(WatchlistResponse {
@@ -145,21 +145,21 @@ pub async fn set_price_alert(
     ApiJson(request): ApiJson<PriceAlertRequest>,
 ) -> Result<Json<PriceAlertResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (alert, items, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let alert = world
-            .set_price_alert(
-                &owner,
-                &request.sku,
-                request.above_cents,
-                request.below_cents,
-            )
-            .map_err(ApiError::from)?;
-        let items = world.profile_price_alerts(&owner).map_err(ApiError::from)?;
-        (alert, items, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let ((alert, items), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let alert = world
+                .set_price_alert(
+                    &owner,
+                    &request.sku,
+                    request.above_cents,
+                    request.below_cents,
+                )
+                .map_err(ApiError::from)?;
+            let items = world.profile_price_alerts(&owner).map_err(ApiError::from)?;
+            Ok((alert, items))
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "price_alert_set");
@@ -185,15 +185,14 @@ pub async fn remove_price_alert(
     Path(sku): Path<String>,
 ) -> Result<Json<PriceAlertResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (items, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let items = world
-            .remove_price_alert(&owner, &sku)
-            .map_err(ApiError::from)?;
-        (items, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (items, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .remove_price_alert(&owner, &sku)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "price_alert_removed");

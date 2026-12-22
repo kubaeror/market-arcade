@@ -7,7 +7,8 @@ import type {
   CheckoutPreviewResponse,
   CheckoutResultResponse,
 } from '../../api/types'
-import { VaultCartProvider, useVaultCart } from '../../context/VaultCartContext'
+import { VaultCartProvider } from '../../context/VaultCartContext'
+import { useVaultCart } from '../../context/vaultCart'
 import type { VaultCartLine } from '../../lib/vaultCart'
 import { ToastProvider } from '../ui/ToastProvider'
 import { VaultCartDrawer } from './VaultCartDrawer'

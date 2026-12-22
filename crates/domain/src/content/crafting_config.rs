@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::config::invalid_config;
+use crate::error::DomainError;
+
 /// `crafting` section: containers, trade-up, sticker craft and unique pricing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct CraftingConfig {
@@ -146,5 +149,54 @@ impl Default for UniquePricingConfig {
             pattern_premium_max_bps: default_2000_u64(),
             total_premium_cap_bps: default_8000_u64(),
         }
+    }
+}
+
+impl CraftingConfig {
+    /// Validates container, trade-up and sticker-craft anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.containers.max_bulk_open == 0
+            || self.trade_up.standard_inputs == 0
+            || self.trade_up.covert_inputs == 0
+            || self.stickers.max_slots == 0
+            || self.stickers.apply_rate_bps >= 10_000
+        {
+            return Err(invalid_config("invalid Task 6 provenance/crafting anchors"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::CraftingConfig;
+    use crate::error::DomainError;
+
+    fn assert_invalid(mutate: impl FnOnce(&mut CraftingConfig)) {
+        let mut crafting = CraftingConfig::default();
+        mutate(&mut crafting);
+        assert_eq!(
+            crafting.validate().expect_err("crafting should be invalid"),
+            DomainError::InvalidConfig("invalid Task 6 provenance/crafting anchors".to_string())
+        );
+    }
+
+    #[test]
+    fn crafting_defaults_when_empty_and_validates_anchors() {
+        let empty: CraftingConfig = serde_json::from_value(json!({})).expect("empty crafting");
+        assert_eq!(empty, CraftingConfig::default());
+        assert!(empty.validate().is_ok());
+
+        assert_invalid(|crafting| crafting.containers.max_bulk_open = 0);
+        assert_invalid(|crafting| crafting.trade_up.standard_inputs = 0);
+        assert_invalid(|crafting| crafting.trade_up.covert_inputs = 0);
+        assert_invalid(|crafting| crafting.stickers.max_slots = 0);
+        assert_invalid(|crafting| crafting.stickers.apply_rate_bps = 10_000);
+
+        let mut boundaries = CraftingConfig::default();
+        boundaries.stickers.apply_rate_bps = 9_999;
+        assert!(boundaries.validate().is_ok());
     }
 }

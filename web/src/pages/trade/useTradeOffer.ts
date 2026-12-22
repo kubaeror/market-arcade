@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage } from '../../api/client'
@@ -10,6 +10,8 @@ import type {
   TradeInventoryItem,
 } from '../../api/types'
 import { useToast } from '../../components/ui/ToastContext'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
   clearSelection,
@@ -29,28 +31,22 @@ export function useTradeOffer(partnerId: string) {
   const [profileTopup, setProfileTopup] = useState('')
   const [partnerTopup, setPartnerTopup] = useState('')
   const [autoCover, setAutoCover] = useState(false)
-  const [preview, setPreview] = useState<ExchangePreview | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitError, setSubmitError] = useState<unknown>(null)
   const [lastOffer, setLastOffer] = useState<ExchangeOffer | null>(null)
 
   // Reset selection/offer state whenever the partner changes.
-  useEffect(() => {
+  useResetOnChange(partnerId, () => {
     setGive(clearSelection())
     setReceive(clearSelection())
     setProfileTopup('')
     setPartnerTopup('')
     setAutoCover(false)
-    setPreview(null)
-    setPreviewError(null)
-    setPreviewLoading(false)
     setSubmitError(null)
     setConfirmOpen(false)
     setLastOffer(null)
-  }, [partnerId])
+  })
 
   const profileTopupParsed = useMemo(() => parseTopupInput(profileTopup), [profileTopup])
   const partnerTopupParsed = useMemo(() => parseTopupInput(partnerTopup), [partnerTopup])
@@ -82,56 +78,25 @@ export function useTradeOffer(partnerId: string) {
 
   const termsSignature = useMemo(() => JSON.stringify(requestBody ?? null), [requestBody])
 
-  useEffect(() => {
-    if (!requestBody || !hasTerms) {
-      setPreview(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      return
-    }
-    let cancelled = false
-    setPreviewLoading(true)
-    setPreviewError(null)
-    const timer = window.setTimeout(() => {
-      exchangeApi
-        .preview(requestBody)
-        .then((response) => {
-          if (!cancelled) {
-            setPreview(response)
-            setPreviewLoading(false)
-          }
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setPreview(null)
-            setPreviewError(error)
-            setPreviewLoading(false)
-          }
-        })
-    }, 220)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-    // termsSignature captures the full request body.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [termsSignature, hasTerms, previewNonce])
+  const previewKey = requestBody && hasTerms ? `${termsSignature}:${previewNonce}` : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<ExchangePreview>(
+    previewKey,
+    () => exchangeApi.preview(requestBody as ExchangeOfferRequest),
+    220,
+  )
 
   // One-click auto-cover: when enabled, use the server's countered top-up
   // amount (never browser math) and re-preview until accepted.
-  useEffect(() => {
-    if (!autoCover || !preview || preview.decision !== 'counter') {
-      return
-    }
+  if (autoCover && preview && preview.decision === 'counter') {
     const counter = preview.counter_profile_topup_cents
-    if (counter == null) {
-      return
+    if (counter != null && parseTopupInput(profileTopup).cents !== counter) {
+      setProfileTopup((counter / 100).toFixed(2))
     }
-    if (parseTopupInput(profileTopup).cents === counter) {
-      return
-    }
-    setProfileTopup((counter / 100).toFixed(2))
-  }, [autoCover, preview, profileTopup])
+  }
 
   const mutation = useMutation({
     mutationFn: (body: ExchangeOfferRequest) => exchangeApi.createOffer(body),
@@ -146,7 +111,6 @@ export function useTradeOffer(partnerId: string) {
       setProfileTopup('')
       setPartnerTopup('')
       setAutoCover(false)
-      setPreview(null)
       setLastOffer(offer)
     },
     onError: (error) => {
@@ -172,8 +136,6 @@ export function useTradeOffer(partnerId: string) {
     setProfileTopup('')
     setPartnerTopup('')
     setAutoCover(false)
-    setPreview(null)
-    setPreviewError(null)
     setSubmitError(null)
     setLastOffer(null)
     setConfirmOpen(false)

@@ -27,6 +27,18 @@ cargo run -p importer -- validate-content --data-dir data
 and refuses to write anything when an invariant fails. For the fixed committed
 timestamp the output is byte-for-byte reproducible (asserted by a test).
 
+Runtime validation is layered: the API image build runs `validate` and
+`validate-content` before baking `data/` (and CI runs the same commands plus
+the deterministic `gen-content` diff); `domain` parsers enforce shared
+envelope versions, runtime section shapes, unique quest ids and catalog
+cross-references at startup; `engine::world::validate_runtime_data` checks the
+cross-crate runtime subset; and
+`crates/importer/tests/runtime_schema_completeness.rs` compares the importer
+authoring model with the runtime schema/engine parsers across envelope
+versions, key config anchors, representative contact/quest fields and counts,
+events/firms/office section counts, and hydration parser outputs (not a full
+field-by-field diff). See `docs/ARCHITECTURE.md` ("Runtime data validation").
+
 ## Units and conventions
 
 | Unit | Meaning | Where |

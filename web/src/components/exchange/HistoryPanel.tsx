@@ -14,13 +14,15 @@ import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
+export interface HistoryPanelProps {
+  profileId: string
+  onOpenTab: (tab: 'trade' | 'offers' | 'wanted' | 'quiet' | 'lots') => void
+}
+
 export function HistoryPanel({
   profileId,
   onOpenTab,
-}: {
-  profileId: string
-  onOpenTab: (tab: 'trade' | 'offers' | 'wanted' | 'quiet' | 'lots') => void
-}) {
+}: HistoryPanelProps) {
   const worldTimeMs = useWorldNow()
   const offersQuery = useExchangeOffers('all')
   const partnersQuery = useExchangePartners()

@@ -20,7 +20,7 @@ import { ReplayPrintsPanel } from '../../components/replay/ReplayPrintsPanel'
 import { ReplaySidePanels } from '../../components/replay/ReplaySidePanels'
 import { ReplayTimelineControls } from '../../components/replay/ReplayTimelineControls'
 import { Badge } from '../../components/ui/Badge'
-import { buttonClasses } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 import { EmptyState } from '../../components/ui/States'
 
 const PLAYBACK_STEP_MS = 900_000 // 250ms interval → 1h of world time per real second at 1x

@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 
 
 export function PriceField({
@@ -12,9 +13,9 @@ export function PriceField({
   onCommit: (cents: string) => void
 }) {
   const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
-  useEffect(() => {
+  useResetOnChange(cents, () => {
     setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-  }, [cents])
+  })
 
   const commit = () => {
     const trimmed = draft.trim().replace(/[$,\s]/g, '')
@@ -68,9 +69,9 @@ export function FloatField({
   onCommit: (micro: string) => void
 }) {
   const [draft, setDraft] = useState(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
-  useEffect(() => {
+  useResetOnChange(micro, () => {
     setDraft(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
-  }, [micro])
+  })
 
   const commit = () => {
     const trimmed = draft.trim()

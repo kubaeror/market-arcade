@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, ShoppingCart, Trash2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -6,8 +6,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { errorMessage, isApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import type { CheckoutResultResponse, CheckoutPreviewResponse } from '../../api/types'
-import { useVaultCart } from '../../context/VaultCartContext'
+import { useVaultCart } from '../../context/vaultCart'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useMe } from '../../hooks/queries'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { formatUsd, formatWorldTime } from '../../lib/format'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
@@ -21,7 +23,8 @@ import { Button } from '../ui/Button'
 import { Drawer } from '../ui/Drawer'
 import { EmptyState } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
-import { CartConflictModal, conflictConfirmable } from './CartConflictModal'
+import { CartConflictModal } from './CartConflictModal'
+import { conflictConfirmable } from './cartConflict'
 import { VaultCartFooter } from './VaultCartFooter'
 import { VaultCartLineRow } from './VaultCartLineRow'
 
@@ -32,80 +35,38 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
   const queryClient = useQueryClient()
   const toast = useToast()
 
-  const [preview, setPreview] = useState<CheckoutPreviewResponse | null>(null)
-  const [previewFor, setPreviewFor] = useState<string | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [conflictOpen, setConflictOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [checkoutError, setCheckoutError] = useState<unknown>(null)
   const [success, setSuccess] = useState<CheckoutResultResponse | null>(null)
-  const requestSeq = useRef(0)
 
   const linesSignature = useMemo(() => checkoutLinesSignature(cart.lines), [cart.lines])
-  const lastLinesSignature = useRef(linesSignature)
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (!open) {
       setConflictOpen(false)
       setSuccess(null)
       setCheckoutError(null)
-      setPreview(null)
-      setPreviewFor(null)
-      setPreviewError(null)
-      requestSeq.current += 1
     }
-  }, [open])
-
+  })
   // Any cart edit invalidates an open conflict dialog and its fresh-preview gate.
-  useEffect(() => {
-    if (lastLinesSignature.current !== linesSignature) {
-      lastLinesSignature.current = linesSignature
-      setConflictOpen(false)
-      setCheckoutError(null)
-    }
-  }, [linesSignature])
+  useResetOnChange(linesSignature, () => {
+    setConflictOpen(false)
+    setCheckoutError(null)
+  })
 
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-    if (cart.lines.length === 0) {
-      setPreview(null)
-      setPreviewFor(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      return
-    }
-    const seq = ++requestSeq.current
-    setPreviewLoading(true)
-    setPreviewError(null)
-    setPreview(null)
-    setPreviewFor(null)
-    vaultApi
-      .checkoutPreview(buildCheckoutRequest(cart.lines))
-      .then((data) => {
-        if (seq === requestSeq.current) {
-          setPreview(data)
-          setPreviewFor(linesSignature)
-          setPreviewLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (seq === requestSeq.current) {
-          setPreview(null)
-          setPreviewFor(null)
-          setPreviewError(error)
-          setPreviewLoading(false)
-        }
-      })
-    // Lines signature captures every request-affecting cart change; avoid rerunning on unrelated renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, linesSignature, reloadNonce])
+  const previewKey =
+    open && cart.lines.length > 0 ? `${linesSignature}:${reloadNonce}` : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<CheckoutPreviewResponse>(previewKey, () =>
+    vaultApi.checkoutPreview(buildCheckoutRequest(cart.lines)),
+  )
 
-  const previewFresh =
-    preview != null && previewFor === linesSignature && !previewLoading
+  const previewFresh = preview != null && !previewLoading
   const activePreview = previewFresh ? preview : null
   const previewMatches = useMemo(
     () => matchCartLinesToPreview(cart.lines, activePreview),
@@ -118,7 +79,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         return
       }
       // Never execute against a preview that is not fresh for the current cart lines.
-      if (!preview || previewFor !== linesSignature || previewLoading) {
+      if (!preview || previewLoading) {
         return
       }
       setSubmitting(true)
@@ -131,8 +92,6 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         const result = await vaultApi.checkout(request)
         setSuccess(result)
         setConflictOpen(false)
-        setPreview(null)
-        setPreviewFor(null)
         cart.clear()
         toast.success(
           result.message ||
@@ -142,8 +101,6 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         invalidateVaultCommerce(queryClient)
       } catch (error) {
         setConflictOpen(false)
-        setPreview(null)
-        setPreviewFor(null)
         setCheckoutError(error)
         const code = isApiError(error) ? error.code : 'checkout_failed'
         toast.error(
@@ -155,7 +112,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         setSubmitting(false)
       }
     },
-    [cart, linesSignature, preview, previewFor, previewLoading, queryClient, submitting, toast],
+    [cart, preview, previewLoading, queryClient, submitting, toast],
   )
 
   const handleCheckoutClick = () => {
@@ -298,7 +255,6 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                 type="button"
                 onClick={() => {
                   cart.clear()
-                  setPreview(null)
                   setCheckoutError(null)
                 }}
                 disabled={submitting}

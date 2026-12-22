@@ -2,11 +2,11 @@
 //! ledger, codes, contact catalogue and placeholder subsystem state.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use domain::DomainError;
 use domain::enums::ContactId;
 use domain::rng::RngState;
 
@@ -32,17 +32,24 @@ use crate::wanted::WantedState;
 
 mod codes;
 mod daily;
+mod hydration;
 mod init;
 mod portfolio;
 mod profiles;
 mod public_profile;
+mod retire;
 mod session;
+pub mod snapshot;
 
 pub use init::*;
 pub use public_profile::{PublicPrintView, PublicProfileView, PublicTitleView};
+pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};
+pub use snapshot::{
+    OLDEST_SUPPORTED_SCHEMA_VERSION, SNAPSHOT_MIGRATIONS, SnapshotDrift, SnapshotMetadata,
+    SnapshotMigrationStep, WORLD_SCHEMA_VERSION, migrate_snapshot, snapshot_metadata_for,
+    validate_runtime_data,
+};
 
-/// Current snapshot schema version.
-pub const WORLD_SCHEMA_VERSION: u32 = 1;
 /// Default maximum number of non-retired profiles.
 pub const DEFAULT_MAX_PROFILES: usize = 12;
 
@@ -71,6 +78,10 @@ pub struct World {
     pub catalog_schema_version: u32,
     /// Content semantic version at world creation/last reset.
     pub content_version: String,
+    /// Optional provenance metadata (catalog/content/config versions and
+    /// fingerprints). Legacy snapshots omit it and decode as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_meta: Option<SnapshotMetadata>,
     /// All profiles, including retired ones (kept for history).
     pub profiles: Vec<Profile>,
     /// Next profile serial number.
@@ -164,6 +175,10 @@ pub struct World {
     /// Profile-scoped trade journal annotations (tags, notes, thesis).
     #[serde(default)]
     pub trade_journal: crate::trade_journal::TradeJournalState,
+    /// Bounded server idempotency-response cache for retried mutating
+    /// commands; persisted so retries survive restarts.
+    #[serde(default)]
+    pub idempotency: crate::idempotency::IdempotencyState,
     /// Most recent Offline Report per profile (bounded, Task 11).
     #[serde(default)]
     pub offline_reports: BTreeMap<String, crate::sim::offline::OfflineReport>,
@@ -178,8 +193,10 @@ pub struct World {
     #[serde(default)]
     pub trade_lock_notified: std::collections::BTreeSet<String>,
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
+    /// Wrapped in `Arc` so snapshot/trial world clones share the immutable
+    /// catalog metadata instead of deep-copying thousands of SKU entries.
     #[serde(default)]
-    pub catalog: CatalogIndex,
+    pub catalog: Arc<CatalogIndex>,
     /// Transient guard suppressing public progression signals during private
     /// Quiet Desk settlements (never serialized).
     #[serde(skip, default)]
@@ -252,7 +269,7 @@ impl World {
     /// world; the actual catch-up runs on the next session select/restart.
     #[must_use]
     pub fn projected_world_time_ms(&self, now_ms: i64) -> i64 {
-        if self.active_session.is_some() {
+        if self.active_session.is_some() || self.restart_catchup_pending() {
             return self.world_time_ms;
         }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms).max(0);
@@ -287,68 +304,16 @@ impl World {
     /// migration path.
     pub fn from_snapshot_value(value: Value) -> Result<Self, WorldError> {
         let migrated = migrate_snapshot(value)?;
-        serde_json::from_value(migrated).map_err(|err| WorldError::Snapshot(err.to_string()))
+        let world: Self = serde_json::from_value(migrated)
+            .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+        world.validate_invariants()?;
+        Ok(world)
     }
-}
-
-/// Snapshot schema migration hook.
-///
-/// Task 4 ships schema version 1. Future tasks bump
-/// [`WORLD_SCHEMA_VERSION`] and add step migrations here; older snapshots are
-/// upgraded in order, newer ones are rejected.
-///
-/// # Errors
-///
-/// Returns [`WorldError::Domain`] with [`DomainError::UnsupportedSchema`] when
-/// the snapshot is newer than this build, or [`WorldError::Snapshot`] when the
-/// version is missing or has no migration path.
-pub fn migrate_snapshot(value: Value) -> Result<Value, WorldError> {
-    let version = value
-        .get("schema_version")
-        .and_then(Value::as_u64)
-        .and_then(|raw| u32::try_from(raw).ok())
-        .unwrap_or(0);
-    if version == WORLD_SCHEMA_VERSION {
-        return Ok(value);
-    }
-    if version > WORLD_SCHEMA_VERSION {
-        return Err(WorldError::Domain(DomainError::UnsupportedSchema {
-            found: version,
-            supported: WORLD_SCHEMA_VERSION,
-        }));
-    }
-    if version == 0 {
-        return Err(WorldError::Snapshot(
-            "snapshot is missing schema_version".to_string(),
-        ));
-    }
-    Err(WorldError::Snapshot(format!(
-        "no migration path from schema version {version}"
-    )))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_MAX_PROFILES, WORLD_SCHEMA_VERSION, World};
-    use crate::error::WorldError;
-    use domain::DomainError;
-
-    #[test]
-    fn migration_rejects_newer_and_missing_versions() {
-        let newer = serde_json::json!({ "schema_version": WORLD_SCHEMA_VERSION + 1 });
-        let err = super::migrate_snapshot(newer).unwrap_err();
-        assert!(matches!(
-            err,
-            WorldError::Domain(DomainError::UnsupportedSchema { .. })
-        ));
-        let missing = serde_json::json!({});
-        assert!(matches!(
-            super::migrate_snapshot(missing).unwrap_err(),
-            WorldError::Snapshot(_)
-        ));
-        let current = serde_json::json!({ "schema_version": WORLD_SCHEMA_VERSION });
-        assert!(super::migrate_snapshot(current).is_ok());
-    }
+    use super::{DEFAULT_MAX_PROFILES, World};
 
     #[test]
     fn profile_limit_constant_is_twelve() {

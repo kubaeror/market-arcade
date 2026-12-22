@@ -17,7 +17,15 @@ import {
 import { useVaultCampaigns, useVaultDeals } from '../../hooks/vaultQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatUsd } from '../../lib/format'
-import { readString, removeString, writeString } from '../../lib/storage'
+import {
+  clearOfflineReportPending,
+  clearPendingPath,
+  readOnboardingDone,
+  readPendingPath,
+  setOfflineReportPending,
+  writePendingPath,
+} from '../../lib/storage'
+import { setOperatorKey } from '../../lib/operatorKey'
 import {
   dealSectionsFromSources,
   landingFallbackSlides,
@@ -35,8 +43,6 @@ import { LandingHeader } from './landing/LandingHeader'
 import { LandingSearch } from './landing/LandingSearch'
 import { TraderPickerSection } from './TraderPickerSection'
 import { InstantSellModal } from '../../components/layout/InstantSellModal'
-
-const PENDING_PATH_KEY = 'vault_pending_path'
 
 function scrollToSection(id: string) {
   const node = document.getElementById(id)
@@ -99,7 +105,7 @@ export function ProfilePickerPage() {
       navigate(link)
       return
     }
-    writeString(PENDING_PATH_KEY, link, 'session')
+    writePendingPath(link)
     if (profileItems.length === 0) {
       setNewOpen(true)
     } else {
@@ -117,20 +123,20 @@ export function ProfilePickerPage() {
     // the Offline Report when catch-up actually replayed ticks (or is deferred)
     // so a first visit never stacks the report on top of the onboarding modal.
     const replayedTicks = data.offline_report?.ticks ?? 0
-    const onboardingDone = readString(`vault_onboarding_done_${profileId}`, 'local') === '1'
+    const onboardingDone = readOnboardingDone(profileId)
     if (!onboardingDone) {
       // Onboarding owns the first visit; never stack the Offline Report on it.
-      removeString(`vault_report_pending_${profileId}`, 'session')
+      clearOfflineReportPending(profileId)
     } else if (data.offline_report_pending) {
-      writeString(`vault_report_pending_${profileId}`, 'pending', 'session')
+      setOfflineReportPending(profileId, 'pending')
     } else if (replayedTicks > 0) {
-      writeString(`vault_report_pending_${profileId}`, 'ready', 'session')
+      setOfflineReportPending(profileId, 'ready')
     } else {
-      removeString(`vault_report_pending_${profileId}`, 'session')
+      clearOfflineReportPending(profileId)
     }
-    const pendingPath = window.sessionStorage.getItem(PENDING_PATH_KEY)
+    const pendingPath = readPendingPath()
     if (pendingPath) {
-      window.sessionStorage.removeItem(PENDING_PATH_KEY)
+      clearPendingPath()
       navigate(pendingPath)
     } else {
       navigate('/market')
@@ -230,8 +236,8 @@ export function ProfilePickerPage() {
     })
   }
 
-  const storeOperatorKey = (key: string) => {
-    writeString('vault_operator_key', key, 'session')
+  const storeOperatorKey = (key: string, rememberInTab: boolean) => {
+    setOperatorKey(key, rememberInTab)
     setOperatorOpen(false)
     navigate('/operator')
   }
@@ -399,7 +405,7 @@ export function ProfilePickerPage() {
         error={createProfile.error}
         onClose={() => {
           if (!createProfile.isPending) {
-            removeString(PENDING_PATH_KEY, 'session')
+            clearPendingPath()
             setNewOpen(false)
             createProfile.reset()
           }

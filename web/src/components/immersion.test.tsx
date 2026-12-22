@@ -7,7 +7,8 @@ import type { DailyRecap, PriceAlertResponse } from '../api/types'
 import { ToastProvider } from './ui/ToastProvider'
 import { PriceAlertControl } from './market/PriceAlertControl'
 import { FirstStepsTour } from './layout/FirstStepsTour'
-import { deepLinkFor, NotificationsDrawer } from './layout/NotificationsDrawer'
+import { NotificationsDrawer } from './layout/NotificationsDrawer'
+import { deepLinkFor } from './layout/notificationLinks'
 import { NewsDailyRecapCard } from './news/NewsDailyRecapCard'
 
 const { alertsMock, setAlertMock, removeAlertMock } = vi.hoisted(() => ({

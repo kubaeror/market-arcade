@@ -31,8 +31,9 @@ pub use checkout::{
 pub use intake::{BuybackAvailability, CategoryCapStatus, IntakeTransition, QuotaSummary};
 pub use meta::ClearanceCandidate;
 pub use pricing::{
-    UniquePremiums, VaultDifficulty, VaultInstanceQuote, VaultSkuQuote, buyback_guard_cap,
-    difficulty_for, instance_quote, instance_value_cents, sku_quote, stack_unit_value_cents,
+    UniquePremiums, VaultDifficulty, VaultInstanceQuote, VaultListKey, VaultSkuQuote,
+    buyback_guard_cap, difficulty_for, instance_quote, instance_value_cents, sku_quote,
+    stack_unit_value_cents, vault_list_key,
 };
 pub use promos::PromoView;
 pub use state::{

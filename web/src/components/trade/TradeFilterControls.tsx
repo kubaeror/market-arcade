@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { floatInputToMicro, microToFloatInput } from '../../lib/tradeFilters'
 
 export function PriceField({
@@ -12,9 +13,9 @@ export function PriceField({
   onCommit: (cents: string) => void
 }) {
   const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
-  useEffect(() => {
+  useResetOnChange(cents, () => {
     setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-  }, [cents])
+  })
 
   const commit = () => {
     const trimmed = draft.trim().replace(/[$,\s]/g, '')
@@ -68,9 +69,9 @@ export function FloatField({
   onCommit: (micro: string) => void
 }) {
   const [draft, setDraft] = useState(microToFloatInput(micro))
-  useEffect(() => {
+  useResetOnChange(micro, () => {
     setDraft(microToFloatInput(micro))
-  }, [micro])
+  })
 
   const commit = () => {
     if (draft.trim() === '') {
@@ -118,9 +119,9 @@ export function DiscountField({
   onCommit: (bps: string) => void
 }) {
   const [draft, setDraft] = useState(bps ? String(Number(bps) / 100) : '')
-  useEffect(() => {
+  useResetOnChange(bps, () => {
     setDraft(bps ? String(Number(bps) / 100) : '')
-  }, [bps])
+  })
 
   const commit = () => {
     const trimmed = draft.trim().replace(/[%\s]/g, '')
@@ -214,18 +215,4 @@ export function ToggleRow({
       </span>
     </label>
   )
-}
-
-export function toggleCsv(raw: string, id: string, checked: boolean): string {
-  const current = raw ? raw.split(',').filter(Boolean) : []
-  const next = checked
-    ? current.includes(id)
-      ? current
-      : [...current, id]
-    : current.filter((value) => value !== id)
-  return next.join(',')
-}
-
-export function csvHas(raw: string, id: string): boolean {
-  return raw.split(',').includes(id)
 }

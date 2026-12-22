@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import { ExternalLink, Save } from 'lucide-react'
 
 import type { OfficeCatalogView, OfficeDisplayView, OfficeLayout, OfficeThemeView } from '../../api/types'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Modal } from '../ui/Modal'
 import { OfficeScene } from './OfficeScene'
 

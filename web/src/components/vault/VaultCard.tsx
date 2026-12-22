@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Flame, Plus, ShoppingCart, Timer } from 'lucide-react'
 
 import type { VaultItemSummary } from '../../api/types'
-import { useVaultCart } from '../../context/VaultCartContext'
+import { useVaultCart } from '../../context/vaultCart'
 import { cn } from '../../lib/cn'
 import { editionLabel } from '../../lib/catalogFacets'
 import {
@@ -14,7 +14,9 @@ import {
 } from '../../lib/format'
 import { intakeMeta } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Countdown } from '../ui/Countdown'
 import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
@@ -30,24 +32,6 @@ export interface VaultCardProps {
   onToggleWatch: (sku: string, next: boolean) => void
   worldTimeMs: number
   onQuickBuy: (item: VaultItemSummary) => void
-}
-
-export function variantLineFor(item: {
-  wear_name?: string | null
-  edition?: string | null
-  stackable?: boolean
-}): string {
-  if (item.stackable) {
-    return 'Stackable'
-  }
-  return [item.wear_name, editionLabel(item.edition)].filter(Boolean).join(' · ')
-}
-
-export function maxOrderableQty(item: VaultItemSummary): number {
-  if (item.promo) {
-    return Math.max(0, Math.min(item.stock_units, item.promo.remaining_qty))
-  }
-  return Math.max(0, item.stock_units)
 }
 
 function shortWear(wear: string | null): string | null {

@@ -20,7 +20,7 @@ pub(super) enum LotPayment {
 
 impl crate::world::World {
     /// Refunds one bidder's escrowed bid.
-    pub(super) fn refund_lot_bidder(
+    pub(crate) fn refund_lot_bidder(
         &mut self,
         bidder_id: &str,
         amount_cents: i64,
@@ -54,7 +54,7 @@ impl crate::world::World {
 
     /// Refunds and clears the current highest bid (used by buy-now and
     /// operator cancel).
-    pub(super) fn refund_highest_bid(&mut self, lot_id: &str, now_ms: i64) {
+    pub(crate) fn refund_highest_bid(&mut self, lot_id: &str, now_ms: i64) {
         let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
             return;
         };

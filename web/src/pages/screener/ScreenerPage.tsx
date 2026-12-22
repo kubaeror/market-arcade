@@ -10,18 +10,22 @@ import type {
 } from '../../lib/screener'
 import {
   SCREENER_COLUMNS,
-  alertsStorageKey,
   buildScreenerRows,
   computeScreenAlerts,
   defaultScreenerConfig,
   evaluateScreen,
-  screensStorageKey,
   type AlertState,
 } from '../../lib/screener'
-import { useBasket } from '../../context/BasketContext'
+import { useBasket } from '../../context/basket'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useMe } from '../../hooks/queries'
 import { useScreenerData } from '../../hooks/screenerQueries'
-import { readJson, writeJson } from '../../lib/storage'
+import {
+  readScreenerAlerts,
+  readScreenerScreens,
+  writeScreenerAlerts,
+  writeScreenerScreens,
+} from '../../lib/storage'
 import { useToast } from '../../components/ui/ToastContext'
 import { ScreenerColumnsPanel } from '../../components/screener/ScreenerColumnsPanel'
 import { ScreenerHero } from '../../components/screener/ScreenerHero'
@@ -61,24 +65,25 @@ export function ScreenerPage() {
   }, [dataQuery.data])
 
   // Load profile-scoped saved screens + alert state.
-  useEffect(() => {
-    if (!profileId) return
-    if (screensProfile === profileId) return
-    const stored = readJson<SavedScreen[]>(screensStorageKey(profileId), [])
-    setScreens(stored)
+  if (profileId && screensProfile !== profileId) {
     setScreensProfile(profileId)
-    const alerts = readJson<AlertState>(alertsStorageKey(profileId), { seenByScreen: {} })
-    alertStateRef.current = alerts && typeof alerts.seenByScreen === 'object' ? alerts : { seenByScreen: {} }
+    setScreens(readScreenerScreens<SavedScreen>(profileId))
     setNewScreenAlerts([])
     setSelectedSkus([])
     setPage(1)
-  }, [profileId, screensProfile])
+  }
+  useEffect(() => {
+    if (!profileId) return
+    const alerts = readScreenerAlerts<AlertState>(profileId, { seenByScreen: {} })
+    alertStateRef.current =
+      alerts && typeof alerts.seenByScreen === 'object' ? alerts : { seenByScreen: {} }
+  }, [profileId])
 
   const persistScreens = useCallback(
     (next: SavedScreen[]) => {
       setScreens(next)
       if (profileId) {
-        writeJson(screensStorageKey(profileId), next)
+        writeScreenerScreens(profileId, next)
       }
     },
     [profileId],
@@ -91,7 +96,7 @@ export function ScreenerPage() {
     }
     const result = computeScreenAlerts(rows, screens, alertStateRef.current)
     alertStateRef.current = result.nextState
-    writeJson(alertsStorageKey(profileId), result.nextState)
+    writeScreenerAlerts(profileId, result.nextState)
     if (result.alerts.length > 0) {
       setNewScreenAlerts((current) => {
         const merged = [...current]
@@ -127,9 +132,9 @@ export function ScreenerPage() {
   const currentPage = Math.min(page, totalPages)
   const pageRows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
-  useEffect(() => {
+  useResetOnChange(`${config.logic}:${JSON.stringify(config.conditions)}:${search}`, () => {
     setPage(1)
-  }, [config.logic, config.conditions, search])
+  })
 
   const selectedSet = useMemo(() => new Set(selectedSkus), [selectedSkus])
   const activeColumns = useMemo(() => {

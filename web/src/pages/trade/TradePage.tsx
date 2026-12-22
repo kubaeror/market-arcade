@@ -40,7 +40,9 @@ import { useTradeOffer } from './useTradeOffer'
 export function TradePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const latestParamsRef = useRef<URLSearchParams>(new URLSearchParams(searchParams))
-  latestParamsRef.current = searchParams
+  useEffect(() => {
+    latestParamsRef.current = searchParams
+  }, [searchParams])
   const applyParams = useCallback(
     (mutate: (prev: URLSearchParams) => URLSearchParams) => {
       const next = mutate(new URLSearchParams(latestParamsRef.current))
@@ -71,30 +73,15 @@ export function TradePage() {
   const partnersQuery = useExchangePartners()
   const partners = useMemo(() => partnersQuery.data?.items ?? [], [partnersQuery.data?.items])
   const requestedPartner = searchParams.get('partner')?.trim() || 'trade_desk'
-  const [partnerId, setPartnerId] = useState(requestedPartner)
-
-  useEffect(() => {
-    if (partners.length === 0) {
-      return
-    }
-    const requested = searchParams.get('partner')?.trim() || 'trade_desk'
-    const match = partners.find((partner) => partner.id === requested && partner.unlocked)
-    if (match) {
-      if (partnerId !== match.id) {
-        setPartnerId(match.id)
-      }
-      return
-    }
-    const fallback =
-      partners.find((partner) => partner.id === 'trade_desk' && partner.unlocked) ??
-      partners.find((partner) => partner.unlocked)
-    if (fallback && partnerId !== fallback.id) {
-      setPartnerId(fallback.id)
-    }
-  }, [partners, searchParams, partnerId])
+  const matchedPartner = partners.find(
+    (partner) => partner.id === requestedPartner && partner.unlocked,
+  )
+  const fallbackPartner =
+    partners.find((partner) => partner.id === 'trade_desk' && partner.unlocked) ??
+    partners.find((partner) => partner.unlocked)
+  const partnerId = matchedPartner?.id ?? fallbackPartner?.id ?? requestedPartner
 
   const handlePartnerChange = (nextId: string) => {
-    setPartnerId(nextId)
     applyParams((prev) => {
       const params = new URLSearchParams(prev)
       if (nextId === 'trade_desk') {
@@ -190,9 +177,9 @@ export function TradePage() {
   ) => {
     if (response.side === 'give') {
       offer.setGive(selection)
-      return
+    } else {
+      offer.setReceive(selection)
     }
-    offer.setReceive(selection)
     offer.setProfileTopup('')
     offer.setAutoCover(false)
   }

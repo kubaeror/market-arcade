@@ -262,6 +262,20 @@ impl crate::world::World {
         )
     }
 
+    /// Returns whether `profile_id` currently watches `lot_id` (read-only
+    /// no-op precheck helper).
+    ///
+    /// # Errors
+    ///
+    /// Returns structured profile/lot errors.
+    pub fn lot_watch_value(&self, profile_id: &str, lot_id: &str) -> Result<bool, WorldError> {
+        if self.profile(profile_id).is_none() {
+            return Err(WorldError::ProfileNotFound);
+        }
+        let lot = self.lots.lots.get(lot_id).ok_or(WorldError::LotNotFound)?;
+        Ok(lot.watchers.contains(profile_id))
+    }
+
     /// Adds or removes a lot watcher for a profile.
     ///
     /// # Errors

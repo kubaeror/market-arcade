@@ -87,12 +87,12 @@ Campaign/event promo creation is bounded by the global promo cap and clearance
 cap, and hero campaign templates skip SKUs already in Vault `FULL` intake so
 they remain purchasable/buyback-eligible. Bounded moves remain: booms keep the
 same climb/unwind caps, flash events keep clamped reference shocks, and daily
-streaks award cosmetic titles only (no cash stipend). Fix round 1 also keeps
-public SSE notification frames redacted to generic invalidation hints (private
-inbox via `/api/me`), caps price-alert rules at 60/profile, prunes bounded
-idempotency sets, and adds deterministic autonomous incoming partner offers
-(one per profile/day, ≤8/tick) with no new money creation paths; public
-broadcast and notification caps remain bounded on long worlds/catch-up.
+streaks award cosmetic titles only (no cash stipend). Public SSE notification
+frames remain redacted to generic invalidation hints (private inbox via
+`/api/me`), price-alert rules are capped at 60/profile, bounded idempotency
+sets are pruned, and deterministic autonomous incoming partner offers (one per
+profile/day, ≤8/tick) add no new money creation paths; public broadcast and
+notification caps remain bounded on long worlds/catch-up.
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
@@ -121,8 +121,8 @@ Stress scenarios and the dedicated Sticker Boom lifecycle/promo-loop probes
 are unchanged (corner entry/exit 33/33 casual-standard, 66/66 hardcore; flood
 10 units sold, full reached, open→limited; boom peak rise 5 299 bps / end move
 0 bps; promo loop best net -36¢ with 0 bot quotes above caps). The long-run
-table below is the pre-F4 14-day baseline; the controller re-runs the long
-release gate after merging.
+table below is the pre-F4 14-day baseline; release gates re-run the long
+harness separately.
 
 ## Headless harness
 
@@ -388,9 +388,46 @@ Tape 5 000, 500 tick candles/SKU, 100 recent trades/SKU, 1 000 terminal market
 orders, ledger tail 5 000, per-profile journal/notifications/story/contact
 messages/progression history, regime/index history 600, whale alerts 200,
 float estimates 120, quiet ledger/leaks, lot bid history, latest Offline Report
-per profile, watchlist seen-promo history). These bounds keep 7-day and 14-day
-snapshots around 10–12.3 MB (Batch P) without unbounded growth during long
-catch-ups.
+per profile, watchlist seen-promo history). These bounds keep 7-day and
+14-day snapshots bounded (~19–24 MB with the expanded 4,108-SKU catalog, as
+in the table above) without unbounded growth during long catch-ups.
+
+### Snapshot persistence efficiency and tick coalescing (P1-2 / H-1)
+
+- **Cadence trade-off:** ticker tick boundaries previously persisted the full
+  snapshot on every boundary; at high speed (~250 ms ticker) that approaches
+  four full JSONB writes per second. Tick-only saves now coalesce through a
+  single-flight, latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
+  **1500 ms**), reducing steady-state high-speed tick write attempts by up to
+  ~6× and bounding them to one save per interval with O(1) pending memory.
+  Mutations, idle-session end, operator reset, catch-up checkpoints (every 200
+  ticks), catch-up completion and shutdown remain immediately durable; a hard
+  crash can lose at most the tick-only interval window. Failed coalesced tick
+  saves mark readiness failed and retry with bounded exponential backoff
+  (base cadence doubling up to 30 s; first failure warns, later retries debug);
+  stale coalesced saves are dropped and retried latest (no client error).
+- **Lock hold reduction (debug workspace measurement, fresh catalog world
+  ~13.3 MB JSON):** `World::clone` (with `Arc<CatalogIndex>`, removing ~6 ms
+  of deep catalog-index copy) measured ~15–20 ms in debug; `serde_json` value
+  conversion measured ~229 ms and serialized-payload fingerprint/byte
+  counting ~337–364 ms. Before P1-2 the lock-held prepare path did value
+  conversion plus fingerprint serialization (~570 ms debug) under the world
+  mutex; now the world mutex is held only for the snapshot clone (~15–20 ms
+  debug, ~30× less) and serialization/fingerprinting/save run off the lock
+  and off the async executor. Release build snapshot encode remains ~13 ms
+  (table above) and `tests/perf.rs` now also prints `world_clone_avg_ms`,
+  `snapshot_to_value_avg_ms` and `snapshot_fingerprint_avg_ms`; exact
+  serialized bytes still match `serde_json::to_vec` and stay `<32 MB`
+  (verified by `api_persistence_efficiency.rs` and the perf test).
+- **Instrumentation:** `AppState::persistence_metrics()` exposes save
+  attempted/succeeded/failed/skipped-unchanged/skipped-stale, tick
+  requests/coalesced/flushes, last total/serialize/store-save ms, serialized
+  bytes, and save/world lock wait & hold last/max ms for `/api/ready` health,
+  logs and the planned `/api/metrics` endpoint (not yet exposed). The new server integration
+  suite `crates/server/tests/api_persistence_efficiency.rs` validates
+  coalescing with a fake clock and live worker, stale-save safety, bounded
+  retry backoff/readiness, shutdown drain, snapshot round-trip parity,
+  reset/save readiness ordering and concurrent request/tick stress.
 
 Heartbeat/catch-up SSE throttling is covered by the Task 11 server tests
 (`api_sim.rs`); the Task 12 HTTP journeys also verify deferred catch-up

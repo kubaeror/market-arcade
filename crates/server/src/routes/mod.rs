@@ -5,6 +5,7 @@ pub mod analyst;
 pub mod armory;
 pub mod booms;
 pub mod calendar;
+pub mod catalog;
 pub mod codes;
 pub mod contacts;
 pub mod credit;

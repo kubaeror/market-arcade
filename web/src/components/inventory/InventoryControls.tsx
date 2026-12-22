@@ -23,7 +23,8 @@ import {
   type InventoryView,
   type InventoryViewFilters,
 } from '../../lib/inventoryFilters'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
 

@@ -6,6 +6,7 @@ import { RefreshCw } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import { worldApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
+import { scheduleIdleRoutePrefetch } from '../../lib/routePrefetch'
 import {
   useBootstrap,
   useLeaveSession,
@@ -18,7 +19,14 @@ import { useHeartbeat } from '../../hooks/useHeartbeat'
 import { useWorldClock } from '../../hooks/useWorldClock'
 import { BasketProvider } from '../../context/BasketContext'
 import { VaultCartProvider } from '../../context/VaultCartContext'
-import { readJson, readString, removeString, writeJson, writeString } from '../../lib/storage'
+import {
+  clearOfflineReportPending,
+  markOnboardingDone,
+  readNotificationReadIds,
+  readOfflineReportPending,
+  readOnboardingDone,
+  writeNotificationReadIds,
+} from '../../lib/storage'
 import { ErrorState } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
 import { ShellContent } from './ShellContent'
@@ -111,7 +119,7 @@ export function AppShell() {
     if (readState.profileId === me.id) {
       return readState.ids
     }
-    return readJson<number[]>(`vault_notif_read_${me.id}`, [])
+    return readNotificationReadIds(me.id)
   }, [me, readState])
   const unreadCount = useMemo(() => {
     if (!me) {
@@ -125,7 +133,7 @@ export function AppShell() {
     setReadState({ profileId, ids })
   }
   const persistLocalFallback = (profileId: string, ids: number[]) => {
-    writeJson(`vault_notif_read_${profileId}`, ids)
+    writeNotificationReadIds(profileId, ids)
   }
   const refreshNotifications = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.me })
@@ -134,7 +142,7 @@ export function AppShell() {
     if (!me) {
       return
     }
-    const base = readState.profileId === me.id ? readIds : readJson<number[]>(`vault_notif_read_${me.id}`, [])
+    const base = readState.profileId === me.id ? readIds : readNotificationReadIds(me.id)
     const next = [...new Set([...base, id])]
     persistReadState(me.id, next)
     worldApi
@@ -147,7 +155,7 @@ export function AppShell() {
       return
     }
     const base =
-      readState.profileId === me.id ? readIds : readJson<number[]>(`vault_notif_read_${me.id}`, [])
+      readState.profileId === me.id ? readIds : readNotificationReadIds(me.id)
     const next = [...new Set([...base, ...ids])]
     persistReadState(me.id, next)
     worldApi
@@ -157,18 +165,15 @@ export function AppShell() {
   }
 
   // Onboarding: show once per profile on first visit to the app shell.
-  useEffect(() => {
-    if (!me || onboardingCheckedId === me.id) {
-      return
-    }
+  if (me && onboardingCheckedId !== me.id) {
     setOnboardingCheckedId(me.id)
-    if (readString(`vault_onboarding_done_${me.id}`, 'local') !== '1') {
+    if (!readOnboardingDone(me.id)) {
       setOnboardingOpen(true)
     }
-  }, [me, onboardingCheckedId])
+  }
   const closeOnboarding = () => {
     if (me) {
-      writeString(`vault_onboarding_done_${me.id}`, '1', 'local')
+      markOnboardingDone(me.id)
     }
     setOnboardingOpen(false)
   }
@@ -178,35 +183,24 @@ export function AppShell() {
 
   // Offline report entry point (auto after catch-up or from profile menu).
   const [reportRequested, setReportRequested] = useState(false)
-  const [reportFlagChecked, setReportFlagChecked] = useState(false)
+  const [reportFlagChecked, setReportFlagChecked] = useState<string | null>(null)
   const catchingUp = Boolean(status?.catching_up)
-  useEffect(() => {
-    if (!me || reportFlagChecked) {
-      return
-    }
-    setReportFlagChecked(true)
-    if (readString(`vault_report_pending_${me.id}`, 'session')) {
+  if (me && reportFlagChecked !== me.id) {
+    setReportFlagChecked(me.id)
+    if (readOfflineReportPending(me.id)) {
       setReportRequested(true)
     }
-  }, [me, reportFlagChecked])
+  }
   const reportQuery = useOfflineReport(reportRequested && !catchingUp && Boolean(me))
   const [reportOpen, setReportOpen] = useState(false)
-  useEffect(() => {
-    if (
-      reportRequested &&
-      !catchingUp &&
-      !onboardingOpen &&
-      (reportQuery.isSuccess || reportQuery.isError)
-    ) {
-      setReportOpen(true)
-    }
-  }, [
-    reportRequested,
-    catchingUp,
-    onboardingOpen,
-    reportQuery.isSuccess,
-    reportQuery.isError,
-  ])
+  const reportReady =
+    reportRequested &&
+    !catchingUp &&
+    !onboardingOpen &&
+    (reportQuery.isSuccess || reportQuery.isError)
+  if (reportReady && !reportOpen) {
+    setReportOpen(true)
+  }
   const ackReport = useMutation({
     mutationFn: () => worldApi.ackOfflineReport(),
     onSuccess: () => {
@@ -217,7 +211,7 @@ export function AppShell() {
     setReportOpen(false)
     setReportRequested(false)
     if (me) {
-      removeString(`vault_report_pending_${me.id}`, 'session')
+      clearOfflineReportPending(me.id)
     }
   }
   const ackReportIfNeeded = () => {
@@ -251,6 +245,10 @@ export function AppShell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  // Warm primary navigation route chunks after first paint when the browser is
+  // idle (skipped on Save-Data / slow 2G connections).
+  useEffect(() => scheduleIdleRoutePrefetch(), [])
 
   if (statusQuery.isError && !status) {
     return (

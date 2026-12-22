@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use engine::exchange::{ExchangeOfferRequest, OtcQuoteRequest};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
+use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
     verified_read_owner,
@@ -92,8 +94,8 @@ async fn preview_offer(
     ApiJson(request): ApiJson<ExchangeOfferRequest>,
 ) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangePreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_exchange_offer(&owner, &request)
         .map_err(ApiError::from)?;
@@ -108,27 +110,42 @@ async fn create_offer(
     State(state): State<AppState>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<ExchangeOfferRequest>,
-) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
+) -> Result<Response, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
+    let key = idempotency_key(&headers)?;
+    let request_hash = request_hash(&request)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .create_exchange_offer(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
-    {
+    let commit = state
+        .commit_idempotent_mutation(
+            &claims.profile_id,
+            "exchange.offer.create",
+            key.as_deref(),
+            request_hash,
+            StatusCode::OK,
+            |world| {
+                verified_owner(world, &claims)?;
+                Ok(())
+            },
+            |world| {
+                let owner = verified_owner(world, &claims)?;
+                world
+                    .create_exchange_offer(&owner, &request, now)
+                    .map_err(ApiError::from)
+            },
+            |result, revision, world_time_ms| {
+                response_value(&RevisionEnvelope {
+                    revision,
+                    world_time_ms,
+                    data: result,
+                })
+            },
+        )
+        .await?;
+    if !commit.replayed {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "exchange_offer");
     }
-    Ok(Json(RevisionEnvelope {
-        revision,
-        world_time_ms,
-        data: result,
-    }))
+    Ok(into_http_response(commit))
 }
 
 async fn list_offers(
@@ -183,28 +200,21 @@ async fn accept_offer(
 ) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, mutated, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let before = world.revision;
-        let result = world.accept_exchange_offer(&owner, &id, now);
-        (
-            result,
-            world.revision != before,
-            world.revision,
-            world.world_time_ms,
-        )
-    };
-    let result = match result {
-        Ok(result) => result,
-        Err(err) => {
-            if mutated && let Err(persist_err) = state.persist_world().await {
-                tracing::warn!(?persist_err, "failed to persist expired offer transition");
+    let (outcome, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let before = world.revision;
+            match world.accept_exchange_offer(&owner, &id, now) {
+                Ok(result) => Ok(Ok(result)),
+                Err(err) if world.revision != before => Ok(Err(err)),
+                Err(err) => Err(err.into()),
             }
-            return Err(err.into());
-        }
+        })
+        .await?;
+    let result = match outcome {
+        Ok(result) => result,
+        Err(err) => return Err(err.into()),
     };
-    state.persist_world().await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "exchange_accept");
@@ -224,15 +234,14 @@ async fn decline_offer(
 ) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let reason = body.reason;
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .decline_exchange_offer(&owner, &id, reason.as_deref())
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .decline_exchange_offer(&owner, &id, reason.as_deref())
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "exchange_decline");
@@ -252,15 +261,14 @@ async fn counter_offer(
 ) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .counter_exchange_offer(&owner, &id, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .counter_exchange_offer(&owner, &id, &request, now)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "exchange_counter");
@@ -278,15 +286,14 @@ async fn cancel_offer(
     Path(id): Path<String>,
 ) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .cancel_exchange_offer(&owner, &id)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .cancel_exchange_offer(&owner, &id)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "exchange_cancel");
@@ -316,8 +323,8 @@ async fn quote_otc(
     ApiJson(request): ApiJson<OtcQuoteRequest>,
 ) -> Result<Json<RevisionEnvelope<engine::exchange::OtcQuote>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let quote = world.quote_otc(&owner, &request).map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
         revision: world.revision,
@@ -333,15 +340,14 @@ async fn execute_otc(
 ) -> Result<Json<RevisionEnvelope<engine::exchange::OtcExecution>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .execute_otc(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .execute_otc(&owner, &request, now)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "otc_execute");

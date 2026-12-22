@@ -418,6 +418,19 @@ describe('VAULT730 app smoke', () => {
     expect(window.localStorage.getItem('vault_notif_read_p_1')).toBeNull()
   })
 
+  it('shows an accessible fallback while a lazy route chunk loads', async () => {
+    vi.resetModules()
+    window.history.pushState({}, '', '/profiles')
+    const { default: FreshApp } = await import('./App')
+    render(<FreshApp />)
+
+    expect(screen.getByText('Loading VAULT730…')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: /Buy, sell and trade CS2 skins/i }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText('Alice')).toBeInTheDocument()
+  })
+
   it('persists the localStorage read fallback when the server mark-read call fails', async () => {
     window.history.pushState({}, '', '/market')
     window.localStorage.setItem('vault_onboarding_done_p_1', '1')

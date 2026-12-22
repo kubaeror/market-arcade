@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { BellRing, Trash2 } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import {
   usePriceAlerts,
   useRemovePriceAlert,
@@ -37,14 +38,15 @@ export function PriceAlertControl({ sku }: { sku: string }) {
   const [above, setAbove] = useState('')
   const [below, setBelow] = useState('')
   const existing = alertsQuery.data?.items.find((item) => item.sku === sku) ?? null
-
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-    setAbove(existing?.above_cents != null ? (existing.above_cents / 100).toFixed(2) : '')
-    setBelow(existing?.below_cents != null ? (existing.below_cents / 100).toFixed(2) : '')
-  }, [open, existing?.above_cents, existing?.below_cents])
+  useResetOnChange(
+    `${open}|${existing?.above_cents ?? ''}|${existing?.below_cents ?? ''}`,
+    () => {
+      if (open) {
+        setAbove(existing?.above_cents != null ? (existing.above_cents / 100).toFixed(2) : '')
+        setBelow(existing?.below_cents != null ? (existing.below_cents / 100).toFixed(2) : '')
+      }
+    },
+  )
 
   const submit = (event: FormEvent) => {
     event.preventDefault()

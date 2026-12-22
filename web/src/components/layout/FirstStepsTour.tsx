@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowLeft, ArrowRight, Check, Compass, X } from 'lucide-react'
 
 import { Button } from '../ui/Button'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useDialog } from '../ui/useDialog'
 
 interface TourStep {
@@ -59,16 +60,16 @@ interface Rect {
 }
 
 function useTargetRect(selector: string | null, open: boolean): Rect | null {
-  const [rect, setRect] = useState<Rect | null>(null)
+  const active = open && selector ? selector : null
+  const [measured, setMeasured] = useState<{ selector: string; rect: Rect | null } | null>(null)
   useEffect(() => {
-    if (!open || !selector) {
-      setRect(null)
+    if (!active) {
       return
     }
     const measure = () => {
-      const element = document.querySelector<HTMLElement>(selector)
+      const element = document.querySelector<HTMLElement>(active)
       if (!element) {
-        setRect(null)
+        setMeasured({ selector: active, rect: null })
         return
       }
       const bounds = element.getBoundingClientRect()
@@ -80,10 +81,13 @@ function useTargetRect(selector: string | null, open: boolean): Rect | null {
         bounds.bottom <= window.innerHeight &&
         bounds.right <= window.innerWidth
       if (!visible) {
-        setRect(null)
+        setMeasured({ selector: active, rect: null })
         return
       }
-      setRect({ top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height })
+      setMeasured({
+        selector: active,
+        rect: { top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height },
+      })
     }
     measure()
     window.addEventListener('resize', measure)
@@ -92,8 +96,8 @@ function useTargetRect(selector: string | null, open: boolean): Rect | null {
       window.removeEventListener('resize', measure)
       window.removeEventListener('scroll', measure, true)
     }
-  }, [selector, open])
-  return rect
+  }, [active])
+  return active && measured?.selector === active ? measured.rect : null
 }
 
 /**
@@ -110,14 +114,13 @@ export function FirstStepsTour({
   const [index, setIndex] = useState(0)
   const panelRef = useRef<HTMLDivElement>(null)
   useDialog(open, onClose, panelRef)
-  const step = STEPS[Math.min(index, STEPS.length - 1)]
-  const rect = useTargetRect(step.target, open)
-
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (open) {
       setIndex(0)
     }
-  }, [open])
+  })
+  const step = STEPS[Math.min(index, STEPS.length - 1)]
+  const rect = useTargetRect(step.target, open)
 
   const cardPosition = useMemo(() => {
     if (typeof window === 'undefined' || !rect) {

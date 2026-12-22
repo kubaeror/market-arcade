@@ -11,6 +11,7 @@ use persistence::MemoryWorldStore;
 use serde_json::{Value, json};
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+use server::hardening::HardeningConfig;
 use server::state::AppState;
 use tower::ServiceExt;
 
@@ -36,6 +37,11 @@ pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
         world_seed: Some(seed),
         version: "0.1.0",
         test_helpers,
+        startup_catchup_max_ticks: None,
+        allow_memory_store: true,
+        database_connect_attempts: Some(1),
+        tick_persist_interval_ms: None,
+        hardening: HardeningConfig::permissive_for_tests(),
     }
 }
 
