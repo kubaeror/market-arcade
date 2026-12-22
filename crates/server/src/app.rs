@@ -1,5 +1,8 @@
 //! Router construction and state wiring.
 
+use std::future::Future;
+use std::net::SocketAddr;
+
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
@@ -22,6 +25,7 @@ pub fn build_router(state: AppState) -> Router {
     ));
     let mut api = Router::new()
         .route("/health", get(routes::health::health))
+        .route("/ready", get(routes::health::ready))
         .route("/bootstrap", get(routes::world::bootstrap))
         .route(
             "/profiles",
@@ -73,11 +77,38 @@ pub fn build_router(state: AppState) -> Router {
         .merge(operator)
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
+    let api = crate::hardening::apply_hardening_layers(api, &state);
 
     Router::new()
         .nest("/api", api)
         .route("/images/{file}", get(crate::media::serve_image))
         .with_state(state)
+}
+
+/// Serves `app` with `ConnectInfo<SocketAddr>` installed for every request.
+///
+/// This is required so the API can fall back to the real TCP peer address for
+/// rate limiting/audit when proxy headers are untrusted, absent or invalid.
+/// Production graceful-shutdown serving and integration tests use this same
+/// helper.
+///
+/// # Errors
+///
+/// Returns an I/O error when the HTTP server fails or shutdown wiring fails.
+pub async fn serve_with_connect_info<F>(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
 }
 
 /// Structured 404 for unknown routes under `/api/*`.

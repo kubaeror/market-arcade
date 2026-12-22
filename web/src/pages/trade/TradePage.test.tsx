@@ -868,6 +868,64 @@ describe('TradePage', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('search=banana'))
   })
 
+  it('clears top-up and auto-cover on give side and only sends categories for receive side', async () => {
+    const user = userEvent.setup()
+    hoisted.partners = [partner]
+    hoisted.selectBudget.mockImplementation(
+      async (body: { side: string; categories?: string[] }) => ({
+        revision: 1,
+        world_time_ms: 1_000_000,
+        partner: basePreview().partner,
+        side: body.side,
+        selected_instances: [],
+        selected_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+        selected_items: body.side === 'give' ? [] : [siteItem],
+        total_value_cents: 32,
+        selected_units: 1,
+        budget_cents: 100_000,
+        max_per_category: 2,
+        per_category: { stickers: 1 },
+      }),
+    )
+    renderPage('/trade?category=stickers')
+    await waitFor(() => expect(hoisted.lastParams?.category).toBe('stickers'))
+
+    const autoCover = () =>
+      screen.getByRole('button', { name: /Auto-cover from Vault balance/ })
+    const topup = () => screen.getByLabelText('Your Vault top-up') as HTMLInputElement
+
+    await user.type(topup(), '5.00')
+    await user.click(autoCover())
+    expect(autoCover()).toHaveAttribute('aria-pressed', 'true')
+
+    await user.selectOptions(screen.getByLabelText('Bulk selection side'), 'give')
+    await user.click(screen.getByRole('button', { name: 'Select all within budget' }))
+    await waitFor(() => expect(hoisted.selectBudget).toHaveBeenCalledTimes(1))
+    expect(hoisted.selectBudget.mock.calls[0]?.[0]).toMatchObject({
+      side: 'give',
+      max_per_category: 2,
+      qty: 1,
+    })
+    expect(hoisted.selectBudget.mock.calls[0]?.[0].categories).toBeUndefined()
+    await waitFor(() => expect(topup()).toHaveValue(''))
+    expect(autoCover()).toHaveAttribute('aria-pressed', 'false')
+
+    await user.type(topup(), '3.00')
+    await user.click(autoCover())
+    expect(autoCover()).toHaveAttribute('aria-pressed', 'true')
+    await user.selectOptions(screen.getByLabelText('Bulk selection side'), 'receive')
+    await user.click(screen.getByRole('button', { name: 'Select all within budget' }))
+    await waitFor(() => expect(hoisted.selectBudget).toHaveBeenCalledTimes(2))
+    expect(hoisted.selectBudget.mock.calls[1]?.[0]).toMatchObject({
+      side: 'receive',
+      categories: ['stickers'],
+      max_per_category: 2,
+      qty: 1,
+    })
+    await waitFor(() => expect(topup()).toHaveValue(''))
+    expect(autoCover()).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('opens the inspect modal with float thresholds, stickers, pedigree, chart and arrow navigation', async () => {
     const user = userEvent.setup()
     const instanceItem: TradeInventoryItem = {

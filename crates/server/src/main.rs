@@ -4,6 +4,7 @@
 //! `migrate` and `reset`. Admin helpers are documented in `README.md` and
 //! `docs/API.md`.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::Context;
@@ -14,11 +15,7 @@ use tracing_subscriber::EnvFilter;
 use server::admin::{ResetOptions, ensure_data_dir, migrate_database, reset_database};
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap};
-use server::clock::{shutdown_background_tasks, spawn_background_tasks};
-use server::state::AppState;
-
-/// Default listen port when `PORT` is unset.
-const DEFAULT_PORT: u16 = 8080;
+use server::clock::spawn_background_tasks;
 
 /// VAULT730 API server and operator CLI.
 #[derive(Debug, Parser)]
@@ -76,9 +73,8 @@ fn init_tracing() {
         .init();
 }
 
-/// Waits for SIGINT or SIGTERM, signals background tasks to stop cooperating
-/// and lets in-flight requests drain before the final snapshot is saved.
-async fn shutdown_signal(state: AppState) {
+/// Waits for SIGINT or SIGTERM so in-flight requests can drain.
+async fn shutdown_signal() {
     let ctrl_c = async {
         if let Err(err) = tokio::signal::ctrl_c().await {
             warn!(%err, "failed to install Ctrl+C handler");
@@ -104,16 +100,7 @@ async fn shutdown_signal(state: AppState) {
         () = ctrl_c => {},
         () = terminate => {},
     }
-    info!("shutdown signal received, stopping background tasks and draining connections");
-    state.shutdown.cancel();
-}
-
-fn required_env(name: &str) -> anyhow::Result<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .with_context(|| format!("{name} must be set and non-empty"))
+    info!("shutdown signal received, draining connections");
 }
 
 fn env_data_dir() -> PathBuf {
@@ -122,23 +109,6 @@ fn env_data_dir() -> PathBuf {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .map_or_else(|| PathBuf::from("data"), PathBuf::from)
-}
-
-fn env_test_helpers() -> bool {
-    std::env::var("TEST_HELPERS").is_ok_and(|value| value.trim() == "1")
-}
-
-/// Parses `STARTUP_CATCHUP_MAX_TICKS`; unset/empty uses the engine default and
-/// non-numeric values fail startup.
-fn parse_startup_catchup_max_ticks(raw: Option<&str>) -> anyhow::Result<Option<u64>> {
-    raw.map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| {
-            value
-                .parse::<u64>()
-                .context("STARTUP_CATCHUP_MAX_TICKS must be a u64")
-        })
-        .transpose()
 }
 
 async fn run_migrate(args: MigrateArgs) -> anyhow::Result<()> {
@@ -189,55 +159,36 @@ async fn run_reset(args: ResetArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Parses `PORT` with a warning when the value is present but unparseable.
-fn parse_port(raw: Option<&str>) -> u16 {
-    match raw.map(str::trim) {
-        None | Some("") => DEFAULT_PORT,
-        Some(value) => value.parse().unwrap_or_else(|_| {
-            warn!(
-                port = %value,
-                default = DEFAULT_PORT,
-                "invalid PORT value; falling back to default port"
-            );
-            DEFAULT_PORT
-        }),
-    }
-}
-
 async fn run_serve() -> anyhow::Result<()> {
-    let port = parse_port(std::env::var("PORT").ok().as_deref());
-    let addr: std::net::SocketAddr = format!("0.0.0.0:{port}")
-        .parse()
-        .context("invalid listen address")?;
-
-    let data_dir = env_data_dir();
-    let world_seed = std::env::var("WORLD_SEED")
-        .ok()
-        .map(|raw| raw.trim().to_string())
-        .filter(|raw| !raw.is_empty())
-        .map(|raw| raw.parse::<u64>().context("WORLD_SEED must be a u64"))
-        .transpose()?;
-    if env_test_helpers() {
+    let serve_env = server::config::from_process_env().context("invalid server configuration")?;
+    for warning in &serve_env.warnings {
+        warn!(warning = %warning, "configuration warning");
+    }
+    if serve_env.test_helpers {
         warn!("TEST_HELPERS=1: /api/test/* helper routes are enabled (never use in production)");
     }
-    let startup_catchup_max_raw = std::env::var("STARTUP_CATCHUP_MAX_TICKS").ok();
-    let startup_catchup_max_ticks =
-        parse_startup_catchup_max_ticks(startup_catchup_max_raw.as_deref())?;
+    if serve_env.allow_memory_store {
+        warn!("ALLOW_MEMORY_STORE=1: in-memory world store allowed for local development/E2E");
+    }
+    let addr: SocketAddr = (std::net::Ipv4Addr::UNSPECIFIED, serve_env.port).into();
     let config = ServerConfig {
-        data_dir,
-        database_url: std::env::var("DATABASE_URL").ok(),
-        operator_key: required_env("OPERATOR_KEY")?,
-        session_secret: required_env("SESSION_SECRET")?,
-        world_seed,
+        data_dir: serve_env.data_dir,
+        database_url: serve_env.database_url,
+        operator_key: serve_env.operator_key,
+        session_secret: serve_env.session_secret,
+        world_seed: serve_env.world_seed,
         version: env!("CARGO_PKG_VERSION"),
-        test_helpers: env_test_helpers(),
-        startup_catchup_max_ticks,
+        test_helpers: serve_env.test_helpers,
+        startup_catchup_max_ticks: serve_env.startup_catchup_max_ticks,
+        allow_memory_store: serve_env.allow_memory_store,
+        database_connect_attempts: None,
+        tick_persist_interval_ms: serve_env.tick_persist_interval_ms,
+        hardening: serve_env.hardening,
     };
 
     let state = bootstrap(config)
         .await
         .context("failed to bootstrap server")?;
-    let tasks = spawn_background_tasks(state.clone());
     let app = build_router(state.clone()).layer(
         tower_http::trace::TraceLayer::new_for_http().make_span_with(server::trace::request_span),
     );
@@ -245,24 +196,18 @@ async fn run_serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("failed to bind {addr}"))?;
+    // Spawn background workers only after the listener binds successfully so a
+    // bind failure returns without leaving a detached persistence worker.
+    let tasks = spawn_background_tasks(state.clone());
     info!(%addr, "VAULT730 api listening");
 
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(state.clone()))
+    let serve_result = server::app::serve_with_connect_info(listener, app, shutdown_signal())
         .await
         .context("http server failed");
 
-    shutdown_background_tasks(&state, tasks).await;
-    let catchup_pending = state.world.lock().await.catchup_in_progress();
-    let final_result = if catchup_pending {
-        state.persist_checkpoint().await
-    } else {
-        state.persist_world().await
-    };
-    if let Err(err) = final_result {
-        warn!(?err, "final snapshot save failed");
-    } else {
-        info!("final world snapshot saved");
+    match state.finalize_shutdown(tasks).await {
+        Ok(_) => info!("final world snapshot saved and writer lock released"),
+        Err(err) => warn!(?err, "final snapshot save failed"),
     }
     serve_result
 }
@@ -277,37 +222,5 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Migrate(args) => run_migrate(args).await,
         Command::Reset(args) => run_reset(args).await,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{DEFAULT_PORT, parse_port, parse_startup_catchup_max_ticks};
-
-    #[test]
-    fn port_defaults_and_warns_on_invalid_values() {
-        assert_eq!(parse_port(None), DEFAULT_PORT);
-        assert_eq!(parse_port(Some("  ")), DEFAULT_PORT);
-        assert_eq!(parse_port(Some(" 9090 ")), 9090);
-        assert_eq!(parse_port(Some("not-a-port")), DEFAULT_PORT);
-        assert_eq!(parse_port(Some("70000")), DEFAULT_PORT);
-    }
-
-    #[test]
-    fn startup_catchup_env_defaults_trims_and_rejects_invalid() {
-        assert_eq!(parse_startup_catchup_max_ticks(None).unwrap(), None);
-        assert_eq!(parse_startup_catchup_max_ticks(Some("   ")).unwrap(), None);
-        assert_eq!(
-            parse_startup_catchup_max_ticks(Some(" 42 ")).unwrap(),
-            Some(42)
-        );
-        assert_eq!(parse_startup_catchup_max_ticks(Some("0")).unwrap(), Some(0));
-        let err = parse_startup_catchup_max_ticks(Some("nope")).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("STARTUP_CATCHUP_MAX_TICKS must be a u64"),
-            "{err}"
-        );
-        assert!(parse_startup_catchup_max_ticks(Some("-1")).is_err());
     }
 }

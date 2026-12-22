@@ -1,7 +1,7 @@
 # VAULT730 API — Rust multi-stage build (see compose.yaml `api` service).
 # Pin `rust` to the same stable line the workspace targets (edition 2024).
 
-FROM rust:1.98-slim AS build
+FROM rust:1.98.1-slim@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7 AS build
 WORKDIR /build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config binutils \
@@ -11,7 +11,7 @@ COPY crates ./crates
 RUN cargo build --release -p server
 RUN strip target/release/vault730-server
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
@@ -24,5 +24,5 @@ ENV PORT=8080 \
     DATA_DIR=/data
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
-    CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
+    CMD curl -fsS http://127.0.0.1:8080/api/ready || exit 1
 ENTRYPOINT ["/usr/local/bin/vault730-server"]

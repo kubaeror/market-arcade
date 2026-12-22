@@ -893,11 +893,9 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
         .iter()
         .filter_map(|sku| world.catalog.sku(sku).map(|meta| meta.base_id.clone()))
         .collect();
-    world.catalog.skus.retain(|sku, _| old_skus.contains(sku));
-    world
-        .catalog
-        .bases
-        .retain(|base, _| old_bases.contains(base));
+    let old_catalog = std::sync::Arc::make_mut(&mut world.catalog);
+    old_catalog.skus.retain(|sku, _| old_skus.contains(sku));
+    old_catalog.bases.retain(|base, _| old_bases.contains(base));
     world.market.seeds.retain(|sku, _| old_skus.contains(sku));
     world.venue_accounts.trade_desk_assortment_seeded = true;
     world.venue_accounts.partner_bots_assortment_seeded = true;

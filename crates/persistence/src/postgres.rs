@@ -7,6 +7,7 @@ use sqlx::types::Json;
 
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
+use crate::writer_lock::{PgWriterLock, WriterGuard};
 
 /// Runs the embedded `SQLx` migrations against `pool`.
 ///
@@ -40,6 +41,11 @@ impl PgWorldStore {
 
 #[async_trait]
 impl WorldStore for PgWorldStore {
+    async fn acquire_writer_guard(&self) -> Result<Option<Box<dyn WriterGuard>>, StoreError> {
+        let lock = PgWriterLock::acquire(&self.pool).await?;
+        Ok(Some(Box::new(lock)))
+    }
+
     async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
         let row = sqlx::query_as::<_, (i64, i64, Json<Value>)>(
             "SELECT revision, ((EXTRACT(EPOCH FROM saved_at) * 1000)::BIGINT), state \
@@ -117,6 +123,25 @@ impl WorldStore for PgWorldStore {
             stored: stored.and_then(|value| u64::try_from(value).ok()),
             attempted: snapshot.revision,
         })
+    }
+
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        let revision = i64::try_from(snapshot.revision)
+            .map_err(|_| StoreError::InvalidSnapshot("revision out of range".into()))?;
+        sqlx::query(
+            "INSERT INTO world_state (id, revision, saved_at, state) \
+             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
+             ON CONFLICT (id) DO UPDATE \
+             SET revision = EXCLUDED.revision, \
+                 saved_at = EXCLUDED.saved_at, \
+                 state = EXCLUDED.state",
+        )
+        .bind(revision)
+        .bind(snapshot.saved_at_ms)
+        .bind(Json(snapshot.state))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn clear(&self) -> Result<(), StoreError> {

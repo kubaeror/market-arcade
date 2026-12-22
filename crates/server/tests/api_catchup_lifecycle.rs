@@ -28,6 +28,10 @@ fn config(seed: u64, startup_catchup_max_ticks: Option<u64>) -> ServerConfig {
         version: "0.1.0",
         test_helpers: false,
         startup_catchup_max_ticks,
+        allow_memory_store: true,
+        database_connect_attempts: Some(1),
+        tick_persist_interval_ms: None,
+        hardening: server::hardening::HardeningConfig::permissive_for_tests(),
     }
 }
 

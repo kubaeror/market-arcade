@@ -132,6 +132,12 @@ fn validate_tags(raw: &[String]) -> Result<Vec<String>, WorldError> {
     Ok(tags)
 }
 
+struct PreparedTradeJournalUpsert {
+    entry_id: String,
+    annotation: TradeJournalAnnotation,
+    changed: bool,
+}
+
 impl World {
     /// Returns all journal annotations for `profile_id`, sorted by entry id.
     #[must_use]
@@ -143,20 +149,13 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// Creates or updates one journal annotation.
-    ///
-    /// # Errors
-    ///
-    /// Returns `profile_not_found`, `profile_retired` or
-    /// `invalid_trade_journal` for invalid ids/tags/text or when the
-    /// per-profile annotation cap is reached.
-    pub fn upsert_trade_journal_note(
-        &mut self,
+    fn plan_trade_journal_upsert(
+        &self,
         profile_id: &str,
         entry_id: &str,
         request: &TradeJournalNoteRequest,
         now_ms: i64,
-    ) -> Result<TradeJournalAnnotation, WorldError> {
+    ) -> Result<PreparedTradeJournalUpsert, WorldError> {
         let Some(profile) = self.profile(profile_id) else {
             return Err(WorldError::ProfileNotFound);
         };
@@ -208,7 +207,11 @@ impl World {
             && existing.note == note
             && existing.thesis == thesis
         {
-            return Ok(existing.clone());
+            return Ok(PreparedTradeJournalUpsert {
+                entry_id,
+                annotation: existing.clone(),
+                changed: false,
+            });
         }
         let annotation = TradeJournalAnnotation {
             entry_id: entry_id.clone(),
@@ -217,13 +220,83 @@ impl World {
             thesis,
             updated_at_ms: now_ms,
         };
-        self.trade_journal
+        Ok(PreparedTradeJournalUpsert {
+            entry_id,
+            annotation,
+            changed: true,
+        })
+    }
+
+    /// Returns `Some(existing)` when an upsert would be a no-op (identical
+    /// validated values), or `None` when it would change world state. Runs the
+    /// same validation/errors as [`World::upsert_trade_journal_note`] without
+    /// mutating the world.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same validation errors as
+    /// [`World::upsert_trade_journal_note`].
+    pub fn preview_trade_journal_upsert(
+        &self,
+        profile_id: &str,
+        entry_id: &str,
+        request: &TradeJournalNoteRequest,
+        now_ms: i64,
+    ) -> Result<Option<TradeJournalAnnotation>, WorldError> {
+        let plan = self.plan_trade_journal_upsert(profile_id, entry_id, request, now_ms)?;
+        Ok((!plan.changed).then_some(plan.annotation))
+    }
+
+    /// Returns whether a journal annotation exists for `entry_id` (used as a
+    /// read-only no-op precheck before removing).
+    ///
+    /// # Errors
+    ///
+    /// Returns `profile_not_found`, `profile_retired` or `invalid_trade_journal`
+    /// for a malformed entry id.
+    pub fn preview_trade_journal_remove(
+        &self,
+        profile_id: &str,
+        entry_id: &str,
+    ) -> Result<bool, WorldError> {
+        let Some(profile) = self.profile(profile_id) else {
+            return Err(WorldError::ProfileNotFound);
+        };
+        if profile.retired {
+            return Err(WorldError::ProfileRetired);
+        }
+        let entry_id = validate_entry_id(entry_id)?;
+        Ok(self
+            .trade_journal
             .profiles
-            .entry(profile_id.to_string())
-            .or_default()
-            .insert(entry_id, annotation.clone());
-        self.revision = self.revision.saturating_add(1);
-        Ok(annotation)
+            .get(profile_id)
+            .is_some_and(|notes| notes.contains_key(&entry_id)))
+    }
+
+    /// Creates or updates one journal annotation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `profile_not_found`, `profile_retired` or
+    /// `invalid_trade_journal` for invalid ids/tags/text or when the
+    /// per-profile annotation cap is reached.
+    pub fn upsert_trade_journal_note(
+        &mut self,
+        profile_id: &str,
+        entry_id: &str,
+        request: &TradeJournalNoteRequest,
+        now_ms: i64,
+    ) -> Result<TradeJournalAnnotation, WorldError> {
+        let plan = self.plan_trade_journal_upsert(profile_id, entry_id, request, now_ms)?;
+        if plan.changed {
+            self.trade_journal
+                .profiles
+                .entry(profile_id.to_string())
+                .or_default()
+                .insert(plan.entry_id, plan.annotation.clone());
+            self.revision = self.revision.saturating_add(1);
+        }
+        Ok(plan.annotation)
     }
 
     /// Removes one journal annotation. Returns `true` when a row existed.

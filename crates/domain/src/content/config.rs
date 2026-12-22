@@ -1,24 +1,42 @@
-//! Typed subset of `data/content/config.json` used by the world bootstrap.
+//! Top-level `config.json` envelope and cross-section validation.
 //!
-//! The config file carries many sections consumed by later tasks. This module
-//! deserializes the envelope and the sections the world clock, sessions,
-//! difficulties, lockers and codes need now; unknown sections are ignored so
-//! the engine never rejects data added for a later subsystem. Later tasks
-//! extend this struct with the sections they own.
+//! Section types live in focused submodules and are re-exported here so
+//! existing `content::config::*` imports stay stable. Unknown sections are
+//! ignored so the engine never rejects data added for a later subsystem.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::enums::{Difficulty, Wallet};
+use crate::enums::Difficulty;
 use crate::error::DomainError;
-use crate::money::{Bps, Micro, Money};
+
+#[path = "armory_config.rs"]
+mod armory_config;
+pub use armory_config::ArmoryConfig;
+
+#[path = "bots_config.rs"]
+mod bots_config;
+pub use bots_config::{BotsConfig, CapitalTierConfig};
+
+#[path = "difficulty_config.rs"]
+mod difficulty_config;
+pub use difficulty_config::{DifficultyProfile, FeeTier};
+
+#[path = "leagues_config.rs"]
+mod leagues_config;
+pub use leagues_config::{LeagueDivisionConfig, LeaguesConfig};
 
 #[path = "valuation_config.rs"]
 mod valuation_config;
 pub use valuation_config::{
     FvmValuation, MarketConfig, ReferenceValuation, TapeImpactValuation, ValuationConfig,
+};
+
+#[path = "world_config.rs"]
+mod world_config;
+pub use world_config::{
+    ClockConfig, FeeRules, LockerRules, LockerTemplate, LocksConfig, RiskCapsConfig, SessionConfig,
 };
 
 pub use super::special_config::{CreditConfig, PredictionsConfig};
@@ -29,6 +47,31 @@ pub use super::venue_config::{
     LotHouseConfig, QuietDepthConfig, QuietDeskConfig, QuietExposureConfig, QuietLeakConfig,
     VenueFeesConfig,
 };
+
+/// Wraps a config-validation message in [`DomainError::InvalidConfig`].
+pub(crate) fn invalid_config(message: impl Into<String>) -> DomainError {
+    DomainError::InvalidConfig(message.into())
+}
+
+/// Checks a two-element `[min, max]` config range with a positive minimum.
+///
+/// When `strict` is true, `min` must be strictly below `max`; otherwise equal
+/// bounds are accepted.
+pub(crate) fn is_valid_range<T>(range: &[T], strict: bool) -> bool
+where
+    T: Copy + PartialOrd + From<u8>,
+{
+    match range {
+        [min, max] if *min > T::from(0) => {
+            if strict {
+                *min < *max
+            } else {
+                *min <= *max
+            }
+        }
+        _ => false,
+    }
+}
 
 /// Top-level `config.json` document (envelope plus Task 4 sections).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,426 +149,6 @@ pub struct GameConfig {
     pub predictions: PredictionsConfig,
 }
 
-/// `leagues` section (Task 9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LeaguesConfig {
-    /// Weeks in one season (8).
-    #[serde(default = "default_season_weeks")]
-    pub season_weeks: u8,
-    /// Inclusive cohort size range (20..=30).
-    #[serde(default = "default_cohort_range")]
-    pub cohort_size_range: Vec<u16>,
-    /// Fraction promoted each week in bps (2500 = top 25%).
-    #[serde(default = "default_promote_ratio")]
-    pub promote_ratio_bps: u32,
-    /// Fraction demoted each week in bps (2000 = bottom 20%).
-    #[serde(default = "default_demote_ratio")]
-    pub demote_ratio_bps: u32,
-    /// Minimum actions during a week to count as Active (1).
-    #[serde(default = "default_inactivity_threshold")]
-    pub inactivity_action_threshold: u32,
-    /// Tiebreak order keys.
-    #[serde(default = "default_tiebreak_order")]
-    pub tiebreak_order: Vec<String>,
-    /// Ordered divisions.
-    #[serde(default = "default_league_divisions")]
-    pub divisions: Vec<LeagueDivisionConfig>,
-}
-
-/// One league division entry from config.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LeagueDivisionConfig {
-    /// Division id.
-    pub id: String,
-    /// Ascending display/skill order (1 = lowest).
-    pub order: u32,
-}
-
-const fn default_season_weeks() -> u8 {
-    8
-}
-fn default_cohort_range() -> Vec<u16> {
-    vec![20, 30]
-}
-const fn default_promote_ratio() -> u32 {
-    2_500
-}
-const fn default_demote_ratio() -> u32 {
-    2_000
-}
-const fn default_inactivity_threshold() -> u32 {
-    1
-}
-fn default_tiebreak_order() -> Vec<String> {
-    vec![
-        "liquidation_value".to_string(),
-        "lower_drawdown".to_string(),
-        "achieved_earlier".to_string(),
-    ]
-}
-fn default_league_divisions() -> Vec<LeagueDivisionConfig> {
-    [
-        "bronze",
-        "silver",
-        "gold",
-        "platinum",
-        "diamond",
-        "vault_elite",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, id)| LeagueDivisionConfig {
-        id: id.to_string(),
-        order: u32::try_from(index + 1).unwrap_or(1),
-    })
-    .collect()
-}
-
-impl Default for LeaguesConfig {
-    fn default() -> Self {
-        Self {
-            season_weeks: default_season_weeks(),
-            cohort_size_range: default_cohort_range(),
-            promote_ratio_bps: default_promote_ratio(),
-            demote_ratio_bps: default_demote_ratio(),
-            inactivity_action_threshold: default_inactivity_threshold(),
-            tiebreak_order: default_tiebreak_order(),
-            divisions: default_league_divisions(),
-        }
-    }
-}
-
-/// `bots` section: named ecosphere counts and finite capital tiers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct BotsConfig {
-    /// Active counts keyed by difficulty then archetype.
-    #[serde(default)]
-    pub counts: BTreeMap<String, BTreeMap<String, u8>>,
-    /// Capital tiers (tier, min/max cents, difficulty multiplier micro).
-    #[serde(default)]
-    pub capital_tiers: Vec<CapitalTierConfig>,
-}
-
-/// One bot capital tier entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CapitalTierConfig {
-    /// Tier number (1–4).
-    pub tier: u8,
-    /// Inclusive minimum net worth in cents.
-    pub min_cents: i64,
-    /// Inclusive maximum net worth in cents.
-    pub max_cents: i64,
-    /// Difficulty multiplier in micro-units.
-    #[serde(default)]
-    pub difficulty_multiplier_micro: BTreeMap<String, u64>,
-}
-
-/// `armory` section: pass price, credit math, rotation and XP caps.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArmoryConfig {
-    /// Armory Pass price in cents (default 999 = $9.99).
-    #[serde(default = "default_armory_pass_price")]
-    pub pass_price_cents: i64,
-    /// Maximum concurrent active passes.
-    #[serde(default = "default_armory_max_active")]
-    pub max_active_passes: u8,
-    /// Credits earned per completed pass.
-    #[serde(default = "default_armory_credits")]
-    pub credits_per_pass: u8,
-    /// XP required per Armory credit.
-    #[serde(default = "default_armory_xp_per_credit")]
-    pub xp_per_credit: u64,
-    /// Rotation length in weeks.
-    #[serde(default = "default_armory_rotation_weeks")]
-    pub rotation_weeks: u8,
-    /// Inclusive offer cost range in credits.
-    #[serde(default = "default_armory_cost_range")]
-    pub offer_cost_credits_range: Vec<u8>,
-    /// Inclusive per-profile redemption limit range.
-    #[serde(default = "default_armory_limit_range")]
-    pub offer_profile_limit_range: Vec<u8>,
-    /// Reward lock applied to redeemed offers in game milliseconds.
-    #[serde(default = "default_armory_redeem_lock")]
-    pub redeem_lock_ms: u64,
-    /// Daily XP caps per event type (`trade`, `quest`, `contract`, `opening`, `trade_up`, `craft`).
-    #[serde(default = "default_armory_xp_caps")]
-    pub xp_event_caps_per_day: BTreeMap<String, u64>,
-    /// Per-offer redemption limit for non-profile actors/bots per rotation.
-    #[serde(default = "default_bot_offer_limit")]
-    pub bot_redemption_limit_per_offer: u8,
-    /// Total redemption units per non-profile actor/bot per rotation.
-    #[serde(default = "default_bot_rotation_limit")]
-    pub bot_redemption_limit_per_rotation: u64,
-}
-
-const fn default_armory_pass_price() -> i64 {
-    999
-}
-const fn default_armory_max_active() -> u8 {
-    5
-}
-const fn default_armory_credits() -> u8 {
-    40
-}
-const fn default_armory_xp_per_credit() -> u64 {
-    100
-}
-const fn default_armory_rotation_weeks() -> u8 {
-    4
-}
-fn default_armory_cost_range() -> Vec<u8> {
-    vec![5, 40]
-}
-fn default_armory_limit_range() -> Vec<u8> {
-    vec![5, 20]
-}
-const fn default_armory_redeem_lock() -> u64 {
-    21_600_000
-}
-const fn default_bot_offer_limit() -> u8 {
-    10
-}
-const fn default_bot_rotation_limit() -> u64 {
-    40
-}
-fn default_armory_xp_caps() -> BTreeMap<String, u64> {
-    BTreeMap::from([
-        ("trade".to_string(), 1_000),
-        ("quest".to_string(), 5_000),
-        ("contract".to_string(), 3_000),
-        ("opening".to_string(), 1_000),
-        ("trade_up".to_string(), 1_000),
-        ("craft".to_string(), 1_000),
-    ])
-}
-
-impl Default for ArmoryConfig {
-    fn default() -> Self {
-        Self {
-            pass_price_cents: default_armory_pass_price(),
-            max_active_passes: default_armory_max_active(),
-            credits_per_pass: default_armory_credits(),
-            xp_per_credit: default_armory_xp_per_credit(),
-            rotation_weeks: default_armory_rotation_weeks(),
-            offer_cost_credits_range: default_armory_cost_range(),
-            offer_profile_limit_range: default_armory_limit_range(),
-            redeem_lock_ms: default_armory_redeem_lock(),
-            xp_event_caps_per_day: default_armory_xp_caps(),
-            bot_redemption_limit_per_offer: default_bot_offer_limit(),
-            bot_redemption_limit_per_rotation: default_bot_rotation_limit(),
-        }
-    }
-}
-
-/// `risk_caps` section (market order/basket limits and position guards).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RiskCapsConfig {
-    /// Max position share of float in bps.
-    #[serde(default = "default_max_share")]
-    pub max_position_share_of_float_bps: u64,
-    /// Max units per order.
-    #[serde(default = "default_max_order_units")]
-    pub max_order_units: u64,
-    /// Max basket legs.
-    #[serde(default = "default_max_basket_legs")]
-    pub max_basket_legs: u8,
-    /// Max pending orders per owner.
-    #[serde(default = "default_max_pending_orders")]
-    pub max_pending_orders: u64,
-    /// Liquidation net-worth hysteresis in bps.
-    #[serde(default = "default_hysteresis")]
-    pub liquidation_net_worth_hysteresis_bps: u64,
-}
-
-const fn default_max_share() -> u64 {
-    9_000
-}
-const fn default_max_order_units() -> u64 {
-    1_000
-}
-const fn default_max_basket_legs() -> u8 {
-    10
-}
-const fn default_max_pending_orders() -> u64 {
-    200
-}
-const fn default_hysteresis() -> u64 {
-    8_000
-}
-
-impl Default for RiskCapsConfig {
-    fn default() -> Self {
-        Self {
-            max_position_share_of_float_bps: default_max_share(),
-            max_order_units: default_max_order_units(),
-            max_basket_legs: default_max_basket_legs(),
-            max_pending_orders: default_max_pending_orders(),
-            liquidation_net_worth_hysteresis_bps: default_hysteresis(),
-        }
-    }
-}
-
-/// `clock` section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClockConfig {
-    /// Length of one game tick in milliseconds (300 000 = 5 minutes).
-    pub tick_ms: u64,
-    /// Allowed online speed multipliers (1, 5, 10, 25, 100, 250, 1000).
-    pub speed_presets: Vec<u64>,
-    /// Default speed when a session starts.
-    #[serde(default = "default_speed")]
-    pub default_speed: u64,
-    /// Offline catch-up speed (always 1).
-    #[serde(default = "default_speed")]
-    pub offline_catchup_speed: u64,
-}
-
-const fn default_speed() -> u64 {
-    1
-}
-
-/// `session` section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionConfig {
-    /// Expected heartbeat interval in real seconds.
-    pub heartbeat_seconds: u64,
-    /// Session ends after this many real seconds without a heartbeat.
-    pub inactive_end_seconds: u64,
-}
-
-/// `locks` section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LocksConfig {
-    /// Purchase lock in game milliseconds.
-    pub purchase_lock_ms: u64,
-    /// Reward/container/trade-up/armory lock in game milliseconds.
-    pub reward_lock_ms: u64,
-    /// Offer expiry in game milliseconds.
-    pub offer_expiry_ms: u64,
-    /// Default trade lock multiplier in bps (10 000 = 1.0).
-    pub trade_lock_multiplier_default_bps: u64,
-}
-
-/// One seller-fee tier.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FeeTier {
-    /// Upper gross bound in cents (exclusive); `None` means unbounded.
-    pub below_gross_cents: Option<i64>,
-    /// Fee rate in basis points.
-    pub rate_bps: u64,
-}
-
-/// Per-difficulty profile from `config.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DifficultyProfile {
-    /// Display name.
-    pub name: String,
-    /// Short English description shown in the profile picker.
-    pub description: String,
-    /// Starting Market Balance in cents.
-    pub starting_market_cents: i64,
-    /// Starting Vault Balance in cents.
-    pub starting_vault_cents: i64,
-    /// Ordered seller-fee tiers; the first tier whose bound exceeds gross wins.
-    pub seller_fee_tiers: Vec<FeeTier>,
-    /// VAULT730 listing markup over Steam Price in bps.
-    pub vault_base_markup_bps: u64,
-    /// VAULT730 buyback margin in bps.
-    pub vault_base_buyback_margin_bps: u64,
-    /// Bot activity multiplier in micro-units.
-    pub bot_activity_multiplier_micro: u64,
-    /// Market volatility multiplier in micro-units.
-    pub volatility_multiplier_micro: u64,
-    /// Event frequency multiplier in micro-units.
-    pub event_frequency_multiplier_micro: u64,
-    /// Inclusive promo discount range in bps.
-    pub promo_discount_range_bps: Vec<u64>,
-    /// Promo stock multiplier in micro-units.
-    pub promo_stock_multiplier_micro: u64,
-    /// Quest cash reward multiplier in micro-units.
-    pub quest_cash_reward_multiplier_micro: u64,
-    /// Contact trust threshold multiplier in micro-units.
-    pub trust_threshold_multiplier_micro: u64,
-    /// Vault intake capacity multiplier in micro-units.
-    pub intake_capacity_multiplier_micro: u64,
-}
-
-impl DifficultyProfile {
-    /// Starting balance for `wallet` in cents.
-    #[must_use]
-    pub const fn starting_balance(&self, wallet: Wallet) -> Money {
-        match wallet {
-            Wallet::Market => Money::from_cents(self.starting_market_cents),
-            Wallet::Vault => Money::from_cents(self.starting_vault_cents),
-        }
-    }
-
-    /// Seller fee rate for a gross sale of `gross_cents`.
-    #[must_use]
-    pub fn seller_fee_bps(&self, gross_cents: i64) -> Bps {
-        for tier in &self.seller_fee_tiers {
-            if tier
-                .below_gross_cents
-                .is_none_or(|bound| gross_cents < bound)
-            {
-                return Bps::from_bps(i64::try_from(tier.rate_bps).unwrap_or(i64::MAX));
-            }
-        }
-        Bps::ZERO
-    }
-
-    /// Quest cash reward after the difficulty multiplier (half-up cents).
-    #[must_use]
-    pub fn quest_cash_reward(&self, base_cents: Money) -> Option<Money> {
-        base_cents.apply_micro(Micro::from_micro(
-            i64::try_from(self.quest_cash_reward_multiplier_micro).ok()?,
-        ))
-    }
-
-    /// Scales a base trust threshold by the difficulty multiplier.
-    #[must_use]
-    pub fn trust_threshold(&self, base_xp: i64) -> Option<i64> {
-        Micro::from_micro(i64::try_from(self.trust_threshold_multiplier_micro).ok()?)
-            .apply_i64(base_xp)
-    }
-}
-
-/// Default locker templates and limits from `lockers`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockerRules {
-    /// Default lockers created for every new profile.
-    pub default_lockers: Vec<LockerTemplate>,
-    /// Maximum lockers per profile.
-    pub max_lockers: u32,
-    /// Maximum auto-file rules per profile.
-    pub max_auto_file_rules: u32,
-    /// Default auto-file rules (currently empty).
-    #[serde(default)]
-    pub default_auto_file_rules: Vec<Value>,
-}
-
-/// One default locker template.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockerTemplate {
-    /// Display name.
-    pub name: String,
-    /// Icon key.
-    pub icon: String,
-    /// `#rrggbb` accent color.
-    pub color: String,
-}
-
-/// `fees` section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FeeRules {
-    /// Exchange commission in bps.
-    pub exchange_commission_bps: u64,
-    /// Wanted Board commission in bps.
-    pub wanted_commission_bps: u64,
-    /// Inclusive OTC commission range in bps.
-    pub otc_commission_range_bps: Vec<u64>,
-}
-
 impl GameConfig {
     /// Validates the anchors the world depends on.
     ///
@@ -535,201 +158,22 @@ impl GameConfig {
     /// missing or inconsistent.
     pub fn validate(&self) -> Result<(), DomainError> {
         if self.schema_version != 1 {
-            return Err(DomainError::InvalidConfig(format!(
+            return Err(invalid_config(format!(
                 "unsupported content schema version {}",
                 self.schema_version
             )));
         }
-        if self.clock.tick_ms == 0 {
-            return Err(DomainError::InvalidConfig(
-                "clock.tick_ms must be positive".to_string(),
-            ));
-        }
-        if self.clock.speed_presets.is_empty() {
-            return Err(DomainError::InvalidConfig(
-                "clock.speed_presets must not be empty".to_string(),
-            ));
-        }
-        if !self.clock.speed_presets.contains(&1) {
-            return Err(DomainError::InvalidConfig(
-                "clock.speed_presets must include 1".to_string(),
-            ));
-        }
-        if self
-            .clock
-            .speed_presets
-            .windows(2)
-            .any(|pair| pair[0] >= pair[1])
-        {
-            return Err(DomainError::InvalidConfig(
-                "clock.speed_presets must be strictly ascending".to_string(),
-            ));
-        }
-        if self.clock.offline_catchup_speed != 1 {
-            return Err(DomainError::InvalidConfig(
-                "clock.offline_catchup_speed must be 1".to_string(),
-            ));
-        }
-        if self.session.heartbeat_seconds == 0 {
-            return Err(DomainError::InvalidConfig(
-                "session.heartbeat_seconds must be positive".to_string(),
-            ));
-        }
-        if self.session.inactive_end_seconds < self.session.heartbeat_seconds {
-            return Err(DomainError::InvalidConfig(
-                "session.inactive_end_seconds must be >= heartbeat_seconds".to_string(),
-            ));
-        }
-        if self.market.tick_candle_history_ticks == 0
-            || self.market.recent_trades_limit == 0
-            || self.market.tape_history_entries == 0
-            || self.market.big_print_threshold_cents <= 0
-            || self.market.ladder_min_steps < 2
-            || self.market.ladder_max_steps < self.market.ladder_min_steps
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid market configuration anchors".to_string(),
-            ));
-        }
-        if self.valuation.reference.min_price_cents <= 0
-            || self.valuation.fvm.min_cents <= 0
-            || self.valuation.tape_impact.min_impact_cents <= 0
-        {
-            return Err(DomainError::InvalidConfig(
-                "valuation minimum prices must be positive".to_string(),
-            ));
-        }
-        for difficulty in Difficulty::ALL {
-            let Some(profile) = self.difficulty.get(difficulty.as_str()) else {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` missing from config"
-                )));
-            };
-            if profile.starting_market_cents < 0 || profile.starting_vault_cents < 0 {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` has negative starting balances"
-                )));
-            }
-            if profile.seller_fee_tiers.is_empty() {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` has no seller fee tiers"
-                )));
-            }
-            if profile
-                .seller_fee_tiers
-                .last()
-                .is_some_and(|tier| tier.below_gross_cents.is_some())
-            {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` seller fee tiers must end with an unbounded tier"
-                )));
-            }
-        }
-        self.validate_vault_and_crafting()?;
-        self.validate_armory()
-    }
-
-    fn validate_armory(&self) -> Result<(), DomainError> {
-        let armory = &self.armory;
-        if armory.pass_price_cents <= 0
-            || armory.max_active_passes == 0
-            || armory.credits_per_pass == 0
-            || armory.xp_per_credit == 0
-            || armory.rotation_weeks == 0
-            || armory.redeem_lock_ms == 0
-            || armory.offer_cost_credits_range.len() != 2
-            || armory.offer_cost_credits_range[0] == 0
-            || armory.offer_cost_credits_range[0] > armory.offer_cost_credits_range[1]
-            || armory.offer_profile_limit_range.len() != 2
-            || armory.offer_profile_limit_range[0] == 0
-            || armory.offer_profile_limit_range[0] > armory.offer_profile_limit_range[1]
-            || armory.bot_redemption_limit_per_offer == 0
-            || armory.bot_redemption_limit_per_rotation == 0
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid armory configuration anchors".to_string(),
-            ));
-        }
-        for key in ["trade", "quest", "contract", "opening", "trade_up", "craft"] {
-            if armory.xp_event_caps_per_day.get(key).copied().unwrap_or(0) == 0 {
-                return Err(DomainError::InvalidConfig(format!(
-                    "armory.xp_event_caps_per_day missing positive cap `{key}`"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_vault_and_crafting(&self) -> Result<(), DomainError> {
-        if self.vault.intake.k_soft_bps >= self.vault.intake.k_hard_bps {
-            return Err(DomainError::InvalidConfig(
-                "vault intake k_soft_bps must be below k_hard_bps".to_string(),
-            ));
-        }
-        if self.vault.min_buyback_margin_bps >= 10_000 {
-            return Err(DomainError::InvalidConfig(
-                "vault min_buyback_margin_bps must be below 10000".to_string(),
-            ));
-        }
-        if self.vault.intake.states.resume_threshold_bps >= 10_000 {
-            return Err(DomainError::InvalidConfig(
-                "vault resume_threshold_bps must be below 10000".to_string(),
-            ));
-        }
-        if self.provenance.min_fvm_cents <= 0
-            || self.crafting.containers.max_bulk_open == 0
-            || self.crafting.trade_up.standard_inputs == 0
-            || self.crafting.trade_up.covert_inputs == 0
-            || self.crafting.stickers.max_slots == 0
-            || self.crafting.stickers.apply_rate_bps >= 10_000
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid Task 6 provenance/crafting anchors".to_string(),
-            ));
-        }
-        let promos = &self.promos;
-        if promos.max_concurrent == 0
-            || promos.hero_min_active == 0
-            || promos.hero_target_active < promos.hero_min_active
-            || promos.max_hero_campaigns < promos.hero_target_active
-            || promos.min_discount_bps == 0
-            || promos.max_discount_bps < promos.min_discount_bps
-            || promos.max_discount_bps >= 10_000
-            || promos.clearance_discount_bps < promos.min_discount_bps
-            || promos.clearance_discount_bps > promos.max_discount_bps
-            || promos.duration_range_ms.len() != 2
-            || promos.duration_range_ms[0] == 0
-            || promos.duration_range_ms[0] >= promos.duration_range_ms[1]
-            || promos.campaign_duration_range_ms.len() != 2
-            || promos.campaign_duration_range_ms[0] == 0
-            || promos.campaign_duration_range_ms[0] >= promos.campaign_duration_range_ms[1]
-            || promos.stock_limit_range.len() != 2
-            || promos.stock_limit_range[0] == 0
-            || promos.stock_limit_range[0] > promos.stock_limit_range[1]
-            || promos.featured_skus_range.len() != 2
-            || promos.featured_skus_range[0] == 0
-            || promos.featured_skus_range[0] > promos.featured_skus_range[1]
-            || promos.promo_overhang_ms == 0
-            || u64::from(promos.max_concurrent)
-                < u64::from(promos.hero_min_active).saturating_mul(promos.featured_skus_range[0])
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid promo/campaign configuration anchors".to_string(),
-            ));
-        }
-        let booms = &self.booms;
-        if booms.cadence_ms == 0
-            || booms.max_active == 0
-            || booms.duration_range_ms.len() != 2
-            || booms.duration_range_ms[0] == 0
-            || booms.duration_range_ms[0] >= booms.duration_range_ms[1]
-            || booms.bust_chance_bps > 10_000
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid booms configuration anchors".to_string(),
-            ));
-        }
-        Ok(())
+        self.clock.validate()?;
+        self.session.validate()?;
+        self.market.validate()?;
+        self.valuation.validate()?;
+        difficulty_config::validate_profiles(&self.difficulty)?;
+        self.vault.validate()?;
+        self.provenance.validate()?;
+        self.crafting.validate()?;
+        self.promos.validate()?;
+        self.booms.validate()?;
+        self.armory.validate()
     }
 
     /// Returns the profile for `difficulty`, falling back to a validation
@@ -742,9 +186,9 @@ impl GameConfig {
         &self,
         difficulty: Difficulty,
     ) -> Result<&DifficultyProfile, DomainError> {
-        self.difficulty.get(difficulty.as_str()).ok_or_else(|| {
-            DomainError::InvalidConfig(format!("difficulty `{difficulty}` missing from config"))
-        })
+        self.difficulty
+            .get(difficulty.as_str())
+            .ok_or_else(|| invalid_config(format!("difficulty `{difficulty}` missing from config")))
     }
 
     /// Allowed online speeds.
@@ -757,5 +201,170 @@ impl GameConfig {
     #[must_use]
     pub fn is_allowed_speed(&self, speed: u64) -> bool {
         self.clock.speed_presets.contains(&speed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{
+        ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, GameConfig,
+        LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig, SessionConfig,
+        ValuationConfig,
+    };
+    use crate::error::DomainError;
+
+    fn difficulty_json(name: &str) -> Value {
+        json!({
+            "name": name,
+            "description": "Test difficulty",
+            "starting_market_cents": 100_000,
+            "starting_vault_cents": 100_000,
+            "seller_fee_tiers": [{"below_gross_cents": null, "rate_bps": 300}],
+            "vault_base_markup_bps": 1_000,
+            "vault_base_buyback_margin_bps": 1_200,
+            "bot_activity_multiplier_micro": 1_000_000,
+            "volatility_multiplier_micro": 1_000_000,
+            "event_frequency_multiplier_micro": 1_000_000,
+            "promo_discount_range_bps": [3_000, 5_000],
+            "promo_stock_multiplier_micro": 1_500_000,
+            "quest_cash_reward_multiplier_micro": 1_250_000,
+            "trust_threshold_multiplier_micro": 1_000_000,
+            "intake_capacity_multiplier_micro": 1_000_000
+        })
+    }
+
+    fn minimal_config() -> GameConfig {
+        let value = json!({
+            "schema_version": 1,
+            "content_version": "test",
+            "generated_at": "2026-01-01T00:00:00Z",
+            "clock": {"tick_ms": 300_000, "speed_presets": [1, 5]},
+            "session": {"heartbeat_seconds": 10, "inactive_end_seconds": 30},
+            "locks": {
+                "purchase_lock_ms": 1_800_000,
+                "reward_lock_ms": 21_600_000,
+                "offer_expiry_ms": 43_200_000,
+                "trade_lock_multiplier_default_bps": 10_000
+            },
+            "difficulty": {
+                "casual": difficulty_json("Casual"),
+                "standard": difficulty_json("Standard"),
+                "hardcore": difficulty_json("Hardcore")
+            },
+            "lockers": {
+                "default_lockers": [],
+                "max_lockers": 8,
+                "max_auto_file_rules": 4
+            },
+            "vault": {
+                "min_buyback_margin_bps": 300,
+                "pricing": {},
+                "intake": {
+                    "k_soft_bps": 13_000,
+                    "k_hard_bps": 20_000,
+                    "states": {"resume_threshold_bps": 8_000}
+                },
+                "house": {}
+            }
+        });
+        serde_json::from_value(value).expect("minimal config")
+    }
+
+    fn assert_invalid(config: &GameConfig, expected: &str) {
+        assert_eq!(
+            config.validate().expect_err("config should be invalid"),
+            DomainError::InvalidConfig(expected.to_string())
+        );
+    }
+
+    #[test]
+    fn minimal_config_uses_section_defaults_and_validates() {
+        let config = minimal_config();
+        assert!(config.validate().is_ok());
+        assert_eq!(config.clock.offline_catchup_speed, 1);
+        assert_eq!(
+            config.session,
+            SessionConfig {
+                heartbeat_seconds: 10,
+                inactive_end_seconds: 30,
+            }
+        );
+        assert_eq!(config.market, MarketConfig::default());
+        assert_eq!(config.valuation, ValuationConfig::default());
+        assert_eq!(config.risk_caps, RiskCapsConfig::default());
+        assert_eq!(config.vault.min_buyback_margin_bps, 300);
+        assert_eq!(config.vault.intake.k_soft_bps, 13_000);
+        assert_eq!(config.promos, PromoConfig::default());
+        assert_eq!(config.booms, BoomsConfig::default());
+        assert_eq!(config.provenance, ProvenanceConfig::default());
+        assert_eq!(config.crafting, CraftingConfig::default());
+        assert_eq!(config.armory, ArmoryConfig::default());
+        assert_eq!(config.leagues, LeaguesConfig::default());
+        assert_eq!(config.bots, BotsConfig::default());
+        assert_eq!(
+            config.clock,
+            ClockConfig {
+                tick_ms: 300_000,
+                speed_presets: vec![1, 5],
+                default_speed: 1,
+                offline_catchup_speed: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn validate_reports_first_failure_in_original_section_order() {
+        let mut config = minimal_config();
+        config.schema_version = 2;
+        config.clock.tick_ms = 0;
+        config.session.heartbeat_seconds = 0;
+        config.market.tick_candle_history_ticks = 0;
+        config.valuation.reference.min_price_cents = 0;
+        config
+            .difficulty
+            .get_mut("casual")
+            .expect("casual profile")
+            .starting_market_cents = -1;
+        config.vault.intake.k_soft_bps = 30_000;
+        config.provenance.min_fvm_cents = 0;
+        config.crafting.containers.max_bulk_open = 0;
+        config.promos.max_concurrent = 0;
+        config.booms.cadence_ms = 0;
+        config.armory.pass_price_cents = 0;
+
+        assert_invalid(&config, "unsupported content schema version 2");
+        config.schema_version = 1;
+        assert_invalid(&config, "clock.tick_ms must be positive");
+        config.clock.tick_ms = 300_000;
+        assert_invalid(&config, "session.heartbeat_seconds must be positive");
+        config.session.heartbeat_seconds = 10;
+        assert_invalid(&config, "invalid market configuration anchors");
+        config.market.tick_candle_history_ticks = 500;
+        assert_invalid(&config, "valuation minimum prices must be positive");
+        config.valuation.reference.min_price_cents = 1;
+        assert_invalid(
+            &config,
+            "difficulty `casual` has negative starting balances",
+        );
+        config
+            .difficulty
+            .get_mut("casual")
+            .expect("casual profile")
+            .starting_market_cents = 100_000;
+        assert_invalid(&config, "vault intake k_soft_bps must be below k_hard_bps");
+        config.vault.intake.k_soft_bps = 13_000;
+        assert_invalid(&config, "invalid Task 6 provenance/crafting anchors");
+        config.provenance.min_fvm_cents = 5_000;
+        assert_invalid(&config, "invalid Task 6 provenance/crafting anchors");
+        config.crafting.containers.max_bulk_open = 50;
+        assert_invalid(&config, "invalid promo/campaign configuration anchors");
+        config.promos.max_concurrent = 32;
+        assert_invalid(&config, "invalid booms configuration anchors");
+        config.booms.cadence_ms = 21_600_000;
+        assert_invalid(&config, "invalid armory configuration anchors");
+        config.armory.pass_price_cents = 999;
+        assert!(config.validate().is_ok());
     }
 }

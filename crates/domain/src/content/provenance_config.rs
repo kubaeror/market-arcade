@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::config::invalid_config;
+use crate::error::DomainError;
+
 /// `provenance` section (rare & expensive items only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvenanceConfig {
@@ -85,5 +88,51 @@ impl Default for ProvenanceConfig {
             certification_fee_min_cents: default_200(),
             certifications_per_day: default_cert_per_day(),
         }
+    }
+}
+
+impl ProvenanceConfig {
+    /// Validates provenance eligibility anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.min_fvm_cents <= 0 {
+            return Err(invalid_config("invalid Task 6 provenance/crafting anchors"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::ProvenanceConfig;
+    use crate::error::DomainError;
+
+    #[test]
+    fn provenance_defaults_when_empty_and_validates_anchor() {
+        let empty: ProvenanceConfig = serde_json::from_value(json!({})).expect("empty provenance");
+        assert_eq!(empty, ProvenanceConfig::default());
+        assert!(empty.validate().is_ok());
+
+        let invalid_zero = ProvenanceConfig {
+            min_fvm_cents: 0,
+            ..ProvenanceConfig::default()
+        };
+        assert_eq!(
+            invalid_zero
+                .validate()
+                .expect_err("provenance should be invalid"),
+            DomainError::InvalidConfig("invalid Task 6 provenance/crafting anchors".to_string())
+        );
+        let invalid_negative = ProvenanceConfig {
+            min_fvm_cents: -1,
+            ..ProvenanceConfig::default()
+        };
+        assert_eq!(
+            invalid_negative
+                .validate()
+                .expect_err("provenance should be invalid"),
+            DomainError::InvalidConfig("invalid Task 6 provenance/crafting anchors".to_string())
+        );
     }
 }

@@ -124,3 +124,38 @@ pub struct OperatorWorldResponse {
     /// Most recent offline catch-up record.
     pub last_catchup: Option<CatchupDto>,
 }
+
+/// Request body for `POST /api/operator/profiles/purge`.
+#[derive(Debug, Default, Deserialize)]
+pub struct PurgeRetiredProfilesRequest {
+    /// Purge retired profiles whose `retired_at_ms <= before_ms`. Defaults to
+    /// `server_time_ms - DEFAULT_RETIRED_PROFILE_RETENTION_MS` (30 days).
+    #[serde(default)]
+    pub before_ms: Option<i64>,
+    /// Maximum profiles to purge in this call (default 100, max 500).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Optional explicit retired profile ids to purge (smoke cleanup). Each
+    /// still must be retired and quiesced.
+    #[serde(default)]
+    pub profile_ids: Vec<String>,
+}
+
+/// Response for `POST /api/operator/profiles/purge`.
+#[derive(Debug, Serialize)]
+pub struct PurgeRetiredProfilesResponse {
+    /// World revision after purge.
+    pub revision: u64,
+    /// Effective cutoff used (`retired_at_ms <= before_ms`).
+    pub before_ms: i64,
+    /// Effective batch limit.
+    pub limit: usize,
+    /// Purged profile ids in deterministic order.
+    pub purged_profile_ids: Vec<String>,
+    /// Number of profiles purged.
+    pub purged_count: usize,
+    /// Retired profiles remaining after purge.
+    pub remaining_retired_profile_count: usize,
+    /// Real UTC server time in milliseconds.
+    pub server_time_ms: i64,
+}

@@ -194,39 +194,4 @@ impl World {
         }
         id
     }
-
-    /// Retires a profile: ends its session, marks it retired and keeps all
-    /// history. The display name becomes reusable by a new profile.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WorldError::ProfileNotFound`] or
-    /// [`WorldError::ProfileAlreadyRetired`].
-    pub fn retire_profile(&mut self, profile_id: &str, now_ms: i64) -> Result<Profile, WorldError> {
-        let retired = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?
-            .retired;
-        if retired {
-            return Err(WorldError::ProfileAlreadyRetired);
-        }
-        if self
-            .active_session
-            .as_ref()
-            .is_some_and(|active| active.profile_id == profile_id)
-        {
-            self.advance_online_to(now_ms);
-            self.end_active_session(now_ms);
-        }
-        self.cancel_all_orders_for_owner(profile_id, now_ms);
-        let profile = self
-            .profile_mut(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        profile.retired = true;
-        profile.retired_at_ms = Some(now_ms);
-        profile.last_played_at_ms = Some(now_ms);
-        let snapshot = profile.clone();
-        self.revision = self.revision.saturating_add(1);
-        Ok(snapshot)
-    }
 }
