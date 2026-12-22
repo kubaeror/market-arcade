@@ -18,6 +18,7 @@ import { useVaultCampaigns, useVaultDeals } from '../../hooks/vaultQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatUsd } from '../../lib/format'
 import { readString, removeString, writeString } from '../../lib/storage'
+import { setOperatorKey } from '../../lib/operatorKey'
 import {
   dealSectionsFromSources,
   landingFallbackSlides,
@@ -230,8 +231,8 @@ export function ProfilePickerPage() {
     })
   }
 
-  const storeOperatorKey = (key: string) => {
-    writeString('vault_operator_key', key, 'session')
+  const storeOperatorKey = (key: string, rememberInTab: boolean) => {
+    setOperatorKey(key, rememberInTab)
     setOperatorOpen(false)
     navigate('/operator')
   }

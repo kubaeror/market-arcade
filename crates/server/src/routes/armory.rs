@@ -137,24 +137,20 @@ async fn buy_pass(
 ) -> Result<Json<RevisionEnvelope<BuyPassResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let pass = engine::progression::armory::buy_armory_pass(&mut world, &owner, now)
-            .map_err(ApiError::from)?;
-        let passes = world.armory_passes_view(&owner);
-        let credits = world.armory_credits_for(&owner);
-        (
-            BuyPassResult {
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let pass = engine::progression::armory::buy_armory_pass(world, &owner, now)
+                .map_err(ApiError::from)?;
+            let passes = world.armory_passes_view(&owner);
+            let credits = world.armory_credits_for(&owner);
+            Ok(BuyPassResult {
                 pass,
                 passes,
                 credits,
-            },
-            world.revision,
-            world.world_time_ms,
-        )
-    };
-    state.persist_world().await?;
+            })
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "armory_pass_bought");
@@ -173,14 +169,14 @@ async fn redeem(
 ) -> Result<Json<RevisionEnvelope<ArmoryRedeemResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = engine::progression::armory::redeem_armory_offer(&mut world, &owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = engine::progression::armory::redeem_armory_offer(world, &owner, &id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "armory_redeemed");

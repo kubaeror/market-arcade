@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use engine::wanted::{WantedAdRequest, WantedFilter, WantedFulfillRequest};
 use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
+use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
     verified_read_owner,
@@ -139,27 +141,42 @@ async fn create_ad(
     State(state): State<AppState>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<WantedAdRequest>,
-) -> Result<Json<RevisionEnvelope<engine::wanted::WantedAd>>, ApiError> {
+) -> Result<Response, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
+    let key = idempotency_key(&headers)?;
+    let request_hash = request_hash(&request)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .create_wanted_ad(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
-    {
+    let commit = state
+        .commit_idempotent_mutation(
+            &claims.profile_id,
+            "wanted.ad.create",
+            key.as_deref(),
+            request_hash,
+            StatusCode::OK,
+            |world| {
+                verified_owner(world, &claims)?;
+                Ok(())
+            },
+            |world| {
+                let owner = verified_owner(world, &claims)?;
+                world
+                    .create_wanted_ad(&owner, &request, now)
+                    .map_err(ApiError::from)
+            },
+            |result, revision, world_time_ms| {
+                response_value(&RevisionEnvelope {
+                    revision,
+                    world_time_ms,
+                    data: result,
+                })
+            },
+        )
+        .await?;
+    if !commit.replayed {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "wanted_create");
     }
-    Ok(Json(RevisionEnvelope {
-        revision,
-        world_time_ms,
-        data: result,
-    }))
+    Ok(into_http_response(commit))
 }
 
 async fn fulfill_ad(
@@ -170,15 +187,14 @@ async fn fulfill_ad(
 ) -> Result<Json<RevisionEnvelope<engine::wanted::WantedFulfillResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .fulfill_wanted_ad(&owner, &id, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .fulfill_wanted_ad(&owner, &id, &request, now)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "wanted_fulfill");
@@ -197,15 +213,14 @@ async fn cancel_ad(
 ) -> Result<Json<RevisionEnvelope<engine::wanted::WantedAd>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .cancel_wanted_ad(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .cancel_wanted_ad(&owner, &id, now)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "wanted_cancel");

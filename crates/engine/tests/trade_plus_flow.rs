@@ -389,6 +389,156 @@ fn bot_and_contact_partners_have_substantial_books_and_no_arbitrage() {
 }
 
 #[test]
+fn partner_bot_assortment_retry_restores_partial_seed_without_duplicates() {
+    let (mut world, alice) = setup("Alice");
+    let actor = resolve_partner(&world, "bot_collector", Some(&alice))
+        .expect("bot partner")
+        .actor_id;
+    let seeded_stacks = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.source == "partner_bot_assortment")
+        .count();
+    let seeded_instances = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.source == "partner_bot_assortment")
+        .count();
+    assert_eq!(
+        seeded_stacks, 176,
+        "fresh world must contain all 176 planned partner-bot seeded stacks"
+    );
+    assert_eq!(
+        seeded_instances, 176,
+        "fresh world must contain all 176 planned partner-bot seeded instances"
+    );
+    // Planned stacks that overlap venue_initial seeding must still be minted by
+    // the partner-bot seeder rather than skipped by the dedupe lookup.
+    for (owner, sku) in [
+        ("bot_collector", "sticker-1642_stack"),
+        ("contact_mara_voss", "agent-4680_stack"),
+        ("contact_viktor_orlov", "agent-4751_stack"),
+    ] {
+        assert!(
+            world.inventory.stacks.values().any(|stack| {
+                stack.owner_id == owner
+                    && stack.sku == sku
+                    && stack.source == "partner_bot_assortment"
+            }),
+            "{owner} should retain partner_bot_assortment stack {sku}"
+        );
+    }
+    let stack_before = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| stack.owner_id == actor && stack.source == "partner_bot_assortment")
+        .cloned()
+        .expect("seeded stack");
+    let instance_before = world
+        .inventory
+        .instances
+        .values()
+        .find(|instance| {
+            instance.owner_id == actor
+                && instance.source == "partner_bot_assortment"
+                && !instance.stickers.is_empty()
+        })
+        .cloned()
+        .expect("seeded stickered instance");
+    let expected_stickers: Vec<String> = instance_before
+        .stickers
+        .iter()
+        .map(|sticker| sticker.sticker_sku.clone())
+        .collect();
+    world.inventory.stacks.remove(&stack_before.id);
+    world.inventory.instances.remove(&instance_before.id);
+
+    // Simulate a retry after a partial seed failure and a later world time:
+    // missing entries are restored by content key and everything else stays.
+    world.venue_accounts.partner_bots_assortment_seeded = false;
+    world.world_time_ms = world.world_time_ms.saturating_add(86_400_000);
+    engine::exchange::ensure_partner_bot_assortment(&mut world).expect("partial retry");
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.source == "partner_bot_assortment")
+            .count(),
+        seeded_stacks
+    );
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.source == "partner_bot_assortment")
+            .count(),
+        seeded_instances
+    );
+    let restored_stack = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| {
+            stack.owner_id == actor
+                && stack.sku == stack_before.sku
+                && stack.source == "partner_bot_assortment"
+        })
+        .expect("restored stack");
+    assert_eq!(restored_stack.qty, stack_before.qty);
+    assert_eq!(
+        restored_stack.cost_basis_total_cents,
+        stack_before.cost_basis_total_cents
+    );
+    let restored_instance = world
+        .inventory
+        .instances
+        .values()
+        .find(|instance| {
+            instance.owner_id == actor
+                && instance.sku == instance_before.sku
+                && instance.float_micro == instance_before.float_micro
+                && instance.wear == instance_before.wear
+                && instance.edition == instance_before.edition
+                && instance.pattern_seed == instance_before.pattern_seed
+        })
+        .expect("restored instance");
+    let restored_stickers: Vec<String> = restored_instance
+        .stickers
+        .iter()
+        .map(|sticker| sticker.sticker_sku.clone())
+        .collect();
+    assert_eq!(restored_stickers, expected_stickers);
+
+    // A clean flag reset at yet another time must be a no-op too.
+    world.venue_accounts.partner_bots_assortment_seeded = false;
+    world.world_time_ms = world.world_time_ms.saturating_add(86_400_000);
+    engine::exchange::ensure_partner_bot_assortment(&mut world).expect("flag-reset retry");
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.source == "partner_bot_assortment")
+            .count(),
+        seeded_stacks
+    );
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.source == "partner_bot_assortment")
+            .count(),
+        seeded_instances
+    );
+}
+
+#[test]
 fn ending_soon_favorites_and_locked_filters_work() {
     let (world, alice) = setup("Alice");
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");

@@ -1,6 +1,7 @@
 //! World configuration types and initialization from catalog/content/config.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -422,11 +423,12 @@ pub fn initialize_new_world(
         credit: CreditState::default(),
         office: OfficeState::default(),
         trade_journal: crate::trade_journal::TradeJournalState::default(),
+        idempotency: crate::idempotency::IdempotencyState::default(),
         offline_reports: BTreeMap::new(),
         catchup_progress: None,
         last_watchlist_tick: None,
         trade_lock_notified: std::collections::BTreeSet::new(),
-        catalog: catalog_index,
+        catalog: Arc::new(catalog_index),
         suppress_progression_mib: false,
         seed_only: false,
     };
@@ -549,7 +551,7 @@ impl World {
                 .iter()
                 .any(|base| !self.catalog.bases.contains_key(&base.id));
         if catalog_changed || self.catalog.skus.is_empty() {
-            self.catalog = CatalogIndex::from_catalog(catalog);
+            self.catalog = Arc::new(CatalogIndex::from_catalog(catalog));
             self.catalog_version.clone_from(&catalog.catalog_version);
             let seed_meta = MarketState::from_catalog(catalog).seeds;
             for (sku, seed) in seed_meta {
@@ -557,7 +559,7 @@ impl World {
             }
             self.venue_accounts.trade_desk_assortment_seeded = false;
         }
-        self.catalog.backfill_display_metadata(catalog);
+        Arc::make_mut(&mut self.catalog).backfill_display_metadata(catalog);
         for difficulty in Difficulty::ALL {
             if let (Some(anchors), Ok(profile)) = (
                 self.rules.difficulties.get_mut(difficulty.as_str()),
