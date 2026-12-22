@@ -344,7 +344,7 @@ pub struct CreateAuctionRequest {
     pub duration_ms: i64,
 }
 
-/// Liquidation lot creation request (Task 11 hook).
+/// Liquidation lot creation request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateLiquidationRequest {
     /// Title.

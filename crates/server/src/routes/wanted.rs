@@ -1,4 +1,4 @@
-//! Task 7 Wanted Board routes: public board/filters/For you, ad creation,
+//! Wanted Board routes: public board/filters/For you, ad creation,
 //! matches, fulfillment and cancellation.
 
 use std::collections::BTreeMap;

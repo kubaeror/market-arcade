@@ -1,4 +1,4 @@
-//! Newsroom, The Vault Gazette and wire feed routes (Task 9).
+//! Newsroom, The Vault Gazette and wire feed routes.
 
 use std::collections::BTreeMap;
 

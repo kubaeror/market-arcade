@@ -1,4 +1,4 @@
-//! Task 6 `crafting` config section: containers, trade-up, sticker craft and
+//! `crafting` config section: containers, trade-up, sticker craft and
 //! unique instance pricing premiums.
 
 use serde::{Deserialize, Serialize};

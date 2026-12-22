@@ -72,7 +72,7 @@ pub fn pass_xp_target(world: &World) -> u32 {
 
 /// Grants actor XP (profile XP plus active Armory pass XP) for `actor_id`;
 /// non-profile bots only have Armory pass progress. Works for profiles and
-/// non-profile venue-account actors (Task 11 hook).
+/// non-profile venue-account actors.
 pub fn earn_profile_xp(
     world: &mut World,
     actor_id: &str,

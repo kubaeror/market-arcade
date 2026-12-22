@@ -1,7 +1,7 @@
 //! Bounded automatic provenance activation for existing and newly minted
 //! instances.
 //!
-//! Strategy (documented in `docs/API.md` and the Task 6 report):
+//! Strategy (documented in `docs/API.md`):
 //! 1. Newly minted provenance-candidate instances are queued in a bounded
 //!    FIFO (`VaultState.provenance_pending`, cap
 //!    `MAX_PROVENANCE_PENDING_QUEUE = 2048`, dropped-oldest overflow). Each

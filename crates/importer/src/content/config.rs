@@ -381,8 +381,8 @@ pub struct ArmoryRules {
     pub offer_cost_credits_range: Vec<u8>,
     pub offer_profile_limit_range: Vec<u8>,
     pub redeem_lock_ms: u64,
-    /// Daily XP caps per event type (Task 8 extension: XP earned after pass
-    /// activation is credited in parallel with bounded daily caps).
+    /// Daily XP caps per event type (XP earned after pass activation is
+    /// credited in parallel with bounded daily caps).
     pub xp_event_caps_per_day: BTreeMap<String, u64>,
     /// Per-offer redemption limit for non-profile actors/bots per rotation.
     pub bot_redemption_limit_per_offer: u8,
@@ -506,7 +506,7 @@ pub struct RiskCaps {
     pub liquidation_net_worth_hysteresis_bps: u64,
 }
 
-/// Crafting and unique pricing anchors (Task 6).
+/// Crafting and unique pricing anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CraftingRules {

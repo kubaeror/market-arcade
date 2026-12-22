@@ -150,7 +150,7 @@ impl World {
     }
 
     /// Deterministic index-regime classifier used by the event director and
-    /// newsroom before Task 11 owns the full regime state.
+    /// newsroom.
     #[must_use]
     pub fn market_regime_label(&self) -> &'static str {
         let summary = self.market_index_summary(self.world_time_ms);

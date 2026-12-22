@@ -1,4 +1,4 @@
-//! Analyst Desk routes: per-SKU consensus and daily sentiment poll (Task 9).
+//! Analyst Desk routes: per-SKU consensus and daily sentiment poll.
 
 use std::collections::BTreeMap;
 

@@ -35,7 +35,7 @@ impl crate::world::World {
         self.fulfill_wanted_ad_as(profile_id, ad_id, request, now_ms)
     }
 
-    /// Fulfills a Wanted ad from any actor's inventory (Task 11 bot hook).
+    /// Fulfills a Wanted ad from any actor's inventory (bot hook).
     /// Runs transactionally on a clone; any failure leaves state unchanged.
     ///
     /// # Errors
@@ -424,7 +424,8 @@ impl crate::world::World {
         })
     }
 
-    /// Deterministic bot fulfillment hook (Task 11 calls): picks matching
+    /// Deterministic bot fulfillment hook (called by the simulation pipeline):
+    /// picks matching
     /// inventory from `actor_id` and fulfills the ad automatically.
     ///
     /// # Errors

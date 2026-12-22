@@ -1,6 +1,5 @@
-//! Typed config sections for Task 10 special systems: Credit/Lombard and
-//! Predictions. Every field has a serde default matching the committed
-//! `data/content/config.json`.
+//! Typed config sections for Credit/Lombard and Predictions. Every field has a
+//! serde default matching the committed `data/content/config.json`.
 
 use std::collections::BTreeMap;
 

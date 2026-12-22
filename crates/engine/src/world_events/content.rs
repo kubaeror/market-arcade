@@ -1,4 +1,4 @@
-//! Typed views over the committed Task 3 content files (`events.json` and
+//! Typed views over the committed content files (`events.json` and
 //! `firms.json`) used by the world director, newsroom, rivals, analyst desk
 //! and leagues. Unknown fields are ignored; every collection has a serde
 //! default so legacy snapshots hydrate cleanly.

@@ -254,7 +254,8 @@ impl World {
 }
 
 impl World {
-    /// Generates a deterministic morning summary suitable for tests/Task 11.
+    /// Generates a deterministic morning summary (helper for tests and daily
+    /// newsroom generation).
     pub fn ensure_daily_headline_for_test(&mut self, now_ms: i64) {
         self.on_day_boundary(now_ms);
     }

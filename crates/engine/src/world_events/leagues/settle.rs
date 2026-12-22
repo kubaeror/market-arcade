@@ -133,8 +133,8 @@ impl World {
     }
 
     /// Settlement with optional explicit net-worth/external-inflow maps. Used
-    /// by Task 11 (and R4 tests) to pass credit-aware values while the default
-    /// path uses `profile.net_worth_cents()` / `external_inflow_cents`.
+    /// by credit-aware callers and R4 tests while the default path uses
+    /// `profile.net_worth_cents()` / `external_inflow_cents`.
     #[allow(clippy::too_many_lines)]
     pub fn league_settle_week_with_values(
         &mut self,

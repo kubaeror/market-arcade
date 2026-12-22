@@ -1,4 +1,4 @@
-//! World calendar and macro-policy read routes (Task 9).
+//! World calendar and macro-policy read routes.
 
 use axum::Json;
 use axum::Router;

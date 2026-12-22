@@ -90,7 +90,7 @@ pub struct MarketItemSummary {
     pub sparkline: Vec<i64>,
     /// Best ask discount versus reference in bps (positive = cheaper).
     pub discount_vs_reference_bps: Option<i64>,
-    /// Demand meta placeholder (Task 6 fills this; currently `null`).
+    /// Live demand meta indicator populated by the vault meta tick.
     pub demand: Value,
     /// Representative cheapest-ask instance float in micro-units, if any.
     pub preview_float_micro: Option<i64>,
@@ -168,7 +168,7 @@ pub struct MarketItemDetail {
     pub recent_trades: Vec<TapeEntry>,
     /// Full quote/statistics block.
     pub stats: MarketQuote,
-    /// Analyst 7-day consensus snapshot (Task 9), if available.
+    /// Analyst 7-day consensus snapshot, if available.
     pub consensus: Option<engine::world_events::ConsensusSnapshot>,
     /// World revision.
     pub revision: u64,

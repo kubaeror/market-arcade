@@ -61,7 +61,7 @@ pub struct ContactDefinition {
     /// Numeric perk parameters keyed by perk name and parameter name.
     #[serde(default)]
     pub perk_params: BTreeMap<String, BTreeMap<String, i64>>,
-    /// Full perk definitions ordered by trust level (Task 8).
+    /// Full perk definitions ordered by trust level.
     #[serde(default)]
     pub perks: Vec<ContactPerkDefinition>,
     /// Unlock conditions from `contacts.json` (`any_of` semantics).

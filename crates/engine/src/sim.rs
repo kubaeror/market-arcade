@@ -1,24 +1,18 @@
 //! Simulation tick hook.
 //!
-//! Task 4 advances virtual time and records how many tick boundaries were
-//! crossed; Task 5 processes the deterministic market tick hooks for each
-//! crossed boundary (valuation drift/mean reversion, MIB collection). Task 6
-//! wires `World::on_vault_tick` before `on_market_tick`: it updates meta
-//! popularity/demand, intake states, promos, house recap and quota pruning,
-//! reading pending MIB without draining it; `on_market_tick` then drains the
-//! buffer and applies price shocks. Task 9 wires the world events tick after
-//! the Market collector and before progression: it drives the event director,
-//! macro modifiers, newsroom/Gazette/wires, rivals, analyst desk and league
-//! boundaries, and keeps active world event kinds synchronized (R10). Task 11
-//! replaces [`advance_ticks`] with the full pipeline (events, bots, matching,
-//! MIB subscribers, progression) and keeps the hooks in this fixed order:
-//! `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
-//! `on_world_events_tick` → `on_progression_tick` (progression always LAST).
+//! [`advance_ticks`] advances virtual time and records how many tick
+//! boundaries were crossed. Each crossed boundary runs the deterministic
+//! pipeline in a fixed order: schedule boundaries (week before day), venues
+//! (expiries, Quiet Desk, lots), bot actions, VAULT730 meta/intake/promos/
+//! house, credit, market (MIB collector/FVM), world events (director, macro,
+//! newsroom/Gazette/wires, rivals, analyst, leagues), predictions, regime/
+//! index/whale, watchlist alerts, bot maintenance, office cleanup and
+//! progression LAST.
 //!
-//! The stub contract from Task 4 is preserved: `world.world_time_ms` has
-//! already been advanced to the end of the batch when this function runs.
-//! Both hooks are pure and idempotent per tick index, so repeated calls for
-//! the same tick boundary never double-apply state.
+//! `world.world_time_ms` has already been advanced to the end of the batch
+//! when [`advance_ticks`] runs. Every hook is pure and idempotent per tick
+//! index, so repeated calls for the same tick boundary never double-apply
+//! state.
 
 pub mod bots;
 pub mod catchup;
@@ -50,7 +44,7 @@ pub struct SimDelta {
     pub revision: u64,
 }
 
-/// Runs schedule boundaries (week before day, matching Task 9 ordering)
+/// Runs schedule boundaries (week before day, matching event ordering)
 /// before bot/venue action and valuation steps.
 fn run_boundaries(world: &mut World, tick_end_ms: i64) {
     let week = week_index(tick_end_ms);
@@ -95,10 +89,10 @@ pub fn run_one_tick(world: &mut World, tick_index: u64) {
 
 /// Advances `ticks` consecutive game ticks on `world` using `context`.
 ///
-/// The batch end `world.world_time_ms` is set by the caller (Task 4 clock
-/// contract); inside each tick `world.world_time_ms` is temporarily set to
-/// the tick boundary timestamp so every hook/print observes exact tick time,
-/// then restored to the batch end after the loop.
+/// The batch end `world.world_time_ms` is set by the caller; inside each tick
+/// `world.world_time_ms` is temporarily set to the tick boundary timestamp so
+/// every hook/print observes exact tick time, then restored to the batch end
+/// after the loop.
 pub fn advance_ticks_with_context(
     world: &mut World,
     ticks: u64,

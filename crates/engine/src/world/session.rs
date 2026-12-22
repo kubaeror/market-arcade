@@ -239,9 +239,8 @@ impl World {
         }
     }
 
-    /// Advances virtual time by `ticks` ticks through the simulation hook.
-    ///
-    /// This is the entry point Task 11 replaces with the real tick pipeline.
+    /// Advances virtual time by `ticks` ticks through the deterministic
+    /// simulation pipeline.
     pub fn advance_ticks(&mut self, ticks: u64) -> TickSummary {
         if ticks == 0 {
             return self.summary(0, 0);

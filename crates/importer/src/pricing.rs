@@ -1,8 +1,8 @@
 //! Deterministic heuristic seed prices, liquidity tiers, and provenance classes.
 //!
 //! All math is integer-only (cents, basis points, FNV-1a hashes). These seeds
-//! are placeholders for future snapshot prices and are documented in
-//! `docs/CATALOG.md`.
+//! are deterministic heuristics documented in `docs/CATALOG.md` (not live
+//! snapshot prices).
 
 use crate::model::BPS_DENOMINATOR;
 

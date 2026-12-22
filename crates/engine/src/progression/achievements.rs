@@ -106,8 +106,8 @@ pub fn evaluate_achievements(world: &mut World, profile_id: &str, now_ms: i64) {
 }
 
 impl World {
-    /// Public award hook for Task 9/10 systems (league champion, Vault Awards,
-    /// rival challenges, certificates, cycle calls). Idempotent.
+    /// Public award hook for league, Vault Awards, rival challenge, certificate
+    /// and cycle systems (idempotent).
     pub fn award_title(&mut self, profile_id: &str, title_id: &str, now_ms: i64) -> bool {
         if self.profile(profile_id).is_none() {
             return false;

@@ -97,7 +97,7 @@ impl World {
         }
     }
 
-    /// Drains pending bot triggers for Task 11 (bounded FIFO).
+    /// Drains pending bot triggers (bounded FIFO).
     pub fn drain_bot_triggers(&mut self) -> Vec<BotTrigger> {
         let mut triggers = std::mem::take(&mut self.world_events.pending_bot_triggers);
         if triggers.len() > MAX_BOT_TRIGGERS {
@@ -142,7 +142,7 @@ impl World {
         self.sync_active_event_kinds(now);
     }
 
-    /// Alias exposed for Task 11 tick orchestrator.
+    /// Alias for the tick orchestrator.
     pub fn on_tick(&mut self, tick_end_ms: i64) {
         self.on_world_events_tick(tick_end_ms);
     }
@@ -189,7 +189,7 @@ impl World {
         self.sync_active_event_kinds(now_ms);
     }
 
-    /// Runs the events tick hook from top-level Task 11 style.
+    /// Runs the events tick hook (alias for [`Self::on_world_events_tick`]).
     pub fn world_events_tick(&mut self, tick_end_ms: i64) {
         self.on_world_events_tick(tick_end_ms);
     }
@@ -206,7 +206,7 @@ impl World {
         &self.world_events
     }
 
-    /// Returns all macro/policy modifiers as a map for Task 11 / server reads.
+    /// Returns all macro/policy modifiers as a map for server reads and bots.
     #[must_use]
     pub fn macro_modifiers(&self) -> BTreeMap<String, i64> {
         let state = &self.world_events.macro_state;

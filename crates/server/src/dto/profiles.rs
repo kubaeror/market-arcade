@@ -30,7 +30,7 @@ pub struct ProfileSummary {
     pub created_at_ms: i64,
     /// Real UTC timestamp of the last session start/end.
     pub last_played_at_ms: Option<i64>,
-    /// Basic net worth (wallets + escrow + placeholder inventory − debt).
+    /// Basic net worth (wallets + escrow + inventory FVM + prediction value − debt).
     pub net_worth_cents: i64,
 }
 

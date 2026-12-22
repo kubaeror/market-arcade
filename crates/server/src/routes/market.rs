@@ -1,4 +1,4 @@
-//! Task 5 Market routes: catalog/items reads, order-book/candles/trades,
+//! Market routes: catalog/items reads, order-book/candles/trades,
 //! orders, ladders, baskets and the public Global Tape.
 
 mod advanced;

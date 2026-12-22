@@ -1,6 +1,6 @@
 #![allow(clippy::wildcard_imports)]
 
-//! Per-profile SKU watchlist state (Task 6 R8; price alerts arrive in Task 11).
+//! Per-profile SKU watchlist and price-alert state.
 
 use serde::{Deserialize, Serialize};
 

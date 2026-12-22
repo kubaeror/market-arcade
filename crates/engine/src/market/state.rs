@@ -1,5 +1,5 @@
 //! Serializable market state: seeds, per-SKU valuation/candle state, orders,
-//! ladders, iceberg groups and actor cash placeholders.
+//! ladders, iceberg groups and actor cash accounts.
 
 use std::collections::BTreeMap;
 
@@ -74,10 +74,10 @@ pub struct SkuMarketState {
     pub reference_anchor_cents: i64,
     /// Fair Value Mark in cents.
     pub fvm_cents: i64,
-    /// Optional Vault quote hook (Task 6); absent by default.
+    /// Optional Vault quote hook; absent by default.
     #[serde(default)]
     pub vault_quote_cents: Option<i64>,
-    /// Optional attribute premium hook in bps (Task 6 provenance).
+    /// Optional attribute premium hook in bps.
     #[serde(default)]
     pub attribute_premium_bps: i64,
     /// Last trade price in cents.
@@ -170,7 +170,7 @@ pub struct MarketState {
     /// Iceberg groups keyed by id.
     #[serde(default)]
     pub icebergs: BTreeMap<String, Iceberg>,
-    /// Placeholder cash accounts for non-profile bot actors (Task 11 replaces).
+    /// Cash accounts for non-profile bot/venue actors.
     #[serde(default)]
     pub actor_cash: BTreeMap<String, i64>,
     /// Next order serial.

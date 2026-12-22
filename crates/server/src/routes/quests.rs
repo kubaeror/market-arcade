@@ -1,4 +1,4 @@
-//! Task 8 quest, path and journal routes.
+//! Quest, path and journal routes.
 
 use std::collections::BTreeMap;
 

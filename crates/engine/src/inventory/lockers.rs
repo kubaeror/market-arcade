@@ -1,4 +1,4 @@
-//! Personal lockers, stack-safe moves and ordered auto-file rules (Task 6).
+//! Personal lockers, stack-safe moves and ordered auto-file rules.
 
 mod auto_file;
 mod moves;

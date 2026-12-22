@@ -360,7 +360,7 @@ impl EventEffects {
     }
 }
 
-/// Aggregate macro modifiers readable by engine/server and Task 11 bots.
+/// Aggregate macro modifiers readable by the engine/server and bots.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacroState {
     #[serde(default = "ten_thousand")]

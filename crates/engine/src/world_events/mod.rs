@@ -1,11 +1,11 @@
 //! World systems: coupled world calendar and event director, macro policies,
 //! newsroom/Gazette/wires, rivals, analyst desk and trader leagues.
 //!
-//! Tick hook ordering contract for Task 11 lives in `sim::advance_ticks`:
+//! Tick hook ordering contract lives in `sim::advance_ticks`:
 //! `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
 //! `on_world_events_tick` → `on_progression_tick` (progression always last).
 //! `on_world_events_tick` is pure, deterministic and idempotent per tick
-//! index; it also drives day/week boundary hooks. Tests and Task 11 may call
+//! index; it also drives day/week boundary hooks. Tests and bot hooks may call
 //! [`World::on_tick`], [`World::on_day_boundary`] and
 //! [`World::on_week_boundary`] directly; each boundary is idempotent.
 
@@ -40,17 +40,17 @@ pub use state::{
 
 use crate::world::World;
 
-/// Task 11 tick hook entry point (delegates to `World::on_tick`).
+/// Tick hook entry point (delegates to `World::on_tick`).
 pub fn on_tick(world: &mut World, tick_end_ms: i64) {
     world.on_world_events_tick(tick_end_ms);
 }
 
-/// Task 11 day boundary entry point (idempotent per game day).
+/// Day boundary entry point (idempotent per game day).
 pub fn on_day_boundary(world: &mut World, now_ms: i64) {
     world.on_day_boundary(now_ms);
 }
 
-/// Task 11 week boundary entry point (idempotent per game week).
+/// Week boundary entry point (idempotent per game week).
 pub fn on_week_boundary(world: &mut World, now_ms: i64) {
     world.on_week_boundary(now_ms);
 }

@@ -58,7 +58,7 @@ impl crate::world::World {
     }
 
     /// Credits the Trade Desk Book loop back from its working cash (used by
-    /// Task 7 settlement hooks); never goes negative.
+    /// venue settlement hooks); never goes negative.
     pub fn trade_desk_credit(&mut self, amount_cents: i64) {
         let amount = amount_cents.max(0);
         self.vault.house.trade_desk.cash_cents = self

@@ -119,7 +119,7 @@ pub struct InstanceProvenance {
     /// At most one curator certificate.
     #[serde(default)]
     pub certificate: Option<Certificate>,
-    /// Featured in Gazette/Newsroom (future Task 9 hook).
+    /// Featured in Gazette/Newsroom (set by the featured-items hook).
     #[serde(default)]
     pub featured: bool,
     /// Append-only public timeline.

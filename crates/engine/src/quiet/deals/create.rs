@@ -187,7 +187,7 @@ impl crate::world::World {
         }
     }
 
-    /// Creates a counterparty-initiated Quiet offer for Task 11 hooks. The
+    /// Creates a counterparty-initiated Quiet offer for bot/event hooks. The
     /// profile can accept, decline or counter it.
     ///
     /// # Errors

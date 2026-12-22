@@ -1,4 +1,4 @@
-//! Market and valuation configuration sections (Task 5).
+//! Market and valuation configuration sections.
 
 use std::collections::BTreeMap;
 

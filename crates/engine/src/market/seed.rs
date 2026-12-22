@@ -1,5 +1,9 @@
-//! Optional deterministic dev/test liquidity helper (Task 11 bots replace
-//! this with the full market-maker ecosystem). Not called at world init.
+//! Optional deterministic dev/test liquidity helper. Not called at world init.
+//!
+//! Seeds resting bids/asks around the reference for the first `sku_count`
+//! SKUs (liquid tiers first, then SKU id) from one seed-maker bot actor
+//! (`bot:seed_maker`). Use for manual API/UI flows; production bots are seeded
+//! by the simulation pipeline.
 
 use crate::error::WorldError;
 use crate::market::OrderSide;
@@ -7,11 +11,11 @@ use crate::market::requests::OrderRequest;
 
 impl crate::world::World {
     /// Seeds a small resting bid/ask around the reference price for the first
-    /// `sku_count` SKUs (liquid tiers first, then SKU id) from one placeholder
+    /// `sku_count` SKUs (liquid tiers first, then SKU id) from one seed-maker
     /// bot actor (`bot:seed_maker`). Returns the number of SKUs seeded.
     ///
-    /// This is a development/test helper for UI and manual API flows before
-    /// the Task 11 bots exist; it does not run automatically.
+    /// This is a development/test helper for UI and manual API flows; it does
+    /// not run automatically.
     ///
     /// # Errors
     ///

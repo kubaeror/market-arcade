@@ -117,10 +117,10 @@ pub struct WorldRules {
     /// Bot ecosystem capital tiers and counts.
     #[serde(default)]
     pub bots: BotsConfig,
-    /// Credit / Inventory Lombard anchors (Task 10).
+    /// Credit / Inventory Lombard anchors.
     #[serde(default)]
     pub credit: CreditConfig,
-    /// Prediction market anchors (Task 10).
+    /// Prediction market anchors.
     #[serde(default)]
     pub predictions: PredictionsConfig,
 }
@@ -233,7 +233,8 @@ pub struct ActiveSession {
     pub last_heartbeat_ms: i64,
     /// Current online speed multiplier.
     pub speed: u64,
-    /// Catch-up placeholder flag (Task 11 fills real catch-up).
+    /// Catch-up flag: true while this session has deferred offline catch-up
+    /// running.
     #[serde(default)]
     pub catching_up: bool,
     /// Profile actions recorded during this session.

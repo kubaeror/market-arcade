@@ -1,4 +1,4 @@
-//! Task 7 Lot House routes: unified lots, bundle lots, consignment auctions,
+//! Lot House routes: unified lots, bundle lots, consignment auctions,
 //! liquidation reads/bids/buy-now, watchers, My lots/bids and operator cancel.
 
 use std::collections::BTreeMap;

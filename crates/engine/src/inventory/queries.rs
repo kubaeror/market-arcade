@@ -1,5 +1,5 @@
 //! Server-side inventory valuation views: cost basis, FVM, P&L per instance
-//! and stack, plus locker overview summaries (Task 6).
+//! and stack, plus locker overview summaries.
 
 use std::collections::BTreeMap;
 

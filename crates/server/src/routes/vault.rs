@@ -1,4 +1,4 @@
-//! Task 6 VAULT730 route registration. Read handlers live in `read`, trade
+//! VAULT730 route registration. Read handlers live in `read`, trade
 //! (checkout/buyback) handlers in `trade`.
 
 mod campaigns;

@@ -293,7 +293,7 @@ impl QuietLeakTier {
     }
 }
 
-/// Quiet leak record consumed by Task 9 newsroom and tests.
+/// Quiet leak record consumed by the newsroom/wires and tests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuietLeak {
     /// Leak id (`qleak_000001`).
@@ -408,7 +408,7 @@ pub struct QuietState {
     /// Daily depth usage keyed `profile|counterparty|sku|day`.
     #[serde(default)]
     pub depth_usage: BTreeMap<String, u64>,
-    /// Leak records (for Task 9 newsroom).
+    /// Leak records (consumed by the newsroom/wires).
     #[serde(default)]
     pub leaks: Vec<QuietLeak>,
     /// Next leak serial.

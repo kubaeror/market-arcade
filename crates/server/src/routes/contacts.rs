@@ -1,4 +1,4 @@
-//! Task 8 contact routes: directory, trust/perk detail, inbox messages.
+//! Contact routes: directory, trust/perk detail, inbox messages.
 
 use std::collections::BTreeMap;
 

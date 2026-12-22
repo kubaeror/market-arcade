@@ -1,4 +1,4 @@
-//! Bot-initiated participation in Task 7 secondary venues (Exchange, OTC,
+//! Bot-initiated participation in secondary venues (Exchange, OTC,
 //! Quiet Desk, Bundle/Collector/Liquidation lots) and Collector Circle
 //! curation. Every action runs through the real engine operations with finite
 //! venue accounts, budgets, locks, fees and limits.

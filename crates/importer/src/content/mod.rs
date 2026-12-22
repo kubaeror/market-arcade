@@ -99,7 +99,7 @@ pub const VENUES: [&str; 10] = [
     "liquidation",
 ];
 
-/// Scheduled world-event kinds (Task 9 consumes these fixed kinds).
+/// Scheduled world-event kinds (fixed director vocabulary).
 pub const WORLD_EVENT_KINDS: [&str; 5] = [
     "weekly_reset",
     "armory_rotation",
@@ -108,7 +108,7 @@ pub const WORLD_EVENT_KINDS: [&str; 5] = [
     "day_cycle",
 ];
 
-/// Flash event kinds (Task 9 consumes these fixed kinds).
+/// Flash event kinds (fixed director vocabulary).
 pub const FLASH_EVENT_KINDS: [&str; 19] = [
     "streamer_hype",
     "vault_clearance_sale",
@@ -131,7 +131,7 @@ pub const FLASH_EVENT_KINDS: [&str; 19] = [
     "vault_flash_sale",
 ];
 
-/// Macro event kinds (Task 9 consumes these fixed kinds).
+/// Macro event kinds (fixed director vocabulary).
 pub const MACRO_EVENT_KINDS: [&str; 6] = [
     "seasonal_demand_surge",
     "sale_influx",

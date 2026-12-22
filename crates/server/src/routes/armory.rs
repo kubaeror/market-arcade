@@ -1,4 +1,4 @@
-//! Task 8 Armory routes: rotation, status, offers, passes, challenges,
+//! Armory routes: rotation, status, offers, passes, challenges,
 //! history, pass purchase and offer redemption.
 
 use axum::Json;

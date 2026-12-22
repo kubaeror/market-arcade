@@ -1,4 +1,4 @@
-//! Watchlist HTTP handlers (profile watchlist state; alerts are Task 11).
+//! Watchlist HTTP handlers (profile watchlist and price-alert state).
 
 use axum::Json;
 use axum::extract::{Path, State};

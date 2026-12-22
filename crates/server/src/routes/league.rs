@@ -1,4 +1,4 @@
-//! Trader league, leaderboard and season routes (Task 9).
+//! Trader league, leaderboard and season routes.
 
 use std::collections::BTreeMap;
 

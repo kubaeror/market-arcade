@@ -1,4 +1,4 @@
-//! Task 6 inventory routes: registration plus shared locker DTO helpers.
+//! Inventory routes: registration plus shared locker DTO helpers.
 
 mod list;
 mod tools;

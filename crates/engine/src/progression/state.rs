@@ -33,8 +33,8 @@ pub struct ProgressionState {
     /// World-level Armory state (rotation tracking / history).
     #[serde(default)]
     pub armory: ArmoryWorldState,
-    /// Currently active world/flash/macro event kinds (populated by Task 9
-    /// event director; empty by default). Used by quest `event_kinds` filters.
+    /// Currently active world/flash/macro event kinds (populated by the event
+    /// director; empty by default). Used by quest `event_kinds` filters.
     #[serde(default)]
     pub active_event_kinds: Vec<String>,
     /// Armory wallet/pass state for non-profile actors (bots/venues), keyed

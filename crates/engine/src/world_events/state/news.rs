@@ -99,7 +99,7 @@ pub struct NewsCursors {
     pub processed_lot_ids: Vec<String>,
 }
 
-/// Hook record for Task 11 bots triggered by events (bankruptcy waves, etc.).
+/// Hook record for simulation bots triggered by events (bankruptcy waves, etc.).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotTrigger {
     pub id: u64,
@@ -319,7 +319,7 @@ pub struct KnownEventView {
     pub related_skus: Vec<String>,
 }
 
-/// Input accepted from Task 11 for a weekly firm report.
+/// Input for a weekly firm report submitted by bots or tests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FirmReportInput {
     pub firm_id: String,
@@ -362,7 +362,7 @@ pub struct FirmReportRecord {
     pub submitted_at_ms: i64,
 }
 
-/// Task 11 hook: explicit weekly bot result provided for league settlement.
+/// Bot hook: explicit weekly bot result provided for league settlement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct LeagueBotWeekResult {
     pub firm_id: String,

@@ -193,7 +193,7 @@ impl World {
             Some(u64::try_from(state.trade_lock_multiplier_bps.max(0)).unwrap_or(10_000));
     }
 
-    /// Synchronises the Task 8 active-world-event-kinds hook (R10).
+    /// Synchronises the active-world-event-kinds hook (R10).
     pub fn sync_active_event_kinds(&mut self, now_ms: i64) {
         let kinds = self.current_active_event_kinds(now_ms);
         self.set_active_event_kinds(&kinds);

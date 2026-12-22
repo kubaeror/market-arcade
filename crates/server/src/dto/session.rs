@@ -19,7 +19,7 @@ pub struct SessionInfo {
     pub started_at_ms: i64,
     /// Real UTC last heartbeat timestamp in milliseconds.
     pub last_heartbeat_ms: i64,
-    /// Placeholder catch-up flag (Task 11 fills real catch-up).
+    /// Whether deferred offline catch-up is running for this session.
     pub catching_up: bool,
     /// Profile actions recorded during this session.
     #[serde(default)]
