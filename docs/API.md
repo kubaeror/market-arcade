@@ -1229,8 +1229,10 @@ are set, the profile leaves the public picker/ranking/leaderboard and the
 display name becomes reusable. Bounded history (profile journal, bounded world
 ledger tail, public tape) stays under the stable id until optional purge. A
 second retire returns `409 profile_already_retired` without mutating state.
-Broadcasts a `session` event when the active session ended, otherwise a
-`revision` event.
+If the ended session was in deferred catch-up, the real-clock anchor is rebased
+by the unprocessed interval so the next session processes the remaining ticks
+exactly once; stale catch-up progress is cleared. Broadcasts a `session` event
+when the active session ended, otherwise a `revision` event.
 
 **200 OK**
 
@@ -1261,7 +1263,8 @@ rival challenge); non-quiesced candidates are skipped and remain listed.
 Removes the profile row plus per-profile state (owned inventory, progression,
 office/guestbook authorship, credit account, trade journal, offline report,
 league/rival records, Quiet history/exposure/depth, owned/historical lot/ads,
-profile ledger tail and MIB signals). Active profiles are never removed.
+profile ledger tail, idempotency cache entries and MIB signals). Active
+profiles are never removed.
 Global bounded market histories (Global Tape, per-SKU recent trades and
 other profiles' ledger tail) remain by design. Active `profile_upper_half`
 subject markets keep their `params.profile_id` reference so a purged profile

@@ -73,10 +73,33 @@ impl World {
             .cloned()
         {
             if active.catching_up {
-                // Abort deferred catch-up for the retired profile instead of
-                // layering online ticks on top of the chunked target; the
-                // clock anchor stays at the deferred start so a later session
-                // still catches up remaining offline time.
+                // Preserve every unprocessed deferred-catch-up tick for the
+                // next session. The deferred session advanced `world_time_ms`
+                // only through processed chunks while `last_clock_real_ms`
+                // stayed at the original select timestamp; rebasing the real
+                // clock anchor backward by the remaining game interval (at
+                // the offline catch-up speed) makes the next session process
+                // exactly the remaining ticks plus any later elapsed time,
+                // with no double-processing and no synchronous catch-up loop
+                // on the retire request.
+                if let Some(progress) = self
+                    .catchup_progress
+                    .as_ref()
+                    .filter(|progress| progress.profile_id == profile_id)
+                    .cloned()
+                {
+                    let remaining_game_ms = progress
+                        .target_world_time_ms
+                        .saturating_sub(self.world_time_ms)
+                        .max(0);
+                    if remaining_game_ms > 0 {
+                        let offline_speed =
+                            i64::try_from(self.rules.offline_catchup_speed.max(1)).unwrap_or(1);
+                        let remaining_real_ms = remaining_game_ms / offline_speed;
+                        self.last_clock_real_ms =
+                            self.last_clock_real_ms.saturating_sub(remaining_real_ms);
+                    }
+                }
                 self.catchup_progress = None;
                 self.end_active_session(now_ms);
             } else {
@@ -758,8 +781,11 @@ impl World {
             .tape
             .retain(|entry| entry.actor_id != profile_id);
 
-        // Profile ledger tail and MIB signals for the removed profile.
+        // Profile ledger tail, idempotency cache and MIB signals.
         self.ledger.retain(|entry| entry.profile_id != profile_id);
+        self.idempotency
+            .entries
+            .retain(|_, entry| entry.profile_id != profile_id);
         self.mib
             .pending
             .retain(|signal| !mib_signal_references_profile(signal, profile_id));

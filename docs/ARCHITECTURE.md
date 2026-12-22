@@ -109,7 +109,12 @@ deterministic oldest-first batches. Each candidate is re-cleaned and skipped
 if any open reference remains; purge removes the profile row and all
 per-profile state (owned inventory, progression, office/guestbook rows, credit
 account, trade journal, offline report, league/rival/Quiet records, profile
-ledger tail and MIB signals) while active/current profiles are never touched.
+ledger tail, idempotency cache entries and MIB signals) while active/current
+profiles are never touched. Retiring a profile whose active session is in
+deferred catch-up preserves the unprocessed game interval by rebasing the
+real-clock anchor backward before ending the session, so the next session
+processes exactly the remaining deferred ticks (once) plus later elapsed time;
+`catchup_progress` and active-session state are cleared.
 The default retention window is
 `DEFAULT_RETIRED_PROFILE_RETENTION_MS` = 30 days; operator requests may pass
 an explicit `before_ms`/`limit` (max 500) or explicit retired `profile_ids`

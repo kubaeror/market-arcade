@@ -10,6 +10,7 @@ use engine::WorldError;
 use engine::codes::NewCode;
 use engine::credit::CreditBorrowRequest;
 use engine::exchange::{ExchangeOfferRequest, OfferStatus};
+use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
 use engine::market::requests::{LadderRequest, OrderRequest};
 use engine::market::state::{IcebergStatus, OrderStatus};
@@ -22,6 +23,7 @@ use engine::trade_journal::TradeJournalNoteRequest;
 use engine::venues::StackLine;
 use engine::wanted::{WantedAdRequest, WantedCriteria, WantedStatus};
 use engine::world::{DEFAULT_RETIRED_PROFILE_RETENTION_MS, World};
+use serde_json::json;
 
 const T0: i64 = 1_700_006_400_000;
 const DAY: i64 = 86_400_000;
@@ -677,6 +679,34 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
         .quiet
         .depth_usage
         .insert(format!("{gone}|qc_1|{stack_sku}|0"), 1);
+    let gone_idem_key = IdempotencyState::map_key(&gone, "market.order.create", "gone-key");
+    world.idempotency.insert(
+        gone_idem_key.clone(),
+        IdempotencyEntry {
+            profile_id: gone.clone(),
+            scope: "market.order.create".to_string(),
+            request_hash: 1,
+            status: 200,
+            response: json!({ "profile": gone }),
+            revision: 1,
+            world_time_ms: T0,
+            created_at_ms: T0,
+        },
+    );
+    let bob_idem_key = IdempotencyState::map_key(&bob, "market.order.create", "bob-key");
+    world.idempotency.insert(
+        bob_idem_key.clone(),
+        IdempotencyEntry {
+            profile_id: bob.clone(),
+            scope: "market.order.create".to_string(),
+            request_hash: 2,
+            status: 200,
+            response: json!({ "ok": true }),
+            revision: 1,
+            world_time_ms: T0,
+            created_at_ms: T0 + 1,
+        },
+    );
     let retired_at = T0 + 1_000;
     world.retire_profile(&gone, retired_at).expect("retire");
     // Active Bob state must remain untouched.
@@ -725,6 +755,15 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
     let code_after = &world.codes["GONE-CODE"];
     assert_eq!(code_after.redemptions, 1);
     assert!(code_after.redeemed_by.is_empty());
+    assert!(!world.idempotency.entries.contains_key(&gone_idem_key));
+    assert!(
+        world
+            .idempotency
+            .entries
+            .values()
+            .all(|entry| entry.profile_id != gone)
+    );
+    assert!(world.idempotency.entries.contains_key(&bob_idem_key));
     assert!(world.mib.pending.iter().chain(&world.mib.collected).all(|signal| {
         !matches!(signal, MibSignal::ReputationSignal { profile_id: Some(id), .. } if id == &gone)
     }));
@@ -915,25 +954,56 @@ fn retire_underfunded_credit_books_bounded_bad_debt_and_releases_collateral() {
 }
 
 #[test]
-fn retire_during_deferred_catchup_clears_progress_and_ends_session() {
-    let (mut world, alice, _bob) = setup();
+fn retire_mid_deferred_catchup_preserves_remaining_ticks_exactly_once() {
+    let (mut world, alice, bob) = setup();
+    let select_at = T0 + DAY;
     let (start, _) = world
-        .select_session_deferred(&alice, false, T0 + DAY)
+        .select_session_deferred(&alice, false, select_at)
         .expect("deferred catchup");
     assert!(start.session.catching_up);
-    assert!(world.catchup_progress.is_some());
-    // Advance one partial chunk; progress still exists.
-    let _ = world.advance_catchup_step(1);
-    assert!(world.catchup_progress.is_some());
-    let world_time_before = world.world_time_ms;
-    let retired = world
-        .retire_profile(&alice, T0 + DAY + 1_000)
-        .expect("retire");
+    let progress_before = world.catchup_progress.clone().expect("progress");
+    assert_eq!(progress_before.target_world_time_ms, T0 + DAY);
+    // Process only one chunk tick before retirement.
+    let step = world.advance_catchup_step(1);
+    assert_eq!(step.processed_ticks, 1);
+    assert!(!step.done);
+    let world_time_after_one = world.world_time_ms;
+    let ticks_after_one = world.ticks_processed;
+    assert_eq!(ticks_after_one, 1);
+    let retire_at = select_at + 1_000;
+    let retired = world.retire_profile(&alice, retire_at).expect("retire");
     assert!(retired.retired);
     assert!(world.catchup_progress.is_none());
     assert!(world.active_session.is_none());
     assert_eq!(world.speed, 1);
-    assert_eq!(world.world_time_ms, world_time_before);
+    assert_eq!(world.world_time_ms, world_time_after_one);
+    assert_eq!(world.ticks_processed, 1);
+    // The real-clock anchor is rebased so the next session catches up the
+    // remaining original deferred interval plus later elapsed time.
+    let remaining_game = progress_before.target_world_time_ms - world_time_after_one;
+    assert_eq!(world.last_clock_real_ms, select_at - remaining_game);
+
+    let next_select_at = select_at + 5_000;
+    let (next_start, _) = world
+        .select_session_deferred(&bob, false, next_select_at)
+        .expect("bob session after retire");
+    assert!(next_start.session.catching_up);
+    let progress_next = world.catchup_progress.clone().expect("bob progress");
+    assert_eq!(progress_next.profile_id, bob);
+    assert_eq!(progress_next.target_world_time_ms, T0 + DAY + 5_000);
+    let remaining_ticks = progress_next.total_ticks;
+    assert_eq!(remaining_ticks, 287);
+    let _report = world
+        .run_full_deferred_catchup(10, next_select_at)
+        .expect("bob report");
+    assert_eq!(world.world_time_ms, T0 + DAY + 5_000);
+    assert_eq!(world.ticks_processed, 1 + remaining_ticks);
+    assert!(world.catchup_progress.is_none());
+    let active = world.active_session.as_ref().expect("bob active");
+    assert_eq!(active.profile_id, bob);
+    assert!(!active.catching_up);
+    assert_eq!(world.speed, 1);
+    assert!(world.profile(&alice).expect("alice").retired);
     assert!(!world.profile_has_open_references(&alice));
 }
 
