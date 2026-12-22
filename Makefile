@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web test check e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -19,13 +19,22 @@ dev-api:
 dev-web:
 	npm --prefix web run dev
 
-# All workspace and frontend tests.
+# Workspace and frontend tests (matches the Rust + web CI jobs except E2E).
 test:
 	cargo test --workspace
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- harness --data-dir data
+	npm --prefix web run typecheck
+	npm --prefix web run lint
 	npm --prefix web test -- --run
+	npm --prefix web run build
+
+# Full local CI parity (fast checks; Playwright E2E stays in `make e2e`).
+check: lint test gen-content-check
+	docker compose config -q
+	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
+		POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
 
 # Playwright E2E against a disposable in-memory API with TEST_HELPERS=1.
 # Requires Chromium once: `cd web && npx playwright install chromium`.
@@ -60,7 +69,7 @@ harness-long:
 perf:
 	cargo test --release -p server --test perf -- --ignored --nocapture
 
-# Format check, clippy with warnings as errors, frontend typecheck + lint.
+# Format check, clippy with warnings as errors, frontend typecheck + lint (warnings fail).
 lint:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
