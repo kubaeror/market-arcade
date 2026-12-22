@@ -385,9 +385,11 @@ The audit run verified the following locally:
 CI/security baseline addendum (2026-12-22, same branch):
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `cargo test --workspace --quiet` pass (one timing-sensitive engine
-  catch-up budget test exceeded its 20 s debug budget under local load, then
-  passed when rerun alone; no code change was involved).
+  and `cargo test --workspace --quiet` pass. One concurrent local run first
+  hit the timing-sensitive engine catch-up budget test (20.57 s vs 20 s debug
+  budget); it passed alone in 7.35 s and a clean full `cargo test --workspace
+  --quiet` rerun passed completely (only the 3 expected ignored tests:
+  PostgreSQL x2, release perf).
 - Local `postgres:18-alpine` container: both ignored tests passed
   (`postgres_roundtrip_conflict_and_clear` and
   `postgres_bootstrap_persists_world_and_restarts`).
