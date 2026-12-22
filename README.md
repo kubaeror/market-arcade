@@ -58,8 +58,10 @@ controller performs the external GitHub push and Coolify deployment at
   read-only allowlisted `/images/*` media, structured error envelopes,
   fail-closed PostgreSQL JSONB snapshot store (explicit
   `ALLOW_MEMORY_STORE=1` dev/E2E in-memory mode only; unreachable configured DB
-  aborts startup), CLI admin helpers (`serve`, `migrate`, `reset`),
-  `/api/health` liveness + `/api/ready` readiness and `/api/bootstrap` data
+  aborts startup; single API writer enforced by a PostgreSQL session advisory
+  lock on a held connection, with guarded CLI `reset`), CLI admin helpers
+  (`serve`, `migrate`, `reset`), `/api/health` liveness + `/api/ready`
+  readiness (including writer-lock health) and `/api/bootstrap` data
   version/count reporting, and non-production `/api/test/*` helpers gated by
   `TEST_HELPERS=1`.
 - Frontend (`web/`): React 19 + TypeScript + Vite + Tailwind v4 storefront and
@@ -158,6 +160,7 @@ cargo run -p server -- migrate [--database-url postgres://...]
 
 # Clear the stored snapshot and initialize a fresh world (PostgreSQL target).
 # Requires --confirm RESET; optional deterministic seed and demo profile.
+# Refuses safely while a live API server holds the writer lock.
 cargo run -p server -- reset --confirm RESET --seed 730 --data-dir data \
   [--demo-profile "Demo Trader" --difficulty standard]
 ```
