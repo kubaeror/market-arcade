@@ -139,8 +139,12 @@ this file with their own route sections.
   `commit_idempotent_mutation`), which holds the commit/save lock, clones the
   world into a trial, applies the engine operation to the trial, serializes
   and writes the snapshot to the store, and only then swaps the trial into the
-  in-memory world. If snapshot serialization or `WorldStore::save` fails, the
-  trial is discarded: balances, inventory, escrow, orders, profiles,
+  in-memory world. Operator profile retire uses `commit_mutation`; operator
+  profile purge uses `commit_mutation_if` so a true no-op (no purge and no
+  cleanup revision change) skips serialization while any cleanup/purge
+  mutation persists atomically, and a failed save rolls the purge back.
+  If snapshot serialization or `WorldStore::save` fails, the trial is
+  discarded: balances, inventory, escrow, orders, profiles,
   votes/tape, revision and tick state remain identical to the pre-request
   snapshot, the response is the structured `500 internal_error`, and
   `GET /api/ready` reports `503` with `persistence: "failed"` until a later
@@ -1259,15 +1263,26 @@ office/guestbook authorship, credit account, trade journal, offline report,
 league/rival records, Quiet history/exposure/depth, owned/historical lot/ads,
 profile ledger tail and MIB signals). Active profiles are never removed.
 Global bounded market histories (Global Tape, per-SKU recent trades and
-other profiles' ledger tail) remain by design.
+other profiles' ledger tail) remain by design. Active `profile_upper_half`
+subject markets keep their `params.profile_id` reference so a purged profile
+resolves `NO` (missing rank) rather than `VOID` (missing parameter); resolved
+or voided markets have the reference scrubbed.
+
+The handler runs through `AppState::commit_mutation_if`: skipped/no-op calls
+with no cleanup mutation do not serialize or write a snapshot, while any
+cleanup or purge mutation is saved atomically before the in-memory world is
+swapped. A serialization/store failure rolls the trial back and returns
+`500 internal_error` with no in-memory or persisted mutation.
 
 **Request:** `{ "before_ms": 1766210000000, "limit": 100,
 "profile_ids": ["p_0001"] }` — all fields optional. Without `before_ms` the
 cutoff defaults to `server_time_ms - 30 days`
 (`DEFAULT_RETIRED_PROFILE_RETENTION_MS`); `limit` defaults to 100 and is
-capped at 500. When `profile_ids` is non-empty only those explicitly retired
-ids (still quiescence-checked, deduplicated/sorted) are considered, which is
-used by smoke cleanup. Batch purges sort by `retired_at_ms` then id.
+capped at 500. When `profile_ids` is non-empty only those explicit ids are
+considered: ids are deduplicated/sorted by id, and `limit` counts only
+successfully purged (retired and quiesced) profiles, so active/missing ids do
+not consume the limit (which is used by smoke cleanup). Batch purges without
+explicit ids sort by `retired_at_ms` then id.
 
 **200 OK**
 

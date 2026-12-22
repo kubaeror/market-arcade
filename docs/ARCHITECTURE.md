@@ -116,8 +116,11 @@ an explicit `before_ms`/`limit` (max 500) or explicit retired `profile_ids`
 (smoke cleanup). Bounded world histories (Global Tape, per-SKU recent trades
 and other profiles' ledger tail) remain by design. Active prediction markets
 whose self-referential subject (`profile_upper_half`) belonged to a purged
-profile resolve `NO` once the profile is absent from league tables, matching
-its post-retirement behavior.
+profile keep their `params.profile_id` reference and resolve `NO` once the
+profile is absent from league tables, matching its post-retirement behavior;
+resolved/voided markets have the subject reference scrubbed. Operator retire
+uses `commit_mutation` and operator purge uses `commit_mutation_if` so failed
+snapshot saves roll back the trial and true no-ops skip persistence.
 
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention

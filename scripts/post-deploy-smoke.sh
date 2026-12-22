@@ -5,7 +5,7 @@
 # catalog image, TEST_HELPERS disabled) and, unless SMOKE_READ_ONLY=1, a safe
 # mutation flow against a disposable profile: operator auth -> profile create
 # -> session select -> voucher code redeem -> Market limit order + cancel ->
-# VAULT730 purchase -> session leave -> profile retire.
+# VAULT730 purchase -> session leave -> profile retire -> profile purge.
 #
 # Usage:
 #   BASE_URL=http://market.local OPERATOR_KEY=... scripts/post-deploy-smoke.sh
