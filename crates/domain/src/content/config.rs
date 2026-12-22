@@ -48,6 +48,31 @@ pub use super::venue_config::{
     VenueFeesConfig,
 };
 
+/// Wraps a config-validation message in [`DomainError::InvalidConfig`].
+pub(crate) fn invalid_config(message: impl Into<String>) -> DomainError {
+    DomainError::InvalidConfig(message.into())
+}
+
+/// Checks a two-element `[min, max]` config range with a positive minimum.
+///
+/// When `strict` is true, `min` must be strictly below `max`; otherwise equal
+/// bounds are accepted.
+pub(crate) fn is_valid_range<T>(range: &[T], strict: bool) -> bool
+where
+    T: Copy + PartialOrd + From<u8>,
+{
+    match range {
+        [min, max] if *min > T::from(0) => {
+            if strict {
+                *min < *max
+            } else {
+                *min <= *max
+            }
+        }
+        _ => false,
+    }
+}
+
 /// Top-level `config.json` document (envelope plus Task 4 sections).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
@@ -133,201 +158,22 @@ impl GameConfig {
     /// missing or inconsistent.
     pub fn validate(&self) -> Result<(), DomainError> {
         if self.schema_version != 1 {
-            return Err(DomainError::InvalidConfig(format!(
+            return Err(invalid_config(format!(
                 "unsupported content schema version {}",
                 self.schema_version
             )));
         }
-        if self.clock.tick_ms == 0 {
-            return Err(DomainError::InvalidConfig(
-                "clock.tick_ms must be positive".to_string(),
-            ));
-        }
-        if self.clock.speed_presets.is_empty() {
-            return Err(DomainError::InvalidConfig(
-                "clock.speed_presets must not be empty".to_string(),
-            ));
-        }
-        if !self.clock.speed_presets.contains(&1) {
-            return Err(DomainError::InvalidConfig(
-                "clock.speed_presets must include 1".to_string(),
-            ));
-        }
-        if self
-            .clock
-            .speed_presets
-            .windows(2)
-            .any(|pair| pair[0] >= pair[1])
-        {
-            return Err(DomainError::InvalidConfig(
-                "clock.speed_presets must be strictly ascending".to_string(),
-            ));
-        }
-        if self.clock.offline_catchup_speed != 1 {
-            return Err(DomainError::InvalidConfig(
-                "clock.offline_catchup_speed must be 1".to_string(),
-            ));
-        }
-        if self.session.heartbeat_seconds == 0 {
-            return Err(DomainError::InvalidConfig(
-                "session.heartbeat_seconds must be positive".to_string(),
-            ));
-        }
-        if self.session.inactive_end_seconds < self.session.heartbeat_seconds {
-            return Err(DomainError::InvalidConfig(
-                "session.inactive_end_seconds must be >= heartbeat_seconds".to_string(),
-            ));
-        }
-        if self.market.tick_candle_history_ticks == 0
-            || self.market.recent_trades_limit == 0
-            || self.market.tape_history_entries == 0
-            || self.market.big_print_threshold_cents <= 0
-            || self.market.ladder_min_steps < 2
-            || self.market.ladder_max_steps < self.market.ladder_min_steps
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid market configuration anchors".to_string(),
-            ));
-        }
-        if self.valuation.reference.min_price_cents <= 0
-            || self.valuation.fvm.min_cents <= 0
-            || self.valuation.tape_impact.min_impact_cents <= 0
-        {
-            return Err(DomainError::InvalidConfig(
-                "valuation minimum prices must be positive".to_string(),
-            ));
-        }
-        for difficulty in Difficulty::ALL {
-            let Some(profile) = self.difficulty.get(difficulty.as_str()) else {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` missing from config"
-                )));
-            };
-            if profile.starting_market_cents < 0 || profile.starting_vault_cents < 0 {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` has negative starting balances"
-                )));
-            }
-            if profile.seller_fee_tiers.is_empty() {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` has no seller fee tiers"
-                )));
-            }
-            if profile
-                .seller_fee_tiers
-                .last()
-                .is_some_and(|tier| tier.below_gross_cents.is_some())
-            {
-                return Err(DomainError::InvalidConfig(format!(
-                    "difficulty `{difficulty}` seller fee tiers must end with an unbounded tier"
-                )));
-            }
-        }
-        self.validate_vault_and_crafting()?;
-        self.validate_armory()
-    }
-
-    fn validate_armory(&self) -> Result<(), DomainError> {
-        let armory = &self.armory;
-        if armory.pass_price_cents <= 0
-            || armory.max_active_passes == 0
-            || armory.credits_per_pass == 0
-            || armory.xp_per_credit == 0
-            || armory.rotation_weeks == 0
-            || armory.redeem_lock_ms == 0
-            || armory.offer_cost_credits_range.len() != 2
-            || armory.offer_cost_credits_range[0] == 0
-            || armory.offer_cost_credits_range[0] > armory.offer_cost_credits_range[1]
-            || armory.offer_profile_limit_range.len() != 2
-            || armory.offer_profile_limit_range[0] == 0
-            || armory.offer_profile_limit_range[0] > armory.offer_profile_limit_range[1]
-            || armory.bot_redemption_limit_per_offer == 0
-            || armory.bot_redemption_limit_per_rotation == 0
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid armory configuration anchors".to_string(),
-            ));
-        }
-        for key in ["trade", "quest", "contract", "opening", "trade_up", "craft"] {
-            if armory.xp_event_caps_per_day.get(key).copied().unwrap_or(0) == 0 {
-                return Err(DomainError::InvalidConfig(format!(
-                    "armory.xp_event_caps_per_day missing positive cap `{key}`"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_vault_and_crafting(&self) -> Result<(), DomainError> {
-        if self.vault.intake.k_soft_bps >= self.vault.intake.k_hard_bps {
-            return Err(DomainError::InvalidConfig(
-                "vault intake k_soft_bps must be below k_hard_bps".to_string(),
-            ));
-        }
-        if self.vault.min_buyback_margin_bps >= 10_000 {
-            return Err(DomainError::InvalidConfig(
-                "vault min_buyback_margin_bps must be below 10000".to_string(),
-            ));
-        }
-        if self.vault.intake.states.resume_threshold_bps >= 10_000 {
-            return Err(DomainError::InvalidConfig(
-                "vault resume_threshold_bps must be below 10000".to_string(),
-            ));
-        }
-        if self.provenance.min_fvm_cents <= 0
-            || self.crafting.containers.max_bulk_open == 0
-            || self.crafting.trade_up.standard_inputs == 0
-            || self.crafting.trade_up.covert_inputs == 0
-            || self.crafting.stickers.max_slots == 0
-            || self.crafting.stickers.apply_rate_bps >= 10_000
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid Task 6 provenance/crafting anchors".to_string(),
-            ));
-        }
-        let promos = &self.promos;
-        if promos.max_concurrent == 0
-            || promos.hero_min_active == 0
-            || promos.hero_target_active < promos.hero_min_active
-            || promos.max_hero_campaigns < promos.hero_target_active
-            || promos.min_discount_bps == 0
-            || promos.max_discount_bps < promos.min_discount_bps
-            || promos.max_discount_bps >= 10_000
-            || promos.clearance_discount_bps < promos.min_discount_bps
-            || promos.clearance_discount_bps > promos.max_discount_bps
-            || promos.duration_range_ms.len() != 2
-            || promos.duration_range_ms[0] == 0
-            || promos.duration_range_ms[0] >= promos.duration_range_ms[1]
-            || promos.campaign_duration_range_ms.len() != 2
-            || promos.campaign_duration_range_ms[0] == 0
-            || promos.campaign_duration_range_ms[0] >= promos.campaign_duration_range_ms[1]
-            || promos.stock_limit_range.len() != 2
-            || promos.stock_limit_range[0] == 0
-            || promos.stock_limit_range[0] > promos.stock_limit_range[1]
-            || promos.featured_skus_range.len() != 2
-            || promos.featured_skus_range[0] == 0
-            || promos.featured_skus_range[0] > promos.featured_skus_range[1]
-            || promos.promo_overhang_ms == 0
-            || u64::from(promos.max_concurrent)
-                < u64::from(promos.hero_min_active).saturating_mul(promos.featured_skus_range[0])
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid promo/campaign configuration anchors".to_string(),
-            ));
-        }
-        let booms = &self.booms;
-        if booms.cadence_ms == 0
-            || booms.max_active == 0
-            || booms.duration_range_ms.len() != 2
-            || booms.duration_range_ms[0] == 0
-            || booms.duration_range_ms[0] >= booms.duration_range_ms[1]
-            || booms.bust_chance_bps > 10_000
-        {
-            return Err(DomainError::InvalidConfig(
-                "invalid booms configuration anchors".to_string(),
-            ));
-        }
-        Ok(())
+        self.clock.validate()?;
+        self.session.validate()?;
+        self.market.validate()?;
+        self.valuation.validate()?;
+        difficulty_config::validate_profiles(&self.difficulty)?;
+        self.vault.validate()?;
+        self.provenance.validate()?;
+        self.crafting.validate()?;
+        self.promos.validate()?;
+        self.booms.validate()?;
+        self.armory.validate()
     }
 
     /// Returns the profile for `difficulty`, falling back to a validation
@@ -340,9 +186,9 @@ impl GameConfig {
         &self,
         difficulty: Difficulty,
     ) -> Result<&DifficultyProfile, DomainError> {
-        self.difficulty.get(difficulty.as_str()).ok_or_else(|| {
-            DomainError::InvalidConfig(format!("difficulty `{difficulty}` missing from config"))
-        })
+        self.difficulty
+            .get(difficulty.as_str())
+            .ok_or_else(|| invalid_config(format!("difficulty `{difficulty}` missing from config")))
     }
 
     /// Allowed online speeds.
@@ -355,5 +201,170 @@ impl GameConfig {
     #[must_use]
     pub fn is_allowed_speed(&self, speed: u64) -> bool {
         self.clock.speed_presets.contains(&speed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{
+        ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, GameConfig,
+        LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig, SessionConfig,
+        ValuationConfig,
+    };
+    use crate::error::DomainError;
+
+    fn difficulty_json(name: &str) -> Value {
+        json!({
+            "name": name,
+            "description": "Test difficulty",
+            "starting_market_cents": 100_000,
+            "starting_vault_cents": 100_000,
+            "seller_fee_tiers": [{"below_gross_cents": null, "rate_bps": 300}],
+            "vault_base_markup_bps": 1_000,
+            "vault_base_buyback_margin_bps": 1_200,
+            "bot_activity_multiplier_micro": 1_000_000,
+            "volatility_multiplier_micro": 1_000_000,
+            "event_frequency_multiplier_micro": 1_000_000,
+            "promo_discount_range_bps": [3_000, 5_000],
+            "promo_stock_multiplier_micro": 1_500_000,
+            "quest_cash_reward_multiplier_micro": 1_250_000,
+            "trust_threshold_multiplier_micro": 1_000_000,
+            "intake_capacity_multiplier_micro": 1_000_000
+        })
+    }
+
+    fn minimal_config() -> GameConfig {
+        let value = json!({
+            "schema_version": 1,
+            "content_version": "test",
+            "generated_at": "2026-01-01T00:00:00Z",
+            "clock": {"tick_ms": 300_000, "speed_presets": [1, 5]},
+            "session": {"heartbeat_seconds": 10, "inactive_end_seconds": 30},
+            "locks": {
+                "purchase_lock_ms": 1_800_000,
+                "reward_lock_ms": 21_600_000,
+                "offer_expiry_ms": 43_200_000,
+                "trade_lock_multiplier_default_bps": 10_000
+            },
+            "difficulty": {
+                "casual": difficulty_json("Casual"),
+                "standard": difficulty_json("Standard"),
+                "hardcore": difficulty_json("Hardcore")
+            },
+            "lockers": {
+                "default_lockers": [],
+                "max_lockers": 8,
+                "max_auto_file_rules": 4
+            },
+            "vault": {
+                "min_buyback_margin_bps": 300,
+                "pricing": {},
+                "intake": {
+                    "k_soft_bps": 13_000,
+                    "k_hard_bps": 20_000,
+                    "states": {"resume_threshold_bps": 8_000}
+                },
+                "house": {}
+            }
+        });
+        serde_json::from_value(value).expect("minimal config")
+    }
+
+    fn assert_invalid(config: &GameConfig, expected: &str) {
+        assert_eq!(
+            config.validate().expect_err("config should be invalid"),
+            DomainError::InvalidConfig(expected.to_string())
+        );
+    }
+
+    #[test]
+    fn minimal_config_uses_section_defaults_and_validates() {
+        let config = minimal_config();
+        assert!(config.validate().is_ok());
+        assert_eq!(config.clock.offline_catchup_speed, 1);
+        assert_eq!(
+            config.session,
+            SessionConfig {
+                heartbeat_seconds: 10,
+                inactive_end_seconds: 30,
+            }
+        );
+        assert_eq!(config.market, MarketConfig::default());
+        assert_eq!(config.valuation, ValuationConfig::default());
+        assert_eq!(config.risk_caps, RiskCapsConfig::default());
+        assert_eq!(config.vault.min_buyback_margin_bps, 300);
+        assert_eq!(config.vault.intake.k_soft_bps, 13_000);
+        assert_eq!(config.promos, PromoConfig::default());
+        assert_eq!(config.booms, BoomsConfig::default());
+        assert_eq!(config.provenance, ProvenanceConfig::default());
+        assert_eq!(config.crafting, CraftingConfig::default());
+        assert_eq!(config.armory, ArmoryConfig::default());
+        assert_eq!(config.leagues, LeaguesConfig::default());
+        assert_eq!(config.bots, BotsConfig::default());
+        assert_eq!(
+            config.clock,
+            ClockConfig {
+                tick_ms: 300_000,
+                speed_presets: vec![1, 5],
+                default_speed: 1,
+                offline_catchup_speed: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn validate_reports_first_failure_in_original_section_order() {
+        let mut config = minimal_config();
+        config.schema_version = 2;
+        config.clock.tick_ms = 0;
+        config.session.heartbeat_seconds = 0;
+        config.market.tick_candle_history_ticks = 0;
+        config.valuation.reference.min_price_cents = 0;
+        config
+            .difficulty
+            .get_mut("casual")
+            .expect("casual profile")
+            .starting_market_cents = -1;
+        config.vault.intake.k_soft_bps = 30_000;
+        config.provenance.min_fvm_cents = 0;
+        config.crafting.containers.max_bulk_open = 0;
+        config.promos.max_concurrent = 0;
+        config.booms.cadence_ms = 0;
+        config.armory.pass_price_cents = 0;
+
+        assert_invalid(&config, "unsupported content schema version 2");
+        config.schema_version = 1;
+        assert_invalid(&config, "clock.tick_ms must be positive");
+        config.clock.tick_ms = 300_000;
+        assert_invalid(&config, "session.heartbeat_seconds must be positive");
+        config.session.heartbeat_seconds = 10;
+        assert_invalid(&config, "invalid market configuration anchors");
+        config.market.tick_candle_history_ticks = 500;
+        assert_invalid(&config, "valuation minimum prices must be positive");
+        config.valuation.reference.min_price_cents = 1;
+        assert_invalid(
+            &config,
+            "difficulty `casual` has negative starting balances",
+        );
+        config
+            .difficulty
+            .get_mut("casual")
+            .expect("casual profile")
+            .starting_market_cents = 100_000;
+        assert_invalid(&config, "vault intake k_soft_bps must be below k_hard_bps");
+        config.vault.intake.k_soft_bps = 13_000;
+        assert_invalid(&config, "invalid Task 6 provenance/crafting anchors");
+        config.provenance.min_fvm_cents = 5_000;
+        assert_invalid(&config, "invalid Task 6 provenance/crafting anchors");
+        config.crafting.containers.max_bulk_open = 50;
+        assert_invalid(&config, "invalid promo/campaign configuration anchors");
+        config.promos.max_concurrent = 32;
+        assert_invalid(&config, "invalid booms configuration anchors");
+        config.booms.cadence_ms = 21_600_000;
+        assert_invalid(&config, "invalid armory configuration anchors");
+        config.armory.pass_price_cents = 999;
+        assert!(config.validate().is_ok());
     }
 }

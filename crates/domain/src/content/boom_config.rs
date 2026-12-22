@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::content::config::{invalid_config, is_valid_range};
+use crate::error::DomainError;
+
 /// `booms` section (Batch P deterministic category/collection boom scheduler).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoomsConfig {
@@ -62,11 +65,54 @@ impl Default for BoomsConfig {
     }
 }
 
+impl BoomsConfig {
+    /// Validates boom cadence, duration and chance anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.cadence_ms == 0
+            || self.max_active == 0
+            || !is_valid_range(&self.duration_range_ms, true)
+            || self.bust_chance_bps > 10_000
+        {
+            return Err(invalid_config("invalid booms configuration anchors"));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::BoomsConfig;
+    use crate::error::DomainError;
+
+    fn assert_invalid(mutate: impl FnOnce(&mut BoomsConfig)) {
+        let mut booms = BoomsConfig::default();
+        mutate(&mut booms);
+        assert_eq!(
+            booms.validate().expect_err("booms should be invalid"),
+            DomainError::InvalidConfig("invalid booms configuration anchors".to_string())
+        );
+    }
+
+    #[test]
+    fn boom_validation_preserves_rules_and_messages() {
+        assert!(BoomsConfig::default().validate().is_ok());
+        assert_invalid(|booms| booms.cadence_ms = 0);
+        assert_invalid(|booms| booms.max_active = 0);
+        assert_invalid(|booms| booms.duration_range_ms = vec![1]);
+        assert_invalid(|booms| booms.duration_range_ms = vec![0, 10]);
+        assert_invalid(|booms| booms.duration_range_ms = vec![10, 10]);
+        assert_invalid(|booms| booms.duration_range_ms = vec![20, 10]);
+        assert_invalid(|booms| booms.bust_chance_bps = 10_001);
+
+        let boundaries = BoomsConfig {
+            duration_range_ms: vec![10, 11],
+            bust_chance_bps: 10_000,
+            ..BoomsConfig::default()
+        };
+        assert!(boundaries.validate().is_ok());
+    }
 
     #[test]
     fn booms_default_when_empty_and_accepts_partial_overrides() {

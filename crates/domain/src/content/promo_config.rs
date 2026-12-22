@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::content::config::{invalid_config, is_valid_range};
+use crate::error::DomainError;
+
 /// `promos` section (Batch P: CS.MONEY-style campaigns plus clearance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromoConfig {
@@ -131,11 +134,90 @@ impl Default for PromoConfig {
     }
 }
 
+impl PromoConfig {
+    /// Validates promo campaign, discount, range and overhang anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.max_concurrent == 0
+            || self.hero_min_active == 0
+            || self.hero_target_active < self.hero_min_active
+            || self.max_hero_campaigns < self.hero_target_active
+            || self.min_discount_bps == 0
+            || self.max_discount_bps < self.min_discount_bps
+            || self.max_discount_bps >= 10_000
+            || self.clearance_discount_bps < self.min_discount_bps
+            || self.clearance_discount_bps > self.max_discount_bps
+            || !is_valid_range(&self.duration_range_ms, true)
+            || !is_valid_range(&self.campaign_duration_range_ms, true)
+            || !is_valid_range(&self.stock_limit_range, false)
+            || !is_valid_range(&self.featured_skus_range, false)
+            || self.promo_overhang_ms == 0
+            || u64::from(self.max_concurrent)
+                < u64::from(self.hero_min_active).saturating_mul(self.featured_skus_range[0])
+        {
+            return Err(invalid_config(
+                "invalid promo/campaign configuration anchors",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::PromoConfig;
+    use crate::error::DomainError;
+
+    fn assert_invalid(mutate: impl FnOnce(&mut PromoConfig)) {
+        let mut promos = PromoConfig::default();
+        mutate(&mut promos);
+        assert_eq!(
+            promos.validate().expect_err("promos should be invalid"),
+            DomainError::InvalidConfig("invalid promo/campaign configuration anchors".to_string())
+        );
+    }
+
+    #[test]
+    fn promo_validation_preserves_rules_and_messages() {
+        assert!(PromoConfig::default().validate().is_ok());
+        assert_invalid(|promos| promos.max_concurrent = 0);
+        assert_invalid(|promos| promos.hero_min_active = 0);
+        assert_invalid(|promos| promos.hero_target_active = 3);
+        assert_invalid(|promos| promos.max_hero_campaigns = 4);
+        assert_invalid(|promos| promos.min_discount_bps = 0);
+        assert_invalid(|promos| promos.max_discount_bps = 1_000);
+        assert_invalid(|promos| promos.max_discount_bps = 10_000);
+        assert_invalid(|promos| promos.clearance_discount_bps = 1_000);
+        assert_invalid(|promos| promos.clearance_discount_bps = 7_000);
+        assert_invalid(|promos| promos.duration_range_ms = vec![1]);
+        assert_invalid(|promos| promos.duration_range_ms = vec![0, 10]);
+        assert_invalid(|promos| promos.duration_range_ms = vec![10, 10]);
+        assert_invalid(|promos| promos.duration_range_ms = vec![20, 10]);
+        assert_invalid(|promos| promos.campaign_duration_range_ms = vec![1]);
+        assert_invalid(|promos| promos.campaign_duration_range_ms = vec![0, 10]);
+        assert_invalid(|promos| promos.campaign_duration_range_ms = vec![10, 10]);
+        assert_invalid(|promos| promos.stock_limit_range = vec![1]);
+        assert_invalid(|promos| promos.stock_limit_range = vec![0, 10]);
+        assert_invalid(|promos| promos.stock_limit_range = vec![20, 10]);
+        assert_invalid(|promos| promos.featured_skus_range = vec![1]);
+        assert_invalid(|promos| promos.featured_skus_range = vec![0, 10]);
+        assert_invalid(|promos| promos.featured_skus_range = vec![20, 10]);
+        assert_invalid(|promos| promos.promo_overhang_ms = 0);
+        assert_invalid(|promos| {
+            promos.max_concurrent = 31;
+            promos.featured_skus_range = vec![8, 10];
+        });
+
+        let boundaries = PromoConfig {
+            duration_range_ms: vec![10, 11],
+            campaign_duration_range_ms: vec![10, 11],
+            stock_limit_range: vec![5, 5],
+            featured_skus_range: vec![8, 10],
+            ..PromoConfig::default()
+        };
+        assert!(boundaries.validate().is_ok());
+    }
 
     #[test]
     fn promos_default_when_empty_and_accepts_partial_overrides() {

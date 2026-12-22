@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::config::invalid_config;
+use crate::error::DomainError;
+
 #[path = "boom_config.rs"]
 mod boom_config;
 pub use boom_config::BoomsConfig;
@@ -372,5 +375,96 @@ impl Default for HouseTreasuryConfig {
             recap_interval_ms: default_recap_interval(),
             recap_target_share_bps: default_10000(),
         }
+    }
+}
+
+impl VaultConfig {
+    /// Validates vault intake, buyback margin and resume thresholds.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.intake.k_soft_bps >= self.intake.k_hard_bps {
+            return Err(invalid_config(
+                "vault intake k_soft_bps must be below k_hard_bps",
+            ));
+        }
+        if self.min_buyback_margin_bps >= 10_000 {
+            return Err(invalid_config(
+                "vault min_buyback_margin_bps must be below 10000",
+            ));
+        }
+        if self.intake.states.resume_threshold_bps >= 10_000 {
+            return Err(invalid_config(
+                "vault resume_threshold_bps must be below 10000",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{IntakeQuotaConfig, VaultConfig, VaultPricingConfig};
+    use crate::error::DomainError;
+
+    fn valid_vault() -> VaultConfig {
+        serde_json::from_value(json!({
+            "min_buyback_margin_bps": 300,
+            "pricing": {},
+            "intake": {
+                "k_soft_bps": 13_000,
+                "k_hard_bps": 20_000,
+                "states": {"resume_threshold_bps": 8_000}
+            },
+            "house": {}
+        }))
+        .expect("valid vault")
+    }
+
+    #[test]
+    fn vault_defaults_when_sections_omitted() {
+        let partial: VaultConfig = serde_json::from_value(json!({
+            "intake": {"k_soft_bps": 13_000, "k_hard_bps": 20_000}
+        }))
+        .expect("partial vault");
+        assert_eq!(partial.min_buyback_margin_bps, 300);
+        assert_eq!(partial.pricing, VaultPricingConfig::default());
+        assert_eq!(partial.intake.states.resume_threshold_bps, 8_000);
+        assert_eq!(partial.intake.quota, IntakeQuotaConfig::default());
+        assert!(partial.validate().is_ok());
+    }
+
+    #[test]
+    fn vault_validation_preserves_rules_order_and_messages() {
+        let mut invalid = valid_vault();
+        invalid.intake.k_soft_bps = 20_000;
+        invalid.min_buyback_margin_bps = 10_000;
+        invalid.intake.states.resume_threshold_bps = 10_000;
+        assert_eq!(
+            invalid.validate().expect_err("vault should be invalid"),
+            DomainError::InvalidConfig(
+                "vault intake k_soft_bps must be below k_hard_bps".to_string()
+            )
+        );
+        invalid.intake.k_soft_bps = 13_000;
+        assert_eq!(
+            invalid.validate().expect_err("vault should be invalid"),
+            DomainError::InvalidConfig(
+                "vault min_buyback_margin_bps must be below 10000".to_string()
+            )
+        );
+        invalid.min_buyback_margin_bps = 300;
+        assert_eq!(
+            invalid.validate().expect_err("vault should be invalid"),
+            DomainError::InvalidConfig(
+                "vault resume_threshold_bps must be below 10000".to_string()
+            )
+        );
+
+        let mut boundaries = valid_vault();
+        boundaries.intake.k_soft_bps = 19_999;
+        boundaries.min_buyback_margin_bps = 9_999;
+        boundaries.intake.states.resume_threshold_bps = 9_999;
+        assert!(boundaries.validate().is_ok());
     }
 }

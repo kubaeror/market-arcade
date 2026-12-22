@@ -5,6 +5,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::invalid_config;
+use crate::error::DomainError;
+
 /// `clock` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockConfig {
@@ -130,11 +133,123 @@ pub struct FeeRules {
     pub otc_commission_range_bps: Vec<u64>,
 }
 
+impl ClockConfig {
+    /// Validates clock tick and speed anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.tick_ms == 0 {
+            return Err(invalid_config("clock.tick_ms must be positive"));
+        }
+        if self.speed_presets.is_empty() {
+            return Err(invalid_config("clock.speed_presets must not be empty"));
+        }
+        if !self.speed_presets.contains(&1) {
+            return Err(invalid_config("clock.speed_presets must include 1"));
+        }
+        if self.speed_presets.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(invalid_config(
+                "clock.speed_presets must be strictly ascending",
+            ));
+        }
+        if self.offline_catchup_speed != 1 {
+            return Err(invalid_config("clock.offline_catchup_speed must be 1"));
+        }
+        Ok(())
+    }
+}
+
+impl SessionConfig {
+    /// Validates heartbeat and inactivity anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.heartbeat_seconds == 0 {
+            return Err(invalid_config("session.heartbeat_seconds must be positive"));
+        }
+        if self.inactive_end_seconds < self.heartbeat_seconds {
+            return Err(invalid_config(
+                "session.inactive_end_seconds must be >= heartbeat_seconds",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{ClockConfig, FeeRules, LockerRules, RiskCapsConfig};
+    use super::{ClockConfig, FeeRules, LockerRules, RiskCapsConfig, SessionConfig};
+    use crate::error::DomainError;
+
+    fn valid_clock() -> ClockConfig {
+        ClockConfig {
+            tick_ms: 300_000,
+            speed_presets: vec![1, 5],
+            default_speed: 1,
+            offline_catchup_speed: 1,
+        }
+    }
+
+    fn valid_session() -> SessionConfig {
+        SessionConfig {
+            heartbeat_seconds: 10,
+            inactive_end_seconds: 30,
+        }
+    }
+
+    fn assert_invalid_clock(mutate: impl FnOnce(&mut ClockConfig), expected: &str) {
+        let mut clock = valid_clock();
+        mutate(&mut clock);
+        assert_eq!(
+            clock.validate().expect_err("clock should be invalid"),
+            DomainError::InvalidConfig(expected.to_string())
+        );
+    }
+
+    fn assert_invalid_session(mutate: impl FnOnce(&mut SessionConfig), expected: &str) {
+        let mut session = valid_session();
+        mutate(&mut session);
+        assert_eq!(
+            session.validate().expect_err("session should be invalid"),
+            DomainError::InvalidConfig(expected.to_string())
+        );
+    }
+
+    #[test]
+    fn clock_validation_preserves_rules_and_messages() {
+        assert!(valid_clock().validate().is_ok());
+        assert_invalid_clock(|clock| clock.tick_ms = 0, "clock.tick_ms must be positive");
+        assert_invalid_clock(
+            |clock| clock.speed_presets.clear(),
+            "clock.speed_presets must not be empty",
+        );
+        assert_invalid_clock(
+            |clock| clock.speed_presets = vec![5],
+            "clock.speed_presets must include 1",
+        );
+        assert_invalid_clock(
+            |clock| clock.speed_presets = vec![1, 5, 5],
+            "clock.speed_presets must be strictly ascending",
+        );
+        assert_invalid_clock(
+            |clock| clock.offline_catchup_speed = 2,
+            "clock.offline_catchup_speed must be 1",
+        );
+    }
+
+    #[test]
+    fn session_validation_preserves_rules_and_messages() {
+        assert!(valid_session().validate().is_ok());
+        assert_invalid_session(
+            |session| session.heartbeat_seconds = 0,
+            "session.heartbeat_seconds must be positive",
+        );
+        assert_invalid_session(
+            |session| session.inactive_end_seconds = 9,
+            "session.inactive_end_seconds must be >= heartbeat_seconds",
+        );
+        let mut equal = valid_session();
+        equal.inactive_end_seconds = equal.heartbeat_seconds;
+        assert!(equal.validate().is_ok());
+    }
 
     #[test]
     fn risk_caps_defaults_when_empty_and_accepts_partial_overrides() {

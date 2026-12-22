@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::{invalid_config, is_valid_range};
+use crate::error::DomainError;
+
 /// `armory` section: pass price, credit math, rotation and XP caps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArmoryConfig {
@@ -102,11 +105,114 @@ impl Default for ArmoryConfig {
     }
 }
 
+impl ArmoryConfig {
+    /// Validates pass, rotation, offer range and XP-cap anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.pass_price_cents <= 0
+            || self.max_active_passes == 0
+            || self.credits_per_pass == 0
+            || self.xp_per_credit == 0
+            || self.rotation_weeks == 0
+            || self.redeem_lock_ms == 0
+            || !is_valid_range(&self.offer_cost_credits_range, false)
+            || !is_valid_range(&self.offer_profile_limit_range, false)
+            || self.bot_redemption_limit_per_offer == 0
+            || self.bot_redemption_limit_per_rotation == 0
+        {
+            return Err(invalid_config("invalid armory configuration anchors"));
+        }
+        for key in ["trade", "quest", "contract", "opening", "trade_up", "craft"] {
+            if self.xp_event_caps_per_day.get(key).copied().unwrap_or(0) == 0 {
+                return Err(invalid_config(format!(
+                    "armory.xp_event_caps_per_day missing positive cap `{key}`"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::ArmoryConfig;
+    use crate::error::DomainError;
+
+    fn assert_invalid(mutate: impl FnOnce(&mut ArmoryConfig), expected: &str) {
+        let mut armory = ArmoryConfig::default();
+        mutate(&mut armory);
+        assert_eq!(
+            armory.validate().expect_err("armory should be invalid"),
+            DomainError::InvalidConfig(expected.to_string())
+        );
+    }
+
+    #[test]
+    fn armory_validation_preserves_rules_and_messages() {
+        assert!(ArmoryConfig::default().validate().is_ok());
+        let anchors = "invalid armory configuration anchors";
+        assert_invalid(|armory| armory.pass_price_cents = 0, anchors);
+        assert_invalid(|armory| armory.max_active_passes = 0, anchors);
+        assert_invalid(|armory| armory.credits_per_pass = 0, anchors);
+        assert_invalid(|armory| armory.xp_per_credit = 0, anchors);
+        assert_invalid(|armory| armory.rotation_weeks = 0, anchors);
+        assert_invalid(|armory| armory.redeem_lock_ms = 0, anchors);
+        assert_invalid(|armory| armory.offer_cost_credits_range = vec![5], anchors);
+        assert_invalid(
+            |armory| armory.offer_cost_credits_range = vec![0, 40],
+            anchors,
+        );
+        assert_invalid(
+            |armory| armory.offer_cost_credits_range = vec![41, 40],
+            anchors,
+        );
+        assert_invalid(|armory| armory.offer_profile_limit_range = vec![5], anchors);
+        assert_invalid(
+            |armory| armory.offer_profile_limit_range = vec![0, 20],
+            anchors,
+        );
+        assert_invalid(
+            |armory| armory.offer_profile_limit_range = vec![21, 20],
+            anchors,
+        );
+        assert_invalid(|armory| armory.bot_redemption_limit_per_offer = 0, anchors);
+        assert_invalid(
+            |armory| armory.bot_redemption_limit_per_rotation = 0,
+            anchors,
+        );
+
+        let equal_bounds = ArmoryConfig {
+            offer_cost_credits_range: vec![5, 5],
+            offer_profile_limit_range: vec![5, 5],
+            ..ArmoryConfig::default()
+        };
+        assert!(equal_bounds.validate().is_ok());
+    }
+
+    #[test]
+    fn armory_validation_preserves_xp_cap_keys_and_order() {
+        for key in ["trade", "quest", "contract", "opening", "trade_up", "craft"] {
+            let mut armory = ArmoryConfig::default();
+            armory.xp_event_caps_per_day.remove(key);
+            assert_eq!(
+                armory.validate().expect_err("armory should be invalid"),
+                DomainError::InvalidConfig(format!(
+                    "armory.xp_event_caps_per_day missing positive cap `{key}`"
+                ))
+            );
+        }
+        let mut zero_cap = ArmoryConfig::default();
+        zero_cap
+            .xp_event_caps_per_day
+            .insert("quest".to_string(), 0);
+        assert_eq!(
+            zero_cap.validate().expect_err("armory should be invalid"),
+            DomainError::InvalidConfig(
+                "armory.xp_event_caps_per_day missing positive cap `quest`".to_string()
+            )
+        );
+    }
 
     #[test]
     fn armory_defaults_when_empty_and_accepts_partial_overrides() {
