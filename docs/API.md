@@ -93,10 +93,10 @@ this file with their own route sections.
   forward once it is at least half its lifetime old while the session is
   active. `Secure` is added when the request arrived through HTTPS according
   to `X-Forwarded-Proto` **only when `TRUST_PROXY_HEADERS=1`** (default,
-  compatible with the Caddy/Traefik deployment; the edge proxy must strip/
-  set forwarding headers). With `TRUST_PROXY_HEADERS=0` the header is ignored
-  and only the actual request URI scheme counts (plain HTTP in the API
-  container => no `Secure`). The cookie only grants access while it matches
+  compatible with the Traefik -> Caddy -> API chain where Caddy trusts
+  private/loopback proxy ranges and forwards the resolved proto). With
+  `TRUST_PROXY_HEADERS=0` the header is ignored and only the actual request
+  URI scheme counts (plain HTTP in the API container => no `Secure`). The cookie only grants access while it matches
   the single active session; a missing/tampered/expired cookie returns `401
   unauthorized`, a stale-but-valid cookie returns `409 session_mismatch` or
   `409 no_active_session`.
@@ -108,9 +108,11 @@ this file with their own route sections.
   `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` default 50, `OPERATOR_AUTH_WINDOW_SECS`
   default 300); excess attempts return `429 rate_limited` with `Retry-After`.
   A valid key is never blocked by the failure budget and resets that client's
-  failure count. Failures log an audit warning with client key, reason and
-  retry metadata only — never the operator key, Authorization header or JWT/
-  bearer value. Operator mutations are logged with `tracing::info!` (never
+  failure count. Failures log an audit warning with client key, reason
+  (`missing_bearer`, `malformed_bearer` or `invalid_key`) and retry metadata
+  only — never the operator key, Authorization header or JWT/bearer value.
+  Repeated denied attempts after a client/global budget is already throttled
+  log at `debug` (only the first transition warns) to avoid log amplification. Operator mutations are logged with `tracing::info!` (never
   logging the key). `OPERATOR_KEY` and `SESSION_SECRET` are required env vars
   at process startup (minimum 16/32 bytes, at least 6 distinct byte values;
   validated by the server; see `docs/DEPLOY.md`).
@@ -120,28 +122,40 @@ this file with their own route sections.
 Runtime hardening is configured by environment variables (defaults in
 parentheses; all validated at startup by the server):
 
-- **Request timeout:** non-SSE API requests are bounded by
+- **Request timeout:** safe `GET`/`HEAD` API reads are bounded by
   `REQUEST_TIMEOUT_SECS` (30). Timeouts return `504 request_timeout` with the
   standard error envelope. `GET /api/events` (SSE) is explicitly exempt so
-  long-lived streams stay open.
+  long-lived streams stay open. Mutating requests (`POST`/`PUT`/`PATCH`/
+  `DELETE`, including operator reset) are deliberately **not** timed out by
+  this middleware: dropping a handler mid-commit/save could break the atomic
+  snapshot persistence contract (PR #7); mutations are bounded by database/
+  store/client timeouts instead. The exemption matches the original nested
+  `/api/events` path even when middleware sees the stripped `/events` path.
 - **Request body size:** JSON bodies are capped at 64 KiB (`413
   payload_too_large`); Caddy adds a coarser 1 MiB edge `request_body` limit.
-- **Mutation rate limit:** `POST`/`PUT`/`PATCH`/`DELETE` requests are limited
-  per client (`X-Forwarded-For` first address when `TRUST_PROXY_HEADERS=1`,
-  otherwise the connection peer address) to
-  `RATE_LIMIT_MUTATIONS_PER_MINUTE` (120) per 60s fixed window; excess
-  returns `429 rate_limited` with `Retry-After`. `GET`/`HEAD`/`OPTIONS` are
-  not counted.
+- **Request rate limits:** `POST`/`PUT`/`PATCH`/`DELETE` requests are limited
+  per client to `RATE_LIMIT_MUTATIONS_PER_MINUTE` (120) per 60s fixed window;
+  `GET`/`HEAD` requests (including one count per `/api/events` connection) use
+  a separate generous budget `RATE_LIMIT_READS_PER_MINUTE` (1200) per 60s
+  window to bound expensive public read loops. Excess returns `429
+  rate_limited` with `Retry-After`; `OPTIONS` is not counted. Client identity
+  is the rightmost `X-Forwarded-For` value when it parses as an IP entry when
+  `TRUST_PROXY_HEADERS=1` (the Caddyfile trusts private/loopback proxy ranges
+  with `trusted_proxies_strict` and overwrites XFF with `{client_ip}`, so a
+  client-supplied leftmost spoofed value cannot survive; an invalid/absent
+  header falls back to the real TCP peer). With `TRUST_PROXY_HEADERS=0` the
+  real TCP peer address from `ConnectInfo<SocketAddr>` is always used.
 - **Operator-auth failure budget:** see the Authentication section
   (`429 rate_limited` + `Retry-After`).
 - **SSE subscriber cap:** `SSE_MAX_SUBSCRIBERS` (64) concurrent
   `/api/events` streams; excess connections return `503 sse_unavailable` JSON
   before the stream starts. Permits are RAII and released on disconnect/drop.
 - **Trusted proxy headers:** `TRUST_PROXY_HEADERS=1|0` (default `1`). When 1,
-  the API trusts the first `X-Forwarded-Proto`/`X-Forwarded-For` values from
-  the edge proxy; the proxy must strip or overwrite client-supplied values.
-  When 0, forwarded headers are ignored and the actual connection/URI scheme
-  is used.
+  the API trusts `X-Forwarded-Proto` and the authoritative rightmost
+  `X-Forwarded-For` value supplied by the edge proxy; the proxy must strip or
+  overwrite client-supplied values. When 0, forwarded headers are ignored and
+  the real TCP connection peer (`ConnectInfo`) and actual request URI scheme
+  are used.
 - All limiters are bounded in-memory (max 4096 tracked clients per limiter)
   and per-process, matching the single API writer deployment (horizontal API
   replicas would need shared/edge limiting); Caddy edge timeouts/size limits
@@ -547,10 +561,10 @@ server-side.
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
-| 429 Too Many Requests | `rate_limited` (mutation rate limit or operator-auth throttling; includes `Retry-After`) |
+| 429 Too Many Requests | `rate_limited` (read/mutation rate limit or operator-auth throttling; includes `Retry-After`) |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
 | 503 Service Unavailable | `sse_unavailable` (concurrent `/api/events` subscriber cap reached) |
-| 504 Gateway Timeout | `request_timeout` (non-SSE request exceeded `REQUEST_TIMEOUT_SECS`) |
+| 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
 
 ## Health
 

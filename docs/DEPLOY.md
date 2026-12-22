@@ -52,9 +52,13 @@ Production hardening in `compose.coolify.yaml`:
   immutably while serving `index.html` with `no-cache`, and applies edge
   timeouts (`read_header 10s`, `read_body 30s`, `idle 120s`; `write` is left
   disabled at `0s` so long-lived SSE streams are not cut off) plus a 1 MiB
-  `request_body` ceiling. The API applies its own structured 64 KiB JSON limit,
-  30s non-SSE request timeout, mutation/operator-auth throttling and SSE
-  subscriber cap as defense-in-depth.
+  `request_body` ceiling. The Caddyfile also trusts only private/loopback
+  proxy ranges (`trusted_proxies static private_ranges` +
+  `trusted_proxies_strict`) and overwrites `X-Forwarded-For` with the resolved
+  `{client_ip}` while honoring Traefik's `X-Forwarded-Proto`. The API applies
+  its own structured 64 KiB JSON limit, read/mutation rate limits, 30s safe
+  GET/HEAD timeout, operator-auth throttling and SSE subscriber cap as
+  defense-in-depth.
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
 `web` on host port `8080` mapped to container port `80` on all interfaces,
@@ -84,10 +88,11 @@ values; only `.env.example` is tracked).
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
 | `PORT` | fixed in compose | `8080` | Internal API listen port; not published. Must be an integer `1..=65535` when set (invalid values abort startup; unset defaults to 8080) |
 | `VAULT_ENV` | no | `production` pinned in `compose.coolify.yaml` | `development` (default when unset) or `production`. Production enforces absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0` and `ALLOW_MEMORY_STORE=0`; invalid values abort startup |
-| `TRUST_PROXY_HEADERS` | no | `1` | `1` trusts first `X-Forwarded-Proto`/`X-Forwarded-For` from Caddy/Traefik (required for `Secure` cookies/TLS detection and per-client limits behind the proxy). `0` ignores forwarding headers and uses the connection/URI scheme. Only enable with an edge proxy that strips/overwrites client-supplied forwarding headers; API is internal-only |
+| `TRUST_PROXY_HEADERS` | no | `1` | `1` trusts `X-Forwarded-Proto` and the authoritative rightmost `X-Forwarded-For` from the edge chain (Caddyfile resolves Traefik XFF right-to-left via `trusted_proxies static private_ranges`/`trusted_proxies_strict` and overwrites XFF with `{client_ip}`; required for `Secure` cookies/TLS detection and per-client limits). `0` ignores forwarding headers and uses the real TCP peer (`ConnectInfo`) and request URI scheme. Only enable with an edge proxy that strips/overwrites client-supplied headers; API is internal-only |
 | `SESSION_MAX_AGE_HOURS` | no | `168` | Signed `vault_session` cookie maximum lifetime (7 days; 1–8760 hours). Server rejects older/future-skewed `issued_at_ms`; active heartbeat rolls cookies forward after half-life |
-| `REQUEST_TIMEOUT_SECS` | no | `30` | Per-request timeout for non-SSE API requests (1–3600s); returns `504 request_timeout`. `/api/events` SSE is exempt |
+| `REQUEST_TIMEOUT_SECS` | no | `30` | Read timeout for safe non-SSE `GET`/`HEAD` requests (1–3600s); returns `504 request_timeout`. `/api/events` SSE and mutating requests are exempt (mutations rely on DB/store timeouts to preserve atomic commit semantics) |
 | `RATE_LIMIT_MUTATIONS_PER_MINUTE` | no | `120` | Per-client `POST`/`PUT`/`PATCH`/`DELETE` budget per 60s window; excess returns `429 rate_limited` + `Retry-After` |
+| `RATE_LIMIT_READS_PER_MINUTE` | no | `1200` | Separate per-client `GET`/`HEAD` budget per 60s window (generous; bounds expensive public read loops); excess returns `429 rate_limited` + `Retry-After` |
 | `OPERATOR_AUTH_MAX_FAILURES` | no | `10` | Failed operator-auth attempts allowed per client per window; excess returns `429 rate_limited` + `Retry-After`. Valid key is unaffected and resets the client count |
 | `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` | no | `50` | Global failed operator-auth budget per window across clients |
 | `OPERATOR_AUTH_WINDOW_SECS` | no | `300` | Window for operator-auth failure budgets (1–86400s) |
@@ -511,14 +516,19 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   listens on `0.0.0.0:8080` inside the private Docker network only.
 - **Trusted proxy/network boundary:** the API container speaks plain HTTP on
   the private `internal` network; TLS is never terminated inside the API
-  container. `TRUST_PROXY_HEADERS=1` assumes only Caddy/Traefik is reachable
-  and that the edge strip/overwrites client-supplied `X-Forwarded-*` headers
-  (`X-Forwarded-Proto` drives `Secure` cookies; first `X-Forwarded-For` drives
-  per-client limits). If you expose the API directly or run a different
-  topology, set `TRUST_PROXY_HEADERS=0`. Keep the deployment on private
-  LAN/VPN or an edge auth/firewall; Caddy timeouts/body limit and the API's
-  rate limits/timeouts/SSE caps are defense-in-depth, not public-internet
-  protections.
+  container. `TRUST_PROXY_HEADERS=1` assumes only the Traefik -> Caddy -> API
+  chain is reachable: Caddy's `trusted_proxies static private_ranges` trusts
+  only private/loopback addresses (Coolify's Traefik network + loopback),
+  `trusted_proxies_strict` parses `X-Forwarded-For` right-to-left so a
+  spoofed leftmost value cannot win, and every `reverse_proxy` block
+  overwrites `X-Forwarded-For` with `{client_ip}`; trusted Traefik
+  `X-Forwarded-Proto: https` yields `Secure` cookies. The API uses the
+  rightmost XFF value when it parses as an IP (or the real TCP peer via `ConnectInfo` when headers are
+  absent/invalid or `TRUST_PROXY_HEADERS=0`). If the proxy topology changes,
+  update the Caddy trusted ranges/overwrites or set `TRUST_PROXY_HEADERS=0`.
+  Keep the deployment on private LAN/VPN or an edge auth/firewall; Caddy
+  timeouts/body limit and the API's rate limits/timeouts/SSE caps are
+  defense-in-depth, not public-internet protections.
 - **Cookies:** `vault_session` is HttpOnly/SameSite=Lax, HMAC-signed with
   explicit `Max-Age` from `SESSION_MAX_AGE_HOURS` (default 7 days); the server
   rejects expired/future-skewed `issued_at_ms`, heartbeat rolls active
@@ -527,19 +537,28 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   cookies; active sessions are re-established through the picker and world
   state is unaffected.
 - **Rate limits/timeouts/validation:** JSON request bodies are capped at
-  64 KiB in the API (Caddy edge ceiling 1 MiB), non-SSE requests time out
-  after `REQUEST_TIMEOUT_SECS` (30s; SSE exempt), mutating requests are
-  rate-limited per client (`429` + `Retry-After`), operator-auth failures are
-  throttled per client and globally, and `/api/events` is capped at
-  `SSE_MAX_SUBSCRIBERS` (64) concurrent streams with `503` JSON for excess.
-  Limit maps are bounded in memory (max 4096 tracked clients per limiter) and
-  per-process, assuming the single API writer deployment; horizontal API
-  replicas would require shared/edge rate limiting. The API container does not
-  terminate TLS itself (TLS must be terminated at Traefik/Caddy with internal
-  certificates for HTTPS; `.local` remains plain HTTP on a private LAN/VPN).
-  Engine and DTO validation reject malformed ranges, and unique single-world
-  commands serialize behind the world mutex. Edge restriction
-  (LAN/VPN/BasicAuth/firewall) remains mandatory for this private instance.
+  64 KiB in the API (Caddy edge ceiling 1 MiB); safe non-SSE `GET`/`HEAD`
+  requests time out after `REQUEST_TIMEOUT_SECS` (30s) while SSE and mutating
+  requests are excluded (mutations remain bounded by DB/store/lock timeouts
+  and atomic commit semantics); mutating requests are rate-limited per client
+  (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, 120/min), reads have a separate generous
+  budget (`RATE_LIMIT_READS_PER_MINUTE`, 1200/min; `429` + `Retry-After`);
+  operator-auth failures are throttled per client and globally (only the
+  first throttled transition warns; subsequent denials log at debug to avoid
+  log amplification); and `/api/events` is capped at `SSE_MAX_SUBSCRIBERS`
+  (64) concurrent streams with `503` JSON for excess, permits released on
+  disconnect/drop. Limit maps are bounded in memory (max 4096 tracked clients
+  per limiter) and per-process, assuming the single API writer deployment;
+  horizontal API replicas would require shared/edge rate limiting. Remaining
+  M-6 limits: no per-profile concurrent-request cap, no max SSE stream
+  lifetime (idle clients can hold a slot until disconnect; cap bounds count),
+  and reads rely on the generous per-client budget plus Caddy/network edge.
+  The API container does not terminate TLS itself (TLS must be terminated at
+  Traefik/Caddy with internal certificates for HTTPS; `.local` remains plain
+  HTTP on a private LAN/VPN). Engine and DTO validation reject malformed
+  ranges, and unique single-world commands serialize behind the world mutex.
+  Edge restriction (LAN/VPN/BasicAuth/firewall) remains mandatory for this
+  private instance.
 - **Logs & SSE:** container logs use JSON-file rotation (10 MB × 3) via
   compose; API `RUST_LOG` never prints secrets, cookies, operator keys or
   voucher code strings (debug request spans redact the operator revoke code
@@ -557,11 +576,11 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | Symptom | Checks |
 | --- | --- |
 | `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
-| API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
+| API container exits at startup | Logs name the failing variable (e.g. `DATABASE_URL: must be set and non-empty`, `SESSION_SECRET: ...`, `PORT: ...`, `DATA_DIR ...`) without printing secret values. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
 | `/api/health` shows `database: "unavailable"` or `/api/ready` returns 503 | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; startup is fail-closed and retries the configured database up to 5 times (0.5s–4s backoff) before aborting rather than falling back to memory. Fix env and restart `api`; `/api/ready` failing while `/api/health` is 200 indicates DB/persistence degradation. |
-| `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; check whether `TRUST_PROXY_HEADERS=1` and the proxy supplies real client IPs so limits apply per client rather than all sharing one bucket. |
+| `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min), read budget (`RATE_LIMIT_READS_PER_MINUTE`, default 1200/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; with `TRUST_PROXY_HEADERS=1` verify Caddy's trusted private ranges and XFF overwrite yield real client IPs (or check `ConnectInfo` peer when 0). |
 | `503 sse_unavailable` on `/api/events` | Concurrent SSE subscriber cap reached (`SSE_MAX_SUBSCRIBERS`, default 64). Check for leaked/reconnecting browser tabs; raise the cap only after confirming memory/connection headroom. |
-| `504 request_timeout` | Non-SSE request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE streams are exempt. Check API logs/readiness and increase only with care. |
+| `504 request_timeout` | Safe `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE and mutating requests are exempt. Check API logs/readiness and increase only with care. |
 | Startup aborts with config error | Check the named env var: `PORT` must be 1–65535; `SESSION_SECRET` ≥32 bytes / `OPERATOR_KEY` ≥16 bytes with ≥6 distinct values; `DATABASE_URL` must be a valid `postgres://` URL; `VAULT_ENV=production` requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`; `RUST_LOG` must be a valid filter. Secret values are never printed. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
 | SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |

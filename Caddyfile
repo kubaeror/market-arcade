@@ -19,6 +19,13 @@
 # arbitrary bodies at the edge before they reach the container.
 {
 	servers {
+		# Trust only private/loopback proxy hops (Coolify's Traefik network and
+		# localhost). `trusted_proxies_strict` parses X-Forwarded-* right-to-left
+		# so a client-supplied leftmost XFF cannot spoof its identity. Each
+		# reverse_proxy below overwrites XFF with the resolved {client_ip};
+		# X-Forwarded-Proto (TLS at Traefik) is honored from trusted proxies too.
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
 		timeouts {
 			read_header 10s
 			read_body 30s
@@ -47,13 +54,16 @@
 	# SSE event stream: no proxy buffering (events flush immediately).
 	handle /api/events {
 		reverse_proxy api:8080 {
+			header_up X-Forwarded-For {client_ip}
 			flush_interval -1
 		}
 	}
 
 	# API and static catalog images live on the same origin, proxied to api.
 	handle /api/* {
-		reverse_proxy api:8080
+		reverse_proxy api:8080 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	# SSE event stream alias: /events -> api /api/events.
@@ -61,12 +71,15 @@
 	handle /events* {
 		rewrite * /api/events
 		reverse_proxy api:8080 {
+			header_up X-Forwarded-For {client_ip}
 			flush_interval -1
 		}
 	}
 
 	handle /images/* {
-		reverse_proxy api:8080
+		reverse_proxy api:8080 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	# SPA: serve static files, fall back to index.html for client routes.
