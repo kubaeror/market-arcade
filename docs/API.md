@@ -2942,12 +2942,17 @@ read via `GET /api/offline-report`.
   `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
   embedded and run at startup. Saves are serialized and use an optimistic
   revision check (`WHERE world_state.revision < EXCLUDED.revision`). Startup
-  loads the snapshot, rejects a newer `schema_version`, recovers any persisted
-  active session by clearing it and catching up elapsed real time offline at
-  x1, and saves an initialized world when no row exists. Without a reachable
-  database the API boots with an in-memory store and `/api/health` reports
-  `database: "unavailable"`. Graceful shutdown persists the final snapshot
-  when dirty.
+  validates the loaded catalog/content pack, applies ordered snapshot schema
+  migrations (rejecting a newer, missing or malformed `schema_version`),
+  hydrates legacy fields per subsystem, accepts legacy snapshots without
+  metadata and backfills it, logs catalog/content/config fingerprint drift as
+  a warning, validates the hydrated world against the loaded catalog, recovers
+  any persisted active session by clearing it and catching up elapsed real
+  time offline at x1, and saves an initialized world when no row exists.
+  Without a reachable database the API boots with an in-memory store and
+  `/api/health` reports `database: "unavailable"`. Graceful shutdown persists
+  the final snapshot when dirty. Schema versioning, golden fixtures and the
+  version-bump procedure are described in `docs/ARCHITECTURE.md`.
 
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 

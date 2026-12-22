@@ -50,12 +50,18 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    partners/books, Quiet Desk counterparties/indications and progression/world
    content, then persists revision 1. Seed comes from `WORLD_SEED` or a random
    time/pid-derived `splitmix64` value.
-4. Existing snapshot: `World::from_snapshot_value` decodes JSON (rejecting a
-   newer `schema_version`), hydrates legacy market/progression/world content,
-   verifies the row revision matches the snapshot revision, and runs
-   `recover_after_restart(now)` — clears any persisted active session, finishes
-   deferred catch-up if present, catches up elapsed real time offline at x1
-   through the full tick pipeline and persists the recovered snapshot.
+4. Existing snapshot: `World::from_snapshot_value` runs ordered schema
+   migrations (rejecting newer/missing/invalid `schema_version`), decodes JSON
+   and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
+   market/progression/world content per subsystem
+   (`World::hydrate_loaded_snapshot`), checks snapshot metadata drift
+   (legacy snapshots without metadata are accepted and backfilled), validates
+   the hydrated catalog index against loaded data, verifies the row revision
+   matches the snapshot revision, and runs `recover_after_restart(now)` — clears
+   any persisted active session, finishes deferred catch-up if present,
+   catches up elapsed real time offline at x1 through the full tick pipeline
+   and persists the recovered snapshot. Fatal catalog/content/snapshot
+   validation errors fail startup with a clear message.
 5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
    `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
    image names, operator/session secrets, save lock and last-saved
@@ -76,6 +82,95 @@ progression, world events, leagues, predictions, credit, office, offline
 reports, catch-up progress and catalog index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
 anchors and content-derived definitions.
+
+### Snapshot schema versioning and migrations
+
+- **Ownership and version:** `engine::world::snapshot` owns
+  `WORLD_SCHEMA_VERSION` (currently `1`), `SNAPSHOT_MIGRATIONS` (ordered
+  `SnapshotMigrationStep { from, to, name, migrate }` entries, currently
+  empty), `migrate_snapshot` and the optional `World::snapshot_meta`
+  (`SnapshotMetadata`). The persisted `schema_version` field is checked
+  before deserialization.
+- **Migration behavior:** `migrate_snapshot` is deterministic and pure.
+  Current-version snapshots pass through unchanged; older versions apply
+  contiguous `N -> N+1` steps in order (updating `schema_version` after each
+  step); future versions fail with `DomainError::UnsupportedSchema` mapped to
+  `WorldError::Domain`; snapshots with missing, invalid or zero
+  `schema_version` fail with a clear `WorldError::Snapshot` error (the stored
+  format has always included `schema_version` since v1). Malformed payloads
+  fail at decode with a structured snapshot error. `World::from_snapshot_value`
+  also validates lightweight intrinsic invariants (positive tick/locks,
+  ascending speed presets including 1, offline speed 1, heartbeat bounds,
+  required difficulties, unique profile ids, active-session profile/speed
+  consistency).
+- **Metadata and drift:** new snapshots persist `snapshot_meta` with
+  `catalog_version`/`catalog_fingerprint`, `content_version`/`content_fingerprint`
+  and `config_fingerprint` (stable FNV-1a 64-bit hashes over deterministic
+  serialization and the ordered content document list). The field is optional
+  in serde: legacy snapshots without it are accepted, hydrated and backfilled
+  by bootstrap. On load, bootstrap computes `snapshot_drift`; metadata
+  mismatch is logged as a warning (not a fatal error) because hydration and
+  catalog/content version sync explicitly support data upgrades, while the
+  hydrated world is still validated against the loaded catalog (index
+  completeness, market seeds, `catalog_version`). A mismatch therefore never
+  blocks a valid existing snapshot but is visible in startup logs.
+- **Hydration isolation:** `hydrate_loaded_snapshot` runs the deterministic
+  legacy load order: `hydrate_legacy_market` splits into
+  `hydrate_rules_from_config` → `hydrate_catalog_state` →
+  `hydrate_seeded_venues`, followed by `hydrate_progression` and
+  `hydrate_world_content` (events, firms, predictions, office, campaigns).
+  Every step is idempotent and preserves existing state/revision.
+- **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
+  `v1_current.json` (canonical current-schema world with metadata),
+  `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
+  serde defaults and hydration), `future_v99.json` (future version rejection),
+  `malformed_missing_version.json` and `malformed_v1_truncated.json`.
+  Tests: `crates/engine/tests/snapshot_migrations.rs`,
+  `crates/server/tests/api_snapshot_migrations.rs` and domain parser tests.
+- **Version bump procedure:** additive optional fields with `#[serde(default)]`
+  plus hydration do **not** require a version bump. Bump
+  `WORLD_SCHEMA_VERSION` and add a contiguous `from -> to` step to
+  `SNAPSHOT_MIGRATIONS` when a persisted field is renamed/removed, semantics
+  change in a way hydration cannot express, or a non-optional field is added.
+  Then: (1) update the step and its unit test; (2) capture a golden fixture
+  from the previous version (before bumping) and assert it migrates
+  deterministically to the new current fixture; (3) add/adjust regression
+  tests for old/new/future/malformed cases; (4) update this section,
+  `docs/API.md`/`docs/DEPLOY.md` where behavior is described; (5) keep the
+  rollout/rollback rule in `docs/DEPLOY.md` (older binaries reject newer
+  snapshots; restore the pre-upgrade dump to roll back). Coordinate snapshot
+  field additions with `feat/immersion-events` (F4) and persistence lifecycle
+  changes with P0 atomicity/catch-up work. Any additive field that is
+  serialized in the canonical snapshot changes `v1_current.json`'s roundtrip
+  shape: regenerate the current golden fixture (and add a legacy fixture
+  missing the field if hydration/default behavior matters) even when no
+  schema-version bump is needed.
+
+### Runtime data validation
+
+- `domain::catalog::parse_catalog`/`parse_catalog_value` run
+  `Catalog::validate_runtime`: schema/version, empty-entity checks, unique ids
+  and cross-references (base → category/rarity/collection, SKU → base/category
+  /rarity/price, container → base/SKU/key/drop targets and drop probability
+  sums = 10 000 bps). Full text/image/curated-count validation remains in the
+  importer validators.
+- `domain::content::parse_content` validates all six content envelopes share
+  `schema_version`/`content_version`, config validates, runtime-consumed raw
+  sections exist with the expected shapes (quests/paths/flags/campaign, events
+  arrays/news channels, office themes/slots/guestbook, firms arrays/voices/
+  flows) and quest ids are unique/non-empty.
+- `engine::world::validate_runtime_data` adds cross-checks (config matches
+  content bundle, all difficulties/contacts present, unique non-empty quest
+  ids) before world initialization and bootstrap load.
+- Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
+  `validate` + `validate-content` over `data/` before the runtime image is
+  created; CI already runs both validators and deterministic `gen-content`.
+- Cross-crate schema completeness:
+  `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
+  pack through importer and runtime models and compares config anchors,
+  contacts/perks, quests/paths/flags, events/firms/office counts and engine
+  hydration parsers. `crates/domain/tests/data_files.rs` covers runtime
+  envelope/reference rejection and version alignment.
 
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention
@@ -310,7 +405,9 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   private top-ups or balances. Operator legacy endpoints exist for aggregate
   audit/cancel only.
 - Deterministic seeded RNG with stream separation per domain; tick hooks are
-  idempotent per tick index; snapshot schema uses serde defaults/hydration.
+  idempotent per tick index; snapshot schema uses ordered version migrations,
+  serde defaults/hydration and startup validation (see "Snapshot schema
+  versioning and migrations" and "Runtime data validation").
 - Static media served only from an allowlist of catalog image filenames plus
   `placeholder-item.svg`, with path traversal rejection and long cache headers.
 
