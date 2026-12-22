@@ -15,7 +15,7 @@
 # Required env (set values in Coolify, never in git):
 #   POSTGRES_PASSWORD, DATABASE_URL, OPERATOR_KEY, SESSION_SECRET
 # Optional: POSTGRES_USER (vault), POSTGRES_DB (vault), RUST_LOG (info),
-#   WORLD_SEED (random when unset), COOLIFY_NETWORK (coolify; must match the
+#   SSE_REPLAY_EVENTS (256), WORLD_SEED (random when unset), COOLIFY_NETWORK (coolify; must match the
 #   external Traefik network on the host). Domain routing is configured by
 #   Coolify's docker_compose_domains for service `web` (http://market.local),
 #   not by labels in this file.
@@ -43,6 +43,7 @@ services:
       WORLD_SEED: ${WORLD_SEED:-}
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
+      SSE_REPLAY_EVENTS: ${SSE_REPLAY_EVENTS:-256}
       TEST_HELPERS: "0"
     depends_on:
       db:

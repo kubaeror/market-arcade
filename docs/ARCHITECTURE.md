@@ -57,9 +57,11 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    deferred catch-up if present, catches up elapsed real time offline at x1
    through the full tick pipeline and persists the recovered snapshot.
 5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
-   `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
-   image names, operator/session secrets, save lock and last-saved
-   revision/fingerprint, and the chunked catch-up task slot.
+   `Arc<Mutex<World>>`, the SSE hub (`SseHub`: monotonic ids, bounded replay
+   ring configured by `SSE_REPLAY_EVENTS`, bounded broadcast fan-out and legacy
+   raw test channel), optional `PgPool`, allowlisted image names,
+   operator/session secrets, save lock and last-saved revision/fingerprint,
+   the chunked catch-up task slot and a conditional-GET work counter.
 6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
    [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
    PostgreSQL, runs migrations, initializes a fresh world for the seed (plus
@@ -144,12 +146,35 @@ Snapshot save/load and tick performance are measured in release mode by
   `/api/vault/items` uses compact `vault_list_key` pricing keys (shared with
   `sku_quote`) and builds full summaries only for the requested page;
   `/api/vault/intake` filters and paginates SKU rows before building summaries
-  (default 100, max 500). `/api/market/facets` serves a strong ETag with 304
-  revalidation.
+  (default 100, max 500). `http_cache` provides strong SHA-256 ETags,
+  RFC-9110 weak `If-None-Match` parsing (`*`, `W/`, lists, whitespace, duplicate
+  headers, malformed tokens ignored) and cache policy headers: high-value reads
+  (`/api/market/items`, market detail, movers, `/api/vault/items`, vault detail,
+  `/api/catalog/lookup`, plus facets' body hash) return 304 with
+  `Cache-Control`/`Vary: Cookie` before catalog/quote work. ETags include world
+  revision + `world_time_ms`, immutable catalog/content versions, normalized
+  query parameters and resolved viewer profile id for optional-cookie reads;
+  validation/errors run first and never become 304. Anonymous public reads are
+  `public, no-cache, must-revalidate`; viewer-specific reads are
+  `private, no-cache` with `Vary: Cookie`.
 - **Batch catalog lookup:** `GET /api/catalog/lookup?skus=...` resolves up to
   100 unique SKUs in one request with `MarketItemSummary` rows and a `missing`
   list; the web `useSkuLookup` hook chunks larger sets into bounded react-query
   cached batches instead of one detail request per SKU.
+- **SSE ids/replay/resync:** `SseHub` assigns process-local monotonic ids to
+  every broadcast payload (all existing event kinds), appends to a bounded
+  replay ring (`SSE_REPLAY_EVENTS`, default 256, max 4096), and fans out via a
+  bounded broadcast channel (min 256/max 8192). `/api/events` atomically
+  subscribes then snapshots the ring under the hub lock: no `Last-Event-ID`
+  sends the initial `revision` snapshot with the current latest id; a valid
+  retained `Last-Event-ID` replays every later event once then continues live;
+  a caught-up id replays nothing; malformed/evicted/future ids or a lagged
+  subscriber receive a named `resync_required` event with current
+  revision/status (`client_lagged` renews the receiver at the resync boundary
+  first so no gap can follow). Keepalive comments never carry ids. Ids are
+  in-memory and reset on process restart (only one API writer, so clients
+  connecting across a restart with an out-of-range id resync). See
+  `docs/API.md` for the protocol and merge notes for subscriber caps.
 - **Client invalidation:** `LiveEventsProvider` uses
   `LiveInvalidationScheduler`: tick-driven invalidation is throttled to 4 s and
   skips static facets and low-churn roots (profiles, quests, paths, contacts,
@@ -158,7 +183,13 @@ Snapshot save/load and tick performance are measured in release mode by
   near-live. Revision/notification events keep the fast 250 ms broad
   invalidation (except screener/operator/bootstrap/trade-journal and the
   SSE-patched `world.status` query), and session events still invalidate
-  everything. `LiveEventsProvider` records the last SSE-applied revision so
+  everything. `resync_required` (named SSE event or JSON `type`) cancels
+  pending throttled work, immediately invalidates all queries, refetches
+  `/api/world/status`, resets throttled/revision tracking and SSE revision ref
+  so `StatusRevisionBridge` does not double-invalidate the refetch. Transient
+  EventSource errors rely on native reconnect (which sends `Last-Event-ID`);
+  only a permanently `CLOSED` stream reopens, at most once with a single timer.
+  `LiveEventsProvider` records the last SSE-applied revision so
   `StatusRevisionBridge` only treats *polled* revision changes as missed-event
   reconciliation, preventing SSE status patches from bypassing the tick
   throttle; `/api/world/status` polling remains the fallback and still
@@ -411,6 +442,10 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   `market.local` via explicit labels on the external `coolify` network; `api`
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
   pinned to `0`, containers have healthchecks/restart/log rotation/resource
-  limits, and `pgdata` persists Postgres data. See [`docs/DEPLOY.md`](DEPLOY.md)
+  limits, and `pgdata` persists Postgres data. Exactly one `api` process must
+  own the world/ticker/SSE hub (single writer; SSE ids and replay are
+  process-local). Caddy proxies `/api/events` with `flush_interval -1` and must
+  not buffer SSE or cache `/api/*`; ETag/304 revalidation and `Cache-Control`
+  headers are produced by the API. See [`docs/DEPLOY.md`](DEPLOY.md)
   for the runbook, backups/restore, reset, upgrades/rollback and
   `scripts/post-deploy-smoke.sh`.

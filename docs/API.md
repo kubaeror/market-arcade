@@ -62,6 +62,42 @@ this file with their own route sections.
   mutations and on tick boundaries; the store rejects non-increasing
   revisions (optimistic concurrency).
 
+### Conditional GET (ETag / 304)
+
+High-value read endpoints support strong, deterministic ETag revalidation via
+`If-None-Match`:
+
+- `GET /api/market/items` (normalized filters/search/sort/page/per_page),
+- `GET /api/market/items/{sku}`,
+- `GET /api/market/movers` (`limit`),
+- `GET /api/vault/items` (normalized filters/search/sort/page/per_page),
+- `GET /api/vault/items/{sku}`,
+- `GET /api/catalog/lookup` (parsed, deduplicated `skus` order),
+- `GET /api/market/facets` (catalog-derived body hash).
+
+Each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
+world `revision` and `world_time_ms`, catalog/content versions, every
+normalized query parameter that affects the body, and the resolved active
+viewer profile id for optional-cookie reads. A matching `If-None-Match` returns
+**304 Not Modified** with the same `ETag`, `Cache-Control` and `Vary` headers
+and an empty body. Comparison is weak per RFC 9110 (`W/` prefixes ignored) and
+accepts `*`, comma-separated lists, surrounding whitespace and duplicate
+`If-None-Match` headers; malformed tokens never match. `HEAD` is supported on
+the same routes (matching `HEAD` returns 304; mismatch returns 200 with no
+body).
+
+Headers: anonymous public reads send `Cache-Control: public, no-cache,
+must-revalidate`; optional-cookie reads always send `Vary: Cookie` and send
+`Cache-Control: private, no-cache` when a valid active-session viewer is
+attached (public policy otherwise). Session/profile validation (cookie
+signature, active session match, retired profile) always runs before the
+conditional check; request validation and lookup errors (400/404 etc.) are
+returned even when `If-None-Match: *` is present and never become 304. The
+conditional check happens before expensive read-model work (top-of-book
+snapshots, catalog scans, quoting and card materialization), so a 304 avoids
+that work while `200` bodies remain byte-identical to unconditional GETs.
+`If-None-Match` is ignored on mutations.
+
 ### Authentication
 
 - **Session cookie:** `vault_session` is an HMAC-SHA256 signed, HttpOnly,
@@ -1226,9 +1262,10 @@ panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "count" }], "editions": [{ "id", "name", "count" }], "total_skus",
 "catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
 `editions` is `normal/stattrak/souvenir`, and counts are SKU counts. Responses
-include a strong `ETag`; a matching `If-None-Match` (including `*`, weak
-`W/` tags and comma-separated tag lists) returns **304 Not Modified** with an
-empty body.
+include a strong `ETag` (SHA-256 of the response body) and public revalidation
+headers (`Cache-Control: public, no-cache, must-revalidate`); a matching
+`If-None-Match` (including `*`, weak `W/` tags, comma-separated/whitespace
+lists and duplicate headers) returns **304 Not Modified** with an empty body.
 
 ### `GET /api/market/movers`
 
@@ -1243,7 +1280,10 @@ most-negative first (deterministic SKU tie-break); when no SKU has a 24h
 change both arrays are empty. `price_cents` is last trade price else FVM.
 The handler builds one top-of-book snapshot per request and scans lightweight
 quotes to pick candidates before materializing full rows for the selected
-movers. **Errors:** `400 invalid_request` for a non-integer `limit`.
+movers. Responses carry a strong public `ETag` and support `If-None-Match` 304
+before the scan; the ETag includes `limit`, world revision/time and
+catalog/content versions. **Errors:** `400 invalid_request` for a non-integer
+`limit` (errors are never 304).
 
 ### `GET /api/market/items`
 
@@ -1327,7 +1367,11 @@ applies static search/filter predicates and lightweight sort keys before
 pagination, and only builds full summary cards for the requested page; the
 response contract is unchanged.
 
-**Errors:** `400 invalid_sort`, `400 invalid_request`.
+**Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a
+strong `ETag` keyed by normalized filters/page/sort/search, world revision/time,
+catalog/content versions and optional viewer profile; `If-None-Match` returns
+304 with `Vary: Cookie` (and `private, no-cache` when authenticated) before any
+catalog scan/quoting work. Invalid query params still return 400, never 304.
 
 ### `GET /api/catalog/lookup`
 
@@ -1338,9 +1382,11 @@ first-seen order; max 100 unique SKUs and 8,192 raw bytes). Optional session
 cookie applies own-quote-excluded FVM like the market summary reads. **200
 OK** returns `{ "items": [MarketItemSummary], "missing": ["sku"], "revision",
 "world_time_ms" }`; known SKUs appear in request order, unknown ids are
-reported in `missing` instead of failing the whole request. **Errors:** `400
-invalid_request` for a missing/empty/blank-token/malformed/oversized `skus`
-list.
+reported in `missing` instead of failing the whole request. Supports strong
+`ETag` / `If-None-Match` 304 keyed by the parsed SKU order, viewer, revision/time
+and catalog/content versions; invalid `skus` requests return 400, never 304.
+**Errors:** `400 invalid_request` for a
+missing/empty/blank-token/malformed/oversized `skus` list.
 
 ### `GET /api/market/items/{sku}`
 
@@ -1372,7 +1418,10 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
 }
 ```
 
-**Errors:** `404 sku_not_found`.
+**Errors:** `404 sku_not_found` (never 304 even with `If-None-Match: *`).
+Responses carry a strong `ETag` keyed by SKU, world revision/time, catalog/
+content versions and optional viewer; `If-None-Match` 304 skips snapshot,
+variants, trades and consensus work.
 
 ### `GET /api/market/items/{sku}/book`
 
@@ -2068,7 +2117,11 @@ and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
 summaries only for the page. Response contract unchanged.
 
-**Errors:** `400 invalid_sort`, `400 invalid_request`.
+**Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
+`ETag` keyed by normalized filters/search/sort/page/per_page, world
+revision/time, catalog/content versions and optional viewer profile; matching
+`If-None-Match` returns 304 with `Vary: Cookie` (and `private, no-cache` when
+authenticated) before catalog filters/quoting work. Errors are never 304.
 
 ### `GET /api/vault/items/{sku}`
 
@@ -2084,8 +2137,11 @@ target, stock health, days of supply, demand, intake/category states, promo,
 quota summary when authenticated, else `null`), `history` (bounded
 `VaultPricePoint[]` with `at_ms`, `sale_cents`, `buyback_cents`, `fvm_cents`,
 `promo_id`), recent public `recent_trades`, `revision`, `world_time_ms`.
+Supports strong `ETag` / `If-None-Match` 304 keyed by SKU, world revision/time,
+catalog/content versions and optional viewer (304 skips variants, instances,
+quotes, history and trades work).
 
-**Errors:** `404 sku_not_found`.
+**Errors:** `404 sku_not_found` (never 304).
 
 ### `POST /api/vault/checkout/preview` and `POST /api/vault/cart/revalidate`
 
@@ -2765,12 +2821,45 @@ rejected; the daily cap resets per game day.
 
 ### `GET /api/events`
 
-No auth. Returns `Content-Type: text/event-stream`. Immediately sends an
+No auth. Returns `Content-Type: text/event-stream` and `Cache-Control:
+no-cache` (Caddy/Traefik must stream it without buffering; see
+`docs/DEPLOY.md`). Without `Last-Event-ID`, the server immediately sends an
 initial `revision` snapshot event, then broadcasts live JSON payloads as
 default SSE `data:` frames (no custom event name; parse `JSON.parse(event.data)`
-and switch on `type`). A comment keepalive (`: keepalive`) is sent every 15 s.
-Clients should refetch via TanStack Query when the revision changes and fall
-back to `GET /api/world/status` after reconnect/gaps.
+and switch on `type`). A comment keepalive (`: keepalive`) is sent every 15 s;
+comments do not carry or advance event ids. Clients should refetch via TanStack
+Query when the revision changes and fall back to `GET /api/world/status` after
+reconnect/gaps.
+
+**Event ids and replay.** Every data frame has an SSE `id:` line carrying a
+process-local monotonic decimal sequence number (published events start at 1;
+the initial snapshot uses the hub's current latest id, `0` before any event, so
+reconnects resume after everything the snapshot covers). The API keeps a
+bounded in-memory replay ring of the last `SSE_REPLAY_EVENTS` published events
+(default 256, max clamp 4096; `0` disables replay and forces resync when
+behind). All event kinds (`revision`, `tick`, `session`, `notification`,
+`catchup_progress`, `offline_report`, and any future generic payload) go
+through the same ring. A reconnect with `Last-Event-ID: <n>` atomically
+subscribes first and then replays every retained event with id `> n` in order
+exactly once before continuing live; a reconnect at the current latest id
+replays nothing and waits for new events. The live broadcast queue is bounded
+too (derived from the ring capacity, min 256/max 8192).
+
+If `Last-Event-ID` is malformed/non-UTF-8/negative, refers to a future id
+(including a stale id after an API restart), or refers to an event already
+evicted from the ring, the server sends an explicit named SSE event
+`event: resync_required` whose JSON payload has the same shape as an initial
+snapshot plus `type: "resync_required"`, `reason` (`malformed_last_event_id`,
+`last_event_id_future`, `last_event_id_evicted`, or `client_lagged`) and
+`current_event_id`. The stream then continues with events after the resync
+boundary. A slow client that lags the broadcast channel also receives
+`resync_required` (with current world revision/time/session status and latest
+id) instead of silently dropping events; clients must invalidate all cached
+queries and refetch `/api/world/status` on it. Event ids are in-memory and
+reset when the API process restarts; the API is the single writer and clients
+that reconnect across a restart with an out-of-range id receive
+`resync_required`. Repeated ids on reconnect are not replayed, and replay +
+live delivery never duplicate an event id.
 
 Initial event:
 
@@ -2835,6 +2924,11 @@ Live event shapes (all include `type` and `revision`):
   "revision", "world_time_ms", "ready": bool, "profile_id": string|null }`.
   The report payload itself is never broadcast; fetch it via
   `GET /api/offline-report` with the session cookie.
+- `resync_required` — named SSE event (also JSON `type: "resync_required"`):
+  `{ "type":"resync_required", "revision", "world_time_ms", "speed",
+  "active_session": SessionInfo|null, "reason", "current_event_id" }`. Sent on
+  malformed/evicted/future `Last-Event-ID` or slow-client lag; clients must
+  invalidate all queries and refetch world status.
 - `tick` events are also emitted by the `/api/test/*` tick helper (only when
   `TEST_HELPERS=1`) with `reason: "test_ticks"`.
 
@@ -4591,9 +4685,10 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   `recent_buy_units`, `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`);
   unknown SKU → `404 sku_not_found`.
 - SSE `/api/events` carries at most ~4 updates/second (`tick`, `session`,
-  `revision`, `catchup_progress`, `offline_report` ready flag); it never
-  contains Quiet Ledger details, private top-ups, balances or Offline Report
-  payloads. Quiet settlements still produce no public tape prints/newsroom
+  `revision`, `catchup_progress`, `offline_report` ready flag) with monotonic
+  `id:` frames, bounded `SSE_REPLAY_EVENTS` `Last-Event-ID` replay and explicit
+  `resync_required` on malformed/evicted/lagged streams; it never contains
+  Quiet Ledger details, private top-ups, balances or Offline Report payloads. Quiet settlements still produce no public tape prints/newsroom
   data until a deterministic leak record is consumed (R9).
 
 ### Task 11 error additions

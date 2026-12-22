@@ -18,6 +18,7 @@ services:
       WORLD_SEED: ${WORLD_SEED:-}
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
+      SSE_REPLAY_EVENTS: ${SSE_REPLAY_EVENTS:-256}
     volumes:
       - ./data:/data:ro
     depends_on:

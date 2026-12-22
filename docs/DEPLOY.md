@@ -47,8 +47,16 @@ Production hardening in `compose.coolify.yaml`:
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
-  buffering on `/api/events` and `/events*` for SSE, and caches `/assets/*`
-  immutably while serving `index.html` with `no-cache`.
+  buffering on `/api/events` and `/events*` for SSE (`flush_interval -1`), and
+  caches `/assets/*` immutably while serving `index.html` with `no-cache`.
+  Caddy/Traefik must not cache `/api/*`: read endpoints emit their own
+  revalidation headers (`ETag`, `Cache-Control: public/private, no-cache`,
+  `Vary: Cookie`) and 304 handling; SSE streams emit `Cache-Control: no-cache`
+  and `id:`/`Last-Event-ID` replay/resync frames, so buffering or response
+  caching at the edge would break live updates. Keep exactly one `api`
+  replica/writer so world state, ticker, SSE sequence ids and replay ring have
+  a single authoritative producer (see `docs/ARCHITECTURE.md`; coordinated with
+  the split/single-writer work).
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
 `web` on host port `8080` mapped to container port `80` on all interfaces,
@@ -74,6 +82,7 @@ values; only `.env.example` is tracked).
 | `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (web attaches to this network; must match the host's Coolify proxy network) |
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
+| `SSE_REPLAY_EVENTS` | no | `256` | Bound of the in-memory SSE replay ring for `Last-Event-ID` reconnects (max 4096; `0` disables replay). Bounded memory; a larger ring widens replay catch-up, not durable event storage |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
 | `PORT` | fixed in compose | `8080` | Internal API listen port; not published |
@@ -505,7 +514,7 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
 | `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; the API retries the startup connection up to 5 times (0.5s–4s backoff) before falling back to the in-memory store, so fix env and restart `api`. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
-| SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
+| SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. Ensure the API emits `Content-Type: text/event-stream` / `Cache-Control: no-cache` and no edge cache; reconnect uses `Last-Event-ID` (bounded by `SSE_REPLAY_EVENTS`) and logs `resync_required` on eviction/lag. Keep one `api` process; event ids reset on restart. |
 | Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |
 | Smoke fails `active session` | A profile is currently playing; wait for session leave/timeout or run `SMOKE_READ_ONLY=1`. |
 | Build fails/OOM on Rust API | Coolify builder needs several GB RAM for release compile; retry or configure build resources/swap on the host; runtime limits in compose do not apply to builds. |
