@@ -902,6 +902,16 @@ fn full_catalog_includes_every_source_row_and_validates() {
             .count(),
         2
     );
+    let vanilla_entry = case
+        .drop_table
+        .iter()
+        .find(|entry| entry.target_base_id == "skin-vanilla-test")
+        .unwrap();
+    assert_eq!(vanilla_entry.stat_trak_chance_bps, 1_000);
+    assert_eq!(
+        vanilla_entry.stat_trak_sku.as_deref(),
+        Some("skin-vanilla-test_stattrak")
+    );
     let capsule_a = catalog
         .containers
         .iter()

@@ -205,11 +205,11 @@ fn stat_trak_sku_for<'a>(skus: &'a [Sku], base: &BaseItem, target: &Sku) -> Opti
     if base.item_type != "skin" || target.edition.as_deref() != Some("normal") {
         return None;
     }
-    let wear = target.wear.as_deref()?;
+    let wear = target.wear.as_deref();
     skus.iter().find(|sku| {
         sku.base_id == base.id
             && sku.edition.as_deref() == Some("stattrak")
-            && sku.wear.as_deref() == Some(wear)
+            && sku.wear.as_deref() == wear
     })
 }
 
