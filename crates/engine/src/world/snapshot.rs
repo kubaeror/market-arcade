@@ -1,0 +1,676 @@
+//! Versioned world snapshot schema: schema migrations, metadata fingerprints,
+//! drift detection and lightweight runtime data validation.
+//!
+//! # Versioning policy
+//!
+//! `schema_version` is persisted on every snapshot and is checked before
+//! deserialization. Version [`WORLD_SCHEMA_VERSION`] is the only version this
+//! build writes. Older versions are upgraded by applying the ordered entries
+//! of [`SNAPSHOT_MIGRATIONS`] (`from -> from + 1`) until the current version
+//! is reached; future versions are rejected with
+//! [`DomainError::UnsupportedSchema`]. A snapshot without a valid
+//! `schema_version` is rejected with a [`WorldError::Snapshot`] error.
+//!
+//! Additive, backward-compatible fields still rely on `#[serde(default)]`
+//! and post-load hydration and do not require a version bump. Bump
+//! [`WORLD_SCHEMA_VERSION`] and add an ordered migration step whenever a
+//! persisted field is renamed/removed, its semantics change in a way that
+//! cannot be handled by hydration, or a non-optional field is added. See
+//! `docs/ARCHITECTURE.md` ("Snapshot schema versioning and migrations") for
+//! the full procedure and the golden fixture checklist.
+
+use std::collections::BTreeSet;
+
+use domain::DomainError;
+use domain::catalog::Catalog;
+use domain::content::config::GameConfig;
+use domain::content::{CONTENT_FILES, CONTENT_SCHEMA_VERSION, ContentBundle};
+use domain::enums::{ContactId, Difficulty};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::error::WorldError;
+
+use super::World;
+
+/// Current snapshot schema version written by this build.
+pub const WORLD_SCHEMA_VERSION: u32 = 1;
+/// Oldest snapshot schema version this build can migrate.
+pub const OLDEST_SUPPORTED_SCHEMA_VERSION: u32 = 1;
+
+/// One ordered snapshot schema migration step.
+#[derive(Clone, Copy)]
+pub struct SnapshotMigrationStep {
+    /// Version the step accepts.
+    pub from: u32,
+    /// Version the step produces; must equal `from + 1`.
+    pub to: u32,
+    /// Short human-readable step name used in errors and docs.
+    pub name: &'static str,
+    /// In-place JSON object migration. Must be deterministic and idempotent
+    /// with respect to its input for the given `from` version.
+    pub migrate: fn(&mut Map<String, Value>) -> Result<(), WorldError>,
+}
+
+/// Ordered snapshot schema migrations from older versions to
+/// [`WORLD_SCHEMA_VERSION`].
+///
+/// Versions start at 1, so no migration steps exist yet. When v2 is
+/// introduced, prepend `1 -> 2` here and add a golden pre-bump fixture that
+/// exercises it; see `docs/ARCHITECTURE.md`.
+pub const SNAPSHOT_MIGRATIONS: &[SnapshotMigrationStep] = &[];
+
+/// Optional snapshot provenance metadata stored alongside the world state.
+///
+/// Legacy snapshots that predate this field decode with `None`; bootstrap
+/// accepts them and backfills the current metadata after hydration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SnapshotMetadata {
+    /// Catalog semantic version at the time the snapshot was written.
+    #[serde(default)]
+    pub catalog_version: String,
+    /// Stable fingerprint of the serialized catalog used to create/update it.
+    #[serde(default)]
+    pub catalog_fingerprint: String,
+    /// Content semantic version at the time the snapshot was written.
+    #[serde(default)]
+    pub content_version: String,
+    /// Stable fingerprint of the raw content pack documents.
+    #[serde(default)]
+    pub content_fingerprint: String,
+    /// Stable fingerprint of the snapshotted `GameConfig` rules source.
+    #[serde(default)]
+    pub config_fingerprint: String,
+}
+
+/// Differences between a snapshot's recorded metadata and the currently
+/// loaded catalog/content/config data.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SnapshotDrift {
+    /// Snapshot has no `snapshot_meta` block (legacy format).
+    pub legacy_missing_metadata: bool,
+    /// Semantic `catalog_version` changed.
+    pub catalog_version_changed: bool,
+    /// Catalog contents changed under the same or a different version.
+    pub catalog_fingerprint_changed: bool,
+    /// Semantic `content_version` changed.
+    pub content_version_changed: bool,
+    /// Content pack contents changed under the same or a different version.
+    pub content_fingerprint_changed: bool,
+    /// Config rules source changed.
+    pub config_fingerprint_changed: bool,
+}
+
+impl SnapshotDrift {
+    /// Whether any drift or missing metadata was detected.
+    #[must_use]
+    pub fn has_drift(&self) -> bool {
+        self.legacy_missing_metadata
+            || self.catalog_version_changed
+            || self.catalog_fingerprint_changed
+            || self.content_version_changed
+            || self.content_fingerprint_changed
+            || self.config_fingerprint_changed
+    }
+
+    /// Whether the snapshot metadata exactly matches the loaded data.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        !self.has_drift()
+    }
+
+    /// Comma-separated description of all detected differences.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if self.legacy_missing_metadata {
+            parts.push("metadata missing (legacy snapshot)".to_string());
+        }
+        if self.catalog_version_changed {
+            parts.push("catalog_version".to_string());
+        }
+        if self.catalog_fingerprint_changed {
+            parts.push("catalog_fingerprint".to_string());
+        }
+        if self.content_version_changed {
+            parts.push("content_version".to_string());
+        }
+        if self.content_fingerprint_changed {
+            parts.push("content_fingerprint".to_string());
+        }
+        if self.config_fingerprint_changed {
+            parts.push("config_fingerprint".to_string());
+        }
+        if parts.is_empty() {
+            "none".to_string()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
+/// Migrates a decoded snapshot JSON value to [`WORLD_SCHEMA_VERSION`].
+///
+/// The migration is deterministic, leaves the value untouched when already at
+/// the current version, applies ordered per-version steps for older snapshots
+/// and rejects future/missing/invalid versions with a clear error.
+///
+/// # Errors
+///
+/// Returns [`WorldError::Domain`] with [`DomainError::UnsupportedSchema`] for
+/// future versions, or [`WorldError::Snapshot`] when the payload is not an
+/// object, has no valid `schema_version` or has no migration path.
+pub fn migrate_snapshot(value: Value) -> Result<Value, WorldError> {
+    run_migration_steps(value, WORLD_SCHEMA_VERSION, SNAPSHOT_MIGRATIONS)
+}
+
+fn run_migration_steps(
+    mut value: Value,
+    target_version: u32,
+    steps: &[SnapshotMigrationStep],
+) -> Result<Value, WorldError> {
+    let Some(object) = value.as_object() else {
+        return Err(WorldError::Snapshot(
+            "snapshot must be a JSON object".to_string(),
+        ));
+    };
+    let raw_version = object
+        .get("schema_version")
+        .ok_or_else(|| WorldError::Snapshot("snapshot is missing schema_version".to_string()))?;
+    let version = raw_version
+        .as_u64()
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| {
+            WorldError::Snapshot(format!(
+                "snapshot has invalid schema_version {raw_version} (expected a non-negative integer)"
+            ))
+        })?;
+    if version == 0 {
+        return Err(WorldError::Snapshot(
+            "snapshot schema_version 0 is invalid (oldest supported is 1)".to_string(),
+        ));
+    }
+    if version > target_version {
+        return Err(WorldError::Domain(DomainError::UnsupportedSchema {
+            found: version,
+            supported: target_version,
+        }));
+    }
+    if version < OLDEST_SUPPORTED_SCHEMA_VERSION {
+        return Err(WorldError::Snapshot(format!(
+            "snapshot schema version {version} is older than supported minimum {OLDEST_SUPPORTED_SCHEMA_VERSION}"
+        )));
+    }
+    let mut current = version;
+    while current < target_version {
+        let expected_to = current
+            .checked_add(1)
+            .ok_or_else(|| WorldError::Snapshot("schema version overflow".to_string()))?;
+        let step = steps
+            .iter()
+            .find(|step| step.from == current)
+            .ok_or_else(|| {
+                WorldError::Snapshot(format!(
+                    "no migration path from schema version {current} to {target_version}"
+                ))
+            })?;
+        if step.to != expected_to {
+            return Err(WorldError::Snapshot(format!(
+                "invalid migration step `{}`: expected {current} -> {expected_to}, got {}",
+                step.name, step.to
+            )));
+        }
+        let Some(object) = value.as_object_mut() else {
+            return Err(WorldError::Snapshot(
+                "snapshot must be a JSON object".to_string(),
+            ));
+        };
+        (step.migrate)(object)?;
+        object.insert("schema_version".to_string(), Value::from(step.to));
+        current = step.to;
+    }
+    Ok(value)
+}
+
+const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
+
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+fn fingerprint_serialized<T: Serialize>(value: &T) -> Result<String, WorldError> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|err| WorldError::Snapshot(format!("metadata serialization failed: {err}")))?;
+    Ok(format!("{:016x}", fnv1a_update(FNV_OFFSET, &bytes)))
+}
+
+/// Builds the snapshot metadata for the currently loaded catalog, content
+/// pack and config.
+///
+/// Fingerprints are stable FNV-1a 64-bit hashes over deterministic JSON
+/// serialization (sorted maps) and the ordered content file stem list.
+///
+/// # Errors
+///
+/// Returns [`WorldError::Snapshot`] when content is missing a document or
+/// serialization fails.
+pub fn snapshot_metadata_for(
+    catalog: &Catalog,
+    content: &ContentBundle,
+    config: &GameConfig,
+) -> Result<SnapshotMetadata, WorldError> {
+    let catalog_fingerprint = fingerprint_serialized(catalog)?;
+    let config_fingerprint = fingerprint_serialized(config)?;
+    let mut content_hash = fnv1a_update(FNV_OFFSET, &content.schema_version.to_le_bytes());
+    content_hash = fnv1a_update(content_hash, content.content_version.as_bytes());
+    for stem in CONTENT_FILES {
+        let value = content.raw(stem).ok_or_else(|| {
+            WorldError::Snapshot(format!("content bundle is missing `{stem}.json`"))
+        })?;
+        let bytes = serde_json::to_vec(value)
+            .map_err(|err| WorldError::Snapshot(format!("content hash failed: {err}")))?;
+        content_hash = fnv1a_update(content_hash, stem.as_bytes());
+        content_hash = fnv1a_update(
+            content_hash,
+            &u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes(),
+        );
+        content_hash = fnv1a_update(content_hash, &bytes);
+    }
+    Ok(SnapshotMetadata {
+        catalog_version: catalog.catalog_version.clone(),
+        catalog_fingerprint,
+        content_version: content.content_version.clone(),
+        content_fingerprint: format!("{content_hash:016x}"),
+        config_fingerprint,
+    })
+}
+
+/// Lightweight runtime validation of loaded catalog/content/config data.
+///
+/// Runs before world initialization and snapshot loading so corrupted or
+/// badly merged data fails fast with a clear error instead of surfacing later
+/// at quote/market time. Full semantic validation remains in the importer
+/// (`validate` / `validate-content`, enforced in CI and the Docker build).
+///
+/// # Errors
+///
+/// Returns [`WorldError::Domain`] with a specific validation/config error.
+pub fn validate_runtime_data(
+    catalog: &Catalog,
+    content: &ContentBundle,
+    config: &GameConfig,
+) -> Result<(), WorldError> {
+    catalog.validate_runtime()?;
+    config.validate()?;
+    if content.schema_version != CONTENT_SCHEMA_VERSION {
+        return Err(DomainError::Validation(format!(
+            "unsupported content schema_version {} (expected {CONTENT_SCHEMA_VERSION})",
+            content.schema_version
+        ))
+        .into());
+    }
+    if content.content_version.trim().is_empty() {
+        return Err(
+            DomainError::Validation("content_version must not be empty".to_string()).into(),
+        );
+    }
+    if content.config != *config {
+        return Err(DomainError::InvalidConfig(
+            "loaded config does not match the content bundle config".to_string(),
+        )
+        .into());
+    }
+    for difficulty in Difficulty::ALL {
+        if !config.difficulty.contains_key(difficulty.as_str()) {
+            return Err(DomainError::InvalidConfig(format!(
+                "difficulty `{difficulty}` missing from loaded config"
+            ))
+            .into());
+        }
+    }
+    for contact in ContactId::ALL {
+        if content.contact(contact.as_str()).is_none() {
+            return Err(DomainError::Validation(format!(
+                "contacts.json is missing required contact `{contact}`"
+            ))
+            .into());
+        }
+    }
+    if content.quests.quests.is_empty() {
+        return Err(DomainError::Validation(
+            "quests.json must contain at least one quest".to_string(),
+        )
+        .into());
+    }
+    let mut quest_ids = BTreeSet::new();
+    for quest in &content.quests.quests {
+        if quest.id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "quests.json contains a quest with an empty id".to_string(),
+            )
+            .into());
+        }
+        if !quest_ids.insert(quest.id.as_str()) {
+            return Err(DomainError::Validation(format!(
+                "quests.json contains duplicate quest id `{}`",
+                quest.id
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+impl World {
+    /// Compares this snapshot's recorded metadata with `expected`.
+    #[must_use]
+    pub fn snapshot_drift(&self, expected: &SnapshotMetadata) -> SnapshotDrift {
+        let Some(actual) = &self.snapshot_meta else {
+            return SnapshotDrift {
+                legacy_missing_metadata: true,
+                ..SnapshotDrift::default()
+            };
+        };
+        SnapshotDrift {
+            legacy_missing_metadata: false,
+            catalog_version_changed: actual.catalog_version != expected.catalog_version,
+            catalog_fingerprint_changed: actual.catalog_fingerprint != expected.catalog_fingerprint,
+            content_version_changed: actual.content_version != expected.content_version,
+            content_fingerprint_changed: actual.content_fingerprint != expected.content_fingerprint,
+            config_fingerprint_changed: actual.config_fingerprint != expected.config_fingerprint,
+        }
+    }
+
+    /// Records the current runtime metadata on the world (used for new worlds
+    /// and to backfill legacy snapshots after successful hydration).
+    pub fn attach_snapshot_metadata(&mut self, metadata: SnapshotMetadata) {
+        self.snapshot_meta = Some(metadata);
+    }
+
+    /// Validates intrinsic snapshot invariants that must hold for any world
+    /// state without consulting external data files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Snapshot`] with a clear description when the
+    /// snapshot is internally inconsistent.
+    pub fn validate_invariants(&self) -> Result<(), WorldError> {
+        if self.schema_version != WORLD_SCHEMA_VERSION {
+            return Err(WorldError::Snapshot(format!(
+                "snapshot schema_version {} does not match supported version {WORLD_SCHEMA_VERSION}",
+                self.schema_version
+            )));
+        }
+        if self.revision == 0 {
+            return Err(WorldError::Snapshot(
+                "snapshot revision must be >= 1".to_string(),
+            ));
+        }
+        if self.rules.tick_ms <= 0 {
+            return Err(WorldError::Snapshot(
+                "snapshot rules.tick_ms must be positive".to_string(),
+            ));
+        }
+        if self.rules.speed_presets.is_empty()
+            || !self.rules.speed_presets.contains(&1)
+            || self
+                .rules
+                .speed_presets
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(WorldError::Snapshot(
+                "snapshot rules.speed_presets must be strictly ascending and include 1".to_string(),
+            ));
+        }
+        if !self.rules.speed_presets.contains(&self.rules.default_speed) {
+            return Err(WorldError::Snapshot(format!(
+                "snapshot rules.default_speed {} is not in speed_presets",
+                self.rules.default_speed
+            )));
+        }
+        if self.rules.offline_catchup_speed != 1 {
+            return Err(WorldError::Snapshot(
+                "snapshot rules.offline_catchup_speed must be 1".to_string(),
+            ));
+        }
+        if self.rules.heartbeat_seconds == 0
+            || self.rules.inactive_end_seconds < self.rules.heartbeat_seconds
+        {
+            return Err(WorldError::Snapshot(
+                "snapshot session heartbeat/inactive anchors are invalid".to_string(),
+            ));
+        }
+        if self.rules.max_profiles == 0 {
+            return Err(WorldError::Snapshot(
+                "snapshot rules.max_profiles must be positive".to_string(),
+            ));
+        }
+        if self.rules.purchase_lock_ms == 0
+            || self.rules.reward_lock_ms == 0
+            || self.rules.offer_expiry_ms == 0
+        {
+            return Err(WorldError::Snapshot(
+                "snapshot lock/offer durations must be positive".to_string(),
+            ));
+        }
+        for difficulty in Difficulty::ALL {
+            if !self.rules.difficulties.contains_key(difficulty.as_str()) {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot rules.difficulties is missing `{difficulty}`"
+                )));
+            }
+        }
+        self.validate_profiles_and_session()
+    }
+
+    fn validate_profiles_and_session(&self) -> Result<(), WorldError> {
+        let mut profile_ids = BTreeSet::new();
+        for profile in &self.profiles {
+            if profile.id.trim().is_empty() {
+                return Err(WorldError::Snapshot(
+                    "snapshot contains a profile with an empty id".to_string(),
+                ));
+            }
+            if !profile_ids.insert(profile.id.as_str()) {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot contains duplicate profile id `{}`",
+                    profile.id
+                )));
+            }
+        }
+        if let Some(session) = &self.active_session {
+            let Some(profile) = self.profile(&session.profile_id) else {
+                return Err(WorldError::Snapshot(format!(
+                    "active session references unknown profile `{}`",
+                    session.profile_id
+                )));
+            };
+            if profile.retired {
+                return Err(WorldError::Snapshot(format!(
+                    "active session references retired profile `{}`",
+                    session.profile_id
+                )));
+            }
+            if !self.is_allowed_speed(session.speed) {
+                return Err(WorldError::Snapshot(format!(
+                    "active session speed x{} is not an allowed preset",
+                    session.speed
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates the hydrated world against the full catalog loaded at
+    /// startup (catalog index completeness and version consistency).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Snapshot`] when the snapshot's derived catalog
+    /// index is out of sync with the loaded catalog.
+    pub fn validate_against_catalog(&self, catalog: &Catalog) -> Result<(), WorldError> {
+        self.validate_invariants()?;
+        if self.catalog_version != catalog.catalog_version {
+            return Err(WorldError::Snapshot(format!(
+                "snapshot catalog_version `{}` does not match loaded catalog `{}`",
+                self.catalog_version, catalog.catalog_version
+            )));
+        }
+        if self.catalog.skus.len() != catalog.skus.len()
+            || self.catalog.bases.len() != catalog.base_items.len()
+        {
+            return Err(WorldError::Snapshot(format!(
+                "snapshot catalog index out of sync: snapshot has {}/{} SKUs/bases, loaded catalog has {}/{}",
+                self.catalog.skus.len(),
+                self.catalog.bases.len(),
+                catalog.skus.len(),
+                catalog.base_items.len()
+            )));
+        }
+        for sku in &catalog.skus {
+            if !self.catalog.skus.contains_key(&sku.id) {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot catalog index is missing loaded SKU `{}`",
+                    sku.id
+                )));
+            }
+            if !self.market.seeds.contains_key(&sku.id) {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot market seeds are missing loaded SKU `{}`",
+                    sku.id
+                )));
+            }
+        }
+        for base in &catalog.base_items {
+            if !self.catalog.bases.contains_key(&base.id) {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot catalog index is missing loaded base item `{}`",
+                    base.id
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{
+        OLDEST_SUPPORTED_SCHEMA_VERSION, SNAPSHOT_MIGRATIONS, SnapshotMetadata,
+        SnapshotMigrationStep, WORLD_SCHEMA_VERSION, migrate_snapshot, run_migration_steps,
+    };
+    use crate::error::WorldError;
+
+    fn add_v2_field(object: &mut serde_json::Map<String, Value>) -> Result<(), WorldError> {
+        if object.contains_key("legacy_marker") {
+            return Err(WorldError::Snapshot("v1_to_v2 applied twice".to_string()));
+        }
+        object.insert("legacy_marker".to_string(), json!("v1"));
+        Ok(())
+    }
+
+    fn drop_legacy_marker(object: &mut serde_json::Map<String, Value>) -> Result<(), WorldError> {
+        if object.remove("legacy_marker").is_none() {
+            return Err(WorldError::Snapshot(
+                "v2_to_v3 requires legacy_marker".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn migration_rejects_newer_and_missing_versions() {
+        let newer = json!({ "schema_version": WORLD_SCHEMA_VERSION + 1 });
+        let err = migrate_snapshot(newer).unwrap_err();
+        assert!(matches!(
+            err,
+            WorldError::Domain(domain::DomainError::UnsupportedSchema { .. })
+        ));
+        let missing = json!({});
+        let err = migrate_snapshot(missing).unwrap_err();
+        assert!(err.to_string().contains("schema_version"));
+        let current = json!({ "schema_version": WORLD_SCHEMA_VERSION });
+        assert!(migrate_snapshot(current).is_ok());
+    }
+
+    #[test]
+    fn migration_rejects_malformed_versions_and_non_objects() {
+        for value in [
+            json!([]),
+            json!({"schema_version": 0}),
+            json!({"schema_version": -1}),
+            json!({"schema_version": "1"}),
+            json!({"schema_version": 1.5}),
+        ] {
+            let err = migrate_snapshot(value).unwrap_err();
+            assert!(matches!(err, WorldError::Snapshot(_)), "{err:?}");
+        }
+    }
+
+    #[test]
+    fn ordered_migration_steps_run_deterministically() {
+        const STEPS: &[SnapshotMigrationStep] = &[
+            SnapshotMigrationStep {
+                from: 1,
+                to: 2,
+                name: "v1_to_v2",
+                migrate: add_v2_field,
+            },
+            SnapshotMigrationStep {
+                from: 2,
+                to: 3,
+                name: "v2_to_v3",
+                migrate: drop_legacy_marker,
+            },
+        ];
+        let input = json!({"schema_version": 1, "revision": 7});
+        let first = run_migration_steps(input.clone(), 3, STEPS).expect("migrates");
+        let second = run_migration_steps(input, 3, STEPS).expect("migrates again");
+        assert_eq!(first, second);
+        assert_eq!(first, json!({"schema_version": 3, "revision": 7}));
+        assert!(SNAPSHOT_MIGRATIONS.is_empty());
+        assert_eq!(OLDEST_SUPPORTED_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn migration_reports_missing_or_invalid_step_paths() {
+        let gap = migrate_snapshot(json!({"schema_version": 0})).unwrap_err();
+        assert!(matches!(gap, WorldError::Snapshot(_)));
+        let err = run_migration_steps(
+            json!({"schema_version": 1}),
+            2,
+            &[SnapshotMigrationStep {
+                from: 1,
+                to: 3,
+                name: "skips_v2",
+                migrate: add_v2_field,
+            }],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("invalid migration step"));
+        let err = run_migration_steps(json!({"schema_version": 1}), 2, &[]).unwrap_err();
+        assert!(err.to_string().contains("no migration path"));
+    }
+
+    #[test]
+    fn migration_preserves_metadata_and_roundtrips_current() {
+        let current = json!({
+            "schema_version": WORLD_SCHEMA_VERSION,
+            "revision": 1,
+            "snapshot_meta": SnapshotMetadata {
+                catalog_version: "1.0.0".to_string(),
+                ..SnapshotMetadata::default()
+            }
+        });
+        assert_eq!(migrate_snapshot(current.clone()).expect("current"), current);
+    }
+}

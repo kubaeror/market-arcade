@@ -1,0 +1,2467 @@
+{
+  "active_session": null,
+  "active_trade_lock_multiplier_bps": 10000,
+  "bots": {
+    "bots": {},
+    "difficulty": "",
+    "float_estimates": {},
+    "hot_skus": [],
+    "index_history": [],
+    "initialized": false,
+    "initialized_tick": null,
+    "last_bankruptcy_check_tick": null,
+    "last_maintenance_tick": null,
+    "last_regime_news_ms": null,
+    "last_tick_index": null,
+    "last_whale_scan_tick": null,
+    "next_entrant_serial": 0,
+    "next_whale_id": 0,
+    "regime": {
+      "changes": [],
+      "conviction_bps": 0,
+      "current": "",
+      "last_change_ms": null,
+      "last_update_tick": null,
+      "metrics": {
+        "avg_spread_bps": 0,
+        "breadth_bps": 0,
+        "change_24h_bps": 0,
+        "change_7d_bps": 0,
+        "depth_score_bps": 0,
+        "index_value_micros": 0,
+        "sentiment_bullish_bps": 0,
+        "volatility_bps": 0,
+        "volume_gross_cents": 0
+      },
+      "probabilities_bps": {},
+      "target_probabilities_bps": {}
+    },
+    "seen_whale_keys": [],
+    "total_actions": 0,
+    "total_bankruptcies": 0,
+    "whale_alerts": []
+  },
+  "catalog": {
+    "bases": {},
+    "category_names": {},
+    "collection_names": {},
+    "containers_by_id": {},
+    "containers_by_sku": {},
+    "rarity_colors": {},
+    "rarity_names": {},
+    "rarity_tiers": {},
+    "skus": {}
+  },
+  "catalog_schema_version": 1,
+  "catalog_version": "1.0.0",
+  "catchup_progress": null,
+  "codes": {},
+  "contacts": {
+    "boris_volkov": {
+      "accent": "#a8c98f",
+      "color": "#5c7a4f",
+      "id": "boris_volkov",
+      "initials": "BV",
+      "name": "Boris Volkov",
+      "nickname": "Tinker",
+      "perk_levels": {
+        "Bulk Container Lots": 3,
+        "Contract Watchlist": 5,
+        "Odds Overlay": 2,
+        "Restock Alerts": 4,
+        "Trade-Up Calculator": 1
+      },
+      "perk_params": {
+        "Bulk Container Lots": {
+          "daily_lots": 3,
+          "discount_bps": 500
+        },
+        "Contract Watchlist": {},
+        "Odds Overlay": {},
+        "Restock Alerts": {
+          "daily_lots": 5
+        },
+        "Trade-Up Calculator": {}
+      },
+      "perks": [
+        {
+          "description": "Full trade-up calculator: outcomes, collections, odds, normalized float and EV.",
+          "feature_tags": [
+            "tradeup_calculator"
+          ],
+          "id": "tradeup_calculator",
+          "level": 1,
+          "name": "Trade-Up Calculator",
+          "params": {}
+        },
+        {
+          "description": "Odds and EV overlay on every container card, including StatTrak and rare-special bands.",
+          "feature_tags": [
+            "odds_overlay"
+          ],
+          "id": "odds_overlay",
+          "level": 2,
+          "name": "Odds Overlay",
+          "params": {}
+        },
+        {
+          "description": "Bulk container packs from VAULT730 at a small discount, with a daily purchase limit.",
+          "feature_tags": [
+            "bulk_lots"
+          ],
+          "id": "bulk_lots",
+          "level": 3,
+          "name": "Bulk Container Lots",
+          "params": {
+            "daily_lots": 3,
+            "discount_bps": 500
+          }
+        },
+        {
+          "description": "Larger bulk lots plus alerts when fresh containers land in the Vault's stock.",
+          "feature_tags": [
+            "bulk_lots",
+            "bulk_lot_alerts"
+          ],
+          "id": "bulk_lot_alerts",
+          "level": 4,
+          "name": "Restock Alerts",
+          "params": {
+            "daily_lots": 5
+          }
+        },
+        {
+          "description": "Notifications when a trade-up contract turns positive-EV, plus the best bulk lot terms.",
+          "feature_tags": [
+            "contract_watchlist"
+          ],
+          "id": "contract_watchlist",
+          "level": 5,
+          "name": "Contract Watchlist",
+          "params": {}
+        }
+      ],
+      "role": "Alchemist of containers and trade-ups",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 3,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "trade_up_count",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "cipher_nowak": {
+      "accent": "#7fc4b4",
+      "color": "#2f6e63",
+      "id": "cipher_nowak",
+      "initials": "CN",
+      "name": "Tomasz “Cipher” Nowak",
+      "nickname": "The Broker",
+      "perk_levels": {
+        "Ghost Protocol": 5,
+        "Leak Resistance": 4,
+        "Quiet Desk": 1,
+        "Quiet Sourcing": 3,
+        "Wider Network": 2
+      },
+      "perk_params": {
+        "Ghost Protocol": {
+          "cut_bps": 200
+        },
+        "Leak Resistance": {
+          "cut_bps": 250
+        },
+        "Quiet Desk": {
+          "cut_bps": 400
+        },
+        "Quiet Sourcing": {
+          "cut_bps": 300
+        },
+        "Wider Network": {
+          "cut_bps": 350
+        }
+      },
+      "perks": [
+        {
+          "description": "Private Quiet bids and asks quoted as a percentage of FVM; broker cut 4.0%.",
+          "feature_tags": [
+            "quiet_desk"
+          ],
+          "id": "quiet_desk",
+          "level": 1,
+          "name": "Quiet Desk",
+          "params": {
+            "cut_bps": 400
+          }
+        },
+        {
+          "description": "More counterparties, cut 3.5%, and smaller Exposure gains on small trades.",
+          "feature_tags": [
+            "quiet_desk"
+          ],
+          "id": "quiet_network",
+          "level": 2,
+          "name": "Wider Network",
+          "params": {
+            "cut_bps": 350
+          }
+        },
+        {
+          "description": "Negotiated multi-item exchanges and sourcing orders for specific SKUs; cut 3.0%.",
+          "feature_tags": [
+            "quiet_desk",
+            "quiet_sourcing"
+          ],
+          "id": "quiet_sourcing",
+          "level": 3,
+          "name": "Quiet Sourcing",
+          "params": {
+            "cut_bps": 300
+          }
+        },
+        {
+          "description": "Larger counterparties, cut 2.5%, and stronger resistance to leaks.",
+          "feature_tags": [
+            "quiet_desk"
+          ],
+          "id": "quiet_resilience",
+          "level": 4,
+          "name": "Leak Resistance",
+          "params": {
+            "cut_bps": 250
+          }
+        },
+        {
+          "description": "The best counterparties, cut 2.0%, the lowest leak risk and the largest tickets.",
+          "feature_tags": [
+            "quiet_desk",
+            "ghost_protocol"
+          ],
+          "id": "ghost_protocol",
+          "level": 5,
+          "name": "Ghost Protocol",
+          "params": {
+            "cut_bps": 200
+          }
+        }
+      ],
+      "role": "Private broker; owns the Quiet Desk",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 7,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "exchange_volume_cents",
+            "value": 50000
+          },
+          {
+            "chapter": null,
+            "kind": "net_worth_cents",
+            "value": 200000
+          }
+        ]
+      }
+    },
+    "elias_ward": {
+      "accent": "#d3c07e",
+      "color": "#7d6a3a",
+      "id": "elias_ward",
+      "initials": "EW",
+      "name": "Elias Ward",
+      "nickname": "The Liquidator",
+      "perk_levels": {
+        "Liquidation Auctions": 3,
+        "Liquidation Wire": 1,
+        "Lot Previews": 2,
+        "Preferred Terms": 4,
+        "Receiver's Circle": 5
+      },
+      "perk_params": {
+        "Liquidation Auctions": {},
+        "Liquidation Wire": {},
+        "Lot Previews": {},
+        "Preferred Terms": {
+          "fee_discount_bps": 5000
+        },
+        "Receiver's Circle": {}
+      },
+      "perks": [
+        {
+          "description": "Alerts on upcoming bankruptcies and liquidation lots before they hit the public feed.",
+          "feature_tags": [
+            "liquidation_wire"
+          ],
+          "id": "liquidation_wire",
+          "level": 1,
+          "name": "Liquidation Wire",
+          "params": {}
+        },
+        {
+          "description": "Content and valuation previews of lots, plus access to small liquidation lots.",
+          "feature_tags": [
+            "lot_previews"
+          ],
+          "id": "lot_previews",
+          "level": 2,
+          "name": "Lot Previews",
+          "params": {}
+        },
+        {
+          "description": "Bid on larger liquidation lots, settled from Vault Balance.",
+          "feature_tags": [
+            "liquidation_auctions"
+          ],
+          "id": "liquidation_auctions",
+          "level": 3,
+          "name": "Liquidation Auctions",
+          "params": {}
+        },
+        {
+          "description": "Larger lots, priority viewing and a lower auction fee.",
+          "feature_tags": [
+            "liquidation_auctions",
+            "lot_previews"
+          ],
+          "id": "auction_terms",
+          "level": 4,
+          "name": "Preferred Terms",
+          "params": {
+            "fee_discount_bps": 5000
+          }
+        },
+        {
+          "description": "The best packages, plus direct negotiation with drowning whales before public liquidation.",
+          "feature_tags": [
+            "receivers_circle"
+          ],
+          "id": "receivers_circle",
+          "level": 5,
+          "name": "Receiver's Circle",
+          "params": {}
+        }
+      ],
+      "role": "Liquidator of failed firms; runs the Liquidation Desk and lot auctions",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 11,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "bankruptcy_witnessed",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "hana_sato": {
+      "accent": "#8fc8e8",
+      "color": "#2e6e8f",
+      "id": "hana_sato",
+      "initials": "HS",
+      "name": "Hana Sato",
+      "nickname": "Terminal",
+      "perk_levels": {
+        "Armory EV Scanner": 1,
+        "Armory Futures": 5,
+        "Bulk Pass Desk": 3,
+        "Rotation Preview": 2,
+        "Terminal Overflow": 4
+      },
+      "perk_params": {
+        "Armory EV Scanner": {},
+        "Armory Futures": {},
+        "Bulk Pass Desk": {
+          "bundle_size": 3,
+          "discount_bps": 400
+        },
+        "Rotation Preview": {
+          "lead_days": 1
+        },
+        "Terminal Overflow": {}
+      },
+      "perks": [
+        {
+          "description": "Credit-implied EV for every Armory offer, benchmarked against live market prices.",
+          "feature_tags": [
+            "armory_ev"
+          ],
+          "id": "armory_ev",
+          "level": 1,
+          "name": "Armory EV Scanner",
+          "params": {}
+        },
+        {
+          "description": "A partial preview of the next rotation one game day before publication.",
+          "feature_tags": [
+            "rotation_preview"
+          ],
+          "id": "rotation_preview",
+          "level": 2,
+          "name": "Rotation Preview",
+          "params": {
+            "lead_days": 1
+          }
+        },
+        {
+          "description": "Buy passes in discounted bundles (limited), plus the rotation history archive.",
+          "feature_tags": [
+            "bulk_pass_desk"
+          ],
+          "id": "bulk_pass_desk",
+          "level": 3,
+          "name": "Bulk Pass Desk",
+          "params": {
+            "bundle_size": 3,
+            "discount_bps": 400
+          }
+        },
+        {
+          "description": "Last-chance alerts for offers leaving the rotation, and bigger bundle allocations.",
+          "feature_tags": [
+            "terminal_overflow"
+          ],
+          "id": "terminal_overflow",
+          "level": 4,
+          "name": "Terminal Overflow",
+          "params": {}
+        },
+        {
+          "description": "Forecasts of the next Operation or rotation theme, and planned whale redemptions.",
+          "feature_tags": [
+            "armory_futures"
+          ],
+          "id": "armory_futures",
+          "level": 5,
+          "name": "Armory Futures",
+          "params": {}
+        }
+      ],
+      "role": "Armory and rotation analyst; knows the rhythm of offers and cycles",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 9,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "armory_pass_completed",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "iris_chen": {
+      "accent": "#e79aa8",
+      "color": "#a3415c",
+      "id": "iris_chen",
+      "initials": "IC",
+      "name": "Dr. Iris Chen",
+      "nickname": "The Curator",
+      "perk_levels": {
+        "Collector Circle": 3,
+        "Curator's Targets": 4,
+        "Curator's Wanted Ads": 2,
+        "Direct Offers": 5,
+        "Pattern & Float Guide": 1
+      },
+      "perk_params": {
+        "Collector Circle": {
+          "valuation_bonus_bps": 300
+        },
+        "Curator's Targets": {},
+        "Curator's Wanted Ads": {
+          "premium_bps": 1000
+        },
+        "Direct Offers": {
+          "premium_bps": 800
+        },
+        "Pattern & Float Guide": {}
+      },
+      "perks": [
+        {
+          "description": "Pattern and float guide plus Curator's Value: her collector-side valuation of any variant.",
+          "feature_tags": [
+            "pattern_guide"
+          ],
+          "id": "pattern_guide",
+          "level": 1,
+          "name": "Pattern & Float Guide",
+          "params": {}
+        },
+        {
+          "description": "Premium Wanted ads for rare specimens, often paying above market for the right float.",
+          "feature_tags": [
+            "wanted_ads"
+          ],
+          "id": "curator_wanted_ads",
+          "level": 2,
+          "name": "Curator's Wanted Ads",
+          "params": {
+            "premium_bps": 1000
+          }
+        },
+        {
+          "description": "Trade with fellow collectors at better rare-item valuations, and consign items to Collector Auctions; certification service unlocks.",
+          "feature_tags": [
+            "collector_circle",
+            "certification"
+          ],
+          "id": "collector_circle",
+          "level": 3,
+          "name": "Collector Circle",
+          "params": {
+            "valuation_bonus_bps": 300
+          }
+        },
+        {
+          "description": "Early preview of her collecting targets and priority auction viewing.",
+          "feature_tags": [
+            "collector_circle"
+          ],
+          "id": "collector_preview",
+          "level": 4,
+          "name": "Curator's Targets",
+          "params": {}
+        },
+        {
+          "description": "Direct offers from Iris for exceptional specimens, with the highest collector premiums.",
+          "feature_tags": [
+            "curator_offers"
+          ],
+          "id": "curator_offers",
+          "level": 5,
+          "name": "Direct Offers",
+          "params": {
+            "premium_bps": 800
+          }
+        }
+      ],
+      "role": "Collector of rare patterns, floats and sticker crafts; runs a collector fund",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 4,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "wanted_fulfill_count",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "mara_voss": {
+      "accent": "#7fb2e5",
+      "color": "#2e5d8f",
+      "id": "mara_voss",
+      "initials": "MV",
+      "name": "Mara Voss",
+      "nickname": "The Ledger",
+      "perk_levels": {
+        "Fair Value Gauge": 1,
+        "Liquidity Desk": 3,
+        "Liquidity Radar": 4,
+        "Market Wrap": 5,
+        "Order Book Heat": 2
+      },
+      "perk_params": {
+        "Fair Value Gauge": {
+          "band_bps": 200
+        },
+        "Liquidity Desk": {
+          "commission_bps": 250,
+          "min_volume_cents": 20000
+        },
+        "Liquidity Radar": {
+          "commission_bps": 175
+        },
+        "Market Wrap": {
+          "commission_bps": 100
+        },
+        "Order Book Heat": {}
+      },
+      "perks": [
+        {
+          "description": "Shows a fair-value band and spread on every item card, computed from reference price, book depth and Vault quotes.",
+          "feature_tags": [
+            "valuation"
+          ],
+          "id": "fair_value_gauge",
+          "level": 1,
+          "name": "Fair Value Gauge",
+          "params": {
+            "band_bps": 200
+          }
+        },
+        {
+          "description": "Heatmap of book depth with large walls highlighted, so resting interest is visible at a glance.",
+          "feature_tags": [
+            "market_book"
+          ],
+          "id": "order_book_heat",
+          "level": 2,
+          "name": "Order Book Heat",
+          "params": {}
+        },
+        {
+          "description": "Unlocks block OTC trades on the Market, settled from Market Balance at negotiated mid-based prices.",
+          "feature_tags": [
+            "otc_market"
+          ],
+          "id": "liquidity_desk_otc",
+          "level": 3,
+          "name": "Liquidity Desk",
+          "params": {
+            "commission_bps": 250,
+            "min_volume_cents": 20000
+          }
+        },
+        {
+          "description": "Preview of the largest resting orders across active SKUs, plus better OTC terms.",
+          "feature_tags": [
+            "market_book",
+            "otc_market"
+          ],
+          "id": "liquidity_radar",
+          "level": 4,
+          "name": "Liquidity Radar",
+          "params": {
+            "commission_bps": 175
+          }
+        },
+        {
+          "description": "A personal end-of-day Market Wrap with the day's flow, plus the best OTC terms.",
+          "feature_tags": [
+            "otc_market"
+          ],
+          "id": "market_wrap",
+          "level": 5,
+          "name": "Market Wrap",
+          "params": {
+            "commission_bps": 100
+          }
+        }
+      ],
+      "role": "Retired market maker turned mentor; runs the Liquidity Desk",
+      "starts_unlocked": true,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": null,
+            "kind": "profile_start",
+            "value": null
+          }
+        ]
+      }
+    },
+    "mina_park": {
+      "accent": "#cbb8f0",
+      "color": "#8f7ac2",
+      "id": "mina_park",
+      "initials": "MP",
+      "name": "Mina Park",
+      "nickname": "The Floor Manager",
+      "perk_levels": {
+        "Buyback Boost": 3,
+        "Buyback Calculator": 1,
+        "Clearance Intel": 4,
+        "Early Sale Access": 2,
+        "Promo Reservation": 5
+      },
+      "perk_params": {
+        "Buyback Boost": {
+          "boost_bps": 100,
+          "preview_minutes": 60
+        },
+        "Buyback Calculator": {},
+        "Clearance Intel": {
+          "boost_bps": 150,
+          "quota_bonus_bps": 5000
+        },
+        "Early Sale Access": {
+          "preview_minutes": 30,
+          "quota_bonus_bps": 2500
+        },
+        "Promo Reservation": {
+          "boost_bps": 200,
+          "reservation_minutes": 15,
+          "reservation_units": 2
+        }
+      },
+      "perks": [
+        {
+          "description": "Buyback calculator, the promo calendar and the live Vault intake state on every item card.",
+          "feature_tags": [
+            "intake_overview"
+          ],
+          "id": "intake_overview",
+          "level": 1,
+          "name": "Buyback Calculator",
+          "params": {}
+        },
+        {
+          "description": "Clearance previews 30 game minutes early, plus Intake Priority: your daily buyback quota grows.",
+          "feature_tags": [
+            "promo_preview",
+            "intake_priority"
+          ],
+          "id": "early_sale_access",
+          "level": 2,
+          "name": "Early Sale Access",
+          "params": {
+            "preview_minutes": 30,
+            "quota_bonus_bps": 2500
+          }
+        },
+        {
+          "description": "Buyback quotes improve by 1% within the no-arbitrage limit, and previews come 60 minutes early.",
+          "feature_tags": [
+            "buyback_boost",
+            "promo_preview"
+          ],
+          "id": "buyback_boost",
+          "level": 3,
+          "name": "Buyback Boost",
+          "params": {
+            "boost_bps": 100,
+            "preview_minutes": 60
+          }
+        },
+        {
+          "description": "A shortlist of SKUs likely to hit clearance, buyback improves to +1.5%, Intake Priority doubles.",
+          "feature_tags": [
+            "clearance_intel",
+            "buyback_boost",
+            "intake_priority"
+          ],
+          "id": "clearance_intel",
+          "level": 4,
+          "name": "Clearance Intel",
+          "params": {
+            "boost_bps": 150,
+            "quota_bonus_bps": 5000
+          }
+        },
+        {
+          "description": "Buyback improves to +2% and you can reserve up to two units of promo stock for 15 minutes before launch.",
+          "feature_tags": [
+            "buyback_boost",
+            "promo_reservation"
+          ],
+          "id": "promo_reservation",
+          "level": 5,
+          "name": "Promo Reservation",
+          "params": {
+            "boost_bps": 200,
+            "reservation_minutes": 15,
+            "reservation_units": 2
+          }
+        }
+      ],
+      "role": "VAULT730 storefront manager: stock, promos and intake",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 1,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "vault_purchase_count",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "mira_okafor": {
+      "accent": "#e3b48a",
+      "color": "#9c5a2e",
+      "id": "mira_okafor",
+      "initials": "MO",
+      "name": "Mira Okafor",
+      "nickname": "Sticker Queen",
+      "perk_levels": {
+        "Capsule Circle": 3,
+        "Craft Commissions": 2,
+        "Craft Studio": 1,
+        "Masterpiece": 5,
+        "Showcase Brokerage": 4
+      },
+      "perk_params": {
+        "Capsule Circle": {},
+        "Craft Commissions": {
+          "premium_bps": 1200
+        },
+        "Craft Studio": {},
+        "Masterpiece": {
+          "premium_bps": 2000
+        },
+        "Showcase Brokerage": {}
+      },
+      "perks": [
+        {
+          "description": "A guide to craft compositions, a demand heatmap for stickers and craft valuations.",
+          "feature_tags": [
+            "craft_studio"
+          ],
+          "id": "craft_studio",
+          "level": 1,
+          "name": "Craft Studio",
+          "params": {}
+        },
+        {
+          "description": "Premium Wanted ads for specific crafts, paying collectors' premiums.",
+          "feature_tags": [
+            "craft_commissions"
+          ],
+          "id": "craft_commissions",
+          "level": 2,
+          "name": "Craft Commissions",
+          "params": {
+            "premium_bps": 1200
+          }
+        },
+        {
+          "description": "Capsule EV and alerts for new capsules, plus early access to limited capsule batches.",
+          "feature_tags": [
+            "capsule_circle"
+          ],
+          "id": "capsule_circle",
+          "level": 3,
+          "name": "Capsule Circle",
+          "params": {}
+        },
+        {
+          "description": "Better valuations for crafted items in the Collector Circle and Exchange, plus auction consignment.",
+          "feature_tags": [
+            "showcase_brokerage",
+            "collector_circle"
+          ],
+          "id": "showcase_brokerage",
+          "level": 4,
+          "name": "Showcase Brokerage",
+          "params": {}
+        },
+        {
+          "description": "Trophy craft commissions with the highest premiums, and her private picks before each rotation.",
+          "feature_tags": [
+            "masterpiece"
+          ],
+          "id": "masterpiece",
+          "level": 5,
+          "name": "Masterpiece",
+          "params": {
+            "premium_bps": 2000
+          }
+        }
+      ],
+      "role": "Collector and patron of sticker crafts; capsule expert",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 10,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "sticker_craft_4x",
+            "value": 1
+          },
+          {
+            "chapter": null,
+            "kind": "capsule_open_count",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "nadia_reyes": {
+      "accent": "#f5cf7e",
+      "color": "#d18a2a",
+      "id": "nadia_reyes",
+      "initials": "NR",
+      "name": "Nadia Reyes",
+      "nickname": "Spark",
+      "perk_levels": {
+        "Collab Quests": 4,
+        "Featured Drop Intel": 5,
+        "Hype Alerts": 2,
+        "Trend Contracts": 3,
+        "Trend Radar": 1
+      },
+      "perk_params": {
+        "Collab Quests": {},
+        "Featured Drop Intel": {},
+        "Hype Alerts": {},
+        "Trend Contracts": {
+          "premium_bps": 1500
+        },
+        "Trend Radar": {}
+      },
+      "perks": [
+        {
+          "description": "A live list of SKUs with rising attention and hype probability.",
+          "feature_tags": [
+            "trend_radar"
+          ],
+          "id": "trend_radar",
+          "level": 1,
+          "name": "Trend Radar",
+          "params": {}
+        },
+        {
+          "description": "Signals when a trend ignites and when it peaks or cools.",
+          "feature_tags": [
+            "hype_alerts"
+          ],
+          "id": "hype_alerts",
+          "level": 2,
+          "name": "Hype Alerts",
+          "params": {}
+        },
+        {
+          "description": "Sponsored Wanted ads during hype windows that pay a premium for fast delivery.",
+          "feature_tags": [
+            "trend_contracts"
+          ],
+          "id": "trend_contracts",
+          "level": 3,
+          "name": "Trend Contracts",
+          "params": {
+            "premium_bps": 1500
+          }
+        },
+        {
+          "description": "Occasional collaborative quests with extra rewards during her featured streams.",
+          "feature_tags": [
+            "collab_quests"
+          ],
+          "id": "collab_quests",
+          "level": 4,
+          "name": "Collab Quests",
+          "params": {}
+        },
+        {
+          "description": "Early word on her next featured drops, plus peak-timing signals.",
+          "feature_tags": [
+            "featured_drops",
+            "hype_alerts"
+          ],
+          "id": "featured_drops",
+          "level": 5,
+          "name": "Featured Drop Intel",
+          "params": {}
+        }
+      ],
+      "role": "Streamer and trendsetter; her attention moves demand",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 5,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "major_witnessed",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "snipe_hale": {
+      "accent": "#f2b279",
+      "color": "#c2703d",
+      "id": "snipe_hale",
+      "initials": "SH",
+      "name": "Snipe Hale",
+      "nickname": "The Flipper",
+      "perk_levels": {
+        "Deal Feed": 1,
+        "Early Promo Preview": 3,
+        "Priority Promo Alerts": 4,
+        "Reserved Lots": 5,
+        "Watchlist Alerts": 2
+      },
+      "perk_params": {
+        "Deal Feed": {
+          "discount_threshold_bps": 1500
+        },
+        "Early Promo Preview": {
+          "preview_minutes": 15
+        },
+        "Priority Promo Alerts": {
+          "preview_minutes": 30
+        },
+        "Reserved Lots": {
+          "reservation_minutes": 15
+        },
+        "Watchlist Alerts": {
+          "discount_threshold_bps": 1000
+        }
+      },
+      "perks": [
+        {
+          "description": "Live feed of listings and promos priced at least 15% below Steam Price from the last tick.",
+          "feature_tags": [
+            "deal_feed"
+          ],
+          "id": "deal_feed",
+          "level": 1,
+          "name": "Deal Feed",
+          "params": {
+            "discount_threshold_bps": 1500
+          }
+        },
+        {
+          "description": "Alerts on your watchlist items, and the deal feed widens to a 10% threshold.",
+          "feature_tags": [
+            "deal_feed",
+            "watchlist"
+          ],
+          "id": "watchlist_alerts",
+          "level": 2,
+          "name": "Watchlist Alerts",
+          "params": {
+            "discount_threshold_bps": 1000
+          }
+        },
+        {
+          "description": "VAULT730 promo previews 15 game minutes before the public banner drops.",
+          "feature_tags": [
+            "promo_preview"
+          ],
+          "id": "promo_preview_15m",
+          "level": 3,
+          "name": "Early Promo Preview",
+          "params": {
+            "preview_minutes": 15
+          }
+        },
+        {
+          "description": "Promo previews 30 game minutes ahead, with priority alerts for the deepest discounts.",
+          "feature_tags": [
+            "promo_preview"
+          ],
+          "id": "promo_preview_30m",
+          "level": 4,
+          "name": "Priority Promo Alerts",
+          "params": {
+            "preview_minutes": 30
+          }
+        },
+        {
+          "description": "Access to limited opportunity packs from restocks, reserved briefly before public listing.",
+          "feature_tags": [
+            "lot_reserve"
+          ],
+          "id": "reserved_lots",
+          "level": 5,
+          "name": "Reserved Lots",
+          "params": {
+            "reservation_minutes": 15
+          }
+        }
+      ],
+      "role": "Flipper and sniper; runs a small trading house",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 2,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "realized_profit_cents",
+            "value": 2500
+          }
+        ]
+      }
+    },
+    "theo_ghost": {
+      "accent": "#b9b9c4",
+      "color": "#4b4b52",
+      "id": "theo_ghost",
+      "initials": "TG",
+      "name": "Theo “Ghost”",
+      "nickname": "The Wire",
+      "perk_levels": {
+        "Calendar Leaks": 2,
+        "Deep Throat": 5,
+        "Rumor Credibility": 1,
+        "Tomorrow's Paper": 3,
+        "Whispers": 4
+      },
+      "perk_params": {
+        "Calendar Leaks": {
+          "lead_days": 1
+        },
+        "Deep Throat": {},
+        "Rumor Credibility": {},
+        "Tomorrow's Paper": {},
+        "Whispers": {}
+      },
+      "perks": [
+        {
+          "description": "Credibility ratings on every rumor in the mill, from unverified to high confidence.",
+          "feature_tags": [
+            "rumor_credibility"
+          ],
+          "id": "rumor_credibility",
+          "level": 1,
+          "name": "Rumor Credibility",
+          "params": {}
+        },
+        {
+          "description": "Early alerts on new rumors, and known calendar events one game day before publication.",
+          "feature_tags": [
+            "calendar_leaks"
+          ],
+          "id": "calendar_leaks",
+          "level": 2,
+          "name": "Calendar Leaks",
+          "params": {
+            "lead_days": 1
+          }
+        },
+        {
+          "description": "A preview of the categories and collections the next update will touch.",
+          "feature_tags": [
+            "tomorrow_paper"
+          ],
+          "id": "tomorrow_paper",
+          "level": 3,
+          "name": "Tomorrow's Paper",
+          "params": {}
+        },
+        {
+          "description": "Probability estimates for uncertain events and early warnings of instability.",
+          "feature_tags": [
+            "whispers"
+          ],
+          "id": "whispers",
+          "level": 4,
+          "name": "Whispers",
+          "params": {}
+        },
+        {
+          "description": "The full known calendar well in advance, plus exclusive info contracts.",
+          "feature_tags": [
+            "deep_throat"
+          ],
+          "id": "deep_throat",
+          "level": 5,
+          "name": "Deep Throat",
+          "params": {}
+        }
+      ],
+      "role": "Investigative journalist and leaker with sources in the newsroom",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 6,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "rumor_articles_read",
+            "value": 3
+          }
+        ]
+      }
+    },
+    "viktor_orlov": {
+      "accent": "#c39bd1",
+      "color": "#6b3f7a",
+      "id": "viktor_orlov",
+      "initials": "VO",
+      "name": "Viktor Orlov",
+      "nickname": "Maelstrom",
+      "perk_levels": {
+        "Float Map": 2,
+        "Storm Warnings": 4,
+        "Syndicate Seat": 5,
+        "Whale Desk": 3,
+        "Whale Watch": 1
+      },
+      "perk_params": {
+        "Float Map": {},
+        "Storm Warnings": {
+          "commission_bps": 200
+        },
+        "Syndicate Seat": {
+          "commission_bps": 100
+        },
+        "Whale Desk": {
+          "min_volume_cents": 50000
+        },
+        "Whale Watch": {}
+      },
+      "perks": [
+        {
+          "description": "A feed of big fills and accumulation/distribution signals across the tape.",
+          "feature_tags": [
+            "whale_watch"
+          ],
+          "id": "whale_watch",
+          "level": 1,
+          "name": "Whale Watch",
+          "params": {}
+        },
+        {
+          "description": "Estimated free float, strong-hand positions and whale holdings per SKU.",
+          "feature_tags": [
+            "float_map"
+          ],
+          "id": "float_map",
+          "level": 2,
+          "name": "Float Map",
+          "params": {}
+        },
+        {
+          "description": "Block OTC trades settled from Vault Balance at negotiated prices.",
+          "feature_tags": [
+            "otc_vault"
+          ],
+          "id": "whale_desk",
+          "level": 3,
+          "name": "Whale Desk",
+          "params": {
+            "min_volume_cents": 50000
+          }
+        },
+        {
+          "description": "Early warnings of large liquidations, plus tighter OTC spreads.",
+          "feature_tags": [
+            "liquidation_wire",
+            "otc_vault"
+          ],
+          "id": "liquidation_warnings",
+          "level": 4,
+          "name": "Storm Warnings",
+          "params": {
+            "commission_bps": 200
+          }
+        },
+        {
+          "description": "Occasional advance word on Viktor's targets and moves, with the best desk terms.",
+          "feature_tags": [
+            "syndicate_seat",
+            "otc_vault"
+          ],
+          "id": "syndicate_seat",
+          "level": 5,
+          "name": "Syndicate Seat",
+          "params": {
+            "commission_bps": 100
+          }
+        }
+      ],
+      "role": "Whale and manipulator; builds and unwinds large positions",
+      "starts_unlocked": false,
+      "trust_thresholds": [
+        0,
+        1000,
+        3000,
+        7000,
+        15000
+      ],
+      "unlock": {
+        "any_of": true,
+        "conditions": [
+          {
+            "chapter": 8,
+            "kind": "campaign_chapter",
+            "value": null
+          },
+          {
+            "chapter": null,
+            "kind": "float_share_bps",
+            "value": 1500
+          }
+        ]
+      }
+    }
+  },
+  "content_version": "1.0.0",
+  "created_at_ms": 1000000000000,
+  "credit": {
+    "accounts": {},
+    "house_credit_budget_cents": 0,
+    "house_credit_outstanding_cents": 0,
+    "last_tick_index": null,
+    "next_loan_serial": 0,
+    "total_bad_debt_cents": 0,
+    "total_fees_cents": 0,
+    "total_interest_collected_cents": 0,
+    "total_liquidations": 0
+  },
+  "exchange": {
+    "last_tick_index": null,
+    "next_offer_serial": 0,
+    "offers": {}
+  },
+  "inventory": {
+    "instances": {},
+    "next_instance_serial": 1,
+    "next_stack_serial": 1,
+    "stacks": {}
+  },
+  "last_catchup": null,
+  "last_clock_real_ms": 1000000000000,
+  "last_watchlist_tick": null,
+  "leagues": {
+    "analyst": {
+      "consensus": {},
+      "consensus_day": 0,
+      "sentiment": null
+    },
+    "bankrupt_firms": [],
+    "content": {
+      "analysts": [],
+      "archetypes": [],
+      "external_flows": {},
+      "firms": [],
+      "league_divisions": [],
+      "newsroom_authors": [],
+      "rival_pools": [],
+      "voices": {}
+    },
+    "initialized": false,
+    "last_day_index": null,
+    "last_tick_index": null,
+    "last_week_index": null,
+    "league": {
+      "bot_snapshots": {},
+      "bot_week_results": {},
+      "memberships": {},
+      "seasons": [],
+      "trophies": {},
+      "weeks": {}
+    },
+    "next_challenge_serial": 0,
+    "next_rival_action_serial": 0,
+    "next_rival_message_serial": 0,
+    "rival_assignments": {},
+    "rival_capital": {},
+    "rival_challenges": [],
+    "rival_messages": [],
+    "rivalry_actions": []
+  },
+  "ledger": [],
+  "lots": {
+    "last_tick_index": null,
+    "lots": {},
+    "next_bid_serial": 0,
+    "next_lot_serial": 0
+  },
+  "market": {
+    "actor_cash": {},
+    "icebergs": {},
+    "ladders": {},
+    "next_iceberg_serial": 1,
+    "next_ladder_serial": 1,
+    "next_order_serial": 1,
+    "next_seq": 1,
+    "next_trade_serial": 1,
+    "orders": {},
+    "seeds": {},
+    "skus": {}
+  },
+  "mib": {
+    "collected": [],
+    "pending": [],
+    "total_emitted": 0
+  },
+  "next_ledger_id": 1,
+  "next_profile_serial": 1,
+  "next_session_serial": 1,
+  "office": {
+    "catalog": {
+      "decor": [],
+      "default_decor": [],
+      "default_furniture": [],
+      "default_theme": "",
+      "furniture": [],
+      "guestbook_templates": [],
+      "slots": {
+        "desk_floor": 4,
+        "display": 12,
+        "wall": 4
+      },
+      "themes": []
+    },
+    "initialized": false,
+    "last_tick_index": null,
+    "next_note_serial": 0,
+    "offices": {}
+  },
+  "offline_reports": {},
+  "otc": {
+    "next_trade_serial": 0,
+    "trades": []
+  },
+  "predictions": {
+    "last_tick_index": null,
+    "markets": {},
+    "next_market_serial": 0,
+    "next_tape_id": 0,
+    "resolved_markets": 0,
+    "tape": [],
+    "templates": [],
+    "total_bankroll_released_cents": 0,
+    "total_fees_cents": 0,
+    "total_house_payouts_cents": 0,
+    "total_payouts_cents": 0,
+    "total_pool_residual_cents": 0,
+    "total_unpaid_cents": 0,
+    "total_volume_cents": 0,
+    "void_markets": 0
+  },
+  "profiles": [],
+  "progression": {
+    "active_event_kinds": [],
+    "actor_armory": {},
+    "armory": {
+      "current_rotation_index": 0,
+      "initialized": false,
+      "rotation_history": [],
+      "total_credits_spent": 0,
+      "total_passes_bought": 0,
+      "total_passes_completed": 0,
+      "total_redemptions": 0
+    },
+    "content": {
+      "campaign": {
+        "acts": [],
+        "description": "",
+        "id": "",
+        "title": ""
+      },
+      "flags": [],
+      "paths": [],
+      "quests": {},
+      "titles": []
+    },
+    "last_day_index": null,
+    "last_rotation_index": null,
+    "last_tick_index": null,
+    "last_week_index": null,
+    "players": {}
+  },
+  "quiet": {
+    "books_seeded": false,
+    "counterparties": {},
+    "deals": {},
+    "depth_usage": {},
+    "exposures": {},
+    "indication_round": 0,
+    "indications": {},
+    "last_tick_index": null,
+    "leaks": [],
+    "ledger": [],
+    "next_deal_serial": 0,
+    "next_indication_serial": 0,
+    "next_leak_serial": 0,
+    "next_ledger_serial": 0
+  },
+  "revision": 1,
+  "rng": {
+    "draws": 0,
+    "seed": 730
+  },
+  "rules": {
+    "armory": {
+      "bot_redemption_limit_per_offer": 10,
+      "bot_redemption_limit_per_rotation": 40,
+      "credits_per_pass": 40,
+      "max_active_passes": 5,
+      "offer_cost_credits_range": [
+        5,
+        40
+      ],
+      "offer_profile_limit_range": [
+        5,
+        20
+      ],
+      "pass_price_cents": 999,
+      "redeem_lock_ms": 21600000,
+      "rotation_weeks": 4,
+      "xp_event_caps_per_day": {
+        "contract": 3000,
+        "craft": 1000,
+        "opening": 1000,
+        "quest": 5000,
+        "trade": 1000,
+        "trade_up": 1000
+      },
+      "xp_per_credit": 100
+    },
+    "booms": {
+      "bust_chance_bps": 5000,
+      "cadence_ms": 21600000,
+      "cooldown_ms": 172800000,
+      "duration_range_ms": [
+        43200000,
+        129600000
+      ],
+      "enabled": true,
+      "first_boom_delay_ms": 0,
+      "max_active": 2
+    },
+    "bots": {
+      "capital_tiers": [
+        {
+          "difficulty_multiplier_micro": {
+            "casual": 750000,
+            "hardcore": 1350000,
+            "standard": 1000000
+          },
+          "max_cents": 500000,
+          "min_cents": 200000,
+          "tier": 1
+        },
+        {
+          "difficulty_multiplier_micro": {
+            "casual": 750000,
+            "hardcore": 1350000,
+            "standard": 1000000
+          },
+          "max_cents": 1500000,
+          "min_cents": 500000,
+          "tier": 2
+        },
+        {
+          "difficulty_multiplier_micro": {
+            "casual": 750000,
+            "hardcore": 1350000,
+            "standard": 1000000
+          },
+          "max_cents": 5000000,
+          "min_cents": 1500000,
+          "tier": 3
+        },
+        {
+          "difficulty_multiplier_micro": {
+            "casual": 750000,
+            "hardcore": 1350000,
+            "standard": 1000000
+          },
+          "max_cents": 20000000,
+          "min_cents": 5000000,
+          "tier": 4
+        }
+      ],
+      "counts": {
+        "casual": {
+          "casual_cohort": 3,
+          "collector_fund": 4,
+          "flipper": 4,
+          "market_maker": 3,
+          "sniper": 2,
+          "unboxer_alchemist": 4,
+          "whale": 2
+        },
+        "hardcore": {
+          "casual_cohort": 5,
+          "collector_fund": 4,
+          "flipper": 6,
+          "market_maker": 4,
+          "sniper": 4,
+          "unboxer_alchemist": 6,
+          "whale": 4
+        },
+        "standard": {
+          "casual_cohort": 4,
+          "collector_fund": 4,
+          "flipper": 5,
+          "market_maker": 4,
+          "sniper": 3,
+          "unboxer_alchemist": 5,
+          "whale": 3
+        }
+      }
+    },
+    "crafting": {
+      "containers": {
+        "big_pull_threshold_cents": 50000,
+        "max_bulk_open": 50
+      },
+      "stickers": {
+        "apply_rate_bps": 3000,
+        "combo_bonus_bps": 1000,
+        "max_slots": 4,
+        "uplift_cap_bps": 5000
+      },
+      "trade_up": {
+        "covert_inputs": 5,
+        "standard_inputs": 10
+      },
+      "unique_pricing": {
+        "float_premium_max_bps": 1000,
+        "pattern_premium_max_bps": 2000,
+        "total_premium_cap_bps": 8000
+      }
+    },
+    "credit": {
+      "daily_interest_bps": {
+        "casual": 50,
+        "hardcore": 120,
+        "standard": 80
+      },
+      "grace_period_ms": 21600000,
+      "haircut_bps": {
+        "agents": 2000,
+        "cases_capsules": 1500,
+        "charms": 2500,
+        "collectibles": 2500,
+        "gloves": 3000,
+        "graffiti": 3000,
+        "heavy": 1500,
+        "keys": 800,
+        "knives": 3000,
+        "music_kits": 2000,
+        "patches": 3000,
+        "pins": 2500,
+        "pistols": 1500,
+        "rifles": 1500,
+        "smgs": 1500,
+        "stickers": 2500
+      },
+      "house_credit_budget_cents": 100000000,
+      "interest_accrual_interval_ms": 86400000,
+      "liquidation_discount_bps": 1500,
+      "liquidation_ltv_bps": 8000,
+      "margin_call_ltv_bps": 6500,
+      "max_ltv_bps": 5000,
+      "origination_fee_bps": 100,
+      "utilization_tighten_threshold_bps": 7000
+    },
+    "default_speed": 1,
+    "difficulties": {
+      "casual": {
+        "event_frequency_multiplier_micro": 750000,
+        "intake_capacity_multiplier_micro": 1250000,
+        "promo_discount_range_bps": [
+          3000,
+          5000
+        ],
+        "promo_stock_multiplier_micro": 1500000,
+        "quest_cash_reward_multiplier_micro": 1250000,
+        "starting_market_cents": 100000,
+        "starting_vault_cents": 100000,
+        "trust_multiplier_micro": 800000,
+        "vault_base_buyback_margin_bps": 1200,
+        "vault_base_markup_bps": 1000
+      },
+      "hardcore": {
+        "event_frequency_multiplier_micro": 1350000,
+        "intake_capacity_multiplier_micro": 800000,
+        "promo_discount_range_bps": [
+          1000,
+          3500
+        ],
+        "promo_stock_multiplier_micro": 800000,
+        "quest_cash_reward_multiplier_micro": 800000,
+        "starting_market_cents": 10000,
+        "starting_vault_cents": 10000,
+        "trust_multiplier_micro": 1200000,
+        "vault_base_buyback_margin_bps": 2500,
+        "vault_base_markup_bps": 2200
+      },
+      "standard": {
+        "event_frequency_multiplier_micro": 1000000,
+        "intake_capacity_multiplier_micro": 1000000,
+        "promo_discount_range_bps": [
+          1500,
+          4500
+        ],
+        "promo_stock_multiplier_micro": 1000000,
+        "quest_cash_reward_multiplier_micro": 1000000,
+        "starting_market_cents": 35000,
+        "starting_vault_cents": 35000,
+        "trust_multiplier_micro": 1000000,
+        "vault_base_buyback_margin_bps": 1800,
+        "vault_base_markup_bps": 1600
+      }
+    },
+    "fees": {
+      "exchange_commission_bps": 300,
+      "otc_commission_range_bps": [
+        100,
+        500
+      ],
+      "wanted_commission_bps": 0
+    },
+    "heartbeat_seconds": 10,
+    "inactive_end_seconds": 30,
+    "leagues": {
+      "cohort_size_range": [
+        20,
+        30
+      ],
+      "demote_ratio_bps": 2000,
+      "divisions": [
+        {
+          "id": "bronze",
+          "order": 1
+        },
+        {
+          "id": "silver",
+          "order": 2
+        },
+        {
+          "id": "gold",
+          "order": 3
+        },
+        {
+          "id": "platinum",
+          "order": 4
+        },
+        {
+          "id": "diamond",
+          "order": 5
+        },
+        {
+          "id": "vault_elite",
+          "order": 6
+        }
+      ],
+      "inactivity_action_threshold": 1,
+      "promote_ratio_bps": 2500,
+      "season_weeks": 8,
+      "tiebreak_order": [
+        "liquidation_value",
+        "lower_drawdown",
+        "achieved_earlier"
+      ]
+    },
+    "lockers": {
+      "default_auto_file_rules": [],
+      "default_lockers": [
+        {
+          "color": "#8b5a2b",
+          "icon": "shelf",
+          "name": "Main Shelf"
+        },
+        {
+          "color": "#3aa17e",
+          "icon": "lightning",
+          "name": "Flipping Stock"
+        },
+        {
+          "color": "#4a6fa5",
+          "icon": "mountain",
+          "name": "Long Term"
+        },
+        {
+          "color": "#c9a227",
+          "icon": "star",
+          "name": "Armory Picks"
+        }
+      ],
+      "max_auto_file_rules": 20,
+      "max_lockers": 12
+    },
+    "lot_house": {
+      "anti_snipe_max_extensions": 6,
+      "anti_snipe_window_ms": 300000,
+      "auction_durations_ms": [
+        21600000,
+        86400000,
+        259200000,
+        604800000
+      ],
+      "auction_listing_fee_cents": 200,
+      "auction_max_items": 10,
+      "auction_seller_commission_bps": 500,
+      "bundle_commission_bps": 300,
+      "bundle_duration_days": [
+        1,
+        14
+      ],
+      "bundle_suggested_discount_range_bps": [
+        8500,
+        9500
+      ],
+      "max_active_lots_per_profile": 20,
+      "min_bid_increment_base_cents": 50,
+      "min_bid_increment_percent_bps": 200
+    },
+    "market": {
+      "big_print_threshold_cents": 50000,
+      "iceberg_default_tip_bps": 2000,
+      "iceberg_min_tip_qty": 1,
+      "ladder_max_steps": 10,
+      "ladder_min_steps": 2,
+      "recent_trades_limit": 100,
+      "tape_history_entries": 5000,
+      "tick_candle_history_ticks": 500
+    },
+    "max_basket_legs": 10,
+    "max_order_units": 1000,
+    "max_pending_orders": 200,
+    "max_profiles": 12,
+    "offer_expiry_ms": 43200000,
+    "offline_catchup_speed": 1,
+    "predictions": {
+      "active_markets_range": [
+        3,
+        6
+      ],
+      "duration_days_range": [
+        1,
+        7
+      ],
+      "fee_bps": 100,
+      "max_market_payout_cents": 5000000,
+      "max_profile_position_cents": 500000,
+      "price_max_cents": 99,
+      "price_min_cents": 1,
+      "profile_self_market_cap_bps": 5000,
+      "void_payout_cents": 50
+    },
+    "promos": {
+      "campaign_duration_range_ms": [
+        21600000,
+        129600000
+      ],
+      "campaign_restock_stackable_target": 14,
+      "campaign_restock_unique_target": 3,
+      "clearance_discount_bps": 5000,
+      "duration_range_ms": [
+        3600000,
+        172800000
+      ],
+      "featured_skus_range": [
+        4,
+        5
+      ],
+      "hero_min_active": 4,
+      "hero_target_active": 5,
+      "max_clearance_concurrent": 8,
+      "max_concurrent": 32,
+      "max_discount_bps": 6500,
+      "max_hero_campaigns": 6,
+      "min_discount_bps": 1500,
+      "promo_overhang_ms": 172800000,
+      "stock_limit_range": [
+        5,
+        250
+      ],
+      "upcoming_campaigns": 1
+    },
+    "provenance": {
+      "certification_fee_flat_cents": 500,
+      "certification_fee_min_cents": 200,
+      "certification_fee_percent_bps": 150,
+      "certifications_per_day": 3,
+      "eligible_classes": [
+        "rare",
+        "premium"
+      ],
+      "eligible_rarities": [
+        "rarity_legendary_weapon",
+        "rarity_ancient_weapon",
+        "rarity_contraband_weapon"
+      ],
+      "min_fvm_cents": 5000,
+      "premium_caps_bps": {
+        "craft_seal": 800,
+        "curator_choice": 800,
+        "featured": 500,
+        "masterwork": 1200,
+        "total_cap": 1500
+      }
+    },
+    "purchase_lock_ms": 1800000,
+    "quiet_desk": {
+      "buy_premium_range_bps": [
+        10200,
+        12500
+      ],
+      "cut_tiers_bps": [
+        400,
+        350,
+        300,
+        250,
+        200
+      ],
+      "depth": {
+        "max_ticket_float_share_bps": [
+          2000,
+          3000,
+          4000,
+          6000,
+          10000
+        ],
+        "max_units_per_sku_per_day": [
+          20,
+          40,
+          60,
+          100,
+          150
+        ]
+      },
+      "exposure": {
+        "base_increment_per_trade": 6,
+        "cooling_off_threshold": 85,
+        "counterparty_risk_increment": 2,
+        "decay_per_game_day": 4,
+        "max": 100,
+        "resume_threshold": 70,
+        "trust_increment_reduction_bps": [
+          0,
+          0,
+          1000,
+          2000,
+          3000
+        ]
+      },
+      "leak": {
+        "base_chance_bps": 500,
+        "chance_per_exposure_point_bps": 100,
+        "trust_chance_reduction_bps": [
+          0,
+          1000,
+          2000,
+          3000,
+          4000
+        ]
+      },
+      "sell_discount_range_bps": [
+        8000,
+        9800
+      ]
+    },
+    "reward_lock_ms": 21600000,
+    "seller_fee_tiers": {
+      "casual": [
+        {
+          "below_gross_cents": null,
+          "rate_bps": 300
+        }
+      ],
+      "hardcore": [
+        {
+          "below_gross_cents": 100000,
+          "rate_bps": 700
+        },
+        {
+          "below_gross_cents": null,
+          "rate_bps": 400
+        }
+      ],
+      "standard": [
+        {
+          "below_gross_cents": 100000,
+          "rate_bps": 500
+        },
+        {
+          "below_gross_cents": null,
+          "rate_bps": 300
+        }
+      ]
+    },
+    "speed_presets": [
+      1,
+      5,
+      10,
+      25,
+      100,
+      250,
+      1000
+    ],
+    "tick_ms": 300000,
+    "trade_lock_multiplier_default_bps": 10000,
+    "valuation": {
+      "fvm": {
+        "attribute_premium_cap_bps": 1500,
+        "liquidity_confidence_bps": {
+          "high": 8000,
+          "low": 2500,
+          "medium": 5000
+        },
+        "liquidity_weights_bps": {
+          "high": 4000,
+          "low": 1000,
+          "medium": 2500
+        },
+        "max_quote_deviation_bps": 1500,
+        "max_tick_move_bps": 300,
+        "min_cents": 1,
+        "one_sided_quote_weight_bps": 2500,
+        "vault_weight_bps": 2000
+      },
+      "reference": {
+        "daily_drift_max_bps": 150,
+        "daily_mean_reversion_bps": 100,
+        "min_price_cents": 1,
+        "shock_max_bps": 5000,
+        "tick_mean_reversion_bps": 5
+      },
+      "tape_impact": {
+        "base_impact_bps": 2500,
+        "max_print_impact_bps": 250,
+        "max_size_ratio_bps": 50000,
+        "min_impact_cents": 1,
+        "size_reference_units": {
+          "high": 200,
+          "low": 25,
+          "medium": 80
+        },
+        "venue_weights_bps": {
+          "auction": 5000,
+          "bundle": 4000,
+          "exchange": 5000,
+          "liquidation": 6000,
+          "market": 10000,
+          "otc": 4000,
+          "quiet": 0,
+          "vault_buyback": 6000,
+          "vault_retail": 8000,
+          "wanted": 5000
+        }
+      }
+    },
+    "vault": {
+      "house": {
+        "recap_interval_ms": {
+          "casual": 21600000,
+          "hardcore": 86400000,
+          "standard": 43200000
+        },
+        "recap_target_share_bps": 10000,
+        "reserve_min_operating_cents": 4000000,
+        "reserve_target_cents": 20000000
+      },
+      "intake": {
+        "base_target_units": {
+          "high": 24,
+          "low": 6,
+          "medium": 14
+        },
+        "category_caps": {
+          "agents": {
+            "max_fvm_cents": 4000000,
+            "max_share_house_bps": 1500,
+            "max_units": 800
+          },
+          "cases_capsules": {
+            "max_fvm_cents": 4000000,
+            "max_share_house_bps": 800,
+            "max_units": 1400
+          },
+          "charms": {
+            "max_fvm_cents": 4000000,
+            "max_share_house_bps": 1000,
+            "max_units": 1000
+          },
+          "collectibles": {
+            "max_fvm_cents": 6000000,
+            "max_share_house_bps": 1200,
+            "max_units": 400
+          },
+          "gloves": {
+            "max_fvm_cents": 15000000,
+            "max_share_house_bps": 3000,
+            "max_units": 400
+          },
+          "graffiti": {
+            "max_fvm_cents": 1500000,
+            "max_share_house_bps": 400,
+            "max_units": 850
+          },
+          "heavy": {
+            "max_fvm_cents": 8000000,
+            "max_share_house_bps": 1500,
+            "max_units": 2600
+          },
+          "keys": {
+            "max_fvm_cents": 5000000,
+            "max_share_house_bps": 1000,
+            "max_units": 950
+          },
+          "knives": {
+            "max_fvm_cents": 50000000,
+            "max_share_house_bps": 4000,
+            "max_units": 800
+          },
+          "music_kits": {
+            "max_fvm_cents": 3000000,
+            "max_share_house_bps": 800,
+            "max_units": 1000
+          },
+          "patches": {
+            "max_fvm_cents": 2500000,
+            "max_share_house_bps": 600,
+            "max_units": 900
+          },
+          "pins": {
+            "max_fvm_cents": 4000000,
+            "max_share_house_bps": 800,
+            "max_units": 1100
+          },
+          "pistols": {
+            "max_fvm_cents": 10000000,
+            "max_share_house_bps": 1500,
+            "max_units": 5100
+          },
+          "rifles": {
+            "max_fvm_cents": 30000000,
+            "max_share_house_bps": 2500,
+            "max_units": 6200
+          },
+          "smgs": {
+            "max_fvm_cents": 8000000,
+            "max_share_house_bps": 1500,
+            "max_units": 3700
+          },
+          "stickers": {
+            "max_fvm_cents": 3000000,
+            "max_share_house_bps": 600,
+            "max_units": 4000
+          }
+        },
+        "initial": {
+          "clearance_candidate_days_of_supply": 14,
+          "flood_days_of_supply_threshold": 30,
+          "stackable_stock_range": [
+            10,
+            60
+          ],
+          "unique_skin_stock_range": [
+            1,
+            6
+          ],
+          "wholesale_interval_ms": 86400000,
+          "wholesale_stamps": 3
+        },
+        "k_hard_bps": 20000,
+        "k_soft_bps": 13000,
+        "quota": {
+          "base_units_per_window": 100,
+          "base_value_cents_per_window": 500000,
+          "mina_priority_bps": [
+            2500,
+            5000
+          ],
+          "per_sku_units_per_window": 40,
+          "window_ms": 86400000
+        },
+        "states": {
+          "limited_tier_multipliers_bps": [
+            9500,
+            8800,
+            8000
+          ],
+          "reopen_quota_bps": 3500,
+          "resume_threshold_bps": 8000,
+          "state_min_duration_ms": 3600000
+        },
+        "step_down": {
+          "halt_threshold_bps": 2000,
+          "reserve_low_multipliers_bps": [
+            10000,
+            9700,
+            9400,
+            9000
+          ],
+          "warning_threshold_bps": 5000
+        }
+      },
+      "min_buyback_margin_bps": 300,
+      "pricing": {
+        "demand_pressure_max_bps": 4000,
+        "min_buyback_cents": 1,
+        "min_sale_cents": 1,
+        "supply_pressure_max_bps": 3000,
+        "volatility_premium_max_bps": 2500
+      }
+    }
+  },
+  "schema_version": 1,
+  "seed": 730,
+  "session_ended_at_ms": null,
+  "snapshot_meta": {
+    "catalog_fingerprint": "d4419fcdc3731059",
+    "catalog_version": "1.0.0",
+    "config_fingerprint": "ff3263689db4ba69",
+    "content_fingerprint": "234314d4eae4352a",
+    "content_version": "1.0.0"
+  },
+  "speed": 1,
+  "tape": {
+    "entries": [],
+    "next_id": 1
+  },
+  "ticks_processed": 0,
+  "trade_journal": {
+    "profiles": {}
+  },
+  "trade_lock_notified": [],
+  "vault": {
+    "category_states": {},
+    "house": {
+      "retail": {
+        "cash_cents": 0,
+        "cost_cents": 0,
+        "pnl_cents": 0,
+        "revenue_cents": 0,
+        "units_bought": 0,
+        "units_sold": 0
+      },
+      "trade_desk": {
+        "cash_cents": 0,
+        "cost_cents": 0,
+        "pnl_cents": 0,
+        "revenue_cents": 0,
+        "units_bought": 0,
+        "units_sold": 0
+      },
+      "treasury": {
+        "buybacks_cents": 0,
+        "external_inflows_cents": 0,
+        "fees_cents": 0,
+        "last_recap_at_ms": 0,
+        "min_operating_cents": 4000000,
+        "realized_pnl_cents": 0,
+        "reserve_cents": 20000000,
+        "sales_cents": 0,
+        "target_cents": 20000000
+      }
+    },
+    "last_tick_index": null,
+    "meta": {
+      "category_bps": {},
+      "collection_bps": {},
+      "family_bps": {},
+      "last_tick_index": -1,
+      "seeded_catalog_bases": 0,
+      "seeded_catalog_skus": 0,
+      "weapon_bps": {}
+    },
+    "next_campaign_serial": 1,
+    "next_craft_serial": 1,
+    "next_event_serial": 1,
+    "next_open_serial": 1,
+    "next_promo_serial": 1,
+    "next_tradeup_serial": 1,
+    "promo_campaigns": [],
+    "promo_overhangs": {},
+    "promos": [],
+    "provenance_pending": [],
+    "provenance_scan_after": null,
+    "quotas": {},
+    "seeded": false,
+    "skus": {},
+    "stock_units": {}
+  },
+  "venue_accounts": {
+    "accounts": {},
+    "partner_bots_assortment_seeded": false,
+    "secondary_seeded": false,
+    "trade_desk_assortment_seeded": false
+  },
+  "wanted": {
+    "ads": {},
+    "last_tick_index": null,
+    "next_ad_serial": 0,
+    "next_fill_serial": 0
+  },
+  "world_events": {
+    "active_booms": [],
+    "articles": [],
+    "boom_bootstrapped": false,
+    "boom_cooldowns": {},
+    "boom_history": [],
+    "content": {
+      "boom_events": [],
+      "flash_events": [],
+      "macro_events": [],
+      "news": {
+        "channels": [],
+        "gazette_sections": [],
+        "headline_templates": [],
+        "placeholder_vocabulary": {},
+        "wire_templates": []
+      },
+      "promo_campaigns": [],
+      "rival_challenges": [],
+      "rumors": [],
+      "world_events": []
+    },
+    "cooldowns": {},
+    "cursors": {
+      "last_armory_credits_spent": 0,
+      "last_armory_passes": 0,
+      "last_armory_redemptions": 0,
+      "last_armory_rotation": 0,
+      "last_leak_serial": 0,
+      "last_quote_tick": 0,
+      "last_tape_id": 0,
+      "processed_lot_ids": []
+    },
+    "discontinued_containers": [],
+    "epoch_week_index": 0,
+    "events": [],
+    "firm_reports": [],
+    "gazette_issues": [],
+    "initialized": false,
+    "last_boom_started_ms": null,
+    "last_day_index": null,
+    "last_director_slot": null,
+    "last_tick_index": null,
+    "last_week_index": null,
+    "last_world_period": {},
+    "macro_state": {
+      "active_macro_ids": [],
+      "bot_quote_multiplier_bps": 10000,
+      "exchange_fee_cut_bps": 0,
+      "external_demand_multiplier_bps": 10000,
+      "intake_quota_multiplier_bps": 10000,
+      "liquidity_condition": "normal",
+      "market_fee_cut_bps": 0,
+      "season": "standard",
+      "sentiment_shift_bps": 0,
+      "supply_multiplier_bps": 10000,
+      "trade_lock_multiplier_bps": 10000
+    },
+    "next_article_serial": 0,
+    "next_boom_due_ms": null,
+    "next_boom_serial": 0,
+    "next_event_serial": 0,
+    "next_obituary_serial": 0,
+    "next_pending_wire_serial": 0,
+    "next_report_serial": 0,
+    "next_rumor_serial": 0,
+    "next_trigger_serial": 0,
+    "next_wire_serial": 0,
+    "obituaries": [],
+    "pending_bot_triggers": [],
+    "pending_wire_events": [],
+    "rumors": [],
+    "wires": []
+  },
+  "world_time_ms": 1000000000000
+}
