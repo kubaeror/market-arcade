@@ -206,6 +206,7 @@ async fn operator_world_summary_and_reset() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn operator_purge_retired_profiles_retention_explicit_ids_and_auth() {
     let (app, _state) = test_app(12).await;
     let alice = create_profile(&app, "Alice", "standard").await;
@@ -283,7 +284,8 @@ async fn operator_purge_retired_profiles_retention_explicit_ids_and_auth() {
     assert_eq!(world.json["active_profile_count"], 1);
     assert_eq!(world.json["retired_profile_count"], 0);
 
-    // Create and retire Carol, then purge by age cutoff.
+    // Explicit ids: active/missing ids before the retired target must not
+    // consume `limit` (eligibility filtering happens before counting).
     let carol = create_profile(&app, "Carol", "standard").await;
     let retired = op_post(
         &app,
@@ -294,18 +296,43 @@ async fn operator_purge_retired_profiles_retention_explicit_ids_and_auth() {
     let carol_retired_at = retired.json["profile"]["retired_at_ms"]
         .as_i64()
         .expect("carol retired_at_ms");
+    let limited = op_post(
+        &app,
+        "/api/operator/profiles/purge",
+        Some(json!({
+            "profile_ids": [bob, "p_missing", carol],
+            "limit": 1
+        })),
+    )
+    .await;
+    assert_eq!(limited.status, StatusCode::OK, "{:?}", limited.json);
+    assert_eq!(limited.json["purged_count"], 1);
+    assert_eq!(limited.json["purged_profile_ids"], json!([carol]));
+    assert_eq!(limited.json["remaining_retired_profile_count"], 0);
+    let profiles = op_get(&app, "/api/operator/profiles").await;
+    assert_eq!(profiles.json["total"], 1);
+    assert_eq!(profiles.json["items"][0]["id"], bob);
+
+    // Create and retire Dave, then purge by age cutoff; >500 limit is capped.
+    let dave = create_profile(&app, "Dave", "standard").await;
+    let retired = op_post(&app, &format!("/api/operator/profiles/{dave}/retire"), None).await;
+    assert_eq!(retired.status, StatusCode::OK);
+    let dave_retired_at = retired.json["profile"]["retired_at_ms"]
+        .as_i64()
+        .expect("dave retired_at_ms");
     let aged = op_post(
         &app,
         "/api/operator/profiles/purge",
-        Some(json!({ "before_ms": carol_retired_at, "limit": 10 })),
+        Some(json!({ "before_ms": dave_retired_at, "limit": 9999 })),
     )
     .await;
     assert_eq!(aged.status, StatusCode::OK, "{:?}", aged.json);
     assert_eq!(aged.json["purged_count"], 1);
-    assert_eq!(aged.json["purged_profile_ids"], json!([carol]));
-    assert_eq!(aged.json["before_ms"], carol_retired_at);
-    assert_eq!(aged.json["limit"], 10);
+    assert_eq!(aged.json["purged_profile_ids"], json!([dave]));
+    assert_eq!(aged.json["before_ms"], dave_retired_at);
+    assert_eq!(aged.json["limit"], 500);
     let profiles = op_get(&app, "/api/operator/profiles").await;
     assert_eq!(profiles.json["total"], 1);
     assert_eq!(profiles.json["items"][0]["id"], bob);
+    let _ = carol_retired_at;
 }

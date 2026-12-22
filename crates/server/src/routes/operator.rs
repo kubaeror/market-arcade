@@ -232,34 +232,40 @@ pub async fn purge_retired_profiles(
         .limit
         .unwrap_or(DEFAULT_PURGE_LIMIT)
         .min(MAX_PURGE_LIMIT);
-    let (revision, purged_profile_ids, remaining, purged_count) = {
-        let mut world = state.world.lock().await;
-        let purged_profile_ids = if request.profile_ids.is_empty() {
-            world.purge_retired_profiles(before_ms, limit)
-        } else {
-            let mut ids = request.profile_ids;
-            ids.sort();
-            ids.dedup();
-            ids.into_iter()
-                .take(limit)
-                .filter(|id| world.purge_retired_profile(id))
-                .collect::<Vec<_>>()
-        };
-        let purged_count = purged_profile_ids.len();
-        (
-            world.revision,
-            purged_profile_ids,
-            world.retired_profile_count(),
-            purged_count,
-        )
-    };
-    if purged_count > 0 {
-        state.persist_world().await?;
-        info!(
-            purged_count,
-            ?purged_profile_ids,
-            "operator purged retired profiles"
-        );
+    let ((purged_profile_ids, remaining, changed), revision, _world_time_ms) = state
+        .commit_mutation_if(|world| {
+            let starting_revision = world.revision;
+            let purged_profile_ids = if request.profile_ids.is_empty() {
+                world.purge_retired_profiles(before_ms, limit)
+            } else {
+                let mut ids = request.profile_ids;
+                ids.sort();
+                ids.dedup();
+                let mut purged = Vec::new();
+                for id in ids {
+                    if purged.len() >= limit {
+                        break;
+                    }
+                    if world.purge_retired_profile(&id) {
+                        purged.push(id);
+                    }
+                }
+                purged
+            };
+            let remaining = world.retired_profile_count();
+            let changed = !purged_profile_ids.is_empty() || world.revision != starting_revision;
+            Ok(((purged_profile_ids, remaining, changed), changed))
+        })
+        .await?;
+    let purged_count = purged_profile_ids.len();
+    if changed {
+        if purged_count > 0 {
+            info!(
+                purged_count,
+                ?purged_profile_ids,
+                "operator purged retired profiles"
+            );
+        }
         state.broadcast(json!({
             "type": "revision",
             "revision": revision,
