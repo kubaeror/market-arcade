@@ -193,6 +193,10 @@ pub async fn heartbeat(
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
     let (revision, world_time_ms, session) = {
+        // Heartbeat mutates volatile session state without saving immediately;
+        // serialize it with commits/saves so an in-flight mutation snapshot
+        // cannot swap over a concurrent heartbeat update.
+        let _save_guard = state.save_lock.lock().await;
         let mut world = state.world.lock().await;
         verify_session(&world, &claims)?;
         world

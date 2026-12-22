@@ -14,9 +14,11 @@ const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle watchdog cadence.
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Spawns the virtual-clock ticker and idle-session watchdog tasks.
+/// Spawns the virtual-clock ticker, idle-session watchdog and coalesced tick
+/// persistence worker tasks.
 #[must_use]
 pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
+    state.start_tick_persist_worker();
     let ticker_state = state.clone();
     let ticker = tokio::spawn(async move {
         let mut interval = tokio::time::interval(TICK_INTERVAL);
@@ -38,11 +40,14 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
 }
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
-/// a session is active, broadcasts a `tick` event and persists when tick
-/// boundaries were crossed.
+/// a session is active, broadcasts a `tick` event and requests a coalesced
+/// snapshot save when tick boundaries were crossed. The save/commit lock
+/// serializes the in-memory advance with mutations; the coalescing worker
+/// bounds real-time disk/JSONB write cadence.
 pub async fn tick_once(state: &AppState) {
     let now = now_ms();
     let outcome = {
+        let _save_guard = state.save_lock.lock().await;
         let mut world = state.world.lock().await;
         if world
             .active_session
@@ -62,9 +67,7 @@ pub async fn tick_once(state: &AppState) {
     let Some((summary, session)) = outcome else {
         return;
     };
-    if let Err(err) = state.persist_world().await {
-        warn!(?err, "tick snapshot persist failed");
-    }
+    state.request_tick_persist();
     let speed = session.as_ref().map_or(1, |info| info.speed);
     let session_id = session.as_ref().map(|info| info.session_id.clone());
     let profile_id = session.as_ref().map(|info| info.profile_id.clone());
@@ -84,6 +87,7 @@ pub async fn tick_once(state: &AppState) {
 pub async fn idle_check_once(state: &AppState) {
     let now = now_ms();
     let ended = {
+        let _save_guard = state.save_lock.lock().await;
         let mut world = state.world.lock().await;
         world.end_idle_session(now).map(|ended| {
             let revision = world.revision;
@@ -119,6 +123,7 @@ pub fn spawn_catchup_task(state: AppState, session_id: String) -> JoinHandle<()>
         let mut last_progress_ms = 0i64;
         loop {
             let (step, progress, owns_token) = {
+                let _save_guard = state.save_lock.lock().await;
                 let mut world = state.world.lock().await;
                 let owns_token = world
                     .active_session
@@ -141,6 +146,7 @@ pub fn spawn_catchup_task(state: AppState, session_id: String) -> JoinHandle<()>
             let now = now_ms();
             if step.done {
                 let (report, session, revision, world_time_ms) = {
+                    let _save_guard = state.save_lock.lock().await;
                     let mut world = state.world.lock().await;
                     let still_owner = world
                         .active_session
@@ -230,6 +236,7 @@ mod tests {
             test_helpers: false,
             allow_memory_store: true,
             database_connect_attempts: Some(1),
+            tick_persist_interval_ms: None,
         };
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

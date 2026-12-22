@@ -38,6 +38,7 @@ pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
         test_helpers,
         allow_memory_store: true,
         database_connect_attempts: Some(1),
+        tick_persist_interval_ms: None,
     }
 }
 

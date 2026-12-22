@@ -45,15 +45,40 @@ fn perf_snapshot_catchup_and_x1000_ticks() {
     );
     assert_eq!(summary.ticks, 2_016);
 
-    let snapshot_value = catchup_world.to_snapshot_value().expect("snapshot value");
+    let clone_start = Instant::now();
+    let mut cloned = catchup_world.clone();
+    for _ in 0..4 {
+        cloned = std::hint::black_box(catchup_world.clone());
+    }
+    let clone_avg_ms = clone_start.elapsed().as_millis() / 5;
+    assert_eq!(cloned.revision, catchup_world.revision);
+    let value_start = Instant::now();
+    let mut snapshot_value = catchup_world.to_snapshot_value().expect("snapshot value");
+    for _ in 0..4 {
+        snapshot_value = catchup_world.to_snapshot_value().expect("snapshot value");
+    }
+    let to_value_avg_ms = value_start.elapsed().as_millis() / 5;
+    let fingerprint_start = Instant::now();
+    let mut fingerprint_bytes = 0_u64;
+    for _ in 0..5 {
+        let (_, bytes) = server::snapshot::snapshot_fingerprint_with_len(&snapshot_value)
+            .expect("fingerprint snapshot");
+        fingerprint_bytes = bytes;
+    }
+    let fingerprint_avg_ms = fingerprint_start.elapsed().as_millis() / 5;
     let encode_start = Instant::now();
     let mut encoded = Vec::new();
     for _ in 0..5 {
         encoded = serde_json::to_vec(&snapshot_value).expect("encode snapshot");
     }
     let encode_avg_ms = encode_start.elapsed().as_millis() / 5;
+    assert_eq!(
+        u64::try_from(encoded.len()).expect("len fits u64"),
+        fingerprint_bytes,
+        "streaming fingerprint byte count must match to_vec"
+    );
     println!(
-        "perf: snapshot_bytes={} snapshot_encode_avg_ms={encode_avg_ms}",
+        "perf: snapshot_bytes={} snapshot_encode_avg_ms={encode_avg_ms} world_clone_avg_ms={clone_avg_ms} snapshot_to_value_avg_ms={to_value_avg_ms} snapshot_fingerprint_avg_ms={fingerprint_avg_ms}",
         encoded.len()
     );
     let decode_start = Instant::now();

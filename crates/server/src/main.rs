@@ -129,6 +129,22 @@ fn env_allow_memory_store() -> bool {
     std::env::var("ALLOW_MEMORY_STORE").is_ok_and(|value| value.trim() == "1")
 }
 
+/// Parses `TICK_PERSIST_INTERVAL_MS`; unset/empty uses the default cadence and
+/// invalid or zero values fail startup rather than silently disabling
+/// coalescing.
+fn parse_tick_persist_interval_ms(raw: Option<&str>) -> anyhow::Result<Option<u64>> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .parse::<u64>()
+        .context("TICK_PERSIST_INTERVAL_MS must be a positive integer (milliseconds)")?;
+    if parsed == 0 {
+        anyhow::bail!("TICK_PERSIST_INTERVAL_MS must be greater than 0");
+    }
+    Ok(Some(parsed))
+}
+
 async fn run_migrate(args: MigrateArgs) -> anyhow::Result<()> {
     let database_url = args
         .database_url
@@ -211,6 +227,8 @@ async fn run_serve() -> anyhow::Result<()> {
     if env_allow_memory_store() {
         warn!("ALLOW_MEMORY_STORE=1: in-memory world store allowed for local development/E2E");
     }
+    let tick_persist_raw = std::env::var("TICK_PERSIST_INTERVAL_MS").ok();
+    let tick_persist_interval_ms = parse_tick_persist_interval_ms(tick_persist_raw.as_deref())?;
     let config = ServerConfig {
         data_dir,
         database_url: std::env::var("DATABASE_URL").ok(),
@@ -221,6 +239,7 @@ async fn run_serve() -> anyhow::Result<()> {
         test_helpers: env_test_helpers(),
         allow_memory_store: env_allow_memory_store(),
         database_connect_attempts: None,
+        tick_persist_interval_ms,
     };
 
     let state = bootstrap(config)
@@ -244,6 +263,9 @@ async fn run_serve() -> anyhow::Result<()> {
     for task in tasks {
         task.abort();
     }
+    // Drain any in-flight coalesced tick save before the final snapshot so
+    // bookkeeping is current and no store write overlaps shutdown.
+    state.shutdown_persistence().await;
     if let Err(err) = state.persist_world().await {
         warn!(?err, "final snapshot save failed");
     } else {
@@ -267,7 +289,24 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_PORT, parse_port};
+    use super::{DEFAULT_PORT, parse_port, parse_tick_persist_interval_ms};
+
+    #[test]
+    fn tick_persist_interval_env_defaults_trims_and_rejects_invalid() {
+        assert_eq!(parse_tick_persist_interval_ms(None).unwrap(), None);
+        assert_eq!(parse_tick_persist_interval_ms(Some("  ")).unwrap(), None);
+        assert_eq!(
+            parse_tick_persist_interval_ms(Some(" 750 ")).unwrap(),
+            Some(750)
+        );
+        for bad in ["0", "-5", "nope", "1.5"] {
+            let err = parse_tick_persist_interval_ms(Some(bad)).unwrap_err();
+            assert!(
+                err.to_string().contains("TICK_PERSIST_INTERVAL_MS"),
+                "{bad}: {err}"
+            );
+        }
+    }
 
     #[test]
     fn port_defaults_and_warns_on_invalid_values() {
