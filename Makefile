@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test e2e lint build bundle-check up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web test e2e lint build bundle-check up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -86,3 +86,20 @@ down:
 
 logs:
 	docker compose logs -f
+
+# Verified, checksummed PostgreSQL backup (see docs/BACKUP.md).
+# Honors DATABASE_URL or PG* env vars, BACKUP_DIR, BACKUP_RETENTION_DAYS,
+# BACKUP_RETENTION_COUNT and BACKUP_OFFSITE_CMD.
+backup-db:
+	./scripts/backup-db.sh
+
+# Restore a dump into an explicitly configured target. Example:
+#   make restore-db DUMP=/var/backups/vault730/vault730-db-....dump RESTORE_ARGS=--yes
+# Stop the API first (single writer); see docs/BACKUP.md.
+restore-db:
+	@test -n "$(DUMP)" || { echo "usage: make restore-db DUMP=path [RESTORE_ARGS='--yes']"; exit 2; }
+	./scripts/restore-db.sh $(RESTORE_ARGS) "$(DUMP)"
+
+# Backup/restore script tests (stub pg_dump/pg_restore, no database needed).
+test-scripts:
+	bash scripts/tests/test-backup-restore.sh
