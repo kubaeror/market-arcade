@@ -180,6 +180,47 @@ pub async fn prepare_snapshot_off_executor(
     .map_err(|err| format!("snapshot serialization task failed: {err}"))?
 }
 
+/// Prepares a revision-neutral checkpoint snapshot off the async executor.
+///
+/// Unlike [`prepare_snapshot_off_executor`], a volatile or catch-up progress
+/// change at the same (or older) revision does **not** bump the world
+/// revision: the returned snapshot keeps the world's exact revision so the
+/// caller can persist it through [`persistence::WorldStore::save_checkpoint`].
+/// Returns `None` when the revision and payload fingerprint are unchanged.
+///
+/// # Errors
+///
+/// Returns a descriptive error when the snapshot cannot be serialized or the
+/// blocking task fails.
+pub async fn prepare_checkpoint_snapshot_off_executor(
+    world: World,
+    last_revision: u64,
+    last_fingerprint: Option<u64>,
+) -> Result<Option<PreparedSnapshot>, String> {
+    tokio::task::spawn_blocking(move || {
+        let serialize_start = std::time::Instant::now();
+        let value = world.to_snapshot_value().map_err(|err| err.to_string())?;
+        let (fingerprint, serialized_bytes) =
+            snapshot_fingerprint_with_len(&value).map_err(|err| err.to_string())?;
+        if world.revision <= last_revision && last_fingerprint == Some(fingerprint) {
+            return Ok(None);
+        }
+        let snapshot =
+            StoredWorld::from_world_value(value, now_ms()).map_err(|err| err.to_string())?;
+        let revision = snapshot.revision;
+        Ok(Some(PreparedSnapshot {
+            revision,
+            fingerprint,
+            snapshot,
+            serialized_bytes,
+            serialize_ms: elapsed_ms(serialize_start),
+            bumped_revision: false,
+        }))
+    })
+    .await
+    .map_err(|err| format!("snapshot serialization task failed: {err}"))?
+}
+
 /// Updates an already-prepared snapshot payload with the current idempotency
 /// cache and re-fingerprints/re-counts the modified payload.
 ///

@@ -162,6 +162,11 @@ mod tests {
             world_seed: Some(77),
             version: "0.1.0",
             test_helpers: false,
+            startup_catchup_max_ticks: None,
+            allow_memory_store: true,
+            database_connect_attempts: Some(1),
+            tick_persist_interval_ms: None,
+            hardening: crate::hardening::HardeningConfig::permissive_for_tests(),
         };
         let state = bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

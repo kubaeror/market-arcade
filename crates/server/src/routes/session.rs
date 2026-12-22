@@ -153,6 +153,9 @@ pub async fn leave_session(
     let now = now_ms();
     let (session_ended_at_ms, revision, world_time_ms) = state
         .commit_mutation(|world| {
+            if world.restart_catchup_pending() {
+                return Err(crate::routes::market::catching_up_error());
+            }
             verify_session(world, &claims)?;
             world
                 .leave_session(Some(&claims.session_id), now)
@@ -207,6 +210,9 @@ pub async fn heartbeat(
         // cannot swap over a concurrent heartbeat update.
         let _save_guard = state.save_lock.lock().await;
         let mut world = state.world.lock().await;
+        if world.restart_catchup_pending() {
+            return Err(crate::routes::market::catching_up_error());
+        }
         verify_session(&world, &claims)?;
         world
             .heartbeat(&claims.session_id, now)

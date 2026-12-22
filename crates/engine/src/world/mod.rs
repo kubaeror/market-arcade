@@ -266,7 +266,7 @@ impl World {
     /// world; the actual catch-up runs on the next session select/restart.
     #[must_use]
     pub fn projected_world_time_ms(&self, now_ms: i64) -> i64 {
-        if self.active_session.is_some() {
+        if self.active_session.is_some() || self.restart_catchup_pending() {
             return self.world_time_ms;
         }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms).max(0);

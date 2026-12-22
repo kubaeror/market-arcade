@@ -37,17 +37,16 @@ pub async fn redeem_code(
             request_hash,
             StatusCode::OK,
             |world| {
+                if world.restart_catchup_pending() {
+                    return Err(crate::routes::market::catching_up_error());
+                }
                 let _ = verify_session(world, &claims)?;
                 if world
                     .active_session
                     .as_ref()
                     .is_some_and(|session| session.catching_up)
                 {
-                    return Err(ApiError::new(
-                        axum::http::StatusCode::CONFLICT,
-                        "catching_up",
-                        "Offline catch-up is still in progress; retry shortly",
-                    ));
+                    return Err(crate::routes::market::catching_up_error());
                 }
                 Ok(())
             },

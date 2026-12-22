@@ -22,6 +22,7 @@ fn postgres_config(url: &str, seed: u64) -> ServerConfig {
         world_seed: Some(seed),
         version: "0.1.0",
         test_helpers: false,
+        startup_catchup_max_ticks: None,
         allow_memory_store: false,
         database_connect_attempts: Some(1),
         tick_persist_interval_ms: None,
