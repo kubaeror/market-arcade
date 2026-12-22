@@ -85,17 +85,70 @@ this file with their own route sections.
 - **Session cookie:** `vault_session` is an HMAC-SHA256 signed, HttpOnly,
   `SameSite=Lax`, `Path=/` cookie carrying `{ profile_id, session_id,
   issued_at_ms }` (opaque base64url value). It is set by `POST
-  /api/session/select` and cleared by `POST /api/session/leave`. `Secure` is
-  added when the request arrives through HTTPS (`X-Forwarded-Proto: https`).
-  It only grants access while it matches the single active session; a missing
-  or tampered cookie returns `401 unauthorized`, a stale-but-valid cookie
-  returns `409 session_mismatch` or `409 no_active_session`.
+  /api/session/select` and cleared by `POST /api/session/leave`. `Max-Age` is
+  explicit and configurable via `SESSION_MAX_AGE_HOURS` (default 168h / 7
+  days, so `Max-Age=604800`). The server rejects cookies whose `issued_at_ms`
+  is older than that lifetime or implausibly future-dated (>60s clock skew)
+  with `401 unauthorized`; `POST /api/session/heartbeat` rolls the cookie
+  forward once it is at least half its lifetime old while the session is
+  active. `Secure` is added when the request arrived through HTTPS according
+  to `X-Forwarded-Proto` **only when `TRUST_PROXY_HEADERS=1`** (default,
+  compatible with the Caddy/Traefik deployment; the edge proxy must strip/
+  set forwarding headers). With `TRUST_PROXY_HEADERS=0` the header is ignored
+  and only the actual request URI scheme counts (plain HTTP in the API
+  container => no `Secure`). The cookie only grants access while it matches
+  the single active session; a missing/tampered/expired cookie returns `401
+  unauthorized`, a stale-but-valid cookie returns `409 session_mismatch` or
+  `409 no_active_session`.
 - **Operator bearer:** `/api/operator/*` requires `Authorization: Bearer
   <OPERATOR_KEY>`, compared in constant time (SHA-256 digests). Missing or
   malformed Authorization returns `401 unauthorized`; a wrong token returns
-  `403 forbidden`. Operator mutations are logged with `tracing::info!` (never
+  `403 forbidden`. Failed operator-auth attempts are throttled per client and
+  globally (`OPERATOR_AUTH_MAX_FAILURES` default 10 per client,
+  `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` default 50, `OPERATOR_AUTH_WINDOW_SECS`
+  default 300); excess attempts return `429 rate_limited` with `Retry-After`.
+  A valid key is never blocked by the failure budget and resets that client's
+  failure count. Failures log an audit warning with client key, reason and
+  retry metadata only — never the operator key, Authorization header or JWT/
+  bearer value. Operator mutations are logged with `tracing::info!` (never
   logging the key). `OPERATOR_KEY` and `SESSION_SECRET` are required env vars
-  at process startup.
+  at process startup (minimum 16/32 bytes, at least 6 distinct byte values;
+  validated by the server; see `docs/DEPLOY.md`).
+
+### Abuse protection, timeouts and limits
+
+Runtime hardening is configured by environment variables (defaults in
+parentheses; all validated at startup by the server):
+
+- **Request timeout:** non-SSE API requests are bounded by
+  `REQUEST_TIMEOUT_SECS` (30). Timeouts return `504 request_timeout` with the
+  standard error envelope. `GET /api/events` (SSE) is explicitly exempt so
+  long-lived streams stay open.
+- **Request body size:** JSON bodies are capped at 64 KiB (`413
+  payload_too_large`); Caddy adds a coarser 1 MiB edge `request_body` limit.
+- **Mutation rate limit:** `POST`/`PUT`/`PATCH`/`DELETE` requests are limited
+  per client (`X-Forwarded-For` first address when `TRUST_PROXY_HEADERS=1`,
+  otherwise the connection peer address) to
+  `RATE_LIMIT_MUTATIONS_PER_MINUTE` (120) per 60s fixed window; excess
+  returns `429 rate_limited` with `Retry-After`. `GET`/`HEAD`/`OPTIONS` are
+  not counted.
+- **Operator-auth failure budget:** see the Authentication section
+  (`429 rate_limited` + `Retry-After`).
+- **SSE subscriber cap:** `SSE_MAX_SUBSCRIBERS` (64) concurrent
+  `/api/events` streams; excess connections return `503 sse_unavailable` JSON
+  before the stream starts. Permits are RAII and released on disconnect/drop.
+- **Trusted proxy headers:** `TRUST_PROXY_HEADERS=1|0` (default `1`). When 1,
+  the API trusts the first `X-Forwarded-Proto`/`X-Forwarded-For` values from
+  the edge proxy; the proxy must strip or overwrite client-supplied values.
+  When 0, forwarded headers are ignored and the actual connection/URI scheme
+  is used.
+- All limiters are bounded in-memory (max 4096 tracked clients per limiter)
+  and per-process, matching the single API writer deployment (horizontal API
+  replicas would need shared/edge limiting); Caddy edge timeouts/size limits
+  and private LAN/VPN restriction remain defense-in-depth (see
+  `docs/DEPLOY.md`). The Control Room frontend keeps the operator key in React
+  memory by default with an explicit per-tab `sessionStorage` remember opt-in
+  (never `localStorage`/URLs).
 
 #### Session lifecycle and auth/session flow
 
@@ -494,7 +547,10 @@ server-side.
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
+| 429 Too Many Requests | `rate_limited` (mutation rate limit or operator-auth throttling; includes `Retry-After`) |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
+| 503 Service Unavailable | `sse_unavailable` (concurrent `/api/events` subscriber cap reached) |
+| 504 Gateway Timeout | `request_timeout` (non-SSE request exceeded `REQUEST_TIMEOUT_SECS`) |
 
 ## Health
 
@@ -794,7 +850,8 @@ browser can switch profiles).
   the same world.
 
 **200 OK** (also sends `Set-Cookie: vault_session=...; Path=/; HttpOnly;
-SameSite=Lax; Max-Age=86400[; Secure]`)
+SameSite=Lax; Max-Age=<SESSION_MAX_AGE_HOURS*3600>[; Secure]`; default
+`Max-Age=604800`)
 
 ```json
 {
@@ -856,7 +913,11 @@ session_mismatch`, `409 profile_retired`; `500 internal_error`.
 
 Records a heartbeat for the active session; the idle watchdog ends the
 session after `session.inactive_end_seconds` (30 s) without one and returns
-speed to x1. Cookie auth required. Does not change `revision` or persist by
+speed to x1. Cookie auth required; expired beyond the configured session
+lifetime returns `401 unauthorized`. When the presented cookie is at least
+half of `SESSION_MAX_AGE_HOURS` old, the response also sends a refreshed
+`Set-Cookie` with the same profile/session and a new `issued_at_ms` (rolling
+refresh during an active session). Does not change `revision` or persist by
 itself.
 
 **200 OK**

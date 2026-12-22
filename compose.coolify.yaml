@@ -39,11 +39,20 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in Coolify}
       OPERATOR_KEY: ${OPERATOR_KEY:?set OPERATOR_KEY in Coolify}
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in Coolify}
+      VAULT_ENV: "production"
       DATA_DIR: /data
       WORLD_SEED: ${WORLD_SEED:-}
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
       TEST_HELPERS: "0"
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-1}
+      SESSION_MAX_AGE_HOURS: ${SESSION_MAX_AGE_HOURS:-168}
+      REQUEST_TIMEOUT_SECS: ${REQUEST_TIMEOUT_SECS:-30}
+      RATE_LIMIT_MUTATIONS_PER_MINUTE: ${RATE_LIMIT_MUTATIONS_PER_MINUTE:-120}
+      OPERATOR_AUTH_MAX_FAILURES: ${OPERATOR_AUTH_MAX_FAILURES:-10}
+      OPERATOR_AUTH_GLOBAL_MAX_FAILURES: ${OPERATOR_AUTH_GLOBAL_MAX_FAILURES:-50}
+      OPERATOR_AUTH_WINDOW_SECS: ${OPERATOR_AUTH_WINDOW_SECS:-300}
+      SSE_MAX_SUBSCRIBERS: ${SSE_MAX_SUBSCRIBERS:-64}
     depends_on:
       db:
         condition: service_healthy
@@ -54,6 +63,8 @@ services:
       start_period: 10s
       retries: 5
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 30s
     cpus: 2.0
     mem_limit: 2g
@@ -78,6 +89,8 @@ services:
       start_period: 10s
       retries: 10
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 30s
     cpus: 1.0
     mem_limit: 512m
@@ -100,6 +113,8 @@ services:
       start_period: 10s
       retries: 3
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 10s
     cpus: 0.5
     mem_limit: 128m

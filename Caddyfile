@@ -10,7 +10,29 @@
 # (plain HTTP on the LAN for `.local`; TLS requires an internal cert/HTTPS
 # router config). No public ports are opened for `api` or `db`.
 
+
+# Edge timeouts and request body ceiling. `write` is intentionally disabled
+# (0) because /api/events is a long-lived SSE stream; non-SSE API request
+# timeouts are enforced by the Rust server (`REQUEST_TIMEOUT_SECS`, default
+# 30s) which explicitly excludes `/api/events`. The API JSON extractor still
+# enforces its stricter 64 KiB structured limit; this 1MB ceiling bounds
+# arbitrary bodies at the edge before they reach the container.
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 0s
+			idle 120s
+		}
+	}
+}
+
 :80 {
+	request_body {
+		max_size 1MB
+	}
+
 	encode zstd gzip
 
 	header {
