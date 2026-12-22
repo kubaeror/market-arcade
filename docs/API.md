@@ -4022,7 +4022,7 @@ Real channels (all integer cents/bps/micros):
   "macro_state": {"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0,"liquidity_condition":"normal","season":"standard","active_macro_ids":[]},
   "macro_modifiers": {"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0},
   "rumors": [{"id":"rumor_000000","topic":"new_collection","credibility_tier":"low","credibility_bps":3500,"headline":"...","status":"open","created_at_ms":0,"resolved_at_ms":null}],
-  "daily_recaps": [{"day_index":7000,"world_time_ms":0,"regime":"calm","index_value_micros":1000000,"change_24h_bps":0,"volume_gross_cents":0,"active_events":[],"active_boom_kinds":["sticker_boom"],"top_mover_sku":null,"top_mover_name":null,"top_mover_change_bps":0,"headline":"Day 7000: Daily Vault recap: calm tape with the basket leading. V730 1000.00 (0.0%), $0.00 volume; the basket leads at 0.0%."}],
+  "daily_recaps": [{"day_index":7000,"world_time_ms":0,"regime":"calm","index_value_micros":1000000,"change_24h_bps":0,"volume_gross_cents":0,"active_events":[],"active_boom_kinds":["sticker_boom"],"top_mover_sku":null,"top_mover_name":null,"top_mover_change_bps":0,"headline":"Day 7000: Daily Vault recap: calm tape with the basket leading. V730 1000.00 (0.0%), $0.00 volume."}],
   "prediction_schedules": {"next_day_ms":0,"next_week_ms":0,"next_armory_rotation_ms":0,"next_operation_ms":0,"next_major_ms":0,"events":[...]}
 }
 ```
@@ -4038,17 +4038,20 @@ on each new game day, if no flash or macro event has started that day, one
 deterministic weighted flash event is started (or a macro policy with 25%
 probability when macro capacity is free). Booms keep their own cadence/caps.
 `event_started`, `boom_started` / `boom_bust_started` and `promo_started`
-profile notifications are pushed at most once per profile/kind/game day
-(suppressed during legacy hydration and `manual`/`test` triggers). Scheduled
+profile notifications are pushed at most once per event/boom/campaign id
+(deduped by start id, so distinct same-day starts each alert;
+suppressed during legacy hydration and `manual`/`test` triggers). Scheduled
 `major` and `content_update` starts notify through the schedule path as well
 as direct triggers. `GET /api/events` emits only generic `notification`
 invalidation frames `{ type, revision, world_time_ms }`; private title/message
 content is never broadcast. Incoming Exchange offers notify the recipient on
 both manual PvP offers and a deterministic autonomous midday partner-offer
 hook (one bounded incoming offer per profile/day, at most 8 offers/tick,
-idempotent per offer id). Bounded idempotency sets (`lots.ending_notified`,
-`campaign_start_notified`) are pruned to live/retained records, and lot ending
-alerts are capped per profile/tick.
+idempotent per tick index and offer id, with a day-rotated profile scan so all
+profiles are served fairly). Bounded idempotency sets (`lots.ending_notified`,
+`event_start_notified`, `boom_start_notified`, `campaign_start_notified`) are
+pruned to live/retained records, and lot ending alerts are capped at 24 global
+and 3 per profile per sweep (the global cap applies inside recipient loops).
 `GET /api/world/status` adds `week_index`, `day_index`, `active_event_kinds`,
 `active_events`, `active_boom_kinds`, `active_booms`, `campaign_summary`,
 `macro_state` and `macro_modifiers` alongside existing fields.
@@ -4126,10 +4129,11 @@ Endpoints:
   plus `revision`/`world_time_ms`. Returns persisted issue or pure preview for
   the current week; `400 invalid_issue` for non-positive/non-integer,
   `404 gazette_not_found` for unknown/older missing issues.
-Event starts publish their event-kind wire when a wire template exists for
-that channel (e.g. `armory_drop` and `vault_flash_sale` on `market_wire`);
-boom articles use the `head_boom` headline template, rumor verdict articles use
-`head_rumor_verdict`, and daily recap headlines render `head_vault_today`.
+Event starts publish their event-kind wire only when a matching `market_wire`
+template is configured for that event kind (currently `armory_drop` and
+`vault_flash_sale`); boom articles use the `head_boom` headline template,
+rumor verdict articles use `head_rumor_verdict`, and daily recap headlines
+render `head_vault_today` without repeating the top-mover name.
 - `GET /api/wires` — public, read-only; query `channel` (one of
   `unboxing_wire`/`armory_wire`/`liquidation_wire`/`market_wire`), `limit`/
   `per_page` (1..=200, default 50), `before_id`. Returns `{items, total,

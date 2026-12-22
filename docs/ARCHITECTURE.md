@@ -298,8 +298,9 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   deterministic flash event — or a macro policy with 25% chance when free —
   on every game day with no flash/macro start yet. Flash/macro/boom/promo
   starts push bounded `event_started` / `boom_started` / `boom_bust_started` /
-  `promo_started` profile notifications at most once per profile/kind/game day
-  (suppressed on legacy hydration and `manual`/`test` triggers); scheduled
+  `promo_started` profile notifications at most once per event/boom/campaign
+  id (deduped by start id so distinct same-day starts each alert; suppressed
+  on legacy hydration and `manual`/`test` triggers); scheduled
   `major`/`content_update` starts notify from the schedule path too. Public
   `GET /api/events` emits only generic `notification` invalidation frames
   (`{type, revision, world_time_ms}`); private titles/messages stay behind
@@ -307,13 +308,16 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   targets, once per crossing with re-arm, idempotent per tick, capped at 60
   rules/profile matching the tick scan, bounded ≤12 alerts/profile/tick);
   auction/liquidation lots alert owners/watchers/active bidders once in the
-  final 30 game minutes (`lots.ending_notified`, pruned to live lots and
-  capped per profile/tick); incoming Exchange offers notify the profile on
-  both manual PvP offers and a deterministic autonomous midday partner-offer
-  hook (one per profile/day, ≤8 offers/tick, idempotent per offer id).
-  `campaign_start_notified` is pruned to retained campaigns. Event starts
-  publish their event-kind wires and use `head_boom` / `head_rumor_verdict` /
-  `head_vault_today` in newsroom/recap generation. The deterministic tick
+  final 30 game minutes (`lots.ending_notified`, pruned to live lots, capped
+  at 24 global / 3 per profile per sweep); incoming Exchange offers notify the
+  profile on both manual PvP offers and a deterministic autonomous midday
+  partner-offer hook (one per profile/day, ≤8 offers/tick, idempotent per tick
+  index/offer id, day-rotated profile scan). `event_start_notified`,
+  `boom_start_notified` and `campaign_start_notified` are pruned to retained
+  records. Event starts publish their event-kind wires when a matching
+  `market_wire` template exists (currently `armory_drop`/`vault_flash_sale`)
+  and use `head_boom` / `head_rumor_verdict` / `head_vault_today` in
+  newsroom/recap generation. The deterministic tick
   pipeline records the daily check-in streak (`login_streak_days` /
   `best_login_streak_days` / `last_login_day`, cosmetic titles at 7/30 days,
   no cash stipend; first-ever check-in silent). Day boundaries write bounded

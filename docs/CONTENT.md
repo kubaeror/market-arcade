@@ -474,11 +474,12 @@ one bust template.
 - `news.wire_templates`: `{ id, channel, trigger, template }` — triggers are
   action kinds (`container_open`, `container_open_batch`, `armory_pass`,
   `armory_redeem`, `armory_rotation`, `lot_sold`, `big_print`,
-  `market_comment`, `firm_bankrupt`, `record_break`) or event kinds
-  (including `armory_drop` and `vault_flash_sale`, published as event wires on
-  event start). 13 committed templates. `head_boom`,
-  `head_rumor_verdict` and `head_vault_today` are rendered by boom articles,
-  rumor verdict articles and daily recap cards respectively.
+  `market_comment`, `firm_bankrupt`, `record_break`) or event kinds. Event
+  kinds in this list publish a wire when that event starts; currently the
+  committed `market_wire` event templates are `armory_drop` and
+  `vault_flash_sale` (13 templates total). `head_boom`, `head_rumor_verdict`
+  and `head_vault_today` are rendered by boom articles, rumor verdict
+  articles and daily recap cards respectively.
 - `news.headline_templates`: sections `movers`, `whale_watch`, `calendar`,
   `rumor_mill`, `in_the_vault`, `market_pulse`.
 - `news.gazette_sections`: Cover Story, Biggest Prints, Firm Reports,
@@ -788,7 +789,8 @@ automatically. Legacy hydration refreshes stale event templates, backfills
 4–6 active campaigns plus the bootstrap boom and never bumps the revision or
 bursts notifications. New profile fields (`price_alerts`, streak fields),
 world fields (`daily_recaps`, `last_daily_beat_day`,
-`campaign_start_notified`) and lot `ending_notified` are serde-defaulted.
+`event_start_notified`, `boom_start_notified`, `campaign_start_notified`) and
+lot `ending_notified` are serde-defaulted.
 
 ### Batch P consumption note (promotions & booms)
 

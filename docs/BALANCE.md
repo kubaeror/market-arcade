@@ -77,7 +77,7 @@ values are integer cents/bps/micros.
 ## Faza 4 immersion refresh (short harness, seed 730, 1 game day / 288 ticks)
 
 Command: `cargo run --locked -p importer -- harness --data-dir data`
-(debug, `total_ms=38 692`; all invariants pass — non-negative profile/venue/bot
+(debug, `total_ms=55 215` latest run; all invariants pass — non-negative profile/venue/bot
 balances, bot budgets, buyback guard, promo-aware caps and Quiet off-tape
 privacy). Faza 4 adds 2 flash event kinds (`armory_drop`, `vault_flash_sale`),
 2 boom templates (`charm_agent_boom`, `rifle_meta_boom`), 4 hero campaign
@@ -96,9 +96,9 @@ broadcast and notification caps remain bounded on long worlds/catch-up.
 
 | Metric | Casual | Standard | Hardcore |
 | --- | ---: | ---: | ---: |
-| `sim_ms` | 5 909 | 6 506 | 6 900 |
-| `catchup_7d_est_ms` | 41 363 | 45 542 | 48 300 |
-| `snapshot_bytes` | 19 105 501 | 19 364 975 | 19 458 195 |
+| `sim_ms` | 7 787 | 8 176 | 9 949 |
+| `catchup_7d_est_ms` | 54 509 | 57 232 | 69 643 |
+| `snapshot_bytes` | 19 107 995 | 19 367 405 | 19 460 677 |
 | `time_to_first_profit_ticks` | 24 | 24 | none |
 | `realized_profit_cents` | 16 | 2 | -11 |
 | `net_worth_cents` (excl. fixture) | 198 752 | 68 677 | 18 597 |
