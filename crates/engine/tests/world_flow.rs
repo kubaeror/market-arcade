@@ -66,7 +66,13 @@ fn new_world_has_versions_contacts_placeholders_and_roundtrips() {
     assert_eq!(world.ticks_between(T0 + 10, T0), 0);
 
     let value = world.to_snapshot_value().expect("snapshot");
-    let decoded = World::from_snapshot_value(value).expect("decode");
+    let mut decoded = World::from_snapshot_value(value).expect("decode");
+    assert!(decoded.catalog.skus.is_empty());
+    assert!(decoded.market.seeds.is_empty());
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate decoded snapshot");
     assert_eq!(decoded, world);
 }
 
@@ -391,7 +397,11 @@ fn snapshot_roundtrip_preserves_revision_time_profiles_codes_and_session() {
     assert_eq!(world_time, T0 + 5 * TICK_MS);
 
     let value = world.to_snapshot_value().expect("snapshot");
-    let decoded = World::from_snapshot_value(value.clone()).expect("decode");
+    let mut decoded = World::from_snapshot_value(value.clone()).expect("decode");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate decoded snapshot");
     assert_eq!(decoded, world);
     assert_eq!(decoded.revision, revision);
     assert_eq!(decoded.world_time_ms, world_time);

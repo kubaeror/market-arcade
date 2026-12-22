@@ -41,17 +41,6 @@
     "total_bankruptcies": 0,
     "whale_alerts": []
   },
-  "catalog": {
-    "bases": {},
-    "category_names": {},
-    "collection_names": {},
-    "containers_by_id": {},
-    "containers_by_sku": {},
-    "rarity_colors": {},
-    "rarity_names": {},
-    "rarity_tiers": {},
-    "skus": {}
-  },
   "catalog_schema_version": 1,
   "catalog_version": "1.0.0",
   "catchup_progress": null,
@@ -1490,7 +1479,6 @@
     "next_seq": 1,
     "next_trade_serial": 1,
     "orders": {},
-    "seeds": {},
     "skus": {}
   },
   "mib": {
@@ -2310,6 +2298,7 @@
   "session_ended_at_ms": null,
   "snapshot_meta": {
     "catalog_fingerprint": "d4419fcdc3731059",
+    "catalog_structure_fingerprint": "2893785bbb1807ea",
     "catalog_version": "1.0.0",
     "config_fingerprint": "fa6ebd20331b9349",
     "content_fingerprint": "edb5d8df31459ae6",

@@ -16,7 +16,8 @@ pub use partners::{
     resolve_partner,
 };
 pub use seed::{
-    ensure_partner_bot_assortment, ensure_trade_desk_assortment, seed_secondary_venues,
+    backfill_trade_desk_assortment, ensure_partner_bot_assortment, ensure_trade_desk_assortment,
+    seed_secondary_venues,
 };
 pub use state::{
     ExchangeLineQuote, ExchangeOffer, ExchangeOfferRequest, ExchangePreview, ExchangeSettlement,

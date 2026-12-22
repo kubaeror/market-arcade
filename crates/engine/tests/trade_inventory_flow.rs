@@ -28,6 +28,37 @@ fn query() -> TQ {
     }
 }
 
+fn catalog_with_extra_stackable(
+    catalog: &domain::catalog::Catalog,
+    suffix: &str,
+) -> (domain::catalog::Catalog, String) {
+    let mut expanded = catalog.clone();
+    let source_base = expanded
+        .base_items
+        .iter()
+        .find(|base| base.stackable)
+        .cloned()
+        .expect("stackable base item");
+    let source_sku = expanded
+        .skus
+        .iter()
+        .find(|sku| sku.stackable && sku.base_id == source_base.id)
+        .cloned()
+        .expect("stackable sku");
+    let new_base_id = format!("{}_{suffix}", source_base.id);
+    let new_sku_id = format!("{}_{suffix}", source_sku.id);
+    let mut base = source_base;
+    base.id.clone_from(&new_base_id);
+    base.name = format!("{} [{suffix}]", base.name);
+    expanded.base_items.push(base);
+    let mut sku = source_sku;
+    sku.id.clone_from(&new_sku_id);
+    sku.base_id = new_base_id;
+    sku.display_name = format!("{} [{suffix}]", sku.display_name);
+    expanded.skus.push(sku);
+    (expanded, new_sku_id)
+}
+
 #[test]
 fn fresh_trade_desk_has_rich_below_steam_book_and_previews() {
     let (world, alice) = setup();
@@ -852,6 +883,7 @@ fn legacy_world_hydration_backfills_deterministically_and_retry_after_time_does_
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
     let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
@@ -861,8 +893,8 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
     let full_total = query_trade_inventory(&world, &partner, Some(&alice), &query()).total;
     assert_eq!(full_total, 307);
 
-    // Keep two starter stacks + the 56 unique showcase instances, then shrink
-    // the persisted catalog/market seeds and set the legacy seed flags.
+    // Keep two starter stacks, sell one showcase unique to Alice, and keep
+    // the Trade Desk seed flags set (an already-seeded legacy world).
     let keep_stack_skus: Vec<String> = world
         .inventory
         .stacks
@@ -877,65 +909,271 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
         .inventory
         .stacks
         .retain(|_, stack| stack.owner_id != actor || keep_stack_skus.contains(&stack.sku));
-    let old_skus: std::collections::BTreeSet<String> = keep_stack_skus
-        .iter()
+    let sold_unique = world
+        .inventory
+        .instances
+        .values()
+        .find(|instance| instance.owner_id == actor)
         .cloned()
-        .chain(
-            world
-                .inventory
-                .instances
-                .values()
-                .filter(|instance| instance.owner_id == actor)
-                .map(|instance| instance.sku.clone()),
-        )
-        .collect();
-    let old_bases: std::collections::BTreeSet<String> = old_skus
-        .iter()
-        .filter_map(|sku| world.catalog.sku(sku).map(|meta| meta.base_id.clone()))
-        .collect();
-    let old_catalog = std::sync::Arc::make_mut(&mut world.catalog);
-    old_catalog.skus.retain(|sku, _| old_skus.contains(sku));
-    old_catalog.bases.retain(|base, _| old_bases.contains(base));
-    world.market.seeds.retain(|sku, _| old_skus.contains(sku));
+        .expect("seeded trade desk unique");
+    world
+        .inventory
+        .instances
+        .get_mut(&sold_unique.id)
+        .expect("sold instance")
+        .owner_id = alice.clone();
     world.venue_accounts.trade_desk_assortment_seeded = true;
     world.venue_accounts.partner_bots_assortment_seeded = true;
-    let new_sku = catalog
-        .skus
-        .iter()
-        .find(|sku| sku.stackable && sku.wear.is_none() && !old_skus.contains(&sku.id))
-        .map(|sku| sku.id.clone())
-        .expect("new stackable catalog SKU");
-    assert!(!world.market.seeds.contains_key(&new_sku));
-    assert!(world.quote(&new_sku, None).is_err());
 
-    world
-        .hydrate_legacy_market(&catalog, &content.config)
-        .expect("hydrate upgraded catalog");
-    assert!(world.catalog.sku(&new_sku).is_some());
-    assert!(world.market.seeds.contains_key(&new_sku));
-    assert!(world.quote(&new_sku, None).is_ok());
-    assert!(world.venue_accounts.trade_desk_assortment_seeded);
-    let partner2 = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    // Simulate a metadata-less legacy snapshot (same version/schema) so
+    // hydration must detect safe structural coverage without metadata drift.
+    let mut snapshot = world.to_snapshot_value().expect("snapshot");
+    snapshot
+        .as_object_mut()
+        .expect("snapshot object")
+        .remove("snapshot_meta");
+    let mut legacy = engine::world::World::from_snapshot_value(snapshot).expect("decode legacy");
+    assert!(legacy.snapshot_meta.is_none());
+    assert_eq!(legacy.catalog_version, catalog.catalog_version);
+    assert_eq!(legacy.catalog_schema_version, catalog.schema_version);
+    assert!(legacy.catalog.skus.is_empty());
+    assert!(legacy.market.seeds.is_empty());
+
+    let (expanded_catalog, new_sku) = catalog_with_extra_stackable(&catalog, "legacy_upgrade");
     assert_eq!(
-        query_trade_inventory(&world, &partner2, Some(&alice), &query()).total,
-        full_total,
-        "trade desk returns to full 307 positions without duplicating showcase uniques"
+        expanded_catalog.catalog_version, catalog.catalog_version,
+        "structural expansion under unchanged version/schema"
     );
-    let unique_instances = world
+    assert!(!legacy.market.seeds.contains_key(&new_sku));
+    assert!(legacy.quote(&new_sku, None).is_err());
+
+    legacy
+        .hydrate_legacy_market(&expanded_catalog, &content.config)
+        .expect("hydrate upgraded catalog");
+    assert!(legacy.catalog.sku(&new_sku).is_some());
+    assert!(legacy.market.seeds.contains_key(&new_sku));
+    assert!(legacy.quote(&new_sku, None).is_ok());
+    assert!(
+        legacy
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == actor && stack.sku == new_sku && stack.qty > 0),
+        "new stackable SKU is seeded into the Trade Desk"
+    );
+    assert!(legacy.venue_accounts.trade_desk_assortment_seeded);
+    let partner2 = resolve_partner(&legacy, "trade_desk", Some(&alice)).expect("partner");
+    assert_eq!(
+        query_trade_inventory(&legacy, &partner2, Some(&alice), &query()).total,
+        full_total,
+        "backfills missing/new stackable coverage (net +1 new SKU, -1 sold unique) without reminting the sold unique"
+    );
+    let unique_instances = legacy
         .inventory
         .instances
         .values()
         .filter(|instance| instance.owner_id == actor)
         .count();
-    assert_eq!(unique_instances, 56);
+    assert_eq!(unique_instances, 55);
+    assert!(
+        legacy
+            .inventory
+            .instances
+            .get(&sold_unique.id)
+            .is_some_and(|instance| instance.owner_id == alice),
+        "sold showcase unique remains owned by the buyer"
+    );
+    assert!(
+        !legacy.inventory.instances.values().any(|instance| {
+            instance.owner_id == actor
+                && instance.sku == sold_unique.sku
+                && instance.float_micro == sold_unique.float_micro
+                && instance.edition == sold_unique.edition
+                && instance.wear == sold_unique.wear
+                && instance.pattern_seed == sold_unique.pattern_seed
+        }),
+        "sold showcase unique must not be re-minted to the Trade Desk"
+    );
     // Existing seed flag for partner bots is preserved (no duplicate books).
-    assert!(world.venue_accounts.partner_bots_assortment_seeded);
-    // Hydrating again is idempotent.
-    world
-        .hydrate_legacy_market(&catalog, &content.config)
+    assert!(legacy.venue_accounts.partner_bots_assortment_seeded);
+    // Hydrating again with the expanded catalog is idempotent.
+    legacy
+        .hydrate_legacy_market(&expanded_catalog, &content.config)
         .expect("hydrate again");
     assert_eq!(
-        query_trade_inventory(&world, &partner2, Some(&alice), &query()).total,
+        query_trade_inventory(&legacy, &partner2, Some(&alice), &query()).total,
         full_total
     );
+}
+
+#[test]
+fn metadata_only_catalog_change_does_not_remint_sold_trade_desk_unique() {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let (mut world, alice) = setup();
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    let actor = partner.actor_id.clone();
+    let sold_unique = world
+        .inventory
+        .instances
+        .values()
+        .find(|instance| instance.owner_id == actor)
+        .cloned()
+        .expect("seeded trade desk unique");
+    world
+        .inventory
+        .instances
+        .get_mut(&sold_unique.id)
+        .expect("sold instance")
+        .owner_id = alice.clone();
+    let uniques_before = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor)
+        .count();
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let mut decoded = engine::world::World::from_snapshot_value(snapshot).expect("decode snapshot");
+
+    let mut changed_catalog = catalog.clone();
+    let base = &mut changed_catalog.base_items[0];
+    base.name = format!("{} Renamed", base.name);
+    base.image = "placeholder-item.svg".to_string();
+    let target_index = changed_catalog
+        .skus
+        .iter()
+        .position(|sku| sku.kind == "unique_skin_variant")
+        .expect("unique sku");
+    let base_id = changed_catalog.skus[target_index].base_id.clone();
+    let (base_name, base_image) = changed_catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == base_id)
+        .map(|base| (base.name.clone(), base.image.clone()))
+        .expect("sku base item");
+    let target_sku = &mut changed_catalog.skus[target_index];
+    let changed_sku_id = target_sku.id.clone();
+    target_sku.display_name = format!("{base_name} (metadata refresh)");
+    target_sku.image = base_image;
+    target_sku.seed_price_cents = target_sku.seed_price_cents.saturating_add(1);
+    target_sku.tags.push("metadata_only".to_string());
+    let changed_seed_price = target_sku.seed_price_cents;
+
+    decoded
+        .hydrate_loaded_snapshot(&changed_catalog, &content)
+        .expect("hydrate metadata-only catalog change");
+    assert_eq!(
+        decoded
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == actor)
+            .count(),
+        uniques_before,
+        "metadata-only catalog change must not re-seed Trade Desk uniques"
+    );
+    assert!(
+        !decoded.inventory.instances.values().any(|instance| {
+            instance.owner_id == actor
+                && instance.sku == sold_unique.sku
+                && instance.float_micro == sold_unique.float_micro
+                && instance.edition == sold_unique.edition
+                && instance.wear == sold_unique.wear
+                && instance.pattern_seed == sold_unique.pattern_seed
+        }),
+        "sold showcase unique must not be re-minted after metadata drift"
+    );
+    assert_eq!(
+        decoded
+            .market
+            .seeds
+            .get(&changed_sku_id)
+            .map(|seed| seed.seed_price_cents),
+        Some(changed_seed_price),
+        "market seeds still rebuild from the updated catalog metadata"
+    );
+    // Repeating hydration with the same metadata edit stays a no-op for stock.
+    decoded
+        .hydrate_loaded_snapshot(&changed_catalog, &content)
+        .expect("repeat hydration");
+    assert_eq!(
+        decoded
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == actor)
+            .count(),
+        uniques_before
+    );
+}
+
+#[test]
+fn structural_catalog_expansion_backfills_new_stackable_without_reminting_sold_unique() {
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let (mut world, alice) = setup();
+    let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
+    let actor = partner.actor_id.clone();
+    let sold_unique = world
+        .inventory
+        .instances
+        .values()
+        .find(|instance| instance.owner_id == actor)
+        .cloned()
+        .expect("seeded trade desk unique");
+    world
+        .inventory
+        .instances
+        .get_mut(&sold_unique.id)
+        .expect("sold instance")
+        .owner_id = alice.clone();
+    let uniques_before = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor)
+        .count();
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let mut decoded = engine::world::World::from_snapshot_value(snapshot).expect("decode snapshot");
+
+    let (expanded_catalog, new_sku) = catalog_with_extra_stackable(&catalog, "structural_expand");
+    assert_eq!(
+        expanded_catalog.catalog_version, catalog.catalog_version,
+        "structural expansion under unchanged version/schema"
+    );
+    assert!(!decoded.market.seeds.contains_key(&new_sku));
+    assert!(decoded.quote(&new_sku, None).is_err());
+
+    decoded
+        .hydrate_loaded_snapshot(&expanded_catalog, &content)
+        .expect("hydrate structural expansion");
+    assert!(decoded.catalog.sku(&new_sku).is_some());
+    assert!(decoded.market.seeds.contains_key(&new_sku));
+    assert!(decoded.quote(&new_sku, None).is_ok());
+    assert!(
+        decoded
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == actor && stack.sku == new_sku && stack.qty > 0),
+        "new stackable SKU is seeded into the Trade Desk"
+    );
+    assert_eq!(
+        decoded
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.owner_id == actor)
+            .count(),
+        uniques_before,
+        "structural expansion must not re-mint sold showcase uniques"
+    );
+    assert!(!decoded.inventory.instances.values().any(|instance| {
+        instance.owner_id == actor
+            && instance.sku == sold_unique.sku
+            && instance.float_micro == sold_unique.float_micro
+            && instance.edition == sold_unique.edition
+            && instance.wear == sold_unique.wear
+            && instance.pattern_seed == sold_unique.pattern_seed
+    }));
 }

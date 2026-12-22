@@ -11,6 +11,6 @@ mod partner;
 mod secondary;
 mod util;
 
-pub use desk::ensure_trade_desk_assortment;
+pub use desk::{backfill_trade_desk_assortment, ensure_trade_desk_assortment};
 pub use partner::ensure_partner_bot_assortment;
 pub use secondary::seed_secondary_venues;

@@ -13,6 +13,67 @@ use super::data::{
 };
 use super::util::{CandidateUnique, PlannedUnique, fnv1a};
 
+fn trade_desk_stackables(world: &crate::world::World) -> Vec<(String, String, i64)> {
+    let mut stackables: Vec<(String, String, i64)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable)
+        .map(|(id, meta)| {
+            (
+                id.clone(),
+                meta.base_id.clone(),
+                meta.seed_price_cents.max(1),
+            )
+        })
+        .collect();
+    stackables.sort_by(|a, b| a.0.cmp(&b.0));
+    stackables
+}
+
+fn seed_missing_trade_desk_stacks(
+    world: &mut crate::world::World,
+    actor: &str,
+    stackables: &[(String, String, i64)],
+) -> Result<(), WorldError> {
+    let existing_stack_skus: BTreeSet<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == actor && stack.qty > 0)
+        .map(|stack| stack.sku.clone())
+        .collect();
+    for (sku, _, seed_price) in stackables {
+        if existing_stack_skus.contains(sku) {
+            continue;
+        }
+        let mut rng = StreamRng::derive(world.seed, TRADE_DESK_STACK_SEED, fnv1a(sku.as_bytes()));
+        let qty = 3 + rng.below(38);
+        let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(*seed_price);
+        world.mint_stack(actor, sku, qty, basis, TRADE_DESK_SOURCE, None, None)?;
+    }
+    Ok(())
+}
+
+/// Backfills newly added stackable catalog coverage on an already-seeded
+/// Trade Desk without re-running unique showcase seeding. This keeps sold or
+/// removed showcase uniques from being re-minted while still covering
+/// genuine structural catalog expansion (and legacy snapshots with unknown
+/// catalog structure).
+///
+/// # Errors
+///
+/// Returns inventory validation errors if deterministic stock parameters are
+/// malformed.
+pub fn backfill_trade_desk_assortment(world: &mut crate::world::World) -> Result<(), WorldError> {
+    if !world.venue_accounts.trade_desk_assortment_seeded {
+        return ensure_trade_desk_assortment(world);
+    }
+    let actor = crate::venues::trade_desk_actor().to_string();
+    let stackables = trade_desk_stackables(world);
+    seed_missing_trade_desk_stacks(world, &actor, &stackables)
+}
+
 /// Ensures the Trade Desk holds a rich deterministic assortment: every
 /// stackable catalog SKU (stickers, cases/capsules, keys, collectibles) plus
 /// varied unique skin variants across knives, gloves, pistols, rifles, SMGs
@@ -31,27 +92,8 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
         return Ok(());
     }
     let actor = crate::venues::trade_desk_actor().to_string();
-    let existing_stack_skus: BTreeSet<String> = world
-        .inventory
-        .stacks
-        .values()
-        .filter(|stack| stack.owner_id == actor && stack.qty > 0)
-        .map(|stack| stack.sku.clone())
-        .collect();
-    let mut stackables: Vec<(String, String, i64)> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(_, meta)| meta.stackable)
-        .map(|(id, meta)| {
-            (
-                id.clone(),
-                meta.base_id.clone(),
-                meta.seed_price_cents.max(1),
-            )
-        })
-        .collect();
-    stackables.sort_by(|a, b| a.0.cmp(&b.0));
+    let stackables = trade_desk_stackables(world);
+    seed_missing_trade_desk_stacks(world, &actor, &stackables)?;
     let sticker_skus: Vec<String> = stackables
         .iter()
         .filter(|(_, base_id, _)| {
@@ -62,15 +104,6 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
         })
         .map(|(id, _, _)| id.clone())
         .collect();
-    for (sku, _, seed_price) in &stackables {
-        if existing_stack_skus.contains(sku) {
-            continue;
-        }
-        let mut rng = StreamRng::derive(world.seed, TRADE_DESK_STACK_SEED, fnv1a(sku.as_bytes()));
-        let qty = 3 + rng.below(38);
-        let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(*seed_price);
-        world.mint_stack(&actor, sku, qty, basis, TRADE_DESK_SOURCE, None, None)?;
-    }
 
     let mut planned: Vec<PlannedUnique> = Vec::new();
     for (category, target) in TRADE_DESK_CATEGORY_TARGETS {

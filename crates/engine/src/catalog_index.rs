@@ -1,4 +1,5 @@
-//! Compact catalog metadata snapshot stored inside the world.
+//! Compact catalog metadata index derived from the loaded catalog at runtime
+//! (rebuilt on snapshot hydration, not persisted).
 //!
 //! The engine is pure and does not read files, so the world carries the
 //! subset of catalog metadata the economy rules need: category/rarity/

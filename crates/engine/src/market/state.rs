@@ -1,5 +1,6 @@
-//! Serializable market state: seeds, per-SKU valuation/candle state, orders,
-//! ladders, iceberg groups and actor cash placeholders.
+//! Serializable market state: catalog-derived seeds (rebuilt on hydration,
+//! not persisted), per-SKU valuation/candle state, orders, ladders, iceberg
+//! groups and actor cash placeholders.
 
 use std::collections::BTreeMap;
 
@@ -155,8 +156,9 @@ pub struct SeedInfo {
 /// Complete market subsystem state stored in the world snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketState {
-    /// Catalog seed metadata per SKU.
-    #[serde(default)]
+    /// Catalog seed metadata per SKU (derived from the loaded catalog and
+    /// not persisted; hydration always rebuilds it).
+    #[serde(skip, default)]
     pub seeds: BTreeMap<String, SeedInfo>,
     /// Active per-SKU market state (created lazily on first touch).
     #[serde(default)]
