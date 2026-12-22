@@ -22,6 +22,9 @@ fn postgres_config(url: &str, seed: u64) -> ServerConfig {
         world_seed: Some(seed),
         version: "0.1.0",
         test_helpers: false,
+        allow_memory_store: false,
+        database_connect_attempts: Some(1),
+        hardening: server::hardening::HardeningConfig::default(),
     }
 }
 

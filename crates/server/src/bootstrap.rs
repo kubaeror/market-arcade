@@ -19,6 +19,7 @@ use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
+use crate::hardening::{HardeningConfig, HardeningState};
 use crate::state::{AppState, now_ms, snapshot_fingerprint};
 
 /// Attempts made when connecting to PostgreSQL at startup before aborting
@@ -76,6 +77,9 @@ pub struct ServerConfig {
     /// Optional override for startup PostgreSQL connect attempts (tests use
     /// `Some(1)` to fail fast); defaults to [`DB_CONNECT_ATTEMPTS`].
     pub database_connect_attempts: Option<u32>,
+    /// Runtime hardening configuration (trusted proxy headers, session
+    /// lifetime, timeouts, rate limits, SSE subscriber cap).
+    pub hardening: HardeningConfig,
 }
 
 /// Fatal errors during bootstrap.
@@ -371,6 +375,7 @@ async fn bootstrap_inner(
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         catchup_task: Arc::new(Mutex::new(None)),
+        hardening: Arc::new(HardeningState::new(config.hardening.clone())),
     })
 }
 

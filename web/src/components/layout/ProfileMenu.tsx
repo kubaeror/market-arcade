@@ -17,7 +17,7 @@ import { errorMessage } from '../../api/client'
 import { useLeaveSession } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
-import { readString } from '../../lib/storage'
+import { getOperatorKey } from '../../lib/operatorKey'
 import { useToast } from '../ui/ToastContext'
 
 export function ProfileMenu({
@@ -34,7 +34,7 @@ export function ProfileMenu({
   const navigate = useNavigate()
   const leave = useLeaveSession()
   const toast = useToast()
-  const operatorKey = open ? readString('vault_operator_key', 'session') : null
+  const operatorKey = open ? getOperatorKey() : ''
 
   useEffect(() => {
     if (!open) {

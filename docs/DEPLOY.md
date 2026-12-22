@@ -76,10 +76,11 @@ Production hardening in `compose.coolify.yaml`:
 - Secrets have no defaults (`POSTGRES_PASSWORD`, `DATABASE_URL`,
   `OPERATOR_KEY`, `SESSION_SECRET` use required interpolation), so deploying
   without them fails fast instead of starting with dev defaults.
-- `restart: unless-stopped`, healthchecks for `api` (`curl /api/health`) and
+- `restart: unless-stopped`, healthchecks for `api` (`curl /api/ready`) and
   `web` (`wget /`), `stop_grace_period` 30 s for `api`/`db` (final snapshot
-  drain), JSON log rotation `10m × 3` per container, and resource limits
-  (`api` 2 CPU / 2 GiB, `db` 1 CPU / 512 MiB, `web` 0.5 CPU / 128 MiB).
+  drain), `security_opt: no-new-privileges:true` on all services, JSON log
+  rotation `10m × 3` per container, and resource limits (`api` 2 CPU / 2 GiB,
+  `db` 1 CPU / 512 MiB, `web` 0.5 CPU / 128 MiB).
 - `db` is built from `db/Dockerfile` instead of pulling `postgres:18-alpine`
   directly: it rebuilds `gosu` with the current Go toolchain
   (`golang:1.27-alpine`) and runs `apk upgrade --no-cache` on the runtime
@@ -99,8 +100,18 @@ Production hardening in `compose.coolify.yaml`:
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
-  buffering on `/api/events` and `/events*` for SSE, and caches `/assets/*`
-  immutably while serving `index.html` with `no-cache`.
+  buffering on `/api/events` and `/events*` for SSE, caches `/assets/*`
+  immutably while serving `index.html` with `no-cache`, and applies edge
+  timeouts (`read_header 10s`, `read_body 30s`, `idle 120s`; `write` is left
+  disabled at `0s` so long-lived SSE streams are not cut off) plus a 1 MiB
+  `request_body` ceiling. The Caddyfile trusts only the explicit
+  `CADDY_TRUSTED_PROXIES` list (loopback-only default; set exact Traefik
+  container IP/CIDR(s) in Coolify for the production chain) with
+  `trusted_proxies_strict`, and overwrites `X-Forwarded-For` with the resolved
+  `{client_ip}` while honoring trusted Traefik `X-Forwarded-Proto`. The API applies
+  its own structured 64 KiB JSON limit, read/mutation rate limits, 30s safe
+  GET/HEAD timeout, operator-auth throttling and SSE subscriber cap as
+  defense-in-depth.
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
 `web` on host port `8080` mapped to container port `80` on all interfaces,
@@ -165,19 +176,30 @@ values; only `.env.example` is tracked).
 | Variable | Required | Example / default | Purpose |
 | --- | --- | --- | --- |
 | `POSTGRES_PASSWORD` | **yes** (secret) | generated, see below | Postgres `vault` role password; must match `DATABASE_URL` |
-| `DATABASE_URL` | **yes** | `postgres://vault:<POSTGRES_PASSWORD>@db:5432/vault` | API connection string inside the compose network (`db:5432`) |
-| `OPERATOR_KEY` | **yes** (secret) | generated, see below | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset) |
-| `SESSION_SECRET` | **yes** (secret) | generated, see below | HMAC key for the signed `vault_session` cookie |
+| `DATABASE_URL` | **yes** | `postgres://vault:<POSTGRES_PASSWORD>@db:5432/vault` | API connection string inside the compose network (`db:5432`). SQLx/libpq query keys are allowlisted (`sslmode`, `host`/`hostaddr`, `port`, `dbname`, `user`, `password`, `application_name`, `ssl*`, `options`, `options[...]`); unknown query parameters abort startup without reaching SQLx warning logs or echoing values |
+| `OPERATOR_KEY` | **yes** (secret) | generated, see below | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset). Min **16 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
+| `SESSION_SECRET` | **yes** (secret) | generated, see below | HMAC key for the signed `vault_session` cookie. Min **32 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
 | `POSTGRES_USER` | no | `vault` | Postgres role name (change `DATABASE_URL` to match if overridden) |
 | `POSTGRES_DB` | no | `vault` | Postgres database name (change `DATABASE_URL` to match if overridden) |
 | `WEB_DOMAIN` | no (legacy) | `market.local` | Unused by the compose file with Coolify-managed labels; domain is set via `docker_compose_domains` for `web` (see step 4) |
 | `TRAEFIK_ENTRYPOINT` | no (legacy) | `http` | Unused with Coolify-managed labels; Coolify chooses the router entrypoint from the per-service domain URL |
 | `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (web attaches to this network; must match the host's Coolify proxy network) |
+| `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
-| `PORT` | fixed in compose | `8080` | Internal API listen port; not published |
+| `PORT` | fixed in compose | `8080` | Internal API listen port; not published. Must be an integer `1..=65535` when set (invalid values abort startup; unset defaults to 8080) |
+| `VAULT_ENV` | no | `production` pinned in `compose.coolify.yaml` | `development` (default when unset) or `production`. Production enforces absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0` and `ALLOW_MEMORY_STORE=0`; invalid values abort startup |
+| `TRUST_PROXY_HEADERS` | no | `1` | `1` trusts `X-Forwarded-Proto` and the authoritative rightmost `X-Forwarded-For` from the edge chain (Caddyfile trusts only explicit `CADDY_TRUSTED_PROXIES`, default loopback, with `trusted_proxies_strict`, and overwrites XFF with `{client_ip}`; configure exact Traefik IP/CIDR for real client IP/Secure TLS detection and per-client limits). `0` ignores forwarding headers and uses the real TCP peer (`ConnectInfo`) and request URI scheme. Only enable with an edge proxy that strips/overwrites client-supplied headers; API is internal-only |
+| `SESSION_MAX_AGE_HOURS` | no | `168` | Signed `vault_session` cookie maximum lifetime (7 days; 1–8760 hours). Server rejects older/future-skewed `issued_at_ms`; active heartbeat rolls cookies forward after half-life |
+| `REQUEST_TIMEOUT_SECS` | no | `30` | Read timeout for read-only `GET`/`HEAD` requests (1–3600s); returns `504 request_timeout`. Exempt: `/api/events` SSE, `GET /api/items/{instance_id}/pedigree` (lazy provenance commit), and all mutating methods (atomic commit safety; mutations rely on DB/store/client timeouts). Mutation request-body reads are bounded by Caddy edge `read_body 30s`, not API timeout |
+| `RATE_LIMIT_MUTATIONS_PER_MINUTE` | no | `120` | Per-client `POST`/`PUT`/`PATCH`/`DELETE` budget per 60s window; excess returns `429 rate_limited` + `Retry-After` |
+| `RATE_LIMIT_READS_PER_MINUTE` | no | `1200` | Separate per-client `GET`/`HEAD` budget per 60s window (generous; bounds expensive public read loops); excess returns `429 rate_limited` + `Retry-After` |
+| `OPERATOR_AUTH_MAX_FAILURES` | no | `10` | Failed operator-auth attempts allowed per client per window; excess returns `429 rate_limited` + `Retry-After`. Valid key is unaffected and resets the client count |
+| `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` | no | `50` | Global failed operator-auth budget per window across clients |
+| `OPERATOR_AUTH_WINDOW_SECS` | no | `300` | Window for operator-auth failure budgets (1–86400s) |
+| `SSE_MAX_SUBSCRIBERS` | no | `64` | Maximum concurrent `/api/events` SSE streams; excess returns `503 sse_unavailable` JSON. Permits release on disconnect/drop |
 
 `make`-only local variables (`DB_PORT`, dev defaults `OPERATOR_KEY=dev-…`,
 `SESSION_SECRET=dev-…`) do not apply to the production compose file.
@@ -194,15 +216,25 @@ openssl rand -hex 32        # SESSION_SECRET
 openssl rand -hex 32        # OPERATOR_KEY
 ```
 
-Then set:
+Minimum secret strength is validated at startup: `SESSION_SECRET` needs at
+least 32 bytes and `OPERATOR_KEY` at least 16 bytes, each with at least 6
+distinct byte values (no value is ever logged). The generated 48/64-character
+hex values above satisfy this comfortably. Then set:
 
 ```text
 POSTGRES_PASSWORD=<hex from first command>
 DATABASE_URL=postgres://vault:<same hex password>@db:5432/vault
 SESSION_SECRET=<hex from second command>
 OPERATOR_KEY=<hex from third command>
+VAULT_ENV=production
 RUST_LOG=info
 ```
+
+`DATA_DIR` is fixed to `/data` (absolute) by `compose.coolify.yaml`;
+`DATABASE_URL` is syntax-checked (postgres scheme, SQLx-supported host/socket
+and query forms, allowlisted query keys) at startup without echoing
+credentials or passing unknown query keys/values to SQLx logging. `RUST_LOG` is validated as a tracing filter (invalid
+values abort startup; default `info`).
 
 Then configure the per-service domain in Coolify (step 4): service `web` →
 `http://market.local`.
@@ -375,9 +407,11 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
 3. **Manual/browser check:** open `http://market.local` in a browser with the
    hosts entry; confirm the profile picker loads, create a profile, Market
    cards show real images, VAULT730 add-to-cart/checkout works, Control Room
-   accepts the operator key (stays in browser memory only), and no console
-   errors appear. Verify SSE live updates (ticker/status changes) with the
-   Network tab or `curl -N http://market.local/api/events`.
+   accepts the operator key (stays in React memory for this tab session by
+   default; the explicit "Remember in this tab" checkbox opts into
+   `sessionStorage` until the tab closes — never `localStorage` or URLs), and
+   no console errors appear. Verify SSE live updates (ticker/status changes)
+   with the Network tab or `curl -N http://market.local/api/events`.
 
 4. **Logs:** Coolify Logs for `api`, `db`, `web` show no startup/panic
    errors. API startup logs the data counts and listening address; image
@@ -390,8 +424,13 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
 The key is generated once with `openssl rand -hex 32` and stored only in
 Coolify env (`OPERATOR_KEY`) and the owner's password manager. Rotate by
 changing the Coolify value and redeploying/restarting `api`; clients using the
-old key get `403 forbidden`. The Control Room UI asks for the key per browser
-session and keeps it in memory; it is never embedded in the frontend bundle.
+old key get `403 forbidden`. The Control Room UI keeps the entered key in
+React memory for the current tab session by default; checking **Remember in
+this tab** explicitly persists it in `sessionStorage` (cleared when the tab
+closes). It is never embedded in the frontend bundle, URLs, logs or
+`localStorage`. Repeated failed attempts are throttled with `429` +
+`Retry-After` (per-client and global budgets, default 10/50 per 5 minutes);
+credentials are never logged.
 Example authenticated request:
 
 ```sh
@@ -590,7 +629,8 @@ cat > .env <<'EOF'
 POSTGRES_PASSWORD=local-rehearsal-pass
 DATABASE_URL=postgres://vault:local-rehearsal-pass@db:5432/vault
 OPERATOR_KEY=local-rehearsal-operator-key
-SESSION_SECRET=local-rehearsal-session-secret
+SESSION_SECRET=local-rehearsal-session-secret-32bytes-min
+VAULT_ENV=production
 RUST_LOG=info
 EOF
 docker compose -f compose.coolify.yaml build
@@ -638,14 +678,62 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 - **Headers/CSP/CORS:** Caddy serves the SPA and API same-origin with CSP and
   security headers; no CORS configuration is required or enabled. The API
   listens on `0.0.0.0:8080` inside the private Docker network only.
-- **Cookies:** `vault_session` is HttpOnly/SameSite=Lax and HMAC-signed;
-  rotate `SESSION_SECRET` (and redeploy `api`) to invalidate all cookies;
-  active sessions are re-established through the picker and world state is
-  unaffected.
-- **Rate limits/validation:** request bodies are capped (64 KiB), engine and
-  DTO validation reject malformed ranges, and unique single-world commands
-  serialize behind the world mutex. Edge restriction remains recommended for
-  a private instance.
+- **Trusted proxy/network boundary:** the API container speaks plain HTTP on
+  the private `internal` network; TLS is never terminated inside the API
+  container. `TRUST_PROXY_HEADERS=1` assumes only the Traefik -> Caddy -> API
+  chain is reachable. Caddy trusts **only** the explicit
+  `CADDY_TRUSTED_PROXIES` list (`trusted_proxies static ...`); the checked-in
+  default is loopback-only (`127.0.0.1/32 ::1`), so direct private/LAN peers
+  cannot spoof `X-Forwarded-For`/`X-Forwarded-Proto` (probe: spoofed headers
+  ignored, upstream sees real peer + http). For the production chain set
+  `CADDY_TRUSTED_PROXIES` in Coolify to the exact Traefik container IP/CIDR(s)
+  (space-separated; inspect the Traefik container address/network, e.g.
+  `172.18.0.2/32`), **never** a broad private range. With that exact entry
+  configured, `trusted_proxies_strict` parses XFF right-to-left (spoofed
+  leftmost values and private real clients resolve correctly), trusted
+  `X-Forwarded-Proto: https` yields `Secure` cookies, and every
+  `reverse_proxy` block overwrites XFF with `{client_ip}`. Without configuring
+  it, Traefik headers are ignored safely (no spoofing, but per-client limits
+  collapse to Traefik's IP and TLS proto is not honored). The API uses the
+  rightmost XFF value when it parses as an IP (or the real TCP peer via
+  `ConnectInfo` when headers are absent/invalid or `TRUST_PROXY_HEADERS=0`).
+  If the proxy topology changes, update `CADDY_TRUSTED_PROXIES`/overwrites or
+  set `TRUST_PROXY_HEADERS=0`.
+  Keep the deployment on private LAN/VPN or an edge auth/firewall; Caddy
+  timeouts/body limit and the API's rate limits/timeouts/SSE caps are
+  defense-in-depth, not public-internet protections.
+- **Cookies:** `vault_session` is HttpOnly/SameSite=Lax, HMAC-signed with
+  explicit `Max-Age` from `SESSION_MAX_AGE_HOURS` (default 7 days); the server
+  rejects expired/future-skewed `issued_at_ms`, heartbeat rolls active
+  sessions forward, and `Secure` is set when `X-Forwarded-Proto: https` is
+  trusted. Rotate `SESSION_SECRET` (and redeploy `api`) to invalidate all
+  cookies; active sessions are re-established through the picker and world
+  state is unaffected.
+- **Rate limits/timeouts/validation:** JSON request bodies are capped at
+  64 KiB in the API (Caddy edge ceiling 1 MiB); read-only `GET`/`HEAD`
+  requests time out after `REQUEST_TIMEOUT_SECS` (30s) while SSE, the lazy
+  `GET /api/items/{instance_id}/pedigree` commit and mutating methods are
+  excluded (mutations remain bounded by DB/store/lock timeouts and atomic
+  commit semantics; mutation request-body reads rely on Caddy's `read_body
+  30s` edge bound since the API is internal-only); mutating requests are rate-limited per client
+  (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, 120/min), reads have a separate generous
+  budget (`RATE_LIMIT_READS_PER_MINUTE`, 1200/min; `429` + `Retry-After`);
+  operator-auth failures are throttled per client and globally (only the
+  first throttled transition warns; subsequent denials log at debug to avoid
+  log amplification); and `/api/events` is capped at `SSE_MAX_SUBSCRIBERS`
+  (64) concurrent streams with `503` JSON for excess, permits released on
+  disconnect/drop. Limit maps are bounded in memory (max 4096 tracked clients
+  per limiter) and per-process, assuming the single API writer deployment;
+  horizontal API replicas would require shared/edge rate limiting. Remaining
+  M-6 limits: no per-profile concurrent-request cap, no max SSE stream
+  lifetime (idle clients can hold a slot until disconnect; cap bounds count),
+  and reads rely on the generous per-client budget plus Caddy/network edge.
+  The API container does not terminate TLS itself (TLS must be terminated at
+  Traefik/Caddy with internal certificates for HTTPS; `.local` remains plain
+  HTTP on a private LAN/VPN). Engine and DTO validation reject malformed
+  ranges, and unique single-world commands serialize behind the world mutex.
+  Edge restriction (LAN/VPN/BasicAuth/firewall) remains mandatory for this
+  private instance.
 - **Logs & SSE:** container logs use JSON-file rotation (10 MB × 3) via
   compose; API `RUST_LOG` never prints secrets, cookies, operator keys or
   voucher code strings (debug request spans redact the operator revoke code
@@ -663,12 +751,16 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | Symptom | Checks |
 | --- | --- |
 | `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
-| API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
+| API container exits at startup | Logs name the failing variable (e.g. `DATABASE_URL: must be set and non-empty`, `SESSION_SECRET: ...`, `PORT: ...`, `DATA_DIR ...`, or writer-lock errors) without printing secret values. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
 | API container exits at startup: log says `already holds the PostgreSQL writer advisory lock` | Another `api` or `reset` process still writes to the same database. Check Coolify replicas/old API containers and `vault730-server` reset jobs, stop duplicates so exactly one API writer remains, then start/redeploy the API. Never run two API replicas horizontally. |
+| `/api/health` shows `database: "unavailable"` or `/api/ready` returns 503 | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; startup is fail-closed and retries the configured database up to 5 times (0.5s–4s backoff) before aborting rather than falling back to memory. Fix env and restart `api`; `/api/ready` failing while `/api/health` is 200 indicates DB/persistence degradation. |
 | `/api/ready` returns 503 with `writer_lock: "lost"` / `reason: "writer_lock_lost"` | The dedicated advisory-lock connection/session was lost (loss is sticky until restart). Mutations return 503 `writer_lock_lost`. Confirm no other writer is running, restart `api`, and wait for `/api/ready` `writer_lock: "ok"`; do not keep serving writes from an unguarded process. |
 | `/api/ready` returns 503 with `reason: "catchup_worker_failed"` | The chunked catch-up worker exited while the active session is still marked `catching_up`. Reads still work; restart `api` so startup recovery finishes catch-up before serving writes/readiness. |
+| `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min), read budget (`RATE_LIMIT_READS_PER_MINUTE`, default 1200/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; with `TRUST_PROXY_HEADERS=1` verify `CADDY_TRUSTED_PROXIES` lists the exact Traefik IP/CIDR and XFF overwrite yield real client IPs (or check `ConnectInfo` peer when 0). |
+| `503 sse_unavailable` on `/api/events` | Concurrent SSE subscriber cap reached (`SSE_MAX_SUBSCRIBERS`, default 64). Check for leaked/reconnecting browser tabs; raise the cap only after confirming memory/connection headroom. |
+| `504 request_timeout` | Read-only `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE, lazy pedigree GET and mutating requests are exempt. Check API logs/readiness and increase only with care. |
+| Startup aborts with config error | Check the named env var: `PORT` must be 1–65535; `SESSION_SECRET` ≥32 bytes / `OPERATOR_KEY` ≥16 bytes with ≥6 distinct values; `DATABASE_URL` must be a valid `postgres://` URL with allowlisted query keys; `VAULT_ENV=production` requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`; `RUST_LOG` must be a valid filter. Secret values are never printed. |
 | CLI `reset` fails with the held writer advisory lock error | A live `api` still owns the world. Use the in-process operator reset endpoint while it runs, or stop `api` first and rerun CLI `reset`; the refused reset did not modify the stored snapshot. |
-| `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials. The API retries the startup connection up to 5 times (0.5s–4s backoff) and then exits non-zero (fail-closed, no silent memory fallback); fix env and restart `api`. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
 | SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
 | Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |
