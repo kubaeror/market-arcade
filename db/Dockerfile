@@ -7,7 +7,7 @@
 FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS gosu-build
 RUN CGO_ENABLED=0 go install github.com/tianon/gosu@v0.0.0-20261201073459-ac5dd1d74ca5
 
-FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 AS runtime
+FROM postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS runtime
 COPY --from=gosu-build /go/bin/gosu /usr/local/bin/gosu
 # Keep the base image's entrypoint, cmd, data dir (/var/lib/postgresql) and
 # environment; only patch packages and replace gosu in place.
