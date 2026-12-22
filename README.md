@@ -108,7 +108,8 @@ controller performs the external GitHub push and Coolify deployment at
 
 ## Prerequisites
 
-- Rust stable (1.98+, pin 1.98.1 to match CI/Dockerfile; edition 2024)
+- Rust stable (1.98+, edition 2024); CI and the devcontainer pin 1.98.1
+  (`Dockerfile` uses `rust:1.98-slim`)
 - Node 26 + npm 11 (for `web/`)
 - Docker (Compose v2) for the container stack; optional for pure Rust/web dev
   except `make dev-db`
@@ -122,7 +123,7 @@ environment with Rust 1.98.1, Node 26, Docker-in-Docker and the CLI tools.
 ## Local development
 
 Full quickstart, URLs, local dev secrets/operator-key/cookie handling,
-test/nightly commands and troubleshooting:
+test/long-run commands and troubleshooting:
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 One-command full local stack (compose `db` + `api` + `web`, waits for health,
@@ -132,12 +133,15 @@ seeds a disposable `Demo Trader` profile via the public API):
 make dev-up     # docker compose up -d --build; bounded readiness wait + seed
 make dev-logs   # follow logs
 make dev-down   # stop, preserving the local pgdata volume
-make dev-reset  # stop + delete ONLY local vault730_pgdata, then start fresh
-make dev-seed   # re-run demo seed (idempotent; --no-seed disables seeding)
+make dev-reset  # prompt (or require CONFIRM_RESET=1), then delete ONLY local
+                # vault730_pgdata and restart fresh
+make dev-seed   # re-run demo seed (idempotent)
 ```
 
-Web is on <http://localhost:8080>; see `scripts/dev-up.sh --help` /
-`scripts/dev-down.sh --help` for flags (`--no-seed`, `--no-web`, `--volumes`).
+Web is on <http://localhost:8080>. `--no-seed` and `--no-web` are `dev-up`
+flags: pass them via `make dev-up DEV_UP_ARGS="--no-seed"` (or `"--no-web"`)
+or run `scripts/dev-up.sh` directly. See `scripts/dev-up.sh --help` /
+`scripts/dev-down.sh --help` for details.
 
 Alternatively run the pieces on the host:
 
@@ -210,8 +214,8 @@ examples are in `docs/API.md`.
 make check
 
 # Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
-# (excludes content determinism, E2E and long harness/perf; see DEVELOPMENT.md:
-# make gen-content-check / make e2e / make harness-long / make perf)
+# (excludes fmt/clippy lint, content determinism, E2E, long harness/perf; see
+# DEVELOPMENT.md: make lint / make gen-content-check / make e2e / make harness-long / make perf)
 make test
 
 # Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)
