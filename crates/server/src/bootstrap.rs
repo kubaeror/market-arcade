@@ -224,7 +224,7 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         Some(pool) => Arc::new(PgWorldStore::new(pool.clone())),
         None => Arc::new(MemoryWorldStore::new()),
     };
-    bootstrap_inner(config, store, db).await
+    Box::pin(bootstrap_inner(config, store, db)).await
 }
 
 /// Boots with an explicit store and no database pool (used by tests to share
@@ -237,7 +237,7 @@ pub async fn bootstrap_with_store(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
 ) -> Result<AppState, BootstrapError> {
-    bootstrap_inner(config, store, None).await
+    Box::pin(bootstrap_inner(config, store, None)).await
 }
 
 #[allow(clippy::too_many_lines)]
@@ -274,17 +274,19 @@ async fn bootstrap_inner(
         let budget = config
             .startup_catchup_max_ticks
             .unwrap_or(engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS);
+        let had_catchup_progress = world.catchup_progress.is_some();
         let recovered = world.recover_after_restart_with_budget(now, budget);
         let restart_pending = world.restart_catchup_pending();
-        if recovered.is_some() || restart_pending {
-            if restart_pending {
-                // Partial resume may only have advanced progress/checkpoint
-                // fields without an engine revision bump; the optimistic
-                // store still requires a strictly newer revision to persist.
-                world.bump_revision_for_persistence(row_revision);
-            }
+        if recovered.is_some() || restart_pending || had_catchup_progress {
             let snapshot = snapshot_from_world(&world, now)?;
-            store.save(snapshot).await?;
+            if world.revision > row_revision {
+                store.save(snapshot).await?;
+            } else {
+                // Resume progress/checkpoint changes advance ticks/time
+                // without a logic revision bump; persist revision-neutrally
+                // so final revision/tape parity matches unbounded recovery.
+                store.save_checkpoint(snapshot).await?;
+            }
             if restart_pending {
                 info!(
                     revision = world.revision,
@@ -299,10 +301,16 @@ async fn bootstrap_inner(
                         .map_or(0, |progress| progress.total_ticks),
                     "deferred restart catch-up to background worker"
                 );
-            } else {
+            } else if recovered.is_some() {
                 info!(
                     revision = world.revision,
                     "recovered persisted active session as offline x1"
+                );
+            } else {
+                info!(
+                    revision = world.revision,
+                    world_time_ms = world.world_time_ms,
+                    "persisted completed/cleared restart recovery state"
                 );
             }
         } else {

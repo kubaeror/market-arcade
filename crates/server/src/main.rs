@@ -128,6 +128,19 @@ fn env_test_helpers() -> bool {
     std::env::var("TEST_HELPERS").is_ok_and(|value| value.trim() == "1")
 }
 
+/// Parses `STARTUP_CATCHUP_MAX_TICKS`; unset/empty uses the engine default and
+/// non-numeric values fail startup.
+fn parse_startup_catchup_max_ticks(raw: Option<&str>) -> anyhow::Result<Option<u64>> {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .context("STARTUP_CATCHUP_MAX_TICKS must be a u64")
+        })
+        .transpose()
+}
+
 async fn run_migrate(args: MigrateArgs) -> anyhow::Result<()> {
     let database_url = args
         .database_url
@@ -207,15 +220,9 @@ async fn run_serve() -> anyhow::Result<()> {
     if env_test_helpers() {
         warn!("TEST_HELPERS=1: /api/test/* helper routes are enabled (never use in production)");
     }
-    let startup_catchup_max_ticks = std::env::var("STARTUP_CATCHUP_MAX_TICKS")
-        .ok()
-        .map(|raw| raw.trim().to_string())
-        .filter(|raw| !raw.is_empty())
-        .map(|raw| {
-            raw.parse::<u64>()
-                .context("STARTUP_CATCHUP_MAX_TICKS must be a u64")
-        })
-        .transpose()?;
+    let startup_catchup_max_raw = std::env::var("STARTUP_CATCHUP_MAX_TICKS").ok();
+    let startup_catchup_max_ticks =
+        parse_startup_catchup_max_ticks(startup_catchup_max_raw.as_deref())?;
     let config = ServerConfig {
         data_dir,
         database_url: std::env::var("DATABASE_URL").ok(),
@@ -246,7 +253,13 @@ async fn run_serve() -> anyhow::Result<()> {
         .context("http server failed");
 
     shutdown_background_tasks(&state, tasks).await;
-    if let Err(err) = state.persist_world().await {
+    let catchup_pending = state.world.lock().await.catchup_in_progress();
+    let final_result = if catchup_pending {
+        state.persist_checkpoint().await
+    } else {
+        state.persist_world().await
+    };
+    if let Err(err) = final_result {
         warn!(?err, "final snapshot save failed");
     } else {
         info!("final world snapshot saved");
@@ -269,7 +282,7 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_PORT, parse_port};
+    use super::{DEFAULT_PORT, parse_port, parse_startup_catchup_max_ticks};
 
     #[test]
     fn port_defaults_and_warns_on_invalid_values() {
@@ -278,5 +291,23 @@ mod tests {
         assert_eq!(parse_port(Some(" 9090 ")), 9090);
         assert_eq!(parse_port(Some("not-a-port")), DEFAULT_PORT);
         assert_eq!(parse_port(Some("70000")), DEFAULT_PORT);
+    }
+
+    #[test]
+    fn startup_catchup_env_defaults_trims_and_rejects_invalid() {
+        assert_eq!(parse_startup_catchup_max_ticks(None).unwrap(), None);
+        assert_eq!(parse_startup_catchup_max_ticks(Some("   ")).unwrap(), None);
+        assert_eq!(
+            parse_startup_catchup_max_ticks(Some(" 42 ")).unwrap(),
+            Some(42)
+        );
+        assert_eq!(parse_startup_catchup_max_ticks(Some("0")).unwrap(), Some(0));
+        let err = parse_startup_catchup_max_ticks(Some("nope")).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("STARTUP_CATCHUP_MAX_TICKS must be a u64"),
+            "{err}"
+        );
+        assert!(parse_startup_catchup_max_ticks(Some("-1")).is_err());
     }
 }

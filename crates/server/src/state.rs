@@ -198,6 +198,56 @@ impl AppState {
         Ok(revision)
     }
 
+    /// Persists a revision-neutral catch-up checkpoint. Updates the stored
+    /// snapshot and saved fingerprint bookkeeping when state changed without
+    /// bumping `world.revision` (for example chunked progress/time inside one
+    /// engine revision). Same-revision rows use [`WorldStore::save_checkpoint`]
+    /// while strictly newer revisions use the normal optimistic save, so
+    /// normal mutation persistence keeps its strict revision contract.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generic `500 internal_error` error when serialization or the
+    /// store fails (detail logged server-side).
+    pub async fn persist_checkpoint(&self) -> Result<u64, ApiError> {
+        let _guard = self.save_lock.lock().await;
+        let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
+        let last_fingerprint = *self.last_saved_fingerprint.lock().await;
+        let (revision, fingerprint, snapshot, same_revision) = {
+            let world = self.world.lock().await;
+            let value = world
+                .to_snapshot_value()
+                .map_err(|err| persistence_error(err.to_string()))?;
+            let current_fingerprint =
+                snapshot_fingerprint(&value).map_err(|err| persistence_error(err.to_string()))?;
+            if world.revision <= last_revision && last_fingerprint == Some(current_fingerprint) {
+                return Ok(world.revision);
+            }
+            let snapshot = StoredWorld::from_world_value(value, now_ms())
+                .map_err(|err| persistence_error(err.to_string()))?;
+            (
+                world.revision,
+                current_fingerprint,
+                snapshot,
+                world.revision == last_revision,
+            )
+        };
+        if same_revision {
+            self.store
+                .save_checkpoint(snapshot)
+                .await
+                .map_err(|err| persistence_error(err.to_string()))?;
+        } else {
+            self.store
+                .save(snapshot)
+                .await
+                .map_err(|err| persistence_error(err.to_string()))?;
+        }
+        self.last_saved_revision.store(revision, Ordering::SeqCst);
+        *self.last_saved_fingerprint.lock().await = Some(fingerprint);
+        Ok(revision)
+    }
+
     /// Replaces the world (operator reset): clears the stored row, saves the
     /// new snapshot, then swaps the in-memory world. Holding the world lock
     /// across the store update keeps the reset atomic from the perspective of

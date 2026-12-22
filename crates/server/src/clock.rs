@@ -294,7 +294,7 @@ fn spawn_catchup_worker(state: AppState, kind: CatchupWorkerKind) -> JoinHandle<
                     }
                     let crossed_checkpoint = update.step.processed_ticks / CATCHUP_CHECKPOINT_TICKS
                         != update.previous_processed / CATCHUP_CHECKPOINT_TICKS;
-                    if crossed_checkpoint && let Err(err) = state.persist_world().await {
+                    if crossed_checkpoint && let Err(err) = state.persist_checkpoint().await {
                         warn!(?err, "catch-up checkpoint persist failed");
                     }
                     tokio::task::yield_now().await;
