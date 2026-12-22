@@ -2278,6 +2278,23 @@ export interface StickerCraftResultResponse {
   message: string
 }
 
+export interface StickerScrapeRequest {
+  slot: number
+}
+
+export interface StickerScrapeResultResponse {
+  revision: number
+  world_time_ms: number
+  instance_id: string
+  sku: string
+  removed: AppliedSticker
+  slots_used: number
+  cost_basis_cents: number
+  value_cents: number
+  sticker_uplift_cents: number
+  message: string
+}
+
 export type CertificateTier = 'verified' | 'choice' | 'masterwork'
 
 export interface Certificate {

@@ -11,8 +11,9 @@ import {
   Tag,
 } from 'lucide-react'
 
-import type { InventoryItem } from '../../api/types'
+import type { InventoryItem, StickerScrapeResultResponse } from '../../api/types'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { useCreditSummary } from '../../hooks/creditQueries'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -51,6 +52,7 @@ export interface InstanceDetailDrawerProps {
   onMove: (entry: InventoryItem) => void
   onApplySticker: (entry: InventoryItem) => void
   onCertify: (entry: InventoryItem) => void
+  onStickerScraped?: (result: StickerScrapeResultResponse) => void
 }
 
 export function InstanceDetailDrawer({
@@ -63,6 +65,7 @@ export function InstanceDetailDrawer({
   onMove,
   onApplySticker,
   onCertify,
+  onStickerScraped,
 }: InstanceDetailDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('overview')
   const entryKey = entry ? `${entry.kind}:${entry.id}` : ''
@@ -78,6 +81,12 @@ export function InstanceDetailDrawer({
   const blockedReason = entry ? inventoryLockStatusLabel(entry, worldTimeMs) : ''
   const stickerCount = entry?.stickers?.length ?? 0
   const freeSlots = Math.max(0, 4 - stickerCount)
+  const creditQuery = useCreditSummary(open && isInstance && stickerCount > 0)
+  const isCollateral = Boolean(
+    creditQuery.data?.summary.collateral.some(
+      (item) => item.kind === 'instance' && item.id === instanceId,
+    ),
+  )
   const stackTradesQuery = useQuery({
     queryKey: queryKeys.market.trades(entry?.sku ?? '', { limit: 8 }),
     queryFn: () => marketApi.trades(entry?.sku ?? '', { limit: 8 }),
@@ -108,7 +117,7 @@ export function InstanceDetailDrawer({
     : blockedByLock
       ? `Cannot apply stickers while ${blockedReason.toLowerCase()}.`
       : freeSlots <= 0
-        ? 'All 4 sticker slots are already filled — stickers cannot be scraped.'
+        ? 'All 4 sticker slots are already filled. Scrape an applied sticker from Overview to free a slot (destroyed with no refund).'
         : null
   const certifyDisabledReason = !isInstance
     ? 'Curator Certification applies to unique skin instances only.'
@@ -236,7 +245,13 @@ export function InstanceDetailDrawer({
         />
 
         {tab === 'overview' && (
-          <InstanceOverviewTab entry={entry} lockerName={locker?.name ?? 'Main Shelf'} worldTimeMs={worldTimeMs} />
+          <InstanceOverviewTab
+            entry={entry}
+            lockerName={locker?.name ?? 'Main Shelf'}
+            worldTimeMs={worldTimeMs}
+            isCollateral={isCollateral}
+            onScraped={onStickerScraped}
+          />
         )}
 
         {tab === 'pedigree' && (

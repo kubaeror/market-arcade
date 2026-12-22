@@ -33,7 +33,8 @@ const TOTAL_SLOTS = 4
 /**
  * Sticker craft modal: apply 1–4 stickers from owned stacks to empty slots of
  * an unlocked unique instance. Preview shows slot plan, basis change and
- * collector uplift; stickers can never be removed or scraped.
+ * collector uplift; applied stickers can only be removed by destructive
+ * scraping from the item inspect panel (destroyed with no refund).
  */
 export function StickerCraftModal({
   open,
@@ -243,8 +244,9 @@ export function StickerCraftModal({
 
           {freeSlots <= 0 ? (
             <p className="rounded-card border border-warn/25 bg-warn/8 p-3 text-xs text-warn">
-              All {slotsTotal} sticker slots on this instance are already filled. Stickers cannot be
-              removed or scraped.
+              All {slotsTotal} sticker slots on this instance are already filled. Scrape an applied
+              sticker from the item inspect Overview to free a slot — scraping destroys it with no
+              refund and leaves cost basis unchanged.
             </p>
           ) : (
             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,340px)]">

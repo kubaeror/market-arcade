@@ -1,6 +1,12 @@
 import { Suspense } from 'react'
 
-import type { Category, InventoryItem, InventoryLockerSummary, InventoryResponse } from '../../api/types'
+import type {
+  Category,
+  InventoryItem,
+  InventoryLockerSummary,
+  InventoryResponse,
+  StickerScrapeResultResponse,
+} from '../../api/types'
 import { lazyNamed } from '../../lib/lazyNamed'
 import { uniqueEscrowOrderIds } from '../../lib/inventory'
 import type { InventoryViewFilters } from '../../lib/inventoryFilters'
@@ -26,6 +32,7 @@ const InstanceDetailDrawer = lazyNamed<{
   onMove: (entry: InventoryItem) => void
   onApplySticker: (entry: InventoryItem) => void
   onCertify: (entry: InventoryItem) => void
+  onStickerScraped?: (result: StickerScrapeResultResponse) => void
 }>(() => import('./InstanceDetailDrawer'), 'InstanceDetailDrawer')
 const SellToVaultModal = lazyNamed<{
   open: boolean
@@ -79,6 +86,7 @@ export interface InventoryModalsProps {
   onMoveFromDrawer: (entry: InventoryItem) => void
   onStickerFromDrawer: (entry: InventoryItem) => void
   onCertifyFromDrawer: (entry: InventoryItem) => void
+  onStickerScraped: (result: StickerScrapeResultResponse) => void
   sellOpen: boolean
   onCloseSell: () => void
   sellCandidates: SellCandidate[]
@@ -120,6 +128,7 @@ export function InventoryModals({
   onMoveFromDrawer,
   onStickerFromDrawer,
   onCertifyFromDrawer,
+  onStickerScraped,
   sellOpen,
   onCloseSell,
   sellCandidates,
@@ -171,6 +180,7 @@ export function InventoryModals({
             onMove={onMoveFromDrawer}
             onApplySticker={onStickerFromDrawer}
             onCertify={onCertifyFromDrawer}
+            onStickerScraped={onStickerScraped}
           />
         </Suspense>
       )}

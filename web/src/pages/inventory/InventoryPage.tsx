@@ -103,6 +103,7 @@ export function InventoryPage() {
     openMoveFromDrawer,
     openStickerFromDrawer,
     openCertifyFromDrawer,
+    applyStickerScrape,
     sellToMarket,
     addToBasket,
     confirmCancelOrders,
@@ -323,6 +324,7 @@ export function InventoryPage() {
         onMoveFromDrawer={openMoveFromDrawer}
         onStickerFromDrawer={openStickerFromDrawer}
         onCertifyFromDrawer={openCertifyFromDrawer}
+        onStickerScraped={applyStickerScrape}
         sellOpen={sellOpen}
         onCloseSell={() => setSellOpen(false)}
         sellCandidates={sellCandidates}

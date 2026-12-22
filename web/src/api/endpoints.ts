@@ -118,6 +118,8 @@ import type {
   StickerCraftPreviewResponse,
   StickerCraftRequest,
   StickerCraftResultResponse,
+  StickerScrapeRequest,
+  StickerScrapeResultResponse,
   TapeResponse,
   TradeUpPreviewResponse,
   TradeUpRequest,
@@ -403,6 +405,11 @@ export const itemSystemsApi = {
   stickerApply: (instanceId: string, body: StickerCraftRequest) =>
     api.post<StickerCraftResultResponse>(
       `/items/${encodeURIComponent(instanceId)}/stickers/apply`,
+      body,
+    ),
+  stickerScrape: (instanceId: string, body: StickerScrapeRequest) =>
+    api.post<StickerScrapeResultResponse>(
+      `/items/${encodeURIComponent(instanceId)}/stickers/scrape`,
       body,
     ),
   pedigree: (instanceId: string) =>

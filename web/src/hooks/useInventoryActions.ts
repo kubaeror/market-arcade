@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { errorMessage, isApiError } from '../api/client'
 import { marketApi } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
-import type { InventoryItem } from '../api/types'
+import type { InventoryItem, StickerScrapeResultResponse } from '../api/types'
 import { useBasket } from '../context/basket'
 import { formatUsd } from '../lib/format'
 import { uniqueEscrowOrderIds } from '../lib/inventory'
@@ -102,6 +102,26 @@ export function useInventoryActions() {
     setDetailEntry(null)
     setCertifyEntry(entry)
     setCertifyOpen(true)
+  }
+
+  const applyStickerScrape = (result: StickerScrapeResultResponse) => {
+    setDetailEntry((current) => {
+      if (!current || (current.instance_id ?? current.id) !== result.instance_id) {
+        return current
+      }
+      return {
+        ...current,
+        stickers: current.stickers.filter((sticker) => sticker.slot !== result.removed.slot),
+        sticker_previews: current.sticker_previews?.filter(
+          (preview) => preview.slot !== result.removed.slot,
+        ),
+        cost_basis_cents: result.cost_basis_cents,
+        unit_cost_cents: result.cost_basis_cents,
+        value_cents: result.value_cents,
+        unit_value_cents: result.value_cents,
+        pnl_cents: result.value_cents - result.cost_basis_cents,
+      }
+    })
   }
 
   const sellToMarket = (entries: InventoryItem[]) => {
@@ -229,6 +249,7 @@ export function useInventoryActions() {
     openMoveFromDrawer,
     openStickerFromDrawer,
     openCertifyFromDrawer,
+    applyStickerScrape,
     sellToMarket,
     addToBasket,
     confirmCancelOrders,

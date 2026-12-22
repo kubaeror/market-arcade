@@ -1,6 +1,11 @@
-import { Clock3, Tag } from 'lucide-react'
+import { useId, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, Clock3, Tag, Trash2 } from 'lucide-react'
 
-import type { InventoryItem } from '../../api/types'
+import { errorMessage, isApiError } from '../../api/client'
+import { itemSystemsApi } from '../../api/endpoints'
+import type { AppliedSticker, InventoryItem, StickerScrapeResultResponse } from '../../api/types'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -11,189 +16,374 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import { SOURCE_LABELS, inventoryLockStatusLabel, sourceLabel } from '../../lib/inventory'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { invalidateItemSystems } from '../../lib/invalidation'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { Button } from '../ui/Button'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { useToast } from '../ui/ToastContext'
 
 export function InstanceOverviewTab({
   entry,
   lockerName,
   worldTimeMs,
+  isCollateral = false,
+  onScraped,
 }: {
   entry: InventoryItem
   lockerName: string
   worldTimeMs: number
+  isCollateral?: boolean
+  onScraped?: (result: StickerScrapeResultResponse) => void
 }) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const blockedHintId = useId()
   const isInstance = entry.kind === 'instance'
   const blockedByLock = entry.locked || entry.status !== 'available'
+  const instanceId = entry.instance_id ?? entry.id
+  const instanceName = itemDisplayName({
+    name: entry.name,
+    base_name: entry.base_name,
+    sku: entry.sku,
+  })
+  const stickerSignature = entry.stickers
+    .map((sticker) => `${sticker.slot}:${sticker.sticker_sku}`)
+    .join(',')
+  const [scrapeTarget, setScrapeTarget] = useState<{
+    slot: number
+    sticker: AppliedSticker
+  } | null>(null)
+  const [scraping, setScraping] = useState(false)
+  const [scrapeError, setScrapeError] = useState<unknown>(null)
+  const [removedSlots, setRemovedSlots] = useState<Set<number>>(() => new Set())
+
+  useResetOnChange(`${entry.kind}:${entry.id}:${stickerSignature}`, () => {
+    setScrapeTarget(null)
+    setScrapeError(null)
+    setRemovedSlots(new Set())
+  })
+
+  const escrowed = entry.status === 'listed' || entry.escrow_order_id != null
+  const locked =
+    entry.locked || entry.status === 'locked' || (!escrowed && entry.status !== 'available')
+  const scrapeBlockedReason = escrowed
+    ? 'Scraping is unavailable while this instance is listed or held in escrow.'
+    : locked
+      ? `Scraping is unavailable while this instance is ${inventoryLockStatusLabel(entry, worldTimeMs).toLowerCase()}.`
+      : isCollateral
+        ? 'Scraping is unavailable while this instance is pledged as credit collateral.'
+        : null
+  const scrapeDisabled = scrapeBlockedReason != null || scraping
+
+  const openScrape = (sticker: AppliedSticker) => {
+    if (scrapeDisabled) {
+      return
+    }
+    setScrapeError(null)
+    setScrapeTarget({ slot: sticker.slot, sticker })
+  }
+
+  const closeScrape = () => {
+    if (scraping) {
+      return
+    }
+    setScrapeTarget(null)
+    setScrapeError(null)
+  }
+
+  const confirmScrape = async () => {
+    if (!scrapeTarget || scrapeBlockedReason != null || scraping) {
+      return
+    }
+    const { slot } = scrapeTarget
+    const stickerName = skuDisplayName(scrapeTarget.sticker.sticker_sku)
+    setScraping(true)
+    setScrapeError(null)
+    try {
+      const result = await itemSystemsApi.stickerScrape(instanceId, { slot })
+      setRemovedSlots((current) => new Set(current).add(slot))
+      setScrapeTarget(null)
+      onScraped?.(result)
+      toast.success(
+        `Scraped ${stickerName} from slot ${slot + 1} of ${instanceName}. No refund was issued and cost basis is unchanged.`,
+        'Sticker scraped',
+      )
+      invalidateItemSystems(queryClient)
+    } catch (error) {
+      setScrapeError(error)
+      toast.error(
+        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        'Sticker scrape failed',
+      )
+    } finally {
+      setScraping(false)
+    }
+  }
+
+  const targetStickerName = scrapeTarget
+    ? skuDisplayName(scrapeTarget.sticker.sticker_sku)
+    : 'sticker'
+
   return (
-    <div className="space-y-3" data-testid="instance-overview">
-      <section className="rounded-card border border-line bg-bg/40 p-3">
-        <h3 className="micro-label mb-2 text-text3">Metadata</h3>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3">
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">SKU</dt>
-            <dd className="num mt-0.5 break-all text-text2">{entry.sku}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Base item</dt>
-            <dd className="num mt-0.5 break-all text-text2">{entry.base_id}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Category</dt>
-            <dd className="mt-0.5 text-text">{entry.category_name}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Rarity</dt>
-            <dd className="mt-0.5 text-text">{entry.rarity_name}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Collection</dt>
-            <dd className="mt-0.5 text-text2">{entry.collection_name ?? '—'}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Item type</dt>
-            <dd className="mt-0.5 text-text2 capitalize">
-              {entry.item_type ? humanizeKey(entry.item_type) : '—'}
-              {entry.container_type ? ` · ${humanizeKey(entry.container_type)}` : ''}
-            </dd>
-          </div>
-          {isInstance && (
-            <>
-              <div>
-                <dt className="text-[10px] tracking-wide text-text3 uppercase">Float</dt>
-                <dd className="num mt-0.5 text-text">{formatFloatMicro(entry.float_micro)}</dd>
-              </div>
-              <div>
-                <dt className="text-[10px] tracking-wide text-text3 uppercase">Wear / edition</dt>
-                <dd className="mt-0.5 text-text">
-                  {[wearLabel(entry.wear), editionLabel(entry.edition)]
-                    .filter(Boolean)
-                    .join(' · ') || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] tracking-wide text-text3 uppercase">Pattern</dt>
-                <dd className="mt-0.5 text-text2">
-                  {entry.pattern_label ?? '—'}
-                  {entry.pattern_tier ? ` · ${humanizeKey(entry.pattern_tier)}` : ''}
-                </dd>
-              </div>
-            </>
-          )}
-          {entry.is_container && (
-            <>
-              <div>
-                <dt className="text-[10px] tracking-wide text-text3 uppercase">Key required</dt>
-                <dd
-                  className="num mt-0.5 text-text2"
-                  title={entry.container_key_sku ?? undefined}
-                >
-                  {entry.container_key_sku ? skuDisplayName(entry.container_key_sku) : 'Keyless'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] tracking-wide text-text3 uppercase">Keys owned</dt>
-                <dd className="num mt-0.5 text-text2">{entry.container_keys_owned ?? 0}</dd>
-              </div>
-              <div>
-                <dt className="text-[10px] tracking-wide text-text3 uppercase">Openable now</dt>
-                <dd className="num mt-0.5 text-text2">{entry.container_opens_available ?? 0}</dd>
-              </div>
-            </>
-          )}
-        </dl>
-      </section>
-
-      <section className="rounded-card border border-line bg-bg/40 p-3">
-        <h3 className="micro-label mb-2 text-text3">Position &amp; ownership</h3>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3">
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Unit cost basis</dt>
-            <dd className="num mt-0.5 text-text2">{formatUsd(entry.unit_cost_cents)}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Realized P&amp;L</dt>
-            <dd className="num mt-0.5 text-text3" title="Recorded in the trade journal / portfolio ledger">
-              —
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Source</dt>
-            <dd className="mt-0.5 text-text2">{sourceLabel(entry.source)}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Locker</dt>
-            <dd className="mt-0.5 text-text2">{lockerName}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Acquired</dt>
-            <dd className="num mt-0.5 text-text2">{formatWorldTime(entry.acquired_at_ms)}</dd>
-          </div>
-          <div>
-            <dt className="text-[10px] tracking-wide text-text3 uppercase">Lock / status</dt>
-            <dd
-              className={cn(
-                'mt-0.5 inline-flex items-center gap-1',
-                blockedByLock ? 'text-warn' : 'text-profit',
-              )}
-            >
-              <Clock3 className="size-3" aria-hidden /> {inventoryLockStatusLabel(entry, worldTimeMs)}
-            </dd>
-          </div>
-          {entry.provenance_premium_bps != null && entry.provenance_premium_bps > 0 && (
+    <>
+      <div className="space-y-3" data-testid="instance-overview">
+        <section className="rounded-card border border-line bg-bg/40 p-3">
+          <h3 className="micro-label mb-2 text-text3">Metadata</h3>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3">
             <div>
-              <dt className="text-[10px] tracking-wide text-text3 uppercase">Provenance premium</dt>
-              <dd className="num mt-0.5 text-profit">+{formatRateBps(entry.provenance_premium_bps)}</dd>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">SKU</dt>
+              <dd className="num mt-0.5 break-all text-text2">{entry.sku}</dd>
             </div>
-          )}
-        </dl>
-        <p className="mt-2 text-[10px] leading-relaxed text-text3">
-          Per-item realized P&amp;L is recorded on the portfolio ledger and trade journal when a
-          sale settles; locked or listed rows cannot be sold until they unlock/leave escrow.
-          Sources: {SOURCE_LABELS[entry.source] ?? entry.source}.
-        </p>
-      </section>
-
-      <section className="rounded-card border border-line bg-bg/40 p-3">
-        <h3 className="micro-label mb-2 flex items-center gap-1.5 text-text3">
-          <Tag className="size-3.5" aria-hidden /> Sticker slots
-        </h3>
-        {isInstance ? (
-          <div className="grid grid-cols-4 gap-2">
-            {Array.from({ length: 4 }, (_, slot) => {
-              const sticker = entry.stickers.find((item) => item.slot === slot)
-              return (
-                <div
-                  key={slot}
-                  className={cn(
-                    'flex min-h-[64px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
-                    sticker
-                      ? 'border-lavender/35 bg-lavender/[0.06] text-lavender'
-                      : 'border-dashed border-line text-text3',
-                  )}
-                >
-                  <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
-                  <span
-                    className="mt-1 line-clamp-2 break-all"
-                    title={sticker ? sticker.sticker_sku : undefined}
-                  >
-                    {sticker ? skuDisplayName(sticker.sticker_sku) : 'Empty'}
-                  </span>
-                  {sticker && (
-                    <span className="num mt-0.5 text-[9px] text-text3">
-                      basis {formatUsd(sticker.cost_basis_cents)}
-                    </span>
-                  )}
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Base item</dt>
+              <dd className="num mt-0.5 break-all text-text2">{entry.base_id}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Category</dt>
+              <dd className="mt-0.5 text-text">{entry.category_name}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Rarity</dt>
+              <dd className="mt-0.5 text-text">{entry.rarity_name}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Collection</dt>
+              <dd className="mt-0.5 text-text2">{entry.collection_name ?? '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Item type</dt>
+              <dd className="mt-0.5 text-text2 capitalize">
+                {entry.item_type ? humanizeKey(entry.item_type) : '—'}
+                {entry.container_type ? ` · ${humanizeKey(entry.container_type)}` : ''}
+              </dd>
+            </div>
+            {isInstance && (
+              <>
+                <div>
+                  <dt className="text-[10px] tracking-wide text-text3 uppercase">Float</dt>
+                  <dd className="num mt-0.5 text-text">{formatFloatMicro(entry.float_micro)}</dd>
                 </div>
-              )
-            })}
+                <div>
+                  <dt className="text-[10px] tracking-wide text-text3 uppercase">Wear / edition</dt>
+                  <dd className="mt-0.5 text-text">
+                    {[wearLabel(entry.wear), editionLabel(entry.edition)]
+                      .filter(Boolean)
+                      .join(' · ') || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] tracking-wide text-text3 uppercase">Pattern</dt>
+                  <dd className="mt-0.5 text-text2">
+                    {entry.pattern_label ?? '—'}
+                    {entry.pattern_tier ? ` · ${humanizeKey(entry.pattern_tier)}` : ''}
+                  </dd>
+                </div>
+              </>
+            )}
+            {entry.is_container && (
+              <>
+                <div>
+                  <dt className="text-[10px] tracking-wide text-text3 uppercase">Key required</dt>
+                  <dd
+                    className="num mt-0.5 text-text2"
+                    title={entry.container_key_sku ?? undefined}
+                  >
+                    {entry.container_key_sku ? skuDisplayName(entry.container_key_sku) : 'Keyless'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] tracking-wide text-text3 uppercase">Keys owned</dt>
+                  <dd className="num mt-0.5 text-text2">{entry.container_keys_owned ?? 0}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] tracking-wide text-text3 uppercase">Openable now</dt>
+                  <dd className="num mt-0.5 text-text2">{entry.container_opens_available ?? 0}</dd>
+                </div>
+              </>
+            )}
+          </dl>
+        </section>
+
+        <section className="rounded-card border border-line bg-bg/40 p-3">
+          <h3 className="micro-label mb-2 text-text3">Position &amp; ownership</h3>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3">
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Unit cost basis</dt>
+              <dd className="num mt-0.5 text-text2">{formatUsd(entry.unit_cost_cents)}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Realized P&amp;L</dt>
+              <dd
+                className="num mt-0.5 text-text3"
+                title="Recorded in the trade journal / portfolio ledger"
+              >
+                —
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Source</dt>
+              <dd className="mt-0.5 text-text2">{sourceLabel(entry.source)}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Locker</dt>
+              <dd className="mt-0.5 text-text2">{lockerName}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Acquired</dt>
+              <dd className="num mt-0.5 text-text2">{formatWorldTime(entry.acquired_at_ms)}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Lock / status</dt>
+              <dd
+                className={cn(
+                  'mt-0.5 inline-flex items-center gap-1',
+                  blockedByLock ? 'text-warn' : 'text-profit',
+                )}
+              >
+                <Clock3 className="size-3" aria-hidden />{' '}
+                {inventoryLockStatusLabel(entry, worldTimeMs)}
+              </dd>
+            </div>
+            {entry.provenance_premium_bps != null && entry.provenance_premium_bps > 0 && (
+              <div>
+                <dt className="text-[10px] tracking-wide text-text3 uppercase">
+                  Provenance premium
+                </dt>
+                <dd className="num mt-0.5 text-profit">
+                  +{formatRateBps(entry.provenance_premium_bps)}
+                </dd>
+              </div>
+            )}
+          </dl>
+          <p className="mt-2 text-[10px] leading-relaxed text-text3">
+            Per-item realized P&amp;L is recorded on the portfolio ledger and trade journal when a
+            sale settles; locked or listed rows cannot be sold until they unlock/leave escrow.
+            Sources: {SOURCE_LABELS[entry.source] ?? entry.source}.
+          </p>
+        </section>
+
+        <section className="rounded-card border border-line bg-bg/40 p-3">
+          <h3 className="micro-label mb-2 flex items-center gap-1.5 text-text3">
+            <Tag className="size-3.5" aria-hidden /> Sticker slots
+          </h3>
+          {isInstance ? (
+            <>
+              <div className="grid grid-cols-4 gap-2">
+                {Array.from({ length: 4 }, (_, slot) => {
+                  const sticker = removedSlots.has(slot)
+                    ? undefined
+                    : entry.stickers.find((item) => item.slot === slot)
+                  const stickerName = sticker ? skuDisplayName(sticker.sticker_sku) : null
+                  return (
+                    <div
+                      key={slot}
+                      className={cn(
+                        'flex min-h-[64px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
+                        sticker
+                          ? 'border-lavender/35 bg-lavender/[0.06] text-lavender'
+                          : 'border-dashed border-line text-text3',
+                      )}
+                    >
+                      <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
+                      <span
+                        className="mt-1 line-clamp-2 break-all"
+                        title={sticker ? sticker.sticker_sku : undefined}
+                      >
+                        {stickerName ?? 'Empty'}
+                      </span>
+                      {sticker && (
+                        <>
+                          <span className="num mt-0.5 text-[9px] text-text3">
+                            basis {formatUsd(sticker.cost_basis_cents)}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            className="mt-1.5 h-6 px-1.5 text-[10px] text-loss hover:bg-loss/10"
+                            disabled={scrapeDisabled}
+                            loading={scraping && scrapeTarget?.slot === sticker.slot}
+                            onClick={() => openScrape(sticker)}
+                            leftIcon={<Trash2 className="size-3" aria-hidden />}
+                            aria-label={`Scrape ${stickerName} from slot ${slot + 1}`}
+                            aria-describedby={scrapeBlockedReason ? blockedHintId : undefined}
+                            title={
+                              scrapeBlockedReason ??
+                              `Scrape ${stickerName} from slot ${slot + 1}`
+                            }
+                          >
+                            Scrape
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              {scrapeBlockedReason && entry.stickers.length > 0 && (
+                <p
+                  id={blockedHintId}
+                  className="mt-2 flex items-start gap-1.5 text-[11px] text-warn"
+                >
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  {scrapeBlockedReason}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-[11px] text-text3">
+              Sticker slots apply to unique skin instances. Stackable items stay in stacks until
+              used.
+            </p>
+          )}
+        </section>
+      </div>
+
+      <ConfirmDialog
+        open={scrapeTarget != null}
+        onClose={closeScrape}
+        onConfirm={() => void confirmScrape()}
+        title={`Scrape ${targetStickerName}?`}
+        description={
+          scrapeTarget
+            ? `Slot ${scrapeTarget.slot + 1} on ${instanceName} will be cleared permanently.`
+            : undefined
+        }
+        confirmLabel="Scrape sticker"
+        cancelLabel="Keep sticker"
+        variant="danger"
+        loading={scraping}
+        disabled={scrapeBlockedReason != null || scraping}
+      >
+        {scrapeTarget && (
+          <div className="rounded-card border border-loss/30 bg-loss/8 p-3 text-xs text-text2">
+            <p className="flex items-start gap-2 font-semibold text-loss">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              This action is permanent and cannot be undone.
+            </p>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li>
+                <strong className="text-text">{targetStickerName}</strong> is destroyed and removed
+                from slot {scrapeTarget.slot + 1}.
+              </li>
+              <li>No sticker stack is returned and no cash is refunded.</li>
+              <li>
+                Cost basis is unchanged at {formatUsd(entry.cost_basis_cents)}.
+              </li>
+              <li>Collector uplift and estimated value may decrease.</li>
+            </ul>
           </div>
-        ) : (
-          <p className="text-[11px] text-text3">
-            Sticker slots apply to unique skin instances. Stackable items stay in stacks until
-            used.
+        )}
+        {scrapeError != null && (
+          <p
+            role="alert"
+            className="mt-3 rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
+          >
+            {isApiError(scrapeError)
+              ? `${scrapeError.code}: ${scrapeError.message}`
+              : errorMessage(scrapeError)}
           </p>
         )}
-      </section>
-    </div>
+      </ConfirmDialog>
+    </>
   )
 }

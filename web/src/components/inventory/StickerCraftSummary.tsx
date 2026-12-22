@@ -97,8 +97,10 @@ export function StickerCraftSummary({
 
       <p className="flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.04] p-2.5 text-[11px] text-warn">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        Irreversible: stickers are consumed from stacks and cannot be removed or scraped. Cost basis
-        increases by the consumed sticker bases; uplift is not guaranteed at resale.
+        Irreversible: stickers are consumed from stacks; applied stickers can only be removed by
+        scraping from the item inspect Overview, which destroys them with no refund and leaves cost
+        basis unchanged. Cost basis increases by the consumed sticker bases; uplift is not
+        guaranteed at resale.
       </p>
     </div>
   )
