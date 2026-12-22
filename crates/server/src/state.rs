@@ -25,7 +25,8 @@ use tracing::{debug, warn};
 pub use crate::snapshot::snapshot_fingerprint;
 use crate::snapshot::{
     PersistenceStats, PersistenceStatsSnapshot, PreparedSnapshot, SnapshotPrepOutcome,
-    prepare_snapshot_off_executor, prepare_unconditional_snapshot_off_executor,
+    patch_idempotency_snapshot, prepare_snapshot_off_executor,
+    prepare_unconditional_snapshot_off_executor,
 };
 
 /// Stored chunked catch-up task handle keyed by owning session token.
@@ -33,8 +34,8 @@ pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
 /// Default coalesced tick persistence interval (`TICK_PERSIST_INTERVAL_MS`).
 pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
-/// Ticker/idle cadence and default ignored for lock-free coalescing tests.
-const TICK_PERSIST_IDLE_WAIT_MS: u64 = 25;
+/// Upper bound for exponential backoff between failed coalesced tick saves.
+pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 
 use crate::error::ApiError;
 
@@ -132,6 +133,7 @@ pub struct TickPersistControl {
     pending: AtomicBool,
     stop: AtomicBool,
     last_attempt_ms: AtomicI64,
+    consecutive_failures: AtomicU64,
     notify: Notify,
     stop_notify: Notify,
     task: StdMutex<Option<JoinHandle<()>>>,
@@ -143,6 +145,7 @@ impl Default for TickPersistControl {
             pending: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             last_attempt_ms: AtomicI64::new(0),
+            consecutive_failures: AtomicU64::new(0),
             notify: Notify::new(),
             stop_notify: Notify::new(),
             task: StdMutex::new(None),
@@ -183,13 +186,51 @@ impl TickPersistControl {
 
 impl AppState {
     /// Records a failed snapshot save so readiness probes fail closed.
+    ///
+    /// Callers must hold `save_lock` so the readiness marker is ordered with
+    /// every other save/replace/commit completion and can never be overwritten
+    /// out of order by a concurrent persisted attempt.
     pub(crate) fn mark_persistence_failed(&self) {
         self.last_persistence_failed.store(true, Ordering::SeqCst);
     }
 
     /// Clears the failed-save marker after a successful snapshot save.
+    ///
+    /// Callers must hold `save_lock` (see [`Self::mark_persistence_failed`]).
     pub(crate) fn mark_persistence_ok(&self) {
         self.last_persistence_failed.store(false, Ordering::SeqCst);
+    }
+
+    fn saved_fingerprint(&self) -> Option<u64> {
+        *self
+            .last_saved_fingerprint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_saved_fingerprint(&self, fingerprint: Option<u64>) {
+        *self
+            .last_saved_fingerprint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = fingerprint;
+    }
+
+    /// Current retry cadence for coalesced tick persistence. Successful saves
+    /// use `TICK_PERSIST_INTERVAL_MS`; consecutive failed coalesced saves
+    /// back off exponentially (base, 2×, 4×, …) up to
+    /// [`MAX_TICK_PERSIST_RETRY_BACKOFF_MS`] (or the configured base if larger).
+    fn tick_persist_effective_interval_ms(&self) -> u64 {
+        let base = self.tick_persist_interval_ms.max(1);
+        let failures = self
+            .tick_persist
+            .consecutive_failures
+            .load(Ordering::SeqCst);
+        if failures <= 1 {
+            return base;
+        }
+        let exponent = u32::try_from(failures.saturating_sub(1).min(20)).unwrap_or(20);
+        let cap = MAX_TICK_PERSIST_RETRY_BACKOFF_MS.max(base);
+        base.saturating_mul(1_u64 << exponent).min(cap)
     }
 }
 
@@ -229,7 +270,9 @@ pub struct AppState {
     /// Revision of the last successfully persisted snapshot.
     pub last_saved_revision: Arc<AtomicU64>,
     /// Fingerprint of the last successfully persisted snapshot payload.
-    pub last_saved_fingerprint: Arc<Mutex<Option<u64>>>,
+    /// Accessed only while holding `save_lock`, so a standard mutex avoids an
+    /// extra async cancellation point after a successful store write.
+    pub last_saved_fingerprint: Arc<StdMutex<Option<u64>>>,
     /// Set when the most recent snapshot save failed; cleared only after a
     /// subsequent successful store save (not by replays/no-ops/probes).
     /// Drives `GET /api/ready`.
@@ -277,10 +320,22 @@ impl AppState {
         self.tick_persist.is_pending()
     }
 
-    /// Runs a coalesced tick save if one is pending and `now_ms` is at least
-    /// `tick_persist_interval_ms` after the last attempt. `now_ms` is injected
-    /// so deterministic tests can drive cadence with a fake clock; production
-    /// passes wall-clock `now_ms()`.
+    /// Whether a coalesced tick flush is currently due at `now_ms` according
+    /// to the effective cadence/backoff interval.
+    fn tick_persist_due(&self, now_ms: i64) -> bool {
+        if !self.tick_persist.is_pending() {
+            return false;
+        }
+        let interval = i64::try_from(self.tick_persist_effective_interval_ms()).unwrap_or(i64::MAX);
+        let last_attempt = self.tick_persist.last_attempt_ms.load(Ordering::SeqCst);
+        last_attempt == 0 || now_ms.saturating_sub(last_attempt) >= interval
+    }
+
+    /// Runs a coalesced tick save if one is pending and the effective
+    /// cadence/backoff has elapsed at fake-clock time `now_ms`. Tests use
+    /// this deterministic clock hook; the production worker uses
+    /// [`Self::flush_tick_persist_due_now`] so the cadence timestamp is
+    /// captured after acquiring the save/commit lock.
     ///
     /// The save/commit lock is held across capture + serialization + store
     /// write (preventing overlapping saves and stale overwrites), while the
@@ -290,73 +345,134 @@ impl AppState {
         now_ms: i64,
     ) -> impl Future<Output = Option<Result<PersistOutcome, ApiError>>> + '_ {
         Box::pin(async move {
-            if !self.tick_persist.is_pending() {
-                return None;
-            }
-            let interval = i64::try_from(self.tick_persist_interval_ms.max(1)).unwrap_or(i64::MAX);
-            let last_attempt = self.tick_persist.last_attempt_ms.load(Ordering::SeqCst);
-            if last_attempt > 0 && now_ms.saturating_sub(last_attempt) < interval {
+            if !self.tick_persist_due(now_ms) {
                 return None;
             }
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
-            let last_attempt = self.tick_persist.last_attempt_ms.load(Ordering::SeqCst);
-            if last_attempt > 0 && now_ms.saturating_sub(last_attempt) < interval {
+            if !self.tick_persist_due(now_ms) {
                 return None;
             }
-            if !self.tick_persist.pending.swap(false, Ordering::SeqCst) {
-                return None;
-            }
-            self.tick_persist
-                .last_attempt_ms
-                .store(now_ms.max(1), Ordering::SeqCst);
-            self.persistence_stats.record_tick_flush();
-            let outcome = self
-                .persist_world_locked(ConflictPolicy::CoalescedTick)
-                .await;
-            match &outcome {
-                Ok(PersistOutcome::Saved(revision)) => {
-                    debug!(
-                        revision,
-                        duration_ms = self.persistence_metrics().last_save_duration_ms,
-                        bytes = self.persistence_metrics().last_serialized_bytes,
-                        "coalesced tick snapshot persisted"
-                    );
-                }
-                Ok(PersistOutcome::Unchanged(revision)) => {
-                    debug!(revision, "coalesced tick snapshot already persisted");
-                }
-                Ok(PersistOutcome::Stale { attempted, stored }) => {
-                    // A newer revision was already persisted. Re-arm so the next
-                    // cadence saves the latest coherent world; never surface to
-                    // clients and never degrade readiness.
-                    self.tick_persist.pending.store(true, Ordering::SeqCst);
-                    debug!(
-                        attempted,
-                        ?stored,
-                        "coalesced tick snapshot dropped as stale"
-                    );
-                }
-                Err(err) => {
-                    // Failed tick saves degrade readiness (via persist path) and
-                    // retry on the next cadence.
-                    self.tick_persist.pending.store(true, Ordering::SeqCst);
-                    warn!(
-                        ?err,
-                        "coalesced tick snapshot persist failed; retry scheduled"
-                    );
-                }
-            }
-            Some(outcome)
+            self.flush_tick_persist_locked(now_ms).await
         })
     }
 
-    /// Starts the single coalesced tick persistence worker if not already
-    /// running. The handle is kept on `AppState` so shutdown can drain it
-    /// cooperatively instead of aborting an in-flight store write.
-    pub fn start_tick_persist_worker(&self) {
+    /// Production worker path: acquires the save/commit lock first, then
+    /// reads the wall clock so a long lock wait cannot record a stale attempt
+    /// timestamp and trigger an earlier-than-interval next save.
+    pub fn flush_tick_persist_due_now(
+        &self,
+    ) -> impl Future<Output = Option<Result<PersistOutcome, ApiError>>> + '_ {
+        Box::pin(async move {
+            let save_wait = Instant::now();
+            let _guard = self.save_lock.lock().await;
+            self.persistence_stats
+                .record_save_lock_wait(save_wait.elapsed());
+            let now = now_ms();
+            if !self.tick_persist_due(now) {
+                return None;
+            }
+            self.flush_tick_persist_locked(now).await
+        })
+    }
+
+    async fn flush_tick_persist_locked(
+        &self,
+        now_ms: i64,
+    ) -> Option<Result<PersistOutcome, ApiError>> {
+        if !self.tick_persist.pending.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        self.tick_persist
+            .last_attempt_ms
+            .store(now_ms.max(1), Ordering::SeqCst);
+        self.persistence_stats.record_tick_flush();
+        let outcome = self
+            .persist_world_locked(ConflictPolicy::CoalescedTick)
+            .await;
+        match &outcome {
+            Ok(PersistOutcome::Saved(revision)) => {
+                self.tick_persist
+                    .consecutive_failures
+                    .store(0, Ordering::SeqCst);
+                debug!(
+                    revision,
+                    duration_ms = self.persistence_metrics().last_save_duration_ms,
+                    bytes = self.persistence_metrics().last_serialized_bytes,
+                    "coalesced tick snapshot persisted"
+                );
+            }
+            Ok(PersistOutcome::Unchanged(revision)) => {
+                self.tick_persist
+                    .consecutive_failures
+                    .store(0, Ordering::SeqCst);
+                debug!(revision, "coalesced tick snapshot already persisted");
+            }
+            Ok(PersistOutcome::Stale { attempted, stored }) => {
+                // A newer revision was already persisted. Re-arm so the next
+                // cadence saves the latest coherent world; never surface to
+                // clients and never degrade readiness.
+                self.tick_persist
+                    .consecutive_failures
+                    .store(0, Ordering::SeqCst);
+                self.tick_persist.pending.store(true, Ordering::SeqCst);
+                debug!(
+                    attempted,
+                    ?stored,
+                    "coalesced tick snapshot dropped as stale"
+                );
+            }
+            Err(err) => {
+                // Failed tick saves degrade readiness (via persist path) and
+                // re-arm for a bounded exponential-backoff retry. Log at warn
+                // only for the first consecutive failure to avoid outage log
+                // churn; subsequent retries stay at debug while readiness
+                // remains failed until a save succeeds.
+                let failures = self
+                    .tick_persist
+                    .consecutive_failures
+                    .fetch_add(1, Ordering::SeqCst)
+                    .saturating_add(1);
+                self.tick_persist.pending.store(true, Ordering::SeqCst);
+                let retry_delay_ms = self.tick_persist_effective_interval_ms();
+                if failures == 1 {
+                    warn!(
+                        ?err,
+                        failures,
+                        retry_delay_ms,
+                        "coalesced tick snapshot persist failed; retry scheduled"
+                    );
+                } else {
+                    debug!(
+                        ?err,
+                        failures,
+                        retry_delay_ms,
+                        "coalesced tick snapshot retry failed; backing off"
+                    );
+                }
+            }
+        }
+        Some(outcome)
+    }
+
+    /// Starts the single coalesced tick persistence worker if no worker is
+    /// running and the state has not been shut down. Returns `true` when a
+    /// worker was started, `false` for a duplicate start or after
+    /// [`Self::shutdown_persistence`] (shutdown is terminal for this
+    /// `AppState`; construct/boot a fresh state to restart). The handle stays
+    /// on `AppState` so shutdown drains it cooperatively instead of aborting
+    /// an in-flight store write.
+    pub fn start_tick_persist_worker(&self) -> bool {
+        let mut slot = self
+            .tick_persist
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.tick_persist.is_stopped() || slot.is_some() {
+            return false;
+        }
         let state = self.clone();
         let handle = tokio::spawn(async move {
             loop {
@@ -372,8 +488,8 @@ impl AppState {
                 }
                 while control.is_pending() && !control.is_stopped() {
                     let now = now_ms();
-                    let interval =
-                        i64::try_from(state.tick_persist_interval_ms.max(1)).unwrap_or(i64::MAX);
+                    let interval = i64::try_from(state.tick_persist_effective_interval_ms())
+                        .unwrap_or(i64::MAX);
                     let last_attempt = control.last_attempt_ms.load(Ordering::SeqCst);
                     let wait_ms = if last_attempt == 0 {
                         0
@@ -387,31 +503,22 @@ impl AppState {
                     if control.is_stopped() {
                         break;
                     }
-                    let _ = state.flush_tick_persist_if_due(now_ms()).await;
-                    if control.is_pending() {
-                        // Avoid a hot retry loop when a flush returned early
-                        // (for example due to cadence) or failed.
-                        control
-                            .wait_for_cadence_or_stop(TICK_PERSIST_IDLE_WAIT_MS)
-                            .await;
-                    }
+                    let _ = state.flush_tick_persist_due_now().await;
                 }
             }
         });
-        let mut slot = self
-            .tick_persist
-            .task
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(previous) = slot.replace(handle) {
-            previous.abort();
-        }
+        *slot = Some(handle);
+        true
     }
 
     /// Stops the coalesced tick persistence worker and waits for any in-flight
     /// save to complete so the final shutdown snapshot sees fully updated
     /// bookkeeping and never overlaps an aborted write. Pending unsaved tick
-    /// state is left dirty for the caller's final `persist_world`.
+    /// state is left dirty for the caller's final `persist_world`. The drain
+    /// await has no internal timeout and is bounded by the store/database
+    /// timeout and the compose stop grace period; shutdown is terminal, so
+    /// later `start_tick_persist_worker` calls are no-ops. PR #11 merges this
+    /// drain with cooperative catch-up shutdown.
     pub async fn shutdown_persistence(&self) {
         self.tick_persist.stop.store(true, Ordering::SeqCst);
         self.tick_persist.stop_notify.notify_one();
@@ -466,7 +573,7 @@ impl AppState {
         Box::pin(async move {
             let attempt_start = Instant::now();
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
-            let last_fingerprint = *self.last_saved_fingerprint.lock().await;
+            let last_fingerprint = self.saved_fingerprint();
             let world_wait = Instant::now();
             let world = self.world.lock().await;
             self.persistence_stats
@@ -513,6 +620,16 @@ impl AppState {
                 .record_store_save(store_start.elapsed());
             match save_result {
                 Ok(()) => {
+                    // Update durable bookkeeping/readiness immediately after the
+                    // store write commits, before awaiting the world lock, so a
+                    // cancellation while waiting cannot leave `last_saved_*`
+                    // stale and block later saves with RevisionConflict.
+                    self.last_saved_revision
+                        .store(prepared.revision, Ordering::SeqCst);
+                    self.set_saved_fingerprint(Some(prepared.fingerprint));
+                    self.mark_persistence_ok();
+                    self.persistence_stats
+                        .record_success(attempt_start.elapsed(), now_ms());
                     if prepared.bumped_revision {
                         let wait = Instant::now();
                         let mut live = self.world.lock().await;
@@ -525,12 +642,6 @@ impl AppState {
                         self.persistence_stats
                             .record_world_lock_hold(hold.elapsed());
                     }
-                    self.last_saved_revision
-                        .store(prepared.revision, Ordering::SeqCst);
-                    *self.last_saved_fingerprint.lock().await = Some(prepared.fingerprint);
-                    self.mark_persistence_ok();
-                    self.persistence_stats
-                        .record_success(attempt_start.elapsed(), now_ms());
                     Ok(PersistOutcome::Saved(prepared.revision))
                 }
                 Err(StoreError::RevisionConflict { stored, .. })
@@ -542,7 +653,7 @@ impl AppState {
                         && stored > self.last_saved_revision.load(Ordering::SeqCst)
                     {
                         self.last_saved_revision.store(stored, Ordering::SeqCst);
-                        *self.last_saved_fingerprint.lock().await = None;
+                        self.set_saved_fingerprint(None);
                     }
                     debug!(
                         attempted = prepared.revision,
@@ -616,7 +727,7 @@ impl AppState {
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
-            let last_fingerprint = *self.last_saved_fingerprint.lock().await;
+            let last_fingerprint = self.saved_fingerprint();
             let world_wait = Instant::now();
             let world_guard = self.world.lock().await;
             self.persistence_stats
@@ -664,6 +775,17 @@ impl AppState {
                     .record_failure(attempt_start.elapsed(), now_ms());
                 return Err(persistence_error(err.to_string()));
             }
+            // Bookkeeping and readiness reflect the committed store write
+            // before awaiting the world lock for the trial swap. If this task
+            // is cancelled during that lock wait, the next save sees the new
+            // last_saved revision and bumps past it (bounded single-process
+            // healing; see docs/ARCHITECTURE cancellation note).
+            self.last_saved_revision
+                .store(prepared.revision, Ordering::SeqCst);
+            self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.mark_persistence_ok();
+            self.persistence_stats
+                .record_success(attempt_start.elapsed(), now_ms());
             let wait = Instant::now();
             let mut world_guard = self.world.lock().await;
             self.persistence_stats
@@ -673,12 +795,6 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
             drop(world_guard);
-            self.last_saved_revision
-                .store(prepared.revision, Ordering::SeqCst);
-            *self.last_saved_fingerprint.lock().await = Some(prepared.fingerprint);
-            self.mark_persistence_ok();
-            self.persistence_stats
-                .record_success(attempt_start.elapsed(), now_ms());
             Ok((value, prepared.revision, world_time_ms))
         })
     }
@@ -730,7 +846,7 @@ impl AppState {
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
-            let last_fingerprint = *self.last_saved_fingerprint.lock().await;
+            let last_fingerprint = self.saved_fingerprint();
             let world_wait = Instant::now();
             let world_guard = self.world.lock().await;
             self.persistence_stats
@@ -760,13 +876,21 @@ impl AppState {
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world_guard);
             let value = apply(&mut trial)?;
+            let mut precomputed: Option<PreparedSnapshot> = None;
             if trial.revision <= last_revision {
                 let prep =
                     prepare_snapshot_off_executor(trial, last_revision, last_fingerprint).await;
                 match prep {
                     Ok(outcome) => {
                         trial = outcome.world;
-                        if outcome.prepared.is_none() {
+                        if let Some(prepared) = outcome.prepared {
+                            // Volatile-only change bumped the revision. Keep the
+                            // already-prepared snapshot and reuse it after body
+                            // build/cache insertion (patching only the bounded
+                            // idempotency object) instead of re-serializing the
+                            // whole world a second time.
+                            precomputed = Some(prepared);
+                        } else {
                             let body = build(value, trial.revision, trial.world_time_ms)?;
                             self.persistence_stats.record_skipped_unchanged();
                             return Ok(IdempotentCommit {
@@ -777,8 +901,6 @@ impl AppState {
                                 world_time_ms: trial.world_time_ms,
                             });
                         }
-                        // Revision was bumped for volatile-only changes; the final
-                        // snapshot will be prepared again after caching the body.
                     }
                     Err(message) => {
                         self.mark_persistence_failed();
@@ -791,7 +913,7 @@ impl AppState {
             let revision = trial.revision;
             let world_time_ms = trial.world_time_ms;
             let body = build(value, revision, world_time_ms)?;
-            if let Some(key) = key {
+            let cache_inserted = if let Some(key) = key {
                 let map_key = IdempotencyState::map_key(profile_id, scope, key);
                 trial.idempotency.insert(
                     map_key,
@@ -806,19 +928,38 @@ impl AppState {
                         created_at_ms: now_ms(),
                     },
                 );
-            }
-            let prep = prepare_snapshot_off_executor(trial, last_revision, last_fingerprint).await;
-            let SnapshotPrepOutcome {
-                world: trial,
-                prepared,
-            } = match prep {
-                Ok(outcome) => outcome,
-                Err(message) => {
+                true
+            } else {
+                false
+            };
+            let prepared = if let Some(mut prepared) = precomputed {
+                if cache_inserted
+                    && let Err(message) =
+                        patch_idempotency_snapshot(&mut prepared, &trial.idempotency)
+                {
                     self.mark_persistence_failed();
                     self.persistence_stats
                         .record_failed_attempt(attempt_start.elapsed(), now_ms());
                     return Err(persistence_error(message));
                 }
+                Some(prepared)
+            } else {
+                let prep =
+                    prepare_snapshot_off_executor(trial, last_revision, last_fingerprint).await;
+                let SnapshotPrepOutcome {
+                    world: returned_world,
+                    prepared,
+                } = match prep {
+                    Ok(outcome) => outcome,
+                    Err(message) => {
+                        self.mark_persistence_failed();
+                        self.persistence_stats
+                            .record_failed_attempt(attempt_start.elapsed(), now_ms());
+                        return Err(persistence_error(message));
+                    }
+                };
+                trial = returned_world;
+                prepared
             };
             let Some(prepared) = prepared else {
                 self.persistence_stats.record_skipped_unchanged();
@@ -844,6 +985,12 @@ impl AppState {
                     .record_failure(attempt_start.elapsed(), now_ms());
                 return Err(persistence_error(err.to_string()));
             }
+            self.last_saved_revision
+                .store(prepared.revision, Ordering::SeqCst);
+            self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.mark_persistence_ok();
+            self.persistence_stats
+                .record_success(attempt_start.elapsed(), now_ms());
             let wait = Instant::now();
             let mut world_guard = self.world.lock().await;
             self.persistence_stats
@@ -853,12 +1000,6 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
             drop(world_guard);
-            self.last_saved_revision
-                .store(prepared.revision, Ordering::SeqCst);
-            *self.last_saved_fingerprint.lock().await = Some(prepared.fingerprint);
-            self.mark_persistence_ok();
-            self.persistence_stats
-                .record_success(attempt_start.elapsed(), now_ms());
             Ok(IdempotentCommit {
                 status,
                 body,
@@ -885,14 +1026,7 @@ impl AppState {
         &self,
         new_world: World,
     ) -> Pin<Box<dyn Future<Output = Result<u64, ApiError>> + Send + '_>> {
-        Box::pin(async move {
-            let result = self.replace_world_inner(new_world).await;
-            match &result {
-                Ok(_) => self.mark_persistence_ok(),
-                Err(_) => self.mark_persistence_failed(),
-            }
-            result
-        })
+        Box::pin(async move { self.replace_world_inner(new_world).await })
     }
 
     fn replace_world_inner(
@@ -909,6 +1043,7 @@ impl AppState {
                 match prepare_unconditional_snapshot_off_executor(new_world).await {
                     Ok(pair) => pair,
                     Err(message) => {
+                        self.mark_persistence_failed();
                         self.persistence_stats
                             .record_failed_attempt(attempt_start.elapsed(), now_ms());
                         return Err(persistence_error(message));
@@ -923,10 +1058,21 @@ impl AppState {
             self.persistence_stats
                 .record_store_save(store_start.elapsed());
             if let Err(err) = replace_result {
+                self.mark_persistence_failed();
                 self.persistence_stats
                     .record_failure(attempt_start.elapsed(), now_ms());
                 return Err(persistence_error(err.to_string()));
             }
+            // Readiness and bookkeeping are updated while `save_lock` is still
+            // held, so a concurrent mutation/tick/reset cannot invert the
+            // marker ordering. The world swap follows without holding the lock
+            // across store I/O.
+            self.last_saved_revision
+                .store(prepared.revision, Ordering::SeqCst);
+            self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.mark_persistence_ok();
+            self.persistence_stats
+                .record_success(attempt_start.elapsed(), now_ms());
             let wait = Instant::now();
             let mut world = self.world.lock().await;
             self.persistence_stats
@@ -936,11 +1082,6 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
             drop(world);
-            self.last_saved_revision
-                .store(prepared.revision, Ordering::SeqCst);
-            *self.last_saved_fingerprint.lock().await = Some(prepared.fingerprint);
-            self.persistence_stats
-                .record_success(attempt_start.elapsed(), now_ms());
             Ok(prepared.revision)
         })
     }

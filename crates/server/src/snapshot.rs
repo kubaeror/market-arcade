@@ -180,6 +180,37 @@ pub async fn prepare_snapshot_off_executor(
     .map_err(|err| format!("snapshot serialization task failed: {err}"))?
 }
 
+/// Updates an already-prepared snapshot payload with the current idempotency
+/// cache and re-fingerprints/re-counts the modified payload.
+///
+/// Used only on the rare idempotent-mutation volatile-only edge path: the
+/// first snapshot preparation already bumped the revision, then the cache
+/// entry (and response body) must be persisted in the same payload. Patching
+/// the bounded `idempotency` object avoids re-encoding the whole `World` a
+/// second time while producing the same JSON as a fresh full serialization.
+///
+/// # Errors
+///
+/// Returns a descriptive error when the cache cannot be serialized or the
+/// prepared snapshot payload is not a JSON object.
+pub fn patch_idempotency_snapshot(
+    prepared: &mut PreparedSnapshot,
+    idempotency: &engine::idempotency::IdempotencyState,
+) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    let cache = serde_json::to_value(idempotency).map_err(|err| err.to_string())?;
+    let Value::Object(map) = &mut prepared.snapshot.state else {
+        return Err("prepared snapshot payload is not a JSON object".to_string());
+    };
+    map.insert("idempotency".to_string(), cache);
+    let (fingerprint, serialized_bytes) =
+        snapshot_fingerprint_with_len(&prepared.snapshot.state).map_err(|err| err.to_string())?;
+    prepared.fingerprint = fingerprint;
+    prepared.serialized_bytes = serialized_bytes;
+    prepared.serialize_ms = prepared.serialize_ms.saturating_add(elapsed_ms(start));
+    Ok(())
+}
+
 /// Serializes a world unconditionally (operator reset) off the async executor.
 ///
 /// # Errors
@@ -386,7 +417,10 @@ impl PersistenceStats {
 mod tests {
     use serde_json::json;
 
-    use super::{snapshot_fingerprint, snapshot_fingerprint_with_len};
+    use super::{
+        PreparedSnapshot, patch_idempotency_snapshot, snapshot_fingerprint,
+        snapshot_fingerprint_with_len,
+    };
 
     #[test]
     fn streaming_fingerprint_matches_vec_fnv_and_byte_len() {
@@ -406,5 +440,43 @@ mod tests {
             snapshot_fingerprint_with_len(&value).expect("fingerprint + len"),
             (expected, u64::try_from(bytes.len()).unwrap())
         );
+    }
+
+    #[test]
+    fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
+        let mut idempotency = engine::idempotency::IdempotencyState::default();
+        idempotency.insert(
+            engine::idempotency::IdempotencyState::map_key("p_1", "scope", "key"),
+            engine::idempotency::IdempotencyEntry {
+                profile_id: "p_1".to_string(),
+                scope: "scope".to_string(),
+                request_hash: 42,
+                status: 200,
+                response: json!({"ok": true}),
+                revision: 5,
+                world_time_ms: 1234,
+                created_at_ms: 5678,
+            },
+        );
+        let base = json!({"revision": 5, "idempotency": {"entries": {}}});
+        let expected_value = json!({
+            "revision": 5,
+            "idempotency": serde_json::to_value(&idempotency).expect("idempotency value"),
+        });
+        let snapshot = persistence::StoredWorld::from_world_value(base, 1000).expect("snapshot");
+        let mut prepared = PreparedSnapshot {
+            revision: 5,
+            fingerprint: snapshot_fingerprint(&snapshot.state).expect("fingerprint"),
+            snapshot,
+            serialized_bytes: 0,
+            serialize_ms: 0,
+            bumped_revision: true,
+        };
+        patch_idempotency_snapshot(&mut prepared, &idempotency).expect("patch");
+        assert_eq!(prepared.snapshot.state, expected_value);
+        let (fingerprint, bytes) =
+            snapshot_fingerprint_with_len(&expected_value).expect("expected fingerprint");
+        assert_eq!(prepared.fingerprint, fingerprint);
+        assert_eq!(prepared.serialized_bytes, bytes);
     }
 }

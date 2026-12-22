@@ -18,7 +18,7 @@ const IDLE_INTERVAL: Duration = Duration::from_secs(1);
 /// persistence worker tasks.
 #[must_use]
 pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
-    state.start_tick_persist_worker();
+    let _ = state.start_tick_persist_worker();
     let ticker_state = state.clone();
     let ticker = tokio::spawn(async move {
         let mut interval = tokio::time::interval(TICK_INTERVAL);

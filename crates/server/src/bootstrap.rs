@@ -354,7 +354,7 @@ async fn bootstrap_inner(
         test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
-        last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
+        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(Some(fingerprint))),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         persistence_stats: Arc::new(PersistenceStats::default()),
         tick_persist_interval_ms: config
