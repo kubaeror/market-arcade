@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, Notify, broadcast, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
+use crate::observability::Observability;
 pub use crate::snapshot::snapshot_fingerprint;
 use crate::snapshot::{
     PersistenceStats, PersistenceStatsSnapshot, PreparedSnapshot, SnapshotPrepOutcome,
@@ -313,9 +314,9 @@ pub struct AppState {
     /// Legacy raw SSE broadcast channel of JSON event payloads.
     ///
     /// Kept for existing white-box tests/back-compat; production `/api/events`
-    /// and replay/resync use [`Self::event_hub`]. Metrics/observability (#10)
-    /// must report `event_hub.subscriber_count()` rather than
-    /// `events.receiver_count()` (the legacy channel is not subscribed by SSE).
+    /// and replay/resync use [`Self::event_hub`]. `/api/metrics` reports
+    /// `event_hub.subscriber_count()` rather than `events.receiver_count()`
+    /// (the legacy channel is not subscribed by SSE).
     pub events: broadcast::Sender<Value>,
     /// SSE hub with monotonic ids, bounded replay ring and lag resync.
     pub event_hub: Arc<SseHub>,
@@ -372,17 +373,17 @@ pub struct AppState {
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
+    /// Process observability: metrics counters, request-id/access-log state,
+    /// client-error rate limiter and process start time.
+    pub observability: Arc<Observability>,
 }
 
 impl AppState {
     /// Broadcasts an SSE event payload; ignored when no clients are connected.
     /// The hub assigns the epoch-qualified monotonic event id and retains the
     /// event for replay; the legacy raw channel is also fed for existing tests.
-    ///
-    /// Observability hook (metrics endpoint not yet merged): once available,
-    /// call `self.observability.metrics().record_broadcast();` at the top of
-    /// this method alongside `event_hub.publish(...)`.
     pub fn broadcast(&self, event: Value) {
+        self.observability.metrics().record_broadcast();
         self.event_hub.publish(event.clone());
         let _ = self.events.send(event);
     }

@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing::{info, warn};
-use tracing_subscriber::EnvFilter;
 
 use server::admin::{ResetOptions, ensure_data_dir, migrate_database, reset_database};
 use server::app::build_router;
@@ -62,15 +61,6 @@ struct ResetArgs {
     /// Confirmation token; must equal RESET.
     #[arg(long)]
     confirm: String,
-}
-
-/// Installs the tracing subscriber with `RUST_LOG`/env-filter configuration.
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .init();
 }
 
 /// Waits for SIGINT or SIGTERM so in-flight requests can drain.
@@ -217,7 +207,7 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => {
-            init_tracing();
+            server::trace::init_tracing();
             run_serve().await
         }
         Command::Migrate(args) => run_migrate(args).await,

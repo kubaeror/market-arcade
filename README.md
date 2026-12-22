@@ -326,6 +326,7 @@ production values (secrets) live in Coolify, never in git.
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
+| `LOG_FORMAT`     | api     | `human` (default) or `json` structured logs        |
 | `TICK_PERSIST_INTERVAL_MS` | api | Coalesced tick snapshot cadence in ms (default `1500`; positive integer, invalid/0 fails startup). Mutations/session/catch-up checkpoints and shutdown stay immediately durable |
 | `STARTUP_CATCHUP_MAX_TICKS` | api | Synchronous restart-recovery catch-up budget in ticks (default `32` = 160 game minutes; unsigned u64, invalid fails startup). Remaining recovery is deferred to the resumable background worker |
 | `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`); domain routing is Coolify-managed via `docker_compose_domains` for service `web` (`http://market.local`) |
