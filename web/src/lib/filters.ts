@@ -24,11 +24,14 @@ export interface MarketFilters {
   view: MarketView
   onlyDiscounted: boolean
   onlyWithOrders: boolean
+  onlyListed: boolean
   perPage: number
 }
 
 export const MARKET_SORTS: Array<{ value: MarketSort; label: string }> = [
   { value: 'best_price', label: 'Best prices' },
+  { value: 'below_steam', label: 'Below Steam' },
+  { value: 'price_to_steam_asc', label: '% of Steam price' },
   { value: 'biggest_discount', label: 'Biggest discount' },
   { value: 'biggest_spread', label: 'Biggest spread' },
   { value: 'newly_listed', label: 'Newly listed' },
@@ -53,6 +56,7 @@ export const DEFAULT_MARKET_FILTERS: MarketFilters = {
   view: 'grid',
   onlyDiscounted: false,
   onlyWithOrders: false,
+  onlyListed: false,
   perPage: 24,
 }
 
@@ -98,6 +102,7 @@ export function parseMarketFilters(input: string | URLSearchParams): MarketFilte
     view,
     onlyDiscounted: ['1', 'true'].includes(get('only_discounted')),
     onlyWithOrders: ['1', 'true'].includes(get('only_with_orders')),
+    onlyListed: ['1', 'true'].includes(get('only_listed')) || ['1', 'true'].includes(get('has_ask')),
     perPage: Number.isFinite(perPageRaw) && perPageRaw >= 1 ? Math.min(100, perPageRaw) : 24,
   }
 }
@@ -120,6 +125,7 @@ export function marketFiltersToSearch(filters: MarketFilters): URLSearchParams {
   if (filters.view !== DEFAULT_MARKET_FILTERS.view) params.set('view', filters.view)
   if (filters.onlyDiscounted) params.set('only_discounted', '1')
   if (filters.onlyWithOrders) params.set('only_with_orders', '1')
+  if (filters.onlyListed) params.set('only_listed', '1')
   if (filters.perPage !== DEFAULT_MARKET_FILTERS.perPage) params.set('per_page', String(filters.perPage))
   return params
 }
@@ -155,6 +161,7 @@ export function marketFiltersToApiParams(filters: MarketFilters): MarketItemsPar
   }
   if (filters.onlyDiscounted) params.only_discounted = true
   if (filters.onlyWithOrders) params.only_with_orders = true
+  if (filters.onlyListed) params.only_listed = true
   return params
 }
 
@@ -173,6 +180,7 @@ export function activeMarketFilterCount(filters: MarketFilters): number {
   if (filters.floatMaxMicro) count += 1
   if (filters.onlyDiscounted) count += 1
   if (filters.onlyWithOrders) count += 1
+  if (filters.onlyListed) count += 1
   return count
 }
 

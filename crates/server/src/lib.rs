@@ -21,6 +21,7 @@ pub mod hardening;
 pub mod http_cache;
 pub mod idempotency;
 pub mod media;
+pub mod observability;
 pub mod operator_auth;
 pub mod routes;
 pub mod session;

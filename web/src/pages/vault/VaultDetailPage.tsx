@@ -7,7 +7,7 @@ import type { VaultInstanceSummary } from '../../api/types'
 import { useVaultCart } from '../../context/vaultCart'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
-import { useVaultIntake, useVaultItemDetail } from '../../hooks/vaultQueries'
+import { useVaultIntake, useVaultItemDetail, useVaultItems } from '../../hooks/vaultQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
@@ -30,6 +30,7 @@ import { VaultPriceHistoryChart } from '../../components/vault/VaultPriceHistory
 import { VaultRecentTradesPanel } from '../../components/vault/VaultRecentTradesPanel'
 import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
 import { maxOrderableQty, variantLineFor } from '../../components/vault/vaultCardHelpers'
+import { VaultCard } from '../../components/vault/VaultCard'
 
 function instanceVariantLine(instance: VaultInstanceSummary): string {
   return [
@@ -358,6 +359,30 @@ export function VaultDetailPage() {
         </div>
       </div>
 
+      <SimilarVaultItems
+        sku={detail.sku}
+        category={detail.category}
+        collection={detail.collection}
+        watchedSet={new Set(watchlist.data?.items ?? [])}
+        watchPending={toggleWatch.isPending ? toggleWatch.variables?.sku : undefined}
+        onToggleWatch={onToggleWatch}
+        worldTimeMs={worldTimeMs}
+        onQuickBuy={(item) => {
+          if (maxOrderableQty(item) <= 0) {
+            return
+          }
+          setBuyTarget({
+            sku: item.sku,
+            qty: 1,
+            unitPriceCents: item.sale_cents,
+            name: item.name,
+            image: item.image,
+            rarityColor: item.rarity_color,
+            variantLine: variantLineFor(item),
+          })
+        }}
+      />
+
       <VaultBuyNowModal
         open={buyTarget != null}
         target={buyTarget}
@@ -376,5 +401,64 @@ export function VaultDetailPage() {
         worldTimeMs={worldTimeMs}
       />
     </div>
+  )
+}
+
+
+function SimilarVaultItems({
+  sku,
+  category,
+  collection,
+  watchedSet,
+  watchPending,
+  onToggleWatch,
+  worldTimeMs,
+  onQuickBuy,
+}: {
+  sku: string
+  category: string
+  collection: string | null
+  watchedSet: Set<string>
+  watchPending?: string
+  onToggleWatch: (sku: string, next: boolean) => void
+  worldTimeMs: number
+  onQuickBuy: (item: import('../../api/types').VaultItemSummary) => void
+}) {
+  const query = useVaultItems({
+    category,
+    collection: collection ?? undefined,
+    per_page: 9,
+    sort: 'discount',
+  })
+  const items = (query.data?.items ?? []).filter((item) => item.sku !== sku).slice(0, 6)
+  if (items.length === 0) {
+    return null
+  }
+  return (
+    <section aria-label="Similar items" className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[18px] font-bold tracking-tight text-white">Similar items</h2>
+        <Link
+          to={`/vault?category=${encodeURIComponent(category)}`}
+          className="text-[11px] font-semibold text-lavender hover:underline"
+        >
+          View all
+        </Link>
+      </div>
+      <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
+        {items.map((item) => (
+          <div key={item.sku} className="w-[168px] shrink-0 sm:w-[176px]">
+            <VaultCard
+              item={item}
+              watched={watchedSet.has(item.sku)}
+              watchPending={watchPending === item.sku}
+              onToggleWatch={onToggleWatch}
+              worldTimeMs={worldTimeMs}
+              onQuickBuy={onQuickBuy}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }

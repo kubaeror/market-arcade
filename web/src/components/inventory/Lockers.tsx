@@ -133,7 +133,7 @@ export function LockerSidebar({
       <div className="panel-surface p-3">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="micro-label flex items-center gap-1.5 text-text2">
-            <Lock className="size-3.5 text-lavender" aria-hidden /> Lockers
+            <Lock className="size-3.5 text-lavender" aria-hidden /> Storage
           </h2>
           <button
             type="button"
@@ -144,7 +144,7 @@ export function LockerSidebar({
           </button>
         </div>
         <p className="mb-2 text-[10px] leading-relaxed text-text3">
-          Lockers organize inventory — they never block selling, listing or crafting.
+          Storage lockers organize inventory with live counts and value — they never block selling, listing or crafting.
         </p>
         <ul className="space-y-1">
           <li>

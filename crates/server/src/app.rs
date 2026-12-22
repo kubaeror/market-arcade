@@ -23,9 +23,19 @@ pub fn build_router(state: AppState) -> Router {
         state.clone(),
         require_operator,
     ));
+    let client_errors = Router::new()
+        .route(
+            "/client-errors",
+            post(routes::client_errors::report_client_error),
+        )
+        .layer(DefaultBodyLimit::max(
+            routes::client_errors::CLIENT_ERROR_MAX_BODY_BYTES,
+        ));
+    let observability_state = state.clone();
     let mut api = Router::new()
         .route("/health", get(routes::health::health))
         .route("/ready", get(routes::health::ready))
+        .route("/metrics", get(routes::metrics::metrics))
         .route("/bootstrap", get(routes::world::bootstrap))
         .route(
             "/profiles",
@@ -79,6 +89,7 @@ pub fn build_router(state: AppState) -> Router {
         api = api.merge(routes::test_helpers::router());
     }
     let api = api
+        .merge(client_errors)
         .merge(operator)
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
@@ -88,6 +99,10 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api", api)
         .route("/images/{file}", get(crate::media::serve_image))
         .with_state(state)
+        .layer(middleware::from_fn_with_state(
+            observability_state,
+            crate::observability::observe_request,
+        ))
 }
 
 /// Serves `app` with `ConnectInfo<SocketAddr>` installed for every request.

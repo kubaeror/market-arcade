@@ -27,6 +27,22 @@ runbook, backup/restore tooling and a post-deploy smoke script are included
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
+- **VAULT730 Faza 2 (shared SkinCard + 1:1 storefront):** every Trade,
+  Market, VAULT730 and Inventory grid uses one CS.MONEY-style `SkinCard`
+  (`#282633` surface, 9px radius, 4:3 image, 2-line name, `ST / FN / float` or
+  `×N` variant line, stickers/lock badges, bold price + Below Steam badge,
+  quick actions). Market/Vault cards expose server preview fields
+  (`preview_float_micro`, `preview_wear`, `preview_edition`,
+  `preview_stickers`, `delivery_lock_ms`, `promo_purchase`) plus
+  `only_listed`/`has_ask`, `below_steam`, `promo` and `price_to_steam_asc`
+  filters/sorts; Inventory adds Storage lockers, new-category chips
+  (charms/agents/music kits/pins/patches/graffiti), wear/edition/float filters
+  and the `promo_purchase` marker. Market/Vault detail pages lead with the
+  large image/price/variant/preview hero, chart and similar-items row and move
+  order book/ticket/trades/stats into tabs below. Landing, Vault, Market and
+  Inventory heroes keep a purple base with campaign accents restricted to
+  badges/chips/glows; `GET /api/vault/deals` adds Knives below $X, Sticker Boom,
+  Cases & Capsules, Best Deals and Under $5 rows.
 - **VAULT730 Trade+:** CS.MONEY-style `/trade` workspace with server-priced
   "What you can get / Trade up to" suggestions, item inspect modal (float bar,
   patterns/phases, applied sticker values, pedigree, mini price chart,
@@ -326,6 +342,7 @@ production values (secrets) live in Coolify, never in git.
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
+| `LOG_FORMAT`     | api     | `human` (default) or `json` structured logs        |
 | `TICK_PERSIST_INTERVAL_MS` | api | Coalesced tick snapshot cadence in ms (default `1500`; positive integer, invalid/0 fails startup). Mutations/session/catch-up checkpoints and shutdown stay immediately durable |
 | `STARTUP_CATCHUP_MAX_TICKS` | api | Synchronous restart-recovery catch-up budget in ticks (default `32` = 160 game minutes; unsigned u64, invalid fails startup). Remaining recovery is deferred to the resumable background worker |
 | `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`); domain routing is Coolify-managed via `docker_compose_domains` for service `web` (`http://market.local`) |

@@ -14,7 +14,6 @@ export interface HeroSlideCopy {
   ctaLabel: string
   ctaLink: string
   accent?: string
-  gradient?: string
   items?: CampaignItemView[]
 }
 
@@ -66,8 +65,7 @@ export function landingFallbackSlides(dealSections: DealSectionView[]): HeroSlid
         'Shop limited-stock promos from the house storefront and sell skins back for Vault Balance whenever intake is open.',
       ctaLabel: 'Shop VAULT730',
       ctaLink: '/vault?promo_only=true&sort=discount',
-      accent: '#26ff85',
-      gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
+      accent: '#ccd2ff',
       items,
     },
   ]
@@ -96,8 +94,7 @@ export function vaultFallbackSlides(dealSections: DealSectionView[]): HeroSlideC
       badge: 'INSTANT SELL',
       ctaLabel: 'Open inventory',
       ctaLink: '/inventory',
-      accent: '#26ff85',
-      gradient: 'linear-gradient(115deg,#1d1330 0%,#4a2bd0 55%,#806cf5 100%)',
+      accent: '#ccd2ff',
       items,
     },
   ]

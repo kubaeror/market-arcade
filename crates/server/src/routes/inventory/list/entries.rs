@@ -131,6 +131,7 @@ pub(super) fn build_entries(
             container_keys_owned: None,
             container_opens_available: None,
             container_ev_per_open_cents: None,
+            promo_purchase: item.promo_purchase,
         });
     }
     for stack in &snapshot.stacks {
@@ -223,6 +224,7 @@ pub(super) fn build_entries(
             container_keys_owned: keys_owned,
             container_opens_available: opens_available,
             container_ev_per_open_cents: ev,
+            promo_purchase: stack.promo_purchase,
         });
     }
     (entries, snapshot.lockers, main_locker_id)
@@ -247,6 +249,27 @@ pub(super) fn matches_filter(
         && entry.collection.as_deref() != Some(collection.as_str())
     {
         return false;
+    }
+    if let Some(wear) = &query.wear
+        && entry.wear.as_deref() != Some(wear.as_str())
+    {
+        return false;
+    }
+    if let Some(edition) = &query.edition
+        && entry.edition.as_deref() != Some(edition.as_str())
+    {
+        return false;
+    }
+    if query.float_min.is_some() || query.float_max.is_some() {
+        let Some(float) = entry.float_micro else {
+            return false;
+        };
+        if query.float_min.is_some_and(|min| float < min) {
+            return false;
+        }
+        if query.float_max.is_some_and(|max| float > max) {
+            return false;
+        }
     }
     if let Some(locker) = &query.locker {
         let wanted = if locker == "main" {

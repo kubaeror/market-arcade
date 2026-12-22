@@ -10,7 +10,7 @@ import { Countdown } from '../ui/Countdown'
 import { CampaignBoomBadges } from '../storefront/CampaignBoomBadges'
 
 /** Market pulse / active macro strip shown at the top of the catalog and detail pages (§13.5). */
-export function MarketPulseBar() {
+export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) {
   const { data: status } = useWorldStatus()
   const worldTime = useWorldClock(
     status?.world_time_ms,
@@ -29,6 +29,48 @@ export function MarketPulseBar() {
   const macroIds = status.macro_state?.active_macro_ids ?? []
   const index = status.index_summary
   const change = index.change_24h_bps
+  if (compact) {
+    return (
+      <div
+        data-testid="market-pulse-compact"
+        className="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-line bg-surface/60 px-3 py-1.5 text-[11px]"
+      >
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-text2">
+          <Activity className="size-3.5 text-lavender" aria-hidden />
+          V730 <span className="num text-text">{formatIndexMicros(index.index_value_micros)}</span>
+          <span className={change >= 0 ? 'num text-profit' : 'num text-loss'}>
+            {formatPercentBps(change, { signed: true })}
+          </span>
+        </span>
+        <Badge
+          tone={
+            status.regime === 'crash' || status.regime === 'fear'
+              ? 'loss'
+              : status.regime === 'euphoria'
+                ? 'lavender'
+                : 'profit'
+          }
+          className="px-1.5 py-0 text-[9px]"
+        >
+          <Gauge className="size-2.5" aria-hidden /> {humanizeKey(status.regime)}
+        </Badge>
+        {events.slice(0, 2).map((event) => (
+          <span
+            key={event.id}
+            className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-full border border-purple/35 bg-purple/10 px-2 py-0.5 text-[10px] text-lavender"
+            title={event.summary || event.description}
+          >
+            <Flame className="size-2.5 shrink-0" aria-hidden />
+            <span className="truncate">{event.name}</span>
+          </span>
+        ))}
+        <CampaignBoomBadges status={status} maxBooms={1} />
+        <Link to="/news" className="ml-auto inline-flex shrink-0 items-center gap-1 text-lavender-dim hover:underline">
+          Newsroom <ArrowRight className="size-3" aria-hidden />
+        </Link>
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col gap-2 rounded-card border border-line bg-surface/70 px-3 py-2 lg:flex-row lg:items-center">
       <div className="flex shrink-0 items-center gap-2">

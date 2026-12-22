@@ -20,6 +20,7 @@ use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
 use crate::hardening::{HardeningConfig, HardeningState};
+use crate::observability::Observability;
 use crate::snapshot::PersistenceStats;
 use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{
@@ -423,6 +424,7 @@ async fn bootstrap_inner(
     let sse_replay_events = replay_events_from_env();
     info!(sse_replay_events, "configured SSE replay buffer");
     let event_hub = Arc::new(SseHub::new(sse_replay_events));
+    let observability = Arc::new(Observability::new(now));
     let state = AppState {
         store,
         writer_guard,
@@ -455,6 +457,7 @@ async fn bootstrap_inner(
         catchup_task: Arc::new(Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),
+        observability,
     };
     if restart_pending {
         let handle = crate::clock::spawn_recovery_catchup_task(state.clone());

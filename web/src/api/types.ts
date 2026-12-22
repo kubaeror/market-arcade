@@ -17,6 +17,8 @@ export type MarketSort =
   | 'biggest_spread'
   | 'newly_listed'
   | 'top_volume'
+  | 'below_steam'
+  | 'price_to_steam_asc'
 
 export interface Avatar {
   initials: string
@@ -633,6 +635,12 @@ export interface MarketItemSummary {
   sparkline: number[]
   discount_vs_reference_bps: number | null
   demand: DemandSignal | null
+  preview_float_micro?: number | null
+  preview_wear?: string | null
+  preview_edition?: string | null
+  preview_stickers?: StickerPreview[]
+  delivery_lock_ms?: number
+  promo_purchase?: boolean
 }
 
 export interface MarketItemsResponse {
@@ -1155,6 +1163,7 @@ export interface InventoryItem {
   container_keys_owned?: number | null
   container_opens_available?: number | null
   container_ev_per_open_cents?: number | null
+  promo_purchase?: boolean
 }
 
 export interface InventoryLockerSummary {
@@ -1579,6 +1588,9 @@ export type VaultSort =
   | 'demand'
   | 'stock'
   | 'buyback'
+  | 'promo'
+  | 'below_steam'
+  | 'price_to_steam_asc'
 
 export interface PromoView {
   id: string
@@ -1738,6 +1750,12 @@ export interface VaultItemSummary {
   demand_label: string
   promo: PromoView | null
   discount_vs_reference_bps: number
+  preview_float_micro?: number | null
+  preview_wear?: string | null
+  preview_edition?: string | null
+  preview_stickers?: StickerPreview[]
+  delivery_lock_ms?: number
+  promo_purchase?: boolean
 }
 
 export interface VaultItemsResponse {

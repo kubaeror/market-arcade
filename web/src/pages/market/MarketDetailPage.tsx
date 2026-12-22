@@ -1,6 +1,7 @@
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ChevronRight,
   History,
   ListOrdered,
@@ -11,13 +12,19 @@ import {
 import { errorMessage, isApiError } from '../../api/client'
 import {
   useMarketDetail,
+  useMarketItems,
   useToggleWatchlist,
   useWatchlist,
 } from '../../hooks/queries'
 import { useBasket } from '../../context/basket'
 import { cn } from '../../lib/cn'
-import { editionLabel } from '../../lib/catalogFacets'
-import { formatDiscountBps, formatPercentBps, formatUsd } from '../../lib/format'
+import { editionLabel, wearLabel } from '../../lib/catalogFacets'
+import {
+  formatDiscountBps,
+  formatFloatMicro,
+  formatPercentBps,
+  formatUsd,
+} from '../../lib/format'
 import { Badge, RarityPill } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { buttonClasses } from '../../components/ui/buttonClasses'
@@ -27,10 +34,11 @@ import { RarityBar } from '../../components/ui/RarityBar'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { Sparkline } from '../../components/ui/Sparkline'
+import { Tabs } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/ToastContext'
 import { ChangeBadge } from '../../components/ui/Usd'
+import { MarketCard } from '../../components/market/MarketCard'
 import { MarketChartPanel } from '../../components/market/MarketChartPanel'
-import { MarketPulseBar } from '../../components/market/MarketPulseBar'
 import {
   ConsensusWidget,
   DemandWidget,
@@ -44,7 +52,9 @@ import { PriceAlertControl } from '../../components/market/PriceAlertControl'
 import { PriceFlash } from '../../components/ui/PriceFlash'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
 import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+
+type DetailTab = 'ticket' | 'book' | 'trades' | 'stats'
 
 export function MarketDetailPage() {
   const { sku } = useParams<{ sku: string }>()
@@ -55,6 +65,21 @@ export function MarketDetailPage() {
   const basket = useBasket()
   const toast = useToast()
   const [ordersOpen, setOrdersOpen] = useState(false)
+  const [tab, setTab] = useState<DetailTab>('ticket')
+  const advancedSectionRef = useRef<HTMLElement | null>(null)
+
+  const openOrderTicket = () => {
+    setTab('ticket')
+    window.requestAnimationFrame(() => {
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      advancedSectionRef.current?.scrollIntoView?.({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'start',
+      })
+    })
+  }
 
   const ticketParam = searchParams.get('ticket')
   const initialTicketMode: TicketMode | undefined =
@@ -82,7 +107,6 @@ export function MarketDetailPage() {
         </div>
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="space-y-4">
-            <Panel title="Loading stats"><SkeletonRows rows={4} /></Panel>
             <Panel title="Loading chart"><Skeleton className="h-[280px] w-full" /></Panel>
           </div>
           <Panel title="Order ticket"><SkeletonRows rows={8} /></Panel>
@@ -122,6 +146,10 @@ export function MarketDetailPage() {
   const currentVariantSku = detail.variants.find((variant) => variant.sku === detail.sku)?.sku ?? detail.sku
   const reference = detail.stats?.reference_price_cents ?? detail.reference_price_cents
   const liveAsk = bestAsk ?? reference
+  const previewWear = detail.preview_wear ?? detail.wear
+  const previewEdition = detail.preview_edition ?? detail.edition
+  const previewFloat = detail.preview_float_micro ?? null
+  const previewStickers = detail.preview_stickers ?? []
 
   const handleToggleWatch = (targetSku: string, next: boolean) => {
     if (toggleWatch.isPending) {
@@ -185,15 +213,13 @@ export function MarketDetailPage() {
         <span className="max-w-[260px] truncate text-text2">{detail.name}</span>
       </nav>
 
-      <MarketPulseBar />
-
       <section
         className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card"
         style={{
           background: `radial-gradient(70% 110% at 8% 0%, ${detail.rarity_color}1c 0%, transparent 55%), #282633`,
         }}
       >
-        <div className="relative grid gap-4 p-4 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)] md:p-5">
+        <div className="relative grid gap-5 p-4 md:grid-cols-[minmax(300px,420px)_minmax(0,1fr)] md:p-6">
           <div
             className="relative flex aspect-square items-center justify-center overflow-hidden rounded-card border border-line"
             style={{
@@ -232,6 +258,7 @@ export function MarketDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <RarityPill label={detail.rarity_name} color={detail.rarity_color} />
               <Badge tone="neutral">{detail.category_name}</Badge>
+              {detail.collection_name && <Badge tone="outline">{detail.collection_name}</Badge>}
               {detail.provenance_eligible && <Badge tone="lavender">Pedigree eligible</Badge>}
               {detail.demand && (
                 <Badge
@@ -248,46 +275,43 @@ export function MarketDetailPage() {
               )}
             </div>
 
-            <h1 className="mt-2 text-[22px] leading-tight font-bold tracking-tight text-white md:text-[28px]">
+            <h1 className="mt-2 text-[24px] leading-tight font-bold tracking-tight text-white md:text-[32px]">
               {detail.name}
             </h1>
             {variantLine && <p className="mt-1 text-xs text-text2">{variantLine}</p>}
 
-            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-              <DetailStat label={bestAsk != null ? 'Best ask' : 'Reference · no asks'}>
-                <PriceFlash valueCents={liveAsk} className="text-lg font-bold text-white">
-                  {formatUsd(liveAsk)}
-                </PriceFlash>
-              </DetailStat>
-              <DetailStat label="Steam ref (simulated)">
-                <span className="text-text2 line-through decoration-text3/60">
+            <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-2">
+              <div>
+                <p className="text-[10px] tracking-wide text-text3 uppercase">
+                  {bestAsk != null ? 'Buy now · best ask' : 'Reference · no live ask'}
+                </p>
+                <p className="num text-[32px] leading-none font-extrabold tracking-tight text-white">
+                  <PriceFlash valueCents={liveAsk}>{formatUsd(liveAsk)}</PriceFlash>
+                </p>
+              </div>
+              <div className="pb-0.5">
+                <p className="text-[10px] tracking-wide text-text3 uppercase">Steam reference</p>
+                <p className="num text-sm text-text2 line-through decoration-text3/60">
                   {formatUsd(reference)}
+                </p>
+              </div>
+              {detail.discount_vs_reference_bps != null && (
+                <span
+                  className={cn(
+                    'num mb-0.5 rounded-md px-2 py-1 text-xs font-bold',
+                    detail.discount_vs_reference_bps > 0
+                      ? 'bg-mint/15 text-mint'
+                      : 'bg-warn/15 text-warn',
+                  )}
+                >
+                  {detail.discount_vs_reference_bps > 0 ? 'Below Steam' : 'Over Steam'}{' '}
+                  {formatPercentBps(detail.discount_vs_reference_bps, { signed: true })}
                 </span>
-              </DetailStat>
-              <DetailStat label="FVM">
-                <PriceFlash valueCents={detail.fvm_cents} className="text-lavender-dim">
-                  {formatUsd(detail.fvm_cents)}
-                </PriceFlash>
-              </DetailStat>
-              <DetailStat label="24h change">
-                <ChangeBadge bps={detail.change_24h_bps} />
-              </DetailStat>
-              {detail.discount_vs_reference_bps != null && bestAsk != null && (
-                <DetailStat label="vs Steam">
-                  <span
-                    className={cn(
-                      detail.discount_vs_reference_bps >= 0 ? 'text-mint' : 'text-warn',
-                    )}
-                  >
-                    {formatPercentBps(detail.discount_vs_reference_bps, { signed: true })}
-                  </span>
-                </DetailStat>
               )}
+              <span className="mb-0.5">
+                <ChangeBadge bps={detail.change_24h_bps} />
+              </span>
             </div>
-
-            {detail.description && (
-              <p className="mt-3 max-w-3xl text-xs leading-relaxed text-text2">{detail.description}</p>
-            )}
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <Button
@@ -298,14 +322,12 @@ export function MarketDetailPage() {
               >
                 Add to basket
               </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={() => setOrdersOpen(true)}
-                leftIcon={<ListOrdered className="size-4" />}
+              <Link
+                to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
+                className={buttonClasses('secondary', 'md')}
               >
-                My orders
-              </Button>
+                <ArrowLeftRight className="size-4" aria-hidden /> Trade
+              </Link>
               <WatchlistButton
                 sku={detail.sku}
                 watched={watched}
@@ -319,11 +341,58 @@ export function MarketDetailPage() {
                 to={`/tape?sku=${encodeURIComponent(detail.sku)}`}
                 className={buttonClasses('ghost', 'md')}
               >
-                <History className="size-4" aria-hidden /> View tape / replay
+                <History className="size-4" aria-hidden /> View tape
               </Link>
             </div>
 
-            <div className="mt-4 border-t border-line pt-3">
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <DetailStat label="Wear">
+                <span className="text-text">
+                  {previewWear ? wearLabel(previewWear) ?? previewWear.toUpperCase() : '—'}
+                </span>
+              </DetailStat>
+              <DetailStat label="Edition">
+                <span className="text-text">
+                  {previewEdition ? editionLabel(previewEdition) ?? previewEdition : '—'}
+                </span>
+              </DetailStat>
+              <DetailStat label="Float">
+                <span className="text-text">
+                  {previewFloat != null ? formatFloatMicro(previewFloat) : 'Range'}
+                </span>
+              </DetailStat>
+              <DetailStat label="Stickers">
+                <span className="text-text">{previewStickers.length}/4</span>
+              </DetailStat>
+            </div>
+
+            {previewStickers.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {previewStickers.map((sticker) => (
+                  <span
+                    key={`${sticker.slot}:${sticker.sticker_sku}`}
+                    title={sticker.name}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5 text-[10px] text-text2"
+                  >
+                    {sticker.image ? (
+                      <img
+                        src={`/images/${encodeURIComponent(sticker.image)}`}
+                        alt=""
+                        loading="lazy"
+                        className="size-4 object-contain"
+                      />
+                    ) : null}
+                    <span className="max-w-[160px] truncate">{sticker.name}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {detail.description && (
+              <p className="mt-3 max-w-3xl text-xs leading-relaxed text-text2">{detail.description}</p>
+            )}
+
+            <div className="mt-3 border-t border-line pt-3">
               <MarketBadges item={detail} />
             </div>
           </div>
@@ -335,12 +404,17 @@ export function MarketDetailPage() {
               <span className="micro-label text-text3">
                 Variants · {detail.variants.length} sibling SKUs
               </span>
-              <span className="text-[10px] text-text3">Switch without losing your place</span>
+              <span className="text-[10px] text-text3">Switch wear/edition without losing your place</span>
             </div>
             <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
               {detail.variants.map((variant) => {
                 const active = variant.sku === currentVariantSku
-                const label = [variant.wear, variant.edition && variant.edition !== 'normal' ? variant.edition : null]
+                const label = [
+                  variant.wear ? variant.wear.toUpperCase() : null,
+                  variant.edition && variant.edition !== 'normal'
+                    ? editionLabel(variant.edition)
+                    : null,
+                ]
                   .filter(Boolean)
                   .join(' · ')
                 const price = variant.best_ask_cents ?? variant.reference_price_cents
@@ -350,16 +424,14 @@ export function MarketDetailPage() {
                     to={`/market/${encodeURIComponent(variant.sku)}`}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex shrink-0 items-center gap-2 rounded-control border px-2.5 py-1.5 text-[11px] transition-colors',
+                      'flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1.5 text-[11px] transition-colors',
                       active
                         ? 'border-purple/55 bg-purple/15 text-lavender'
                         : 'border-line bg-surface/60 text-text2 hover:border-line-strong hover:text-text',
                     )}
                     title={variant.name}
                   >
-                    <span className="font-medium capitalize">
-                      {label || 'Variant'}
-                    </span>
+                    <span className="font-medium">{label || 'Variant'}</span>
                     {variant.best_ask_cents == null && (
                       <span className="text-[9px] text-text3">no ask</span>
                     )}
@@ -374,37 +446,179 @@ export function MarketDetailPage() {
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-4">
-          <PriceStatsPanel item={detail} />
-
-          {(detail.demand != null || detail.consensus != null) && (
-            <div className="grid gap-4 md:grid-cols-2">
-              {detail.demand != null && <DemandWidget demand={detail.demand} />}
-              {detail.consensus != null && <ConsensusWidget consensus={detail.consensus} />}
-            </div>
-          )}
-
           <MarketChartPanel sku={detail.sku} referencePriceCents={reference} />
-
-          <OrderBookPanel sku={detail.sku} />
-
-          <RecentTradesPanel sku={detail.sku} trades={detail.recent_trades} />
+          <SimilarItems
+            detail={detail}
+            watchedSet={new Set(watchlist.data?.items ?? [])}
+            watchPending={toggleWatch.isPending ? toggleWatch.variables?.sku : undefined}
+            onToggleWatch={handleToggleWatch}
+          />
         </div>
 
-        <div className="min-w-0 lg:sticky lg:top-[112px]">
-          <OrderTicket
-            key={detail.sku}
-            initialMode={initialTicketMode}
-            initialSide={initialTicketSide}
-            item={detail}
-            bestBidCents={bestBid}
-            bestAskCents={bestAsk}
-            lastCents={detail.last_price_cents}
-          />
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-[112px]">
+          <Panel
+            title="Order summary"
+            subtitle="Instant buy or manage resting orders"
+            tone="brand"
+            bodyClassName="space-y-3 p-3.5"
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <DetailStat label="Best ask">
+                {bestAsk != null ? (
+                  <PriceFlash valueCents={bestAsk}>{formatUsd(bestAsk)}</PriceFlash>
+                ) : (
+                  '—'
+                )}
+              </DetailStat>
+              <DetailStat label="Best bid">
+                {bestBid != null ? formatUsd(bestBid) : '—'}
+              </DetailStat>
+              <DetailStat label="FVM">
+                <PriceFlash valueCents={detail.fvm_cents}>
+                  {formatUsd(detail.fvm_cents)}
+                </PriceFlash>
+              </DetailStat>
+              <DetailStat label="Spread">
+                {detail.spread_bps != null
+                  ? formatPercentBps(detail.spread_bps, { signed: false, decimals: 1 })
+                  : '—'}
+              </DetailStat>
+            </div>
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              onClick={addToBasket}
+              leftIcon={<ShoppingBasket className="size-4" />}
+            >
+              {bestAsk != null ? `Buy · ${formatUsd(bestAsk)}` : 'Add limit buy to basket'}
+            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={() => setOrdersOpen(true)}
+                leftIcon={<ListOrdered className="size-3.5" />}
+              >
+                My orders
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={openOrderTicket}
+              >
+                Order ticket
+              </Button>
+            </div>
+          </Panel>
         </div>
       </div>
 
+      <section
+        ref={advancedSectionRef}
+        id="market-advanced"
+        aria-label="Advanced market data"
+        className="scroll-mt-24 rounded-panel border border-line bg-surface/70 p-3 shadow-card md:p-4"
+      >
+        <Tabs
+          ariaLabel="Advanced order book and ticket"
+          variant="pills"
+          value={tab}
+          onChange={(value) => setTab(value as DetailTab)}
+          items={[
+            { id: 'ticket', label: 'Order ticket' },
+            { id: 'book', label: 'Order book' },
+            { id: 'trades', label: 'Recent trades' },
+            { id: 'stats', label: 'Stats & demand' },
+          ]}
+        />
+        <div className="mt-3 min-w-0" role="tabpanel">
+          {tab === 'ticket' && (
+            <div className="max-w-xl">
+              <OrderTicket
+                key={detail.sku}
+                initialMode={initialTicketMode}
+                initialSide={initialTicketSide}
+                item={detail}
+                bestBidCents={bestBid}
+                bestAskCents={bestAsk}
+                lastCents={detail.last_price_cents}
+              />
+            </div>
+          )}
+          {tab === 'book' && <OrderBookPanel sku={detail.sku} />}
+          {tab === 'trades' && (
+            <RecentTradesPanel sku={detail.sku} trades={detail.recent_trades} />
+          )}
+          {tab === 'stats' && (
+            <div className="space-y-4">
+              <PriceStatsPanel item={detail} />
+              {(detail.demand != null || detail.consensus != null) && (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {detail.demand != null && <DemandWidget demand={detail.demand} />}
+                  {detail.consensus != null && <ConsensusWidget consensus={detail.consensus} />}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
       <MyOrdersDrawer open={ordersOpen} onClose={() => setOrdersOpen(false)} />
     </div>
+  )
+}
+
+function SimilarItems({
+  detail,
+  watchedSet,
+  watchPending,
+  onToggleWatch,
+}: {
+  detail: NonNullable<ReturnType<typeof useMarketDetail>['data']>
+  watchedSet: Set<string>
+  watchPending?: string
+  onToggleWatch: (sku: string, next: boolean) => void
+}) {
+  const query = useMarketItems(
+    {
+      category: detail.category,
+      collection: detail.collection ?? undefined,
+      per_page: 9,
+      sort: 'biggest_discount',
+    },
+    true,
+  )
+  const items = (query.data?.items ?? []).filter((item) => item.sku !== detail.sku).slice(0, 6)
+  if (items.length === 0) {
+    return null
+  }
+  return (
+    <section aria-label="Similar items" className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[18px] font-bold tracking-tight text-white">Similar items</h2>
+        <Link
+          to={`/market?category=${encodeURIComponent(detail.category)}`}
+          className="text-[11px] font-semibold text-lavender hover:underline"
+        >
+          View all
+        </Link>
+      </div>
+      <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
+        {items.map((item) => (
+          <div key={item.sku} className="w-[168px] shrink-0 sm:w-[176px]">
+            <MarketCard
+              item={item}
+              watched={watchedSet.has(item.sku)}
+              watchPending={watchPending === item.sku}
+              onToggleWatch={onToggleWatch}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }
 

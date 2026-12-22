@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 
+import { reportClientError } from '../lib/clientErrors'
 import { Button } from './ui/Button'
 
 interface Props {
@@ -28,8 +29,9 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, message }
   }
 
-  componentDidCatch(_error: unknown, _info: ErrorInfo): void {
-    // Intentionally silent: the recovery UI is rendered below.
+  componentDidCatch(error: unknown, info: ErrorInfo): void {
+    // Sanitized, opt-out client error report (see lib/clientErrors).
+    void reportClientError(error, info.componentStack)
   }
 
   render() {

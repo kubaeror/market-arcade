@@ -11,11 +11,11 @@
 //! revision/status so the client invalidates all cached data instead of
 //! silently missing updates.
 //!
-//! Observability hooks (metrics endpoint not yet exposed): the hub tracks
-//! `connections_total`, `resyncs_total`, `replayed_events_total` and
-//! `subscriber_count`, and broadcasts will also hook into world metrics once
-//! that endpoint is available. Hardening subscriber permits are held for the
-//! stream lifetime, so the subscriber cap and replay ring are independent knobs.
+//! Observability: the hub tracks `connections_total`, `resyncs_total`,
+//! `replayed_events_total` and `subscriber_count`, exposed through
+//! `GET /api/metrics`; `AppState::broadcast` also counts emitted broadcasts.
+//! Hardening subscriber permits are held for the stream lifetime, so the
+//! subscriber cap and replay ring are independent knobs.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -210,8 +210,8 @@ impl SseHub {
     /// Number of live broadcast receivers, i.e. active SSE stream subscribers
     /// (also includes short-lived receivers created while building a plan).
     ///
-    /// Metrics/observability (#10) should report this instead of the legacy
-    /// raw `state.events.receiver_count()` channel.
+    /// `GET /api/metrics` reports this instead of the legacy raw
+    /// `state.events.receiver_count()` channel.
     #[must_use]
     pub fn subscriber_count(&self) -> usize {
         self.lock_inner().sender.receiver_count()

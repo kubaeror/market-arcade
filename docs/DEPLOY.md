@@ -203,8 +203,9 @@ values; only `.env.example` is tracked).
 | `WEB_DOMAIN` | no (legacy) | `market.local` | Unused by the compose file with Coolify-managed labels; domain is set via `docker_compose_domains` for `web` (see step 4) |
 | `TRAEFIK_ENTRYPOINT` | no (legacy) | `http` | Unused with Coolify-managed labels; Coolify chooses the router entrypoint from the per-service domain URL |
 | `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (web attaches to this network; must match the host's Coolify proxy network) |
+| `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — access logs omit query strings, cookies, auth headers, bodies and voucher codes; operator code paths are normalized/redacted and `debug` request spans redact the operator revoke voucher code to `<redacted>` but log URIs, so do not enable `debug` on shared logs). Validated as a tracing env-filter directive at startup |
+| `LOG_FORMAT` | no | `human` | API log format: `human` (default) or `json` (newline-delimited structured JSON with request/span fields such as `request_id`, `method`, `path`, `status`, `latency_ms`). Unknown values fall back to `human` |
 | `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
-| `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only JSONB write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
 | `STARTUP_CATCHUP_MAX_TICKS` | no | `32` | Maximum restart-recovery catch-up ticks applied synchronously during bootstrap before remaining progress is deferred to the background catch-up worker (unsigned 64-bit integer; empty/unset uses the engine default 32 ticks = 160 game minutes). Deferred progress persists revision-neutrally and resumes across restarts; `0` defers all recovery ticks |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
@@ -449,7 +450,97 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
 
 4. **Logs:** Coolify Logs for `api`, `db`, `web` show no startup/panic
    errors. API startup logs the data counts and listening address; image
-   builds show `cargo build --release` + `npm run build`.
+   builds show `cargo build --release` + `npm run build`. Each API request
+   emits an `INFO` access line with `request_id`, `method`, normalized
+   `path`, `status` and `latency_ms` (see Observability below).
+
+## Observability
+
+### Structured logs, request IDs and redaction
+
+- Set `LOG_FORMAT=json` in Coolify (or `.env` for local compose) for
+  newline-delimited JSON logs; the default `human` format is unchanged.
+  `RUST_LOG` still controls the filter (`info` recommended).
+- Every response includes an `x-request-id` header. A client-supplied value
+  is accepted only when it is 1–64 bytes of `[A-Za-z0-9._-]`; missing or
+  invalid values are replaced with a generated id. The id is attached to the
+  request span (`request_id=...`) and the access log.
+- Access logs at `INFO` contain `request_id`, `method`, normalized route
+  template (for example `/api/items/{instance_id}/pedigree`,
+  `/api/operator/codes/{code}/revoke`), `status` and `latency_ms`. Unmatched
+  paths are sanitized/redacted (segments after `codes` become `<redacted>`
+  and length is bounded). Query strings, cookies, `Authorization` headers,
+  request/response bodies and operator keys are never logged. Voucher codes
+  are redacted in both route templates and unmatched code paths.
+- `LOG_FORMAT=json` and `human` share the same fields; JSON is useful for
+  shipping `api` logs to a collector or alerting on structured fields.
+
+### Metrics endpoint (`GET /api/metrics`)
+
+Public read-only JSON on the private LAN (same exposure model as
+`/api/health`), `Content-Type: application/json`, no auth. Counters are
+process-local and reset on restart; schema and field semantics are documented
+in [`docs/API.md`](API.md#observability). It exposes only bounded counters and
+world scalars (revision, `world_time_ms`, ticks, active session/speed/catch-up,
+profiles/booms/campaigns/promos/bots counts; persistence timings/counts;
+HTTP counters/latency; SSE subscribers/events; client error counters) — never
+profile names/ids, cookies or secrets.
+
+```sh
+curl -fsS http://market.local/api/metrics | jq .
+curl -fsS http://market.local/api/metrics | jq '.persistence, .http, .world'
+```
+
+Suggested alert hooks (no bundled alert manager; scrape via
+Coolify/curl/log collector or add an external Prometheus-format shim later):
+
+- **Persistence failures:** `persistence.save_failure_total` (or
+  `persistence.save_failed`) increases, `persistence.last_save_failure_ms`
+  becomes newer than `last_save_success_ms`, or
+  `persistence.tick_persist_coalesced` grows while `tick_persist_flushes`
+  stalls; API logs also show `persist failed` / 500s.
+- **Database/readiness:** `/api/health` reports `database: "unavailable"`;
+  alert on `/api/ready` returning `503` (persistence failures, catch-up worker
+  failure, writer-lock loss or stopped writer probe) and keep the persistence
+  counters above as a complementary signal.
+- **Error spikes / latency:** watch deltas of `http.responses_5xx_total`,
+  `http.responses_4xx_total`, `http.latency_ms_max` and `http.latency_ms_sum`
+  relative to `http.requests_total`.
+- **Catch-up stalls:** `world.active_session` true with
+  `world.catching_up` true for an extended period, or `world.world_time_ms`
+  not advancing while a session is active; check API logs for catch-up
+  persist/worker errors.
+- **World lock contention:** high `persistence.world_lock_wait_ms_max` /
+  `persistence.max_world_lock_wait_ms` (persistence wait for the world lock)
+  alongside rising latency.
+- **SSE/client health:** unexpected drop in `sse.subscribers`, rising
+  `sse.resyncs_total` (slow clients/evictions/restarts), unexpected
+  `sse.replayed_events_total` growth, `sse.events_broadcast_total` stagnation
+  with active sessions, or jumps in `client_errors.accepted_total` /
+  `client_errors.rate_limited_total`.
+
+### Client error reporting
+
+The web `ErrorBoundary` posts sanitized reports to `POST /api/client-errors`
+(public, 16 KiB body limit, 10 accepted reports per 60 s window per process,
+`204 No Content` on success, `429 rate_limited` past the limit). Only the
+truncated message/stack/component stack and a query/fragment-free path are
+sent with `credentials: "omit"` — no cookies, storage, operator keys or
+headers. The server strips control characters, truncates fields, redacts code
+segments and logs at `WARN` with the request id; nothing is stored or echoed.
+The endpoint is configurable at Vite build time with
+`VITE_CLIENT_ERROR_ENDPOINT` (default `/api/client-errors`; `off` disables
+client reporting).
+
+### Privacy and exposure
+
+- Private LAN deployment remains mandatory (see Security notes); both
+  `/api/metrics` and `/api/client-errors` are public read/write diagnostics
+  with no profile data. Redaction is enforced by tests (no secret strings,
+  cookies, operator keys or voucher/code paths in logs).
+- Metrics read `AppState::persistence_metrics()` (the shared coalescing and
+  readiness persistence counters) plus the SSE hub stats; `/api/ready` remains
+  the readiness contract and is not duplicated by `/api/metrics`.
 
 ## Operator tasks
 

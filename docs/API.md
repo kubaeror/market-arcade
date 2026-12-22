@@ -302,7 +302,7 @@ parentheses; all validated at startup by the server):
   counters (`save_attempted`/`save_succeeded`/`save_failed`/`save_skipped_stale`/
   tick coalescing, last duration, serialized bytes and lock wait/hold stats)
   are exposed on `AppState::persistence_metrics()` for logs/health and the
-  planned `/api/metrics` endpoint. Operator
+  `/api/metrics` endpoint. Operator
   `POST /api/operator/world/reset` uses `WorldStore::replace` (single atomic
   row upsert regardless of prior revision), so a failed reset leaves both the
   old stored snapshot and old in-memory world intact.
@@ -416,6 +416,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/catalog/lookup` | optional cookie | `lookup` |
 | `POST` | `/api/certify/execute` | session cookie | `certify_execute` |
 | `POST` | `/api/certify/preview` | session cookie | `certify_preview` |
+| `POST` | `/api/client-errors` | public | `report_client_error` |
 | `GET` | `/api/challenges` | optional cookie | `list_challenges` |
 | `POST` | `/api/challenges/offer` | session cookie | `offer_challenge` |
 | `POST` | `/api/challenges/{id}/accept` | session cookie | `accept_challenge` |
@@ -512,6 +513,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/me` | session cookie | `routes::world::me` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
+| `GET` | `/api/metrics` | public | `routes::metrics::metrics` |
 | `GET` | `/api/news` | public | `list_news` |
 | `GET` | `/api/news/{id}` | public | `news_detail` |
 | `POST` | `/api/news/{id}/read` | session cookie | `mark_read` |
@@ -649,7 +651,7 @@ server-side.
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
-| 429 Too Many Requests | `rate_limited` (read/mutation rate limit or operator-auth throttling; includes `Retry-After`) |
+| 429 Too Many Requests | `rate_limited` (read/mutation rate limit, client-error reporting or operator-auth throttling; includes `Retry-After`) |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
 | 503 Service Unavailable | `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
 | 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
@@ -776,6 +778,157 @@ bootstrap snapshot saves and before serving, and holds it until shutdown
 after the final snapshot save; operational details are in
 [`docs/DEPLOY.md`](DEPLOY.md). The in-memory store requires no `DATABASE_URL`
 **and** explicit `ALLOW_MEMORY_STORE=1` (local dev/E2E only).
+
+## Observability
+
+Public read-only diagnostics for operators on the private LAN. These endpoints
+never expose profile names/ids, balances, cookies, operator keys, voucher codes
+or request headers. `/api/health` remains the process liveness probe and
+`/api/ready` reports readiness (persistence, catch-up and writer-lock state).
+
+### `GET /api/metrics`
+
+Bounded process-local counters and public world scalars. No auth; JSON
+(`Content-Type: application/json`). Counters are in-memory and reset on process
+restart. World scalars are copied under a short world lock and the lock is
+released before the response is built; no game state is mutated.
+
+**200 OK**
+
+```json
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "started_at_ms": 1766200000000,
+  "uptime_ms": 123456,
+  "http": {
+    "requests_total": 42,
+    "responses_4xx_total": 2,
+    "responses_5xx_total": 0,
+    "in_flight": 1,
+    "latency_ms_sum": 310,
+    "latency_ms_max": 85
+  },
+  "world": {
+    "revision": 17,
+    "world_time_ms": 1766200000000,
+    "ticks_processed": 0,
+    "active_session": false,
+    "speed": 1,
+    "catching_up": false,
+    "active_profiles": 3,
+    "active_booms": 1,
+    "active_campaigns": 1,
+    "active_promos": 2,
+    "bots": 12
+  },
+  "persistence": {
+    "store": "postgres",
+    "last_saved_revision": 17,
+    "save_success_total": 18,
+    "save_failure_total": 0,
+    "last_save_duration_ms": 14,
+    "last_save_success_ms": 1766200123000,
+    "last_save_failure_ms": null,
+    "world_lock_wait_ms_last": 0,
+    "world_lock_wait_ms_max": 3,
+    "save_attempted": 20,
+    "save_succeeded": 18,
+    "save_failed": 0,
+    "save_skipped_unchanged": 2,
+    "save_skipped_stale": 0,
+    "tick_persist_requests": 55,
+    "tick_persist_coalesced": 40,
+    "tick_persist_flushes": 15,
+    "last_serialize_ms": 2,
+    "last_store_save_ms": 11,
+    "last_serialized_bytes": 248320,
+    "last_save_lock_wait_ms": 0,
+    "max_save_lock_wait_ms": 4,
+    "last_world_lock_wait_ms": 0,
+    "max_world_lock_wait_ms": 3,
+    "last_world_lock_hold_ms": 1,
+    "max_world_lock_hold_ms": 2
+  },
+  "sse": {
+    "subscribers": 1,
+    "connections_total": 4,
+    "resyncs_total": 0,
+    "replayed_events_total": 2,
+    "events_broadcast_total": 25
+  },
+  "client_errors": {
+    "accepted_total": 0,
+    "rate_limited_total": 0
+  },
+  "read_model_builds": 0
+}
+```
+
+- `http.requests_total` counts requests started (including the current metrics
+  scrape); `in_flight` includes the current scrape until its response
+  completes. `responses_4xx_total`/`responses_5xx_total` count completed error
+  responses and `latency_ms_sum`/`latency_ms_max` cover completed requests.
+- `world.active_profiles` counts non-retired profiles; `active_campaigns`
+  counts campaigns whose window is active at the stored `world_time_ms`;
+  `active_promos` counts active promo records; `active_booms` and `bots` count
+  stored records. No profile-scoped data is returned.
+- `persistence.store` is `"postgres"` when a database pool is configured and
+  `"memory"` otherwise. `save_success_total`/`save_failure_total` and
+  `last_save_duration_ms` are the compatibility view of
+  `save_succeeded`/`save_failed`/`last_save_duration_ms` from the shared
+  `PersistenceStats` snapshot; `save_success_total` counts persisted commits
+  after bootstrap and `last_saved_revision` includes the bootstrap snapshot.
+  `world_lock_wait_ms_last`/`world_lock_wait_ms_max` mirror
+  `last_world_lock_wait_ms`/`max_world_lock_wait_ms`. The remaining `save_*`,
+  `tick_persist_*`, lock wait/hold and serialization/store-duration fields
+  expose the full bounded tick-coalescing and readiness persistence counters
+  (same source as `AppState::persistence_metrics()`).
+- `sse.subscribers` and `sse.connections_total` come from the SSE hub
+  (`SseHub::subscriber_count()`/`connections_total()`), not the legacy raw
+  broadcast channel; `resyncs_total` counts emitted `resync_required` events,
+  `replayed_events_total` counts events replayed to reconnecting clients and
+  `events_broadcast_total` counts broadcast events emitted.
+- `read_model_builds` counts expensive read-model builds executed after
+  conditional-`GET` misses (a cached `304` does not increment it).
+
+### `POST /api/client-errors`
+
+Best-effort client crash/error reporting used by the web `ErrorBoundary`. No
+auth or cookie required; JSON bodies are capped at **16 KiB** (larger bodies
+return `413 payload_too_large`).
+
+**Request body**
+
+```json
+{
+  "message": "boom from render",
+  "stack": "Error: boom from render\n    at ...",
+  "component_stack": "at Component ...",
+  "path": "/market"
+}
+```
+
+`message` is required and must be non-empty after trimming/sanitizing. Server
+sanitization strips control characters (including newlines), truncates
+`message` to 500 characters and `stack`/`component_stack` (accepted as
+`component_stack` or `componentStack`) to 2,000 characters, strips any query
+string/fragment from `path`, redacts path segments following a `codes` segment
+and bounds `path` to the access-log path limit. Reports are logged at `warn`
+level with the sanitized fields and the request id, never stored or echoed.
+The endpoint is rate limited to **10 accepted reports per 60 s window per
+process**; further reports return `429 rate_limited`.
+
+**204 No Content** (empty body) on success. **400 `invalid_request`** for an
+empty message; **429 `rate_limited`** when rate limited; standard extractor
+errors apply for malformed JSON (`400 invalid_request`), missing/wrong field
+types (`422 invalid_request`), wrong content type (`415
+unsupported_media_type`) and oversized bodies (`413 payload_too_large`).
+
+The web client sends only the sanitized payload with `credentials: "omit"`,
+strips query/hash from the path and does not include cookies, storage or
+headers. `VITE_CLIENT_ERROR_ENDPOINT` overrides the endpoint (default
+`/api/client-errors`; set `off` to disable client reporting at build time).
 
 ## Bootstrap & world
 
@@ -1680,7 +1833,10 @@ Public paginated SKU catalog + live market summary. Query parameters:
 - `float_min_micro`, `float_max_micro` (range overlap; stackables excluded when set),
 - `only_discounted` (best ask below reference, discount > 0),
 - `only_with_orders` (best bid or ask exists),
+- `only_listed` / `has_ask` (`true/1`; only SKUs with a live resting ask),
 - `sort`: `best_price` (default, alias `price_asc`), `price_desc`,
+  `below_steam` (deepest discount vs Steam first),
+  `price_to_steam_asc` (smallest price/reference ratio first),
   `biggest_discount`, `biggest_spread`, `newly_listed`, `top_volume`
   (tie-break SKU ascending),
 - `page` (1-based, default 1), `per_page` (default 24, max 100).
@@ -1729,7 +1885,13 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "volume_24h_gross_cents": 0,
       "sparkline": [],
       "discount_vs_reference_bps": null,
-      "demand": { "score_bps": 10000, "label": "steady" }
+      "demand": { "score_bps": 10000, "label": "steady" },
+      "preview_float_micro": null,
+      "preview_wear": null,
+      "preview_edition": null,
+      "preview_stickers": [],
+      "delivery_lock_ms": 1800000,
+      "promo_purchase": false
     }
   ],
   "total": 4108,
@@ -1748,8 +1910,15 @@ is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
 (oldest to newest). The server computes one top-of-book snapshot per request,
 applies static search/filter predicates and lightweight sort keys before
-pagination, and only builds full summary cards for the requested page; the
-response contract is unchanged.
+pagination, and only builds full summary cards for the requested page; preview
+enrichment is resolved from one per-request cheapest-ask pass.
+Card enrichment fields: `preview_float_micro`, `preview_wear`,
+`preview_edition` and `preview_stickers[]` come from the cheapest open ask's
+escrowed instance (falling back to SKU wear/edition when no instance is
+attached); `delivery_lock_ms` is the effective purchase lock applied to fills
+(`purchase_lock_ms × trade-lock multiplier`); `promo_purchase` is always
+`false` on Market cards (capped-buyback promo marker belongs to Vault
+purchases).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a
 strong `ETag` keyed by normalized filters/page/sort/search, world revision/time,
@@ -2438,9 +2607,11 @@ difficulty prices. Query parameters: `search`, `category`, `categories`
 validated against the catalog — empty, blank-token or unknown categories return
 `400 invalid_request`; combines with `category` as an intersection), `rarity`,
 `collection`, `wear`, `edition`, `min_price_cents`, `max_price_cents`,
-`min_discount_bps`, `only_sale` (`true/1`), `in_stock` (`true/1`),
-`intake_state` (`open|limited|full|reopening`), `sort` (`name`, `price_asc`,
-`price_desc`, `discount`, `demand`, `stock`, `buyback`), `page` (default 1),
+`min_discount_bps`, `only_sale` / `only_promo` (`true/1`), `below_steam` /
+`only_below_steam` (`true/1`; sale below simulated Steam reference),
+`in_stock` (`true/1`), `intake_state` (`open|limited|full|reopening`), `sort`
+(`name`, `price_asc`, `price_desc`, `discount`, `promo`, `below_steam`,
+`price_to_steam_asc`, `demand`, `stock`, `buyback`), `page` (default 1),
 `per_page` (default 24, max 100).
 
 **200 OK**
@@ -2485,7 +2656,13 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "demand_score_bps": 10000,
     "demand_label": "steady",
     "promo": null,
-    "discount_vs_reference_bps": -1212
+    "discount_vs_reference_bps": -1212,
+    "preview_float_micro": null,
+    "preview_wear": null,
+    "preview_edition": null,
+    "preview_stickers": [],
+    "delivery_lock_ms": 1800000,
+    "promo_purchase": false
   }],
   "total": 4108,
   "page": 1,
@@ -2499,7 +2676,12 @@ validated against the catalog — empty, blank-token or unknown categories retur
 The default `sort=name` path (without price/discount/promo filters) filters
 and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
-summaries only for the page. Response contract unchanged.
+summaries only for the page. Card enrichment: `preview_float_micro`,
+`preview_wear`, `preview_edition` and `preview_stickers[]` come from a
+deterministic available house retail instance (lowest instance id not
+locked/escrowed) with SKU wear/edition fallback; `delivery_lock_ms` is the
+checkout purchase lock; `promo_purchase` is `true` when the current price comes
+from an active promo (so a purchase carries the R14 capped-buyback marker).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
 `ETag` keyed by normalized filters/search/sort/page/per_page, world
@@ -2742,18 +2924,23 @@ Public CS.MONEY-style deals rows/carousels for the storefront, evaluated at
 effective projected idle time. Query: `limit` per section (default 8, clamp
 1–20). **200 OK**: `sections` (one `DealSectionView` per active hero campaign
 with id `campaign:<id>` plus generic rows `best_deals`, `knives_gloves`,
-`stickers`, `under_5`), top-level `total` (number of sections returned),
-`revision`, `world_time_ms` (effective projected time). Every section carries
-`id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`, `gradient`,
-`campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own `total`
-(number of matching items in that section before `limit` truncation). Only
-real discounted stock is returned (`stock_units > 0` and
+`stickers`, `cases_capsules`, `under_5`), top-level `total` (number of sections
+returned), `revision`, `world_time_ms` (effective projected time). Every
+section carries `id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`,
+`gradient`, `campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own
+`total` (number of matching items in that section before `limit` truncation).
+Only real discounted stock is returned (`stock_units > 0` and
 `sale_price_cents < reference_price_cents`, scanning each SKU with one quote).
 Campaign rows delegate to the active campaign items. Generic rows resolve the
 active promo per SKU: `best_deals` contains only rows with an active promo
-(`promo_id` set), while `knives_gloves`/`stickers`/`under_5` include any real
-discount and carry active promo metadata (`promo_id`, `promo_discount_bps`,
-`promo_remaining`) when the SKU is on promo.
+(`promo_id` set), while `knives_gloves`/`stickers`/`cases_capsules`/`under_5`
+include any real discount and carry active promo metadata (`promo_id`,
+`promo_discount_bps`, `promo_remaining`) when the SKU is on promo. CTA links
+start from `/vault?promo_only=true&sort=<sort>` and append the row's
+`category=<id>` (or `categories=<id,id>` for the knives/gloves row) so “See
+all” preserves the same category scope as `cta.filter`. The `knives_gloves`
+title is `Knives below $X` where `X` is the whole-dollar ceiling strictly above
+the priciest returned knife/glove sale price (fallback `$150` when empty).
 **Errors:** `400 invalid_request` for malformed `limit`.
 
 ### Sticker / category booms (Batch P)
@@ -2820,7 +3007,9 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 `ev`), `sort_dir` (`asc` default, `desc`), `category`, `rarity`, `collection`,
 `locker_id` (locker id or `main`), `status` (`available|locked|listed`),
 `source`, `kind` (`instance|stack`), `search`, `min_value_cents`,
-`max_value_cents`, `has_stickers` (`true/1`).
+`max_value_cents`, `has_stickers` (`true/1`), `wear`, `edition`,
+`float_min_micro`, `float_max_micro` (inclusive instance float range; stackables
+excluded when set).
 
 **200 OK**:
 
@@ -2876,7 +3065,8 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
     "container_key_sku": null,
     "container_keys_owned": null,
     "container_opens_available": null,
-    "container_ev_per_open_cents": null
+    "container_ev_per_open_cents": null,
+    "promo_purchase": false
   }],
   "groups": [{ "key": "sku:sticker-34_stack", "label": "Sticker | ...", "items": [], "total_units": 3, "total_value_cents": 99, "total_pnl_cents": 39 }],
   "total": 1,

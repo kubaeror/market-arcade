@@ -561,9 +561,9 @@ fn is_lazy_mutating_get_path(path: &str) -> bool {
 /// request_timeout` envelope.
 ///
 /// Only read-only `GET`/`HEAD` requests are timed out. Mutating methods are
-/// deliberately excluded because dropping a handler future during PR #7's
-/// atomic snapshot commit/save could leave the store and live world
-/// inconsistent; database/store timeouts bound those commands instead. The
+/// deliberately excluded because dropping a handler future during atomic
+/// snapshot commit/save could leave the store and live world inconsistent;
+/// database/store timeouts bound those commands instead. The
 /// lazy-activating `GET /api/items/{instance_id}/pedigree` read is also
 /// exempt for the same reason. SSE (`/api/events`) is explicitly exempt
 /// because it is long-lived.

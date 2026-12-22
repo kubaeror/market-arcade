@@ -106,9 +106,18 @@ pub async fn lookup(
     let books = engine::valuation::TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let mut items = Vec::new();
     let mut missing = Vec::new();
+    let cheapest_asks = crate::routes::market::read_list::cheapest_asks_by_sku(&world);
     for sku_id in requested {
         if let Some(sku) = index.sku(&sku_id) {
-            items.push(summary_for(index, &world, sku, viewer.as_deref(), &books)?);
+            let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
+            items.push(summary_for(
+                index,
+                &world,
+                sku,
+                viewer.as_deref(),
+                &books,
+                cheapest_ask,
+            )?);
         } else {
             missing.push(sku_id);
         }
