@@ -25,8 +25,10 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
 root, `make lint` runs Rust fmt/clippy plus web typecheck and lint, `make test`
 runs workspace tests, validators, harness and web typecheck/lint/Vitest/build,
 and `make check` adds content determinism plus both compose config validations
-for fast CI parity (Playwright E2E remains `make e2e`). CI runs the same `npm run lint`,
-`npm run typecheck`, `npm test -- --run` and `npm run build` commands in `web/`.
+for fast CI parity (excludes E2E; Playwright E2E remains `make e2e`). CI runs
+the same `npm run lint`, `npm run typecheck`, `npm test -- --run` and
+`npm run build` commands in `web/`. Local devcontainer/stack quickstart and
+troubleshooting live in [`../docs/DEVELOPMENT.md`](../docs/DEVELOPMENT.md).
 
 ## End-to-end tests (Playwright)
 

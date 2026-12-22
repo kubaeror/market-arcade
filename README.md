@@ -66,7 +66,9 @@ controller performs the external GitHub push and Coolify deployment at
   horizontal-overflow checks.
 - Tooling: `importer validate`, `validate-content`, deterministic `gen-content`,
   catalog importer, and the headless balance harness (`harness`, `--long`).
-- Documentation: [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
+- Documentation: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (devcontainer,
+  one-command local stack/seeding, local dev secrets/cookies, test commands,
+  reset/teardown, troubleshooting), [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
   Traefik/domain labels, env secrets, backups/restore, reset, upgrade/rollback,
   security, smoke usage), [`docs/API.md`](docs/API.md) (every route, auth,
   error index, SSE reference, test helpers, idempotency/atomicity),
@@ -106,12 +108,38 @@ controller performs the external GitHub push and Coolify deployment at
 
 ## Prerequisites
 
-- Rust stable (1.98+, edition 2024)
+- Rust stable (1.98+, pin 1.98.1 to match CI/Dockerfile; edition 2024)
 - Node 26 + npm 11 (for `web/`)
 - Docker (Compose v2) for the container stack; optional for pure Rust/web dev
   except `make dev-db`
+- `curl` and `jq` for the local dev lifecycle scripts; optional `gh`,
+  Postgres client and Playwright Chromium (E2E)
+
+Open in the bundled `.devcontainer/` (see
+[`.devcontainer/README.md`](.devcontainer/README.md)) for a ready Ubuntu 24.04
+environment with Rust 1.98.1, Node 26, Docker-in-Docker and the CLI tools.
 
 ## Local development
+
+Full quickstart, URLs, local dev secrets/operator-key/cookie handling,
+test/nightly commands and troubleshooting:
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
+One-command full local stack (compose `db` + `api` + `web`, waits for health,
+seeds a disposable `Demo Trader` profile via the public API):
+
+```sh
+make dev-up     # docker compose up -d --build; bounded readiness wait + seed
+make dev-logs   # follow logs
+make dev-down   # stop, preserving the local pgdata volume
+make dev-reset  # stop + delete ONLY local vault730_pgdata, then start fresh
+make dev-seed   # re-run demo seed (idempotent; --no-seed disables seeding)
+```
+
+Web is on <http://localhost:8080>; see `scripts/dev-up.sh --help` /
+`scripts/dev-down.sh --help` for flags (`--no-seed`, `--no-web`, `--volumes`).
+
+Alternatively run the pieces on the host:
 
 ```sh
 # 1. Postgres only, published on loopback 127.0.0.1:5432 for step 2
@@ -125,7 +153,9 @@ make dev-api
 make dev-web
 ```
 
-Full container stack (builds images, web published on <http://localhost:8080>):
+(`make dev-api` and compose `web` both use host port 8080; run one at a time.)
+
+Full container stack without the seed:
 
 ```sh
 make up        # docker compose up -d --build
@@ -175,12 +205,13 @@ examples are in `docs/API.md`.
 ## Verification and data tooling
 
 ```sh
-# Fast CI parity (excludes Playwright E2E): lint + test + content determinism +
-# both compose configs
+# Fast CI parity (excludes E2E): lint + test + content determinism +
+# both compose configs (Playwright E2E stays in make e2e)
 make check
 
 # Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
-# (content determinism and E2E are separate: make gen-content-check / make e2e)
+# (excludes content determinism, E2E and long harness/perf; see DEVELOPMENT.md:
+# make gen-content-check / make e2e / make harness-long / make perf)
 make test
 
 # Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)
@@ -269,11 +300,12 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
+docs/                DEVELOPMENT.md, API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
-scripts/             post-deploy-smoke.sh (health/bootstrap/catalog/image/profile/code/trade smoke)
+scripts/             dev-up/dev-down/dev-seed (local lifecycle), post-deploy-smoke.sh (deployed smoke)
+.devcontainer/       Ubuntu 24.04 devcontainer (Rust 1.98.1, Node 26, Docker-in-Docker)
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
 .github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files)
