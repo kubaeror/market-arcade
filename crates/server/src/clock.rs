@@ -217,6 +217,7 @@ mod tests {
 
     use super::idle_check_once;
     use crate::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+    use crate::hardening::HardeningConfig;
     use crate::state::now_ms;
 
     async fn test_state() -> crate::state::AppState {
@@ -230,6 +231,7 @@ mod tests {
             test_helpers: false,
             allow_memory_store: true,
             database_connect_attempts: Some(1),
+            hardening: HardeningConfig::permissive_for_tests(),
         };
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

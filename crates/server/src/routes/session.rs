@@ -1,7 +1,7 @@
 //! Session routes: select, leave and heartbeat.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{OriginalUri, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use engine::WorldError;
@@ -32,6 +32,7 @@ use crate::views::{
 #[allow(clippy::too_many_lines)]
 pub async fn select_session(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     ApiJson(request): ApiJson<SelectSessionRequest>,
 ) -> Result<Response, ApiError> {
@@ -99,7 +100,12 @@ pub async fn select_session(
         issued_at_ms: now,
     };
     let cookie_value = encode_cookie(&state.session_secret, &claims)?;
-    let cookie = session_cookie_header(&cookie_value, is_secure_request(&headers));
+    let secure = is_secure_request(state.hardening.config.trust_proxy_headers, &headers, &uri);
+    let cookie = session_cookie_header(
+        &cookie_value,
+        secure,
+        state.hardening.config.session_max_age_secs,
+    );
     let header_value = HeaderValue::from_str(&cookie).map_err(|_| {
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -140,6 +146,7 @@ pub async fn select_session(
 /// Returns structured authentication, session or persistence API errors.
 pub async fn leave_session(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let claims = require_claims(&state, &headers)?;
@@ -161,7 +168,8 @@ pub async fn leave_session(
         "speed": 1,
         "world_time_ms": world_time_ms,
     }));
-    let cookie = clear_cookie_header(is_secure_request(&headers));
+    let secure = is_secure_request(state.hardening.config.trust_proxy_headers, &headers, &uri);
+    let cookie = clear_cookie_header(secure);
     let header_value = HeaderValue::from_str(&cookie).map_err(|_| {
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -188,8 +196,9 @@ pub async fn leave_session(
 /// Returns structured authentication or session API errors.
 pub async fn heartbeat(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
-) -> Result<Json<HeartbeatResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
     let (revision, world_time_ms, session) = {
@@ -207,11 +216,41 @@ pub async fn heartbeat(
         })?;
         (world.revision, world.world_time_ms, session)
     };
-    Ok(Json(HeartbeatResponse {
+    let body = HeartbeatResponse {
         ok: true,
         revision,
         world_time_ms,
         session,
         server_time_ms: now,
-    }))
+    };
+    let mut response = Json(body).into_response();
+    let max_age_ms = i64::try_from(state.hardening.config.session_max_age_secs)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000);
+    let refresh_threshold = (max_age_ms / 2).max(1);
+    if now.saturating_sub(claims.issued_at_ms) >= refresh_threshold {
+        let refreshed = SessionClaims {
+            profile_id: claims.profile_id,
+            session_id: claims.session_id,
+            issued_at_ms: now,
+        };
+        let cookie_value = encode_cookie(&state.session_secret, &refreshed)?;
+        let secure = is_secure_request(state.hardening.config.trust_proxy_headers, &headers, &uri);
+        let cookie = session_cookie_header(
+            &cookie_value,
+            secure,
+            state.hardening.config.session_max_age_secs,
+        );
+        let header_value = HeaderValue::from_str(&cookie).map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "cookie_error",
+                "invalid cookie header",
+            )
+        })?;
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, header_value);
+    }
+    Ok(response)
 }

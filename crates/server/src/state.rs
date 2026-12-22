@@ -24,6 +24,7 @@ use tokio::task::JoinHandle;
 pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
 use crate::error::ApiError;
+use crate::hardening::HardeningState;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
 #[must_use]
@@ -168,6 +169,9 @@ pub struct AppState {
     pub last_persistence_failed: Arc<AtomicBool>,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
+    /// Runtime hardening state: trusted-proxy/session/lifetime config,
+    /// bounded rate limiters and active SSE subscriber counter.
+    pub hardening: Arc<HardeningState>,
 }
 
 impl AppState {

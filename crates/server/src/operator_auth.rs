@@ -1,45 +1,156 @@
-//! Constant-time operator bearer-token middleware.
+//! Constant-time operator bearer-token middleware with bounded failure
+//! throttling and audit logging (never logging the provided or expected key).
 
 use axum::extract::{Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use tracing::warn;
 
 use crate::error::ApiError;
-use crate::state::AppState;
+use crate::hardening::client_key;
+use crate::state::{AppState, now_ms};
+
+fn bearer_token(headers: &HeaderMap) -> Result<&str, &'static str> {
+    let raw = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("missing_bearer")?;
+    raw.strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .ok_or("malformed_bearer")
+}
+
+fn log_operator_failure(client: &str, reason: &str) {
+    warn!(client = %client, reason = %reason, "operator authentication failed");
+}
+
+fn reject_operator_attempt(
+    state: &AppState,
+    client: &str,
+    reason: &str,
+    error: ApiError,
+) -> Response {
+    log_operator_failure(client, reason);
+    let decision = state.hardening.record_operator_failure(client, now_ms());
+    if !decision.allowed {
+        warn!(
+            client = %client,
+            retry_after_secs = decision.retry_after_secs,
+            "operator authentication throttled"
+        );
+        let mut response = ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many failed operator authentication attempts; retry later",
+        )
+        .into_response();
+        if let Ok(value) = HeaderValue::from_str(&decision.retry_after_secs.max(1).to_string()) {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        return response;
+    }
+    error.into_response()
+}
 
 /// Requires `Authorization: Bearer <OPERATOR_KEY>` compared in constant time
 /// (fixed-length SHA-256 digests). Missing/malformed headers get `401
-/// unauthorized`; a wrong token gets `403 forbidden`.
-///
-/// # Errors
-///
-/// Returns `401 unauthorized` or `403 forbidden` structured API errors.
+/// unauthorized`; a wrong token gets `403 forbidden`. Failed attempts are
+/// throttled per client and globally with `429 rate_limited` + `Retry-After`;
+/// a valid key always succeeds and resets that client's failure count.
 pub async fn require_operator(
     State(state): State<AppState>,
     request: Request,
     next: Next,
-) -> Result<Response, ApiError> {
-    let raw = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| ApiError::unauthorized("Operator bearer token is required"))?;
-    let token = raw
-        .strip_prefix("Bearer ")
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .ok_or_else(|| ApiError::unauthorized("Operator bearer token is required"))?;
+) -> Response {
+    let client = client_key(
+        state.hardening.config.trust_proxy_headers,
+        request.headers(),
+        request.extensions(),
+    );
+    let token = match bearer_token(request.headers()) {
+        Ok(token) => token,
+        Err(reason) => {
+            return reject_operator_attempt(
+                &state,
+                &client,
+                reason,
+                ApiError::unauthorized("Operator bearer token is required"),
+            );
+        }
+    };
     let expected = Sha256::digest(state.operator_key.as_bytes());
     let provided = Sha256::digest(token.as_bytes());
     if !bool::from(expected.as_slice().ct_eq(provided.as_slice())) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Invalid operator key",
-        ));
+        return reject_operator_attempt(
+            &state,
+            &client,
+            "invalid_key",
+            ApiError::new(StatusCode::FORBIDDEN, "forbidden", "Invalid operator key"),
+        );
     }
-    Ok(next.run(request).await)
+    state.hardening.reset_operator_failures(&client);
+    next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::log_operator_failure;
+
+    #[derive(Clone)]
+    struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for BufferWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for BufferWriter {
+        type Writer = BufferWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn audit_failure_log_includes_reason_and_never_logs_tokens() {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(BufferWriter(Arc::clone(&buffer)))
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            log_operator_failure("203.0.113.7", "invalid_key");
+        });
+        let output = String::from_utf8(
+            buffer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+        .expect("utf8 log");
+        assert!(
+            output.contains("operator authentication failed"),
+            "{output}"
+        );
+        assert!(output.contains("invalid_key"), "{output}");
+        assert!(output.contains("203.0.113.7"), "{output}");
+        assert!(!output.contains("Bearer"), "{output}");
+        assert!(!output.contains("OPERATOR_KEY"), "{output}");
+    }
 }

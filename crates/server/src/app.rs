@@ -74,6 +74,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(operator)
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
+    let api = crate::hardening::apply_hardening_layers(api, &state);
 
     Router::new()
         .nest("/api", api)
