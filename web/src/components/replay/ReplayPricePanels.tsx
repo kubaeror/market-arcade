@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { Layers } from 'lucide-react'
 
 import { formatUsd, formatWorldTime } from '../../lib/format'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { LineChart } from '../ui/LineChart'
 import { Panel } from '../ui/Card'
 import { ErrorState } from '../ui/States'
@@ -31,7 +32,7 @@ export function ReplayPricePanels({
                       title="Synced price candles (close)"
                       subtitle={
                         activeSku
-                          ? `${activeSku} · ${candleCount} candles up to the cursor`
+                          ? `${skuDisplayName(activeSku)} · ${candleCount} candles up to the cursor`
                           : 'Select an event with a related SKU to see price candles'
                       }
                       icon={<Layers className="size-4" aria-hidden />}
@@ -53,7 +54,7 @@ export function ReplayPricePanels({
                             markerT={cursor}
                             formatValue={(value) => formatUsd(value)}
                             formatTime={(value) => formatWorldTime(value)}
-                            ariaLabel={`Replay price chart for ${activeSku} up to cursor ${formatWorldTime(cursor)}`}
+                            ariaLabel={`Replay price chart for ${skuDisplayName(activeSku)} up to cursor ${formatWorldTime(cursor)}`}
                             emptyLabel={
                               candlesLoading
                                 ? 'Loading stored candles…'

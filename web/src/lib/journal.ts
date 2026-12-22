@@ -7,6 +7,7 @@ import type {
   TapeEntry,
   TradeJournalAnnotation,
 } from '../api/types'
+import { skuDisplayName } from './skuDisplay'
 
 export interface JournalEntryModel {
   id: string
@@ -54,7 +55,7 @@ export function buildJournalEntries(
       feeCents: tape.fee_cents ?? null,
       pnlCents: null,
       costCents: tape.gross_cents,
-      summary: `${isBuy ? 'Bought' : 'Sold'} ${tape.qty} × ${tape.sku} on ${tape.venue}`,
+      summary: `${isBuy ? 'Bought' : 'Sold'} ${tape.qty} × ${skuDisplayName(tape.sku)} on ${tape.venue}`,
       isPrivate: false,
     })
   }

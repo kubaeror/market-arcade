@@ -14,6 +14,7 @@ import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { resolveTradeUpOutputName } from '../../lib/tradeUpDisplay'
 import {
   TRADE_UP_COVERT_INPUTS,
   TRADE_UP_STANDARD_INPUTS,
@@ -184,8 +185,11 @@ export function TradeUpPage() {
       setResultOpen(true)
       setConfirmOpen(false)
       setSelectedIds([])
+      const outputName = executed.message
+        ? null
+        : await resolveTradeUpOutputName(queryClient, executed)
       toast.success(
-        executed.message || `Trade-Up forged ${executed.output_sku}.`,
+        executed.message || `Trade-Up forged ${outputName}.`,
         'Contract signed',
       )
       invalidateItemSystems(queryClient)

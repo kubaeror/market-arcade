@@ -4,6 +4,7 @@ import { ArrowRight, Clock3, Pause, Play, SkipBack, SkipForward } from 'lucide-r
 import type { TapeEntry } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatPercentBps, formatWorldTime } from '../../lib/format'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import type { ReplayEventOption, ReplaySnapshot, ReplaySpeed, ReplayState } from '../../lib/replay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -47,7 +48,7 @@ export function ReplayTimelineControls({
                             to={`/market/${encodeURIComponent(activeSku)}`}
                             className="num text-[10px] text-lavender-dim hover:underline"
                           >
-                            {activeSku}
+                            {skuDisplayName(activeSku)}
                           </Link>
                         )}
                       </div>

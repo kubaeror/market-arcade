@@ -1,10 +1,12 @@
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, RefreshCw, Sparkles } from 'lucide-react'
 
 import type { TradeUpResultResponse } from '../../api/types'
 import { editionLabel, rarityColor, rarityLabel, wearLabel } from '../../lib/catalogFacets'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { formatFloatMicro, formatUsd, formatWorldTime } from '../../lib/format'
-import { instanceDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { formatNormalizedFloatPercent } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -13,22 +15,40 @@ import { Modal } from '../ui/Modal'
 import { RarityBar } from '../ui/RarityBar'
 
 /** Result reveal modal shown after a server-signed Trade-Up contract. */
-export function TradeUpRevealModal({
+export function TradeUpRevealModal(props: {
+  open: boolean
+  result: TradeUpResultResponse | null
+  onClose: () => void
+}) {
+  if (!props.result) {
+    return null
+  }
+  return <TradeUpRevealContent {...props} result={props.result} />
+}
+
+function TradeUpRevealContent({
   open,
   result,
   onClose,
 }: {
   open: boolean
-  result: TradeUpResultResponse | null
+  result: TradeUpResultResponse
   onClose: () => void
 }) {
-  if (!result) {
-    return null
-  }
+  const outputSku = result.output_sku
+  const lookupSkus = useMemo(() => [outputSku], [outputSku])
+  const lookup = useSkuLookup(lookupSkus)
   const color = rarityColor(result.output_rarity)
-  const name = skuDisplayName(result.output_sku)
+  const catalogItem = lookup.get(result.output_sku)
+  const name = itemDisplayName({
+    name: catalogItem?.name,
+    base_name: catalogItem?.base_name,
+    sku: result.output_sku,
+    base_id: result.output_base_id,
+  })
+  const wearText = wearLabel(result.wear)
   const variant = [
-    wearLabel(result.wear),
+    wearText && !name.toLowerCase().includes(wearText.toLowerCase()) ? wearText : null,
     editionLabel(result.edition),
     result.pattern_label ?? null,
   ]
@@ -74,7 +94,7 @@ export function TradeUpRevealModal({
                 {formatFloatMicro(result.float_micro)}
               </span>
             </div>
-            <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-text" title={result.output_sku}>
+            <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-text" title={name}>
               {name}
             </h3>
             <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">

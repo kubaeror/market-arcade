@@ -76,7 +76,7 @@ export function ReplaySidePanels({
                         <SkeletonRows rows={4} />
                       ) : snapshotOrders.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
-                          No own orders created at or before the cursor{activeSku ? ` for ${activeSku}` : ''}.
+                          No own orders created at or before the cursor{activeSku ? ` for ${skuDisplayName(activeSku)}` : ''}.
                         </p>
                       ) : (
                         <Table>

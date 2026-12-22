@@ -591,6 +591,31 @@ describe('journal helpers', () => {
     expect(lines[1]).toContain('3.00')
   })
 
+  it('formats journal summaries with readable item names instead of raw SKU slugs', () => {
+    const entries = buildJournalEntries(
+      'p_1',
+      [
+        {
+          id: 21,
+          world_time_ms: 4_000_000,
+          sku: 'skin-ak47-redline_ft_normal',
+          qty: 1,
+          unit_price_cents: 1_500,
+          gross_cents: 1_500,
+          venue: 'market',
+          buyer_id: 'p_1',
+          seller_id: 'bot_1',
+          side: 'buy',
+          big_print: false,
+        },
+      ],
+      [],
+    )
+    expect(entries).toHaveLength(1)
+    expect(entries[0].summary).toBe('Bought 1 × AK-47 | Redline (Field-Tested) on market')
+    expect(entries[0].summary).not.toContain('skin-ak47')
+  })
+
   it('guards user-entered CSV cells against formula injection', () => {
     const entries = annotateEntries(
       buildJournalEntries('p_1', [], [
@@ -742,6 +767,41 @@ describe('replay helpers', () => {
     expect(state.playing).toBe(false)
     state = replayReducer(state, { type: 'reset' })
     expect(state).toEqual(INITIAL_REPLAY_STATE)
+  })
+
+  it('formats big print, auction and own-fill labels with readable item names', () => {
+    const rawSku = 'skin-ak47-redline_ft_normal'
+    const baseTape: TapeEntry = {
+      id: 31,
+      world_time_ms: 5_000,
+      sku: rawSku,
+      qty: 1,
+      unit_price_cents: 1_500,
+      gross_cents: 1_500,
+      venue: 'market',
+      buyer_id: 'p_1',
+      seller_id: 'bot_1',
+      side: 'buy',
+      big_print: true,
+    }
+    const events = buildReplayEvents({
+      tape: [
+        { ...baseTape, id: 31, big_print: true },
+        { ...baseTape, id: 32, big_print: false, venue: 'auction' },
+      ],
+      ownTape: [{ ...baseTape, id: 33, big_print: false }],
+      profileId: 'p_1',
+    })
+    expect(events.find((event) => event.kind === 'big_print')?.label).toBe(
+      'Big print · AK-47 | Redline (Field-Tested)',
+    )
+    expect(events.find((event) => event.kind === 'auction')?.label).toBe(
+      'Lot settlement · AK-47 | Redline (Field-Tested)',
+    )
+    expect(events.find((event) => event.kind === 'own_trade')?.label).toBe(
+      'Your fill · AK-47 | Redline (Field-Tested)',
+    )
+    expect(events.map((event) => event.label).join(' ')).not.toContain('skin-ak47')
   })
 
   it('projects stored history up to the cursor and computes bounds', () => {

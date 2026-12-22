@@ -408,6 +408,8 @@ describe('JournalPage smoke + annotation persistence flow', () => {
     expect(screen.getByText(/Quiet Desk history locked/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }))
     expect(await screen.findByText('Journal entry')).toBeInTheDocument()
+    expect(screen.getByText(/Bought 2 × Sku A on market/)).toBeInTheDocument()
+    expect(screen.queryByText(/× sku_a/)).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('New strategy tag'), { target: { value: 'Flip' } })
     fireEvent.click(screen.getByRole('button', { name: /Add tag/i }))
     fireEvent.change(screen.getByPlaceholderText(/What happened on this trade/i), {

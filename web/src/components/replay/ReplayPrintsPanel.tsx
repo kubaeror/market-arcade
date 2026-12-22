@@ -4,6 +4,7 @@ import type { TapeEntry } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, formatWorldTime } from '../../lib/format'
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -21,7 +22,7 @@ export function ReplayPrintsPanel({
   return (
                     <Panel
                       title="Tape prints at or before cursor"
-                      subtitle={`${snapshotPrints.length} public print${snapshotPrints.length === 1 ? '' : 's'}${activeSku ? ` for ${activeSku}` : ''}`}
+                      subtitle={`${snapshotPrints.length} public print${snapshotPrints.length === 1 ? '' : 's'}${activeSku ? ` for ${skuDisplayName(activeSku)}` : ''}`}
                       icon={<Radio className="size-4" aria-hidden />}
                     >
                       {printsLoading ? (

@@ -14,6 +14,7 @@ import {
   type ReplayEventKind,
   type ReplayEventOption,
 } from '../../lib/replay'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { ReplayEventList } from '../../components/replay/ReplayEventList'
 import { ReplayPricePanels } from '../../components/replay/ReplayPricePanels'
 import { ReplayPrintsPanel } from '../../components/replay/ReplayPrintsPanel'
@@ -60,7 +61,7 @@ export function ReplayPage() {
       prefill.push({
         id: `prefill-${querySku}-${at}`,
         kind: 'own_trade',
-        label: `Replay ${querySku}`,
+        label: `Replay ${skuDisplayName(querySku)}`,
         detail: 'Opened from a tape print / trade link',
         sku: querySku,
         atMs: at,

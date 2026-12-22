@@ -23,7 +23,7 @@ import {
   formatWorldTime,
 } from '../../lib/format'
 import { inventoryLockStatusLabel } from '../../lib/inventory'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -193,7 +193,7 @@ export function InstanceDetailDrawer({
             <p className="mt-1.5 text-[11px] text-text3">
               {isInstance
                 ? `${editionLabel(entry.edition) ?? 'Unique instance'} · ${instanceDisplayName(entry.instance_id ?? entry.id)}`
-                : `${instanceDisplayName(entry.stack_id ?? entry.id).replace('Instance', 'Stack')} · ${entry.qty} unit${entry.qty === 1 ? '' : 's'}`}
+                : `${stackDisplayName(entry.stack_id ?? entry.id)} · ${entry.qty} unit${entry.qty === 1 ? '' : 's'}`}
             </p>
             <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4">
               <div>

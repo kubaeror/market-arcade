@@ -1,25 +1,33 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { marketApi } from '../api/endpoints'
 import type {
   ContainerOutcome,
+  InventoryItem,
   MarketItemSummary,
   TradeUpResultResponse,
 } from '../api/types'
 import { BasketProvider } from '../context/BasketContext'
 import { ContainerOutcomeCard } from './containers/ContainerOutcomeCard'
 import { ContainerTileCard } from './containers/ContainerTile'
+import { InstanceDetailDrawer } from './inventory/InstanceDetailDrawer'
 import { MarketCard } from './market/MarketCard'
 import { SkinCard } from './skins/SkinCard'
 import { TradeUpRevealModal } from './tradeup/TradeUpRevealModal'
 import { ToastProvider } from './ui/ToastProvider'
+import { resolveTradeUpOutputName } from '../lib/tradeUpDisplay'
 import type { ContainerTile } from '../lib/containers'
 import type { SkinCardData } from '../lib/skinCard'
 
 const RAW_SKIN_SKU = 'skin-41061f8a5cc4_fn_normal'
 const RAW_SKIN_BASE = 'skin-41061f8a5cc4'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function renderWithProviders(node: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -188,7 +196,78 @@ describe('human-readable item naming in primary UI', () => {
     expect(within(card).queryByText(RAW_SKIN_SKU)).not.toBeInTheDocument()
   })
 
-  it('formats Trade-Up output names and instance references in the reveal modal', () => {
+  it('formats stack references without a raw stk_ prefix in InstanceDetailDrawer', () => {
+    const stack: InventoryItem = {
+      kind: 'stack',
+      id: 'stk_000012345678',
+      instance_id: null,
+      stack_id: 'stk_000012345678',
+      sku: 'sticker-34_stack',
+      base_id: 'sticker-34',
+      name: 'Sticker | Banana',
+      base_name: 'Sticker | Banana',
+      image: '',
+      category: 'stickers',
+      category_name: 'Stickers',
+      rarity: 'rarity_common',
+      rarity_name: 'Base Grade',
+      rarity_color: '#b0c3d9',
+      collection: null,
+      collection_name: null,
+      qty: 3,
+      float_micro: null,
+      wear: null,
+      wear_name: null,
+      edition: null,
+      pattern_label: null,
+      pattern_tier: null,
+      stickers: [],
+      locked: false,
+      lock_kind: null,
+      unlock_at_ms: null,
+      escrow_order_id: null,
+      status: 'available',
+      cost_basis_cents: 300,
+      unit_cost_cents: 100,
+      value_cents: 300,
+      unit_value_cents: 100,
+      pnl_cents: 0,
+      acquired_at_ms: 1,
+      source: 'vault',
+      locker_id: null,
+      effective_locker_id: 'locker_1',
+      tags: [],
+      provenance_eligible: false,
+      certificate: null,
+      provenance_premium_bps: 0,
+      item_type: 'sticker',
+      container_type: null,
+      is_container: false,
+      container_key_sku: null,
+      container_keys_owned: null,
+      container_opens_available: null,
+      container_ev_per_open_cents: null,
+      promo_purchase: false,
+    }
+    renderWithProviders(
+      <InstanceDetailDrawer
+        open
+        entry={stack}
+        lockers={[]}
+        worldTimeMs={1_766_210_000_000}
+        onClose={vi.fn()}
+        onSell={vi.fn()}
+        onMove={vi.fn()}
+        onApplySticker={vi.fn()}
+        onCertify={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/Stack #00001234/)).toBeInTheDocument()
+    expect(screen.queryByText(/Stack #stk_/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/stk_000012345678/)).not.toBeInTheDocument()
+  })
+
+  it('resolves Trade-Up output names from the catalog without duplicating wear or showing raw ids', async () => {
     const result: TradeUpResultResponse = {
       revision: 1,
       world_time_ms: 1_766_210_000_000,
@@ -209,14 +288,67 @@ describe('human-readable item naming in primary UI', () => {
       normalized_float_avg_micro: 200_000,
       message: 'Forged.',
     }
-    render(
-      <MemoryRouter>
-        <TradeUpRevealModal open result={result} onClose={vi.fn()} />
-      </MemoryRouter>,
+    const resolvedName = '★ AK-47 | Redline (Field-Tested)'
+    const lookupSpy = vi.spyOn(marketApi, 'lookup').mockResolvedValue({
+      items: [
+        {
+          sku: result.output_sku,
+          base_id: result.output_base_id,
+          name: resolvedName,
+          base_name: 'AK-47 | Redline',
+        } as MarketItemSummary,
+      ],
+      missing: [],
+      revision: 1,
+      world_time_ms: result.world_time_ms,
+    })
+    renderWithProviders(
+      <TradeUpRevealModal open result={result} onClose={vi.fn()} />,
     )
-    expect(screen.getByText('Skin #41061f8a5cc4 (Field-Tested)')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: resolvedName }),
+    ).toBeInTheDocument()
+    expect(lookupSpy).toHaveBeenCalledWith([result.output_sku])
+    const root = screen.getByTestId('tradeup-result')
+    expect(root).not.toHaveTextContent(result.output_sku)
+    expect(root).not.toHaveTextContent('Skin #41061f8a5cc4')
+    expect(root.textContent?.match(/Field-Tested/g)).toHaveLength(1)
     expect(screen.getByText('Instance #abcdef12')).toBeInTheDocument()
-    expect(screen.queryByText('skin-41061f8a5cc4_ft_normal')).not.toBeInTheDocument()
     expect(screen.queryByText('inst_abcdef123456')).not.toBeInTheDocument()
+  })
+
+  it('prefers the catalog display name for Trade-Up toast labels', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const result = {
+      output_sku: 'skin-41061f8a5cc4_ft_normal',
+      output_base_id: RAW_SKIN_BASE,
+    } as TradeUpResultResponse
+    const resolvedName = '★ AK-47 | Redline (Field-Tested)'
+    vi.spyOn(marketApi, 'lookup').mockResolvedValue({
+      items: [
+        {
+          sku: result.output_sku,
+          base_id: result.output_base_id,
+          name: resolvedName,
+          base_name: 'AK-47 | Redline',
+        } as MarketItemSummary,
+      ],
+      missing: [],
+      revision: 1,
+      world_time_ms: 0,
+    })
+    await expect(resolveTradeUpOutputName(client, result)).resolves.toBe(resolvedName)
+  })
+
+  it('uses a readable fallback for Trade-Up toast names when catalog lookup fails', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    vi.spyOn(marketApi, 'lookup').mockRejectedValue(new Error('offline'))
+    const result = {
+      output_sku: 'skin-41061f8a5cc4_ft_normal',
+      output_base_id: RAW_SKIN_BASE,
+    } as TradeUpResultResponse
+    await expect(resolveTradeUpOutputName(client, result)).resolves.toBe(
+      'Skin #41061f8a5cc4 (Field-Tested)',
+    )
   })
 })

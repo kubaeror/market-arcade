@@ -4,6 +4,7 @@
  * profile's own orders onto a scrubbable world-time cursor. */
 
 import type { Candle, NewsArticle, OrderView, TapeEntry } from '../api/types'
+import { skuDisplayName } from './skuDisplay'
 
 export type ReplayEventKind = 'big_print' | 'auction' | 'quiet_leak' | 'event' | 'own_trade'
 
@@ -36,7 +37,7 @@ export function buildReplayEvents(input: {
       push({
         id: `big-${entry.id}`,
         kind: 'big_print',
-        label: `Big print · ${entry.sku}`,
+        label: `Big print · ${skuDisplayName(entry.sku)}`,
         detail: `${entry.qty} × ${entry.unit_price_cents}¢ on ${entry.venue}`,
         sku: entry.sku,
         atMs: entry.world_time_ms,
@@ -47,7 +48,7 @@ export function buildReplayEvents(input: {
       push({
         id: `auction-${entry.id}`,
         kind: 'auction',
-        label: `Lot settlement · ${entry.sku}`,
+        label: `Lot settlement · ${skuDisplayName(entry.sku)}`,
         detail: `${entry.qty} × ${entry.unit_price_cents}¢ · ${entry.venue}`,
         sku: entry.sku,
         atMs: entry.world_time_ms,
@@ -63,7 +64,7 @@ export function buildReplayEvents(input: {
     push({
       id: `own-${entry.id}`,
       kind: 'own_trade',
-      label: `Your fill · ${entry.sku}`,
+      label: `Your fill · ${skuDisplayName(entry.sku)}`,
       detail: `${entry.qty} × ${entry.unit_price_cents}¢ on ${entry.venue}`,
       sku: entry.sku,
       atMs: entry.world_time_ms,
