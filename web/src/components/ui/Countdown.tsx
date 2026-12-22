@@ -27,6 +27,7 @@ export function Countdown({
   const expired = remaining <= 0
   return (
     <span
+      data-testid="countdown"
       className={cn(
         'num inline-flex items-center gap-1 text-xs tabular-nums',
         expired ? 'text-text3' : 'text-text2',

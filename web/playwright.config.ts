@@ -18,6 +18,9 @@ const WEB_PORT = new URL(WEB_URL).port || '5173'
 export default defineConfig({
   testDir: './e2e',
   outputDir: './test-results',
+  // Baselines are committed per Playwright project under e2e/__screenshots__
+  // so intentional UI changes are reviewable PNG diffs in the PR.
+  snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
@@ -39,6 +42,16 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: 'firefox',
+      testMatch: /matrix-smoke\.spec\.ts/,
+      use: { ...devices['Desktop Firefox'], viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: 'webkit',
+      testMatch: /matrix-smoke\.spec\.ts/,
+      use: { ...devices['Desktop Safari'], viewport: { width: 1440, height: 900 } },
     },
   ],
   webServer: [

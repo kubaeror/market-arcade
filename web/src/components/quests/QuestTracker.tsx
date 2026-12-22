@@ -120,7 +120,7 @@ export function QuestTracker() {
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[9px] text-text3">
                           <span>{questCategoryLabel(quest.category)}</span>
                           {remaining != null && remaining > 0 && (
-                            <span className="num">expires {formatCountdown(remaining)}</span>
+                            <span className="num" data-testid="countdown">expires {formatCountdown(remaining)}</span>
                           )}
                         </p>
                       </div>

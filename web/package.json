@@ -12,9 +12,12 @@
     "test": "vitest",
     "test:coverage": "vitest run --coverage",
     "bundle:check": "node scripts/check-bundle-size.mjs",
-    "e2e": "playwright test",
-    "e2e:headed": "playwright test --headed",
-    "e2e:ui": "playwright test --ui"
+    "e2e": "playwright test --project=chromium",
+    "e2e:headed": "playwright test --project=chromium --headed",
+    "e2e:ui": "playwright test --project=chromium --ui",
+    "e2e:visual": "playwright test --project=chromium e2e/09-visual.spec.ts",
+    "e2e:visual:update": "playwright test --project=chromium e2e/09-visual.spec.ts --update-snapshots",
+    "e2e:matrix": "playwright test --project=chromium --project=firefox --project=webkit e2e/matrix-smoke.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
