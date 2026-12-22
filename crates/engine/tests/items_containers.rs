@@ -52,6 +52,12 @@ fn preview_reports_odds_ev_keys_and_missing_key_errors() {
     assert!(preview.can_open);
     let odds_sum: i64 = preview.odds.iter().map(|entry| entry.probability_bps).sum();
     assert_eq!(odds_sum, 10_000);
+    assert!(
+        preview
+            .odds
+            .iter()
+            .all(|row| !row.target_name.is_empty() && !row.target_image.is_empty())
+    );
     assert!(preview.ev_per_open_cents > 0);
     assert_eq!(preview.ev_total_cents, preview.ev_per_open_cents * 2);
     assert_eq!(preview.requested_qty, 2);
@@ -242,6 +248,12 @@ fn bulk_limits_all_possible_and_deterministic_rng() {
         .open_containers(&profile, &request(KEYLESS_SKU, None, true), T0)
         .expect("all possible");
     assert_eq!(result.opened_qty, max_bulk);
+    assert!(
+        result
+            .results
+            .iter()
+            .all(|outcome| !outcome.display_name.is_empty() && !outcome.image.is_empty())
+    );
     let total_basis: i64 = result.results.iter().map(|r| r.cost_basis_cents).sum();
     assert_eq!(total_basis, i64::try_from(max_bulk).expect("qty") * 10);
     for outcome in &result.results {

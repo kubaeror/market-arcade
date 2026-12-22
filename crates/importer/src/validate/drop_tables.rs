@@ -17,7 +17,7 @@ fn validate_drop_entry_kind(
 ) -> Result<()> {
     match container.kind.as_str() {
         "case" => validate_case_entry(container, entry, base, sku, skus, rare_count),
-        "sticker_capsule" => {
+        "sticker_capsule" | "autograph_capsule" => {
             require_stackable_target(entry, base, &["sticker"], &container.id)?;
             require_no_st(container, entry)
         }
@@ -25,7 +25,53 @@ fn validate_drop_entry_kind(
             require_stackable_target(entry, base, &["collectible", "pin"], &container.id)?;
             require_no_st(container, entry)
         }
-        "souvenir_package" => {
+        "patch_capsule" => {
+            require_stackable_target(entry, base, &["patch"], &container.id)?;
+            require_no_st(container, entry)
+        }
+        "music_kit_box" => {
+            require_stackable_target(entry, base, &["music_kit"], &container.id)?;
+            require_no_st(container, entry)
+        }
+        "graffiti_box" => {
+            require_stackable_target(entry, base, &["graffiti"], &container.id)?;
+            require_no_st(container, entry)
+        }
+        "source_pack" => {
+            require_no_st(container, entry)?;
+            if entry.is_rare_special {
+                if !matches!(base.category.as_str(), "knives" | "gloves") {
+                    // Type-null source packs may contain rare skin pools.
+                    if !matches!(sku.kind.as_str(), "unique_skin_variant" | "stackable") {
+                        bail!(
+                            "source_pack `{}` entry `{}` has unsupported target kind",
+                            container.id,
+                            entry.target_sku
+                        );
+                    }
+                }
+            } else if sku.kind == "unique_skin_variant" {
+                if base.item_type != "skin" {
+                    bail!(
+                        "source_pack `{}` entry `{}` is not a skin",
+                        container.id,
+                        entry.target_sku
+                    );
+                }
+            } else if !matches!(
+                base.item_type.as_str(),
+                "sticker" | "graffiti" | "collectible" | "music_kit" | "patch" | "charm" | "agent"
+            ) {
+                bail!(
+                    "source_pack `{}` entry `{}` has unsupported target type `{}`",
+                    container.id,
+                    entry.target_sku,
+                    base.item_type
+                );
+            }
+            Ok(())
+        }
+        "souvenir_package" | "souvenir_highlight" => {
             if entry.is_rare_special
                 || sku.kind != "unique_skin_variant"
                 || sku.edition.as_deref() != Some("souvenir")

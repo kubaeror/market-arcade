@@ -285,7 +285,7 @@ fn push_images_and_validation(out: &mut String) {
          ```\n\n\
          The validator checks: schema/top-level unit constants and source attribution; unique\n\
          categories/rarities/collections/base items/SKUs/containers; safe ids and filenames; base\n\
-         references and minimum counts per category plus total 350–550; SKU-to-base/category/rarity\n\
+         references and minimum counts per category plus total 350+ (full source); SKU-to-base/category/rarity\n\
          references; positive integer seed prices; SKU kind/stackable consistency; wear/edition/\n\
          float ranges and per-base availability; optional phase values; image files exist and match\n\
          extension magic (or placeholder SVG); container/key SKU references; drop-table\n\

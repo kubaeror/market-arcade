@@ -61,9 +61,15 @@ fn kind_rank(kind: &str) -> usize {
     match kind {
         "case" => 0,
         "sticker_capsule" => 1,
-        "souvenir_package" => 2,
-        "pins_capsule" => 3,
-        _ => 9,
+        "autograph_capsule" => 2,
+        "souvenir_package" => 3,
+        "souvenir_highlight" => 4,
+        "pins_capsule" => 5,
+        "patch_capsule" => 6,
+        "music_kit_box" => 7,
+        "graffiti_box" => 8,
+        "source_pack" => 9,
+        _ => 10,
     }
 }
 

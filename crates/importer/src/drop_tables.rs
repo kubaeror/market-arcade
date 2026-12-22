@@ -105,9 +105,22 @@ pub fn allocate_uniform(total_bps: i64, count: usize) -> Result<Vec<i64>> {
 
 fn expected_base_types(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
-        "case" | "souvenir_package" => Some(&["skin"]),
-        "sticker_capsule" => Some(&["sticker"]),
+        "case" | "souvenir_package" | "souvenir_highlight" => Some(&["skin"]),
+        "sticker_capsule" | "autograph_capsule" => Some(&["sticker"]),
         "pins_capsule" => Some(&["collectible", "pin"]),
+        "patch_capsule" => Some(&["patch"]),
+        "music_kit_box" => Some(&["music_kit"]),
+        "graffiti_box" => Some(&["graffiti"]),
+        "source_pack" => Some(&[
+            "skin",
+            "sticker",
+            "graffiti",
+            "collectible",
+            "music_kit",
+            "patch",
+            "charm",
+            "agent",
+        ]),
         _ => None,
     }
 }
@@ -123,8 +136,15 @@ fn resolve_base<'a>(
     {
         return Some(*base);
     }
-    if kind == "sticker_capsule" {
-        let prefixed = format!("Sticker | {item_name}");
+    let prefix = match kind {
+        "sticker_capsule" | "autograph_capsule" => Some("Sticker | "),
+        "patch_capsule" => Some("Patch | "),
+        "music_kit_box" => Some("Music Kit | "),
+        "graffiti_box" => Some("Sealed Graffiti | "),
+        _ => None,
+    };
+    if let Some(prefix) = prefix {
+        let prefixed = format!("{prefix}{item_name}");
         if let Some(base) = bases_by_name.get(prefixed.as_str())
             && expected.contains(&base.item_type.as_str())
         {
@@ -347,7 +367,7 @@ fn build_other_table(
         .map(|rarity| generic_group_weight(rarity))
         .collect();
     let group_bps = normalize_weights(&weights, 10_000)?;
-    let expected_edition = if kind == "souvenir_package" {
+    let expected_edition = if matches!(kind, "souvenir_package" | "souvenir_highlight") {
         "souvenir"
     } else {
         "normal"

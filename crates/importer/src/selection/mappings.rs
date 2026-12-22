@@ -3,7 +3,8 @@
 /// Maps source crate type names to catalog container kinds.
 #[must_use]
 pub fn container_kind(source_type: Option<&str>) -> Option<&'static str> {
-    match source_type? {
+    match source_type.unwrap_or("") {
+        "" => Some("source_pack"),
         "Case" => Some("case"),
         "Sticker Capsule" => Some("sticker_capsule"),
         "Autograph Capsule" => Some("autograph_capsule"),

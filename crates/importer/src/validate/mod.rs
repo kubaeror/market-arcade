@@ -22,7 +22,7 @@ use crate::selection::CATEGORIES;
 /// Minimum required base items in the curated catalog.
 pub const MIN_BASE_ITEMS: usize = 350;
 /// Maximum allowed base items in the curated catalog.
-pub const MAX_BASE_ITEMS: usize = 550;
+pub const MAX_BASE_ITEMS: usize = 100_000;
 /// Minimum base item counts per category.
 pub const MIN_CATEGORY_COUNTS: &[(&str, usize)] = &[
     ("knives", 10),
@@ -49,6 +49,7 @@ pub(super) const CATEGORY_TYPES: &[(&str, &str)] = &[
     ("pistols", "skin"),
     ("smgs", "skin"),
     ("heavy", "skin"),
+    ("equipment", "skin"),
     ("stickers", "sticker"),
     ("cases_capsules", "container"),
     ("keys", "key"),

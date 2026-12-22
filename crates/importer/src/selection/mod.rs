@@ -116,6 +116,6 @@ mod tests {
             Some("autograph_capsule")
         );
         assert_eq!(container_kind(Some("Music Kit Box")), Some("music_kit_box"));
-        assert_eq!(container_kind(None), None);
+        assert_eq!(container_kind(None), Some("source_pack"));
     }
 }
