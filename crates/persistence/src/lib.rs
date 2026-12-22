@@ -13,8 +13,10 @@ pub mod db;
 pub mod error;
 pub mod postgres;
 pub mod store;
+pub mod writer_lock;
 
 pub use error::StoreError;
 pub use postgres::{PgWorldStore, run_migrations};
 pub use sqlx;
 pub use store::{MemoryWorldStore, StoredWorld, WorldStore};
+pub use writer_lock::{PgWriterLock, WRITER_ADVISORY_LOCK_KEY, WRITER_HEALTH_TIMEOUT, WriterGuard};

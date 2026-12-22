@@ -7,7 +7,55 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 
 > Related docs: [`README.md`](../README.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) ·
 > [`docs/API.md`](API.md) · [`docs/BALANCE.md`](BALANCE.md) ·
-> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md) ·
+> [`docs/DEPENDENCIES.md`](DEPENDENCIES.md)
+
+## Production topology — split Coolify services (2026-12-22)
+
+Production runs as **three independent Coolify resources** in project `vault730`
+(environment `production`, server `localhost`, destination `coolify`):
+
+| Resource | Coolify type | Source / build | Exposure & networking | State |
+| --- | --- | --- | --- | --- |
+| `vault730-db` | standalone PostgreSQL database | image `postgres:18.7-alpine3.25` | private only; container UUID `dup3hj8fihrygbfdyhyikjzt` is the internal DNS hostname on the `coolify` network | Coolify-managed persistent volume |
+| `vault730-api` | standalone application | Git `kubaeror/market-arcade` branch `main`, build pack Dockerfile, `/Dockerfile` | container port `8080`; **no public domain**; custom network alias `api` on the `coolify` network; health check `GET /api/health` | durable world snapshot in `vault730-db`; catalog/content/images baked into image `/data` |
+| `vault730-web` | standalone application | Git `kubaeror/market-arcade` branch `main`, build pack Dockerfile, `/web/Dockerfile` | Traefik domain `http://market.local` → container port `80`; joins the `coolify` network so Caddy reaches `api:8080` (override with `API_UPSTREAM` env if needed) | stateless; SPA + Caddy baked into image |
+
+Required `vault730-api` environment variables: `DATABASE_URL` (point at
+`postgres://vault:<POSTGRES_PASSWORD>@<vault730-db-uuid>:5432/vault`),
+`OPERATOR_KEY`, `SESSION_SECRET`, `DATA_DIR=/data`, `PORT=8080`,
+`TEST_HELPERS=0`, `WORLD_SEED` (optional; only for a brand-new empty DB),
+`RUST_LOG=info`. `vault730-web` needs no required env; optional
+`API_UPSTREAM=api:8080`. The database resource stores `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_DB` (defaults `vault`/`vault`/`vault`).
+
+Networking notes:
+
+- Standalone Coolify application containers join the server's `coolify`
+  Docker network; standalone database containers are reachable there by their
+  resource UUID. Setting `API`'s custom network alias to `api` lets the
+  unchanged `Caddyfile` proxy `/api/*`, `/api/events`, `/events*` and
+  `/images/*` to `api:8080` without exposing the API through Traefik.
+- The legacy single-resource Docker Compose production file
+  [`compose.coolify.yaml`](../compose.coolify.yaml) (services `web`, `api`,
+  `db` in one application) remains supported for local-equivalent single-app
+  deployments and as a rollback reference; the standalone split resources are
+  the production default after 2026-12-22.
+- The 2026-12-22 split started from a fresh `vault730-db` (project not yet in
+  real use; no data migration required); the legacy single compose
+  application and its volume were retired after the split smoke passed. Keep
+  `WORLD_SEED` stable if reproducible initial worlds are desired. Postgres
+  data lives on Coolify's database volume; a daily local Coolify backup
+  schedule (`0 3 * * *`, 7 backups retained) is configured on `vault730-db` —
+  add S3/offsite storage and run restore drills before relying on it for
+  disaster recovery.
+- Container images can also be built/pushed to GHCR by the repository's
+  GitHub Actions image workflow (see `.github/workflows/images.yml`). To
+  deploy those images, create/update the Coolify applications with build pack
+  Docker Image pointing at the `api`/`web` tags (public packages work without
+  registry credentials; private packages need `manage_registry`). The
+  existing Dockerfile build pack remains the default until the image workflow
+  is merged and published.
 
 ## Topology
 
@@ -15,7 +63,7 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 | --- | --- | --- | --- | --- |
 | `web` | `web/Dockerfile` (Node build → Caddy 2 built from source with Go 1.27 on Alpine 3.25) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
 | `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; catalog/content/images baked into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
-| `db` | `db/Dockerfile` (`golang:1.26-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
+| `db` | `db/Dockerfile` (`golang:1.27-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
 Production hardening in `compose.coolify.yaml`:
 
@@ -35,16 +83,20 @@ Production hardening in `compose.coolify.yaml`:
   `db` 1 CPU / 512 MiB, `web` 0.5 CPU / 128 MiB).
 - `db` is built from `db/Dockerfile` instead of pulling `postgres:18-alpine`
   directly: it rebuilds `gosu` with the current Go toolchain
-  (`golang:1.26-alpine`) and runs `apk upgrade --no-cache` on the runtime
+  (`golang:1.27-alpine`) and runs `apk upgrade --no-cache` on the runtime
   image, keeping fixable CVEs out of Coolify's image vulnerability scan gate.
   It remains a drop-in PostgreSQL 18 image (base entrypoint/cmd, Postgres 18
   data layout under `/var/lib/postgresql`).
 - `web` is built from source in `web/Dockerfile` too: the Caddy 2.11.9
-  binary is compiled with `golang:1.27-alpine` and refreshed Go dependencies
-  (`klauspost/compress`, `golang.org/x/net`, OpenTelemetry) on a fresh
-  `alpine:3.25` runtime with `apk upgrade --no-cache`, instead of the
-  prebuilt `caddy:2-alpine` image whose bundled Go/stdlib and Alpine packages
-  trip Coolify's fixable-CVE scan gate.
+  binary is compiled with `golang:1.27-alpine` and pinned Go dependencies
+  (`klauspost/compress v1.21.0`, `golang.org/x/net v0.65.0`, OpenTelemetry
+  `v1.48.0`) on a fresh `alpine:3.25` runtime with `apk upgrade --no-cache`,
+  instead of the prebuilt `caddy:2-alpine` image whose bundled Go/stdlib and
+  Alpine packages trip Coolify's fixable-CVE scan gate.
+- All Dockerfile base images (including the CI PostgreSQL service) are pinned
+  by tag plus manifest-list digest, and workflow actions are pinned by commit
+  SHA; `.github/dependabot.yml` opens weekly grouped update PRs for Cargo,
+  npm, GitHub Actions and Docker bases.
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
@@ -66,6 +118,55 @@ Production hardening in `compose.coolify.yaml`:
 reachable at `http://localhost:8080`, and `db` on loopback `127.0.0.1:5432`
 for `make dev-db`/`make dev-api`). Because `web` is bound on all interfaces
 in `compose.yaml`, do not deploy that file as-is on Coolify.
+
+## Single-writer enforcement and deployment order
+
+The API enforces **one writer process per PostgreSQL database** at runtime:
+
+- On startup with `DATABASE_URL`, the server acquires a session-level
+  PostgreSQL advisory lock with fixed key `VAULT730`
+  (`0x5641554C54373330`, i64 `6215342747066774320`) on a dedicated pooled
+  connection held for the process lifetime. PostgreSQL advisory locks are
+  database-scoped (not schema-scoped), so a separate schema/search_path still
+  contends while a separate database is isolated.
+- If another API server or CLI reset already holds the lock, startup fails
+  fast before migrations/world load with an actionable error starting
+  `another vault730-server instance already holds the PostgreSQL writer
+  advisory lock (key 6215342747066774320); only one API writer may run per
+  database — stop the other server or reset process and retry`. Stop the
+  duplicate/old writer; never run overlapping API instances.
+- In-memory mode (`ALLOW_MEMORY_STORE=1` without `DATABASE_URL`) has no
+  advisory lock and is single-process local dev/E2E only (`/api/ready`
+  reports `writer_lock: "not_applicable"`).
+- A 5 s keepalive and `/api/ready` verify the held connection and `pg_locks`
+  ownership (bounded probe; startup probes before load/both boot saves and
+  before serving). Loss is sticky/fail-closed: if the lock connection/session
+  is lost, `/api/ready` returns HTTP 503 with `writer_lock: "lost"` and
+  `reason: "writer_lock_lost"` (plus `catchup_worker_failed` if a catch-up
+  worker exits while its session is stuck), mutating calls return HTTP 503
+  `writer_lock_lost`, and tick/idle/catch-up workers stop advancing. Confirm
+  no other writer is running, then restart `api`; `/api/health` remains
+  liveness-only (HTTP 200 while the process serves). Readiness DB and lock
+  probes run concurrently under bounded timeouts (~2 s worst case), below the
+  5 s Compose healthcheck timeout. Do not run multiple API replicas or expect
+  read-only replicas to be writable (v1 has no leader election/horizontal API
+  scale-out).
+- **Split Coolify deploy order** (`vault730-db` → migrations → `vault730-api` →
+  `vault730-web`):
+  1. `vault730-db` is healthy.
+  2. Stop the old `api` first (brief downtime in v1), then apply migrations
+     with `vault730-server migrate` (SQLx's own migration lock/transaction; it
+     does not take the API writer lock) or let the new API startup auto-migrate.
+     Online-compatible migrations can technically be applied while the old API
+     serves, but stopping first keeps deployment ordering deterministic.
+  3. Start/redeploy **exactly one** `vault730-api` instance. No horizontal
+     replicas, autoscaling or overlapping old/new API writers: if the new
+     process starts while the old one holds the lock it exits with the error
+     above. Wait for `/api/ready` with `writer_lock: "ok"` (and `ready: true`)
+     before routing traffic.
+  4. Start/route `vault730-web` (`api:8080` upstream via Caddy alias).
+  The legacy `compose.coolify.yaml` stack follows the same `db` → `api` →
+  `web` order and single-writer rule.
 
 ## Production environment variables
 
@@ -250,10 +351,13 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
 
    ```sh
    curl -fsS http://market.local/api/health | jq .
+   curl -fsS http://market.local/api/ready | jq .
    ```
 
    Expect `"status": "ok"`, `"database": "ok"`, `catalog_counts.base_items`
-   550, `skus` 4108, and `content_counts.quests` 271. If `database` is
+   550, `skus` 4108, and `content_counts.quests` 271. On `/api/ready` expect
+   `"ready": true`, `"persistence": "ok"` and `"writer_lock": "ok"` for
+   PostgreSQL (`"not_applicable"` in explicit memory mode). If `database` is
    `"unavailable"`, check `db` health/logs and `DATABASE_URL` /
    `POSTGRES_PASSWORD` consistency.
 
@@ -278,7 +382,8 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    - operator auth, no active session, disposable `Smoke-*` profile creation,
      session select (waiting for deferred catch-up if needed), operator
      voucher create + redeem, Market limit buy order + cancel, VAULT730
-     sticker purchase, session leave, and operator retire cleanup.
+     sticker purchase, session leave, operator retire cleanup and explicit
+     purge of the disposable smoke profile.
 
    Options: `SMOKE_READ_ONLY=1` runs only read-only checks (no operator key
    needed, no mutations); `SMOKE_HOST=market.local` sends a `Host` header when
@@ -293,10 +398,11 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
      OPERATOR_KEY="$OPERATOR_KEY" scripts/post-deploy-smoke.sh
    ```
 
-   The smoke creates one retired `Smoke-*` profile and one exhausted voucher
-   code in the world history by design; retire cleanup removes it from the
-   picker. If another profile has an active session the mutating smoke
-   refuses to run (use `SMOKE_READ_ONLY=1` or wait until the player leaves).
+   The smoke retires and then purges its disposable `Smoke-*` profile (no
+   retired smoke profile remains in world state on success); one exhausted
+   voucher code remains in world history by design. If another profile has an
+   active session the mutating smoke refuses to run (use `SMOKE_READ_ONLY=1`
+   or wait until the player leaves).
 
 3. **Manual/browser check:** open `http://market.local` in a browser with the
    hosts entry; confirm the profile picker loads, create a profile, Market
@@ -346,9 +452,13 @@ curl -fsS -X POST http://market.local/api/operator/world/reset \
 ```
 
 Back up first (`pg_dump`, below) if the previous world may ever be needed.
-CLI alternative for a stopped stack (never run the CLI reset while the `api`
-process is still running, because its in-memory world would later overwrite
-the reset snapshot):
+CLI alternative for a stopped stack: `reset` now acquires the same exclusive
+PostgreSQL writer advisory lock before migrations and atomically replaces the
+stored snapshot (`WorldStore::replace`, no clear-then-save window), releasing
+the lock on success and on failure. While a live `api` still holds the lock,
+reset fails clearly with the held-lock error and leaves the stored snapshot
+untouched; after `api` stops it replaces the snapshot and releases the lock.
+Keeping the stop/reset/start sequence below is still recommended:
 
 ```sh
 docker compose -f compose.coolify.yaml stop api
@@ -363,12 +473,17 @@ docker compose -f compose.coolify.yaml up -d api
 
 ## Backups
 
+The canonical verified backup/restore tooling and runbook are
+[`docs/BACKUP.md`](BACKUP.md) and `scripts/backup-db.sh` /
+`scripts/restore-db.sh` (checksums, `pg_restore --list` verification,
+retention, offsite/encrypted hook, restore drills). The manual commands below
+remain a fallback.
+
 Only the PostgreSQL database holds mutable world state (single JSONB snapshot
 row plus SQLx migrations); the catalog/content/images are committed under
 `data/` and mounted read-only, so they are reproducible from git. Secrets
-live in Coolify env and are not in the dump. World snapshots are small
-(~7–10 MB JSON as of the balance harness), so full `pg_dump` backups are
-cheap.
+live in Coolify env and are not in the dump. World snapshots are ~19–24 MB
+JSON, so full `pg_dump` backups are cheap.
 
 1. Find the runtime `db` container name (Coolify resource → db container, or
    `docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}'`):
@@ -404,7 +519,9 @@ cheap.
 
 Use a dump compatible with the release you are running (schema changes are
 forward-only; restore a pre-upgrade dump before rolling back to an older
-image).
+image). Prefer `scripts/restore-db.sh` as documented in
+[`docs/BACKUP.md`](BACKUP.md) for checksum/archive verification and safety
+guards.
 
 1. Stop the API so no writes can race the restore (Coolify stop `api`, or
    `docker stop <api-container>`; `web` may remain up briefly returning 502).
@@ -441,7 +558,9 @@ image).
 3. In Coolify trigger **Deploy** / **Redeploy** on the compose resource so it
    builds the new `api` and `web` images and recreates containers. `pgdata`
    survives; `api` startup applies pending SQL migrations and hydrates older
-   snapshots via serde defaults.
+   snapshots via serde defaults. Ensure only one API writer starts at a time
+   (stop the old API before starting the replacement if necessary; a new API
+   started while the old one holds the writer lock exits fast by design).
 4. Watch `api` health, confirm `http://market.local/api/health` reflects the
    new version/counts, run `scripts/post-deploy-smoke.sh` (or read-only if a
    player is active), and check logs. A restart clears the active session and
@@ -456,6 +575,48 @@ image).
    pre-upgrade dump from before the upgrade, then redeploy/start the previous
    image. Preserve the failed deployment's dump for inspection.
 3. Re-run `/api/health` and smoke verification after rollback.
+
+## Prebuilt GHCR images (optional)
+
+The repository's `Container Images` workflow (`.github/workflows/images.yml`)
+builds the three Dockerfiles and, on pushes to `main`, `v*` tags and
+`workflow_dispatch`, publishes:
+
+- `ghcr.io/<owner>/<repo>-api` (`Dockerfile`)
+- `ghcr.io/<owner>/<repo>-web` (`web/Dockerfile`)
+- `ghcr.io/<owner>/<repo>-db` (`db/Dockerfile`)
+
+Pull requests build all three images without pushing. Tags include `latest`
+(default branch), `main`/branch tags on branch pushes, `sha-<short>` and
+semver tags from `v*` releases (`workflow_dispatch` on a non-default branch
+produces `sha-*`; on the default branch it also updates `latest`). GHCR
+packages are private by default: to let Coolify pull them, add registry
+credentials for `ghcr.io` in Coolify (a token with `read:packages`) or make the
+packages public on a suitably restricted host. For the legacy
+`compose.coolify.yaml` deployment, replace each service's `build:` block with
+the matching `image:` pinned to a semver or `sha-*` tag (keeping build contexts
+as fallback). For the split Coolify resources, switch each standalone
+application's build pack to Docker Image instead (see split-deploy docs); this
+repository's compose file still builds from source and no Coolify change is
+made here. See [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for the full
+action/base-image audit.
+
+Pull requests load each built image into the runner's Docker daemon and run a
+Trivy vulnerability scan that fails on fixable HIGH/CRITICAL findings (no
+push). Push builds attach an SBOM attestation (`sbom: true`) and are scanned
+after publication; workflow actions are pinned by commit SHA. The `CI`
+workflow also runs PostgreSQL integration tests
+(`persistence/tests/postgres_store.rs` and
+`crates/server/tests/postgres_bootstrap.rs`) against a Postgres 18 service,
+`cargo audit` (with documented ignores for two optional SQLx drivers not
+enabled in this workspace) and `npm audit --omit=dev --audit-level=high`; see
+[`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for details.
+
+Remaining container hardening is intentionally not applied here and should be
+coordinated with the split-deploy topology change: `web` still runs Caddy as
+root on port 80, compose services do not yet set `read_only`, `cap_drop: [ALL]`,
+`security_opt: [no-new-privileges:true]` or `pids_limit`, and a built-image
+smoke test (health/SPA/Caddy headers/media) is not yet part of CI.
 
 ## Local production-like check (optional)
 
@@ -590,12 +751,16 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | Symptom | Checks |
 | --- | --- |
 | `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
-| API container exits at startup | Logs name the failing variable (e.g. `DATABASE_URL: must be set and non-empty`, `SESSION_SECRET: ...`, `PORT: ...`, `DATA_DIR ...`) without printing secret values. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
+| API container exits at startup | Logs name the failing variable (e.g. `DATABASE_URL: must be set and non-empty`, `SESSION_SECRET: ...`, `PORT: ...`, `DATA_DIR ...`, or writer-lock errors) without printing secret values. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
+| API container exits at startup: log says `already holds the PostgreSQL writer advisory lock` | Another `api` or `reset` process still writes to the same database. Check Coolify replicas/old API containers and `vault730-server` reset jobs, stop duplicates so exactly one API writer remains, then start/redeploy the API. Never run two API replicas horizontally. |
 | `/api/health` shows `database: "unavailable"` or `/api/ready` returns 503 | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; startup is fail-closed and retries the configured database up to 5 times (0.5s–4s backoff) before aborting rather than falling back to memory. Fix env and restart `api`; `/api/ready` failing while `/api/health` is 200 indicates DB/persistence degradation. |
+| `/api/ready` returns 503 with `writer_lock: "lost"` / `reason: "writer_lock_lost"` | The dedicated advisory-lock connection/session was lost (loss is sticky until restart). Mutations return 503 `writer_lock_lost`. Confirm no other writer is running, restart `api`, and wait for `/api/ready` `writer_lock: "ok"`; do not keep serving writes from an unguarded process. |
+| `/api/ready` returns 503 with `reason: "catchup_worker_failed"` | The chunked catch-up worker exited while the active session is still marked `catching_up`. Reads still work; restart `api` so startup recovery finishes catch-up before serving writes/readiness. |
 | `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min), read budget (`RATE_LIMIT_READS_PER_MINUTE`, default 1200/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; with `TRUST_PROXY_HEADERS=1` verify `CADDY_TRUSTED_PROXIES` lists the exact Traefik IP/CIDR and XFF overwrite yield real client IPs (or check `ConnectInfo` peer when 0). |
 | `503 sse_unavailable` on `/api/events` | Concurrent SSE subscriber cap reached (`SSE_MAX_SUBSCRIBERS`, default 64). Check for leaked/reconnecting browser tabs; raise the cap only after confirming memory/connection headroom. |
 | `504 request_timeout` | Read-only `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE, lazy pedigree GET and mutating requests are exempt. Check API logs/readiness and increase only with care. |
 | Startup aborts with config error | Check the named env var: `PORT` must be 1–65535; `SESSION_SECRET` ≥32 bytes / `OPERATOR_KEY` ≥16 bytes with ≥6 distinct values; `DATABASE_URL` must be a valid `postgres://` URL with allowlisted query keys; `VAULT_ENV=production` requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`; `RUST_LOG` must be a valid filter. Secret values are never printed. |
+| CLI `reset` fails with the held writer advisory lock error | A live `api` still owns the world. Use the in-process operator reset endpoint while it runs, or stop `api` first and rerun CLI `reset`; the refused reset did not modify the stored snapshot. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
 | SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
 | Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |

@@ -201,13 +201,9 @@ async fn run_serve() -> anyhow::Result<()> {
         .await
         .context("http server failed");
 
-    for task in tasks {
-        task.abort();
-    }
-    if let Err(err) = state.persist_world().await {
-        warn!(?err, "final snapshot save failed");
-    } else {
-        info!("final world snapshot saved");
+    match state.finalize_shutdown(tasks).await {
+        Ok(_) => info!("final world snapshot saved and writer lock released"),
+        Err(err) => warn!(?err, "final snapshot save failed"),
     }
     serve_result
 }

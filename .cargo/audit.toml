@@ -1,0 +1,13 @@
+# cargo-audit configuration (see docs/DEPENDENCIES.md).
+#
+# The ignored advisories only affect optional SQLx driver crates whose features
+# are not enabled by this workspace's PostgreSQL-only SQLx dependency. Cargo
+# still resolves their optional dependency graph into Cargo.lock; they are
+# removed by the planned SQLx 0.9 migration.
+[advisories]
+ignore = [
+    # libsqlite3-sys 0.30.1 via optional sqlx-sqlite (feature disabled).
+    "RUSTSEC-2026-0459",
+    # rsa 0.9.10 via optional sqlx-mysql (feature disabled).
+    "RUSTSEC-2023-0071",
+]

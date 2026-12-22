@@ -20,8 +20,14 @@ const FILTERS: Array<{ id: FilterTab; label: string }> = [
   { id: 'other', label: 'Other' },
 ]
 
-function classify(kind: string): Exclude<FilterTab, 'all'> {
+/** Maps a notification kind to its filter tab (exported for tests). */
+export function notificationTabFor(kind: string): Exclude<FilterTab, 'all'> {
   const value = kind.toLowerCase()
+  if (value.includes('trade_lock')) {
+    // Trade-lock expiries are trade-offer lifecycle events, so they live in
+    // Orders even though their deep link opens the Trade workspace.
+    return 'orders'
+  }
   if (
     value.includes('rival') ||
     value.includes('challenge') ||
@@ -132,7 +138,7 @@ export function NotificationsDrawer({
   const isRead = (item: NotificationItem) => item.read || readSet.has(item.id)
   const unread = notifications.filter((item) => !isRead(item))
   const filtered = notifications.filter(
-    (item) => filter === 'all' || classify(item.kind) === filter,
+    (item) => filter === 'all' || notificationTabFor(item.kind) === filter,
   )
 
   const markAll = () => {

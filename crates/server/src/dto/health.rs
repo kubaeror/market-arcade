@@ -54,6 +54,18 @@ pub enum PersistenceStatus {
     Failed,
 }
 
+/// Exclusive PostgreSQL writer-lock state reported by `GET /api/ready`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriterLockStatus {
+    /// This process holds the advisory writer lock and its connection is healthy.
+    Ok,
+    /// The lock connection was lost or this process no longer owns the lock.
+    Lost,
+    /// The active store has no cross-process lock (in-memory dev/test mode).
+    NotApplicable,
+}
+
 /// Response body for `GET /api/ready`.
 #[derive(Debug, Serialize)]
 pub struct ReadyResponse {
@@ -69,6 +81,9 @@ pub struct ReadyResponse {
     pub database: ReadyDatabaseStatus,
     /// Whether the last snapshot save succeeded.
     pub persistence: PersistenceStatus,
+    /// Whether this process still holds the exclusive PostgreSQL writer lock
+    /// (`not_applicable` for the in-memory store).
+    pub writer_lock: WriterLockStatus,
     /// Machine-readable failure reasons, omitted when ready.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -134,6 +149,7 @@ mod tests {
             store: "postgres",
             database: super::ReadyDatabaseStatus::Ok,
             persistence: super::PersistenceStatus::Ok,
+            writer_lock: super::WriterLockStatus::Ok,
             reason: None,
         };
         let json = serde_json::to_value(&ready).unwrap();
@@ -142,6 +158,7 @@ mod tests {
         assert_eq!(json["store"], "postgres");
         assert_eq!(json["database"], "ok");
         assert_eq!(json["persistence"], "ok");
+        assert_eq!(json["writer_lock"], "ok");
         assert!(json.get("reason").is_none());
 
         let not_ready = super::ReadyResponse {
@@ -151,13 +168,18 @@ mod tests {
             store: "postgres",
             database: super::ReadyDatabaseStatus::Unavailable,
             persistence: super::PersistenceStatus::Failed,
-            reason: Some("database_unavailable,persistence_failed".to_string()),
+            writer_lock: super::WriterLockStatus::Lost,
+            reason: Some("database_unavailable,persistence_failed,writer_lock_lost".to_string()),
         };
         let json = serde_json::to_value(&not_ready).unwrap();
         assert_eq!(json["status"], "not_ready");
         assert_eq!(json["ready"], false);
         assert_eq!(json["database"], "unavailable");
         assert_eq!(json["persistence"], "failed");
-        assert_eq!(json["reason"], "database_unavailable,persistence_failed");
+        assert_eq!(json["writer_lock"], "lost");
+        assert_eq!(
+            json["reason"],
+            "database_unavailable,persistence_failed,writer_lock_lost"
+        );
     }
 }

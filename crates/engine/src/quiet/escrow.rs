@@ -125,7 +125,7 @@ impl crate::world::World {
 
     /// Releases escrowed items/cash when a deal is declined, cancelled or
     /// expired.
-    pub(super) fn release_quiet_escrow(&mut self, deal: &mut QuietDeal, now_ms: i64) {
+    pub(crate) fn release_quiet_escrow(&mut self, deal: &mut QuietDeal, now_ms: i64) {
         let Some(escrow) = deal.escrow.take() else {
             return;
         };

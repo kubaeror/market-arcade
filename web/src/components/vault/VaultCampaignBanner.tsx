@@ -2,28 +2,34 @@ import { Flame, Timer, X } from 'lucide-react'
 
 import type { PromoCampaignView } from '../../api/types'
 import { formatDiscountBps, formatUsd } from '../../lib/format'
+import type { VaultFilters } from '../../lib/vaultFilters'
 import { Countdown } from '../ui/Countdown'
 
 /** Context banner shown when `/vault` is filtered by a campaign CTA link. */
 export function VaultCampaignBanner({
   campaign,
+  filters,
   worldTimeMs,
   onClear,
 }: {
   campaign: PromoCampaignView
+  filters: VaultFilters
   worldTimeMs: number
   onClear: () => void
 }) {
-  const filter = campaign.cta.filter
+  // Render chips from the effective URL filters, not the campaign definition,
+  // so clearing a campaign-derived filter also removes its banner chip.
   const chips: string[] = []
-  if (filter.promo_only) chips.push('On sale')
-  if (filter.category) chips.push(filter.category.replace(/_/g, ' '))
-  else if (filter.categories.length === 1) chips.push(filter.categories[0].replace(/_/g, ' '))
-  else if (filter.categories.length > 1) {
-    chips.push(filter.categories.map((item) => item.replace(/_/g, ' ')).join(' + '))
+  if (filters.onlySale) chips.push('On sale')
+  if (filters.category) chips.push(filters.category.replace(/_/g, ' '))
+  else if (filters.categories) {
+    const list = filters.categories.split(',').filter(Boolean)
+    if (list.length > 0) {
+      chips.push(list.map((item) => item.replace(/_/g, ' ')).join(' + '))
+    }
   }
-  if (filter.collection) chips.push(filter.collection.replace(/^collection-set-/, ''))
-  if (filter.max_price_cents != null) chips.push(`Under ${formatUsd(filter.max_price_cents)}`)
+  if (filters.collection) chips.push(filters.collection.replace(/^collection-set-/, ''))
+  if (filters.priceMaxCents) chips.push(`Under ${formatUsd(Number(filters.priceMaxCents))}`)
 
   return (
     <section
