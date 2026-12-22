@@ -50,13 +50,14 @@ function StatusRevisionBridge({
  */
 export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
-  const [connection, setConnection] = useState<ConnectionState>('connecting')
+  const [connection, setConnection] = useState<ConnectionState>(() =>
+    typeof EventSource === 'undefined' ? 'polling' : 'connecting',
+  )
   const [lastEventAt, setLastEventAt] = useState<number | null>(null)
   const [lastRevision, setLastRevision] = useState<number | null>(null)
   const sseRevisionRef = useRef<number | null>(null)
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
-      setConnection('polling')
       return
     }
     let source: EventSource | null = null

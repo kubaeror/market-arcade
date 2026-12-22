@@ -6,6 +6,8 @@
  * work offline or during rollout.
  */
 
+import { humanizeKey } from './format'
+
 export interface FacetOption {
   value: string
   label: string
@@ -163,4 +165,14 @@ export function facetVocabularyFromApi(
     rarities: rarities.length > 0 ? rarities : RARITY_OPTIONS,
     collections: collections.length > 0 ? collections : COLLECTION_OPTIONS,
   }
+}
+
+export function collectionLabel(collection: string | null): string {
+  if (!collection) {
+    return 'Shared knife / glove pool'
+  }
+  return (
+    COLLECTION_OPTIONS.find((option) => option.value === collection)?.label ??
+    humanizeKey(collection.replace(/^collection-set-/, '').replace(/-/g, ' '))
+  )
 }

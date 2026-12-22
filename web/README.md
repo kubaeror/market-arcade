@@ -14,10 +14,19 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
 | `npm run preview`   | Serve the production bundle                                           |
 | `npm run typecheck` | `tsc -b` (strict)                                                     |
 | `npm test -- --run` | Vitest (+ Testing Library), one-shot                                  |
-| `npm run lint`      | oxlint                                                                |
+| `npm run lint`      | oxlint with `--deny-warnings` (warnings fail the build)               |
 | `npm run e2e`       | Playwright Chromium E2E suite (starts isolated API + Vite dev stack)  |
 | `npm run e2e:headed`| Same suite with a visible browser                                     |
 | `npm run e2e:ui`    | Playwright interactive UI mode                                        |
+
+## Quality gates
+
+`npm run lint` fails on any warning (`oxlint --deny-warnings`). From the repo
+root, `make lint` runs Rust fmt/clippy plus web typecheck and lint, `make test`
+runs workspace tests, validators, harness and web typecheck/lint/Vitest/build,
+and `make check` adds content determinism plus both compose config validations
+for fast CI parity (Playwright E2E remains `make e2e`). CI runs the same `npm run lint`,
+`npm run typecheck`, `npm test -- --run` and `npm run build` commands in `web/`.
 
 ## End-to-end tests (Playwright)
 

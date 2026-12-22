@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import type { BuybackPreviewResponse, BuybackResultResponse } from '../../api/types'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useVaultIntakeForSkus } from '../../hooks/vaultQueries'
 import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import { useWorldNow } from '../../hooks/useWorldNow'
@@ -66,19 +68,14 @@ export function SellToVaultModal({
   const toggleWatch = useToggleWatchlist()
 
   const [selection, setSelection] = useState<Record<string, number>>({})
-  const [initialized, setInitialized] = useState(false)
   const [search, setSearch] = useState('')
-  const [preview, setPreview] = useState<BuybackPreviewResponse | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
   const [success, setSuccess] = useState<BuybackResultResponse | null>(null)
-  const seqRef = useRef(0)
 
-  useEffect(() => {
-    if (open && !initialized) {
+  useResetOnChange(open, () => {
+    if (open) {
       const next: Record<string, number> = {}
       for (const entry of initialSelection ?? []) {
         const candidate = candidates.find((item) => item.key === entry.key)
@@ -94,20 +91,12 @@ export function SellToVaultModal({
       setSearch('')
       setSuccess(null)
       setExecuteError(null)
-      setPreview(null)
-      setPreviewError(null)
-      setInitialized(true)
-    }
-    if (!open && initialized) {
-      setInitialized(false)
+    } else {
       setSuccess(null)
       setSelection({})
-      setPreview(null)
-      setPreviewError(null)
       setExecuteError(null)
-      seqRef.current += 1
     }
-  }, [open, initialized, initialSelection, candidates])
+  })
 
   const intakeBySku = useMemo(() => {
     const map = new Map<string, { intake_state: string; category_state: string }>()
@@ -191,6 +180,18 @@ export function SellToVaultModal({
     return false
   }, [intakeBySku, selectedBySku])
 
+  const previewKey =
+    open && !success && selectedLines.length > 0 && intakeBlockReason == null
+      ? `${requestSignature}:${reloadNonce}`
+      : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<BuybackPreviewResponse>(previewKey, () =>
+    vaultApi.buybackPreview({ items: requestItems }),
+  )
+
   const previewBlockingError = useMemo(() => {
     if (previewError && isApiError(previewError) && BUYBACK_BLOCKING_ERROR_CODES.includes(previewError.code)) {
       return previewError
@@ -207,34 +208,6 @@ export function SellToVaultModal({
     (previewBlockingError
       ? `${previewBlockingError.message} (${previewBlockingError.code.replace(/_/g, ' ')})`
       : null)
-
-  useEffect(() => {
-    if (!open || success || selectedLines.length === 0 || intakeBlockReason != null) {
-      setPreview(null)
-      setPreviewLoading(false)
-      setPreviewError(null)
-      return
-    }
-    const seq = ++seqRef.current
-    setPreviewLoading(true)
-    setPreviewError(null)
-    vaultApi
-      .buybackPreview({ items: requestItems })
-      .then((data) => {
-        if (seq === seqRef.current) {
-          setPreview(data)
-          setPreviewLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (seq === seqRef.current) {
-          setPreview(null)
-          setPreviewError(error)
-          setPreviewLoading(false)
-        }
-      })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, requestSignature, reloadNonce, success, intakeBlockReason])
 
   const toggleCandidate = (candidate: SellCandidate) => {
     if (candidate.locked || success) {

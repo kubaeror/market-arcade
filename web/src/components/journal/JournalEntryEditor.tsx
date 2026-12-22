@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Edit3, Lock, Plus, Trash2, X } from 'lucide-react'
 
 import type { TradeJournalAnnotation } from '../../api/types'
 import type { JournalEntryView } from '../../lib/journal'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { formatDateTime, formatUsd } from '../../lib/format'
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
 import { Badge } from '../ui/Badge'
@@ -36,14 +37,14 @@ export function JournalEntryEditor({
   const [thesis, setThesis] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
 
-  useEffect(() => {
+  useResetOnChange(entry?.id, () => {
     if (!entry) return
     setTags(entry.tags)
     setNote(entry.note)
     setThesis(entry.thesis)
     setTagInput('')
     setLocalError(null)
-  }, [entry?.id])
+  })
 
   if (!entry) {
     return null

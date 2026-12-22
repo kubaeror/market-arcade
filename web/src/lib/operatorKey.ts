@@ -8,10 +8,7 @@
  * ignored so legacy persisted values cannot silently reactivate access.
  */
 
-import { readString, removeString, writeString } from './storage'
-
-const OPERATOR_KEY_STORAGE = 'vault_operator_key'
-const OPERATOR_KEY_REMEMBER = 'vault_operator_key_remember'
+import { STORAGE_KEYS, readString, removeString, writeString } from './storage'
 
 let memoryKey = ''
 
@@ -20,8 +17,8 @@ export function getOperatorKey(): string {
   if (memoryKey) {
     return memoryKey
   }
-  if (readString(OPERATOR_KEY_REMEMBER, 'session') === '1') {
-    const remembered = readString(OPERATOR_KEY_STORAGE, 'session')
+  if (readString(STORAGE_KEYS.operatorKeyRemember, 'session') === '1') {
+    const remembered = readString(STORAGE_KEYS.operatorKey, 'session')
     if (remembered) {
       memoryKey = remembered
       return remembered
@@ -42,17 +39,17 @@ export function setOperatorKey(key: string, rememberInTab = false): void {
   }
   memoryKey = trimmed
   if (rememberInTab) {
-    writeString(OPERATOR_KEY_STORAGE, trimmed, 'session')
-    writeString(OPERATOR_KEY_REMEMBER, '1', 'session')
+    writeString(STORAGE_KEYS.operatorKey, trimmed, 'session')
+    writeString(STORAGE_KEYS.operatorKeyRemember, '1', 'session')
   } else {
-    removeString(OPERATOR_KEY_STORAGE, 'session')
-    removeString(OPERATOR_KEY_REMEMBER, 'session')
+    removeString(STORAGE_KEYS.operatorKey, 'session')
+    removeString(STORAGE_KEYS.operatorKeyRemember, 'session')
   }
 }
 
 /** Clears the key from memory and from this tab's sessionStorage. */
 export function clearOperatorKey(): void {
   memoryKey = ''
-  removeString(OPERATOR_KEY_STORAGE, 'session')
-  removeString(OPERATOR_KEY_REMEMBER, 'session')
+  removeString(STORAGE_KEYS.operatorKey, 'session')
+  removeString(STORAGE_KEYS.operatorKeyRemember, 'session')
 }

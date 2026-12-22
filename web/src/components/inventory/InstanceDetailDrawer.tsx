@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -24,7 +25,8 @@ import {
 import { inventoryLockStatusLabel } from '../../lib/inventory'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Drawer } from '../ui/Drawer'
 import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
@@ -64,9 +66,9 @@ export function InstanceDetailDrawer({
   const [tab, setTab] = useState<DrawerTab>('overview')
   const entryKey = entry ? `${entry.kind}:${entry.id}` : ''
 
-  useEffect(() => {
+  useResetOnChange(entryKey, () => {
     setTab('overview')
-  }, [entryKey])
+  })
 
   const isInstance = entry?.kind === 'instance'
   const instanceId = entry?.instance_id ?? (isInstance ? entry?.id : null) ?? ''

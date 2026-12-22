@@ -4,13 +4,6 @@ import { ArrowRight } from 'lucide-react'
 
 import { cn } from '../../../lib/cn'
 
-export function derivedRoiBps(netWorthCents: number, externalInflowsCents: number): number | null {
-  if (externalInflowsCents <= 0) {
-    return null
-  }
-  return Math.round(((netWorthCents - externalInflowsCents) * 10_000) / externalInflowsCents)
-}
-
 export function MiniKpi({
   label,
   value,

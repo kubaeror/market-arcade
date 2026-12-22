@@ -3,12 +3,12 @@ import { Clock3, Flame, Layers, ShoppingBag } from 'lucide-react'
 import type { LotView, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatDiscountBps, formatDuration, formatQty, formatUsd } from '../../lib/format'
-import { lotDiscountBps, lotFvmTotalCents, lotStatusLabel, lotStatusTone } from '../../lib/lots'
+import { lotDiscountBps, lotFvmTotalCents, lotStatusLabel, lotStatusTone, lotSellerLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { Countdown } from '../ui/Countdown'
-import { LotContents, lotSellerLabel } from './LotParts'
+import { LotContents } from './LotParts'
 
 export function BundleLotCard({
   lot,

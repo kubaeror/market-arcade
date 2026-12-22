@@ -21,13 +21,8 @@ import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
-import {
-  SelectCheckbox,
-  SourceIcon,
-  StickerDots,
-  lockLabel,
-  tileLockSummary,
-} from './InventoryTileParts'
+import { SelectCheckbox, SourceIcon, StickerDots } from './InventoryTileParts'
+import { lockLabel, tileLockSummary } from './inventoryTileHelpers'
 
 export function InventoryBundleCard({
   tile,

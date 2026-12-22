@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   CheckCircle2,
@@ -15,7 +15,8 @@ import { errorMessage, isApiError } from '../../api/client'
 import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import type { BasketExecuteResponse, BasketLeg, BasketPreviewResponse, BasketRequest } from '../../api/types'
-import { useBasket } from '../../context/BasketContext'
+import { useBasket } from '../../context/basket'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cleanBasketLeg, describeBasketLeg } from '../../lib/basket'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
@@ -40,7 +41,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
   const queryClient = useQueryClient()
   const toast = useToast()
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (!open) {
       setPreviewResult(null)
       setPreviewFor(null)
@@ -48,7 +49,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
       setResultMeta([])
       setConfirmOpen(false)
     }
-  }, [open])
+  })
 
   const buildRequest = (): BasketRequest => ({
     stop_on_failure: stopOnFailure,

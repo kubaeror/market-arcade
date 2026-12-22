@@ -186,8 +186,15 @@ examples are in `docs/API.md`.
 ## Verification and data tooling
 
 ```sh
-# Workspace format, clippy (-D warnings), tests, validators, short harness, web tests
+# Fast CI parity (excludes Playwright E2E): lint + test + content determinism +
+# both compose configs
+make check
+
+# Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
+# (content determinism and E2E are separate: make gen-content-check / make e2e)
 make test
+
+# Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)
 make lint
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings

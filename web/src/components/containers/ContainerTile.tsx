@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { KeyRound, Package, Search, Sparkles } from 'lucide-react'
 
@@ -80,10 +80,6 @@ export function ContainerTileCard({
     ? Math.min(localMax, Math.max(1, Math.floor(serverLimits.maxOpens)))
     : localMax
   const [qty, setQty] = useState(1)
-  useEffect(() => {
-    setQty((current) => Math.min(Math.max(1, current), Math.max(1, maxOpens)))
-  }, [maxOpens])
-
   const effectiveQty = Math.min(Math.max(1, qty), Math.max(1, maxOpens))
   const keyLabel = tile.keySku ? prettySkuName(tile.keySku) : 'matching key'
   const missingKeys = tile.requiresKey && tile.keysOwned === 0
@@ -237,7 +233,7 @@ export function ContainerTileCard({
               value={effectiveQty}
               min={1}
               max={maxOpens}
-              onChange={setQty}
+              onChange={(next) => setQty(Math.min(Math.max(1, next), Math.max(1, maxOpens)))}
               label={`Open quantity for ${tile.name}`}
               quickMax={false}
               showSlider={maxOpens > 5}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Lock } from 'lucide-react'
 
@@ -13,6 +13,7 @@ import type {
   QuietQuotePreview,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
@@ -85,18 +86,13 @@ export function QuietDealBuilder({
       : '',
   )
   const [message, setMessage] = useState(counterDeal?.message ?? '')
-  const [preview, setPreview] = useState<QuietQuotePreview | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitError, setSubmitError] = useState<unknown>(null)
 
-  useEffect(() => {
-    if (!counterpartyId && counterparties.length > 0) {
-      setCounterpartyId(counterparties[0].id)
-    }
-  }, [counterpartyId, counterparties])
+  if (!counterpartyId && counterparties.length > 0) {
+    setCounterpartyId(counterparties[0].id)
+  }
 
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
@@ -185,49 +181,23 @@ export function QuietDealBuilder({
     [mode, indicationBody, dealBody],
   )
 
-  useEffect(() => {
-    if (!hasTerms || !termsSignature) {
-      setPreview(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      return
-    }
-    let cancelled = false
-    setPreviewLoading(true)
-    setPreviewError(null)
-    const timer = window.setTimeout(() => {
-      const call =
-        mode === 'indication' && indicationBody
-          ? quietApi.indicationQuote(indicationBody)
-          : dealBody
-            ? quietApi.quote(dealBody)
-            : null
-      if (!call) {
-        setPreviewLoading(false)
-        return
-      }
-      call
-        .then((response) => {
-          if (!cancelled) {
-            setPreview(response)
-            setPreviewLoading(false)
-          }
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setPreview(null)
-            setPreviewError(error)
-            setPreviewLoading(false)
-          }
-        })
-    }, 260)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-    // termsSignature captures body; mode narrows the response shape; nonce refreshes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [termsSignature, hasTerms, mode, previewNonce])
+  const previewBodyReady =
+    hasTerms &&
+    Boolean(termsSignature) &&
+    ((mode === 'indication' && indicationBody != null) || dealBody != null)
+  const previewKey = previewBodyReady ? `${mode}:${termsSignature}:${previewNonce}` : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<QuietQuotePreview>(
+    previewKey,
+    () =>
+      mode === 'indication' && indicationBody
+        ? quietApi.indicationQuote(indicationBody)
+        : quietApi.quote(dealBody as QuietDealRequest),
+    260,
+  )
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -280,8 +250,6 @@ export function QuietDealBuilder({
     setProfileTopup('')
     setCounterpartyTopup('')
     setMessage('')
-    setPreview(null)
-    setPreviewError(null)
     setSubmitError(null)
   }
 
@@ -391,7 +359,6 @@ export function QuietDealBuilder({
         onSelectCounterparty={(id) => {
           setCounterpartyId(id)
           setReceive(clearSelection())
-          setPreview(null)
         }}
         counterDeal={counterDeal}
         lockedForIndication={lockedForIndication}

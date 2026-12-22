@@ -1,14 +1,7 @@
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
-import { readJson, writeJson } from '../lib/storage'
+import { readVaultCartRaw, writeVaultCart } from '../lib/storage'
+import { VaultCartContext, type VaultCartContextValue } from './vaultCart'
 import {
   addInstanceLine,
   addStackLine,
@@ -22,20 +15,6 @@ import {
   type VaultCartLine,
 } from '../lib/vaultCart'
 
-interface VaultCartContextValue {
-  lines: VaultCartLine[]
-  lineCount: number
-  totalUnits: number
-  estimatedTotalCents: number
-  addStack: (input: AddStackInput) => void
-  addInstance: (input: AddInstanceInput) => void
-  updateQty: (lineId: string, qty: number, availableOverride?: number | null) => void
-  remove: (lineId: string) => void
-  clear: () => void
-}
-
-const VaultCartContext = createContext<VaultCartContextValue | null>(null)
-
 /** Profile-scoped VAULT730 cart persisted in localStorage; prices revalidate server-side. */
 export function VaultCartProvider({
   profileId,
@@ -44,20 +23,19 @@ export function VaultCartProvider({
   profileId: string
   children: ReactNode
 }) {
-  const storageKey = `vault730_cart_${profileId}`
   const [lines, setLines] = useState<VaultCartLine[]>(() =>
-    normalizeStoredCart(readJson<unknown>(storageKey, [])),
+    normalizeStoredCart(readVaultCartRaw(profileId)),
   )
-  const [loadedKey, setLoadedKey] = useState(storageKey)
+  const [loadedProfileId, setLoadedProfileId] = useState(profileId)
 
-  if (loadedKey !== storageKey) {
-    setLoadedKey(storageKey)
-    setLines(normalizeStoredCart(readJson<unknown>(storageKey, [])))
+  if (loadedProfileId !== profileId) {
+    setLoadedProfileId(profileId)
+    setLines(normalizeStoredCart(readVaultCartRaw(profileId)))
   }
 
   useEffect(() => {
-    writeJson(storageKey, lines)
-  }, [storageKey, lines])
+    writeVaultCart(profileId, lines)
+  }, [profileId, lines])
 
   const addStack = useCallback((input: AddStackInput) => {
     setLines((current) => addStackLine(current, input))
@@ -96,12 +74,4 @@ export function VaultCartProvider({
   )
 
   return <VaultCartContext.Provider value={value}>{children}</VaultCartContext.Provider>
-}
-
-export function useVaultCart(): VaultCartContextValue {
-  const context = useContext(VaultCartContext)
-  if (!context) {
-    throw new Error('useVaultCart must be used inside VaultCartProvider')
-  }
-  return context
 }

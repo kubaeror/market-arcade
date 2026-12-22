@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle, Sparkles } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
@@ -75,14 +75,12 @@ export function OfficePage() {
   const [saveError, setSaveError] = useState<unknown>(null)
 
   const profileId = office?.profile_id
-  useEffect(() => {
-    if (profileId && draftProfile && draftProfile !== profileId) {
-      setDraft(null)
-      setDraftProfile(null)
-      setSelectedSlot(null)
-      setSaveError(null)
-    }
-  }, [profileId, draftProfile])
+  if (profileId && draftProfile && draftProfile !== profileId) {
+    setDraft(null)
+    setDraftProfile(null)
+    setSelectedSlot(null)
+    setSaveError(null)
+  }
 
   const effectiveDraft =
     draft && draftProfile === profileId && profileId ? draft : baseline

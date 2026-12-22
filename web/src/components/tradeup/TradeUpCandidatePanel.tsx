@@ -13,7 +13,8 @@ import {
   type TradeUpMode,
 } from '../../lib/inventory'
 import { Badge, RarityPill } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { EmptyState, ErrorState } from '../ui/States'
 import { ItemImage } from '../ui/ItemImage'
 import { SearchInput } from '../ui/SearchInput'

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+
+import { useResetOnChange } from './useResetOnChange'
 
 /**
  * Smoothly interpolates the world clock from the latest server status.
@@ -12,21 +14,25 @@ export function useWorldClock(
   catchingUp: boolean,
 ): number {
   const [display, setDisplay] = useState<number>(worldTimeMs ?? 0)
-  const [anchor, setAnchor] = useState<{ worldTime: number; localAt: number } | null>(null)
+  const anchorRef = useRef<{ worldTime: number; localAt: number } | null>(null)
+
+  useResetOnChange(worldTimeMs, () => {
+    if (worldTimeMs != null) {
+      setDisplay(worldTimeMs)
+    }
+  })
 
   useEffect(() => {
     if (worldTimeMs == null) {
+      anchorRef.current = null
       return
     }
-    setAnchor({ worldTime: worldTimeMs, localAt: Date.now() })
-    setDisplay(worldTimeMs)
-  }, [worldTimeMs, speed, active, catchingUp])
-
-  useEffect(() => {
-    if (!anchor) {
-      return
-    }
+    anchorRef.current = { worldTime: worldTimeMs, localAt: Date.now() }
     const tick = () => {
+      const anchor = anchorRef.current
+      if (!anchor) {
+        return
+      }
       if (active && !catchingUp) {
         const elapsed = Math.max(0, Date.now() - anchor.localAt)
         setDisplay(anchor.worldTime + Math.round(elapsed * speed))
@@ -40,7 +46,7 @@ export function useWorldClock(
     tick()
     const id = window.setInterval(tick, 500)
     return () => window.clearInterval(id)
-  }, [anchor, speed, active, catchingUp])
+  }, [worldTimeMs, speed, active, catchingUp])
 
   return worldTimeMs == null ? 0 : display
 }

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { PartnerInfo } from '../../api/types'
+import type { ExchangeOffer, PartnerInfo } from '../../api/types'
 import { TradeBuilder } from './TradeBuilder'
 
 const partner: PartnerInfo = {
@@ -20,9 +20,21 @@ const partner: PartnerInfo = {
   inventory_positions: 4,
 }
 
+const irisPartner: PartnerInfo = {
+  ...partner,
+  id: 'contact_iris',
+  actor_id: 'contact_iris',
+  kind: 'contact',
+  model: 'collector',
+  contact: 'iris_chen',
+  name: 'Iris Chen',
+  inventory_positions: 2,
+  vault_balance_cents: 500_000,
+}
+
 vi.mock('../../hooks/venueQueries', () => ({
   useExchangePartners: () => ({
-    data: { items: [partner] },
+    data: { items: [partner, irisPartner] },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -43,7 +55,12 @@ vi.mock('../../hooks/inventoryQueries', () => ({
   useInventoryList: () => ({ data: { items: [] } }),
 }))
 
-function renderBuilder() {
+function renderBuilder(
+  overrides: Partial<{
+    initialPartnerId: string
+    draft: { offer: ExchangeOffer; counterId: string } | null
+  }> = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -52,7 +69,8 @@ function renderBuilder() {
       <TradeBuilder
         profileId="p_me"
         vaultBalanceCents={50_000}
-        draft={null}
+        draft={overrides.draft ?? null}
+        initialPartnerId={overrides.initialPartnerId}
         onDraftConsumed={vi.fn()}
         onCreated={vi.fn()}
       />
@@ -82,5 +100,29 @@ describe('TradeBuilder layout', () => {
     const selectorHeading = screen.getByText('Choose a partner')
     expect(columns.contains(selectorHeading)).toBe(false)
     expect(selectorHeading.compareDocumentPosition(columns) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps a draft-prefilled partner when initialPartnerId is stale and the fallback exists', () => {
+    const offer = {
+      id: 'offer_1',
+      profile_id: 'p_me',
+      partner_id: 'contact_iris',
+      profile_gives_instances: ['inst_1'],
+      profile_gives_stacks: [],
+      profile_receives_instances: [],
+      profile_receives_stacks: [],
+      profile_topup_cents: 0,
+      partner_topup_cents: 0,
+      message: '',
+    } as unknown as ExchangeOffer
+    renderBuilder({
+      initialPartnerId: 'stale_partner',
+      draft: { offer, counterId: 'offer_1' },
+    })
+    expect(screen.getByRole('button', { name: /Iris Chen/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /VAULT730 Trade Desk/ })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 })

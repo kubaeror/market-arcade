@@ -24,7 +24,7 @@ import { PortfolioJournalTab } from '../../components/portfolio/PortfolioJournal
 import { RivalsTab } from '../../components/portfolio/RivalsTab'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
-import { buttonClasses } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDownToLine, ArrowUpFromLine, Lock } from 'lucide-react'
 
 import type {
@@ -12,6 +12,8 @@ import {
   useCreditCollateralRemove,
   useCreditPreview,
 } from '../../hooks/creditQueries'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import {
   collateralRequestFromItems,
@@ -40,9 +42,12 @@ export function CollateralManager({
   const removeMutation = useCreditCollateralRemove()
   const [mode, setMode] = useState<CollateralMode>('add')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [preview, setPreview] = useState<CreditCollateralPreview | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  const [actionError, setActionError] = useState<unknown>(null)
   const graceActive = Boolean(summary.loan?.grace_active)
+  useResetOnChange(mode, () => {
+    setSelectedIds([])
+    setActionError(null)
+  })
 
   const pledgedIds = useMemo(
     () => summary.collateral.map((item) => item.id),
@@ -65,56 +70,41 @@ export function CollateralManager({
   )
   const selectionKey = selectedIds.join(',')
 
-  useEffect(() => {
-    setSelectedIds([])
-    setPreview(null)
-    setError(null)
-  }, [mode])
-
-  useEffect(() => {
-    const items = mode === 'add' ? selectedAddItems : selectedRemoveItems
-    if (items.length === 0) {
-      setPreview(null)
-      setError(null)
-      return
+  const previewKey =
+    selectionKey === '' ? null : `${mode}:${selectionKey}`
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<CreditCollateralPreview>(previewKey, () => {
+    if (selectedIds.length === 0) {
+      return Promise.resolve(null as unknown as CreditCollateralPreview)
     }
-    let cancelled = false
     const request =
       mode === 'add'
         ? collateralRequestFromItems(selectedAddItems)
         : collateralRequestFromPledged(selectedRemoveItems)
-    previewMutation.mutate(
-      {
-        action: mode === 'add' ? 'collateral_add' : 'collateral_remove',
-        instance_ids: request.instance_ids,
-        stacks: request.stacks,
-      },
-      {
-        onSuccess: (data) => {
-          if (!cancelled) {
-            setPreview(data.preview as CreditCollateralPreview)
-            setError(null)
-          }
+    return new Promise<CreditCollateralPreview>((resolve, reject) => {
+      previewMutation.mutate(
+        {
+          action: mode === 'add' ? 'collateral_add' : 'collateral_remove',
+          instance_ids: request.instance_ids,
+          stacks: request.stacks,
         },
-        onError: (err) => {
-          if (!cancelled) {
-            setPreview(null)
-            setError(err)
-          }
+        {
+          onSuccess: (data) => resolve(data.preview as CreditCollateralPreview),
+          onError: (err) => reject(err),
         },
-      },
-    )
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, selectionKey])
+      )
+    })
+  })
+  const error = actionError ?? previewError
 
   const toggle = (id: string) => {
     setSelectedIds((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     )
-    setError(null)
+    setActionError(null)
   }
 
   const confirm = () => {
@@ -138,9 +128,9 @@ export function CollateralManager({
             'Collateral updated',
           )
           setSelectedIds([])
-          setPreview(null)
+          setActionError(null)
         },
-        onError: (err) => setError(err),
+        onError: (err) => setActionError(err),
       },
     )
   }
@@ -340,10 +330,10 @@ export function CollateralManager({
               ? `Add ${selectedCount || ''} item${selectedCount === 1 ? '' : 's'} as collateral`
               : `Release ${selectedCount || ''} item${selectedCount === 1 ? '' : 's'}`}
           </Button>
-          {preview == null && selectedCount > 0 && previewMutation.isPending && (
+          {preview == null && selectedCount > 0 && previewLoading && (
             <p className="text-center text-[11px] text-text3">Checking LTV with server…</p>
           )}
-          {preview == null && selectedCount > 0 && !previewMutation.isPending && error == null && (
+          {preview == null && selectedCount > 0 && !previewLoading && error == null && (
             <p className="text-center text-[11px] text-text3">
               Preview unavailable — adjust the selection.
             </p>

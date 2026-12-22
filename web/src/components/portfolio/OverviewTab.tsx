@@ -15,7 +15,7 @@ import {
 } from '../../lib/format'
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
 import { Badge } from '../ui/Badge'
-import { buttonClasses } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Panel } from '../ui/Card'
 import { DonutChart } from '../ui/DonutChart'
 import { ItemImage } from '../ui/ItemImage'
@@ -26,7 +26,8 @@ import { Usd } from '../ui/Usd'
 import { NetWorthHistoryPanel } from './overview/NetWorthHistoryPanel'
 import { OverviewHero } from './overview/OverviewHero'
 import { OverviewSidePanels } from './overview/OverviewSidePanels'
-import { BalanceRow, derivedRoiBps } from './overview/overviewParts'
+import { BalanceRow } from './overview/overviewParts'
+import { derivedRoiBps } from './overview/derivedRoi'
 
 const ALLOCATION_COLORS = [
   '#ccd2ff',

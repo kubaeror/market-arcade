@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../../../api/client'
 import { marketApi } from '../../../api/endpoints'
 import type { OrderPreviewResponse, OrderRequest, PlaceOrderResponse } from '../../../api/types'
+import { useResetOnChange } from '../../../hooks/useResetOnChange'
 import { formatQty } from '../../../lib/format'
 import { useToast } from '../../ui/ToastContext'
 import { requestKey } from './validation'
@@ -27,11 +28,11 @@ export function useOrderSubmission(sku: string) {
   const previewLock = useRef(false)
   const submitLock = useRef(false)
 
-  useEffect(() => {
+  useResetOnChange(sku, () => {
     setPrepared(null)
     setError(null)
     setLastOrder(null)
-  }, [sku])
+  })
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['market', 'items'] })
