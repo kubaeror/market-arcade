@@ -2,12 +2,18 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import type { SseEvent, WorldStatusResponse } from '../../api/types'
+import { queryKeys } from '../../api/queryKeys'
 import { useWorldStatus } from '../../hooks/queries'
 import { EventStreamContext, type ConnectionState } from '../../hooks/useEventStream'
 import {
   LiveInvalidationScheduler,
   invalidateForScope,
 } from '../../lib/liveInvalidation'
+
+interface ResyncState {
+  version: number
+  revision: number | null
+}
 
 /**
  * Polling fallback bridge: always observes `/api/world/status` (fast while
@@ -16,13 +22,31 @@ import {
  */
 function StatusRevisionBridge({
   sseRevision,
+  resync,
 }: {
   sseRevision: { current: number | null }
+  resync: ResyncState
 }) {
   const queryClient = useQueryClient()
   const { data } = useWorldStatus()
   const previous = useRef<number | null>(null)
+  const handledResync = useRef(resync.version)
   useEffect(() => {
+    if (handledResync.current !== resync.version) {
+      handledResync.current = resync.version
+      // A resync already invalidated every query and triggered a status
+      // refetch. Do not let that refetch's revision change be treated as a
+      // second missed-event invalidation. If the cached status is already at
+      // or past the resync snapshot revision, keep tracking from there.
+      const currentRevision = data?.revision ?? null
+      previous.current =
+        currentRevision != null &&
+        resync.revision != null &&
+        currentRevision >= resync.revision
+          ? currentRevision
+          : null
+      return
+    }
     const revision = data?.revision
     if (revision == null) {
       return
@@ -38,7 +62,7 @@ function StatusRevisionBridge({
       }
     }
     previous.current = revision
-  }, [data?.revision, queryClient, sseRevision])
+  }, [data?.revision, queryClient, resync.revision, resync.version, sseRevision])
   return null
 }
 
@@ -46,7 +70,9 @@ function StatusRevisionBridge({
  * Connects to `/api/events` (SSE), tracks connection health, throttles query
  * invalidation on rapid tick events, and mirrors world clock fields into the
  * cached status query. When the stream is unavailable the status query falls
- * back to polling.
+ * back to polling. `resync_required` invalidates all active queries immediately
+ * and resets throttled/revision tracking so the polling bridge does not
+ * double-invalidate the resync refetch.
  */
 export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
@@ -55,6 +81,10 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   )
   const [lastEventAt, setLastEventAt] = useState<number | null>(null)
   const [lastRevision, setLastRevision] = useState<number | null>(null)
+  const [resync, setResync] = useState<ResyncState>({
+    version: 0,
+    revision: null,
+  })
   const sseRevisionRef = useRef<number | null>(null)
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
@@ -69,7 +99,30 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
       scheduler.schedule(kind)
     }
 
+    const handleResync = (event: SseEvent) => {
+      setLastEventAt(Date.now())
+      // Reset revision tracking; the resync event itself covers every update
+      // up to its revision/status payload, and all queries are refetched now.
+      sseRevisionRef.current = null
+      setLastRevision(null)
+      const revision =
+        typeof event.revision === 'number' ? event.revision : null
+      setResync((current) => ({
+        version: current.version + 1,
+        revision,
+      }))
+      scheduler.resync()
+      void queryClient.refetchQueries({
+        queryKey: queryKeys.status,
+        exact: true,
+      })
+    }
+
     const handleEvent = (event: SseEvent) => {
+      if (event.type === 'resync_required') {
+        handleResync(event)
+        return
+      }
       setLastEventAt(Date.now())
       if (typeof event.revision === 'number') {
         sseRevisionRef.current = event.revision
@@ -132,23 +185,24 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
       if (disposed) {
         return
       }
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      let currentSource: EventSource
       try {
-        source = new EventSource('/api/events')
+        currentSource = new EventSource('/api/events')
       } catch {
         setConnection('polling')
         return
       }
-      source.onopen = () => {
-        if (!disposed) {
-          setConnection('connected')
-        }
-      }
-      source.onmessage = (message) => {
-        if (disposed) {
+      source = currentSource
+      const handleRawMessage = (raw: unknown) => {
+        if (disposed || typeof raw !== 'string') {
           return
         }
         try {
-          const parsed = JSON.parse(message.data as string) as SseEvent
+          const parsed = JSON.parse(raw) as SseEvent
           if (parsed && typeof parsed.type === 'string') {
             handleEvent(parsed)
           }
@@ -156,15 +210,35 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
           // Ignore malformed frames/keepalives; polling remains the fallback.
         }
       }
-      source.onerror = () => {
-        if (disposed) {
+      currentSource.onopen = () => {
+        if (!disposed && source === currentSource) {
+          setConnection('connected')
+        }
+      }
+      currentSource.onmessage = (message) => {
+        handleRawMessage(message.data)
+      }
+      if (typeof currentSource.addEventListener === 'function') {
+        currentSource.addEventListener('resync_required', (event) => {
+          handleRawMessage((event as MessageEvent).data)
+        })
+      }
+      currentSource.onerror = () => {
+        if (disposed || source !== currentSource) {
           return
         }
         setConnection('reconnecting')
-        // EventSource auto-reconnects; if it closed permanently, reopen.
-        if (source && source.readyState === EventSource.CLOSED) {
-          source.close()
-          retryTimer = window.setTimeout(connect, 3_000)
+        // EventSource auto-reconnects natively (with Last-Event-ID); only
+        // reopen when the browser closed the stream permanently.
+        if (currentSource.readyState === EventSource.CLOSED) {
+          currentSource.close()
+          if (retryTimer != null) {
+            window.clearTimeout(retryTimer)
+          }
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null
+            connect()
+          }, 3_000)
         }
       }
     }
@@ -192,7 +266,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
 
   return (
     <EventStreamContext.Provider value={value}>
-      <StatusRevisionBridge sseRevision={sseRevisionRef} />
+      <StatusRevisionBridge sseRevision={sseRevisionRef} resync={resync} />
       {children}
     </EventStreamContext.Provider>
   )

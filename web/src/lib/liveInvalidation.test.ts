@@ -113,6 +113,26 @@ describe('LiveInvalidationScheduler', () => {
     scheduler.dispose()
   })
 
+  it('immediately invalidates all active queries and cancels pending timers on resync', () => {
+    vi.useFakeTimers()
+    const client = new QueryClient()
+    const spy = vi.spyOn(client, 'invalidateQueries')
+    const scheduler = new LiveInvalidationScheduler(client)
+    scheduler.schedule('tick')
+    vi.advanceTimersByTime(100)
+    expect(spy).not.toHaveBeenCalled()
+    scheduler.resync()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([])
+    vi.advanceTimersByTime(10_000)
+    expect(spy).toHaveBeenCalledTimes(1)
+    scheduler.schedule('revision')
+    vi.advanceTimersByTime(LIVE_INVALIDATION_DELAYS_MS.revision)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1]?.[0]).toMatchObject({ predicate: expect.any(Function) })
+    scheduler.dispose()
+  })
+
   it('cancels pending invalidation on dispose', () => {
     vi.useFakeTimers()
     const client = new QueryClient()
