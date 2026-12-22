@@ -7,8 +7,9 @@ development only; no secrets are baked in.
 ## Included
 
 - Rust **1.98.1** (`rustc`/`cargo`, matches CI `toolchain: 1.98.1`);
-  `Dockerfile` tracks the `rust:1.98-slim` minor line; workspace
-  `rust-version = 1.98`)
+  `Dockerfile` build stage pins `rust:1.98.1-slim` by digest and the API
+  runtime pins `debian:trixie-slim` (matching the Debian 13 build stage);
+  workspace `rust-version = 1.98`)
 - Node **26.13.1** + npm (pinned in devcontainer; CI uses `node-version: 26`
   and `web/Dockerfile` uses `node:26-alpine`)
 - Docker-in-Docker feature with Docker Compose v2+ (nested Docker daemon)

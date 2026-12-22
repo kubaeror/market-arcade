@@ -160,7 +160,8 @@ Coolify deployments at `market.local`.
 ## Prerequisites
 
 - Rust stable (1.98+, edition 2024); CI and the devcontainer pin 1.98.1
-  (`Dockerfile` uses `rust:1.98-slim`)
+  (`Dockerfile` build stage uses `rust:1.98.1-slim` pinned by digest; API
+  runtime uses pinned `debian:trixie-slim` matching the trixie build stage)
 - Node 26 + npm 11 (for `web/`)
 - Docker (Compose v2) for the container stack; optional for pure Rust/web dev
   except `make dev-db`

@@ -1,6 +1,7 @@
 # VAULT730 Dependencies, Container Bases and CI Actions
 
-Audit date: **2026-12-21**; CI/security baseline extended **2026-12-22**.
+Audit date: **2026-12-21**; CI/security baseline extended **2026-12-22**;
+API runtime moved to pinned Debian trixie **2026-12-22** (hotfix #33).
 Tool versions used: Rust `1.98.1` / Cargo `1.98.1`, Node `26.13.1` /
 npm `11.20.0`, Docker 29, Trivy `0.77.0`.
 
@@ -142,12 +143,15 @@ use npm (`web/package-lock.json`); do not switch to pnpm.
 Tags were verified via Docker Hub on 2026-12-21. On 2026-12-22 every Dockerfile
 base image (and the CI PostgreSQL service) was additionally pinned by
 manifest-list digest (`tag@sha256:...`) verified with
-`docker buildx imagetools inspect` and local builds:
+`docker buildx imagetools inspect` and local builds. On 2026-12-22 hotfix #33
+also switched the API runtime from `debian:bookworm-slim` to pinned
+`debian:trixie-slim` after deployment caught a `GLIBC_2.38` runtime mismatch
+against the Debian trixie build stage.
 
 | Image | File | Current tag | Latest stable | Action |
 | --- | --- | --- | --- | --- |
 | `rust` (build) | `Dockerfile` | `1.98.1-slim` | `1.100.1-slim` (stable line) | **updated** `1.98-slim → 1.98.1-slim` to match workspace/CI patch line; `1.100` tracked in toolchain migration above |
-| `debian` (runtime) | `Dockerfile` | `bookworm-slim` | `trixie-slim` (Debian 13 stable) | **major deferred** (see plan; note the Rust 1.98 build image itself is already Debian 13 trixie) |
+| `debian` (runtime) | `Dockerfile` | `trixie-slim` | `trixie-slim` (Debian 13 stable) | **updated** `bookworm-slim → trixie-slim` (pinned digest, hotfix #33) to match the trixie Rust build stage after `GLIBC_2.38` was caught in deployment |
 | `node` (build) | `web/Dockerfile` | `26-alpine` | `26-alpine` (26.15.1) | current |
 | `golang` (Caddy build) | `web/Dockerfile` | `1.27-alpine` | `1.27-alpine` (1.27.5) | current |
 | Caddy source | `web/Dockerfile` | `v2.11.9` | `v2.11.9` | current (latest release) |
@@ -159,7 +163,7 @@ manifest-list digest (`tag@sha256:...`) verified with
 Digest pins (2026-12-22):
 
 - `rust:1.98.1-slim@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7`
-- `debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c`
+- `debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`
 - `node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33`
 - `golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa`
 - `alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e`
@@ -187,24 +191,24 @@ or when upgrading Caddy.
 
 ### Docker migration plan
 
-1. **Debian runtime `bookworm-slim → trixie-slim`** (also consider adding
-   `--platform` pin if needed). **Risk: low–medium.** The release binary is
-   compiled on `rust:1.98.1-slim`, which is Debian 13 trixie; running on
-   bookworm (glibc 2.36) is an older runtime than the build base (glibc 2.41).
-   **Approach:** switch the runtime stage to `debian:trixie-slim`, build the
-   `api` image, run the container with a smoke `/api/health` check and verify
-   `curl`/CA certificates and non-root behavior. Do this as its own small PR
-   with a Docker build check.
-2. **PostgreSQL `18 → 19`.** **Risk: high for production data.** The compose
+The Debian runtime migration (`bookworm-slim → trixie-slim`) is **done** in
+hotfix #33 at pinned digest
+`debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`,
+matching the Debian 13 trixie Rust build stage and resolving the
+`GLIBC_2.38` mismatch caught during deployment.
+
+1. **PostgreSQL `18 → 19`.** **Risk: high for production data.** The compose
    volume mounts `/var/lib/postgresql`; PostgreSQL major upgrades require
    `pg_upgrade`/dump-and-restore and a verified backup. **Approach:** wait for
    the controller's production window, test `db/Dockerfile` on `postgres:19-alpine`
    with a fresh volume and a restored dump, update `docs/DEPLOY.md`, and keep
    `18-alpine` for the deployed world until verified.
-3. **Refresh pinned base digests** (`alpine:3.25`, `node:26-alpine`,
+2. **Refresh pinned base digests** (`alpine:3.25`, `node:26-alpine`,
    `golang:1.27-alpine`, `postgres:18-alpine`, `rust:1.98.1-slim`,
-   `debian:bookworm-slim`) via Dependabot's weekly docker updates or CI image
-   builds; major base upgrades are separate planned changes.
+   `debian:trixie-slim`) via Dependabot's weekly docker updates or CI image
+   builds; major base upgrades are separate planned changes. Any runtime/base
+   change must rebuild the API image and re-verify `/api/health`, CA
+   certificates/curl and non-root uid 10001 on the new base.
 
 ## GitHub Actions
 
@@ -381,7 +385,9 @@ The audit run verified the following locally:
 - Both workflow YAML files parse with PyYAML and pass `actionlint 1.7.12`.
 - Local `docker build` of all three images (`api`, `web`, `db`) succeeded; the
   `api` image started with no database and returned `status: "ok"` from
-  `/api/health` on the Debian bookworm runtime.
+  `/api/health` on the Debian bookworm runtime (audit-time result; hotfix #33
+  later moved the runtime to pinned `debian:trixie-slim` to match the build
+  stage).
 - Playwright E2E was not run in this audit; the new `Container Images` workflow
   runs the Docker builds on PRs and the controller runs the final gate.
 
@@ -404,16 +410,23 @@ CI/security baseline addendum (2026-12-22, same branch):
 - Local builds of all three images from the pinned Dockerfiles succeeded; Trivy
   `0.77.0` scans of each image with the CI flags returned 0 fixable
   HIGH/CRITICAL findings.
+- Hotfix #33 (2026-12-22): switched the API runtime from
+  `debian:bookworm-slim` to pinned `debian:trixie-slim` after deployment
+  caught a `GLIBC_2.38` mismatch with the Debian trixie Rust build stage.
+  Rebuild/redeploy any existing image to pick up the trixie runtime, and
+  re-check `/api/health`, CA certificates/curl and non-root uid 10001 on any
+  future runtime digest bump.
 - Playwright E2E was not rerun; GitHub Actions runs were not triggered
   (no push from this branch).
 
 ## Risks and follow-ups
 
-- **Debian build/runtime mismatch:** `rust:1.98.1-slim` is trixie while the
-  runtime is `bookworm-slim`; plan the trixie runtime migration and validate
-  the API image build.
-- **Deferred majors:** `sqlx 0.9`, Rust `1.100`, PostgreSQL `19`, and Debian
-  trixie runtime need dedicated PRs with the checks above.
+- **Runtime baseline (resolved):** API runtime now uses pinned
+  `debian:trixie-slim` matching the Debian 13 trixie build stage (hotfix #33
+  after `GLIBC_2.38` was caught during deployment); keep the runtime digest
+  aligned with future build-stage Debian upgrades.
+- **Deferred majors:** `sqlx 0.9`, Rust `1.100`, PostgreSQL `19`, and web
+  major upgrades need dedicated PRs with the checks above.
 - **GHCR packages:** private by default; Coolify image consumption needs
   registry credentials or public packages and is not changed here.
 - **Image workflow validation:** Trivy and the SBOM attestation were validated

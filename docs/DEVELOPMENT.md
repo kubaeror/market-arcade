@@ -17,7 +17,7 @@ stack. Production/Coolify deployment is covered in
 
 The repository ships `.devcontainer/` (Ubuntu 24.04 base pinned by digest) with:
 
-- Rust **1.98.1** (matches CI/devcontainer pin; `Dockerfile` uses `rust:1.98-slim`; workspace `rust-version = 1.98`)
+- Rust **1.98.1** (matches CI/devcontainer pin; `Dockerfile` uses pinned `rust:1.98.1-slim`; workspace `rust-version = 1.98`; API runtime pinned `debian:trixie-slim`)
 - Node **26.13.1** + npm (CI and `web/Dockerfile` track the Node 26 line)
 - Docker-in-Docker with the Compose plugin
 - `git`, `gh`, `curl`, `jq`, `psql` (postgresql-client)
@@ -299,7 +299,7 @@ What runs when:
 | Readiness timeout / `API ready=false` | First build compiles Rust release + web and happens before the readiness wait. If containers started but never healthy, run `make dev-logs`; check `db` is healthy, `DATABASE_URL` matches `POSTGRES_PASSWORD`/`DB_PORT`, and raise `DEV_READY_TIMEOUT` only if the host is very slow. |
 | `/api/health` shows `database: "unavailable"` | The API is fail-closed: a configured but unreachable DB aborts startup instead of falling back to memory. Check `docker compose ps`, `make dev-logs`, `DATABASE_URL` credentials and the `pgdata` volume; fix env/DB and restart `make dev-up`. Memory mode is used only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` (local/E2E). |
 | Seed says profile session is active / `409 session_active` | Only one session can be active. Open the web UI, leave the playing profile (or use the picker's replace flow), then rerun `make dev-seed`. Use `make dev-reset` for a fresh world. |
-| `rustc`/`cargo` version mismatch | Install Rust `1.98.1`: `rustup toolchain install 1.98.1 && rustup default 1.98.1`; in the devcontainer rebuild/reopen or check `post-create.sh`. CI and the devcontainer pin `1.98.1`; `Dockerfile` uses the `rust:1.98-slim` minor-line tag. |
+| `rustc`/`cargo` version mismatch | Install Rust `1.98.1`: `rustup toolchain install 1.98.1 && rustup default 1.98.1`; in the devcontainer rebuild/reopen or check `post-create.sh`. CI and the devcontainer pin `1.98.1`; `Dockerfile` build stage pins `rust:1.98.1-slim` by digest (runtime `debian:trixie-slim` matches its Debian 13 build stage). |
 | `node`/`npm` version mismatch | Install Node `26` with npm 11 (e.g. `nvm install 26`) and re-run `npm --prefix web ci`. Restart the devcontainer if its Node feature is stale. |
 | `docker: Cannot connect to the Docker daemon` in devcontainer | Docker-in-Docker needs a privileged/nested-capable devcontainer host; check Docker feature status/rebuild the container. Host-Docker socket workaround and caveats are in `.devcontainer/README.md`. |
 | `jq`/`curl` missing | Install them (devcontainer `postCreateCommand` does this; on host use your package manager). |
