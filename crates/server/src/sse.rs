@@ -19,6 +19,7 @@ pub async fn events(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let receiver = state.events.subscribe();
+    state.observability.metrics().record_sse_connection();
     let initial = {
         let world = state.world.lock().await;
         let session = session_info(&world);

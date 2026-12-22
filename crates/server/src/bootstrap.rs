@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
+use crate::observability::Observability;
 use crate::state::{AppState, now_ms, snapshot_fingerprint};
 
 /// Attempts made when connecting to PostgreSQL at startup before falling back
@@ -305,6 +306,7 @@ async fn bootstrap_inner(
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
     let (events, _) = broadcast::channel(256);
+    let observability = Arc::new(Observability::new(now));
     Ok(AppState {
         store,
         catalog: Arc::new(catalog),
@@ -323,6 +325,7 @@ async fn bootstrap_inner(
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
         catchup_task: Arc::new(Mutex::new(None)),
+        observability,
     })
 }
 

@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing::{info, warn};
-use tracing_subscriber::EnvFilter;
 
 use server::admin::{ResetOptions, ensure_data_dir, migrate_database, reset_database};
 use server::app::build_router;
@@ -64,15 +63,6 @@ struct ResetArgs {
     /// Confirmation token; must equal RESET.
     #[arg(long)]
     confirm: String,
-}
-
-/// Installs the tracing subscriber with `RUST_LOG`/env-filter configuration.
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .init();
 }
 
 /// Waits for SIGINT or SIGTERM so in-flight requests can drain.
@@ -218,9 +208,7 @@ async fn run_serve() -> anyhow::Result<()> {
         .await
         .context("failed to bootstrap server")?;
     let tasks = spawn_background_tasks(state.clone());
-    let app = build_router(state.clone()).layer(
-        tower_http::trace::TraceLayer::new_for_http().make_span_with(server::trace::request_span),
-    );
+    let app = build_router(state.clone());
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -248,7 +236,7 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => {
-            init_tracing();
+            server::trace::init_tracing();
             run_serve().await
         }
         Command::Migrate(args) => run_migrate(args).await,

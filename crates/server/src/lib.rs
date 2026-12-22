@@ -16,6 +16,7 @@ pub mod dto;
 pub mod error;
 pub mod extract;
 pub mod media;
+pub mod observability;
 pub mod operator_auth;
 pub mod routes;
 pub mod session;
