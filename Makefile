@@ -1,6 +1,9 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test check e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+
+DEV_UP_ARGS ?=
+DEV_DOWN_ARGS ?=
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -19,6 +22,27 @@ dev-api:
 dev-web:
 	npm --prefix web run dev
 
+# One-command local stack: db + api + web, readiness wait, demo profile seed.
+# Flags: make dev-up DEV_UP_ARGS="--no-seed" (or --no-web).
+dev-up:
+	scripts/dev-up.sh $(DEV_UP_ARGS)
+
+# Stop the local stack; preserves pgdata unless DEV_DOWN_ARGS=--volumes --yes.
+dev-down:
+	scripts/dev-down.sh $(DEV_DOWN_ARGS)
+
+dev-logs:
+	docker compose logs -f
+
+# DANGER (local dev only): delete the vault730_pgdata volume, then start fresh.
+dev-reset:
+	scripts/dev-down.sh --volumes --yes
+	scripts/dev-up.sh $(DEV_UP_ARGS)
+
+# Re-create the disposable demo profile via the public API (no secrets).
+dev-seed:
+	scripts/dev-seed.sh
+
 # Workspace and frontend tests (Rust + web CI checks except gen-content determinism and E2E).
 test:
 	cargo test --workspace
@@ -30,7 +54,8 @@ test:
 	npm --prefix web test -- --run
 	npm --prefix web run build
 
-# Fast CI parity (lint + test + content determinism + both compose configs; Playwright E2E stays in `make e2e`).
+# Fast CI parity (excludes E2E): lint + test + content determinism + both compose
+# configs (Playwright E2E stays in `make e2e`).
 check: lint test gen-content-check
 	docker compose config -q
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
