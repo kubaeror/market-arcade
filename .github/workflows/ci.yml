@@ -4,6 +4,10 @@ on:
   push:
     branches: [main, "feat/*"]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,15 +17,16 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           # Matches workspace `rust-version`; pinned so newer stable lint sets
           # cannot break `-D warnings` between tasks.
           toolchain: 1.98.1
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy (warnings denied)
@@ -39,40 +44,128 @@ jobs:
       - name: Balance harness (short suite)
         run: cargo run --locked -p importer -- harness --data-dir data
 
-  web:
-    name: Web (install, typecheck, test, build)
+  postgres:
+    name: PostgreSQL integration (persistence, server bootstrap)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        # Matches db/Dockerfile production base (Postgres 18.7).
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vault -d vault"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://vault:vault@127.0.0.1:5432/vault
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Persistence PostgreSQL store round-trip
+        run: cargo test --locked -p persistence --test postgres_store -- --ignored --nocapture
+      - name: Server PostgreSQL bootstrap and restart
+        run: cargo test --locked -p server --test postgres_bootstrap -- --ignored --nocapture
+
+  audit:
+    name: Rust dependency audit (cargo audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-audit
+      - name: cargo audit
+        run: cargo audit
+
+  web:
+    name: Web (install, audit, typecheck, test, lint, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install
         run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - name: Typecheck
         run: npm run typecheck
       - name: Test
         run: npm test -- --run
+      - name: Test coverage (thresholds in vite.config.ts)
+        run: npm run test:coverage
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e '
+              const fs = require("node:fs");
+              const { total } = JSON.parse(fs.readFileSync("coverage/coverage-summary.json", "utf8"));
+              const rows = [
+                ["Statements", total.statements],
+                ["Branches", total.branches],
+                ["Functions", total.functions],
+                ["Lines", total.lines],
+              ];
+              const out = [
+                "### Web coverage",
+                "",
+                "| Metric | Coverage | Covered/Total |",
+                "| --- | ---: | ---: |",
+              ]
+                .concat(rows.map(([name, m]) => "| " + name + " | " + m.pct + "% | " + m.covered + "/" + m.total + " |"))
+                .concat("")
+                .join("\n");
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
+            '
+          fi
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-coverage
+          path: web/coverage
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Lint
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: Bundle size budget
+        run: npm run bundle:check
 
   e2e:
     name: Web E2E (Playwright Chromium, axe + responsive)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.98.1
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -88,7 +181,7 @@ jobs:
         run: npm run e2e
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: web/playwright-report
@@ -97,8 +190,9 @@ jobs:
   compose:
     name: Compose config
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate local compose file
         run: docker compose config -q
       - name: Validate production Coolify compose file

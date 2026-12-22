@@ -328,3 +328,110 @@ impl World {
 
 mod collateral;
 mod financing;
+
+impl World {
+    /// Closes a profile's credit account at retirement: accrues pending
+    /// interest, repays as much as the available Vault Balance covers,
+    /// releases all collateral back to the profile and books any remaining
+    /// debt as bounded House bad debt. Never sends notifications or triggers
+    /// liquidations.
+    pub(crate) fn close_credit_for_retirement(&mut self, profile_id: &str, now_ms: i64) {
+        let Some(account_before) = self.credit.accounts.get(profile_id).cloned() else {
+            if let Some(profile) = self.profile_mut(profile_id) {
+                profile.debt_cents = 0;
+            }
+            return;
+        };
+        let mut changed = false;
+        let mut released_any = false;
+        if account_before.loan.is_some() {
+            self.credit_sync_actor(profile_id, now_ms);
+            let loan = self
+                .credit
+                .accounts
+                .get(profile_id)
+                .and_then(|account| account.loan.clone());
+            if let Some(loan) = loan {
+                let debt = loan.debt_cents().max(0);
+                let available = self.venue_balance(profile_id, Wallet::Vault);
+                let amount = available.min(debt).max(0);
+                if amount > 0 {
+                    let _ = self.debit_venue_wallet(
+                        profile_id,
+                        Wallet::Vault,
+                        amount,
+                        LedgerKind::CreditRepayment,
+                        Some(loan.id.clone()),
+                        "Credit loan settled on profile retirement",
+                        now_ms,
+                    );
+                }
+                let interest_paid = amount.min(loan.accrued_interest_cents.max(0));
+                let principal_paid = amount.saturating_sub(interest_paid).max(0);
+                let shortfall = debt.saturating_sub(amount).max(0);
+                self.credit.house_credit_outstanding_cents = self
+                    .credit
+                    .house_credit_outstanding_cents
+                    .saturating_sub(loan.principal_cents.max(0))
+                    .max(0);
+                if interest_paid > 0 {
+                    self.house_record_fee(interest_paid);
+                    self.credit.total_interest_collected_cents = self
+                        .credit
+                        .total_interest_collected_cents
+                        .saturating_add(interest_paid);
+                }
+                self.credit.total_bad_debt_cents =
+                    self.credit.total_bad_debt_cents.saturating_add(shortfall);
+                let released = self.credit_release_collateral(profile_id);
+                released_any = !released.0.is_empty() || !released.1.is_empty();
+                let account = self.credit_account_mut(profile_id);
+                account.loan = None;
+                account.total_interest_paid_cents = account
+                    .total_interest_paid_cents
+                    .saturating_add(interest_paid);
+                account.total_principal_repaid_cents = account
+                    .total_principal_repaid_cents
+                    .saturating_add(principal_paid);
+                let id = account.next_history_id;
+                account.next_history_id = id.saturating_add(1);
+                account.history.push(CreditHistoryEntry {
+                    id,
+                    at_ms: now_ms,
+                    kind: "retirement_close".to_string(),
+                    amount_cents: amount,
+                    ltv_bps: 0,
+                    loan_id: Some(loan.id.clone()),
+                    note: format!(
+                        "Loan closed on profile retirement; paid {amount} of {debt} cents; house absorbed {shortfall} shortfall"
+                    ),
+                });
+                if account.history.len() > MAX_CREDIT_HISTORY {
+                    let overflow = account.history.len() - MAX_CREDIT_HISTORY;
+                    account.history.drain(0..overflow);
+                }
+                changed = true;
+            }
+        }
+        let has_collateral = self.credit.accounts.get(profile_id).is_some_and(|account| {
+            !account.collateral_instances.is_empty() || !account.collateral_stacks.is_empty()
+        });
+        if has_collateral {
+            let released = self.credit_release_collateral(profile_id);
+            released_any = released_any || !released.0.is_empty() || !released.1.is_empty();
+            changed = true;
+        }
+        if let Some(profile) = self.profile_mut(profile_id) {
+            if profile.debt_cents != 0 {
+                changed = true;
+            }
+            profile.debt_cents = 0;
+        }
+        if released_any {
+            let _ = self.refresh_profile_inventory_fvm(profile_id);
+        }
+        if changed {
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+}

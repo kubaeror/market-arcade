@@ -1,9 +1,6 @@
-//! Placeholder state structs for subsystems that arrive in later tasks.
-//!
-//! Every struct is serialized into the world snapshot with `#[serde(default)]`
-//! so older snapshots keep loading after later tasks add fields. Task 4 keeps
-//! them empty on purpose: the world skeleton, clock, profiles, sessions,
-//! codes and operator flows are the only state owned here.
+//! Re-exported serializable subsystem state structs stored in the world
+//! snapshot. Every struct uses `#[serde(default)]` so older snapshots keep
+//! loading as fields are added.
 
 pub use crate::sim::bots::BotsState;
 

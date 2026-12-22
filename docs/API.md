@@ -121,9 +121,12 @@ code, operator, SSE and media contracts anchor the route sections below.
    now, sets speed x1 and clears the cookie. A stale cookie then yields `409
    no_active_session` (or `409 session_mismatch` for a different live session).
 5. Operator `POST /api/operator/profiles/{id}/retire` soft-deletes a profile,
-   ends its session if active, cancels escrow/orders, keeps history under the
-   stable id and frees the display name. `POST /api/operator/world/reset`
-   requires `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
+   ends its session if active, cancels/refunds open Market, Exchange, Wanted,
+   Quiet, Lot House, credit and prediction state, keeps bounded history under
+   the stable id and frees the display name. `POST /api/operator/profiles/purge`
+   removes quiesced retired profiles older than the retention cutoff (default
+   30 days) in bounded batches. `POST /api/operator/world/reset` requires
+   `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
 6. Restart recovery: startup loads the persisted snapshot, clears any
    persisted active session, advances elapsed real time offline at x1 (exact
    catch-up pipeline) and saves the recovered snapshot.
@@ -135,8 +138,12 @@ code, operator, SSE and media contracts anchor the route sections below.
   `commit_idempotent_mutation`), which holds the commit/save lock, clones the
   world into a trial, applies the engine operation to the trial, serializes
   and writes the snapshot to the store, and only then swaps the trial into the
-  in-memory world. If snapshot serialization or `WorldStore::save` fails, the
-  trial is discarded: balances, inventory, escrow, orders, profiles,
+  in-memory world. Operator profile retire uses `commit_mutation`; operator
+  profile purge uses `commit_mutation_if` so a true no-op (no purge and no
+  cleanup revision change) skips serialization while any cleanup/purge
+  mutation persists atomically, and a failed save rolls the purge back.
+  If snapshot serialization or `WorldStore::save` fails, the trial is
+  discarded: balances, inventory, escrow, orders, profiles,
   votes/tape, revision and tick state remain identical to the pre-request
   snapshot, the response is the structured `500 internal_error`, and
   `GET /api/ready` reports `503` with `persistence: "failed"` until a later
@@ -376,6 +383,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
+| `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
 | `POST` | `/api/operator/profiles/{id}/retire` | Bearer operator | `retire_profile` |
 | `GET` | `/api/operator/quiet/summary` | Bearer operator | `crate::routes::quiet::operator_quiet_summary` |
 | `GET` | `/api/operator/world` | Bearer operator | `world_summary` |
@@ -1243,13 +1251,28 @@ balances, net worth and `is_playing`.
 
 ### `POST /api/operator/profiles/{id}/retire`
 
-Soft-deletes a profile atomically: ends its session if active (speed → x1,
-`session_ended_at_ms` set), marks `retired` with `retired_at_ms`, removes it
-from the public picker/ranking, keeps ledger/journal/history under the stable
-id, and frees the display name for reuse. Retirement also cancels or releases
-open orders/offers/escrow in the same engine operation. Broadcasts a `session`
-event when the active session ended,
-otherwise a `revision` event.
+Soft-deletes a profile atomically through a single deterministic engine
+cleanup path: ends its session if active (speed → x1, `session_ended_at_ms`
+set), cancels every open order/ladder/iceberg and returns their escrow, cancels
+open Exchange offers involving the profile (Exchange holds no escrow), cancels
+Wanted ads and refunds remaining Vault escrow, cancels open Quiet deals and
+releases private item/cash escrow (synthetic Quiet indications are
+platform-managed), cancels live Lot House lots/refunds their highest bidder/
+returns items, refunds the profile's active bids and drops its lot watches,
+settles open prediction positions at current CPMM mark from pool cash then
+reserved house bankroll and removes all position rows, closes any credit loan
+by repaying from available Vault Balance, booking bounded House bad debt and
+releasing all collateral (no liquidation/notification), removes office state,
+league membership and active rival assignments/challenges, and clears
+watchlist alerts. Residual escrow is refunded, `retired` and `retired_at_ms`
+are set, the profile leaves the public picker/ranking/leaderboard and the
+display name becomes reusable. Bounded history (profile journal, bounded world
+ledger tail, public tape) stays under the stable id until optional purge. A
+second retire returns `409 profile_already_retired` without mutating state.
+If the ended session was in deferred catch-up, the real-clock anchor is rebased
+by the unprocessed interval so the next session processes the remaining ticks
+exactly once; stale catch-up progress is cleared. Broadcasts a `session` event
+when the active session ended, otherwise a `revision` event.
 
 **200 OK**
 
@@ -1269,6 +1292,57 @@ otherwise a `revision` event.
 
 **Errors:** `404 profile_not_found`; `409 profile_already_retired`; `500
 internal_error`.
+
+### `POST /api/operator/profiles/purge`
+
+Bounded retention/purge for **retired** profiles. Each selected profile is
+re-quiesced with the same retirement cleanup and removed only when it has no
+remaining open references (orders, offers, ads, Quiet deals, live lots/bids,
+credit loan/collateral, prediction positions, league membership or active
+rival challenge); non-quiesced candidates are skipped and remain listed.
+Removes the profile row plus per-profile state (owned inventory, progression,
+office/guestbook authorship, credit account, trade journal, offline report,
+league/rival records, Quiet history/exposure/depth, owned/historical lot/ads,
+profile ledger tail, idempotency cache entries and MIB signals). Active
+profiles are never removed.
+Global bounded market histories (Global Tape, per-SKU recent trades and
+other profiles' ledger tail) remain by design. Active `profile_upper_half`
+subject markets keep their `params.profile_id` reference so a purged profile
+resolves `NO` (missing rank) rather than `VOID` (missing parameter); resolved
+or voided markets have the reference scrubbed.
+
+The handler runs through `AppState::commit_mutation_if`: skipped/no-op calls
+with no cleanup mutation do not serialize or write a snapshot, while any
+cleanup or purge mutation is saved atomically before the in-memory world is
+swapped. A serialization/store failure rolls the trial back and returns
+`500 internal_error` with no in-memory or persisted mutation.
+
+**Request:** `{ "before_ms": 1766210000000, "limit": 100,
+"profile_ids": ["p_0001"] }` — all fields optional. Without `before_ms` the
+cutoff defaults to `server_time_ms - 30 days`
+(`DEFAULT_RETIRED_PROFILE_RETENTION_MS`); `limit` defaults to 100 and is
+capped at 500. When `profile_ids` is non-empty only those explicit ids are
+considered: ids are deduplicated/sorted by id, and `limit` counts only
+successfully purged (retired and quiesced) profiles, so active/missing ids do
+not consume the limit (which is used by smoke cleanup). Batch purges without
+explicit ids sort by `retired_at_ms` then id.
+
+**200 OK**
+
+```json
+{
+  "revision": 14,
+  "before_ms": 1763618000000,
+  "limit": 100,
+  "purged_profile_ids": ["p_0001"],
+  "purged_count": 1,
+  "remaining_retired_profile_count": 0,
+  "server_time_ms": 1766210000000
+}
+```
+
+**Errors:** `500 internal_error` (plus standard `401 unauthorized`/`403
+forbidden`). Idempotent: a second call purges nothing and returns `200`.
 
 ### `POST /api/operator/world/reset`
 
@@ -3352,7 +3426,10 @@ unit capped 200 bps), where mid is book mid or FVM. Execution accepts a
 negotiated `unit_price_cents` within ±500 bps of the desk quote; on sells the
 upper band edge (`max_unit_price_cents`) is additionally capped at the
 promo-aware bot max buy price so promo stock cannot bypass the floor via
-negotiation. Fee bps is
+negotiation. The normal +5% band edge is computed from the uncapped desk quote
+and passed through the promo-aware cap once, so active promos cap it at the
+promo sale price and post-promo cooling keeps a proportional slice of the
+negotiated headroom within the cooling cap. Fee bps is
 read from the contact perk chain (`commission_bps`, clamped to configured OTC
 range; Mara L3 250 / L4 175 / L5 100, Viktor L4 200 / L5 100, fallback
 midpoint 300 at L3). Min ticket = perk `min_volume_cents` (Mara $200, Viktor
