@@ -7,6 +7,7 @@ use sqlx::types::Json;
 
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
+use crate::writer_lock::{PgWriterLock, WriterGuard};
 
 /// Runs the embedded `SQLx` migrations against `pool`.
 ///
@@ -40,6 +41,11 @@ impl PgWorldStore {
 
 #[async_trait]
 impl WorldStore for PgWorldStore {
+    async fn acquire_writer_guard(&self) -> Result<Option<Box<dyn WriterGuard>>, StoreError> {
+        let lock = PgWriterLock::acquire(&self.pool).await?;
+        Ok(Some(Box::new(lock)))
+    }
+
     async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
         let row = sqlx::query_as::<_, (i64, i64, Json<Value>)>(
             "SELECT revision, ((EXTRACT(EPOCH FROM saved_at) * 1000)::BIGINT), state \

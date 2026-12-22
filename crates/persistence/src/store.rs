@@ -7,6 +7,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::StoreError;
+use crate::writer_lock::WriterGuard;
 
 /// One persisted world snapshot row.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +72,15 @@ pub trait WorldStore: Send + Sync {
         }
         self.save(snapshot).await?;
         Ok(true)
+    }
+
+    /// Acquires this store backend's exclusive writer guard.
+    ///
+    /// PostgreSQL returns a held session-level advisory lock guard; the
+    /// default implementation returns `Ok(None)` for single-process backends
+    /// such as [`MemoryWorldStore`].
+    async fn acquire_writer_guard(&self) -> Result<Option<Box<dyn WriterGuard>>, StoreError> {
+        Ok(None)
     }
 }
 
