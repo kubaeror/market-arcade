@@ -15,7 +15,7 @@ import {
   useOperatorProfiles,
   useOperatorWorld,
 } from '../../hooks/operatorQueries'
-import { readString, removeString, writeString } from '../../lib/storage'
+import { clearOperatorKey, readOperatorKey, writeOperatorKey } from '../../lib/storage'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Tabs } from '../../components/ui/Tabs'
@@ -25,7 +25,6 @@ import { ProfilesTab } from '../../components/operator/ProfilesTab'
 import { ResetTab } from '../../components/operator/ResetTab'
 import { WorldTab } from '../../components/operator/WorldTab'
 
-const OPERATOR_KEY_STORAGE = 'vault_operator_key'
 const TABS = [
   { id: 'world', label: 'World summary' },
   { id: 'codes', label: 'Voucher codes' },
@@ -46,7 +45,7 @@ export function OperatorPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
   const [operatorKey, setOperatorKey] = useState<string>(() =>
-    readString(OPERATOR_KEY_STORAGE, 'session') ?? '',
+    readOperatorKey() ?? '',
   )
   const [editingKey, setEditingKey] = useState(false)
   const [keyDraft, setKeyDraft] = useState('')
@@ -63,7 +62,7 @@ export function OperatorPage() {
     if (!trimmed) {
       return
     }
-    writeString(OPERATOR_KEY_STORAGE, trimmed, 'session')
+    writeOperatorKey(trimmed)
     queryClient.removeQueries({ queryKey: ['operator'] })
     setOperatorKey(trimmed)
     setKeyDraft('')
@@ -72,7 +71,7 @@ export function OperatorPage() {
   }
 
   const clearKey = () => {
-    removeString(OPERATOR_KEY_STORAGE, 'session')
+    clearOperatorKey()
     queryClient.removeQueries({ queryKey: ['operator'] })
     setOperatorKey('')
     setKeyDraft('')

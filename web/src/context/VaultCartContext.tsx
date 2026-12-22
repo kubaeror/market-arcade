@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react'
 
-import { readJson, writeJson } from '../lib/storage'
+import { readVaultCartRaw, writeVaultCart } from '../lib/storage'
 import {
   addInstanceLine,
   addStackLine,
@@ -44,20 +44,19 @@ export function VaultCartProvider({
   profileId: string
   children: ReactNode
 }) {
-  const storageKey = `vault730_cart_${profileId}`
   const [lines, setLines] = useState<VaultCartLine[]>(() =>
-    normalizeStoredCart(readJson<unknown>(storageKey, [])),
+    normalizeStoredCart(readVaultCartRaw(profileId)),
   )
-  const [loadedKey, setLoadedKey] = useState(storageKey)
+  const [loadedProfileId, setLoadedProfileId] = useState(profileId)
 
-  if (loadedKey !== storageKey) {
-    setLoadedKey(storageKey)
-    setLines(normalizeStoredCart(readJson<unknown>(storageKey, [])))
+  if (loadedProfileId !== profileId) {
+    setLoadedProfileId(profileId)
+    setLines(normalizeStoredCart(readVaultCartRaw(profileId)))
   }
 
   useEffect(() => {
-    writeJson(storageKey, lines)
-  }, [storageKey, lines])
+    writeVaultCart(profileId, lines)
+  }, [profileId, lines])
 
   const addStack = useCallback((input: AddStackInput) => {
     setLines((current) => addStackLine(current, input))

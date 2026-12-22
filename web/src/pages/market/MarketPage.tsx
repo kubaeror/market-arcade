@@ -16,7 +16,7 @@ import {
   type MarketFilters,
   type SavedView,
 } from '../../lib/filters'
-import { readJson, writeJson } from '../../lib/storage'
+import { readMarketSavedViews, writeMarketSavedViews } from '../../lib/storage'
 import { Button } from '../../components/ui/Button'
 import { Drawer } from '../../components/ui/Drawer'
 import { EmptyState, ErrorState } from '../../components/ui/States'
@@ -28,8 +28,6 @@ import { MarketCard, MarketListRow } from '../../components/market/MarketCard'
 import { MarketToolbar } from '../../components/market/MarketToolbar'
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { useMyOrders } from '../../hooks/queries'
-
-const SAVED_VIEWS_KEY = 'vault_market_saved_views'
 
 export function MarketPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -61,10 +59,10 @@ export function MarketPage() {
   const openOrders = useMyOrders('open', true)
 
   const [savedViews, setSavedViews] = useState<SavedView[]>(() =>
-    readJson<SavedView[]>(SAVED_VIEWS_KEY, []),
+    readMarketSavedViews<SavedView>(),
   )
   useEffect(() => {
-    writeJson(SAVED_VIEWS_KEY, savedViews)
+    writeMarketSavedViews(savedViews)
   }, [savedViews])
 
   const onToggleWatch = (sku: string, next: boolean) => {

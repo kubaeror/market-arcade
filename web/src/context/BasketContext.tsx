@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 
 import type { BasketLeg } from '../api/types'
-import { readJson, writeJson } from '../lib/storage'
+import { readBasket, writeBasket } from '../lib/storage'
 
 export interface BasketItem {
   id: string
@@ -54,18 +54,17 @@ function legsEqual(a: BasketLeg, b: BasketLeg): boolean {
 
 /** Profile-scoped Market basket persisted in localStorage (§6.5). */
 export function BasketProvider({ profileId, children }: { profileId: string; children: ReactNode }) {
-  const storageKey = `vault_basket_${profileId}`
-  const [items, setItems] = useState<BasketItem[]>(() => readJson<BasketItem[]>(storageKey, []))
-  const [loadedKey, setLoadedKey] = useState(storageKey)
+  const [items, setItems] = useState<BasketItem[]>(() => readBasket<BasketItem>(profileId))
+  const [loadedProfileId, setLoadedProfileId] = useState(profileId)
 
-  if (loadedKey !== storageKey) {
-    setLoadedKey(storageKey)
-    setItems(readJson<BasketItem[]>(storageKey, []))
+  if (loadedProfileId !== profileId) {
+    setLoadedProfileId(profileId)
+    setItems(readBasket<BasketItem>(profileId))
   }
 
   useEffect(() => {
-    writeJson(storageKey, items)
-  }, [storageKey, items])
+    writeBasket(profileId, items)
+  }, [profileId, items])
 
   const addItem = useCallback((meta: Omit<BasketItem, 'id' | 'addedAt' | 'leg'>, leg: BasketLeg) => {
     const cleanLeg = normalizeLeg(leg)
