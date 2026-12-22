@@ -52,16 +52,16 @@ async fn put_layout(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (view, layout, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let layout = world
-            .update_office_layout(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        let view = world.office_view(&owner).map_err(ApiError::from)?;
-        (view, layout, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let ((view, layout), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let layout = world
+                .update_office_layout(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            let view = world.office_view(&owner).map_err(ApiError::from)?;
+            Ok((view, layout))
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "office_layout_updated");
@@ -95,16 +95,16 @@ async fn refresh_guestbook(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (notes, view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let notes = world
-            .refresh_office_guestbook(&owner, now)
-            .map_err(ApiError::from)?;
-        let view = world.office_view(&owner).map_err(ApiError::from)?;
-        (notes, view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let ((notes, view), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let notes = world
+                .refresh_office_guestbook(&owner, now)
+                .map_err(ApiError::from)?;
+            let view = world.office_view(&owner).map_err(ApiError::from)?;
+            Ok((notes, view))
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "office_guestbook_refreshed");
@@ -131,16 +131,16 @@ async fn visit_office(
         .ok_or_else(|| ApiError::bad_request("invalid_request", "profile_id is required"))?
         .to_string();
     let now = now_ms();
-    let (visits, view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let visitor = verified_owner(&mut world, &claims)?;
-        let visits = world
-            .visit_office(&visitor, &target, now)
-            .map_err(ApiError::from)?;
-        let view = world.office_public_view(&target).map_err(ApiError::from)?;
-        (visits, view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let ((visits, view), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let visitor = verified_owner(world, &claims)?;
+            let visits = world
+                .visit_office(&visitor, &target, now)
+                .map_err(ApiError::from)?;
+            let view = world.office_public_view(&target).map_err(ApiError::from)?;
+            Ok((visits, view))
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "office_visited");

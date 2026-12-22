@@ -194,7 +194,7 @@ impl World {
             return Resolution::Void("missing profile".to_string());
         };
         if self.profile(profile_id).is_none() {
-            return Resolution::Void("profile missing".to_string());
+            return Resolution::No;
         }
         let week = market
             .params

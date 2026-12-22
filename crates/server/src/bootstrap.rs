@@ -12,15 +12,21 @@ use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use engine::WorldError;
 use engine::world::{World, initialize_new_world};
-use persistence::{MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore};
+use persistence::{
+    MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
+};
 use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
-use crate::state::{AppState, now_ms, snapshot_fingerprint};
+use crate::hardening::{HardeningConfig, HardeningState};
+use crate::snapshot::PersistenceStats;
+use crate::state::{
+    AppState, DEFAULT_TICK_PERSIST_INTERVAL_MS, TickPersistControl, now_ms, snapshot_fingerprint,
+};
 
-/// Attempts made when connecting to PostgreSQL at startup before falling back
-/// to the in-memory store.
+/// Attempts made when connecting to PostgreSQL at startup before aborting
+/// bootstrap (startup is fail-closed; there is no in-memory fallback).
 const DB_CONNECT_ATTEMPTS: u32 = 5;
 /// Initial retry backoff; doubled after every failed attempt.
 const DB_CONNECT_BASE_DELAY_MS: u64 = 500;
@@ -68,6 +74,19 @@ pub struct ServerConfig {
     pub version: &'static str,
     /// Expose `/api/test/*` helper routes (env `TEST_HELPERS=1`; never in production).
     pub test_helpers: bool,
+    /// Explicit local/dev opt-in to run with the in-memory store when no
+    /// `DATABASE_URL` is configured (env `ALLOW_MEMORY_STORE=1`).
+    pub allow_memory_store: bool,
+    /// Optional override for startup PostgreSQL connect attempts (tests use
+    /// `Some(1)` to fail fast); defaults to [`DB_CONNECT_ATTEMPTS`].
+    pub database_connect_attempts: Option<u32>,
+    /// Coalesced tick-boundary persistence interval in milliseconds (env
+    /// `TICK_PERSIST_INTERVAL_MS`); `None` uses
+    /// [`crate::state::DEFAULT_TICK_PERSIST_INTERVAL_MS`].
+    pub tick_persist_interval_ms: Option<u64>,
+    /// Runtime hardening configuration (trusted proxy headers, session
+    /// lifetime, timeouts, rate limits, SSE subscriber cap).
+    pub hardening: HardeningConfig,
 }
 
 /// Fatal errors during bootstrap.
@@ -93,6 +112,14 @@ pub enum BootstrapError {
     /// Snapshot fingerprinting failed.
     #[error("snapshot error: {0}")]
     Snapshot(String),
+    /// A database URL was configured but the database is unreachable.
+    #[error("database unavailable: {0}")]
+    DatabaseUnavailable(String),
+    /// No database URL is configured and the in-memory store was not opted in.
+    #[error(
+        "no DATABASE_URL configured; refusing to boot with an ephemeral in-memory store (set ALLOW_MEMORY_STORE=1 for local development or E2E)"
+    )]
+    MemoryStoreNotAllowed,
 }
 
 /// Generates a fresh seed for a brand-new world (used when `WORLD_SEED` is
@@ -152,13 +179,16 @@ fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, B
 }
 
 /// Connects to PostgreSQL when configured, runs migrations, then boots with
-/// the PostgreSQL store (falling back to the in-memory store with a warning
-/// when the database is unreachable).
+/// the PostgreSQL store. Startup is fail-closed: a configured but unreachable
+/// database, or a migration error, aborts bootstrap. The in-memory store is
+/// used only when no `DATABASE_URL` is configured and the caller explicitly
+/// opted in via `ALLOW_MEMORY_STORE=1` (`allow_memory_store`).
 ///
 /// # Errors
 ///
-/// Returns [`BootstrapError`] when data files are invalid, migrations fail on
-/// a reachable database, or the world cannot be loaded/initialized.
+/// Returns [`BootstrapError`] when data files are invalid, the database is
+/// unreachable or migrations fail, the in-memory store is not explicitly
+/// allowed, or the world cannot be loaded/initialized.
 pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError> {
     let db = if let Some(url) = config
         .database_url
@@ -167,9 +197,13 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         .filter(|url| !url.is_empty())
     {
         let url = url.to_owned();
+        let attempts = config
+            .database_connect_attempts
+            .unwrap_or(DB_CONNECT_ATTEMPTS)
+            .max(1);
         let mut attempt_number = 0_u32;
         let connected = retry_async(
-            DB_CONNECT_ATTEMPTS,
+            attempts,
             Duration::from_millis(DB_CONNECT_BASE_DELAY_MS),
             move || {
                 let url = url.clone();
@@ -179,12 +213,12 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
                     match persistence::db::connect(&url).await {
                         Ok(pool) => Ok(pool),
                         Err(err) => {
-                            if attempt < DB_CONNECT_ATTEMPTS {
+                            if attempt < attempts {
                                 let delay_ms = DB_CONNECT_BASE_DELAY_MS
                                     .saturating_mul(1_u64 << (attempt - 1).min(20));
                                 warn!(
                                     attempt,
-                                    attempts = DB_CONNECT_ATTEMPTS,
+                                    attempts,
                                     delay_ms,
                                     %err,
                                     "database connection failed; retrying"
@@ -198,29 +232,36 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         )
         .await;
         match connected {
-            Ok(pool) => {
-                persistence::run_migrations(&pool).await?;
-                info!("connected to PostgreSQL and ran migrations");
-                Some(pool)
-            }
+            Ok(pool) => Some(pool),
             Err(err) => {
-                warn!(
+                tracing::error!(
                     %err,
-                    attempts = DB_CONNECT_ATTEMPTS,
-                    "database unavailable at startup; using in-memory world store"
+                    attempts,
+                    "database unavailable at startup; refusing to fall back to in-memory store"
                 );
-                None
+                return Err(BootstrapError::DatabaseUnavailable(err.to_string()));
             }
         }
     } else {
-        info!("DATABASE_URL not set; using in-memory world store");
+        if !config.allow_memory_store {
+            return Err(BootstrapError::MemoryStoreNotAllowed);
+        }
+        warn!(
+            "DATABASE_URL not set and ALLOW_MEMORY_STORE=1; using ephemeral in-memory world store"
+        );
         None
     };
-    let store: Arc<dyn WorldStore> = match &db {
-        Some(pool) => Arc::new(PgWorldStore::new(pool.clone())),
-        None => Arc::new(MemoryWorldStore::new()),
+    let (store, writer_guard): (Arc<dyn WorldStore>, Option<Arc<dyn WriterGuard>>) = match &db {
+        Some(pool) => {
+            let pg_store = PgWorldStore::new(pool.clone());
+            let guard = pg_store.acquire_writer_guard().await?;
+            persistence::run_migrations(pool).await?;
+            info!("connected to PostgreSQL, acquired writer advisory lock and ran migrations");
+            (Arc::new(pg_store), guard.map(Arc::from))
+        }
+        None => (Arc::new(MemoryWorldStore::new()), None),
     };
-    bootstrap_inner(config, store, db).await
+    Box::pin(bootstrap_inner(config, store, db, writer_guard)).await
 }
 
 /// Boots with an explicit store and no database pool (used by tests to share
@@ -233,13 +274,24 @@ pub async fn bootstrap_with_store(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
 ) -> Result<AppState, BootstrapError> {
-    bootstrap_inner(config, store, None).await
+    let writer_guard = store.acquire_writer_guard().await?.map(Arc::from);
+    Box::pin(bootstrap_inner(config, store, None, writer_guard)).await
+}
+
+async fn probe_writer_guard(
+    writer_guard: Option<&Arc<dyn WriterGuard>>,
+) -> Result<(), BootstrapError> {
+    if let Some(guard) = writer_guard {
+        guard.check_health().await?;
+    }
+    Ok(())
 }
 
 async fn bootstrap_inner(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
     db: Option<PgPool>,
+    writer_guard: Option<Arc<dyn WriterGuard>>,
 ) -> Result<AppState, BootstrapError> {
     let catalog = load_catalog_data(&config.data_dir)?;
     let content = load_content_data(&config.data_dir.join("content"))?;
@@ -253,6 +305,7 @@ async fn bootstrap_inner(
     );
 
     let now = now_ms();
+    probe_writer_guard(writer_guard.as_ref()).await?;
     let loaded = store.load().await?;
     let (world, last_saved_revision) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
@@ -268,6 +321,7 @@ async fn bootstrap_inner(
         }
         if world.recover_after_restart(now).is_some() {
             let snapshot = snapshot_from_world(&world, now)?;
+            probe_writer_guard(writer_guard.as_ref()).await?;
             store.save(snapshot).await?;
             info!(
                 revision = world.revision,
@@ -286,6 +340,7 @@ async fn bootstrap_inner(
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
         let world = initialize_new_world(&catalog, &content, &game_config, seed, now)?;
         let snapshot = snapshot_from_world(&world, now)?;
+        probe_writer_guard(writer_guard.as_ref()).await?;
         store.save(snapshot).await?;
         info!(
             seed,
@@ -304,9 +359,11 @@ async fn bootstrap_inner(
     let fingerprint_value = world.to_snapshot_value()?;
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
+    probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
     Ok(AppState {
         store,
+        writer_guard,
         catalog: Arc::new(catalog),
         content: Arc::new(content),
         config: Arc::new(game_config),
@@ -321,8 +378,17 @@ async fn bootstrap_inner(
         test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
-        last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
+        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(Some(fingerprint))),
+        last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        persistence_stats: Arc::new(PersistenceStats::default()),
+        tick_persist_interval_ms: config
+            .tick_persist_interval_ms
+            .unwrap_or(DEFAULT_TICK_PERSIST_INTERVAL_MS)
+            .max(1),
+        tick_persist: Arc::new(TickPersistControl::default()),
+        catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         catchup_task: Arc::new(Mutex::new(None)),
+        hardening: Arc::new(HardeningState::new(config.hardening.clone())),
     })
 }
 

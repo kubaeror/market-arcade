@@ -20,4 +20,16 @@ pub enum StoreError {
     /// The snapshot payload is missing or has an invalid `revision` field.
     #[error("invalid snapshot payload: {0}")]
     InvalidSnapshot(String),
+    /// Another API writer or maintenance process holds the PostgreSQL
+    /// single-writer advisory lock.
+    #[error(
+        "another vault730-server instance already holds the PostgreSQL writer advisory lock (key {key}); only one API writer may run per database — stop the other server or reset process and retry"
+    )]
+    WriterLockHeld {
+        /// Fixed application advisory-lock key.
+        key: i64,
+    },
+    /// The writer-lock connection was released, lost or stopped answering.
+    #[error("PostgreSQL writer lock lost: {0}")]
+    WriterLockLost(String),
 }

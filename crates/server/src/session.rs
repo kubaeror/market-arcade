@@ -1,6 +1,6 @@
 //! Signed `vault_session` cookie helpers and active-session verification.
 
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, Uri, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use engine::profile::Profile;
@@ -15,9 +15,8 @@ use crate::state::AppState;
 
 /// Cookie name required by the global contract.
 pub const COOKIE_NAME: &str = "vault_session";
-/// Cookie lifetime in seconds (browser-side cap; the server still requires
-/// the cookie to match the single active session).
-pub const COOKIE_MAX_AGE_SECS: i64 = 86_400;
+/// Maximum tolerated clock skew for a cookie issued slightly in the future.
+pub const MAX_FUTURE_ISSUED_SKEW_MS: i64 = 60_000;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -79,12 +78,12 @@ pub fn decode_cookie(secret: &[u8], value: &str) -> Option<SessionClaims> {
     Some(claims)
 }
 
-/// Builds the `Set-Cookie` header value for a new session cookie.
+/// Builds the `Set-Cookie` header value for a new session cookie with an
+/// explicit configured `Max-Age` lifetime.
 #[must_use]
-pub fn session_cookie_header(value: &str, secure: bool) -> String {
-    let mut header = format!(
-        "{COOKIE_NAME}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={COOKIE_MAX_AGE_SECS}"
-    );
+pub fn session_cookie_header(value: &str, secure: bool, max_age_secs: u64) -> String {
+    let mut header =
+        format!("{COOKIE_NAME}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}");
     if secure {
         header.push_str("; Secure");
     }
@@ -121,19 +120,37 @@ pub fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-/// Whether the request came through HTTPS (set by Caddy/Traefik) so cookies
-/// get the `Secure` attribute.
+/// Whether the request came through HTTPS so cookies get the `Secure`
+/// attribute.
+///
+/// When `trust_proxy_headers` is enabled (deployment behind Caddy/Traefik),
+/// the first `X-Forwarded-Proto` value is trusted; the edge proxy must
+/// strip/overwrite client-supplied forwarding headers. When disabled, the
+/// header is ignored and only the actual request URI scheme (`https`) counts
+/// (the API container itself serves plain HTTP).
 #[must_use]
-pub fn is_secure_request(headers: &HeaderMap) -> bool {
-    headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|proto| {
-            proto
-                .split(',')
-                .next()
-                .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
-        })
+pub fn is_secure_request(trust_proxy_headers: bool, headers: &HeaderMap, uri: &Uri) -> bool {
+    if trust_proxy_headers
+        && let Some(proto) = headers
+            .get("x-forwarded-proto")
+            .and_then(|value| value.to_str().ok())
+    {
+        return proto
+            .split(',')
+            .next()
+            .is_some_and(|part| part.trim().eq_ignore_ascii_case("https"));
+    }
+    uri.scheme_str()
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https"))
+}
+
+/// Whether signed claims are outside their configured maximum lifetime or
+/// implausibly future-dated (more than [`MAX_FUTURE_ISSUED_SKEW_MS`]).
+#[must_use]
+pub fn claims_outside_lifetime(claims: &SessionClaims, now_ms: i64, max_age_ms: i64) -> bool {
+    let max_age_ms = max_age_ms.max(0);
+    let age_ms = now_ms.saturating_sub(claims.issued_at_ms);
+    claims.issued_at_ms <= 0 || age_ms > max_age_ms || age_ms < -MAX_FUTURE_ISSUED_SKEW_MS
 }
 
 /// Extracts and verifies session claims from the request cookie.
@@ -143,10 +160,32 @@ pub fn is_secure_request(headers: &HeaderMap) -> bool {
 /// Returns `401 unauthorized` when the cookie is missing, malformed or its
 /// signature does not verify.
 pub fn require_claims(state: &AppState, headers: &HeaderMap) -> Result<SessionClaims, ApiError> {
+    require_claims_at(state, headers, crate::state::now_ms())
+}
+
+/// Like [`require_claims`] with an explicit real-time clock value for
+/// deterministic lifetime tests.
+///
+/// # Errors
+///
+/// Returns `401 unauthorized` for missing/malformed/tampered or expired
+/// cookies.
+pub fn require_claims_at(
+    state: &AppState,
+    headers: &HeaderMap,
+    now_ms: i64,
+) -> Result<SessionClaims, ApiError> {
     let raw = read_cookie(headers, COOKIE_NAME)
         .ok_or_else(|| ApiError::unauthorized("A valid session cookie is required"))?;
-    decode_cookie(&state.session_secret, &raw)
-        .ok_or_else(|| ApiError::unauthorized("A valid session cookie is required"))
+    let claims = decode_cookie(&state.session_secret, &raw)
+        .ok_or_else(|| ApiError::unauthorized("A valid session cookie is required"))?;
+    let max_age_ms = i64::try_from(state.hardening.config.session_max_age_secs)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000);
+    if claims_outside_lifetime(&claims, now_ms, max_age_ms) {
+        return Err(ApiError::unauthorized("Session cookie has expired"));
+    }
+    Ok(claims)
 }
 
 /// Verifies that `claims` belong to the currently active, non-retired profile.
@@ -190,9 +229,11 @@ pub fn verify_session<'a>(
 mod tests {
     use axum::http::{HeaderMap, HeaderValue, header};
 
+    use axum::http::Uri;
+
     use super::{
-        SessionClaims, clear_cookie_header, decode_cookie, encode_cookie, read_cookie,
-        session_cookie_header,
+        SessionClaims, claims_outside_lifetime, clear_cookie_header, decode_cookie, encode_cookie,
+        is_secure_request, read_cookie, session_cookie_header,
     };
 
     fn claims() -> SessionClaims {
@@ -224,16 +265,66 @@ mod tests {
 
     #[test]
     fn cookie_headers_have_required_attributes() {
-        let header = session_cookie_header("abc", false);
+        let header = session_cookie_header("abc", false, 604_800);
         assert!(header.starts_with("vault_session=abc;"));
         assert!(header.contains("HttpOnly"));
         assert!(header.contains("SameSite=Lax"));
         assert!(header.contains("Path=/"));
+        assert!(header.contains("Max-Age=604800"));
         assert!(!header.contains("Secure"));
-        assert!(session_cookie_header("abc", true).contains("; Secure"));
+        assert!(session_cookie_header("abc", true, 3600).contains("; Secure"));
+        assert!(session_cookie_header("abc", true, 3600).contains("Max-Age=3600"));
         let clear = clear_cookie_header(true);
         assert!(clear.contains("Max-Age=0"));
         assert!(clear.contains("; Secure"));
+    }
+
+    #[test]
+    fn claims_lifetime_enforces_max_age_and_future_skew() {
+        let base = claims();
+        let max_age = 604_800_000_i64;
+        assert!(!claims_outside_lifetime(&base, base.issued_at_ms, max_age));
+        assert!(!claims_outside_lifetime(
+            &base,
+            base.issued_at_ms + max_age,
+            max_age
+        ));
+        assert!(claims_outside_lifetime(
+            &base,
+            base.issued_at_ms + max_age + 1,
+            max_age
+        ));
+        assert!(claims_outside_lifetime(
+            &base,
+            base.issued_at_ms - super::MAX_FUTURE_ISSUED_SKEW_MS - 1,
+            max_age
+        ));
+        assert!(!claims_outside_lifetime(
+            &base,
+            base.issued_at_ms - super::MAX_FUTURE_ISSUED_SKEW_MS,
+            max_age
+        ));
+        let zero = SessionClaims {
+            issued_at_ms: 0,
+            ..base.clone()
+        };
+        assert!(claims_outside_lifetime(&zero, 1_000, max_age));
+    }
+
+    #[test]
+    fn secure_request_trusts_forwarded_proto_only_when_enabled() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https, http"));
+        let plain_uri: Uri = "/api/session/select".parse().expect("uri");
+        assert!(is_secure_request(true, &headers, &plain_uri));
+        assert!(!is_secure_request(false, &headers, &plain_uri));
+        let https_uri: Uri = "https://market.local/api/session/select"
+            .parse()
+            .expect("uri");
+        assert!(is_secure_request(false, &headers, &https_uri));
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+        assert!(!is_secure_request(true, &headers, &https_uri));
+        assert!(!is_secure_request(true, &HeaderMap::new(), &plain_uri));
     }
 
     #[test]

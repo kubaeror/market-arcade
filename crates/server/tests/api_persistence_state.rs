@@ -169,6 +169,7 @@ fn assert_persisted_sub_tick_snapshot(
 struct FailOnceSaveStore {
     inner: MemoryWorldStore,
     fail_next_save: AtomicBool,
+    replaces: AtomicU64,
     clears: AtomicU64,
     saves: AtomicU64,
 }
@@ -203,6 +204,16 @@ impl WorldStore for FailOnceSaveStore {
         self.inner.save(snapshot).await
     }
 
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.replaces.fetch_add(1, Ordering::SeqCst);
+        if self.fail_next_save.swap(false, Ordering::SeqCst) {
+            return Err(StoreError::InvalidSnapshot(
+                "injected replace failure".to_string(),
+            ));
+        }
+        self.inner.replace(snapshot).await
+    }
+
     async fn clear(&self) -> Result<(), StoreError> {
         self.clears.fetch_add(1, Ordering::SeqCst);
         self.inner.clear().await
@@ -210,7 +221,7 @@ impl WorldStore for FailOnceSaveStore {
 }
 
 #[tokio::test]
-async fn replace_world_failure_resets_bookkeeping_so_later_saves_succeed() {
+async fn failed_replace_world_keeps_old_snapshot_and_later_saves_succeed() {
     let store = Arc::new(FailOnceSaveStore::new());
     let state = bootstrap_with_store(test_config(51), store.clone())
         .await
@@ -228,10 +239,17 @@ async fn replace_world_failure_resets_bookkeeping_so_later_saves_succeed() {
     let err = state
         .replace_world(new_world)
         .await
-        .expect_err("injected save failure must fail reset");
+        .expect_err("injected replace failure must fail reset");
     assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(store.clears.load(Ordering::SeqCst), 1);
-    assert!(store.load().await.expect("load").is_none());
+    assert_eq!(store.replaces.load(Ordering::SeqCst), 1);
+    assert_eq!(store.clears.load(Ordering::SeqCst), 0);
+    let intact = store
+        .load()
+        .await
+        .expect("load")
+        .expect("failed atomic replace must keep the old snapshot");
+    assert_eq!(intact.revision, baseline_snapshot.revision);
+    assert_eq!(intact.state, baseline_snapshot.state);
     {
         let world = state.world.lock().await;
         assert!(
@@ -241,18 +259,18 @@ async fn replace_world_failure_resets_bookkeeping_so_later_saves_succeed() {
         assert_eq!(world.revision, baseline_revision);
     }
 
-    // The next save must retry with the old world instead of being skipped by
-    // stale last-saved revision/fingerprint bookkeeping.
+    // The old world is still consistent with the store, so persist_world is a
+    // no-op at the baseline revision rather than re-saving stale bookkeeping.
     let saved_revision = state
         .persist_world()
         .await
         .expect("persistence works after failed reset");
-    assert!(saved_revision >= baseline_revision);
+    assert_eq!(saved_revision, baseline_revision);
     let stored = store
         .load()
         .await
         .expect("load")
-        .expect("old world snapshot re-saved");
+        .expect("old world snapshot remains");
     assert_eq!(stored.revision, saved_revision);
     assert_eq!(stored.state["profiles"][0]["id"], json!(alice));
 
@@ -268,5 +286,5 @@ async fn replace_world_failure_resets_bookkeeping_so_later_saves_succeed() {
         .as_array()
         .expect("profiles array");
     assert!(profiles.iter().any(|profile| profile["id"] == json!(bob)));
-    assert!(store.saves.load(Ordering::SeqCst) >= 3);
+    assert!(store.saves.load(Ordering::SeqCst) >= 2);
 }

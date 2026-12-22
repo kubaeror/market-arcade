@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 domain = { version = "0.1.0", path = "../domain" }
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 thiserror.workspace = true
 

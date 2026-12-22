@@ -1,7 +1,9 @@
 # VAULT730 edge proxy (Caddy).
 #
 # Serves the built SPA with client-side routing fallback and proxies the API,
-# the SSE event stream and catalog images to the `api` service. In production
+# the SSE event stream and catalog images to `API_UPSTREAM` (default
+# `api:8080`, matching both the compose service name and the standalone
+# Coolify API application network alias). In production
 # the frontend calls `/api/*` (including `/api/events`), so the single `/api/*`
 # rule below covers every API request; `/events*` is kept as a convenience
 # alias that rewrites to `/api/events`.
@@ -10,7 +12,39 @@
 # (plain HTTP on the LAN for `.local`; TLS requires an internal cert/HTTPS
 # router config). No public ports are opened for `api` or `db`.
 
+
+# Edge timeouts and request body ceiling. `write` is intentionally disabled
+# (0) because /api/events is a long-lived SSE stream; non-SSE API request
+# timeouts are enforced by the Rust server (`REQUEST_TIMEOUT_SECS`, default
+# 30s) which explicitly excludes `/api/events`. The API JSON extractor still
+# enforces its stricter 64 KiB structured limit; this 1MB ceiling bounds
+# arbitrary bodies at the edge before they reach the container.
+{
+	servers {
+		# Explicit trusted proxy hops only: default trusts loopback only so direct
+		# private/LAN peers cannot spoof X-Forwarded-*. Behind Traefik set
+		# CADDY_TRUSTED_PROXIES to the exact Traefik container IP/CIDR(s) (space-
+		# separated, e.g. "172.18.0.2/32"), never a broad private range. With the
+		# exact proxy listed, `trusted_proxies_strict` parses XFF right-to-left so
+		# a spoofed leftmost value cannot win, and trusted X-Forwarded-Proto
+		# (TLS at Traefik) is honored. Each reverse_proxy overwrites XFF with the
+		# resolved {client_ip}.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES:127.0.0.1/32 ::1}
+		trusted_proxies_strict
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 0s
+			idle 120s
+		}
+	}
+}
+
 :80 {
+	request_body {
+		max_size 1MB
+	}
+
 	encode zstd gzip
 
 	header {
@@ -24,27 +58,33 @@
 
 	# SSE event stream: no proxy buffering (events flush immediately).
 	handle /api/events {
-		reverse_proxy api:8080 {
+		reverse_proxy {$API_UPSTREAM:api:8080} {
+			header_up X-Forwarded-For {client_ip}
 			flush_interval -1
 		}
 	}
 
 	# API and static catalog images live on the same origin, proxied to api.
 	handle /api/* {
-		reverse_proxy api:8080
+		reverse_proxy {$API_UPSTREAM:api:8080} {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	# SSE event stream alias: /events -> api /api/events.
 	# flush_interval -1 streams chunks immediately (no proxy buffering).
 	handle /events* {
 		rewrite * /api/events
-		reverse_proxy api:8080 {
+		reverse_proxy {$API_UPSTREAM:api:8080} {
+			header_up X-Forwarded-For {client_ip}
 			flush_interval -1
 		}
 	}
 
 	handle /images/* {
-		reverse_proxy api:8080
+		reverse_proxy {$API_UPSTREAM:api:8080} {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	# SPA: serve static files, fall back to index.html for client routes.
