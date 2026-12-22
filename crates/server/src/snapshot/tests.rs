@@ -1,0 +1,105 @@
+use std::time::Duration;
+
+use serde_json::json;
+
+use super::{
+    PersistenceStats, PreparedSnapshot, patch_idempotency_snapshot, snapshot_fingerprint,
+    snapshot_fingerprint_with_len,
+};
+
+#[test]
+fn streaming_fingerprint_matches_vec_fnv_and_byte_len() {
+    let value = json!({
+        "a": [1, 2, 3],
+        "b": {"text": "hello", "null": null, "flag": true},
+        "revision": 42
+    });
+    let bytes = serde_json::to_vec(&value).expect("encode");
+    let mut expected = 0xCBF2_9CE4_8422_2325_u64;
+    for &byte in &bytes {
+        expected ^= u64::from(byte);
+        expected = expected.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    assert_eq!(snapshot_fingerprint(&value).expect("fingerprint"), expected);
+    assert_eq!(
+        snapshot_fingerprint_with_len(&value).expect("fingerprint + len"),
+        (expected, u64::try_from(bytes.len()).unwrap())
+    );
+}
+
+#[test]
+fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
+    let mut idempotency = engine::idempotency::IdempotencyState::default();
+    idempotency.insert(
+        engine::idempotency::IdempotencyState::map_key("p_1", "scope", "key"),
+        engine::idempotency::IdempotencyEntry {
+            profile_id: "p_1".to_string(),
+            scope: "scope".to_string(),
+            request_hash: 42,
+            status: 200,
+            response: json!({"ok": true}),
+            revision: 5,
+            world_time_ms: 1234,
+            created_at_ms: 5678,
+        },
+    );
+    let base = json!({"revision": 5, "idempotency": {"entries": {}}});
+    let expected_value = json!({
+        "revision": 5,
+        "idempotency": serde_json::to_value(&idempotency).expect("idempotency value"),
+    });
+    let snapshot = persistence::StoredWorld::from_world_value(base, 1000).expect("snapshot");
+    let mut prepared = PreparedSnapshot {
+        revision: 5,
+        fingerprint: snapshot_fingerprint(&snapshot.state).expect("fingerprint"),
+        snapshot,
+        serialized_bytes: 0,
+        serialize_ms: 0,
+        bumped_revision: true,
+    };
+    patch_idempotency_snapshot(&mut prepared, &idempotency).expect("patch");
+    assert_eq!(prepared.snapshot.state, expected_value);
+    let (fingerprint, bytes) =
+        snapshot_fingerprint_with_len(&expected_value).expect("expected fingerprint");
+    assert_eq!(prepared.fingerprint, fingerprint);
+    assert_eq!(prepared.serialized_bytes, bytes);
+}
+
+#[test]
+fn persistence_stats_records_counters_and_durations() {
+    let stats = PersistenceStats::default();
+    stats.record_attempt();
+    stats.record_prepared(12, 345);
+    stats.record_store_save(Duration::from_millis(7));
+    stats.record_success(Duration::from_millis(21), 1_000);
+    stats.record_failure(Duration::from_millis(9), 2_000);
+    stats.record_skipped_unchanged();
+    stats.record_skipped_stale(Duration::from_millis(3));
+    stats.record_tick_request();
+    stats.record_tick_coalesced();
+    stats.record_tick_flush();
+    stats.record_save_lock_wait(Duration::from_millis(2));
+    stats.record_world_lock_wait(Duration::from_millis(4));
+    stats.record_world_lock_hold(Duration::from_millis(5));
+    let snapshot = stats.snapshot();
+    assert_eq!(snapshot.save_attempted, 1);
+    assert_eq!(snapshot.save_succeeded, 1);
+    assert_eq!(snapshot.save_failed, 1);
+    assert_eq!(snapshot.save_skipped_unchanged, 1);
+    assert_eq!(snapshot.save_skipped_stale, 1);
+    assert_eq!(snapshot.tick_persist_requests, 1);
+    assert_eq!(snapshot.tick_persist_coalesced, 1);
+    assert_eq!(snapshot.tick_persist_flushes, 1);
+    assert_eq!(snapshot.last_save_duration_ms, 3);
+    assert_eq!(snapshot.last_serialize_ms, 12);
+    assert_eq!(snapshot.last_store_save_ms, 7);
+    assert_eq!(snapshot.last_serialized_bytes, 345);
+    assert_eq!(snapshot.last_save_lock_wait_ms, 2);
+    assert_eq!(snapshot.max_save_lock_wait_ms, 2);
+    assert_eq!(snapshot.last_world_lock_wait_ms, 4);
+    assert_eq!(snapshot.max_world_lock_wait_ms, 4);
+    assert_eq!(snapshot.last_world_lock_hold_ms, 5);
+    assert_eq!(snapshot.max_world_lock_hold_ms, 5);
+    assert_eq!(snapshot.last_save_success_ms, 1_000);
+    assert_eq!(snapshot.last_save_failure_ms, 2_000);
+}

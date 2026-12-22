@@ -1,0 +1,186 @@
+//! Lock-free persistence counters and point-in-time metric snapshots.
+
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::time::Duration;
+
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Lock-free persistence counters shared across request and background paths.
+#[derive(Debug, Default)]
+pub struct PersistenceStats {
+    save_attempted: AtomicU64,
+    save_succeeded: AtomicU64,
+    save_failed: AtomicU64,
+    save_skipped_unchanged: AtomicU64,
+    save_skipped_stale: AtomicU64,
+    tick_persist_requests: AtomicU64,
+    tick_persist_coalesced: AtomicU64,
+    tick_persist_flushes: AtomicU64,
+    last_save_duration_ms: AtomicU64,
+    last_serialize_ms: AtomicU64,
+    last_store_save_ms: AtomicU64,
+    last_serialized_bytes: AtomicU64,
+    last_save_lock_wait_ms: AtomicU64,
+    max_save_lock_wait_ms: AtomicU64,
+    last_world_lock_wait_ms: AtomicU64,
+    max_world_lock_wait_ms: AtomicU64,
+    last_world_lock_hold_ms: AtomicU64,
+    max_world_lock_hold_ms: AtomicU64,
+    last_save_success_ms: AtomicI64,
+    last_save_failure_ms: AtomicI64,
+}
+
+/// Point-in-time copy of [`PersistenceStats`] for readiness/health/logs and
+/// the `/api/metrics` hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PersistenceStatsSnapshot {
+    /// Snapshot save attempts that reached serialization (excludes unchanged).
+    pub save_attempted: u64,
+    /// Successful snapshot store writes.
+    pub save_succeeded: u64,
+    /// Failed persistence attempts (serialization or store errors).
+    pub save_failed: u64,
+    /// Attempts skipped because the world matched the last saved fingerprint.
+    pub save_skipped_unchanged: u64,
+    /// Coalesced tick saves dropped because a newer revision is already stored.
+    pub save_skipped_stale: u64,
+    /// Tick-boundary coalesced persistence requests.
+    pub tick_persist_requests: u64,
+    /// Tick requests folded into an already-pending coalesced save.
+    pub tick_persist_coalesced: u64,
+    /// Coalesced tick save flushes actually attempted.
+    pub tick_persist_flushes: u64,
+    /// Wall duration of the last persistence attempt in ms.
+    pub last_save_duration_ms: u64,
+    /// Snapshot serialization duration of the last attempt in ms.
+    pub last_serialize_ms: u64,
+    /// Store save call duration of the last attempt in ms.
+    pub last_store_save_ms: u64,
+    /// Serialized JSON payload bytes of the last prepared snapshot.
+    pub last_serialized_bytes: u64,
+    /// Last wait for the save/commit lock in ms.
+    pub last_save_lock_wait_ms: u64,
+    /// Maximum observed wait for the save/commit lock in ms.
+    pub max_save_lock_wait_ms: u64,
+    /// Last wait for the world mutex in persistence paths in ms.
+    pub last_world_lock_wait_ms: u64,
+    /// Maximum observed wait for the world mutex in persistence paths in ms.
+    pub max_world_lock_wait_ms: u64,
+    /// Last world mutex hold duration for clone/swap in ms.
+    pub last_world_lock_hold_ms: u64,
+    /// Maximum observed world mutex hold duration for clone/swap in ms.
+    pub max_world_lock_hold_ms: u64,
+    /// Real UTC ms of the last successful store save (0 when never).
+    pub last_save_success_ms: i64,
+    /// Real UTC ms of the last failed persistence attempt (0 when never).
+    pub last_save_failure_ms: i64,
+}
+
+impl PersistenceStats {
+    pub(crate) fn record_save_lock_wait(&self, elapsed: Duration) {
+        let ms = duration_ms(elapsed);
+        self.last_save_lock_wait_ms.store(ms, Ordering::Relaxed);
+        self.max_save_lock_wait_ms.fetch_max(ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_world_lock_wait(&self, elapsed: Duration) {
+        let ms = duration_ms(elapsed);
+        self.last_world_lock_wait_ms.store(ms, Ordering::Relaxed);
+        self.max_world_lock_wait_ms.fetch_max(ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_world_lock_hold(&self, elapsed: Duration) {
+        let ms = duration_ms(elapsed);
+        self.last_world_lock_hold_ms.store(ms, Ordering::Relaxed);
+        self.max_world_lock_hold_ms.fetch_max(ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_attempt(&self) {
+        self.save_attempted.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_prepared(&self, serialize_ms: u64, serialized_bytes: u64) {
+        self.last_serialize_ms
+            .store(serialize_ms, Ordering::Relaxed);
+        self.last_serialized_bytes
+            .store(serialized_bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_store_save(&self, elapsed: Duration) {
+        self.last_store_save_ms
+            .store(duration_ms(elapsed), Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_success(&self, elapsed: Duration, now_ms: i64) {
+        self.save_succeeded.fetch_add(1, Ordering::Relaxed);
+        self.last_save_duration_ms
+            .store(duration_ms(elapsed), Ordering::Relaxed);
+        self.last_save_success_ms
+            .store(now_ms.max(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_failure(&self, elapsed: Duration, now_ms: i64) {
+        self.save_failed.fetch_add(1, Ordering::Relaxed);
+        self.last_save_duration_ms
+            .store(duration_ms(elapsed), Ordering::Relaxed);
+        self.last_save_failure_ms
+            .store(now_ms.max(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_failed_attempt(&self, elapsed: Duration, now_ms: i64) {
+        self.save_attempted.fetch_add(1, Ordering::Relaxed);
+        self.record_failure(elapsed, now_ms);
+    }
+
+    pub(crate) fn record_skipped_unchanged(&self) {
+        self.save_skipped_unchanged.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_skipped_stale(&self, elapsed: Duration) {
+        self.save_skipped_stale.fetch_add(1, Ordering::Relaxed);
+        self.last_save_duration_ms
+            .store(duration_ms(elapsed), Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_tick_request(&self) {
+        self.tick_persist_requests.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_tick_coalesced(&self) {
+        self.tick_persist_coalesced.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_tick_flush(&self) {
+        self.tick_persist_flushes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Returns a consistent-enough point-in-time snapshot of all counters for
+    /// `/api/ready` extensions, logs and the `/api/metrics` hook.
+    #[must_use]
+    pub fn snapshot(&self) -> PersistenceStatsSnapshot {
+        PersistenceStatsSnapshot {
+            save_attempted: self.save_attempted.load(Ordering::Relaxed),
+            save_succeeded: self.save_succeeded.load(Ordering::Relaxed),
+            save_failed: self.save_failed.load(Ordering::Relaxed),
+            save_skipped_unchanged: self.save_skipped_unchanged.load(Ordering::Relaxed),
+            save_skipped_stale: self.save_skipped_stale.load(Ordering::Relaxed),
+            tick_persist_requests: self.tick_persist_requests.load(Ordering::Relaxed),
+            tick_persist_coalesced: self.tick_persist_coalesced.load(Ordering::Relaxed),
+            tick_persist_flushes: self.tick_persist_flushes.load(Ordering::Relaxed),
+            last_save_duration_ms: self.last_save_duration_ms.load(Ordering::Relaxed),
+            last_serialize_ms: self.last_serialize_ms.load(Ordering::Relaxed),
+            last_store_save_ms: self.last_store_save_ms.load(Ordering::Relaxed),
+            last_serialized_bytes: self.last_serialized_bytes.load(Ordering::Relaxed),
+            last_save_lock_wait_ms: self.last_save_lock_wait_ms.load(Ordering::Relaxed),
+            max_save_lock_wait_ms: self.max_save_lock_wait_ms.load(Ordering::Relaxed),
+            last_world_lock_wait_ms: self.last_world_lock_wait_ms.load(Ordering::Relaxed),
+            max_world_lock_wait_ms: self.max_world_lock_wait_ms.load(Ordering::Relaxed),
+            last_world_lock_hold_ms: self.last_world_lock_hold_ms.load(Ordering::Relaxed),
+            max_world_lock_hold_ms: self.max_world_lock_hold_ms.load(Ordering::Relaxed),
+            last_save_success_ms: self.last_save_success_ms.load(Ordering::Relaxed),
+            last_save_failure_ms: self.last_save_failure_ms.load(Ordering::Relaxed),
+        }
+    }
+}
