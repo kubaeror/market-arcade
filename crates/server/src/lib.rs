@@ -22,6 +22,7 @@ pub mod media;
 pub mod operator_auth;
 pub mod routes;
 pub mod session;
+pub mod snapshot;
 pub mod sse;
 pub mod state;
 pub mod trace;

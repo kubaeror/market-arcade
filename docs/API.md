@@ -131,7 +131,7 @@ parentheses; all validated at startup by the server):
   All mutating methods (`POST`/`PUT`/`PATCH`/`DELETE`, including operator
   reset) and those two lazy/long-lived GET exceptions bypass the timeout
   because dropping a handler mid-commit/save could break the atomic snapshot
-  persistence contract (PR #7). Mutations and pedigree activation are bounded
+  persistence contract. Mutations and pedigree activation are bounded
   by database/store/client timeouts; the API timeout does not bound slow
   request-body reads on mutations when the API is reached directly (Caddy's
   edge `read_body 30s` and the private internal network bound this in
@@ -215,14 +215,15 @@ parentheses; all validated at startup by the server):
 - **Atomic mutation persistence:** HTTP mutation handlers call
   `AppState::commit_mutation` / `commit_mutation_if` (or
   `commit_idempotent_mutation`), which holds the commit/save lock, clones the
-  world into a trial, applies the engine operation to the trial, serializes
-  and writes the snapshot to the store, and only then swaps the trial into the
-  in-memory world. Operator profile retire uses `commit_mutation`; operator
-  profile purge uses `commit_mutation_if` so a true no-op (no purge and no
-  cleanup revision change) skips serialization while any cleanup/purge
-  mutation persists atomically, and a failed save rolls the purge back.
-  If snapshot serialization or `WorldStore::save` fails, the trial is
-  discarded: balances, inventory, escrow, orders, profiles,
+  world into a trial under the world mutex, releases the world mutex, applies
+  the engine operation, serializes the snapshot off the lock and async
+  executor (Tokio blocking pool), writes it to the store, and only then swaps
+  the trial into the in-memory world. Operator profile retire uses
+  `commit_mutation`; operator profile purge uses `commit_mutation_if` so a
+  true no-op (no purge and no cleanup revision change) skips serialization
+  while any cleanup/purge mutation persists atomically, and a failed save
+  rolls the purge back. If snapshot serialization or `WorldStore::save` fails,
+  the trial is discarded: balances, inventory, escrow, orders, profiles,
   votes/tape, revision and tick state remain identical to the pre-request
   snapshot, the response is the structured `500 internal_error`, and
   `GET /api/ready` reports `503` with `persistence: "failed"` until a later
@@ -233,12 +234,25 @@ parentheses; all validated at startup by the server):
   uses the read-only engine preview, and no-op trade-journal updates/deletes,
   missing-message read marks, already-read notification marks, no-op lot
   watch toggles and ack-without-offline-report return without saving or
-  flushing pending volatile clock/heartbeat changes. Tick-boundary/catch-up/
-  shutdown saves still go through `persist_world`, serialized by the same save
-  lock; the PostgreSQL snapshot store enforces
+  flushing pending volatile clock/heartbeat changes. Tick-boundary saves are
+  coalesced: a single-flight latest-wins worker flushes at most once per
+  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms), so the tick save rate is
+  bounded and pending memory is O(1); mutations, idle-session end, catch-up
+  checkpoints (every 200 ticks), catch-up completion, operator reset and
+  shutdown still persist immediately. A failed coalesced tick save marks
+  `persistence: "failed"` in `/api/ready` and retries with bounded exponential
+  backoff (base cadence doubling up to 30 s; repeated failures log at debug
+  after the first warning); readiness stays failed until a save succeeds. A
+  coalesced save that loses an optimistic revision race is dropped as stale
+  and retried with the latest world without surfacing an error to clients.
+  The PostgreSQL snapshot store enforces
   `stored_revision < new_revision` (optimistic concurrency) and rejects stale
   writes. Concurrent mutations are totally ordered, and each response returns
-  the revision that was actually persisted for that commit. Operator
+  the revision that was actually persisted for that commit. Persistence
+  counters (`save_attempted`/`save_succeeded`/`save_failed`/`save_skipped_stale`/
+  tick coalescing, last duration, serialized bytes and lock wait/hold stats)
+  are exposed on `AppState::persistence_metrics()` for logs/health and the PR
+  #10 `/api/metrics` endpoint. Operator
   `POST /api/operator/world/reset` uses `WorldStore::replace` (single atomic
   row upsert regardless of prior revision), so a failed reset leaves both the
   old stored snapshot and old in-memory world intact.
@@ -679,27 +693,30 @@ PostgreSQL advisory-lock connection is healthy and still owns the lock),
 `persistence_failed`, `writer_lock_lost` and `catchup_worker_failed`
 (comma-separated). After a failed
 save the `persistence: "failed"` marker clears only on the next successful
-store save (a committed mutation, tick/catch-up checkpoint, shutdown save or
-operator reset) — probing `/api/ready`, idempotent replays and no-op requests
-do not clear it. In a fully quiescent world (no active session/ticks and no
-writes) readiness can therefore stay 503 after database recovery until the
-next write; this is deliberate fail-closed behavior. Losing the writer lock
-is sticky/fail-closed: `/api/ready` returns `503` with `writer_lock: "lost"`
-(the probe re-checks `pg_locks` on the held connection within a 2 s bound and
-never flips the guard healthy again), mutating endpoints fail closed with HTTP
-`503` `writer_lock_lost` without changing the stored or in-memory world, and
-background tick/idle/catch-up workers stop; `/api/health` remains
-liveness-only (HTTP 200 while serving). The server does not auto-reacquire a
-lost lock — restart it after confirming no other API writer is running. If
-the catch-up worker exits while its session is still `catching_up`,
-`/api/ready` reports `reason: "catchup_worker_failed"` until restart recovers
-catch-up. Production startup is fail-closed: when `DATABASE_URL` is set, an
-unreachable database, a writer lock already held by another API/reset process
-(`WriterLockHeld`) or a migration error aborts startup instead of falling back
-to memory. With `DATABASE_URL` set, the API takes the fixed database-scoped
-advisory lock before migrations/world load, probes it before load, before
-both direct bootstrap snapshot saves and before serving, and holds it until
-shutdown after the final snapshot save; operational details are in
+store save (a committed mutation, coalesced tick save, catch-up checkpoint,
+shutdown save or operator reset) — probing `/api/ready`, idempotent replays
+and no-op requests do not clear it. A failed coalesced tick save re-arms the
+pending flag and retries with bounded exponential backoff (`TICK_PERSIST_INTERVAL_MS`
+doubling up to 30 s) while readiness remains failed. In a fully quiescent world
+(no active session/ticks and no writes) readiness can stay 503 after database
+recovery until the next retry/write succeeds; this is deliberate fail-closed
+behavior. Losing the writer lock is sticky/fail-closed: `/api/ready` returns
+`503` with `writer_lock: "lost"` (the probe re-checks `pg_locks` on the held
+connection within a 2 s bound and never flips the guard healthy again),
+mutating endpoints fail closed with HTTP `503` `writer_lock_lost` without
+changing the stored or in-memory world, and background tick/idle/catch-up
+workers stop; `/api/health` remains liveness-only (HTTP 200 while serving).
+The server does not auto-reacquire a lost lock — restart it after confirming
+no other API writer is running. If the catch-up worker exits while its
+session is still `catching_up`, `/api/ready` reports
+`reason: "catchup_worker_failed"` until restart recovers catch-up. Production
+startup is fail-closed: when `DATABASE_URL` is set, an unreachable database,
+a writer lock already held by another API/reset process (`WriterLockHeld`) or
+a migration error aborts startup instead of falling back to memory. With
+`DATABASE_URL` set, the API takes the fixed database-scoped advisory lock
+before migrations/world load, probes it before load, before both direct
+bootstrap snapshot saves and before serving, and holds it until shutdown
+after the final snapshot save; operational details are in
 [`docs/DEPLOY.md`](DEPLOY.md). The in-memory store requires no `DATABASE_URL`
 **and** explicit `ALLOW_MEMORY_STORE=1` (local dev/E2E only).
 

@@ -20,7 +20,10 @@ use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
 use crate::hardening::{HardeningConfig, HardeningState};
-use crate::state::{AppState, now_ms, snapshot_fingerprint};
+use crate::snapshot::PersistenceStats;
+use crate::state::{
+    AppState, DEFAULT_TICK_PERSIST_INTERVAL_MS, TickPersistControl, now_ms, snapshot_fingerprint,
+};
 
 /// Attempts made when connecting to PostgreSQL at startup before aborting
 /// bootstrap (startup is fail-closed; there is no in-memory fallback).
@@ -77,6 +80,10 @@ pub struct ServerConfig {
     /// Optional override for startup PostgreSQL connect attempts (tests use
     /// `Some(1)` to fail fast); defaults to [`DB_CONNECT_ATTEMPTS`].
     pub database_connect_attempts: Option<u32>,
+    /// Coalesced tick-boundary persistence interval in milliseconds (env
+    /// `TICK_PERSIST_INTERVAL_MS`); `None` uses
+    /// [`crate::state::DEFAULT_TICK_PERSIST_INTERVAL_MS`].
+    pub tick_persist_interval_ms: Option<u64>,
     /// Runtime hardening configuration (trusted proxy headers, session
     /// lifetime, timeouts, rate limits, SSE subscriber cap).
     pub hardening: HardeningConfig,
@@ -371,8 +378,14 @@ async fn bootstrap_inner(
         test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
-        last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
+        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(Some(fingerprint))),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        persistence_stats: Arc::new(PersistenceStats::default()),
+        tick_persist_interval_ms: config
+            .tick_persist_interval_ms
+            .unwrap_or(DEFAULT_TICK_PERSIST_INTERVAL_MS)
+            .max(1),
+        tick_persist: Arc::new(TickPersistControl::default()),
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         catchup_task: Arc::new(Mutex::new(None)),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),

@@ -89,6 +89,9 @@ pub struct ServeEnv {
     pub test_helpers: bool,
     /// Whether the explicit ephemeral in-memory store opt-in is enabled.
     pub allow_memory_store: bool,
+    /// Coalesced tick-boundary persistence interval in milliseconds (env
+    /// `TICK_PERSIST_INTERVAL_MS`); `None` uses the default cadence.
+    pub tick_persist_interval_ms: Option<u64>,
     /// Effective mode.
     pub vault_env: VaultEnv,
     /// Validated runtime hardening configuration.
@@ -112,6 +115,7 @@ impl fmt::Debug for ServeEnv {
             .field("world_seed", &self.world_seed)
             .field("test_helpers", &self.test_helpers)
             .field("allow_memory_store", &self.allow_memory_store)
+            .field("tick_persist_interval_ms", &self.tick_persist_interval_ms)
             .field("vault_env", &self.vault_env)
             .field("hardening", &self.hardening)
             .field("warnings", &self.warnings)
@@ -160,6 +164,27 @@ fn parse_flag<F: Fn(&str) -> Option<String>>(
         Some("1") => Ok(true),
         Some(_) => Err(ConfigError::new(variable, "must be 0 or 1")),
     }
+}
+
+fn parse_tick_persist_interval_ms<F: Fn(&str) -> Option<String>>(
+    get: &F,
+) -> Result<Option<u64>, ConfigError> {
+    let Some(raw) = trimmed(get, "TICK_PERSIST_INTERVAL_MS").filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    let value = raw.parse::<u64>().map_err(|_| {
+        ConfigError::new(
+            "TICK_PERSIST_INTERVAL_MS",
+            "must be a positive integer (milliseconds)",
+        )
+    })?;
+    if value == 0 {
+        return Err(ConfigError::new(
+            "TICK_PERSIST_INTERVAL_MS",
+            "must be greater than 0",
+        ));
+    }
+    Ok(Some(value))
 }
 
 fn validate_secret(
@@ -349,6 +374,7 @@ where
 
     let test_helpers = parse_flag(&get, "TEST_HELPERS")?;
     let allow_memory_store = parse_flag(&get, "ALLOW_MEMORY_STORE")?;
+    let tick_persist_interval_ms = parse_tick_persist_interval_ms(&get)?;
     let trust_proxy_headers = match trimmed(&get, "TRUST_PROXY_HEADERS").as_deref() {
         None | Some("" | "1") => true,
         Some("0") => false,
@@ -475,6 +501,7 @@ where
         world_seed,
         test_helpers,
         allow_memory_store,
+        tick_persist_interval_ms,
         vault_env,
         hardening,
         warnings,
@@ -528,6 +555,7 @@ mod tests {
         assert!(env.world_seed.is_none());
         assert!(!env.test_helpers);
         assert!(!env.allow_memory_store);
+        assert!(env.tick_persist_interval_ms.is_none());
         assert!(env.hardening.trust_proxy_headers);
         assert_eq!(env.hardening.session_max_age_secs, 168 * 3_600);
         assert_eq!(
@@ -745,6 +773,35 @@ mod tests {
             base(&[("ALLOW_MEMORY_STORE", "2")]).unwrap_err().variable,
             "ALLOW_MEMORY_STORE"
         );
+    }
+
+    #[test]
+    fn tick_persist_interval_env_defaults_trims_and_rejects_invalid() {
+        assert!(
+            base(&[("TICK_PERSIST_INTERVAL_MS", "")])
+                .unwrap()
+                .tick_persist_interval_ms
+                .is_none()
+        );
+        assert_eq!(
+            base(&[("TICK_PERSIST_INTERVAL_MS", " 750 ")])
+                .unwrap()
+                .tick_persist_interval_ms,
+            Some(750)
+        );
+        for bad in ["0", "-5", "nope", "1.5", "  "] {
+            if bad.trim().is_empty() {
+                assert!(
+                    base(&[("TICK_PERSIST_INTERVAL_MS", bad)])
+                        .unwrap()
+                        .tick_persist_interval_ms
+                        .is_none()
+                );
+                continue;
+            }
+            let err = base(&[("TICK_PERSIST_INTERVAL_MS", bad)]).unwrap_err();
+            assert_eq!(err.variable, "TICK_PERSIST_INTERVAL_MS", "{bad}: {err}");
+        }
     }
 
     #[test]

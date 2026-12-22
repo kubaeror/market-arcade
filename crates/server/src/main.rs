@@ -181,13 +181,13 @@ async fn run_serve() -> anyhow::Result<()> {
         test_helpers: serve_env.test_helpers,
         allow_memory_store: serve_env.allow_memory_store,
         database_connect_attempts: None,
+        tick_persist_interval_ms: serve_env.tick_persist_interval_ms,
         hardening: serve_env.hardening,
     };
 
     let state = bootstrap(config)
         .await
         .context("failed to bootstrap server")?;
-    let tasks = spawn_background_tasks(state.clone());
     let app = build_router(state.clone()).layer(
         tower_http::trace::TraceLayer::new_for_http().make_span_with(server::trace::request_span),
     );
@@ -195,6 +195,9 @@ async fn run_serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("failed to bind {addr}"))?;
+    // Spawn background workers only after the listener binds successfully so a
+    // bind failure returns without leaving a detached persistence worker.
+    let tasks = spawn_background_tasks(state.clone());
     info!(%addr, "VAULT730 api listening");
 
     let serve_result = server::app::serve_with_connect_info(listener, app, shutdown_signal())

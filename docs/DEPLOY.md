@@ -62,7 +62,7 @@ Networking notes:
 | Service | Image / build | Exposure | Persistence | Notes |
 | --- | --- | --- | --- | --- |
 | `web` | `web/Dockerfile` (Node build → Caddy 2 built from source with Go 1.27 on Alpine 3.25) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
-| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; catalog/content/images baked into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
+| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; catalog/content/images baked into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM drains the coalesced tick persistence worker, saves the final snapshot and releases the writer lock. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
 | `db` | `db/Dockerfile` (`golang:1.27-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
 Production hardening in `compose.coolify.yaml`:
@@ -186,11 +186,13 @@ values; only `.env.example` is tracked).
 | `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (web attaches to this network; must match the host's Coolify proxy network) |
 | `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
+| `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only JSONB write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
 | `PORT` | fixed in compose | `8080` | Internal API listen port; not published. Must be an integer `1..=65535` when set (invalid values abort startup; unset defaults to 8080) |
 | `VAULT_ENV` | no | `production` pinned in `compose.coolify.yaml` | `development` (default when unset) or `production`. Production enforces absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0` and `ALLOW_MEMORY_STORE=0`; invalid values abort startup |
+| `ALLOW_MEMORY_STORE` | no (production must be `0`) | unset / `0` | Local dev/E2E opt-in for the ephemeral in-memory store when no `DATABASE_URL` is configured; rejected in `VAULT_ENV=production` and never has a cross-process writer guard |
 | `TRUST_PROXY_HEADERS` | no | `1` | `1` trusts `X-Forwarded-Proto` and the authoritative rightmost `X-Forwarded-For` from the edge chain (Caddyfile trusts only explicit `CADDY_TRUSTED_PROXIES`, default loopback, with `trusted_proxies_strict`, and overwrites XFF with `{client_ip}`; configure exact Traefik IP/CIDR for real client IP/Secure TLS detection and per-client limits). `0` ignores forwarding headers and uses the real TCP peer (`ConnectInfo`) and request URI scheme. Only enable with an edge proxy that strips/overwrites client-supplied headers; API is internal-only |
 | `SESSION_MAX_AGE_HOURS` | no | `168` | Signed `vault_session` cookie maximum lifetime (7 days; 1–8760 hours). Server rejects older/future-skewed `issued_at_ms`; active heartbeat rolls cookies forward after half-life |
 | `REQUEST_TIMEOUT_SECS` | no | `30` | Read timeout for read-only `GET`/`HEAD` requests (1–3600s); returns `504 request_timeout`. Exempt: `/api/events` SSE, `GET /api/items/{instance_id}/pedigree` (lazy provenance commit), and all mutating methods (atomic commit safety; mutations rely on DB/store/client timeouts). Mutation request-body reads are bounded by Caddy edge `read_body 30s`, not API timeout |
@@ -203,6 +205,16 @@ values; only `.env.example` is tracked).
 
 `make`-only local variables (`DB_PORT`, dev defaults `OPERATOR_KEY=dev-…`,
 `SESSION_SECRET=dev-…`) do not apply to the production compose file.
+
+`TICK_PERSIST_INTERVAL_MS` is passed through both `compose.yaml` and
+`compose.coolify.yaml` on the `api` service. Tick-only state can lag up to
+this interval on a hard crash; committed mutations, session ends, catch-up
+checkpoints and graceful shutdown persist immediately. Failed coalesced tick
+saves mark `/api/ready` persistence failed and retry with bounded exponential
+backoff (base cadence doubling up to 30 s) while readiness stays degraded
+until a save succeeds; warnings log once per failure streak, then at debug.
+Persistence counters are available on server state for logs/health and the
+`/api/metrics` hook.
 
 ### Generating secrets
 

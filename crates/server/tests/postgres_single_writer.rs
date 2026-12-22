@@ -30,6 +30,7 @@ fn server_config(url: &str, seed: u64) -> ServerConfig {
         test_helpers: false,
         allow_memory_store: false,
         database_connect_attempts: Some(1),
+        tick_persist_interval_ms: None,
         hardening: server::hardening::HardeningConfig::default(),
     }
 }
