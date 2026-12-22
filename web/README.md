@@ -168,8 +168,8 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   error/empty), `/api/market/movers` drives the ticker with a top-volume
   fallback, and notification read state persists through
   `POST /api/me/notifications/read` (localStorage only as offline fallback).
-- Task 14 UI gaps adapted without backend changes (documented in the Task 14
-  report): container odds/results carry SKU/base ids rather than display names
+- Earlier UI gap adaptations without backend changes: container
+  odds/results carry SKU/base ids rather than display names
   or images (the UI humanizes ids and enriches from owned inventory after
   refetch), inventory entries expose certificate but not the `featured` flag or
   per-item realized P&L (shown in Pedigree/drawer explanations), and the

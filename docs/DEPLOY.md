@@ -2,8 +2,11 @@
 
 This document is the operator runbook for the production instance at
 `http://market.local` on the existing single-server Coolify host
-(Coolify 4.7.x, Docker Compose v5.x, Traefik 3.8.x). The production resource
-uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
+(Coolify 4.7.x, Docker Compose v5.x, Traefik 3.8.x). Production currently runs
+as three standalone Coolify resources (split topology below). The legacy
+single-resource [`compose.coolify.yaml`](../compose.coolify.yaml) deployment
+remains supported as a fallback/rehearsal path; sections specific to it are
+labeled **legacy single-resource**.
 
 > Related docs: [`README.md`](../README.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) ·
 > [`docs/API.md`](API.md) · [`docs/BALANCE.md`](BALANCE.md) ·
@@ -23,10 +26,12 @@ Production runs as **three independent Coolify resources** in project `vault730`
 
 Required `vault730-api` environment variables: `DATABASE_URL` (point at
 `postgres://vault:<POSTGRES_PASSWORD>@<vault730-db-uuid>:5432/vault`),
-`OPERATOR_KEY`, `SESSION_SECRET`, `DATA_DIR=/data`, `PORT=8080`,
-`TEST_HELPERS=0`, `WORLD_SEED` (optional; only for a brand-new empty DB),
-`RUST_LOG=info`. `vault730-web` needs no required env; optional
-`API_UPSTREAM=api:8080`. The database resource stores `POSTGRES_USER`,
+`OPERATOR_KEY`, `SESSION_SECRET`, `VAULT_ENV=production`,
+`DATA_DIR=/data`, `PORT=8080`, `TEST_HELPERS=0`, `ALLOW_MEMORY_STORE=0`,
+`WORLD_SEED` (optional; only for a brand-new empty DB), `RUST_LOG=info`.
+`vault730-web` needs no required env; optional `API_UPSTREAM=api:8080` and
+`CADDY_TRUSTED_PROXIES` (set to the exact Traefik container IP/CIDR(s) in
+production). The database resource stores `POSTGRES_USER`,
 `POSTGRES_PASSWORD`, `POSTGRES_DB` (defaults `vault`/`vault`/`vault`).
 
 Networking notes:
@@ -53,11 +58,15 @@ Networking notes:
   GitHub Actions image workflow (see `.github/workflows/images.yml`). To
   deploy those images, create/update the Coolify applications with build pack
   Docker Image pointing at the `api`/`web` tags (public packages work without
-  registry credentials; private packages need `manage_registry`). The
-  existing Dockerfile build pack remains the default until the image workflow
-  is merged and published.
+  registry credentials; private packages need `manage_registry`). The live
+  split applications still use their Git/Dockerfile build packs until switched
+  to published GHCR tags (workflow merged; no automated Coolify switch).
 
-## Topology
+## Legacy single-resource topology (`compose.coolify.yaml`)
+
+The sections below document the legacy single-resource Compose fallback and
+the equivalent container/build hardening; the live split deployment uses the
+three standalone resources above.
 
 | Service | Image / build | Exposure | Persistence | Notes |
 | --- | --- | --- | --- | --- |
@@ -65,7 +74,8 @@ Networking notes:
 | `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; build stage runs `vault730-importer validate` and `validate-content` before baking catalog/content/images into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; validates catalog/content/runtime invariants and snapshot schema/migrations; initializes a new world when the DB is empty; graceful SIGTERM drains the coalesced tick persistence worker, saves the final snapshot and releases the writer lock. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
 | `db` | `db/Dockerfile` (`golang:1.27-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
-Production hardening in `compose.coolify.yaml`:
+Legacy single-resource production hardening in `compose.coolify.yaml` (the
+split resources use the same built images/security options and healthchecks):
 
 - Only `web` has a Traefik route; `api` and `db` have **no** host port
   mappings. `web` only `expose`s port 80 to the Docker/Traefik network.
@@ -206,6 +216,8 @@ values; only `.env.example` is tracked).
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — access logs omit query strings, cookies, auth headers, bodies and voucher codes; operator code paths are normalized/redacted and `debug` request spans redact the operator revoke voucher code to `<redacted>` but log URIs, so do not enable `debug` on shared logs). Validated as a tracing env-filter directive at startup |
 | `LOG_FORMAT` | no | `human` | API log format: `human` (default) or `json` (newline-delimited structured JSON with request/span fields such as `request_id`, `method`, `path`, `status`, `latency_ms`). Unknown values fall back to `human` |
 | `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
+| `API_UPSTREAM` | no | `api:8080` | Optional Caddy upstream for `/api/*`, `/api/events`, `/events*` and `/images/*`; default matches both the compose service name and the split `vault730-api` network alias |
+| `VITE_CLIENT_ERROR_ENDPOINT` | no (web build-time) | `/api/client-errors` | Web `ErrorBoundary` reporting endpoint; `off` disables client reporting. Vite build-time variable, not an API runtime env |
 | `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only JSONB write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
 | `STARTUP_CATCHUP_MAX_TICKS` | no | `32` | Maximum restart-recovery catch-up ticks applied synchronously during bootstrap before remaining progress is deferred to the background catch-up worker (unsigned 64-bit integer; empty/unset uses the engine default 32 ticks = 160 game minutes). Deferred progress persists revision-neutrally and resumes across restarts; `0` defers all recovery ticks |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
@@ -224,6 +236,11 @@ values; only `.env.example` is tracked).
 | `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` | no | `50` | Global failed operator-auth budget per window across clients |
 | `OPERATOR_AUTH_WINDOW_SECS` | no | `300` | Window for operator-auth failure budgets (1–86400s) |
 | `SSE_MAX_SUBSCRIBERS` | no | `64` | Maximum concurrent `/api/events` SSE streams; excess returns `503 sse_unavailable` JSON. Permits release on disconnect/drop |
+
+Backups/restore: `BACKUP_DIR`, `BACKUP_RETENTION_DAYS`,
+`BACKUP_RETENTION_COUNT` and `BACKUP_OFFSITE_CMD` configure
+`scripts/backup-db.sh` / `scripts/restore-db.sh`; see the variable table and
+drills in [`docs/BACKUP.md`](BACKUP.md).
 
 `make`-only local variables (`DB_PORT`, dev defaults `OPERATOR_KEY=dev-…`,
 `SESSION_SECRET=dev-…`) do not apply to the production compose file.
@@ -277,9 +294,16 @@ Then configure the per-service domain in Coolify (step 4): service `web` →
 If you choose a password with special characters (`@`, `/`, `:`, `#`, `%`,
 etc.), percent-encode it inside `DATABASE_URL` or use a hex password as above.
 
-## Coolify deployment runbook
+## Legacy single-resource Coolify deployment runbook (`compose.coolify.yaml`)
 
-1. **Repository/branch:** controller pushes `feat/v1` to
+The split production resources are managed individually in Coolify (database
+resource `vault730-db`, standalone application `vault730-api` on `main` with
+build pack Dockerfile `/Dockerfile` and network alias `api`, standalone
+application `vault730-web` with `/web/Dockerfile` and domain
+`http://market.local`), following the `db` → migrations → single `api` →
+`web` order above. The legacy compose resource steps below remain as fallback:
+
+1. **Repository/branch:** controller pushes `main` to
    `github.com/kubaeror/market-arcade` (and fast-forwards `main` after the
    final review). The deployment source is that repo/branch, commit recorded
    by Coolify.
@@ -608,7 +632,8 @@ Only the PostgreSQL database holds mutable world state (single JSONB snapshot
 row plus SQLx migrations); the catalog/content/images are committed under
 `data/` and mounted read-only, so they are reproducible from git. Secrets
 live in Coolify env and are not in the dump. World snapshots are ~19–24 MB
-JSON, so full `pg_dump` backups are cheap.
+JSON (release perf benchmark snapshot ~22.1 MB after 7-day catch-up), so full
+`pg_dump` backups are cheap.
 
 1. Find the runtime `db` container name (Coolify resource → db container, or
    `docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}'`):
@@ -625,10 +650,11 @@ JSON, so full `pg_dump` backups are cheap.
    `POSTGRES_DB` env, so no credentials appear in the command):
 
    ```sh
+   STAMP="$(date -u +%F-%H%M)"
    docker exec "$DB_CONTAINER" sh -c \
      'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
-     > "$BACKUP_DIR/vault730-$(date +%F-%H%M).dump"
-   test -s "$BACKUP_DIR/vault730-$(date +%F-%H%M).dump"
+     > "$BACKUP_DIR/vault730-$STAMP.dump"
+   test -s "$BACKUP_DIR/vault730-$STAMP.dump"
    ```
 
    Schedule this nightly (Coolify Scheduled Task or host cron, e.g. `15 3 * *
@@ -680,8 +706,9 @@ guards.
 1. Ensure CI on the branch is green; take a fresh `pg_dump` backup (above).
 2. Merge/push the change to the deployment branch (owner/controller manages
    GitHub; branch `main` recommended).
-3. In Coolify trigger **Deploy** / **Redeploy** on the compose resource so it
-   builds the new `api` and `web` images and recreates containers. The `api`
+3. In Coolify trigger **Deploy** / **Redeploy** on the compose resource (or
+   redeploy the split `vault730-api`/`vault730-web` applications) so it builds
+   the new `api` and `web` images and recreates containers. The `api`
    image build validates the baked catalog/content pack before publishing the
    image. `pgdata` survives; `api` startup applies pending SQL migrations,
    runs ordered snapshot schema migrations, validates loaded data and hydrates
@@ -752,11 +779,13 @@ workflow also runs PostgreSQL integration tests
 enabled in this workspace) and `npm audit --omit=dev --audit-level=high`; see
 [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for details.
 
-Remaining container hardening is intentionally not applied here and should be
-coordinated with the split-deploy topology change: `web` still runs Caddy as
-root on port 80, compose services do not yet set `read_only`, `cap_drop: [ALL]`,
-`security_opt: [no-new-privileges:true]` or `pids_limit`, and a built-image
-smoke test (health/SPA/Caddy headers/media) is not yet part of CI.
+Remaining container hardening is a follow-up documented as the P0-4 residual
+in [`docs/DEPENDENCIES.md`](DEPENDENCIES.md): `web` still runs Caddy as root on
+port 80, deployment manifests do not yet set `read_only`, `cap_drop: [ALL]`
+or `pids_limit`, and a built-image smoke test (health/SPA/Caddy
+headers/media) is not yet part of CI. Apply any change to both the split
+Coolify resources and the legacy compose fallback and rerun the pre-deploy
+smoke.
 
 ## Local production-like check (optional)
 

@@ -271,8 +271,8 @@ For the legacy single-resource Coolify Compose deployment, set each service's
 while keeping build contexts as fallback. For the split standalone Coolify
 resources (`vault730-api`, `vault730-web`, `vault730-db`), change each
 application's build pack to Docker Image pointing at the matching GHCR tag
-(and pin the database resource image), as documented in `docs/DEPLOY.md` once
-the split-deploy PR is merged. GHCR packages are private by default: either
+(and pin the database resource image), as documented in `docs/DEPLOY.md`.
+GHCR packages are private by default: either
 add registry credentials for `ghcr.io` in Coolify (a PAT with `read:packages`
 or a GitHub App token) or make the three packages public if the host is
 appropriately restricted. Pin production to a semver tag or `sha-*` digest
@@ -416,17 +416,18 @@ CI/security baseline addendum (2026-12-22, same branch):
   trixie runtime need dedicated PRs with the checks above.
 - **GHCR packages:** private by default; Coolify image consumption needs
   registry credentials or public packages and is not changed here.
-- **First image workflow run with scans:** Trivy and the SBOM attestation were
-  validated locally (image scans and Docker builds); watch the first GitHub
-  Actions run of the updated workflow, especially GHCR scan pull auth on
-  push events.
+- **Image workflow validation:** Trivy and the SBOM attestation were validated
+  locally (image scans and Docker builds), and the workflow built all three
+  images green on PR #3; continue watching GHCR push/scan auth on future push
+  events.
 - **Remaining container hardening (P0-4 residual):** `web` Caddy still runs as
   root on port 80; run it non-root (port 8080/reverse-proxy mapping or
   `setcap`), add compose `read_only` with writable tmpfs paths for Caddy
   (`/config`, `/data`), `cap_drop: [ALL]`, `security_opt:
   [no-new-privileges:true]` and `pids_limit`, and add a CI built-image smoke
-  test (health/SPA/Caddy headers/media) — coordinate these with the
-  `chore/coolify-split`/compose changes and rerun the pre-deploy smoke.
+  test (health/SPA/Caddy headers/media) — apply to both the split Coolify
+  resources and legacy `compose.coolify.yaml`, then rerun the pre-deploy
+  smoke.
 - **Dependency audit follow-up:** `.cargo/audit.toml` ignores two advisories
   from optional SQLx MySQL/SQLite crates that are not built with the
   PostgreSQL-only feature set; remove the ignores when SQLx 0.9 lands. Caddy's

@@ -14,7 +14,8 @@
 # Environment:
 #   BASE_URL                 Target origin (default http://localhost:8080).
 #   OPERATOR_KEY             Coolify operator key; required unless SMOKE_READ_ONLY=1.
-#                            Passed via environment (never printed or persisted to disk).
+#                            Passed to curl via a 0600 temp header file; never
+#                            printed or placed in command-line arguments/URLs.
 #   SMOKE_HOST               Optional Host header override, e.g. market.local when
 #                            connecting to an IP directly.
 #   SMOKE_READ_ONLY=1        Only run read-only checks (no mutations, no operator key).

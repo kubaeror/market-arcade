@@ -25,6 +25,8 @@
 #   OPERATOR_AUTH_WINDOW_SECS (300), SSE_MAX_SUBSCRIBERS (64),
 #   CADDY_TRUSTED_PROXIES (127.0.0.1/32 ::1; set to exact Traefik container
 #   IP/CIDR(s) to honor Traefik X-Forwarded-* / real client IP / Secure TLS).
+# Pinned below: VAULT_ENV="production", DATA_DIR=/data, PORT="8080",
+#   TEST_HELPERS="0", ALLOW_MEMORY_STORE must stay 0/unset in production.
 #   Domain routing is configured by Coolify's docker_compose_domains for
 #   service `web` (http://market.local), not by labels in this file; Caddyfile
 #   trusts only CADDY_TRUSTED_PROXIES (loopback by default; set to the exact

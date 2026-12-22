@@ -1,9 +1,9 @@
 # VAULT730 Balance Harness & Performance
 
-This document records the Task 12 headless balance evidence and the Task 18
-final verification re-run, riskless-loop tests and release performance
-measurements. Commands are reproducible from a clean checkout; all economic
-values are integer cents/bps/micros.
+This document records the headless balance evidence, final verification
+re-runs, riskless-loop tests and release performance measurements. Commands
+are reproducible from a clean checkout; all economic values are integer
+cents/bps/micros.
 
 > Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) ·
 > [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/CATALOG.md`](CATALOG.md) ·
@@ -301,7 +301,7 @@ and no guaranteed buyback profit after the promo purchase.
 | `bot_orders_above_promo` / `bot_wanted_above_promo` / `bot_quotes_above_cooling` | 0 / 0 / 0 |
 | `promo_active_after_lock` / `promo_expired_in_cooling_probe` | true / true |
 
-## Balance findings and calibration notes (Task 12 + Batch P)
+## Balance findings and calibration notes (calibration + Batch P)
 
 - **Batch P config changes (`data/content/config.json`).** Promos: old
   `max_concurrent` 6, duration 1h–72h, stock 5–200, min discount 1000 bps,
@@ -377,7 +377,7 @@ and no guaranteed buyback profit after the promo purchase.
   episodes stayed bounded at 10-11 per difficulty after the catalog expansion
   (3/2/2 in the 1-day run), with buybacks reopening normally through the
   existing hysteresis path and balances/bot budgets staying non-negative.
-- **Earlier Task 12 calibration notes below remain applicable** (no-arbitrage
+- **Earlier calibration notes below remain applicable** (no-arbitrage
   guard, Quiet Desk fixture, Armory/credit fixtures, market/robots/league
   structure). The harness still asserts non-negative profile/venue/bot
   balances, bot budgets, the Vault buyback guard on sampled SKUs, Quiet
@@ -385,22 +385,28 @@ and no guaranteed buyback profit after the promo purchase.
 
 ## Release performance measurements (R11)
 
-Measured on the development container. Final Trade+Catalog+perf integration
-run: `cargo test --release -p engine --test sim_flow throughput_budget --
---nocapture` (`1 806 ms` 1 game day, `11 204 ms` 7-day catch-up; isolated
-pre-Trade+ perf run measured `1 487 ms` / `9 452 ms`). The server perf test
-(`crates/server/tests/perf.rs`) keeps the same release budgets; harness
-snapshots grew with the expanded 4 108-SKU catalog.
+**Final merged-main gate (2026-12-22, `main` @ `8da47e7`, release build):**
+7-day offline catch-up (2 016 ticks, x1) **8,429 ms** (budget ≤12 s); x1000
+one-game-day tick batch (288 ticks) **1,456 ms** (budget ≤2.5 s); snapshot JSON
+**22.06 MB** (`22,064,791` bytes in the current `perf` output; <32 MB guard),
+encode average 24 ms, clone 19 ms, `to_value` 117 ms and streaming fingerprint
+29 ms. All release budgets passed on the gate host. Timings are
+host-load-dependent (a rerun during concurrent builds measured ~12.2 s 7-day
+catch-up and ~4.1 s x1000 day with slower serialization while snapshot bytes
+remained 22,064,791).
 
-| Check | Final measured | Budget / note |
+The table below records the earlier calibrated baseline (Trade+Catalog+perf
+integration and harness measurements) for comparison:
+
+| Check | Earlier measured | Budget / note |
 | --- | ---: | --- |
-| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** (final Trade+Catalog+perf engine test; pre-Trade+ 9 452 ms) | release ≤ 12 s (R11); debug guard in engine tests ≤ 20 s/day |
+| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** (earlier Trade+Catalog+perf engine test; pre-Trade+ 9 452 ms) | release ≤ 12 s (R11); debug guard in engine tests ≤ 20 s/day |
 | x1000 game-day tick batch (288 ticks) | **1 806 ms** (pre-Trade+ 1 487 ms) | R11 target ≤ 2.5 s; test asserts `<= 2.5 s`; debug ≤ 20 s |
-| Snapshot JSON size (harness worlds) | **~19.0–19.3 MB** 1-day; **~23.0–24.0 MB** 14-day | bounded histories; server snapshot test asserts < 32 MB |
-| Snapshot encode (`serde_json::to_vec`, average of 5) | **13 ms** (12 ms) | small; snapshot row fits JSONB comfortably |
+| Snapshot JSON size (harness worlds) | **~19.0–19.3 MB** 1-day; **~23.0–24.0 MB** 14-day (release perf snapshot **22.06 MB**) | bounded histories; server snapshot test asserts < 32 MB |
+| Snapshot encode (`serde_json::to_vec`, average of 5) | **13 ms** (current gate 24 ms) | small; snapshot row fits JSONB comfortably |
 | Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **85 ms** (87 ms) | load once at startup |
 | In-memory `WorldStore` save + load | **68 ms** (54 ms) | includes move/clone of snapshot value in test |
-| 30-day offline catch-up (engine test, existing evidence from Task 11) | 46.09 s | release ≤ 60 s; `cargo test --release -p engine --test sim_flow release_30_day --ignored --nocapture` |
+| 30-day offline catch-up (engine test, existing evidence) | 46.09 s | release ≤ 60 s; `cargo test --release -p engine --test sim_flow release_30_day --ignored --nocapture` |
 
 Snapshot histories are bounded as described in `docs/ARCHITECTURE.md` (Global
 Tape 5 000, 500 tick candles/SKU, 100 recent trades/SKU, 1 000 terminal market
@@ -448,11 +454,11 @@ in the table above) without unbounded growth during long catch-ups.
   retry backoff/readiness, shutdown drain, snapshot round-trip parity,
   reset/save readiness ordering and concurrent request/tick stress.
 
-Heartbeat/catch-up SSE throttling is covered by the Task 11 server tests
-(`api_sim.rs`); the Task 12 HTTP journeys also verify deferred catch-up
-completes and produces an Offline Report.
+Heartbeat/catch-up SSE throttling is covered by server tests (`api_sim.rs`);
+HTTP journey tests also verify deferred catch-up completes and produces an
+Offline Report.
 
-## Earlier Task 18 verification (pre-Batch P, 2026-12-21)
+## Earlier verification (pre-Batch P, 2026-12-21)
 
 The long release harness was re-run on the final branch commit:
 
@@ -464,7 +470,7 @@ Result: exit 0, seed 730, 14 game days / 4 032 ticks per difficulty;
 `total_ms=68 117`, wall time 120.24 s including a 52.10 s release rebuild and
 measured while the Playwright E2E suite was running concurrently. Per-difficulty
 `sim_ms` was casual 19 108, standard 23 841, hardcore 24 120 (release). All
-deterministic agent metrics match the Task 12 long-run table above exactly:
+deterministic agent metrics match the long-run table above exactly:
 realized profit −256/−327/−404¢, net worth 193 806/63 978/15 745¢, 4 quiet
 deals / 0 leaks per difficulty, Armory passes 26/36/36 with theme FVM −174 bps,
 lots cleared 9 121/9 567/9 716 bps, predictions 11 resolved with volume
@@ -482,7 +488,7 @@ the release perf test passing its release assertions. Inspection conclusion:
 no riskless loop, no bot bankruptcy avalanche, Vault flood states behave as
 designed, league scores exclude external inflows, and predictions/credit/lots
 remain within their budgets. No `data/content/config.json` or content-pack
-default was changed. The earlier Task 12/18 fixture-depth notes (0¢ Quiet cut,
+default was changed. The earlier fixture-depth notes (0¢ Quiet cut,
 58¢ loan utilization 0 bps, 0 scripted Armory redemptions) were resolved in
 cleanup Batch A; fix round 1 removed all direct market-price mutation from the
 Quiet harness, booked the collateral fixture as explicit injected external
@@ -498,6 +504,6 @@ of the release performance benchmark
 9.76 s test wall) measured: 7-day offline catch-up **7 994 ms** for 2 016 ticks,
 x1000 game-day tick batch **1 460 ms** for 288 ticks, snapshot **8 298 607
 bytes**, encode **10 ms**, decode **76 ms**, in-memory save+load **49 ms** —
-all within the release test budgets and consistent with the Task 12 table
-above (a concurrent-load run reported 11 911 ms / 2 158 ms; the idle run is
-the release evidence).
+all within the release test budgets and consistent with the tables above (a
+concurrent-load run reported 11 911 ms / 2 158 ms; that historical idle run is
+superseded by the merged-main gate numbers at the top of this section).

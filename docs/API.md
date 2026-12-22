@@ -7,6 +7,18 @@ code, operator, SSE and media contracts anchor the route sections below.
 
 - Base path: everything lives under `/api` (served same-origin through Caddy
   and the Vite dev proxy). Static catalog images live under `/images/{file}`.
+- **Serve configuration:** startup env parsing/validation (`crates/server/src/config.rs`)
+  covers `VAULT_ENV`, `PORT`, `DATABASE_URL`, `OPERATOR_KEY`, `SESSION_SECRET`,
+  `DATA_DIR`, `WORLD_SEED`, `TEST_HELPERS`, `ALLOW_MEMORY_STORE`,
+  `TICK_PERSIST_INTERVAL_MS`, `STARTUP_CATCHUP_MAX_TICKS`, `RUST_LOG`,
+  `LOG_FORMAT`, `SSE_REPLAY_EVENTS` and the hardening variables below; invalid
+  values abort startup with the variable name and without secret values.
+  Deployment/edge variables (`POSTGRES_*`, `COOLIFY_NETWORK`,
+  `CADDY_TRUSTED_PROXIES`, `API_UPSTREAM`, backup/restore `BACKUP_*`,
+  `VITE_CLIENT_ERROR_ENDPOINT`) are documented in
+  [`README.md`](../README.md#environment-variables),
+  [`docs/DEPLOY.md`](DEPLOY.md#production-environment-variables) and
+  [`docs/BACKUP.md`](BACKUP.md#environment-variables).
 - Requests and responses are JSON (`Content-Type: application/json`). Bodies
   are capped at **64 KiB**; larger bodies return `413 payload_too_large`
   (`code: "payload_too_large"`). Malformed JSON returns `400
@@ -1062,8 +1074,8 @@ session-owned deferred catch-up or bounded startup/restart recovery is running
 (`active_session` is `null` during restart recovery); `catchup_progress` carries
 `{profile_id, total_ticks, processed_ticks, progress_bps, world_time_ms,
 target_world_time_ms, elapsed_real_ms, game_ms, start_real_ms,
-target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
-`regime_probabilities_bps` and `index_summary`.
+target_real_ms}` (or `null` when idle). The status response also includes
+`regime`, `regime_probabilities_bps` and `index_summary`.
 
 ## Profiles
 
@@ -1190,7 +1202,7 @@ SameSite=Lax; Max-Age=<SESSION_MAX_AGE_HOURS*3600>[; Secure]`; default
 }
 ```
 
-Task 11 adds `offline_report` (compact summary when catch-up completed
+The response includes `offline_report` (compact summary when catch-up completed
 synchronously) and `offline_report_pending` (`true` when deferred catch-up is
 running and the full report will be available from `GET /api/offline-report`
 after `catching_up` becomes `false`). While `catching_up` is true, session
@@ -1749,7 +1761,7 @@ retired ones. `active_code_count` counts codes with derived status `active`
 is a read-only projection of elapsed offline time at x1 while idle (no active
 session); it does not mutate the stored world clock.
 
-## Market (Task 5)
+## Market
 
 All Market **reads** are public (no session cookie required); when a valid
 active-session cookie is present on a read that accepts own markers
@@ -1905,7 +1917,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
 
 `min_float_micro`/`max_float_micro` come from the SKU variant range. `demand`
 is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
-`heating`/`steady`/`cooling`) filled by the Task 6 meta tick.
+`heating`/`steady`/`cooling`) filled by the Vault meta tick.
 `discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
 (oldest to newest). The server computes one top-of-book snapshot per request,
@@ -2464,19 +2476,19 @@ print.
 - **Engine state:** `World` adds `inventory` (unique instances, stacks,
   ownership, escrow markers, locks), `mib` (typed signal buffer/collector),
   `tape` (bounded Global Tape), `market` (seeds, per-SKU valuation/candles/
-  recent trades, orders, ladders, icebergs, actor cash placeholders) and
+  recent trades, orders, ladders, icebergs, actor cash accounts) and
   `active_trade_lock_multiplier_bps` (macro hook; `None` uses the rules
   default 10,000 bps). All new fields have serde defaults for older snapshots.
   Purchase locks apply `30 game minutes × multiplier` (`purchase_lock_ms`).
-  Retiring a profile cancels its open orders/icebergs/ladders and releases
-  escrow before marking it retired. `sim::advance_ticks` now calls the market
-  tick hook per crossed tick (Task 11 replaces the pipeline while preserving
-  the advanced-world-time contract).
+  Retiring a profile cancels all open venue/escrow/credit/prediction state
+  (see operator retire) before marking it retired. `sim::advance_ticks` calls
+  each subsystem hook once per crossed tick boundary in the fixed
+  deterministic order while preserving the advanced-world-time contract.
 
 
-## VAULT730, inventory and item systems (Task 6)
+## VAULT730, inventory and item systems
 
-Task 6 adds the VAULT730 storefront, dynamic intake/meta and promos, client
+The VAULT730 storefront, dynamic intake/meta and promos, client
 cart checkout validation, inventory tools (lockers, moves, auto-file rules,
 grouping/sorting), Container Bay, Trade-Up contracts, sticker craft, public
 pedigree, curator certification and profile watchlist. All amounts are integer
@@ -2597,7 +2609,8 @@ include viewer-scoped fields.
   per tick index (`VaultState::last_tick_index`), reads pending MIB signals
   without draining them (the Market tick collector drains after), updates
   meta, intake states/categories, promos, house recap and quota pruning.
-  Task 11 keeps this order and passes already-advanced `world_time_ms`.
+  The fixed tick order keeps this hook before `on_market_tick` and passes
+  already-advanced `world_time_ms`.
 
 ### `GET /api/vault/items`
 
@@ -2788,7 +2801,7 @@ No funds or stock move on conflict. Other errors: `409 vault_out_of_stock`
 (extras `sku`, `requested`, `available`), `400 insufficient_funds` (extras
 `required_cents`, `available_cents`), `401 unauthorized`, validation errors.
 
-### Buyback promo-purchase guard (Task 12 ruling)
+### Buyback promo-purchase guard (R14 ruling)
 
 Items bought from VAULT730 during an active promo carry a `promo_purchase`
 marker through lockers, splits, escrow, collateral and lot/quiet returns. Their
@@ -3178,7 +3191,7 @@ All require active session cookie and return `revision` + `world_time_ms`.
   where each move is `{ kind, item_id, sku, from_locker_id, to_locker_id,
   rule_id }`.
 
-### Watchlist (Task 6 R8) and price targets (Faza 4)
+### Watchlist and price targets (Faza 4)
 
 State is stored on the profile (`watchlist` sorted SKU list plus
 `price_alerts` target rules). All endpoints require active session cookie.
@@ -3312,8 +3325,8 @@ mint/unbox (BIG PULL flag), forged trade-up, crafted, public venue trades
 (`market`, `vault_retail`, `vault_buyback`, `exchange`, `wanted`, `otc`,
 `bundle`, `auction`, `liquidation`), certifications and featured hooks.
 **Quiet Desk transfers are never recorded**: `record_public_trade_pedigree`
-ignores `Venue::Quiet`, and Task 7 must not call another path for quiet
-settlements. First eligibility activation writes a single `activated` backfill
+ignores `Venue::Quiet`, and no other settlement path records Quiet transfers.
+First eligibility activation writes a single `activated` backfill
 marker and sets `activated_at_ms`/`backfilled` once. Existing instances that
 become eligible later are activated automatically with bounded per-tick work:
 
@@ -3370,7 +3383,7 @@ rejected; the daily cap resets per game day.
 `403 trust_too_low`, `409 already_certified`, `409 certification_limit`,
 `400 insufficient_funds`, `404 instance_not_found`.
 
-### Task 6 error code additions
+### VAULT730 error code additions
 
 `vault_intake_full` (409, extra `sku`), `vault_quota_exceeded` (409, extras
 `scope`, `remaining`), `vault_reserve_low` (409), `vault_buyback_suspended`
@@ -3386,9 +3399,9 @@ rejected; the daily cap resets per game day.
 `invalid_auto_file_rule` (400), `rule_not_found` (404), `instance_not_found`
 (404, extra `instance_id`).
 
-### Task 6 implementation notes / rulings
+### VAULT730 implementation notes / rulings
 
-- **Category cap calibration:** Task 3's initial category `max_units` anchors
+- **Category cap calibration:** The initial category `max_units` anchors
   were much smaller than the deterministic initial stock produced by the
   1–6-per-variant / 10–60-per-stackable seeding rule across the curated 4 108
   SKUs across 16 categories, which made categories FULL on world creation.
@@ -3588,7 +3601,7 @@ symlinks before opening.
 
 When the server binary starts with env `TEST_HELPERS=1` (never in production,
 compose/Coolify leave it unset), a small `/api/test/*` route set is registered
-so the E2E/frontend test suites (Task 17) can seed deterministic worlds without
+so the E2E/frontend test suites can seed deterministic worlds without
 waiting for normal gameplay. When `TEST_HELPERS` is unset or not exactly `1`,
 every `/api/test/*` path returns the standard `404 not_found` envelope and the
 router does not contain those handlers. Helpers bypass normal UI flows but
@@ -3740,7 +3753,7 @@ read via `GET /api/offline-report`.
   the same lock and atomically replaces the snapshot, releasing the lock on
   success or failure. Schema versioning, golden fixtures and the version-bump
   procedure are described in `docs/ARCHITECTURE.md`.
-## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
+## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House
 
 All secondary-venue money uses integer USD cents and Vault Balance unless an
 OTC desk explicitly settles in Market Balance. Every mutation requires the
@@ -4060,7 +4073,7 @@ unique instances get OTC pedigree. Desk cash/inventory never go negative.
 - `POST /api/wanted/{id}/cancel` — auth poster only; returns remaining escrow
   to Vault Balance (`cancelled`). Tick expiry does the same (`expired`).
 
-**Engine hook (Task 11):** `World::create_actor_wanted_ad(poster_actor, req,
+**Engine hook:** `World::create_actor_wanted_ad(poster_actor, req,
 now)` posts escrowed contact/bot ads from finite venue accounts and
 `World::bot_fulfill_wanted_ad(ad_id, actor_id, now)` greedily fulfills from an
 actor's matching inventory.
@@ -4175,12 +4188,12 @@ actual trade data; profile named only for `expose`; lower tiers keep
 `AttentionSignal` and `ExternalFlow{sku, delta_bps = (pct − 10000)/4 clamped
 ±500}` (consumed by the next market tick as partial reference drift), adds a
 `penalty_bps` margin penalty to the profile (terms worsen, decays 100 bps/day)
-and never creates a tape print. **Task 9 newsroom rendering is pending (R9):**
-the `QuietLeak` records + `LeakSignal`/`RumorSignal` hooks are stored/emitted
-now, but no public newsroom article endpoint/object is produced yet; Task 9
-will render them. Tick leaks select only the latest **un-leaked** private
-ledger entry and mark that entry `leaked=true`, `leak_tier`, `leaked_at_ms`,
-so the same entry can never leak twice.
+and never creates a tape print. Leaks are consumed by the next world-events
+tick: each new `QuietLeak` record inserts a newsroom article (rumor tier also
+adds a `RumorRecord`; expose tier adds a `market_wire` comment) and the
+Gazette includes actual leak rows. Tick leaks select only the latest
+**un-leaked** private ledger entry and mark that entry `leaked=true`,
+`leak_tier`, `leaked_at_ms`, so the same entry can never leak twice.
 
 ### Lot House (`lots/`)
 
@@ -4259,20 +4272,19 @@ expired or cancelled lots emit no prints. Reserve not met / no bids on expiry
 refunds the leader and returns items (`unsold`); bundle expiry returns items
 (`unsold`).
 
-**Engine hooks (Task 11):** `World::create_liquidation_lot(owner_actor,
+**Engine hooks:** `World::create_liquidation_lot(owner_actor,
 CreateLiquidationRequest, now)` creates a `LIQUIDATION` lot from failed-firm
 inventory (no listing fee; same duration/reserve/buy-now rules; prints use
 `liquidation`); `World::operator_cancel_lot(lot_id, reason, now)`.
 
-### Tick hook contract (Task 7 → Task 11)
+### Tick hook contract
 
 `World::on_venues_tick(tick_end_ms)` is pure, deterministic and idempotent per
 tick index (guards stored in `exchange/wanted/quiet/lots` state).
 `engine::sim::advance_ticks` calls it once per crossed tick boundary before
-`on_vault_tick`, `on_market_tick` and `on_progression_tick`
-(`world.world_time_ms` is already at the end of the batch; expiry checks use
-`max(world_time_ms, tick_end_ms)`). Task 11 must keep that fixed order or call
-the same hook sequence:
+`on_vault_tick`, `on_market_tick`, `on_world_events_tick` and
+`on_progression_tick` (`world.world_time_ms` is already at the end of the
+batch; expiry checks use `max(world_time_ms, tick_end_ms)`). The fixed order is:
 
 1. **Exchange:** expire open offers past `expires_at_ms`; recap Trade Desk
    cash from House Treasury reserve (internal transfer only when above
@@ -4294,7 +4306,7 @@ the same hook sequence:
    refund leader, return items, `unsold`). Anti-snipe end-time extensions
    happen synchronously on bid placement (max 6).
 
-Task 11 bot/event hooks: `World::create_incoming_exchange_offer(profile,
+Bot/event hooks: `World::create_incoming_exchange_offer(profile,
 ExchangeOfferRequest, now)` (also invoked autonomously from the venues tick),
 `World::create_incoming_quiet_offer(profile,
 QuietDealRequest, now)`, `World::create_actor_wanted_ad(...)`,
@@ -4303,7 +4315,7 @@ QuietDealRequest, now)`, `World::create_actor_wanted_ad(...)`,
 counterparty evaluation are engine-owned (`quiet_indications`,
 `quiet_counterparty_holdings`, preview/create/accept APIs).
 
-### Task 7 error codes
+### Secondary venue error codes
 
 `partner_not_found`, `offer_not_found`, `offer_not_pending`, `invalid_offer`,
 `wanted_ad_not_found`, `wanted_ad_closed`, `wanted_no_match`,
@@ -4317,7 +4329,7 @@ the existing `contact_locked`/`trust_too_low`, `insufficient_funds`,
 `insufficient_items`, `item_locked`, `invalid_qty`, `invalid_price`,
 `sku_not_found`, `instance_not_found`, `unauthorized` and `forbidden`.
 
-## Progression: contacts, quests, paths, journal and Armory (Task 8)
+## Progression: contacts, quests, paths, journal and Armory
 
 All progression mutations require the active session cookie (`vault_session`)
 and return a `RevisionEnvelope` (at least `revision` and `world_time_ms` plus
@@ -4385,8 +4397,8 @@ bps)` guard), Cipher's Quiet Desk cut tiers via the `quiet_desk` perk
 lot gates, Elias liquidation lot gates, and OTC desk commission/minimum
 parameters. Informational perks (Snipe Deal Feed, Nadia trend/hype, Theo
 rumor/calendar, Hana armory EV/preview, Mira craft studio, etc.) are exposed
-through the resolver for Task 9/11/15 consumers and never alter container or
-trade-up probabilities.
+through the resolver for event, bot and UI consumers and never alter container
+or trade-up probabilities.
 
 ### Quests, paths and journal (`routes/quests.rs`)
 
@@ -4434,7 +4446,7 @@ Objective filter semantics:
 - `event_kinds[]` on `witness_event` objectives matches the witnessed
   `event_kind`; on other objectives it matches the active world event kinds
   snapshot captured on each `ProgressEvent` at action time (empty when no
-  world event is active). Task 9 drives the snapshot through
+  world event is active). The event director updates the snapshot through
   `World::set_active_event_kinds`, `activate_event_kind`,
   `deactivate_event_kind`, `clear_active_event_kinds` and
   `active_event_kinds`.
@@ -4492,7 +4504,7 @@ Objective filter semantics:
   kind, quest_id?, choice_id?, flag?, title_id?, text }`), `titles[]`,
   `legacy_unlocked`.
 
-Progress event sources wired in Task 8: Market fills (trade count/volume,
+Progress event sources wired into systems: Market fills (trade count/volume,
 realized P&L for seller, Market armory XP), VAULT730 checkout/buyback (purchase,
 buyback, trade count/volume, realized P&L, Mina service trust),
 container opening (open count, container kind/capsule, armory XP), trade-up
@@ -4505,7 +4517,7 @@ service trust), Wanted post/fulfill (poster contact, volume, realized P&L),
 Lot House purchases/auction wins (bundle/auction/liquidation source), resting
 Market orders (`place_orders`), locker moves (`place_locker`), Armory
 pass/credit/redemption events, and quest completion chains
-(`complete_quests`). Public hooks for later tasks: `World::record_article_read
+(`complete_quests`). Public progression hooks: `World::record_article_read
 (profile, channel, is_rumor)`, `World::record_event_witness(profile, event_
 kind)`, `World::set_active_event_kinds/activate_event_kind/
 deactivate_event_kind/clear_active_event_kinds` (world event window snapshot),
@@ -4518,7 +4530,7 @@ are evaluated from milestones (`title_first_flip`, `title_ten_into_one`,
 leaks, `title_liquidator`, `title_armory_regular`, `title_vault_files_solved`,
 `title_vault_legend` at $10,000 net worth, `title_corner_king`) and grant a
 notification, journal/story entry and reputation/attention MIB signals for the
-Task 9 Gazette hook.
+Gazette hook.
 
 ### Armory (`routes/armory.rs`)
 
@@ -4537,7 +4549,7 @@ follow the same pass, XP, credit and redemption rules: actor state lives in
 its venue account, and bot redemptions additionally respect
 `config.armory.bot_redemption_limit_per_offer` (10) and
 `config.armory.bot_redemption_limit_per_rotation` (40 units). Engine hooks
-for Task 11 bots: `World::armory_state_for`, `armory_credits_for`,
+used by bots: `World::armory_state_for`, `armory_credits_for`,
 `armory_state_snapshot`, `ensure_armory_state_mut`, `armory::buy_armory_pass`,
 `armory::earn_profile_xp` / `earn_armory_xp`,
 `armory::grant_armory_credits`, `armory::redeem_armory_offer` and the
@@ -4590,27 +4602,29 @@ same path; effects are deterministic and clamped by the meta popularity bounds,
   `available`), `409 armory_redeem_limit` (`offer`, `max`; bot rotation
   quota reports `offer: "rotation:<idx>"`).
 
-### Progression tick hook contract (Task 8 → Task 11)
+### Progression tick hook contract
 
 `World::on_progression_tick(tick_end_ms)` is pure and idempotent per tick
-index (`ProgressionState::last_tick_index`). `engine::sim::advance_ticks` now
-runs the fixed order: `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
-`on_world_events_tick` → `on_progression_tick` (progression always last; Task 9
-inserted its hook between the Market MIB collector and progression). On cycle boundaries it expires unclaimed/active quests
+index (`ProgressionState::last_tick_index`). The fixed tick order in
+`engine::sim::advance_ticks` is `on_venues_tick` → `on_vault_tick` →
+`on_market_tick` → `on_world_events_tick` → other simulation hooks →
+`on_progression_tick` (progression always last). On cycle boundaries it
+expires unclaimed/active quests
 for the changed reset group (recording `expired` history + notifications),
 re-arms the next cycle’s deterministic selections, rolls the Armory rotation
 (history, attention signals, witness events) and refreshes auto-active quests,
 live objectives, contact unlocks and milestone achievements for all
-non-retired profiles. Task 11 must keep this hook in the fixed order (after
-the Market MIB collector) and may call the same boundary hooks directly during
-catch-up. Task 9 should call `record_event_witness` when world/flash/macro
-events are active and `record_article_read` when newsroom/Gazette articles are
-opened; Task 10 calls `record_prediction_trade` and `record_credit_repay`;
-Task 9 calls `record_league_join` and `award_title` for league/award titles.
-Task 11 contact recapitalization must treat all 12 contacts as protected
-(`contact_is_protected` always true) and never liquidate them.
+non-retired profiles. The pipeline keeps this hook in the fixed order (after
+the Market MIB collector and world events) and catch-up uses the same tick
+path. Active event/entry hooks call `record_event_witness` when
+world/flash/macro events are active, `record_article_read` when
+newsroom/Gazette articles are opened, `record_prediction_trade` and
+`record_credit_repay` for those systems, and `record_league_join` and
+`award_title` for league/award titles. Contact recapitalization must treat all
+12 contacts as protected (`contact_is_protected` always true) and never
+liquidate them.
 
-### Task 8 error codes
+### Progression error codes
 
 `contact_not_found`, `quest_not_found`, `quest_not_available`,
 `prerequisites_not_met`, `choice_required`, `invalid_choice`,
@@ -4623,10 +4637,10 @@ Task 11 contact recapitalization must treat all 12 contacts as protected
 `insufficient_funds`, `unauthorized`.
 
 
-## World systems: events, macro, newsroom, Gazette, rivals, analyst and leagues (Task 9)
+## World systems: events, macro, newsroom, Gazette, rivals, analyst and leagues
 
-Task 9 wires the living world layer into `crates/engine/src/world_events/` and
-adds thin transport routes in `crates/server/src/routes/{calendar,news,rivals,analyst,league}.rs`.
+The living world layer lives in `crates/engine/src/world_events/` and exposes
+thin transport routes in `crates/server/src/routes/{calendar,news,rivals,analyst,league}.rs`.
 All state is pure deterministic engine state stored in `World::world_events`
 (content, calendar, event instances, macro modifiers, rumors, articles, wires,
 Gazette archive, cursors, obituaries, firm reports, bot triggers) and
@@ -4635,17 +4649,17 @@ league memberships/weeks/seasons/trophies/bot hooks). All mutations return
 `revision` and `world_time_ms`; public reads never require a cookie and never
 mutate state.
 
-### Tick hook ordering contract (Task 9 → Task 11)
+### Tick hook ordering contract
 
 `engine::sim::advance_ticks` runs the fixed order:
 `on_venues_tick` → `on_vault_tick` → `on_market_tick` →
-`on_world_events_tick` → `on_progression_tick` (**progression always LAST**).
-Task 11 must preserve that order: the world-events hook runs after the Market
+`on_world_events_tick` → other simulation hooks → `on_progression_tick`
+(**progression always LAST**). The world-events hook runs after the Market
 MIB collector so newsroom/wires see collected signals from all venue/vault/
 market systems, and before progression so active event kinds (R10) are fresh
 for progression events recorded during the same tick.
 
-Pure/idempotent hooks exposed for Task 11:
+Pure/idempotent hooks exposed to the simulation pipeline:
 - `World::on_world_events_tick(tick_end_ms)` (aliases `on_tick`,
   `world_events::on_tick`): idempotent per tick index; finalizes ended events,
   processes calendar/schedule boundaries and one deterministic director slot
@@ -4667,7 +4681,7 @@ Pure/idempotent hooks exposed for Task 11:
   Featured provenance hooks, runs weekly rival updates and archives league
   seasons/trophies. Multiple missed week boundaries are looped idempotently;
   already-settled weeks return `None` and are never awarded twice.
-- Hook helpers Task 11 bots/credit/predictions call: `drain_bot_triggers()`
+- Hook helpers called by bots, credit and predictions: `drain_bot_triggers()`
   (bankruptcy_wave / whale_liquidation triggers), `ensure_rivals_for_profile`,
   `record_rival_outbid`, `record_rival_activity`,
   `update_rival_capital_observation`, `record_firm_bankruptcy`,
@@ -4676,7 +4690,8 @@ Pure/idempotent hooks exposed for Task 11:
   `league_settle_week_with_values` (credit-aware net worth/external inflow
   override), `submit_firm_report`, `league_profile_net_worth_cents`,
   `league_profile_external_inflows_cents`, `league_liquidation_value_proxy_cents`.
-- Progression hooks consumed by Task 9: `record_article_read` (via
+- Progression hooks consumed by newsroom/Gazette/league flows:
+  `record_article_read` (via
   `POST /api/news/{id}/read`), `record_league_join`, `award_title` (Vault
   Awards/league champion/challenge titles), plus `set_active_event_kinds`
   (R10). `sync_active_event_kinds` is called on every event trigger and tick;
@@ -4689,8 +4704,8 @@ Content is read from existing `events.json` (`world_events`, `flash_events`,
 `macro_events`, `news`, `rumors`, `rival_challenges`) and `firms.json`
 (`firms`, `rival_pools`, `analysts`, `league_divisions`, `newsroom_authors`,
 `voices`); no content schema/generated file changes were required. Config
-`leagues` and `bots` sections are now typed in `domain::content::config` for
-Task 9. Event instances (`WorldEvent`) carry id, template id, kind, tier
+`leagues` and `bots` sections are typed in `domain::content::config`. Event
+instances (`WorldEvent`) carry id, template id, kind, tier
 (`world`/`flash`/`macro`), source (`schedule`/`director`/`manual`), start/end
 game ms, target SKUs/categories, summary, headline, concrete `EventEffects` and
 linked news article id. Flash/macro durations roll deterministically inside
@@ -4729,7 +4744,8 @@ Real channels (all integer cents/bps/micros):
   `liquidity_squeeze` scales Vault 24h intake quotas via
   `vault_intake_quota_multiplier_bps()` (2500..=10000 bp).
 - Bots/bankruptcy: `bankruptcy_wave` and `whale_liquidation` queue structured
-  `BotTrigger` records (`drain_bot_triggers`) for Task 11; `record_firm_bankruptcy`
+  `BotTrigger` records (`drain_bot_triggers`) for bot processing;
+  `record_firm_bankruptcy`
   archives obituaries and Liquidation Wire items.
 - Case supply stop: `case_discontinued` records the SKU in
   `discontinued_containers` and applies a positive reference repricing shock;
@@ -4741,7 +4757,7 @@ Real channels (all integer cents/bps/micros):
   finalize or tick so quest `event_kinds` filters work (Batch P booms add
   `sticker_boom`, `capsule_boom`, `case_opening_frenzy`, `knife_glove_fever`,
   `collection_rally`, `sticker_bust`, `container_correction`).
-- Macro state (`MacroState`) is readable by engine/server and Task 11:
+- Macro state (`MacroState`) is readable by the engine/server and bots:
   `external_demand_multiplier_bps`, `supply_multiplier_bps`,
   `trade_lock_multiplier_bps`, `market_fee_cut_bps`, `exchange_fee_cut_bps`,
   `intake_quota_multiplier_bps`, `bot_quote_multiplier_bps`,
@@ -4844,10 +4860,10 @@ Each issue number is 1-based relative to world creation (`world_week_number`);
 volume, regime), `top_prints` (largest week tape prints with item/buyer/seller/
 venue), `top_flips` (public tape buy/sell flips by handle), `league_tables`,
 `obituaries`, `armory_review`, `rumor_verdicts`, `analyst_desk`, `rival_watch`,
-`firm_reports` (Task 11 `submit_firm_report` hook or deterministic default),
+`firm_reports` (`submit_firm_report` hook or deterministic default),
 `quiet_leaks` (only actual leak records), `upcoming` (next known calendar
 events), `articles`, `featured_items`, `sections`. On persistence, eligible
-items for record sales/auction wins are marked Featured through Task 6
+items for record sales/auction wins are marked Featured through
 `mark_instance_featured` and listed in `featured_items`.
 
 Endpoints:
@@ -4911,7 +4927,7 @@ target; progress views include `status`, `objective_kind`, `target_count`,
 `ExternalFlow`/external inflow) and titles via `award_title`, marks `claimed`
 and sends a rival inbox message; duplicate claims fail
 `409 challenge_not_available`. Declining marks `declined` and is optional.
-Task 11 hooks `record_rival_outbid`, `record_rival_activity`,
+Simulation hooks `record_rival_outbid`, `record_rival_activity`,
 `update_rival_capital_observation`, `record_firm_bankruptcy` (frees slot,
 writes obituary + Liquidation Wire, next ensure replaces rival) and
 `clear_rival_bankrupt` update rivalry state; all use public observations.
@@ -4992,11 +5008,10 @@ promotion top 25% (`promote_ratio_bps` 2500), demotion bottom 20%
 (`demote_ratio_bps` 2000, lowest division never demotes, top division never
 promotes), inactivity threshold 1 action. League Score is
 `ΔNetWorth − ExternalInflows` in integer cents: default settlement reads
-`profile.net_worth_cents()` (already subtracts `debt_cents`; Task 10 keeps
-credit liabilities there) and `profile.external_inflow_cents` (loan
-disbursements are internal per R4 and must not increment external inflows);
-Task 11/Task 10 can pass credit-aware values via
-`league_settle_week_with_values(week, now, Some(net_worth_map),
+`profile.net_worth_cents()` (already subtracts `debt_cents`) and
+`profile.external_inflow_cents` (loan disbursements are internal per R4 and
+must not increment external inflows); credit-aware callers can pass explicit
+maps via `league_settle_week_with_values(week, now, Some(net_worth_map),
 Some(external_inflow_map))` or helpers `league_profile_net_worth_cents` /
 `league_profile_external_inflows_cents`. External inflows include starting
 balances, codes, quest/sponsor cash and other external credits, and are
@@ -5008,8 +5023,8 @@ actions/explicit `note_league_activity` units) are `inactive`: ranked after
 active rows, never promoted/demoted/rewarded, keep their division and return
 next week. Deterministic bot cohorts fill each division to a size within its
 `cohort_min..=cohort_max` (20–30), prioritizing assigned rivals and firms with
-matching capital tier; zero-sum/public bot week results can be supplied by
-Task 11 via `record_league_bot_week_result` (or `update_league_bot_snapshot`
+matching capital tier; zero-sum/public bot week results can be supplied
+via `record_league_bot_week_result` (or `update_league_bot_snapshot`
 for ranking). Weekly settlement is idempotent per absolute week index in
 `LeagueState::weeks` (duplicate call returns `None`, no duplicate rewards);
 it builds `DivisionWeekResult` rows/promotions/demotions/top_reward_ids and
@@ -5043,9 +5058,9 @@ Endpoints:
   initials, avatar_color, archetype, difficulty, division_id, titles,
   net_worth_cents, change_7d_cents, week_score_cents, external_inflow_cents}],
   total, profiles_count, bots_count, revision, world_time_ms}` sorted by net
-  worth; bots use Task 11 snapshots or deterministic tier values.
+  worth; bots use recorded bot snapshots or deterministic tier values.
 
-### Task 9 error code additions
+### World systems error code additions
 
 `event_not_found`, `rival_not_found`, `challenge_not_found`,
 `challenge_not_available`, `challenge_limit` (extra `max`),
@@ -5054,7 +5069,7 @@ Endpoints:
 `unauthorized`, `sku_not_found`, `invalid_request`.
 
 
-## Vault Predictions (Task 10)
+## Vault Predictions
 
 Market creation snapshots every resolver target at creation: observation
 window end, exact Armory rotation index, league week index for league/profile
@@ -5063,7 +5078,7 @@ markets, sku/threshold pairs, event kind, expected regime with
 `RegimeState`), and weekly kinds resolve at the next weekly reset. House-backed
 solvency is real accounting: market creation earmarks `house_bankroll_cents`
 up to available Treasury reserve above the operating floor and active
-commitments (without debiting the reserve on creation, preserving Task 6
+commitments (without debiting the reserve on creation, preserving the
 Treasury reserve dynamics); buys enforce worst-case side/void payout against
 `pool_cash + house_bankroll` plus config payout caps; settlement pays from pool
 cash then available Treasury reserve capped by the bankroll, pays pro-rata
@@ -5133,7 +5148,7 @@ Steam Price/FVM directly (they emit an `AttentionSignal` only).
 `requested`, `available`), `409 prediction_cap_exceeded`, `400
 invalid_prediction`, `400 insufficient_funds`, `401 unauthorized`.
 
-## Credit / Inventory Lombard (Task 10)
+## Credit / Inventory Lombard
 
 `repay_credit`/`preview_credit_repay_with_now` accrue to the effective
 operation time (`max(world_time_ms, explicit now_ms)`) and mutating operations
@@ -5217,7 +5232,7 @@ history rows and Offline Report entries.
 invalid_credit_amount`, `400 insufficient_funds`, `400 item_locked`, `401
 unauthorized`.
 
-## Office / HQ (Task 10, cosmetic)
+## Office / HQ (cosmetic)
 
 Engine modules: `crates/engine/src/office/{mod,state,ops,views}.rs`; routes:
 `crates/server/src/routes/office.rs`. Cosmetic-only state parsed from
@@ -5251,9 +5266,9 @@ ledger/tape/MIB/league/valuation side effects (only world revision changes).
 invalid_office_layout`, `400 office_item_not_owned` (+ `item_id`), `404
 profile_not_found`, `401 unauthorized`.
 
-## Trade Journal annotations (Task 16)
+## Trade Journal annotations
 
-Task 16 R5 allows minimal profile-scoped persistence for trade journal
+R5 allows minimal profile-scoped persistence for trade journal
 annotations (strategy tags, notes and thesis). These endpoints are purely
 cosmetic per-profile metadata used by the `/journal` page; they never mutate
 balances, holdings, economic rules, tape, MIB, leagues or valuations. The
@@ -5283,7 +5298,7 @@ All routes require the active session cookie. Errors: `401 unauthorized`,
   `{revision, world_time_ms, entry_id, removed}` (idempotent; no revision bump
   when absent).
 
-## Simulation, bots, regimes, catch-up and Offline Report (Task 11)
+## Simulation, bots, regimes, catch-up and Offline Report
 
 Engine modules: `crates/engine/src/sim.rs` + `sim/{catchup,watchlist}.rs`,
 `sim/offline/`, `sim/regime/`, `sim/bots/{mod,venues/,init/,actions/,archetypes/}`;
@@ -5301,8 +5316,8 @@ boundary `tick_end_ms`, restored to the batch end after the loop):
   3. `on_sim_bots_actions` (observations/actions for market makers, flippers,
    snipers, collectors, whales, casual cohorts, unboxers/alchemists, analysts
    and rival capital-war responses, all through real engine operations),
-  4. `on_vault_tick` (Task 6 semantics preserved: meta/intake states,
-   promos/house/provenance/quota every tick), 5. `on_credit_tick` (interest
+  4. `on_vault_tick` (meta/intake states, promos/house/provenance/quota every
+     tick), 5. `on_credit_tick` (interest
    accrual, margin calls/cures, liquidation), 6. `on_market_tick` (MIB collector,
    reference/FVM), 7. `on_world_events_tick` (director/news/rivals/analyst/
    league, active event kinds R10), 8. `on_predictions_tick` (ensure/observe/
@@ -5330,17 +5345,17 @@ bot net worth), seeded inventory with basis, strict weekly budgets
 and reserve budget on placement with unfilled-portion refunds on cancel; every
 taker/venue action rejects over-budget and refreshes remaining budget per
 trade), focus SKUs, deterministic memory/bias, P&L, status
-(`active`/`former`), Armory passes/redemptions via Task 8 actor hooks, bot
+(`active`/`former`), Armory passes/redemptions via actor hooks, bot
 credit borrow/repay through the same Lombard rules/limits and real
 bot-initiated participation in Exchange offers/partner trades (including Trade
 Desk), OTC quotes/execution, Quiet Desk indications/deals, Bundle Lot
 creation/purchase, Collector Auction consignment/bids/buy-now, Liquidation lot
-bids and Collector Circle certification. The seeded Task 7 Exchange partner
+bids and Collector Circle certification. The seeded Exchange partner
 actors (`bot_collector`/`bot_flipper`/`bot_whale`/`bot_sniper`) are unified
 with corresponding simulation firms so hooks and bot wallets/inventory share
 state. Initial market-maker quotes and collector wanted ads are seeded
 deterministically. Ordinary bot bankruptcy cancels orders, liquidates through
-VAULT730/liquidation lots, triggers the Task 9 obituary/wire and marks the
+VAULT730/liquidation lots, triggers the obituary/wire and marks the
 firm former; a funded replacement entrant appears after 7 game days.
 
 Regime states are `calm`, `bull`, `euphoria`, `fear`, `crash`, `recovery` with
@@ -5414,13 +5429,13 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   Report payloads. Quiet settlements still produce no public tape prints/newsroom
   data until a deterministic leak record is consumed (R9).
 
-### Task 11 error additions
+### Simulation error additions
 
-`404 prediction_market_not_found` is shared with Task 10; server catch-up gate
-adds `409 catching_up` for writable-session mutations while `catching_up` is
-true (and for concurrent select/leave). No new content/config data files are
-required; `domain::content::config` now parses the existing `credit` and
-`predictions` sections with serde defaults.
+`404 prediction_market_not_found` is shared with Vault Predictions; server
+catch-up gate adds `409 catching_up` for writable-session mutations while
+`catching_up` is true (and for concurrent select/leave). No new
+content/config data files are required; `domain::content::config` parses the
+existing `credit` and `predictions` sections with serde defaults.
 
 ### Performance budgets (R11, measured release build)
 
@@ -5437,6 +5452,7 @@ practical; debug tests use looser guards):
   unreferenced history pruned past a hysteresis threshold) so book scans stay
   bounded across long catch-ups without dropping open orders or active
   ladder/iceberg children.
-Vault tick orchestration preserves Task 6 per-tick semantics; hot loops avoid
+Vault tick orchestration preserves per-tick meta/intake semantics; hot loops
+avoid
 per-SKU string cloning, precompute composite metadata and bound watchlist,
 promo and terminal-order histories rather than throttling semantics.
