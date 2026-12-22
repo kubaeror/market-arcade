@@ -250,7 +250,7 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         }
         None => (Arc::new(MemoryWorldStore::new()), None),
     };
-    bootstrap_inner(config, store, db, writer_guard).await
+    Box::pin(bootstrap_inner(config, store, db, writer_guard)).await
 }
 
 /// Boots with an explicit store and no database pool (used by tests to share
@@ -264,7 +264,16 @@ pub async fn bootstrap_with_store(
     store: Arc<dyn WorldStore>,
 ) -> Result<AppState, BootstrapError> {
     let writer_guard = store.acquire_writer_guard().await?.map(Arc::from);
-    bootstrap_inner(config, store, None, writer_guard).await
+    Box::pin(bootstrap_inner(config, store, None, writer_guard)).await
+}
+
+async fn probe_writer_guard(
+    writer_guard: Option<&Arc<dyn WriterGuard>>,
+) -> Result<(), BootstrapError> {
+    if let Some(guard) = writer_guard {
+        guard.check_health().await?;
+    }
+    Ok(())
 }
 
 async fn bootstrap_inner(
@@ -285,6 +294,7 @@ async fn bootstrap_inner(
     );
 
     let now = now_ms();
+    probe_writer_guard(writer_guard.as_ref()).await?;
     let loaded = store.load().await?;
     let (world, last_saved_revision) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
@@ -300,6 +310,7 @@ async fn bootstrap_inner(
         }
         if world.recover_after_restart(now).is_some() {
             let snapshot = snapshot_from_world(&world, now)?;
+            probe_writer_guard(writer_guard.as_ref()).await?;
             store.save(snapshot).await?;
             info!(
                 revision = world.revision,
@@ -318,6 +329,7 @@ async fn bootstrap_inner(
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
         let world = initialize_new_world(&catalog, &content, &game_config, seed, now)?;
         let snapshot = snapshot_from_world(&world, now)?;
+        probe_writer_guard(writer_guard.as_ref()).await?;
         store.save(snapshot).await?;
         info!(
             seed,
@@ -336,6 +348,7 @@ async fn bootstrap_inner(
     let fingerprint_value = world.to_snapshot_value()?;
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
+    probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
     Ok(AppState {
         store,
@@ -356,6 +369,7 @@ async fn bootstrap_inner(
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         catchup_task: Arc::new(Mutex::new(None)),
     })
 }

@@ -32,32 +32,55 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
 }
 
 /// Readiness probe: HTTP 200 only when the configured store/database is
-/// reachable and the most recent snapshot save succeeded; HTTP 503 with a
-/// structured body otherwise.
+/// reachable, the most recent snapshot save succeeded, the PostgreSQL writer
+/// guard is healthy (when applicable) and the catch-up worker has not wedged a
+/// session; HTTP 503 with a structured body otherwise. Probes run concurrently
+/// under bounded timeouts.
 pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResponse>) {
     let store = if state.db.is_some() {
         "postgres"
     } else {
         "memory"
     };
-    let database = match &state.db {
-        Some(pool) if persistence::db::is_healthy(pool).await => ReadyDatabaseStatus::Ok,
-        Some(_) => ReadyDatabaseStatus::Unavailable,
-        None => ReadyDatabaseStatus::NotConfigured,
-    };
+    // Run both bounded probes concurrently so worst-case readiness latency is
+    // ~one probe budget (2 s), leaving margin under the 5 s Compose healthcheck
+    // timeout even when both the pool and the writer-lock connection hang.
+    let (database, writer_lock) = tokio::join!(
+        async {
+            match &state.db {
+                Some(pool) if persistence::db::is_healthy(pool).await => ReadyDatabaseStatus::Ok,
+                Some(_) => ReadyDatabaseStatus::Unavailable,
+                None => ReadyDatabaseStatus::NotConfigured,
+            }
+        },
+        async {
+            match &state.writer_guard {
+                Some(guard) => {
+                    let probe = tokio::time::timeout(
+                        persistence::WRITER_HEALTH_TIMEOUT,
+                        guard.check_health(),
+                    )
+                    .await;
+                    if matches!(probe, Ok(Ok(()))) {
+                        WriterLockStatus::Ok
+                    } else {
+                        WriterLockStatus::Lost
+                    }
+                }
+                None => WriterLockStatus::NotApplicable,
+            }
+        }
+    );
     let persistence = if state.last_persistence_failed.load(Ordering::SeqCst) {
         PersistenceStatus::Failed
     } else {
         PersistenceStatus::Ok
     };
-    let writer_lock = match &state.writer_guard {
-        Some(guard) if guard.check_health().await.is_ok() => WriterLockStatus::Ok,
-        Some(_) => WriterLockStatus::Lost,
-        None => WriterLockStatus::NotApplicable,
-    };
+    let catchup_failed = state.catchup_failed.load(Ordering::SeqCst);
     let database_ok = database != ReadyDatabaseStatus::Unavailable;
     let persistence_ok = persistence == PersistenceStatus::Ok;
     let writer_lock_ok = writer_lock != WriterLockStatus::Lost;
+    let catchup_ok = !catchup_failed;
     let mut reasons: Vec<&str> = Vec::new();
     if !database_ok {
         reasons.push("database_unavailable");
@@ -68,7 +91,10 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResp
     if !writer_lock_ok {
         reasons.push("writer_lock_lost");
     }
-    let ready = database_ok && persistence_ok && writer_lock_ok;
+    if !catchup_ok {
+        reasons.push("catchup_worker_failed");
+    }
+    let ready = database_ok && persistence_ok && writer_lock_ok && catchup_ok;
     let response = ReadyResponse {
         status: if ready { "ready" } else { "not_ready" },
         ready,

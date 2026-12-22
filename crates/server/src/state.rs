@@ -178,6 +178,10 @@ pub struct AppState {
     /// subsequent successful store save (not by replays/no-ops/probes).
     /// Drives `GET /api/ready`.
     pub last_persistence_failed: Arc<AtomicBool>,
+    /// Set when the chunked catch-up worker exits unexpectedly while its
+    /// session is still marked `catching_up`; drives readiness failure until
+    /// restart/new worker.
+    pub catchup_failed: Arc<AtomicBool>,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
 }
@@ -253,6 +257,31 @@ impl AppState {
             handle.abort();
             let _ = handle.await;
         }
+    }
+
+    /// Marks catch-up failed when the worker exited while its session is still
+    /// in `catching_up` state, so readiness fails closed instead of leaving a
+    /// wedged session with no worker.
+    pub(crate) async fn mark_catchup_failed_if_stuck(&self, session_id: &str) {
+        let stuck = {
+            let world = self.world.lock().await;
+            world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.id == session_id && session.catching_up)
+        };
+        if stuck && !self.catchup_failed.swap(true, Ordering::SeqCst) {
+            tracing::error!(
+                session_id,
+                "chunked catch-up worker exited while session is still catching up; /api/ready will fail until restart"
+            );
+        }
+    }
+
+    /// Clears the catch-up failure marker when a new worker or world is
+    /// installed.
+    pub(crate) fn clear_catchup_failed(&self) {
+        self.catchup_failed.store(false, Ordering::SeqCst);
     }
 
     /// Graceful shutdown ordering: stop background workers, attempt the final
@@ -572,7 +601,10 @@ impl AppState {
         Box::pin(async move {
             let result = self.replace_world_inner(new_world).await;
             match &result {
-                Ok(_) => self.mark_persistence_ok(),
+                Ok(_) => {
+                    self.mark_persistence_ok();
+                    self.clear_catchup_failed();
+                }
                 Err(_) => self.mark_persistence_failed(),
             }
             result
