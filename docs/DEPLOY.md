@@ -52,10 +52,11 @@ Production hardening in `compose.coolify.yaml`:
   immutably while serving `index.html` with `no-cache`, and applies edge
   timeouts (`read_header 10s`, `read_body 30s`, `idle 120s`; `write` is left
   disabled at `0s` so long-lived SSE streams are not cut off) plus a 1 MiB
-  `request_body` ceiling. The Caddyfile also trusts only private/loopback
-  proxy ranges (`trusted_proxies static private_ranges` +
-  `trusted_proxies_strict`) and overwrites `X-Forwarded-For` with the resolved
-  `{client_ip}` while honoring Traefik's `X-Forwarded-Proto`. The API applies
+  `request_body` ceiling. The Caddyfile trusts only the explicit
+  `CADDY_TRUSTED_PROXIES` list (loopback-only default; set exact Traefik
+  container IP/CIDR(s) in Coolify for the production chain) with
+  `trusted_proxies_strict`, and overwrites `X-Forwarded-For` with the resolved
+  `{client_ip}` while honoring trusted Traefik `X-Forwarded-Proto`. The API applies
   its own structured 64 KiB JSON limit, read/mutation rate limits, 30s safe
   GET/HEAD timeout, operator-auth throttling and SSE subscriber cap as
   defense-in-depth.
@@ -74,7 +75,7 @@ values; only `.env.example` is tracked).
 | Variable | Required | Example / default | Purpose |
 | --- | --- | --- | --- |
 | `POSTGRES_PASSWORD` | **yes** (secret) | generated, see below | Postgres `vault` role password; must match `DATABASE_URL` |
-| `DATABASE_URL` | **yes** | `postgres://vault:<POSTGRES_PASSWORD>@db:5432/vault` | API connection string inside the compose network (`db:5432`) |
+| `DATABASE_URL` | **yes** | `postgres://vault:<POSTGRES_PASSWORD>@db:5432/vault` | API connection string inside the compose network (`db:5432`). SQLx/libpq query keys are allowlisted (`sslmode`, `host`/`hostaddr`, `port`, `dbname`, `user`, `password`, `application_name`, `ssl*`, `options`, `options[...]`); unknown query parameters abort startup without reaching SQLx warning logs or echoing values |
 | `OPERATOR_KEY` | **yes** (secret) | generated, see below | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset). Min **16 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
 | `SESSION_SECRET` | **yes** (secret) | generated, see below | HMAC key for the signed `vault_session` cookie. Min **32 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
 | `POSTGRES_USER` | no | `vault` | Postgres role name (change `DATABASE_URL` to match if overridden) |
@@ -82,15 +83,16 @@ values; only `.env.example` is tracked).
 | `WEB_DOMAIN` | no (legacy) | `market.local` | Unused by the compose file with Coolify-managed labels; domain is set via `docker_compose_domains` for `web` (see step 4) |
 | `TRAEFIK_ENTRYPOINT` | no (legacy) | `http` | Unused with Coolify-managed labels; Coolify chooses the router entrypoint from the per-service domain URL |
 | `COOLIFY_NETWORK` | no | `coolify` | Existing external Docker network shared with Traefik (web attaches to this network; must match the host's Coolify proxy network) |
+| `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
 | `PORT` | fixed in compose | `8080` | Internal API listen port; not published. Must be an integer `1..=65535` when set (invalid values abort startup; unset defaults to 8080) |
 | `VAULT_ENV` | no | `production` pinned in `compose.coolify.yaml` | `development` (default when unset) or `production`. Production enforces absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0` and `ALLOW_MEMORY_STORE=0`; invalid values abort startup |
-| `TRUST_PROXY_HEADERS` | no | `1` | `1` trusts `X-Forwarded-Proto` and the authoritative rightmost `X-Forwarded-For` from the edge chain (Caddyfile resolves Traefik XFF right-to-left via `trusted_proxies static private_ranges`/`trusted_proxies_strict` and overwrites XFF with `{client_ip}`; required for `Secure` cookies/TLS detection and per-client limits). `0` ignores forwarding headers and uses the real TCP peer (`ConnectInfo`) and request URI scheme. Only enable with an edge proxy that strips/overwrites client-supplied headers; API is internal-only |
+| `TRUST_PROXY_HEADERS` | no | `1` | `1` trusts `X-Forwarded-Proto` and the authoritative rightmost `X-Forwarded-For` from the edge chain (Caddyfile trusts only explicit `CADDY_TRUSTED_PROXIES`, default loopback, with `trusted_proxies_strict`, and overwrites XFF with `{client_ip}`; configure exact Traefik IP/CIDR for real client IP/Secure TLS detection and per-client limits). `0` ignores forwarding headers and uses the real TCP peer (`ConnectInfo`) and request URI scheme. Only enable with an edge proxy that strips/overwrites client-supplied headers; API is internal-only |
 | `SESSION_MAX_AGE_HOURS` | no | `168` | Signed `vault_session` cookie maximum lifetime (7 days; 1–8760 hours). Server rejects older/future-skewed `issued_at_ms`; active heartbeat rolls cookies forward after half-life |
-| `REQUEST_TIMEOUT_SECS` | no | `30` | Read timeout for safe non-SSE `GET`/`HEAD` requests (1–3600s); returns `504 request_timeout`. `/api/events` SSE and mutating requests are exempt (mutations rely on DB/store timeouts to preserve atomic commit semantics) |
+| `REQUEST_TIMEOUT_SECS` | no | `30` | Read timeout for read-only `GET`/`HEAD` requests (1–3600s); returns `504 request_timeout`. Exempt: `/api/events` SSE, `GET /api/items/{instance_id}/pedigree` (lazy provenance commit), and all mutating methods (atomic commit safety; mutations rely on DB/store/client timeouts). Mutation request-body reads are bounded by Caddy edge `read_body 30s`, not API timeout |
 | `RATE_LIMIT_MUTATIONS_PER_MINUTE` | no | `120` | Per-client `POST`/`PUT`/`PATCH`/`DELETE` budget per 60s window; excess returns `429 rate_limited` + `Retry-After` |
 | `RATE_LIMIT_READS_PER_MINUTE` | no | `1200` | Separate per-client `GET`/`HEAD` budget per 60s window (generous; bounds expensive public read loops); excess returns `429 rate_limited` + `Retry-After` |
 | `OPERATOR_AUTH_MAX_FAILURES` | no | `10` | Failed operator-auth attempts allowed per client per window; excess returns `429 rate_limited` + `Retry-After`. Valid key is unaffected and resets the client count |
@@ -128,8 +130,9 @@ RUST_LOG=info
 ```
 
 `DATA_DIR` is fixed to `/data` (absolute) by `compose.coolify.yaml`;
-`DATABASE_URL` is syntax-checked (scheme/authority/host) at startup without
-echoing credentials. `RUST_LOG` is validated as a tracing filter (invalid
+`DATABASE_URL` is syntax-checked (postgres scheme, SQLx-supported host/socket
+and query forms, allowlisted query keys) at startup without echoing
+credentials or passing unknown query keys/values to SQLx logging. `RUST_LOG` is validated as a tracing filter (invalid
 values abort startup; default `info`).
 
 Then configure the per-service domain in Coolify (step 4): service `web` →
@@ -517,15 +520,24 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 - **Trusted proxy/network boundary:** the API container speaks plain HTTP on
   the private `internal` network; TLS is never terminated inside the API
   container. `TRUST_PROXY_HEADERS=1` assumes only the Traefik -> Caddy -> API
-  chain is reachable: Caddy's `trusted_proxies static private_ranges` trusts
-  only private/loopback addresses (Coolify's Traefik network + loopback),
-  `trusted_proxies_strict` parses `X-Forwarded-For` right-to-left so a
-  spoofed leftmost value cannot win, and every `reverse_proxy` block
-  overwrites `X-Forwarded-For` with `{client_ip}`; trusted Traefik
-  `X-Forwarded-Proto: https` yields `Secure` cookies. The API uses the
-  rightmost XFF value when it parses as an IP (or the real TCP peer via `ConnectInfo` when headers are
-  absent/invalid or `TRUST_PROXY_HEADERS=0`). If the proxy topology changes,
-  update the Caddy trusted ranges/overwrites or set `TRUST_PROXY_HEADERS=0`.
+  chain is reachable. Caddy trusts **only** the explicit
+  `CADDY_TRUSTED_PROXIES` list (`trusted_proxies static ...`); the checked-in
+  default is loopback-only (`127.0.0.1/32 ::1`), so direct private/LAN peers
+  cannot spoof `X-Forwarded-For`/`X-Forwarded-Proto` (probe: spoofed headers
+  ignored, upstream sees real peer + http). For the production chain set
+  `CADDY_TRUSTED_PROXIES` in Coolify to the exact Traefik container IP/CIDR(s)
+  (space-separated; inspect the Traefik container address/network, e.g.
+  `172.18.0.2/32`), **never** a broad private range. With that exact entry
+  configured, `trusted_proxies_strict` parses XFF right-to-left (spoofed
+  leftmost values and private real clients resolve correctly), trusted
+  `X-Forwarded-Proto: https` yields `Secure` cookies, and every
+  `reverse_proxy` block overwrites XFF with `{client_ip}`. Without configuring
+  it, Traefik headers are ignored safely (no spoofing, but per-client limits
+  collapse to Traefik's IP and TLS proto is not honored). The API uses the
+  rightmost XFF value when it parses as an IP (or the real TCP peer via
+  `ConnectInfo` when headers are absent/invalid or `TRUST_PROXY_HEADERS=0`).
+  If the proxy topology changes, update `CADDY_TRUSTED_PROXIES`/overwrites or
+  set `TRUST_PROXY_HEADERS=0`.
   Keep the deployment on private LAN/VPN or an edge auth/firewall; Caddy
   timeouts/body limit and the API's rate limits/timeouts/SSE caps are
   defense-in-depth, not public-internet protections.
@@ -537,10 +549,12 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
   cookies; active sessions are re-established through the picker and world
   state is unaffected.
 - **Rate limits/timeouts/validation:** JSON request bodies are capped at
-  64 KiB in the API (Caddy edge ceiling 1 MiB); safe non-SSE `GET`/`HEAD`
-  requests time out after `REQUEST_TIMEOUT_SECS` (30s) while SSE and mutating
-  requests are excluded (mutations remain bounded by DB/store/lock timeouts
-  and atomic commit semantics); mutating requests are rate-limited per client
+  64 KiB in the API (Caddy edge ceiling 1 MiB); read-only `GET`/`HEAD`
+  requests time out after `REQUEST_TIMEOUT_SECS` (30s) while SSE, the lazy
+  `GET /api/items/{instance_id}/pedigree` commit and mutating methods are
+  excluded (mutations remain bounded by DB/store/lock timeouts and atomic
+  commit semantics; mutation request-body reads rely on Caddy's `read_body
+  30s` edge bound since the API is internal-only); mutating requests are rate-limited per client
   (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, 120/min), reads have a separate generous
   budget (`RATE_LIMIT_READS_PER_MINUTE`, 1200/min; `429` + `Retry-After`);
   operator-auth failures are throttled per client and globally (only the
@@ -578,10 +592,10 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
 | API container exits at startup | Logs name the failing variable (e.g. `DATABASE_URL: must be set and non-empty`, `SESSION_SECRET: ...`, `PORT: ...`, `DATA_DIR ...`) without printing secret values. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
 | `/api/health` shows `database: "unavailable"` or `/api/ready` returns 503 | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; startup is fail-closed and retries the configured database up to 5 times (0.5s–4s backoff) before aborting rather than falling back to memory. Fix env and restart `api`; `/api/ready` failing while `/api/health` is 200 indicates DB/persistence degradation. |
-| `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min), read budget (`RATE_LIMIT_READS_PER_MINUTE`, default 1200/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; with `TRUST_PROXY_HEADERS=1` verify Caddy's trusted private ranges and XFF overwrite yield real client IPs (or check `ConnectInfo` peer when 0). |
+| `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min), read budget (`RATE_LIMIT_READS_PER_MINUTE`, default 1200/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; with `TRUST_PROXY_HEADERS=1` verify `CADDY_TRUSTED_PROXIES` lists the exact Traefik IP/CIDR and XFF overwrite yield real client IPs (or check `ConnectInfo` peer when 0). |
 | `503 sse_unavailable` on `/api/events` | Concurrent SSE subscriber cap reached (`SSE_MAX_SUBSCRIBERS`, default 64). Check for leaked/reconnecting browser tabs; raise the cap only after confirming memory/connection headroom. |
-| `504 request_timeout` | Safe `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE and mutating requests are exempt. Check API logs/readiness and increase only with care. |
-| Startup aborts with config error | Check the named env var: `PORT` must be 1–65535; `SESSION_SECRET` ≥32 bytes / `OPERATOR_KEY` ≥16 bytes with ≥6 distinct values; `DATABASE_URL` must be a valid `postgres://` URL; `VAULT_ENV=production` requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`; `RUST_LOG` must be a valid filter. Secret values are never printed. |
+| `504 request_timeout` | Read-only `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE, lazy pedigree GET and mutating requests are exempt. Check API logs/readiness and increase only with care. |
+| Startup aborts with config error | Check the named env var: `PORT` must be 1–65535; `SESSION_SECRET` ≥32 bytes / `OPERATOR_KEY` ≥16 bytes with ≥6 distinct values; `DATABASE_URL` must be a valid `postgres://` URL with allowlisted query keys; `VAULT_ENV=production` requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`; `RUST_LOG` must be a valid filter. Secret values are never printed. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
 | SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
 | Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |

@@ -19,12 +19,15 @@
 # arbitrary bodies at the edge before they reach the container.
 {
 	servers {
-		# Trust only private/loopback proxy hops (Coolify's Traefik network and
-		# localhost). `trusted_proxies_strict` parses X-Forwarded-* right-to-left
-		# so a client-supplied leftmost XFF cannot spoof its identity. Each
-		# reverse_proxy below overwrites XFF with the resolved {client_ip};
-		# X-Forwarded-Proto (TLS at Traefik) is honored from trusted proxies too.
-		trusted_proxies static private_ranges
+		# Explicit trusted proxy hops only: default trusts loopback only so direct
+		# private/LAN peers cannot spoof X-Forwarded-*. Behind Traefik set
+		# CADDY_TRUSTED_PROXIES to the exact Traefik container IP/CIDR(s) (space-
+		# separated, e.g. "172.18.0.2/32"), never a broad private range. With the
+		# exact proxy listed, `trusted_proxies_strict` parses XFF right-to-left so
+		# a spoofed leftmost value cannot win, and trusted X-Forwarded-Proto
+		# (TLS at Traefik) is honored. Each reverse_proxy overwrites XFF with the
+		# resolved {client_ip}.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES:127.0.0.1/32 ::1}
 		trusted_proxies_strict
 		timeouts {
 			read_header 10s

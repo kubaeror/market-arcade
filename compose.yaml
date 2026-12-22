@@ -76,6 +76,11 @@ services:
     build:
       context: .
       dockerfile: web/Dockerfile
+    environment:
+      # Caddy trusted upstream proxy CIDRs (space-separated). Loopback only by
+      # default so direct LAN/private peers cannot spoof X-Forwarded-*; set to
+      # the exact Traefik address/CIDR only in the production split topology.
+      CADDY_TRUSTED_PROXIES: "${CADDY_TRUSTED_PROXIES:-127.0.0.1/32 ::1}"
     ports:
       # Local dev/prod preview: http://localhost:8080 serves the whole stack.
       # On Coolify, only this service is routed by Traefik (container port 80);
