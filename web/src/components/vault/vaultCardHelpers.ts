@@ -18,4 +18,3 @@ export function maxOrderableQty(item: VaultItemSummary): number {
   }
   return Math.max(0, item.stock_units)
 }
-

@@ -9,4 +9,3 @@ export function conflictConfirmable(preview: CheckoutPreviewResponse | null): bo
   }
   return preview.lines.every((line) => line.valid && line.available >= line.qty)
 }
-

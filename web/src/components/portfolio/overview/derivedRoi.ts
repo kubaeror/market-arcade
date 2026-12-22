@@ -4,4 +4,3 @@ export function derivedRoiBps(netWorthCents: number, externalInflowsCents: numbe
   }
   return Math.round(((netWorthCents - externalInflowsCents) * 10_000) / externalInflowsCents)
 }
-

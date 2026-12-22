@@ -48,4 +48,3 @@ export function deepLinkFor(kind: string): { to: string; label: string } {
   }
   return { to: '/portfolio', label: 'Open portfolio' }
 }
-

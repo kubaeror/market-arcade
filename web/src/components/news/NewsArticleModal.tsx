@@ -29,6 +29,7 @@ export function NewsArticleModal({
 }) {
   const detailQuery = useNewsDetail(articleId)
   const markRead = useMarkNewsRead()
+  const markArticleRead = markRead.mutate
   const markedRef = useRef<string | null>(null)
   const article = detailQuery.data
   const relatedSkus = article?.related_skus ?? []
@@ -40,8 +41,8 @@ export function NewsArticleModal({
       return
     }
     markedRef.current = article.id
-    markRead.mutate(article.id)
-  }, [article, markRead])
+    markArticleRead(article.id)
+  }, [article, markArticleRead])
 
   useEffect(() => {
     if (!articleId) {

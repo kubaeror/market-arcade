@@ -19,7 +19,7 @@ dev-api:
 dev-web:
 	npm --prefix web run dev
 
-# Workspace and frontend tests (matches the Rust + web CI jobs except E2E).
+# Workspace and frontend tests (Rust + web CI checks except gen-content determinism and E2E).
 test:
 	cargo test --workspace
 	cargo run --locked -p importer -- validate --data-dir data
@@ -30,7 +30,7 @@ test:
 	npm --prefix web test -- --run
 	npm --prefix web run build
 
-# Full local CI parity (fast checks; Playwright E2E stays in `make e2e`).
+# Fast CI parity (lint + test + content determinism + both compose configs; Playwright E2E stays in `make e2e`).
 check: lint test gen-content-check
 	docker compose config -q
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \

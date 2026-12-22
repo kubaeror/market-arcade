@@ -84,4 +84,3 @@ export function variantLine(entry: InventoryItem): string {
     .filter(Boolean)
     .join(' · ')
 }
-

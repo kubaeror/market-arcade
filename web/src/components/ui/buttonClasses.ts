@@ -40,4 +40,3 @@ export const buttonClasses = (variant: ButtonVariant = 'primary', size: ButtonSi
     VARIANTS[variant],
     SIZES[size],
   )
-

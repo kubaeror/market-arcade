@@ -66,4 +66,3 @@ export function readableAccentText(hex: string): string {
   accentCache.set(hex, '#ffffff')
   return '#ffffff'
 }
-

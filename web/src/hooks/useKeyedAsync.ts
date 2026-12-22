@@ -17,6 +17,9 @@ interface KeyedAsyncState<T> {
  * Runs a debounced async request keyed by `requestKey` (pass `null` when
  * inactive). State is reset during render when the key changes, and only
  * async callbacks write results, so effects never call setState synchronously.
+ * `requestKey` must include every request-affecting input and stay stable
+ * across unrelated renders; `load` closures are read through an Effect Event,
+ * and `onData` runs once for each uncancelled response.
  */
 export function useKeyedAsync<T>(
   requestKey: string | null,

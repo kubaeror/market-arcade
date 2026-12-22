@@ -175,11 +175,12 @@ examples are in `docs/API.md`.
 ## Verification and data tooling
 
 ```sh
-# Full local CI parity: lint + test + content determinism + both compose configs
-# (Playwright E2E is separate: make e2e)
+# Fast CI parity (excludes Playwright E2E): lint + test + content determinism +
+# both compose configs
 make check
 
 # Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
+# (content determinism and E2E are separate: make gen-content-check / make e2e)
 make test
 
 # Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)

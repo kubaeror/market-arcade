@@ -63,13 +63,16 @@ export function CuratorCertifyModal({
   const [submitting, setSubmitting] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
   const [success, setSuccess] = useState<CertificationResultResponse | null>(null)
+  const previewKey = open && instanceId && !success ? `${instanceId}:${reloadNonce}` : null
   useResetOnChange(open, () => {
     if (!open) {
       setExecuteError(null)
       setSuccess(null)
     }
   })
-  const previewKey = open && instanceId && !success ? `${instanceId}:${reloadNonce}` : null
+  useResetOnChange(previewKey, () => {
+    setExecuteError(null)
+  })
   const {
     data: preview,
     error: previewError,

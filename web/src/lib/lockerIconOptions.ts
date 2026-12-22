@@ -42,4 +42,3 @@ export const LOCKER_COLORS = [
   '#3f9b9b',
   '#9e5c5c',
 ]
-

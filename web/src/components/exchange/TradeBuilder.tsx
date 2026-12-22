@@ -117,20 +117,24 @@ export function TradeBuilder({
     }
   }, [draft, onDraftConsumed])
 
-  const selectedPartner = useMemo(
+  const directPartner = useMemo(
     () => partners.find((partner) => partner.id === partnerId) ?? null,
     [partners, partnerId],
   )
-  const partnerDetail = usePartnerDetail(selectedPartner ? partnerId : null)
-  const partnerInventory = partnerDetail.data?.inventory ?? []
-  if (partnersQuery.data && !selectedPartner && partners.length > 0) {
-    const fallback =
-      partners.find((partner) => partner.unlocked && partner.id === 'trade_desk') ??
-      partners.find((partner) => partner.unlocked)
-    if (fallback) {
-      setPartnerId(fallback.id)
+  const fallbackPartner = useMemo(() => {
+    if (!partnersQuery.data || directPartner || partners.length === 0) {
+      return null
     }
-  }
+    return (
+      partners.find((partner) => partner.unlocked && partner.id === 'trade_desk') ??
+      partners.find((partner) => partner.unlocked) ??
+      null
+    )
+  }, [directPartner, partners, partnersQuery.data])
+  const selectedPartner = directPartner ?? fallbackPartner
+  const effectivePartnerId = selectedPartner?.id ?? partnerId
+  const partnerDetail = usePartnerDetail(selectedPartner ? effectivePartnerId : null)
+  const partnerInventory = partnerDetail.data?.inventory ?? []
 
   const profileTopupParsed = useMemo(() => parseTopupInput(profileTopup), [profileTopup])
   const partnerTopupParsed = useMemo(() => parseTopupInput(partnerTopup), [partnerTopup])
@@ -237,7 +241,7 @@ export function TradeBuilder({
     <div className="space-y-4">
       <PartnerSelectorPanel
         partners={partners}
-        selectedId={partnerId}
+        selectedId={effectivePartnerId}
         contactsById={contactsById}
         loading={partnersQuery.isLoading}
         error={partnersQuery.isError ? partnersQuery.error : null}
