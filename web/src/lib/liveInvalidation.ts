@@ -21,7 +21,7 @@ export const SKIP_INVALIDATION_ROOTS = new Set([
 /** Low-churn roots (profile/admin/static data) skipped by tick-driven invalidation. */
 export const TICK_STATIC_ROOTS = new Set([
   'profiles',
-  'offlineReport',
+  'offline-report',
   'pedigree',
   'contacts',
   'quests',
@@ -41,17 +41,22 @@ export function shouldInvalidateQuery(
   if (typeof root === 'string' && SKIP_INVALIDATION_ROOTS.has(root)) {
     return false
   }
+  // The world status query is patched directly from SSE tick/revision frames
+  // (and polled on its own interval); invalidating it here would immediately
+  // refetch status and, through the polling bridge, re-trigger broad
+  // invalidation on every tick. Polling fallback still reconciles missed
+  // revisions because LiveEventsProvider only marks revisions it patched.
+  if (root === 'world') {
+    return false
+  }
   if (scope === 'revision') {
     return true
   }
   if (typeof root === 'string' && TICK_STATIC_ROOTS.has(root)) {
     return false
   }
-  if (root === 'market') {
-    const sub = queryKey[1]
-    if (sub === 'lookup' || sub === 'facets') {
-      return false
-    }
+  if (root === 'market' && queryKey[1] === 'facets') {
+    return false
   }
   return true
 }

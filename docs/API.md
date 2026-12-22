@@ -1226,8 +1226,9 @@ panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "count" }], "editions": [{ "id", "name", "count" }], "total_skus",
 "catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
 `editions` is `normal/stattrak/souvenir`, and counts are SKU counts. Responses
-include a strong `ETag`; a matching `If-None-Match` (or `*`) returns **304 Not
-Modified** with an empty body.
+include a strong `ETag`; a matching `If-None-Match` (including `*`, weak
+`W/` tags and comma-separated tag lists) returns **304 Not Modified** with an
+empty body.
 
 ### `GET /api/market/movers`
 

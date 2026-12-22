@@ -124,9 +124,9 @@ pub(crate) struct QuoteCore {
     pub best_ask_cents: Option<i64>,
 }
 
-struct QuoteInputs {
+struct QuoteInputs<'a> {
     seed_price_cents: i64,
-    liquidity_tier: String,
+    liquidity_tier: &'a str,
     reference_price_cents: i64,
     fvm_cents: i64,
     confidence_bps: i64,
@@ -178,13 +178,13 @@ impl crate::world::World {
             .map_or(seed.seed_price_cents, |state| state.reference_price_cents))
     }
 
-    fn quote_inputs(
-        &self,
+    fn quote_inputs<'a>(
+        &'a self,
         sku: &str,
         viewer: Option<&str>,
         books: Option<&valuation::TopOfBookSnapshot>,
         include_sparkline: bool,
-    ) -> Result<QuoteInputs, WorldError> {
+    ) -> Result<QuoteInputs<'a>, WorldError> {
         let seed = self.market.require_seed(sku)?;
         let fallback;
         let state = if let Some(state) = self.market.skus.get(sku) {
@@ -217,7 +217,7 @@ impl crate::world::World {
             compute_quote_stats(state, current_tick, ticks_per_day, include_sparkline);
         Ok(QuoteInputs {
             seed_price_cents: seed.seed_price_cents,
-            liquidity_tier: seed.liquidity_tier.clone(),
+            liquidity_tier: seed.liquidity_tier.as_str(),
             reference_price_cents: state.reference_price_cents,
             fvm_cents,
             confidence_bps,
@@ -258,7 +258,7 @@ impl crate::world::World {
             sparkline: inputs.stats.sparkline,
             high_24h_cents: inputs.stats.high_24h_cents,
             low_24h_cents: inputs.stats.low_24h_cents,
-            liquidity_tier: inputs.liquidity_tier,
+            liquidity_tier: inputs.liquidity_tier.to_string(),
         })
     }
 
@@ -295,7 +295,7 @@ impl crate::world::World {
             sparkline: inputs.stats.sparkline,
             high_24h_cents: inputs.stats.high_24h_cents,
             low_24h_cents: inputs.stats.low_24h_cents,
-            liquidity_tier: inputs.liquidity_tier,
+            liquidity_tier: inputs.liquidity_tier.to_string(),
         })
     }
 

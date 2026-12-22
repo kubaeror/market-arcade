@@ -12,7 +12,7 @@ use axum::routing::get;
 use crate::dto::market::CatalogLookupResponse;
 use crate::error::ApiError;
 use crate::routes::market::optional_viewer;
-use crate::routes::market::read_list::{CatalogIndex, summary_for};
+use crate::routes::market::read_list::summary_for;
 use crate::state::AppState;
 
 /// Maximum number of SKUs accepted by one `/api/catalog/lookup` request.
@@ -85,7 +85,7 @@ pub async fn lookup(
         ApiError::bad_request("invalid_request", "missing required `skus` query parameter")
     })?;
     let requested = parse_sku_list(raw)?;
-    let index = CatalogIndex::new(&state.catalog);
+    let index = state.catalog_lookup();
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let books = engine::valuation::TopOfBookSnapshot::new(&world.market, viewer.as_deref());
@@ -93,7 +93,7 @@ pub async fn lookup(
     let mut missing = Vec::new();
     for sku_id in requested {
         if let Some(sku) = index.sku(&sku_id) {
-            items.push(summary_for(&index, &world, sku, viewer.as_deref(), &books)?);
+            items.push(summary_for(index, &world, sku, viewer.as_deref(), &books)?);
         } else {
             missing.push(sku_id);
         }

@@ -1,6 +1,8 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { queryKeys } from '../api/queryKeys'
+
 import {
   LIVE_INVALIDATION_DELAYS_MS,
   LiveInvalidationScheduler,
@@ -18,7 +20,7 @@ describe('live query invalidation scope', () => {
     expect(shouldInvalidateQuery('tick', ['market', 'items', { page: 1 }])).toBe(true)
     expect(shouldInvalidateQuery('tick', ['vault', 'items'])).toBe(true)
     expect(shouldInvalidateQuery('tick', ['me'])).toBe(true)
-    expect(shouldInvalidateQuery('tick', ['market', 'lookup', ['a']])).toBe(false)
+    expect(shouldInvalidateQuery('tick', ['market', 'lookup', ['a']])).toBe(true)
     expect(shouldInvalidateQuery('tick', ['market', 'facets'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['bootstrap'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['screener'])).toBe(false)
@@ -26,15 +28,20 @@ describe('live query invalidation scope', () => {
     expect(shouldInvalidateQuery('tick', ['trade-journal'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['quests'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['profiles'])).toBe(false)
+    expect(shouldInvalidateQuery('tick', queryKeys.offlineReport)).toBe(false)
+    expect(shouldInvalidateQuery('tick', ['world', 'status'])).toBe(false)
   })
 
   it('keeps revision invalidation broad except skip roots', () => {
     expect(shouldInvalidateQuery('revision', ['quests'])).toBe(true)
+    expect(shouldInvalidateQuery('revision', queryKeys.offlineReport)).toBe(true)
     expect(shouldInvalidateQuery('revision', ['market', 'lookup', ['a']])).toBe(true)
     expect(shouldInvalidateQuery('revision', ['bootstrap'])).toBe(false)
     expect(shouldInvalidateQuery('revision', ['screener'])).toBe(false)
     expect(shouldInvalidateQuery('revision', ['operator', 'world'])).toBe(false)
+    expect(shouldInvalidateQuery('revision', ['world', 'status'])).toBe(false)
     expect(shouldInvalidateQuery('session', ['bootstrap'])).toBe(true)
+    expect(shouldInvalidateQuery('session', ['world', 'status'])).toBe(true)
     expect(shouldInvalidateQuery('all', ['bootstrap'])).toBe(true)
   })
 
@@ -72,7 +79,10 @@ describe('LiveInvalidationScheduler', () => {
       queryKey: unknown[]
     }) => boolean
     expect(predicate({ queryKey: ['market', 'items', {}] })).toBe(true)
-    expect(predicate({ queryKey: ['market', 'lookup', ['a']] })).toBe(false)
+    expect(predicate({ queryKey: ['market', 'lookup', ['a']] })).toBe(true)
+    expect(predicate({ queryKey: ['market', 'facets'] })).toBe(false)
+    expect(predicate({ queryKey: ['offline-report'] })).toBe(false)
+    expect(predicate({ queryKey: ['world', 'status'] })).toBe(false)
     expect(predicate({ queryKey: ['operator', 'world'] })).toBe(false)
     scheduler.dispose()
   })

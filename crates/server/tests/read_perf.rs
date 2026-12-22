@@ -5,7 +5,7 @@
 //! cargo test --release -p server --test read_perf -- --ignored --nocapture
 //! ```
 //!
-//! Boots the real router against a 4,108-SKU world with 150 open limit
+//! Boots the real router against a 4,108-SKU world with 180 open limit
 //! orders, warms each route, then reports average wall time and response
 //! bytes across repeated requests.
 
@@ -93,7 +93,7 @@ async fn seed_book(state: &AppState) {
             serial += 1;
         }
     }
-    assert!(world.market.orders.len() >= 150);
+    assert!(world.market.orders.len() >= 180);
     let tick_ms = world.rules.tick_ms.max(1);
     let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
     let now_ms = world.world_time_ms;

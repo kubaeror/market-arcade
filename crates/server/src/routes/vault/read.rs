@@ -11,12 +11,12 @@ use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::{IntakeState, SkuVaultState, VaultListKey, sku_quote, vault_list_key};
 use engine::world::World;
 
+use crate::catalog_index::CatalogIndex;
 use crate::dto::vault::{
     VaultCategorySummary, VaultInstanceSummary, VaultIntakeResponse, VaultIntakeSkuSummary,
     VaultItemDetail, VaultItemSummary, VaultItemsResponse, VaultVariantSummary,
 };
 use crate::error::ApiError;
-use crate::routes::market::read_list::CatalogIndex;
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
@@ -30,7 +30,7 @@ struct VaultListRow<'a> {
 }
 
 fn summary_for(
-    index: &CatalogIndex<'_>,
+    index: &CatalogIndex,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
@@ -128,7 +128,7 @@ pub async fn list_items(
     }
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let index = CatalogIndex::new(&state.catalog);
+    let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let needs_quote = filters.only_sale
         || filters.min_price.is_some()
@@ -244,7 +244,7 @@ pub async fn list_items(
         let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
         for row in rows.iter().skip(start).take(filters.per_page) {
             page_items.push(summary_for(
-                &index,
+                index,
                 &world,
                 row.sku,
                 viewer.as_deref(),
@@ -262,7 +262,7 @@ pub async fn list_items(
         });
         let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
         for sku in candidates.into_iter().skip(start).take(filters.per_page) {
-            page_items.push(summary_for(&index, &world, sku, viewer.as_deref(), &books)?);
+            page_items.push(summary_for(index, &world, sku, viewer.as_deref(), &books)?);
         }
         (page_items, total, total_pages)
     };
@@ -288,14 +288,14 @@ pub async fn item_detail(
     headers: HeaderMap,
     Path(sku_id): Path<String>,
 ) -> Result<Json<VaultItemDetail>, ApiError> {
-    let index = CatalogIndex::new(&state.catalog);
+    let index = state.catalog_lookup();
     let Some(sku) = index.sku(&sku_id) else {
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
-    let item = summary_for(&index, &world, sku, viewer.as_deref(), &books)?;
+    let item = summary_for(index, &world, sku, viewer.as_deref(), &books)?;
     let quote = sku_quote(&world, &sku.id, viewer.as_deref()).map_err(ApiError::from)?;
     let description = index
         .base(sku.base_id.as_str())
