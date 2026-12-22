@@ -227,19 +227,70 @@ fn stattrak_contract_yields_stattrak_outputs() {
 }
 
 #[test]
-fn invalid_inputs_souvenir_mixed_editions_rarity_locks_escrow_and_count() {
+fn souvenir_inputs_are_allowed_and_accepted_without_souvenir_output() {
     let (mut world, profile) = setup();
-    // Souvenir rejected.
-    let souvenir = mint_many(&mut world, &profile, CONSUMER_SOUVENIR, 10, 100_000);
-    let err = world
+    // Since 2026-05-22 Souvenir skins are eligible; attributes strip and the
+    // contract outputs a normal-quality item one rarity higher.
+    let souvenirs = mint_many(&mut world, &profile, CONSUMER_SOUVENIR, 10, 100_000);
+    let preview = world
         .preview_trade_up(
             &profile,
             &TradeUpRequest {
-                instance_ids: souvenir,
+                instance_ids: souvenirs.clone(),
             },
         )
-        .expect_err("souvenir");
-    assert_eq!(err.code(), "invalid_trade_up");
+        .expect("souvenir allowed");
+    assert!(!preview.stat_trak);
+    assert_eq!(preview.edition, "normal");
+    assert!(!preview.possible_outputs.is_empty());
+    assert!(
+        preview
+            .possible_outputs
+            .iter()
+            .all(|out| out.edition == "normal" && !out.sku.ends_with("_souvenir"))
+    );
+    let result = world
+        .execute_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: souvenirs,
+            },
+            T0,
+        )
+        .expect("souvenir contract executes");
+    assert_eq!(result.edition, "normal");
+    let output = world
+        .inventory
+        .instances
+        .get(&result.output_instance_id)
+        .expect("output");
+    assert_eq!(output.edition.as_deref(), Some("normal"));
+    assert!(!result.output_sku.ends_with("_souvenir"));
+
+    // Mixed normal + Souvenir is also allowed (both regular-quality group).
+    let mut mixed_souvenir = mint_many(&mut world, &profile, CONSUMER_VERTIGO, 5, 100_000);
+    mixed_souvenir.extend(mint_many(
+        &mut world,
+        &profile,
+        CONSUMER_SOUVENIR,
+        5,
+        100_000,
+    ));
+    let preview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: mixed_souvenir,
+            },
+        )
+        .expect("mixed normal/souvenir preview");
+    assert_eq!(preview.edition, "normal");
+    assert!(!preview.stat_trak);
+}
+
+#[test]
+fn invalid_inputs_mixed_editions_rarity_locks_escrow_and_count() {
+    let (mut world, profile) = setup();
     // Mixed normal + StatTrak rejected.
     let mut mixed = mint_many(&mut world, &profile, MILSPEC_NORMAL, 9, 100_000);
     mixed.push(mint(&mut world, &profile, MILSPEC_ST, 100_000, 9));

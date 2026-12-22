@@ -263,16 +263,20 @@ pub(super) fn plan_trade_up(
             .clone()
             .or_else(|| meta.edition.clone())
             .unwrap_or_else(|| "normal".to_string());
-        if inst_edition == "souvenir" {
-            return Err(WorldError::InvalidTradeUp(
-                "Souvenir items cannot be used in trade-ups".to_string(),
-            ));
-        }
-        if inst_edition != "normal" && inst_edition != "stattrak" {
+        if inst_edition != "normal" && inst_edition != "stattrak" && inst_edition != "souvenir" {
             return Err(WorldError::InvalidTradeUp(format!(
                 "unsupported edition `{inst_edition}`"
             )));
         }
+        // Since the 2026-05-22 update, Souvenir items can enter contracts
+        // alongside normal items; all Souvenir attributes are stripped and the
+        // contract returns a normal item one rarity higher. StatTrak contracts
+        // remain all-StatTrak and never mix with normal/Souvenir inputs.
+        let edition_group = if inst_edition == "stattrak" {
+            "stattrak"
+        } else {
+            "normal"
+        };
         if base.rarity.contains("contraband") {
             return Err(WorldError::InvalidTradeUp(
                 "Contraband items cannot be used in trade-ups".to_string(),
@@ -288,13 +292,13 @@ pub(super) fn plan_trade_up(
             rarity = Some(meta.rarity.clone());
         }
         if let Some(existing) = &edition {
-            if existing != &inst_edition {
+            if existing != edition_group {
                 return Err(WorldError::InvalidTradeUp(
                     "all inputs must be StatTrak or all non-StatTrak".to_string(),
                 ));
             }
         } else {
-            edition = Some(inst_edition);
+            edition = Some(edition_group.to_string());
         }
         let normalized = normalized_input_micro(
             instance.float_micro,
