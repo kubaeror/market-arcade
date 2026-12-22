@@ -206,6 +206,9 @@ pub struct SourceVariant {
     /// Souvenir edition flag.
     #[serde(default)]
     pub souvenir: bool,
+    /// Whether the source marks this variant as Genuine.
+    #[serde(default)]
+    pub genuine: bool,
     /// Rarity object.
     pub rarity: SourceRarity,
     /// Source finish/pattern descriptor.

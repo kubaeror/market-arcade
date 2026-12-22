@@ -120,6 +120,14 @@ pub const CATEGORIES: [CategorySpec; 16] = [
     },
 ];
 
+/// Extra category used only by the full-catalog build (`--full`).
+pub const EQUIPMENT_CATEGORY: CategorySpec = CategorySpec {
+    id: "equipment",
+    name: "Equipment",
+    slug: "equipment",
+    order: 17,
+};
+
 /// Curated source item names grouped by catalog role.
 #[derive(Debug, Clone, Copy)]
 pub struct Selection {

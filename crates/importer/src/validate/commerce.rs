@@ -17,7 +17,7 @@ pub(super) fn validate_skus<'a>(
     bases: &BTreeMap<&'a str, &'a BaseItem>,
 ) -> Result<()> {
     let mut skus = BTreeMap::new();
-    let mut variant_keys: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
+    let mut variant_keys: BTreeSet<(&str, Option<&str>, &str)> = BTreeSet::new();
     let mut unique_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut stack_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut wear_sets: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
@@ -96,12 +96,6 @@ pub(super) fn validate_skus<'a>(
             if editions != base.editions_available {
                 bail!("skin `{id}` editions_available disagrees with SKUs");
             }
-            if !edition_sets
-                .get(id)
-                .is_some_and(|set| set.contains("normal"))
-            {
-                bail!("skin `{id}` has no Normal edition SKU");
-            }
         } else if stack_counts.get(id).copied().unwrap_or(0) != 1 {
             bail!("stackable base `{id}` must have exactly one stackable SKU");
         }
@@ -112,7 +106,7 @@ pub(super) fn validate_skus<'a>(
 fn validate_unique_sku<'a>(
     sku: &'a Sku,
     base: &BaseItem,
-    variant_keys: &mut BTreeSet<(&'a str, &'a str, &'a str)>,
+    variant_keys: &mut BTreeSet<(&'a str, Option<&'a str>, &'a str)>,
     unique_counts: &mut BTreeMap<&'a str, usize>,
     wear_sets: &mut BTreeMap<&'a str, BTreeSet<String>>,
     edition_sets: &mut BTreeMap<&'a str, BTreeSet<String>>,
@@ -120,41 +114,62 @@ fn validate_unique_sku<'a>(
     if sku.kind != "unique_skin_variant" || sku.stackable {
         bail!("skin SKU `{}` must be a unique_skin_variant", sku.id);
     }
-    let wear = sku
-        .wear
-        .as_deref()
-        .context(format!("SKU `{}` missing wear", sku.id))?;
     let edition = sku
         .edition
         .as_deref()
         .context(format!("SKU `{}` missing edition", sku.id))?;
-    if !WEAR_CODES.contains(&wear) || sku.wear_name.as_deref() != wear_display_name(wear) {
-        bail!("SKU `{}` has invalid wear/wear_name", sku.id);
-    }
     if !EDITION_CODES.contains(&edition) {
         bail!("SKU `{}` has invalid edition `{edition}`", sku.id);
     }
-    let (Some(min), Some(max)) = (sku.min_float_micro, sku.max_float_micro) else {
-        bail!("SKU `{}` must have float range", sku.id);
-    };
-    let (base_min, base_max) = (
-        base.min_float_micro.unwrap_or(0),
-        base.max_float_micro.unwrap_or(FLOAT_MICRO_MAX),
-    );
-    if min > max || min < base_min || max > base_max || max > FLOAT_MICRO_MAX {
-        bail!("SKU `{}` float range invalid or outside base range", sku.id);
+    if let Some(wear) = sku.wear.as_deref() {
+        if !WEAR_CODES.contains(&wear) || sku.wear_name.as_deref() != wear_display_name(wear) {
+            bail!("SKU `{}` has invalid wear/wear_name", sku.id);
+        }
+        let (Some(min), Some(max)) = (sku.min_float_micro, sku.max_float_micro) else {
+            bail!("SKU `{}` must have float range", sku.id);
+        };
+        let (Some(base_min), Some(base_max)) = (base.min_float_micro, base.max_float_micro) else {
+            bail!("skin `{}` has no base float range", base.id);
+        };
+        if min > max
+            || min < base_min
+            || max > base_max
+            || !(0..=FLOAT_MICRO_MAX).contains(&min)
+            || !(0..=FLOAT_MICRO_MAX).contains(&max)
+        {
+            bail!("SKU `{}` float range invalid or outside base range", sku.id);
+        }
+    } else {
+        if sku.wear_name.is_some() {
+            bail!("SKU `{}` has wear_name without wear", sku.id);
+        }
+        if sku.min_float_micro.is_some() || sku.max_float_micro.is_some() {
+            bail!("no-wear SKU `{}` must not have a float range", sku.id);
+        }
+        if !base.wear_available.is_empty()
+            || base.min_float_micro.is_some()
+            || base.max_float_micro.is_some()
+        {
+            bail!(
+                "no-wear SKU `{}` targets a skin base with wears/floats",
+                sku.id
+            );
+        }
     }
-    if !variant_keys.insert((sku.base_id.as_str(), wear, edition)) {
+    if !variant_keys.insert((sku.base_id.as_str(), sku.wear.as_deref(), edition)) {
         bail!(
-            "duplicate variant {wear}/{edition} for base `{}`",
+            "duplicate variant {}/{edition} for base `{}`",
+            sku.wear.as_deref().unwrap_or("no-wear"),
             sku.base_id
         );
     }
     *unique_counts.entry(sku.base_id.as_str()).or_insert(0) += 1;
-    wear_sets
-        .entry(sku.base_id.as_str())
-        .or_default()
-        .insert(wear.to_owned());
+    if let Some(wear) = sku.wear.as_deref() {
+        wear_sets
+            .entry(sku.base_id.as_str())
+            .or_default()
+            .insert(wear.to_owned());
+    }
     edition_sets
         .entry(sku.base_id.as_str())
         .or_default()
@@ -337,8 +352,8 @@ pub(super) fn validate_containers<'a>(
         .filter(|base| base.item_type == "container")
         .map(|base| base.id.as_str())
         .collect();
-    if container_bases != container_ids {
-        bail!("container entries and container base items do not match one-to-one");
+    if !container_ids.is_subset(&container_bases) {
+        bail!("container entries must reference container base items");
     }
     if stats.keyless == 0 {
         bail!("catalog must contain at least one keyless container");

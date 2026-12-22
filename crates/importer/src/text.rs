@@ -36,7 +36,13 @@ pub fn strip_markup(input: &str) -> String {
         }
     }
     let decoded = decoded_entities(&stripped);
-    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+    decoded
+        .chars()
+        .filter(|ch| !matches!(ch, '<' | '>'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
@@ -101,6 +107,10 @@ mod tests {
     fn strips_unclosed_tags_to_safe_plain_text() {
         assert_eq!(strip_markup("hello <b>world"), "hello world");
         assert_eq!(strip_markup("hello <b"), "hello");
+        assert_eq!(
+            strip_markup("<i>> Attempting</i> &lt;ok&gt;"),
+            "Attempting ok"
+        );
     }
 
     #[test]

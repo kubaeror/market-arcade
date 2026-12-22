@@ -262,3 +262,228 @@ pub(super) fn build_skin(
     };
     Ok((base, derived.skus, skin.image.clone()))
 }
+
+struct FullVariantSet {
+    skus: Vec<Sku>,
+    wear_available: Vec<String>,
+    editions_available: Vec<String>,
+}
+
+fn variant_float_range(
+    base_range: Option<(i64, i64)>,
+    variant: &SourceVariant,
+) -> Result<Option<(i64, i64)>> {
+    if variant.wear.is_some() {
+        let pair = float_pair(variant.min_float, variant.max_float)
+            .with_context(|| format!("variant `{}` is missing float range", variant.name))?;
+        check_float_range(&variant.id, pair.0, pair.1)?;
+        let base = base_range.with_context(|| {
+            format!(
+                "variant `{}` has a wear but its base skin has no float range",
+                variant.name
+            )
+        })?;
+        if pair.0 < base.0 || pair.1 > base.1 {
+            bail!(
+                "variant `{}` float range {}..{} is outside base range {}..{}",
+                variant.name,
+                pair.0,
+                pair.1,
+                base.0,
+                base.1
+            );
+        }
+        Ok(Some(pair))
+    } else {
+        if variant.min_float.is_some() || variant.max_float.is_some() {
+            bail!("no-wear variant `{}` has a float range", variant.name);
+        }
+        Ok(None)
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn derive_variants_full(
+    skin: &SourceSkin,
+    variants: &[&SourceVariant],
+    category: &str,
+    rarity: &str,
+    prov_class: &str,
+    base_range: Option<(i64, i64)>,
+) -> Result<FullVariantSet> {
+    let phase = skin
+        .phase
+        .clone()
+        .or_else(|| variants.iter().find_map(|variant| variant.phase.clone()));
+    let mut grouped: BTreeMap<(Option<String>, String), Vec<&SourceVariant>> = BTreeMap::new();
+    for variant in variants {
+        let wear = match variant.wear.as_ref() {
+            Some(wear) => Some(wear_code(&wear.name).with_context(|| {
+                format!(
+                    "variant `{}` has unknown wear `{}`",
+                    variant.name, wear.name
+                )
+            })?),
+            None => None,
+        };
+        let edition = edition_of(variant)?;
+        grouped
+            .entry((wear.map(str::to_owned), edition.to_owned()))
+            .or_default()
+            .push(*variant);
+    }
+    if grouped.is_empty() {
+        bail!("skin `{}` has no wear/edition variants", skin.name);
+    }
+    let mut skus = Vec::with_capacity(grouped.len());
+    let mut wear_set: BTreeSet<String> = BTreeSet::new();
+    let mut edition_set: BTreeSet<String> = BTreeSet::new();
+    for ((wear, edition), mut rows) in grouped {
+        rows.sort_by(|a, b| (a.genuine, a.id.as_str()).cmp(&(b.genuine, b.id.as_str())));
+        let (variant, aliases) = rows
+            .split_first()
+            .context("variant group unexpectedly empty")?;
+        let range = variant_float_range(base_range, variant)?;
+        let sku_id = match wear.as_deref() {
+            Some(wear_code) => format!("{}_{}_{}", skin.id, wear_code, edition),
+            None => format!("{}_{}", skin.id, edition),
+        };
+        let price = skin_seed_price_cents(
+            category,
+            rarity,
+            wear.as_deref().unwrap_or_default(),
+            &edition,
+            &sku_id,
+        );
+        let mut tags = vec![
+            category.to_owned(),
+            rarity.to_owned(),
+            edition.clone(),
+            wear.clone().unwrap_or_else(|| "no_wear".to_owned()),
+        ];
+        for alias in aliases {
+            tags.push(format!("source_alias:{}", alias.id));
+        }
+        skus.push(Sku {
+            id: sku_id,
+            base_id: skin.id.clone(),
+            kind: "unique_skin_variant".to_owned(),
+            category: category.to_owned(),
+            rarity: rarity.to_owned(),
+            wear: wear.clone(),
+            wear_name: variant.wear.as_ref().map(|wear| wear.name.clone()),
+            edition: Some(edition.clone()),
+            min_float_micro: range.map(|(min, _)| min),
+            max_float_micro: range.map(|(_, max)| max),
+            display_name: variant.name.clone(),
+            market_hash_name: variant.market_hash_name.clone(),
+            image: "placeholder-item.svg".to_owned(),
+            seed_price_cents: price,
+            liquidity_tier: liquidity_tier(category, rarity, None).to_owned(),
+            tags,
+            stackable: false,
+            provenance_class: prov_class.to_owned(),
+            provenance_eligible: prov_class != "none",
+            phase: phase.clone(),
+        });
+        if let Some(wear) = &wear {
+            wear_set.insert(wear.clone());
+        }
+        edition_set.insert(edition);
+    }
+    skus.sort_by(|a, b| {
+        wear_order(a.wear.as_deref().unwrap_or_default())
+            .cmp(&wear_order(b.wear.as_deref().unwrap_or_default()))
+            .then_with(|| {
+                edition_order(a.edition.as_deref().unwrap_or_default())
+                    .cmp(&edition_order(b.edition.as_deref().unwrap_or_default()))
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let wear_available = ["fn", "mw", "ft", "ww", "bs"]
+        .into_iter()
+        .filter(|wear| wear_set.contains(*wear))
+        .map(str::to_owned)
+        .collect();
+    let editions_available = EDITION_CODES
+        .into_iter()
+        .filter(|edition| edition_set.contains(*edition))
+        .map(str::to_owned)
+        .collect();
+    Ok(FullVariantSet {
+        skus,
+        wear_available,
+        editions_available,
+    })
+}
+
+/// Builds one skin base item from every source variant, keeping source ids
+/// and merging only exact duplicate wear/edition rows as deterministic aliases.
+pub(super) fn build_skin_full(
+    skin: &SourceSkin,
+    variants: &[&SourceVariant],
+    rarities: &mut BTreeMap<String, (String, String)>,
+    collections: &mut BTreeMap<String, Collection>,
+) -> Result<(BaseItem, Vec<Sku>, String)> {
+    let category = weapon_category(&skin.category.name).with_context(|| {
+        format!(
+            "skin `{}` uses unsupported category `{}`",
+            skin.name, skin.category.name
+        )
+    })?;
+    let rarity = &skin.rarity.id;
+    record_rarity(rarities, &skin.rarity)?;
+    let base_range = match (skin.min_float, skin.max_float) {
+        (Some(min), Some(max)) => {
+            check_float_range(&skin.id, min.0, max.0)?;
+            Some((min.0, max.0))
+        }
+        (None, None) => None,
+        _ => bail!("skin `{}` has a partial float range", skin.name),
+    };
+    let collection_id = skin.collections.first().map(|collection| {
+        collections
+            .entry(collection.id.clone())
+            .or_insert_with(|| Collection {
+                id: collection.id.clone(),
+                name: collection.name.clone(),
+                release_date: None,
+            });
+        collection.id.clone()
+    });
+    let prov_class = provenance_class("skin", category, rarity);
+    let derived = derive_variants_full(skin, variants, category, rarity, prov_class, base_range)?;
+    if base_range.is_some() == derived.wear_available.is_empty() {
+        bail!(
+            "skin `{}` has inconsistent wear/float availability",
+            skin.name
+        );
+    }
+    let pattern = skin.pattern.as_ref().map(|pattern| pattern.name.clone());
+    let phase = skin
+        .phase
+        .clone()
+        .or_else(|| variants.iter().find_map(|variant| variant.phase.clone()));
+    let base = BaseItem {
+        id: skin.id.clone(),
+        name: skin.name.clone(),
+        item_type: "skin".to_owned(),
+        weapon: Some(skin.weapon.name.clone()),
+        kind: None,
+        category: category.to_owned(),
+        rarity: rarity.clone(),
+        collection: collection_id,
+        image: "placeholder-item.svg".to_owned(),
+        description: plain_description(skin.description.as_deref()),
+        min_float_micro: base_range.map(|(min, _)| min),
+        max_float_micro: base_range.map(|(_, max)| max),
+        wear_available: derived.wear_available,
+        editions_available: derived.editions_available,
+        stackable: false,
+        provenance_class: prov_class.to_owned(),
+        provenance_eligible: prov_class != "none",
+        pattern,
+        phase,
+    };
+    Ok((base, derived.skus, skin.image.clone()))
+}

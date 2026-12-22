@@ -163,6 +163,56 @@ pub(super) fn build_sticker(
     )
 }
 
+/// Builds a stackable sticker base item and SKU preserving full source
+/// taxonomy (type kind plus type/effect/tournament/team tags).
+pub(super) fn build_sticker_full(
+    sticker: &SourceSticker,
+    rarities: &mut BTreeMap<String, (String, String)>,
+    collections: &mut BTreeMap<String, Collection>,
+) -> Result<(BaseItem, Sku)> {
+    let collection = record_collection(collections, sticker.collections.first());
+    let normalized_type = sticker.sticker_type.as_deref().and_then(normalize_kind);
+    let normalized_effect = sticker.effect.as_deref().and_then(normalize_kind);
+    let kind = normalized_type
+        .clone()
+        .or_else(|| normalized_effect.clone());
+    let (base, mut sku) = build_stackable_base(
+        StackableInput {
+            id: &sticker.id,
+            name: &sticker.name,
+            item_type: "sticker",
+            kind,
+            category: "stickers",
+            description: sticker.description.as_deref(),
+            collection,
+            market_hash_name: sticker.market_hash_name.clone(),
+        },
+        &sticker.rarity,
+        rarities,
+    )?;
+    if let Some(sticker_type) = normalized_type {
+        sku.tags.push(format!("sticker_type:{sticker_type}"));
+    }
+    if let Some(effect) = normalized_effect {
+        sku.tags.push(format!("effect:{effect}"));
+    }
+    if let Some(tournament) = sticker
+        .tournament
+        .as_ref()
+        .and_then(|value| normalize_kind(&value.name))
+    {
+        sku.tags.push(format!("tournament:{tournament}"));
+    }
+    if let Some(team) = sticker
+        .team
+        .as_ref()
+        .and_then(|value| normalize_kind(&value.name))
+    {
+        sku.tags.push(format!("team:{team}"));
+    }
+    Ok((base, sku))
+}
+
 /// Builds a stackable charm base item and SKU.
 pub(super) fn build_charm(
     item: &SourceKeychain,

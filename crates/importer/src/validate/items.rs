@@ -132,24 +132,44 @@ fn validate_skin_base(base: &BaseItem) -> Result<()> {
     if base.pattern.as_deref().is_some_and(str::is_empty) {
         bail!("skin `{}` has an empty pattern name", base.id);
     }
-    let (Some(min), Some(max)) = (base.min_float_micro, base.max_float_micro) else {
-        bail!("skin `{}` must have min/max float", base.id);
-    };
-    if !(0..=FLOAT_MICRO_MAX).contains(&min) || !(0..=FLOAT_MICRO_MAX).contains(&max) || min > max {
-        bail!("skin `{}` has invalid float range {min}..{max}", base.id);
+    match (base.min_float_micro, base.max_float_micro) {
+        (Some(min), Some(max)) => {
+            if !(0..=FLOAT_MICRO_MAX).contains(&min)
+                || !(0..=FLOAT_MICRO_MAX).contains(&max)
+                || min > max
+            {
+                bail!("skin `{}` has invalid float range {min}..{max}", base.id);
+            }
+            if base.wear_available.is_empty() {
+                bail!("skin `{}` has a float range but no wears", base.id);
+            }
+        }
+        (None, None) => {
+            if !base.wear_available.is_empty() {
+                bail!("skin `{}` has wears but no min/max float", base.id);
+            }
+        }
+        _ => bail!("skin `{}` must have both min and max float", base.id),
     }
-    validate_code_list(&base.wear_available, &WEAR_CODES, &base.id, "wear")?;
+    validate_code_list(&base.wear_available, &WEAR_CODES, &base.id, "wear", true)?;
     validate_code_list(
         &base.editions_available,
         &EDITION_CODES,
         &base.id,
         "edition",
+        false,
     )?;
     Ok(())
 }
 
-fn validate_code_list(values: &[String], allowed: &[&str], id: &str, label: &str) -> Result<()> {
-    if values.is_empty() {
+fn validate_code_list(
+    values: &[String],
+    allowed: &[&str],
+    id: &str,
+    label: &str,
+    allow_empty: bool,
+) -> Result<()> {
+    if values.is_empty() && !allow_empty {
         bail!("skin `{id}` has no available {label}s");
     }
     let mut last = None;

@@ -25,7 +25,7 @@ pub const BPS_DENOMINATOR: i64 = 10_000;
 #[must_use]
 pub fn rarity_tier(rarity_id: &str) -> Option<i64> {
     match rarity_id {
-        "rarity_common" => Some(0),
+        "rarity_common" | "rarity_default" | "rarity_common_highlight" => Some(0),
         "rarity_common_weapon" => Some(1),
         "rarity_uncommon_weapon" => Some(2),
         "rarity_rare" | "rarity_rare_weapon" | "rarity_rare_character" => Some(3),
@@ -403,6 +403,11 @@ impl Catalog {
             self.base_items.iter().map(|item| item.id.as_str()),
             "base item",
         )?;
+        let base_by_id: std::collections::BTreeMap<&str, &BaseItem> = self
+            .base_items
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
         let sku_ids = unique_catalog_ids(self.skus.iter().map(|sku| sku.id.as_str()), "sku")?;
         let _container_ids = unique_catalog_ids(
             self.containers
@@ -434,7 +439,7 @@ impl Catalog {
             }
         }
         for sku in &self.skus {
-            let Some(base) = self.base_items.iter().find(|base| base.id == sku.base_id) else {
+            let Some(base) = base_by_id.get(sku.base_id.as_str()).copied() else {
                 return Err(crate::error::DomainError::Validation(format!(
                     "sku `{}` references unknown base item `{}`",
                     sku.id, sku.base_id

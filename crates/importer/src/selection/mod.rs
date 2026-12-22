@@ -15,7 +15,7 @@ mod pools_items;
 mod pools_skins;
 mod pools_stickers;
 
-pub use categories::{CATEGORIES, CategorySpec, Selection, curated_selection};
+pub use categories::{CATEGORIES, CategorySpec, EQUIPMENT_CATEGORY, Selection, curated_selection};
 pub use mappings::{container_kind, weapon_category, wear_code, wear_display_name};
 pub use pools_containers::{
     SELECTED_CASES, SELECTED_KEYS, SELECTED_PINS_CAPSULES, SELECTED_SOUVENIR_PACKAGES,

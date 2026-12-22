@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::builder::build_catalog;
+use crate::builder::{build_catalog, build_full_catalog};
 use crate::docs::write_catalog_docs;
 use crate::fetch::load_source;
 use crate::images::{ImageReport, ensure_images_online};
@@ -32,6 +32,8 @@ pub struct ImportOptions {
     pub offline: bool,
     /// Explicit RFC 3339 UTC timestamp for reproducible output.
     pub generated_at: Option<String>,
+    /// Build the full source catalog instead of the curated selection.
+    pub full: bool,
 }
 
 /// Result of one import run.
@@ -74,8 +76,12 @@ pub fn run_import(options: &ImportOptions) -> Result<ImportSummary> {
         options.refresh,
         options.offline,
     )?;
-    let selection = curated_selection();
-    let mut built = build_catalog(&source, &selection, &generated_at, &options.source_base_url)?;
+    let mut built = if options.full {
+        build_full_catalog(&source, &generated_at, &options.source_base_url)?
+    } else {
+        let selection = curated_selection();
+        build_catalog(&source, &selection, &generated_at, &options.source_base_url)?
+    };
     std::fs::create_dir_all(&options.data_dir).with_context(|| {
         format!(
             "failed to create data directory {}",
@@ -91,8 +97,12 @@ pub fn run_import(options: &ImportOptions) -> Result<ImportSummary> {
         options.offline,
     )?;
     if !images.failures.is_empty() {
-        for failure in &images.failures {
+        for failure in images.failures.iter().take(10) {
             eprintln!("image warning: {failure}");
+        }
+        let remaining = images.failures.len().saturating_sub(10);
+        if remaining > 0 {
+            eprintln!("image warning: ... and {remaining} more image failures");
         }
     }
     let validation = validate_catalog(&built.catalog, &images_dir)?;

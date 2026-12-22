@@ -43,9 +43,9 @@ struct ImportCatalogArgs {
     /// Data directory receiving catalog.json and images/
     #[arg(long, default_value = "data")]
     data_dir: PathBuf,
-    /// Documentation directory receiving CATALOG.md
-    #[arg(long, default_value = "docs")]
-    docs_dir: PathBuf,
+    /// Documentation directory receiving CATALOG.md (defaults to `docs`, or `<data-dir>/docs` in `--full` mode)
+    #[arg(long)]
+    docs_dir: Option<PathBuf>,
     /// Read the seven source JSON files from this local directory (no network)
     #[arg(long)]
     source_dir: Option<PathBuf>,
@@ -64,6 +64,9 @@ struct ImportCatalogArgs {
     /// RFC 3339 timestamp to embed (defaults to current UTC time)
     #[arg(long)]
     generated_at: Option<String>,
+    /// Emit every source row (full catalog) instead of the curated selection
+    #[arg(long)]
+    full: bool,
 }
 
 #[derive(Debug, Args)]
@@ -134,15 +137,23 @@ fn run_import_command(args: ImportCatalogArgs) -> anyhow::Result<()> {
     let cache_dir = args
         .cache_dir
         .unwrap_or_else(|| args.data_dir.join(".cache"));
+    let docs_dir = args.docs_dir.unwrap_or_else(|| {
+        if args.full {
+            args.data_dir.join("docs")
+        } else {
+            PathBuf::from("docs")
+        }
+    });
     let options = ImportOptions {
         data_dir: args.data_dir,
-        docs_dir: args.docs_dir,
+        docs_dir,
         source_dir: args.source_dir,
         source_base_url: args.source_base_url,
         cache_dir,
         refresh: args.refresh,
         offline: args.offline,
         generated_at: args.generated_at,
+        full: args.full,
     };
     let summary = run_import(&options)?;
     println!(
