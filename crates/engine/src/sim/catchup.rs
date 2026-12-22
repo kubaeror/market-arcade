@@ -611,3 +611,47 @@ impl World {
         self.finish_deferred_catchup(now_real_ms)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CatchupOrigin, CatchupProgress};
+
+    #[test]
+    fn legacy_progress_json_defaults_origin_and_continuation() {
+        let progress = CatchupProgress {
+            profile_id: "p_0001".to_string(),
+            origin: CatchupOrigin::RestartOffline,
+            continuation_target_real_ms: Some(1234),
+            ..Default::default()
+        };
+        let mut value = serde_json::to_value(&progress).expect("serialize progress");
+        let object = value.as_object_mut().expect("progress object");
+        assert!(object.remove("origin").is_some());
+        assert!(object.remove("continuation_target_real_ms").is_some());
+        let decoded: CatchupProgress =
+            serde_json::from_value(value).expect("legacy progress decodes");
+        assert_eq!(decoded.origin, CatchupOrigin::Session);
+        assert_eq!(decoded.continuation_target_real_ms, None);
+        assert_eq!(decoded.profile_id, "p_0001");
+    }
+
+    #[test]
+    fn session_progress_omits_restart_only_fields() {
+        let session = CatchupProgress::default();
+        let value = serde_json::to_value(&session).expect("serialize session progress");
+        assert!(value.get("origin").is_none());
+        assert!(value.get("continuation_target_real_ms").is_none());
+        let restart = CatchupProgress {
+            origin: CatchupOrigin::RestartDeferred,
+            continuation_target_real_ms: Some(99),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&restart).expect("serialize restart progress");
+        assert_eq!(value["origin"], "restart_deferred");
+        assert_eq!(value["continuation_target_real_ms"], 99);
+        let decoded: CatchupProgress =
+            serde_json::from_value(value).expect("restart progress decodes");
+        assert_eq!(decoded.origin, CatchupOrigin::RestartDeferred);
+        assert_eq!(decoded.continuation_target_real_ms, Some(99));
+    }
+}
