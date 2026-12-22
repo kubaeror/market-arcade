@@ -95,44 +95,44 @@ async fn grant_funds(
     ensure_enabled(&state)?;
     let wallet = Wallet::parse(&request.wallet).map_err(ApiError::from)?;
     let now = now_ms();
-    let (code, market_cents, vault_cents) = {
-        let mut world = state.world.lock().await;
-        require_profile(&world, &request.profile_id)?;
-        let mut serial = world.codes.len().saturating_add(1);
-        let code = loop {
-            let candidate = format!("TEST-{serial}");
-            if !world.codes.contains_key(&candidate) {
-                break candidate;
-            }
-            serial = serial.saturating_add(1);
-        };
-        let new = NewCode {
-            code: Some(code),
-            wallet,
-            amount_cents: request.amount_cents,
-            max_redemptions: Some(1),
-            per_profile_once: Some(true),
-            expires_at_ms: None,
-            note: Some("test helper grant".to_string()),
-        };
-        let created = world.create_code(&new, now).map_err(ApiError::from)?;
-        world
-            .redeem_code(&created.code, &request.profile_id, now)
-            .map_err(ApiError::from)?;
-        let profile = world.profile(&request.profile_id).ok_or_else(|| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "profile_not_found",
-                "Profile not found",
-            )
-        })?;
-        (
-            created.code,
-            profile.balances.market_cents,
-            profile.balances.vault_cents,
-        )
-    };
-    let revision = state.persist_world().await?;
+    let ((code, market_cents, vault_cents), revision, _) = state
+        .commit_mutation(|world| {
+            require_profile(world, &request.profile_id)?;
+            let mut serial = world.codes.len().saturating_add(1);
+            let code = loop {
+                let candidate = format!("TEST-{serial}");
+                if !world.codes.contains_key(&candidate) {
+                    break candidate;
+                }
+                serial = serial.saturating_add(1);
+            };
+            let new = NewCode {
+                code: Some(code),
+                wallet,
+                amount_cents: request.amount_cents,
+                max_redemptions: Some(1),
+                per_profile_once: Some(true),
+                expires_at_ms: None,
+                note: Some("test helper grant".to_string()),
+            };
+            let created = world.create_code(&new, now).map_err(ApiError::from)?;
+            world
+                .redeem_code(&created.code, &request.profile_id, now)
+                .map_err(ApiError::from)?;
+            let profile = world.profile(&request.profile_id).ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "profile_not_found",
+                    "Profile not found",
+                )
+            })?;
+            Ok((
+                created.code,
+                profile.balances.market_cents,
+                profile.balances.vault_cents,
+            ))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -190,87 +190,86 @@ async fn grant_items(
             format!("quantity must be between 1 and {MAX_TEST_ITEMS}"),
         ));
     }
-    let (stack_ids, instance_ids) = {
-        let mut world = state.world.lock().await;
-        require_profile(&world, &request.profile_id)?;
-        let meta =
-            world.catalog.sku(&request.sku).cloned().ok_or_else(|| {
+    let ((stack_ids, instance_ids), revision, _) = state
+        .commit_mutation(|world| {
+            require_profile(world, &request.profile_id)?;
+            let meta = world.catalog.sku(&request.sku).cloned().ok_or_else(|| {
                 ApiError::new(StatusCode::NOT_FOUND, "sku_not_found", "Unknown SKU")
             })?;
-        let lock = request.locked.unwrap_or(false).then(|| {
-            (
-                world
-                    .world_time_ms
-                    .saturating_add(i64::try_from(world.rules.reward_lock_ms).unwrap_or(0)),
-                LockKind::Reward,
-            )
-        });
-        let mut stack_ids = Vec::new();
-        let mut instance_ids = Vec::new();
-        if meta.stackable {
-            let total_basis = match request.cost_basis_cents {
-                Some(value) if value >= 0 => value,
-                Some(_) => {
-                    return Err(ApiError::bad_request(
-                        "invalid_amount",
-                        "cost_basis_cents must not be negative",
-                    ));
-                }
-                None => meta
-                    .seed_price_cents
-                    .saturating_mul(i64::try_from(quantity).unwrap_or(i64::MAX)),
-            };
-            let stack_id = world
-                .mint_stack(
-                    &request.profile_id,
-                    &request.sku,
-                    quantity,
-                    total_basis,
-                    "test_helper",
-                    lock.map(|(unlock, _)| unlock),
-                    lock.map(|(_, kind)| kind),
+            let lock = request.locked.unwrap_or(false).then(|| {
+                (
+                    world
+                        .world_time_ms
+                        .saturating_add(i64::try_from(world.rules.reward_lock_ms).unwrap_or(0)),
+                    LockKind::Reward,
                 )
-                .map_err(ApiError::from)?;
-            stack_ids.push(stack_id);
-        } else {
-            let min = meta.min_float_micro.unwrap_or(0);
-            let max = meta.max_float_micro.unwrap_or(1_000_000);
-            let default_float = min.saturating_add(max.saturating_sub(min) / 2);
-            let float = request
-                .float_micro
-                .unwrap_or(default_float)
-                .clamp(min.max(0), max.clamp(0, 1_000_000));
-            let basis = match request.cost_basis_cents {
-                Some(value) if value >= 0 => value,
-                Some(_) => {
-                    return Err(ApiError::bad_request(
-                        "invalid_amount",
-                        "cost_basis_cents must not be negative",
-                    ));
-                }
-                None => meta.seed_price_cents.max(0),
-            };
-            for _ in 0..quantity {
-                let instance_id = world
-                    .mint_instance(
+            });
+            let mut stack_ids = Vec::new();
+            let mut instance_ids = Vec::new();
+            if meta.stackable {
+                let total_basis = match request.cost_basis_cents {
+                    Some(value) if value >= 0 => value,
+                    Some(_) => {
+                        return Err(ApiError::bad_request(
+                            "invalid_amount",
+                            "cost_basis_cents must not be negative",
+                        ));
+                    }
+                    None => meta
+                        .seed_price_cents
+                        .saturating_mul(i64::try_from(quantity).unwrap_or(i64::MAX)),
+                };
+                let stack_id = world
+                    .mint_stack(
                         &request.profile_id,
                         &request.sku,
-                        float,
-                        request.wear.clone().or_else(|| meta.wear.clone()),
-                        request.edition.clone().or_else(|| meta.edition.clone()),
-                        basis,
+                        quantity,
+                        total_basis,
                         "test_helper",
                         lock.map(|(unlock, _)| unlock),
                         lock.map(|(_, kind)| kind),
                     )
                     .map_err(ApiError::from)?;
-                instance_ids.push(instance_id);
+                stack_ids.push(stack_id);
+            } else {
+                let min = meta.min_float_micro.unwrap_or(0);
+                let max = meta.max_float_micro.unwrap_or(1_000_000);
+                let default_float = min.saturating_add(max.saturating_sub(min) / 2);
+                let float = request
+                    .float_micro
+                    .unwrap_or(default_float)
+                    .clamp(min.max(0), max.clamp(0, 1_000_000));
+                let basis = match request.cost_basis_cents {
+                    Some(value) if value >= 0 => value,
+                    Some(_) => {
+                        return Err(ApiError::bad_request(
+                            "invalid_amount",
+                            "cost_basis_cents must not be negative",
+                        ));
+                    }
+                    None => meta.seed_price_cents.max(0),
+                };
+                for _ in 0..quantity {
+                    let instance_id = world
+                        .mint_instance(
+                            &request.profile_id,
+                            &request.sku,
+                            float,
+                            request.wear.clone().or_else(|| meta.wear.clone()),
+                            request.edition.clone().or_else(|| meta.edition.clone()),
+                            basis,
+                            "test_helper",
+                            lock.map(|(unlock, _)| unlock),
+                            lock.map(|(_, kind)| kind),
+                        )
+                        .map_err(ApiError::from)?;
+                    instance_ids.push(instance_id);
+                }
             }
-        }
-        world.revision = world.revision.saturating_add(1);
-        (stack_ids, instance_ids)
-    };
-    let revision = state.persist_world().await?;
+            world.revision = world.revision.saturating_add(1);
+            Ok((stack_ids, instance_ids))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -305,12 +304,12 @@ async fn advance_ticks(
             format!("ticks must be between 1 and {MAX_TEST_TICKS}"),
         ));
     }
-    let (world_time_ms, ticks_processed) = {
-        let mut world = state.world.lock().await;
-        let summary = world.advance_ticks(request.ticks);
-        (summary.world_time_ms, world.ticks_processed)
-    };
-    let revision = state.persist_world().await?;
+    let ((world_time_ms, ticks_processed), revision, _) = state
+        .commit_mutation(|world| {
+            let summary = world.advance_ticks(request.ticks);
+            Ok((summary.world_time_ms, world.ticks_processed))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "tick",
         "revision": revision,
@@ -350,39 +349,39 @@ async fn set_contact(
     }
     let contact = ContactId::parse(&request.contact).map_err(ApiError::from)?;
     let now = now_ms();
-    let xp = {
-        let mut world = state.world.lock().await;
-        require_profile(&world, &request.profile_id)?;
-        if !world.contact_level(&request.profile_id, contact).1 {
-            unlock_contact(&mut world, &request.profile_id, contact, "test_helper", now);
-        }
-        let threshold =
-            contact_trust_threshold(&world, &request.profile_id, contact, request.level)
-                .unwrap_or(0)
-                .max(0);
-        let profile = world.profile_mut(&request.profile_id).ok_or_else(|| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "profile_not_found",
-                "Profile not found",
-            )
-        })?;
-        let entry = profile
-            .contacts
-            .entry(contact)
-            .or_insert(ContactTrustState {
-                xp: 0,
-                level: 1,
-                unlocked: true,
-            });
-        entry.unlocked = true;
-        entry.level = request.level;
-        entry.xp = threshold;
-        let xp = entry.xp;
-        world.revision = world.revision.saturating_add(1);
-        xp
-    };
-    let revision = state.persist_world().await?;
+    let (xp, revision, _) = state
+        .commit_mutation(|world| {
+            require_profile(world, &request.profile_id)?;
+            if !world.contact_level(&request.profile_id, contact).1 {
+                unlock_contact(world, &request.profile_id, contact, "test_helper", now);
+            }
+            let threshold =
+                contact_trust_threshold(world, &request.profile_id, contact, request.level)
+                    .unwrap_or(0)
+                    .max(0);
+            let profile = world.profile_mut(&request.profile_id).ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "profile_not_found",
+                    "Profile not found",
+                )
+            })?;
+            let entry = profile
+                .contacts
+                .entry(contact)
+                .or_insert(ContactTrustState {
+                    xp: 0,
+                    level: 1,
+                    unlocked: true,
+                });
+            entry.unlocked = true;
+            entry.level = request.level;
+            entry.xp = threshold;
+            let xp = entry.xp;
+            world.revision = world.revision.saturating_add(1);
+            Ok(xp)
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -423,12 +422,12 @@ async fn set_events(
             "kinds must be at most 64 non-empty printable strings of 64 characters",
         ));
     }
-    let kinds = {
-        let mut world = state.world.lock().await;
-        world.set_active_event_kinds(&request.kinds);
-        world.active_event_kinds()
-    };
-    let revision = state.persist_world().await?;
+    let (kinds, revision, _) = state
+        .commit_mutation(|world| {
+            world.set_active_event_kinds(&request.kinds);
+            Ok(world.active_event_kinds())
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -461,20 +460,20 @@ async fn grant_armory_credits_route(
         ));
     }
     let now = now_ms();
-    let credits = {
-        let mut world = state.world.lock().await;
-        require_profile(&world, &request.profile_id)?;
-        engine::progression::armory::grant_armory_credits(
-            &mut world,
-            &request.profile_id,
-            request.credits,
-            "test_helper",
-            now,
-        );
-        world.revision = world.revision.saturating_add(1);
-        world.armory_credits_for(&request.profile_id)
-    };
-    let revision = state.persist_world().await?;
+    let (credits, revision, _) = state
+        .commit_mutation(|world| {
+            require_profile(world, &request.profile_id)?;
+            engine::progression::armory::grant_armory_credits(
+                world,
+                &request.profile_id,
+                request.credits,
+                "test_helper",
+                now,
+            );
+            world.revision = world.revision.saturating_add(1);
+            Ok(world.armory_credits_for(&request.profile_id))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -508,47 +507,44 @@ async fn set_campaign(
             format!("chapter must be between 1 and {CAMPAIGN_LAST_CHAPTER}"),
         ));
     }
-    let (campaign, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        require_profile(&world, &request.profile_id)?;
-        let quest_ids: Vec<String> = world
-            .progression
-            .content
-            .quests
-            .values()
-            .filter(|quest| {
-                quest.category == "campaign"
-                    && quest.path.is_none()
-                    && quest
-                        .chapter
-                        .is_some_and(|chapter| chapter <= request.chapter)
-            })
-            .map(|quest| quest.id.clone())
-            .collect();
-        if quest_ids.is_empty() {
-            return Err(ApiError::bad_request(
-                "invalid_chapter",
-                "no shared campaign quests exist for that chapter",
-            ));
-        }
-        let world_time_ms = world.world_time_ms;
-        let progression = world
-            .ensure_progression_mut(&request.profile_id)
-            .map_err(ApiError::from)?;
-        for quest_id in quest_ids {
-            let record = progression.quests.entry(quest_id).or_default();
-            record.status = QuestStatus::Claimed;
-            record.objectives_done = true;
-            record.completed_at_ms.get_or_insert(world_time_ms);
-            record.claimed_at_ms.get_or_insert(world_time_ms);
-        }
-        world.revision = world.revision.saturating_add(1);
-        (
-            campaign_progress(&world, &request.profile_id),
-            world_time_ms,
-        )
-    };
-    let revision = state.persist_world().await?;
+    let ((campaign, world_time_ms), revision, _) = state
+        .commit_mutation(|world| {
+            require_profile(world, &request.profile_id)?;
+            let quest_ids: Vec<String> = world
+                .progression
+                .content
+                .quests
+                .values()
+                .filter(|quest| {
+                    quest.category == "campaign"
+                        && quest.path.is_none()
+                        && quest
+                            .chapter
+                            .is_some_and(|chapter| chapter <= request.chapter)
+                })
+                .map(|quest| quest.id.clone())
+                .collect();
+            if quest_ids.is_empty() {
+                return Err(ApiError::bad_request(
+                    "invalid_chapter",
+                    "no shared campaign quests exist for that chapter",
+                ));
+            }
+            let world_time_ms = world.world_time_ms;
+            let progression = world
+                .ensure_progression_mut(&request.profile_id)
+                .map_err(ApiError::from)?;
+            for quest_id in quest_ids {
+                let record = progression.quests.entry(quest_id).or_default();
+                record.status = QuestStatus::Claimed;
+                record.objectives_done = true;
+                record.completed_at_ms.get_or_insert(world_time_ms);
+                record.claimed_at_ms.get_or_insert(world_time_ms);
+            }
+            world.revision = world.revision.saturating_add(1);
+            Ok((campaign_progress(world, &request.profile_id), world_time_ms))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -595,50 +591,47 @@ async fn set_quest_state(
             ));
         }
     };
-    let (world_time_ms, campaign) = {
-        let mut world = state.world.lock().await;
-        require_profile(&world, &request.profile_id)?;
-        if !world
-            .progression
-            .content
-            .quests
-            .contains_key(&request.quest_id)
-        {
-            return Err(ApiError::new(
-                StatusCode::NOT_FOUND,
-                "quest_not_found",
-                "Quest not found",
-            ));
-        }
-        let world_time_ms = world.world_time_ms;
-        let progression = world
-            .ensure_progression_mut(&request.profile_id)
-            .map_err(ApiError::from)?;
-        let record = progression
-            .quests
-            .entry(request.quest_id.clone())
-            .or_default();
-        record.status = status;
-        let done = matches!(status, QuestStatus::Completed | QuestStatus::ChoiceRequired);
-        record.objectives_done = done;
-        match status {
-            QuestStatus::Completed | QuestStatus::ChoiceRequired => {
-                record.completed_at_ms.get_or_insert(world_time_ms);
+    let ((world_time_ms, campaign), revision, _) = state
+        .commit_mutation(|world| {
+            require_profile(world, &request.profile_id)?;
+            if !world
+                .progression
+                .content
+                .quests
+                .contains_key(&request.quest_id)
+            {
+                return Err(ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "quest_not_found",
+                    "Quest not found",
+                ));
             }
-            QuestStatus::Active => {
-                record.accepted_at_ms.get_or_insert(world_time_ms);
-                record.completed_at_ms = None;
-                record.claimed_at_ms = None;
+            let world_time_ms = world.world_time_ms;
+            let progression = world
+                .ensure_progression_mut(&request.profile_id)
+                .map_err(ApiError::from)?;
+            let record = progression
+                .quests
+                .entry(request.quest_id.clone())
+                .or_default();
+            record.status = status;
+            let done = matches!(status, QuestStatus::Completed | QuestStatus::ChoiceRequired);
+            record.objectives_done = done;
+            match status {
+                QuestStatus::Completed | QuestStatus::ChoiceRequired => {
+                    record.completed_at_ms.get_or_insert(world_time_ms);
+                }
+                QuestStatus::Active => {
+                    record.accepted_at_ms.get_or_insert(world_time_ms);
+                    record.completed_at_ms = None;
+                    record.claimed_at_ms = None;
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        world.revision = world.revision.saturating_add(1);
-        (
-            world_time_ms,
-            campaign_progress(&world, &request.profile_id),
-        )
-    };
-    let revision = state.persist_world().await?;
+            world.revision = world.revision.saturating_add(1);
+            Ok((world_time_ms, campaign_progress(world, &request.profile_id)))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
@@ -672,44 +665,44 @@ async fn fast_forward(
     ApiJson(request): ApiJson<FastForwardRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ensure_enabled(&state)?;
-    let (world_time_ms, offset_ms, last_clock_real_ms) = {
-        let mut world = state.world.lock().await;
-        if world.active_session.is_some() {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "session_active",
-                "Leave the active session before fast-forwarding the clock",
-            ));
-        }
-        let tick_ms = world.rules.tick_ms.max(1);
-        let offset = match (request.offset_ms, request.ticks) {
-            (Some(offset), None) => offset,
-            (None, Some(ticks)) => i64::try_from(ticks)
-                .unwrap_or(i64::MAX)
-                .saturating_mul(tick_ms),
-            (None, None) => {
-                return Err(ApiError::bad_request(
-                    "invalid_offset",
-                    "Provide offset_ms or ticks",
+    let ((world_time_ms, offset_ms, last_clock_real_ms), revision, _) = state
+        .commit_mutation(|world| {
+            if world.active_session.is_some() {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "session_active",
+                    "Leave the active session before fast-forwarding the clock",
                 ));
             }
-            (Some(_), Some(_)) => {
+            let tick_ms = world.rules.tick_ms.max(1);
+            let offset = match (request.offset_ms, request.ticks) {
+                (Some(offset), None) => offset,
+                (None, Some(ticks)) => i64::try_from(ticks)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(tick_ms),
+                (None, None) => {
+                    return Err(ApiError::bad_request(
+                        "invalid_offset",
+                        "Provide offset_ms or ticks",
+                    ));
+                }
+                (Some(_), Some(_)) => {
+                    return Err(ApiError::bad_request(
+                        "invalid_offset",
+                        "Provide only one of offset_ms or ticks",
+                    ));
+                }
+            };
+            if offset <= 0 || offset > MAX_TEST_OFFSET_MS {
                 return Err(ApiError::bad_request(
                     "invalid_offset",
-                    "Provide only one of offset_ms or ticks",
+                    format!("offset must be between 1 and {MAX_TEST_OFFSET_MS} ms"),
                 ));
             }
-        };
-        if offset <= 0 || offset > MAX_TEST_OFFSET_MS {
-            return Err(ApiError::bad_request(
-                "invalid_offset",
-                format!("offset must be between 1 and {MAX_TEST_OFFSET_MS} ms"),
-            ));
-        }
-        world.last_clock_real_ms = world.last_clock_real_ms.saturating_sub(offset).max(0);
-        (world.world_time_ms, offset, world.last_clock_real_ms)
-    };
-    let revision = state.persist_world().await?;
+            world.last_clock_real_ms = world.last_clock_real_ms.saturating_sub(offset).max(0);
+            Ok((world.world_time_ms, offset, world.last_clock_real_ms))
+        })
+        .await?;
     Ok(Json(json!({
         "revision": revision,
         "world_time_ms": world_time_ms,

@@ -397,11 +397,12 @@ impl crate::world::World {
             (None, None) => self.sku_fvm_cents(&request.sku).max(seed_price),
         };
         let spread = spread_bps(&resolved.info.desk, request.qty);
-        let mut quote_price = if side == "buy" {
+        let quote_base = if side == "buy" {
             crate::valuation::mul_div_sat(mid, 10_000 + spread, 10_000).max(1)
         } else {
             crate::valuation::mul_div_sat(mid, 10_000 - spread, 10_000).max(1)
         };
+        let mut quote_price = quote_base;
         // When the profile sells to the desk, the desk is the final buyer:
         // cap its bid at the shared promo-aware bot max buy price (active promo
         // sale or post-promo cooling ramp).
@@ -413,10 +414,13 @@ impl crate::world::World {
         let band = 500i64;
         let min_unit = crate::valuation::mul_div_sat(quote_price, 10_000 - band, 10_000).max(1);
         let band_max =
-            crate::valuation::mul_div_sat(quote_price, 10_000 + band, 10_000).max(min_unit);
+            crate::valuation::mul_div_sat(quote_base, 10_000 + band, 10_000).max(min_unit);
         // A negotiated sell price must never exceed the promo-aware desk bid
         // either, otherwise the +5% negotiation band lets promo stock bypass
-        // the cap enforced on `quote_price`.
+        // the cap enforced on `quote_price`. Compute the normal band edge from
+        // the uncapped quote and apply the promo-aware ramp once so cooling
+        // keeps a proportional slice of the band headroom instead of
+        // double-ramping an already cooled quote.
         let max_unit = if side == "sell" {
             self.promo_aware_max_buy_price(&request.sku, band_max)
                 .max(quote_price)

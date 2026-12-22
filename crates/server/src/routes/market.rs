@@ -53,6 +53,12 @@ pub(crate) fn optional_viewer(
 ) -> Option<String> {
     let raw = read_cookie(headers, crate::session::COOKIE_NAME)?;
     let claims = decode_cookie(&state.session_secret, &raw)?;
+    let max_age_ms = i64::try_from(state.hardening.config.session_max_age_secs)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000);
+    if crate::session::claims_outside_lifetime(&claims, crate::state::now_ms(), max_age_ms) {
+        return None;
+    }
     let active = world.active_session.as_ref()?;
     if active.id != claims.session_id || active.profile_id != claims.profile_id {
         return None;
@@ -84,7 +90,7 @@ pub(crate) fn mutation_claims(
 /// Returns structured `no_active_session`, `session_mismatch`,
 /// `profile_retired` or `unauthorized` errors.
 pub(crate) fn verified_owner(
-    world: &mut World,
+    world: &World,
     claims: &crate::session::SessionClaims,
 ) -> Result<String, ApiError> {
     let profile = verify_session(world, claims)?;

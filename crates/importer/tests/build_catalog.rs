@@ -25,6 +25,24 @@ const SELECTION: Selection = Selection {
     graffiti_names: &[],
 };
 
+const DUP_SELECTION: Selection = Selection {
+    skin_names: &[],
+    skin_ids: &["skin-test", "skin-twin"],
+    case_names: &[],
+    sticker_capsule_names: &[],
+    souvenir_package_names: &[],
+    pins_capsule_names: &[],
+    sticker_names: &[],
+    key_names: &[],
+    collectible_names: &[],
+    charm_names: &[],
+    agent_names: &[],
+    music_kit_names: &[],
+    pin_names: &[],
+    patch_names: &[],
+    graffiti_names: &[],
+};
+
 fn fixture() -> SourceBundle {
     let skins: Vec<SourceSkin> = serde_json::from_str(
         r##"[{
@@ -283,4 +301,65 @@ fn missing_or_ambiguous_curated_names_fail_loudly() {
     )
     .unwrap_err();
     assert!(format!("{err:#}").contains("RFC 3339"));
+}
+
+#[test]
+fn duplicate_base_names_are_sorted_deterministically_and_tolerated() {
+    let mut source = fixture();
+    let mut duplicate_skin = source.skins[0].clone();
+    duplicate_skin.id = "skin-twin".to_owned();
+    source.skins.push(duplicate_skin);
+    let mut duplicate_variant = source.variants[0].clone();
+    duplicate_variant.id = "skin-twin_ft".to_owned();
+    duplicate_variant.skin_id = "skin-twin".to_owned();
+    source.variants.push(duplicate_variant);
+    let first = build_catalog(
+        &source,
+        &DUP_SELECTION,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .unwrap();
+    let second = build_catalog(
+        &source,
+        &DUP_SELECTION,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .unwrap();
+    assert_eq!(first.catalog, second.catalog);
+    let ids: Vec<&str> = first
+        .catalog
+        .base_items
+        .iter()
+        .map(|base| base.id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["skin-test", "skin-twin"]);
+    assert!(
+        first
+            .catalog
+            .base_items
+            .iter()
+            .all(|base| base.name == "AK-47 | Test Redline")
+    );
+    assert_eq!(first.catalog.skus.len(), 4);
+}
+
+#[test]
+fn docs_generator_and_committed_catalog_docs_keep_related_docs_header() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let docs_dir =
+        std::env::temp_dir().join(format!("vault730-catalog-docs-{}", std::process::id()));
+    let catalog = importer::validate::load_catalog(&data_dir).unwrap();
+    let summary = importer::validate::validate_data_dir(&data_dir).unwrap();
+    importer::docs::write_catalog_docs(&catalog, &summary, &data_dir, &docs_dir).unwrap();
+    let header = "> Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)";
+    let generated = std::fs::read_to_string(docs_dir.join("CATALOG.md")).unwrap();
+    assert!(generated.contains(header));
+    let committed = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/CATALOG.md"),
+    )
+    .unwrap();
+    assert!(committed.contains(header));
+    let _ = std::fs::remove_dir_all(&docs_dir);
 }
