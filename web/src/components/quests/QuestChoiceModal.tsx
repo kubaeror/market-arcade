@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ScrollText } from 'lucide-react'
 
 import type { QuestView } from '../../api/types'
@@ -29,9 +29,12 @@ export function QuestChoiceModal({
   useResetOnChange(`${quest?.id ?? ''}:${open}`, () => {
     setSelected(null)
   })
-  useEffect(() => {
+  const resetChoose = useEffectEvent(() => {
     actions.choose.reset()
-  }, [quest?.id, open, actions.choose])
+  })
+  useEffect(() => {
+    resetChoose()
+  }, [quest?.id, open])
 
   const chosenChoice = useMemo(
     () => quest?.choices.find((choice) => choice.id === selected) ?? null,

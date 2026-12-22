@@ -244,16 +244,16 @@ export function CommandPalette({
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 if (results.length > 0) {
-                  setActiveIndex((index) => (index + 1) % results.length)
+                  setActiveIndex((safeActiveIndex + 1) % results.length)
                 }
               } else if (event.key === 'ArrowUp') {
                 event.preventDefault()
                 if (results.length > 0) {
-                  setActiveIndex((index) => (index - 1 + results.length) % results.length)
+                  setActiveIndex((safeActiveIndex - 1 + results.length) % results.length)
                 }
               } else if (event.key === 'Enter') {
                 event.preventDefault()
-                select(results[activeIndex])
+                select(results[safeActiveIndex])
               }
             }}
             placeholder="Search skins, cases, contacts or jump to a page…"
@@ -261,7 +261,7 @@ export function CommandPalette({
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
-            aria-activedescendant={results[activeIndex] ? `palette-${results[activeIndex].id}` : undefined}
+            aria-activedescendant={results[safeActiveIndex] ? `palette-${results[safeActiveIndex].id}` : undefined}
             className="h-14 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-text3"
           />
           <kbd className="num hidden rounded border border-line bg-raised px-1.5 py-0.5 text-[10px] text-text3 sm:inline">
@@ -296,13 +296,13 @@ export function CommandPalette({
                       id={`palette-${result.id}`}
                       data-index={index}
                       role="option"
-                      aria-selected={index === activeIndex}
+                      aria-selected={index === safeActiveIndex}
                       type="button"
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => select(result)}
                       className={cn(
                         'flex w-full items-center gap-3 rounded-control px-2.5 py-2 text-left transition-colors',
-                        index === activeIndex ? 'bg-purple/10 text-text' : 'text-text2 hover:bg-white/5',
+                        index === safeActiveIndex ? 'bg-purple/10 text-text' : 'text-text2 hover:bg-white/5',
                       )}
                     >
                       <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-raised/70 text-text2">
@@ -326,7 +326,7 @@ export function CommandPalette({
                         </span>
                         <span className="block truncate text-[11px] text-text3">{result.sublabel}</span>
                       </span>
-                      {index === activeIndex && (
+                      {index === safeActiveIndex && (
                         <CornerDownLeft className="size-3.5 shrink-0 text-lavender-dim" aria-hidden />
                       )}
                     </button>
