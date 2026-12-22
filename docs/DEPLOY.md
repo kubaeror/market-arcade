@@ -49,6 +49,13 @@ Production hardening in `compose.coolify.yaml`:
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
   buffering on `/api/events` and `/events*` for SSE, and caches `/assets/*`
   immutably while serving `index.html` with `no-cache`.
+- `/images/*` is proxied to the API, which streams bounded chunks and sets
+  strong `ETag` plus `Cache-Control: public, max-age=86400,
+  stale-while-revalidate=604800` (`304 Not Modified` via `If-None-Match`).
+  Catalog filenames are not content-hashed, so the API does not mark them
+  `immutable` and Caddy passes those headers through unchanged; aligning any
+  Caddy-side edge cache/header policy with the API is a follow-up with PR #16
+  (Caddy hardening).
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
 `web` on host port `8080` mapped to container port `80` on all interfaces,
