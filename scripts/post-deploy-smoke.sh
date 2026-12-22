@@ -5,7 +5,7 @@
 # catalog image, TEST_HELPERS disabled) and, unless SMOKE_READ_ONLY=1, a safe
 # mutation flow against a disposable profile: operator auth -> profile create
 # -> session select -> voucher code redeem -> Market limit order + cancel ->
-# VAULT730 purchase -> session leave -> profile retire.
+# VAULT730 purchase -> session leave -> profile retire -> profile purge.
 #
 # Usage:
 #   BASE_URL=http://market.local OPERATOR_KEY=... scripts/post-deploy-smoke.sh
@@ -60,11 +60,15 @@ cleanup() {
   local status=$?
   trap - EXIT
   if [[ -n "$PROFILE_ID" && -n "$OPERATOR_KEY" ]]; then
-    # Best-effort retire of the disposable smoke profile.
+    # Best-effort retire then prune of the disposable smoke profile.
     curl -sS --max-time "$REQ_TIMEOUT" -o /dev/null \
       -X POST -H @"$TMP_DIR/auth.hdr" -H "Content-Type: application/json" \
       --data '{}' \
       "$BASE_URL/api/operator/profiles/$PROFILE_ID/retire" || true
+    curl -sS --max-time "$REQ_TIMEOUT" -o /dev/null \
+      -X POST -H @"$TMP_DIR/auth.hdr" -H "Content-Type: application/json" \
+      --data "{\"profile_ids\":[\"$PROFILE_ID\"]}" \
+      "$BASE_URL/api/operator/profiles/purge" || true
   fi
   rm -rf "$TMP_DIR"
   exit "$status"
@@ -139,6 +143,13 @@ SKUS="$(jq -er '.catalog_counts.skus // 0' "$BODY")"
 QUESTS="$(jq -er '.content_counts.quests // 0' "$BODY")"
 [[ "$BASE_ITEMS" -gt 0 && "$SKUS" -gt 0 && "$QUESTS" -gt 0 ]] || fail "health catalog/content counts are empty"
 echo "  ok: database=$DB_STATE base_items=$BASE_ITEMS skus=$SKUS quests=$QUESTS"
+
+step "ready"
+request GET /api/ready
+expect_status 200 "ready"
+jq -e '.ready == true and .status == "ready" and .persistence == "ok"' "$BODY" >/dev/null \
+  || fail "readiness response is not ready"
+echo "  ok: ready store=$(jq -r '.store // "unknown"' "$BODY") persistence=ok"
 
 step "bootstrap"
 request GET /api/bootstrap
@@ -277,6 +288,9 @@ expect_status 200 "session leave"
 request POST "/api/operator/profiles/$PROFILE_ID/retire" '{}' --auth
 expect_status 200 "profile retire"
 jq -e '.profile.retired == true' "$BODY" >/dev/null || fail "profile retire did not mark retired"
+request POST "/api/operator/profiles/purge" "{\"profile_ids\":[\"$PROFILE_ID\"]}" --auth
+expect_status 200 "profile purge"
+jq -e '.purged_count == 1' "$BODY" >/dev/null || fail "profile purge did not prune disposable profile"
 PROFILE_ID=""
 
 echo "PASS: all smoke checks succeeded"

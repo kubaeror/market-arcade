@@ -1421,6 +1421,9 @@
     "next_offer_serial": 0,
     "offers": {}
   },
+  "idempotency": {
+    "entries": {}
+  },
   "inventory": {
     "instances": {},
     "next_instance_serial": 1,

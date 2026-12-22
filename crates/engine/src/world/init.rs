@@ -1,6 +1,7 @@
 //! World configuration types and initialization from catalog/content/config.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -425,11 +426,12 @@ pub fn initialize_new_world(
         credit: CreditState::default(),
         office: OfficeState::default(),
         trade_journal: crate::trade_journal::TradeJournalState::default(),
+        idempotency: crate::idempotency::IdempotencyState::default(),
         offline_reports: BTreeMap::new(),
         catchup_progress: None,
         last_watchlist_tick: None,
         trade_lock_notified: std::collections::BTreeSet::new(),
-        catalog: catalog_index,
+        catalog: Arc::new(catalog_index),
         suppress_progression_mib: false,
         seed_only: false,
     };

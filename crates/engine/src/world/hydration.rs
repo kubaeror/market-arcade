@@ -18,6 +18,8 @@
 //! [`World::hydrate_loaded_snapshot`] runs the exact legacy load order used by
 //! server bootstrap and does not bump the persisted world revision.
 
+use std::sync::Arc;
+
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
@@ -171,7 +173,7 @@ impl World {
                 .iter()
                 .any(|base| !self.catalog.bases.contains_key(&base.id));
         if catalog_changed || self.catalog.skus.is_empty() {
-            self.catalog = crate::catalog_index::CatalogIndex::from_catalog(catalog);
+            self.catalog = Arc::new(crate::catalog_index::CatalogIndex::from_catalog(catalog));
             let seed_meta = crate::market::MarketState::from_catalog(catalog).seeds;
             for (sku, seed) in seed_meta {
                 self.market.seeds.entry(sku).or_insert(seed);
@@ -182,7 +184,7 @@ impl World {
         // loaded catalog even when only metadata/version changed (same SKU set).
         self.catalog_version.clone_from(&catalog.catalog_version);
         self.catalog_schema_version = catalog.schema_version;
-        self.catalog.backfill_display_metadata(catalog);
+        Arc::make_mut(&mut self.catalog).backfill_display_metadata(catalog);
         for difficulty in Difficulty::ALL {
             if let (Some(anchors), Ok(profile)) = (
                 self.rules.difficulties.get_mut(difficulty.as_str()),

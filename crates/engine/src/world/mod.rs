@@ -2,6 +2,7 @@
 //! ledger, codes, contact catalogue and placeholder subsystem state.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,10 +35,12 @@ mod hydration;
 mod init;
 mod portfolio;
 mod profiles;
+mod retire;
 mod session;
 pub mod snapshot;
 
 pub use init::*;
+pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};
 pub use snapshot::{
     OLDEST_SUPPORTED_SCHEMA_VERSION, SNAPSHOT_MIGRATIONS, SnapshotDrift, SnapshotMetadata,
     SnapshotMigrationStep, WORLD_SCHEMA_VERSION, migrate_snapshot, snapshot_metadata_for,
@@ -169,6 +172,10 @@ pub struct World {
     /// Profile-scoped trade journal annotations (tags, notes, thesis).
     #[serde(default)]
     pub trade_journal: crate::trade_journal::TradeJournalState,
+    /// Bounded server idempotency-response cache for retried mutating
+    /// commands; persisted so retries survive restarts.
+    #[serde(default)]
+    pub idempotency: crate::idempotency::IdempotencyState,
     /// Most recent Offline Report per profile (bounded, Task 11).
     #[serde(default)]
     pub offline_reports: BTreeMap<String, crate::sim::offline::OfflineReport>,
@@ -183,8 +190,10 @@ pub struct World {
     #[serde(default)]
     pub trade_lock_notified: std::collections::BTreeSet<String>,
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
+    /// Wrapped in `Arc` so snapshot/trial world clones share the immutable
+    /// catalog metadata instead of deep-copying thousands of SKU entries.
     #[serde(default)]
-    pub catalog: CatalogIndex,
+    pub catalog: Arc<CatalogIndex>,
     /// Transient guard suppressing public progression signals during private
     /// Quiet Desk settlements (never serialized).
     #[serde(skip, default)]

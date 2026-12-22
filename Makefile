@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test e2e lint build up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web test e2e lint build bundle-check up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -10,7 +10,7 @@ dev-db:
 dev-api:
 	DATA_DIR=$${DATA_DIR:-data} \
 	OPERATOR_KEY=$${OPERATOR_KEY:-dev-operator-key-change-me} \
-	SESSION_SECRET=$${SESSION_SECRET:-dev-session-secret-change-me} \
+	SESSION_SECRET=$${SESSION_SECRET:-dev-session-secret-change-me-32bytes-min} \
 	DATABASE_URL=$${DATABASE_URL:-postgres://vault:vault@localhost:5432/vault} \
 	RUST_LOG=$${RUST_LOG:-debug} \
 	cargo run -p server
@@ -75,6 +75,11 @@ build:
 	cargo build --release --workspace
 	npm --prefix web run build
 
+# Verify the built SPA against the JS/CSS bundle-size budgets.
+bundle-check:
+	npm --prefix web run build
+	npm --prefix web run bundle:check
+
 # Full stack via compose: api + db + web, web published on localhost:8080.
 up:
 	docker compose up -d --build
@@ -84,3 +89,20 @@ down:
 
 logs:
 	docker compose logs -f
+
+# Verified, checksummed PostgreSQL backup (see docs/BACKUP.md).
+# Honors DATABASE_URL or PG* env vars, BACKUP_DIR, BACKUP_RETENTION_DAYS,
+# BACKUP_RETENTION_COUNT and BACKUP_OFFSITE_CMD.
+backup-db:
+	./scripts/backup-db.sh
+
+# Restore a dump into an explicitly configured target. Example:
+#   make restore-db DUMP=/var/backups/vault730/vault730-db-....dump RESTORE_ARGS=--yes
+# Stop the API first (single writer); see docs/BACKUP.md.
+restore-db:
+	@test -n "$(DUMP)" || { echo "usage: make restore-db DUMP=path [RESTORE_ARGS='--yes']"; exit 2; }
+	./scripts/restore-db.sh $(RESTORE_ARGS) "$(DUMP)"
+
+# Backup/restore script tests (stub pg_dump/pg_restore, no database needed).
+test-scripts:
+	bash scripts/tests/test-backup-restore.sh
