@@ -6,6 +6,7 @@ use super::{
 
 use domain::rng::StreamRng;
 
+use super::super::StartNotifyScope;
 use super::super::content::{FlashEventTemplate, MacroEventTemplate};
 use super::super::state::{EventEffects, MAX_WORLD_EVENTS, WorldEvent};
 use crate::error::WorldError;
@@ -20,6 +21,7 @@ impl World {
             let overflow = self.world_events.events.len() - MAX_WORLD_EVENTS;
             self.world_events.events.drain(0..overflow);
         }
+        self.world_events.prune_start_notified();
     }
 
     fn roll_duration(rng: &mut StreamRng, range: &[i64], fallback: i64) -> i64 {
@@ -73,8 +75,10 @@ impl World {
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
         if !self.seed_only && !matches!(source, "manual" | "test") {
-            let _ = self.notify_all_profiles(
+            let _ = self.notify_all_profiles_once(
+                StartNotifyScope::Event,
                 "event_started",
+                &event.id,
                 &format!("Event live: {}", event.name),
                 &event.description,
                 now_ms,
@@ -129,8 +133,10 @@ impl World {
         self.recompute_macro_state(now_ms);
         self.sync_active_event_kinds(now_ms);
         if !self.seed_only && !matches!(source, "manual" | "test") {
-            let _ = self.notify_all_profiles(
+            let _ = self.notify_all_profiles_once(
+                StartNotifyScope::Event,
                 "event_started",
+                &event.id,
                 &format!("Policy live: {}", event.name),
                 &event.description,
                 now_ms,
@@ -204,8 +210,10 @@ impl World {
         {
             return;
         }
-        let _ = self.notify_all_profiles(
+        let _ = self.notify_all_profiles_once(
+            StartNotifyScope::Event,
             "event_started",
+            &event.id,
             &format!("World event: {}", event.name),
             &event.description,
             now_ms,

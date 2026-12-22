@@ -311,15 +311,11 @@ impl World {
         let campaign_title = campaign.title.clone();
         let campaign_subtitle = campaign.subtitle.clone();
         self.vault.promo_campaigns.push(campaign);
-        if active_now
-            && !self.seed_only
-            && self
-                .world_events
-                .campaign_start_notified
-                .insert(campaign_id.clone())
-        {
-            let _ = self.notify_all_profiles(
+        if active_now && !self.seed_only {
+            let _ = self.notify_all_profiles_once(
+                crate::world_events::StartNotifyScope::Campaign,
                 "promo_started",
+                &campaign_id,
                 &format!("Promo live: {campaign_title}"),
                 &campaign_subtitle,
                 now_ms,

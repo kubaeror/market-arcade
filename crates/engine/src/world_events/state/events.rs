@@ -169,6 +169,12 @@ pub struct WorldEventsState {
     /// Bounded daily market recap cards (most recent last).
     #[serde(default)]
     pub daily_recaps: Vec<DailyRecap>,
+    /// World event ids already announced via event-start notifications.
+    #[serde(default)]
+    pub event_start_notified: BTreeSet<String>,
+    /// Boom ids already announced via boom-start notifications.
+    #[serde(default)]
+    pub boom_start_notified: BTreeSet<String>,
     /// Campaign ids already announced via promo-start notifications.
     #[serde(default)]
     pub campaign_start_notified: BTreeSet<String>,
@@ -190,6 +196,20 @@ impl WorldEventsState {
     #[must_use]
     pub fn active_event(&self, id: &str) -> Option<&WorldEvent> {
         self.events.iter().find(|event| event.id == id)
+    }
+
+    /// Drops start-notification idempotency ids no longer present in retained
+    /// event/boom history so the sets stay bounded on long worlds.
+    pub fn prune_start_notified(&mut self) {
+        let events = &self.events;
+        self.event_start_notified
+            .retain(|id| events.iter().any(|event| &event.id == id));
+        let active_booms = &self.active_booms;
+        let boom_history = &self.boom_history;
+        self.boom_start_notified.retain(|id| {
+            active_booms.iter().any(|boom| &boom.id == id)
+                || boom_history.iter().any(|boom| &boom.id == id)
+        });
     }
 
     #[must_use]

@@ -610,6 +610,8 @@ fn legacy_hydration_backfills_new_templates_campaigns_and_fields_without_reset()
     {
         events.remove("daily_recaps");
         events.remove("last_daily_beat_day");
+        events.remove("event_start_notified");
+        events.remove("boom_start_notified");
         events.remove("campaign_start_notified");
     }
     let mut decoded = World::from_snapshot_value(snapshot).expect("decode");
@@ -656,7 +658,7 @@ fn legacy_hydration_backfills_new_templates_campaigns_and_fields_without_reset()
 }
 
 #[test]
-fn scheduled_major_and_content_update_notify_autonomously_and_dedupe_daily() {
+fn scheduled_major_and_content_update_notify_autonomously_and_distinct_same_day_starts() {
     let mut world = new_world();
     let alice = profile(&mut world, "World Alert");
 
@@ -702,7 +704,8 @@ fn scheduled_major_and_content_update_notify_autonomously_and_dedupe_daily() {
         .filter(|note| note.kind == "event_started" && note.title.contains("Major Tournament"))
         .count();
     assert_eq!(major_notifications, 1);
-    // Another event_started on the same game day is deduped per profile/kind.
+    // Distinct same-day event ids each alert independently (dedupe is by
+    // event id, not by kind/day).
     let total_event_started = world
         .profile(&alice)
         .expect("profile")
@@ -712,8 +715,8 @@ fn scheduled_major_and_content_update_notify_autonomously_and_dedupe_daily() {
         .count();
     world
         .trigger_event_template("evt_streamer_hype", "operator", major_day)
-        .expect("manual flash event");
-    let after = world
+        .expect("first same-day flash event");
+    let after_first = world
         .profile(&alice)
         .expect("profile")
         .notifications
@@ -721,8 +724,24 @@ fn scheduled_major_and_content_update_notify_autonomously_and_dedupe_daily() {
         .filter(|note| note.kind == "event_started")
         .count();
     assert_eq!(
-        after, total_event_started,
-        "same-day event_started alerts are bounded/deduped"
+        after_first,
+        total_event_started + 1,
+        "first same-day distinct event must notify"
+    );
+    world
+        .trigger_event_template("evt_vault_flash_sale", "operator", major_day)
+        .expect("second same-day flash event");
+    let after_second = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "event_started")
+        .count();
+    assert_eq!(
+        after_second,
+        total_event_started + 2,
+        "second distinct same-day event must also notify"
     );
 }
 
@@ -798,7 +817,19 @@ fn event_wires_and_new_headline_templates_are_rendered() {
     recap_world.record_daily_recap(T0 + DAY_MS);
     let recap = recap_world.daily_recaps().pop().expect("recap");
     assert!(recap.headline.contains("Daily Vault recap"));
-    assert!(recap.headline.contains("recap"));
+    assert!(
+        !recap.headline.contains("leads at"),
+        "recap headline must not repeat the mover: {}",
+        recap.headline
+    );
+    if let Some(name) = &recap.top_mover_name {
+        assert_eq!(
+            recap.headline.matches(name.as_str()).count(),
+            1,
+            "mover name must appear once in recap headline: {}",
+            recap.headline
+        );
+    }
 }
 
 #[test]
@@ -1019,5 +1050,212 @@ fn campaign_start_notified_set_is_pruned_to_retained_campaigns() {
             .iter()
             .all(|id| retained.contains(id)),
         "notified set must stay bounded to retained campaigns"
+    );
+}
+
+#[test]
+fn distinct_same_day_campaign_starts_notify_and_start_id_sets_prune() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Promo Same Day");
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.world_events.campaign_start_notified.clear();
+    world.world_events.event_start_notified.clear();
+    world.world_events.boom_start_notified.clear();
+    let now = T0 + DAY_MS;
+    world.world_time_ms = now;
+    world.ensure_vault_campaigns();
+    let active: Vec<String> = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .filter(|campaign| world.vault_campaign_state(campaign, now) == "active")
+        .map(|campaign| campaign.id.clone())
+        .collect();
+    assert!(
+        active.len() >= 2,
+        "need at least two same-day active campaigns for this test"
+    );
+    let promo_notes = world
+        .profile(&alice)
+        .expect("profile")
+        .notifications
+        .iter()
+        .filter(|note| note.kind == "promo_started")
+        .count();
+    assert_eq!(
+        promo_notes,
+        active.len(),
+        "each distinct same-day campaign start must notify"
+    );
+    assert!(
+        active
+            .iter()
+            .all(|id| world.world_events.campaign_start_notified.contains(id)),
+        "notified campaign ids must be recorded after queueing"
+    );
+    // Re-ensuring does not duplicate starts or alerts.
+    world.ensure_vault_campaigns();
+    assert_eq!(
+        world
+            .profile(&alice)
+            .expect("profile")
+            .notifications
+            .iter()
+            .filter(|note| note.kind == "promo_started")
+            .count(),
+        promo_notes
+    );
+    // Event and boom id sets are pruned against retained history.
+    world
+        .world_events
+        .event_start_notified
+        .insert("wevt_missing".to_string());
+    world
+        .world_events
+        .boom_start_notified
+        .insert("boom_missing".to_string());
+    world.world_events.prune_start_notified();
+    assert!(
+        !world
+            .world_events
+            .event_start_notified
+            .contains("wevt_missing")
+    );
+    assert!(
+        !world
+            .world_events
+            .boom_start_notified
+            .contains("boom_missing")
+    );
+}
+
+#[test]
+fn autonomous_incoming_offers_are_idempotent_per_tick_and_rotate_profiles() {
+    let mut world = new_world();
+    let profiles: Vec<String> = (0..10)
+        .map(|index| profile(&mut world, &format!("Fair Auto {index}")))
+        .collect();
+    let first_tick = T0 + 144 * TICK;
+    world.world_time_ms = first_tick;
+    world.on_venues_tick(first_tick);
+    let day_one: BTreeSet<String> = world
+        .exchange
+        .offers
+        .values()
+        .filter(|offer| {
+            offer.initiator == OfferInitiator::Partner && offer.created_at_ms == first_tick
+        })
+        .map(|offer| offer.profile_id.clone())
+        .collect();
+    assert_eq!(day_one.len(), 8, "midday hook capped at 8 offers");
+    let offers_after_first = world.exchange.offers.len();
+    // Repeating the same midday tick must not deliver extra offers to profiles
+    // 9-10 after the first 8 have already been served.
+    world.on_venues_tick(first_tick);
+    world.on_venues_tick(first_tick);
+    assert_eq!(world.exchange.offers.len(), offers_after_first);
+    // Next day's midday tick rotates the scan start and reaches the rest.
+    let second_tick = first_tick + 288 * TICK;
+    world.world_time_ms = second_tick;
+    world.on_venues_tick(second_tick);
+    let day_two: BTreeSet<String> = world
+        .exchange
+        .offers
+        .values()
+        .filter(|offer| {
+            offer.initiator == OfferInitiator::Partner && offer.created_at_ms == second_tick
+        })
+        .map(|offer| offer.profile_id.clone())
+        .collect();
+    assert_eq!(day_two.len(), 8);
+    let union: BTreeSet<String> = day_one.union(&day_two).cloned().collect();
+    assert_eq!(
+        union.len(),
+        profiles.len(),
+        "day-rotated scan must serve every profile over two days"
+    );
+    assert!(profiles.iter().all(|id| union.contains(id)));
+}
+
+#[test]
+fn lot_ending_alert_global_cap_applies_inside_recipient_loop() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Cap Owner");
+    let watchers: Vec<String> = (0..11)
+        .map(|index| profile(&mut world, &format!("Cap Watcher {index}")))
+        .collect();
+    let state = world
+        .profile_mut(&alice)
+        .expect("alice")
+        .contacts
+        .get_mut(&ContactId::IrisChen)
+        .expect("contact");
+    state.unlocked = true;
+    state.level = 3;
+    let stack_sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(_, meta)| meta.stackable)
+        .map(|(sku, _)| sku.clone())
+        .expect("stack sku");
+    world
+        .mint_stack(&alice, &stack_sku, 5, 500, "test", None, None)
+        .expect("mint");
+    let mut lots = Vec::new();
+    for index in 0..3 {
+        let lot = world
+            .create_auction_lot(
+                &alice,
+                &CreateAuctionRequest {
+                    title: format!("Cap lot {index}"),
+                    description: "Cap test".to_string(),
+                    stacks: vec![StackLine {
+                        sku: stack_sku.clone(),
+                        qty: 1,
+                    }],
+                    start_price_cents: 1_000,
+                    duration_ms: 6 * 60 * 60 * 1_000,
+                    ..CreateAuctionRequest::default()
+                },
+                world.world_time_ms,
+            )
+            .expect("auction");
+        lots.push(lot);
+    }
+    // Lot 1: 10 recipients, lot 2: 12 recipients, lot 3: 6 recipients.
+    for watcher in &watchers[..9] {
+        world
+            .set_lot_watch(watcher, &lots[0].id, true)
+            .expect("watch lot 1");
+    }
+    for watcher in &watchers {
+        world
+            .set_lot_watch(watcher, &lots[1].id, true)
+            .expect("watch lot 2");
+    }
+    for watcher in &watchers[..5] {
+        world
+            .set_lot_watch(watcher, &lots[2].id, true)
+            .expect("watch lot 3");
+    }
+    let near_end = lots[0].end_at_ms - 15 * 60 * 1_000;
+    world.world_time_ms = near_end;
+    world.on_venues_tick(near_end);
+    let total: usize = world
+        .profiles
+        .iter()
+        .map(|profile| {
+            profile
+                .notifications
+                .iter()
+                .filter(|note| note.kind == "auction_ending_soon")
+                .count()
+        })
+        .sum();
+    assert_eq!(
+        total, 24,
+        "global cap must stop mid-recipient loop at 24 notifications"
     );
 }

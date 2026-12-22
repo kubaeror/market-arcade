@@ -205,6 +205,7 @@ impl World {
             let overflow = self.world_events.boom_history.len() - MAX_BOOM_HISTORY;
             self.world_events.boom_history.drain(0..overflow);
         }
+        self.world_events.prune_start_notified();
         let headline = format!("{} ends: supply returns and momentum cools", boom.title);
         let lead = format!(
             "{} finished its scheduled window. Demand and reference prices fade as opened supply and profit-taking hit the book.",

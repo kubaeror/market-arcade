@@ -65,6 +65,7 @@ impl World {
 
     /// Builds/updates the bounded daily market recap card for the current game
     /// day (exposed through `/api/calendar`, the Newsroom and Offline Report).
+    #[allow(clippy::too_many_lines)]
     pub fn record_daily_recap(&mut self, now_ms: i64) {
         use super::super::state::MAX_DAILY_RECAPS;
         let summary = self.market_index_summary(now_ms);
@@ -127,12 +128,16 @@ impl World {
             "Daily Vault recap: {regime} tape with {item} leading.",
             &recap_ctx,
         );
+        let mover_suffix = if top_sku.is_some() {
+            format!("; top mover at {}.", format_pct_bps(top_change))
+        } else {
+            ".".to_string()
+        };
         let headline = format!(
-            "Day {day}: {recap_headline} V730 {} ({}), {} volume; {mover_label} leads at {}.",
+            "Day {day}: {recap_headline} V730 {} ({}), {} volume{mover_suffix}",
             format_index_micros(summary.index_value_micros),
             format_pct_bps(summary.change_24h_bps),
-            format_usd(summary.volume_gross_cents),
-            format_pct_bps(top_change)
+            format_usd(summary.volume_gross_cents)
         );
         let recap = super::super::state::DailyRecap {
             day_index: day,

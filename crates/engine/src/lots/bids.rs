@@ -390,6 +390,9 @@ impl crate::world::World {
                 "{title} ends in about {minutes} game minute(s). Review your bid or watchlist before settlement."
             );
             for profile_id in recipients {
+                if created >= 24 {
+                    break;
+                }
                 let count = per_profile.entry(profile_id.clone()).or_insert(0);
                 if *count >= 3 {
                     continue;

@@ -494,24 +494,35 @@ impl crate::world::World {
     /// Deterministic autonomous incoming-offer hook: once per game day at
     /// midday, a bounded set of non-retired profiles with Vault balance and no
     /// recent incoming offer receives one valid partner offer (partner gives a
-    /// stack, profile pays the Vault top-up). Bounded to one per profile/day
-    /// and at most 8 offers per tick; safe on catch-up and legacy hydration.
+    /// stack, profile pays the Vault top-up). Bounded to one per profile/day,
+    /// at most 8 offers per tick and idempotent per tick index; the profile
+    /// scan starts at a day-rotated offset so all profiles are served fairly
+    /// over time. Safe on catch-up and legacy hydration.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn autonomous_incoming_offers_tick(&mut self, tick_end_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
-        if tick_index % 288 != 144 {
+        if tick_index % 288 != 144
+            || self.exchange.last_incoming_offer_tick_index == Some(tick_index)
+        {
             return;
         }
+        self.exchange.last_incoming_offer_tick_index = Some(tick_index);
         let now = self.world_time_ms.max(tick_end_ms);
         let day = day_index(now);
-        let profile_ids: Vec<String> = self
+        let mut profile_ids: Vec<String> = self
             .profiles
             .iter()
             .filter(|profile| !profile.retired)
-            .take(12)
             .map(|profile| profile.id.clone())
             .collect();
+        profile_ids.sort();
+        if profile_ids.is_empty() {
+            return;
+        }
+        let profile_count = u64::try_from(profile_ids.len()).unwrap_or(1).max(1);
+        let start = usize::try_from(day.wrapping_mul(8) % profile_count).unwrap_or(0);
+        profile_ids.rotate_left(start);
         let mut created_total = 0usize;
         for profile_id in profile_ids {
             if created_total >= 8 {

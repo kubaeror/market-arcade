@@ -18,6 +18,7 @@ pub mod gazette;
 pub mod leagues;
 pub mod news;
 mod notifications;
+pub(crate) use notifications::StartNotifyScope;
 pub mod rivals;
 pub mod state;
 

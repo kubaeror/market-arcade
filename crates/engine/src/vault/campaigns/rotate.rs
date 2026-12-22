@@ -67,10 +67,6 @@ impl World {
             }
             if !self.seed_only
                 && let Some(campaign_id) = promo.campaign_id.clone()
-                && self
-                    .world_events
-                    .campaign_start_notified
-                    .insert(campaign_id.clone())
                 && let Some(campaign) = self
                     .vault
                     .promo_campaigns
@@ -78,8 +74,10 @@ impl World {
                     .find(|campaign| campaign.id == campaign_id)
                     .cloned()
             {
-                let _ = self.notify_all_profiles(
+                let _ = self.notify_all_profiles_once(
+                    crate::world_events::StartNotifyScope::Campaign,
                     "promo_started",
+                    &campaign_id,
                     &format!("Promo live: {}", campaign.title),
                     &campaign.subtitle,
                     now_ms,
