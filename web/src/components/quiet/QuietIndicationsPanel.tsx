@@ -1,10 +1,8 @@
 import { useMemo } from 'react'
-import { useQueries } from '@tanstack/react-query'
 import { Clock3, EyeOff, Radio, RefreshCw } from 'lucide-react'
 
-import { marketApi } from '../../api/endpoints'
-import { queryKeys } from '../../api/queryKeys'
-import type { MarketItemDetail, QuietIndication } from '../../api/types'
+import type { MarketItemSummary, QuietIndication } from '../../api/types'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import { formatCountdown, formatQty, formatUsd } from '../../lib/format'
 import { quietPctLabel } from '../../lib/quiet'
@@ -39,23 +37,7 @@ export function QuietIndicationsPanel({
     () => [...new Set(indications.map((item) => item.sku))].sort(),
     [indications],
   )
-  const detailQueries = useQueries({
-    queries: uniqueSkus.map((sku) => ({
-      queryKey: queryKeys.market.detail(sku),
-      queryFn: () => marketApi.detail(sku),
-      staleTime: 10_000,
-    })),
-  })
-  const details = useMemo(() => {
-    const map = new Map<string, MarketItemDetail>()
-    detailQueries.forEach((query, index) => {
-      const sku = uniqueSkus[index]
-      if (sku && query.data) {
-        map.set(sku, query.data)
-      }
-    })
-    return map
-  }, [detailQueries, uniqueSkus])
+  const details = useSkuLookup(uniqueSkus)
 
   if (loading) {
     return <SkeletonRows rows={5} />
@@ -142,7 +124,7 @@ function IndicationTable({
   subtitle: string
   tone: 'lavender' | 'lavender-dim'
   items: QuietIndication[]
-  details: Map<string, MarketItemDetail>
+  details: Map<string, MarketItemSummary>
   nowMs: number
   actionLabel: string
   emptyLabel: string

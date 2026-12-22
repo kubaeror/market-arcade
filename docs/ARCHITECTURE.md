@@ -443,6 +443,53 @@ Snapshot save/load and tick performance are measured in release mode by
    (`/api/portfolio/history`, samples at creation and each day boundary; live
    inventory/prediction marks used by `/api/me` and portfolio reads).
 
+### Public read-model efficiency and live invalidation
+
+- **Top-of-book snapshot:** `engine::valuation::TopOfBookSnapshot` captures
+  public best bid/ask levels for every SKU in one pass over resting orders and,
+  when a viewer is supplied, builds a second viewer-excluded map (two passes
+  total for viewer requests). `World::quote_with_book`,
+  `World::quote_lite_with_book` and the underlying
+  `fvm_and_public_book_for_viewer_with_book` produce byte-identical results to
+  the direct scan paths; snapshots are per-request/per-revision only (rebuilt
+  after any order/tick mutation, never persisted or reused across revisions).
+- **List/mover/detail paths:** `/api/market/items` builds one snapshot per
+  request, filters statically and computes lightweight price/spread/volume
+  keys before pagination, then constructs full summary cards only for the
+  requested page; `/api/market/movers` scans lightweight quotes and materializes
+  full rows for selected gainers/losers; market/vault detail variants reuse the
+  same snapshot instead of scanning orders per variant. All read routes share
+  one `CatalogIndex` built at bootstrap in `AppState` from the immutable
+  parsed catalog (world replacement/reset leaves it untouched; swapping the
+  catalog would require rebuilding both state fields together), so catalog
+  lookups do not rebuild BTreeMaps per request.
+  `/api/vault/items` uses compact `vault_list_key` pricing keys (shared with
+  `sku_quote`) and builds full summaries only for the requested page;
+  `/api/vault/intake` filters and paginates SKU rows before building summaries
+  (default 100, max 500). `/api/market/facets` serves a strong ETag with 304
+  revalidation.
+- **Batch catalog lookup:** `GET /api/catalog/lookup?skus=...` resolves up to
+  100 unique SKUs in one request with `MarketItemSummary` rows and a `missing`
+  list; the web `useSkuLookup` hook chunks larger sets into bounded react-query
+  cached batches instead of one detail request per SKU.
+- **Client invalidation:** `LiveEventsProvider` uses
+  `LiveInvalidationScheduler`: tick-driven invalidation is throttled to 4 s and
+  skips static facets and low-churn roots (profiles, quests, paths, contacts,
+  journal, offline-report, pedigree). `market.lookup` participates in the 4 s
+  tick refresh so lookup summary quote fields (FVM/24h change/sparkline) stay
+  near-live. Revision/notification events keep the fast 250 ms broad
+  invalidation (except screener/operator/bootstrap/trade-journal and the
+  SSE-patched `world.status` query), and session events still invalidate
+  everything. `LiveEventsProvider` records the last SSE-applied revision so
+  `StatusRevisionBridge` only treats *polled* revision changes as missed-event
+  reconciliation, preventing SSE status patches from bypassing the tick
+  throttle; `/api/world/status` polling remains the fallback and still
+  reconciles missed revisions/reconnects.
+- **Benchmarks:** `crates/server/tests/read_perf.rs` (ignored, release or debug)
+  reports average HTTP timings/bytes for market items, movers, Vault items,
+  Vault intake, detail and catalog lookup with 180 open limit orders; run with
+  `cargo test -p server --test read_perf -- --ignored --nocapture`.
+
 ### Sessions, clock and offline catch-up
 
 - `POST /api/session/select` enforces one active session; `replace: true`

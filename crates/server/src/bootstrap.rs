@@ -294,7 +294,10 @@ async fn bootstrap_inner(
     db: Option<PgPool>,
     writer_guard: Option<Arc<dyn WriterGuard>>,
 ) -> Result<AppState, BootstrapError> {
-    let catalog = load_catalog_data(&config.data_dir)?;
+    let catalog = Arc::new(load_catalog_data(&config.data_dir)?);
+    let catalog_index = Arc::new(crate::catalog_index::CatalogIndex::new(Arc::clone(
+        &catalog,
+    )));
     let content = load_content_data(&config.data_dir.join("content"))?;
     let game_config = content.config.clone();
     validate_runtime_data(&catalog, &content, &game_config)?;
@@ -379,6 +382,7 @@ async fn bootstrap_inner(
         store,
         writer_guard,
         catalog: Arc::new(catalog),
+        catalog_index,
         content: Arc::new(content),
         config: Arc::new(game_config),
         world: Arc::new(Mutex::new(world)),

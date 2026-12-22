@@ -222,16 +222,53 @@ pub fn sku_normal_sale_cents(
     sku_normal_sale_from_reference(world, sku, owner_id, reference)
 }
 
-/// Computes the full SKU quote for `owner_id` (viewer difficulty).
-///
-/// # Errors
-///
-/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
-pub fn sku_quote(
+/// Compact VAULT730 list/filter key for one SKU under a viewer difficulty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VaultListKey {
+    /// Reference price used for list discounts (at least 1 cent).
+    pub reference_price_cents: i64,
+    /// Effective retail sale price in cents.
+    pub sale_cents: i64,
+    /// Buyback quote in cents (`None` when unavailable).
+    pub buyback_cents: Option<i64>,
+    /// Retail stock units.
+    pub stock_units: u64,
+    /// Deterministic demand score in bps.
+    pub demand_score_bps: i64,
+    /// Whether an active promo applies to the SKU.
+    pub has_promo: bool,
+}
+
+struct SkuQuoteCore {
+    category: String,
+    stackable: bool,
+    reference_price_cents: i64,
+    stock_units: u64,
+    target_units_micro: i64,
+    soft_cap_units: u64,
+    hard_cap_units: u64,
+    stock_health_bps: i64,
+    days_of_supply: u64,
+    demand_score_bps: i64,
+    intake_state: IntakeState,
+    category_state: IntakeState,
+    promo: Option<Promo>,
+    sale_cents: i64,
+    buyback_cents: Option<i64>,
+    normal_buyback_cents: Option<i64>,
+    buyback_suspended: bool,
+    tier_multiplier_bps: i64,
+    reserve_multiplier_bps: i64,
+    buyback_margin_bps: i64,
+    min_buyback_margin_bps: i64,
+}
+
+#[allow(clippy::too_many_lines)]
+fn quote_sku_core(
     world: &crate::world::World,
     sku: &str,
     owner_id: Option<&str>,
-) -> Result<VaultSkuQuote, WorldError> {
+) -> Result<SkuQuoteCore, WorldError> {
     let meta = world
         .catalog
         .sku(sku)
@@ -294,9 +331,10 @@ pub fn sku_quote(
     }
     let stock_health_bps = mul_div_sat(i64::try_from(stock).unwrap_or(i64::MAX), 10_000, target);
     let days_of_supply = world.vault_days_of_supply_ref(sku, state);
-    Ok(VaultSkuQuote {
-        sku: sku.to_string(),
+    Ok(SkuQuoteCore {
+        category: meta.category.clone(),
         stackable: meta.stackable,
+        reference_price_cents: reference,
         stock_units: stock,
         target_units_micro: state.target_units_micro,
         soft_cap_units: soft_cap,
@@ -305,11 +343,8 @@ pub fn sku_quote(
         days_of_supply,
         demand_score_bps: state.demand_bps,
         intake_state,
-        category: meta.category.clone(),
         category_state,
-        promo: promo
-            .as_ref()
-            .map(|promo| PromoView::from_promo(promo, world.world_time_ms)),
+        promo,
         sale_cents,
         buyback_cents: buyback,
         normal_buyback_cents: Some(normal_raw),
@@ -318,6 +353,67 @@ pub fn sku_quote(
         reserve_multiplier_bps: reserve_multiplier,
         buyback_margin_bps: margin_bps,
         min_buyback_margin_bps: i64::try_from(vault.min_buyback_margin_bps).unwrap_or(300),
+    })
+}
+
+/// Computes the full SKU quote for `owner_id` (viewer difficulty).
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn sku_quote(
+    world: &crate::world::World,
+    sku: &str,
+    owner_id: Option<&str>,
+) -> Result<VaultSkuQuote, WorldError> {
+    let core = quote_sku_core(world, sku, owner_id)?;
+    Ok(VaultSkuQuote {
+        sku: sku.to_string(),
+        stackable: core.stackable,
+        stock_units: core.stock_units,
+        target_units_micro: core.target_units_micro,
+        soft_cap_units: core.soft_cap_units,
+        hard_cap_units: core.hard_cap_units,
+        stock_health_bps: core.stock_health_bps,
+        days_of_supply: core.days_of_supply,
+        demand_score_bps: core.demand_score_bps,
+        intake_state: core.intake_state,
+        category: core.category,
+        category_state: core.category_state,
+        promo: core
+            .promo
+            .as_ref()
+            .map(|promo| PromoView::from_promo(promo, world.world_time_ms)),
+        sale_cents: core.sale_cents,
+        buyback_cents: core.buyback_cents,
+        normal_buyback_cents: core.normal_buyback_cents,
+        buyback_suspended: core.buyback_suspended,
+        tier_multiplier_bps: core.tier_multiplier_bps,
+        reserve_multiplier_bps: core.reserve_multiplier_bps,
+        buyback_margin_bps: core.buyback_margin_bps,
+        min_buyback_margin_bps: core.min_buyback_margin_bps,
+    })
+}
+
+/// Computes a compact list/filter key for `sku` with the same pricing rules
+/// as [`sku_quote`], without building summary/string allocations.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn vault_list_key(
+    world: &crate::world::World,
+    sku: &str,
+    owner_id: Option<&str>,
+) -> Result<VaultListKey, WorldError> {
+    let core = quote_sku_core(world, sku, owner_id)?;
+    Ok(VaultListKey {
+        reference_price_cents: core.reference_price_cents,
+        sale_cents: core.sale_cents,
+        buyback_cents: core.buyback_cents,
+        stock_units: core.stock_units,
+        demand_score_bps: core.demand_score_bps,
+        has_promo: core.promo.is_some(),
     })
 }
 

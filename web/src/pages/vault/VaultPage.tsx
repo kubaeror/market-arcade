@@ -61,7 +61,7 @@ export function VaultPage() {
   const parsedFilters = useMemo(() => parseVaultFilters(searchParams), [searchParams])
   const campaignsQuery = useVaultCampaigns()
   const dealsQuery = useVaultDeals(8)
-  const intakeQuery = useVaultIntake()
+  const intakeQuery = useVaultIntake({ per_page: 1 })
   const facetsQuery = useMarketFacets()
 
   const activeCampaign = useMemo(() => {

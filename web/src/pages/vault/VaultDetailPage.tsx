@@ -41,7 +41,7 @@ function instanceVariantLine(instance: VaultInstanceSummary): string {
 export function VaultDetailPage() {
   const { sku } = useParams<{ sku: string }>()
   const detailQuery = useVaultItemDetail(sku)
-  const intakeQuery = useVaultIntake()
+  const intakeQuery = useVaultIntake({ per_page: 1 })
   const worldTimeMs = useWorldNow()
   const cart = useVaultCart()
   const toast = useToast()

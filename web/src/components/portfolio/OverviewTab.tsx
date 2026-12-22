@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, BarChart3, Coins, PieChart as PieIcon } from 'lucide-react'
 
-import type { MarketItemDetail } from '../../api/types'
+import type { MarketItemSummary } from '../../api/types'
 import { usePredictionPositions } from '../../hooks/predictionsQueries'
 import { useInventory, useMarketTape, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -253,7 +253,7 @@ export function OverviewTab() {
               <ul className="space-y-1.5">
                 {tapeItems.map((entry) => {
                   const isBuy = entry.buyer_id === me.id
-                  const detail: MarketItemDetail | undefined = tapeLookup.get(entry.sku)
+                  const detail: MarketItemSummary | undefined = tapeLookup.get(entry.sku)
                   return (
                     <li key={entry.id}>
                       <Link
