@@ -116,6 +116,7 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns [`WorldError::ContainerNotOpenable`] for unknown containers.
+    #[allow(clippy::too_many_lines)]
     pub fn preview_container_open(
         &self,
         profile_id: &str,

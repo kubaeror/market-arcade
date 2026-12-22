@@ -167,8 +167,16 @@ mod tests {
 
     #[test]
     fn slot_and_cashout_caps_stay_strictly_below_sticker_cost() {
-        assert_eq!(SLOT_WEIGHTS_BPS.iter().sum::<i64>(), 31_000);
-        assert!(DISPLAY_UPLIFT_CAP_BPS < 10_000);
-        assert!(CASHOUT_UPLIFT_CAP_BPS < 10_000);
+        const {
+            assert!(
+                SLOT_WEIGHTS_BPS[0]
+                    + SLOT_WEIGHTS_BPS[1]
+                    + SLOT_WEIGHTS_BPS[2]
+                    + SLOT_WEIGHTS_BPS[3]
+                    == 31_000
+            );
+            assert!(DISPLAY_UPLIFT_CAP_BPS < 10_000);
+            assert!(CASHOUT_UPLIFT_CAP_BPS < 10_000);
+        }
     }
 }
