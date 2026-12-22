@@ -1,14 +1,7 @@
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { readVaultCartRaw, writeVaultCart } from '../lib/storage'
+import { VaultCartContext, type VaultCartContextValue } from './vaultCart'
 import {
   addInstanceLine,
   addStackLine,
@@ -21,20 +14,6 @@ import {
   type AddStackInput,
   type VaultCartLine,
 } from '../lib/vaultCart'
-
-interface VaultCartContextValue {
-  lines: VaultCartLine[]
-  lineCount: number
-  totalUnits: number
-  estimatedTotalCents: number
-  addStack: (input: AddStackInput) => void
-  addInstance: (input: AddInstanceInput) => void
-  updateQty: (lineId: string, qty: number, availableOverride?: number | null) => void
-  remove: (lineId: string) => void
-  clear: () => void
-}
-
-const VaultCartContext = createContext<VaultCartContextValue | null>(null)
 
 /** Profile-scoped VAULT730 cart persisted in localStorage; prices revalidate server-side. */
 export function VaultCartProvider({
@@ -95,12 +74,4 @@ export function VaultCartProvider({
   )
 
   return <VaultCartContext.Provider value={value}>{children}</VaultCartContext.Provider>
-}
-
-export function useVaultCart(): VaultCartContextValue {
-  const context = useContext(VaultCartContext)
-  if (!context) {
-    throw new Error('useVaultCart must be used inside VaultCartProvider')
-  }
-  return context
 }

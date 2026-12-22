@@ -9,7 +9,9 @@ import type {
   ExchangeOfferRequest,
   ExchangePreview,
 } from '../../api/types'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useContacts } from '../../hooks/queries'
 import { useExchangePartners, usePartnerDetail } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
@@ -67,9 +69,6 @@ export function TradeBuilder({
   const [profileTopup, setProfileTopup] = useState('')
   const [partnerTopup, setPartnerTopup] = useState('')
   const [message, setMessage] = useState('')
-  const [preview, setPreview] = useState<ExchangePreview | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitError, setSubmitError] = useState<unknown>(null)
@@ -84,14 +83,14 @@ export function TradeBuilder({
     [contactsQuery.data?.items],
   )
 
-  useEffect(() => {
+  useResetOnChange(initialPartnerId, () => {
     if (initialPartnerId) {
       setPartnerId(initialPartnerId)
     }
-  }, [initialPartnerId])
+  })
 
   // Prefill the builder when the user clicks Counter on an inbox offer.
-  useEffect(() => {
+  useResetOnChange(draft, () => {
     if (!draft) {
       return
     }
@@ -111,8 +110,12 @@ export function TradeBuilder({
     setPartnerTopup(offer.partner_topup_cents > 0 ? (offer.partner_topup_cents / 100).toFixed(2) : '')
     setMessage(offer.message ?? '')
     setSubmitError(null)
-    onDraftConsumed()
-  }, [draft, profileId, onDraftConsumed])
+  })
+  useEffect(() => {
+    if (draft) {
+      onDraftConsumed()
+    }
+  }, [draft, onDraftConsumed])
 
   const selectedPartner = useMemo(
     () => partners.find((partner) => partner.id === partnerId) ?? null,
@@ -120,17 +123,14 @@ export function TradeBuilder({
   )
   const partnerDetail = usePartnerDetail(selectedPartner ? partnerId : null)
   const partnerInventory = partnerDetail.data?.inventory ?? []
-
-  useEffect(() => {
-    if (!partnersQuery.data || selectedPartner || partners.length === 0) {
-      return
-    }
-    const fallback = partners.find((partner) => partner.unlocked && partner.id === 'trade_desk')
-      ?? partners.find((partner) => partner.unlocked)
+  if (partnersQuery.data && !selectedPartner && partners.length > 0) {
+    const fallback =
+      partners.find((partner) => partner.unlocked && partner.id === 'trade_desk') ??
+      partners.find((partner) => partner.unlocked)
     if (fallback) {
       setPartnerId(fallback.id)
     }
-  }, [partners, partnersQuery.data, selectedPartner])
+  }
 
   const profileTopupParsed = useMemo(() => parseTopupInput(profileTopup), [profileTopup])
   const partnerTopupParsed = useMemo(() => parseTopupInput(partnerTopup), [partnerTopup])
@@ -164,40 +164,16 @@ export function TradeBuilder({
     [requestBody],
   )
 
-  useEffect(() => {
-    if (!requestBody || !hasTerms) {
-      setPreview(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      return
-    }
-    let cancelled = false
-    setPreviewLoading(true)
-    setPreviewError(null)
-    const timer = window.setTimeout(() => {
-      exchangeApi
-        .preview(requestBody)
-        .then((response) => {
-          if (!cancelled) {
-            setPreview(response)
-            setPreviewLoading(false)
-          }
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setPreview(null)
-            setPreviewError(error)
-            setPreviewLoading(false)
-          }
-        })
-    }, 260)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-    // termsSignature captures the full request body; previewNonce forces refresh.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [termsSignature, hasTerms, previewNonce])
+  const previewKey = requestBody && hasTerms ? `${termsSignature}:${previewNonce}` : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<ExchangePreview>(
+    previewKey,
+    () => exchangeApi.preview(requestBody as ExchangeOfferRequest),
+    260,
+  )
 
   const mutation = useMutation({
     mutationFn: async (body: ExchangeOfferRequest) => {
@@ -218,7 +194,6 @@ export function TradeBuilder({
       setProfileTopup('')
       setPartnerTopup('')
       setMessage('')
-      setPreview(null)
       onCreated(offer)
     },
     onError: (error) => {
@@ -234,8 +209,6 @@ export function TradeBuilder({
     setProfileTopup('')
     setPartnerTopup('')
     setMessage('')
-    setPreview(null)
-    setPreviewError(null)
     setSubmitError(null)
   }
 
@@ -272,7 +245,6 @@ export function TradeBuilder({
         onSelect={(partner) => {
           setPartnerId(partner.id)
           setCounterId(null)
-          setPreview(null)
           setSubmitError(null)
         }}
       />

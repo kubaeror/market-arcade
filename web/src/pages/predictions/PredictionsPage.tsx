@@ -25,7 +25,7 @@ import { Badge } from '../../components/ui/Badge'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { Tabs } from '../../components/ui/Tabs'
-import { buttonClasses } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 
 type PredictionsTab = 'markets' | 'positions' | 'resolved'
 

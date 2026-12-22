@@ -160,15 +160,12 @@ export function AppShell() {
   }
 
   // Onboarding: show once per profile on first visit to the app shell.
-  useEffect(() => {
-    if (!me || onboardingCheckedId === me.id) {
-      return
-    }
+  if (me && onboardingCheckedId !== me.id) {
     setOnboardingCheckedId(me.id)
     if (!readOnboardingDone(me.id)) {
       setOnboardingOpen(true)
     }
-  }, [me, onboardingCheckedId])
+  }
   const closeOnboarding = () => {
     if (me) {
       markOnboardingDone(me.id)
@@ -178,35 +175,24 @@ export function AppShell() {
 
   // Offline report entry point (auto after catch-up or from profile menu).
   const [reportRequested, setReportRequested] = useState(false)
-  const [reportFlagChecked, setReportFlagChecked] = useState(false)
+  const [reportFlagChecked, setReportFlagChecked] = useState<string | null>(null)
   const catchingUp = Boolean(status?.catching_up)
-  useEffect(() => {
-    if (!me || reportFlagChecked) {
-      return
-    }
-    setReportFlagChecked(true)
+  if (me && reportFlagChecked !== me.id) {
+    setReportFlagChecked(me.id)
     if (readOfflineReportPending(me.id)) {
       setReportRequested(true)
     }
-  }, [me, reportFlagChecked])
+  }
   const reportQuery = useOfflineReport(reportRequested && !catchingUp && Boolean(me))
   const [reportOpen, setReportOpen] = useState(false)
-  useEffect(() => {
-    if (
-      reportRequested &&
-      !catchingUp &&
-      !onboardingOpen &&
-      (reportQuery.isSuccess || reportQuery.isError)
-    ) {
-      setReportOpen(true)
-    }
-  }, [
-    reportRequested,
-    catchingUp,
-    onboardingOpen,
-    reportQuery.isSuccess,
-    reportQuery.isError,
-  ])
+  const reportReady =
+    reportRequested &&
+    !catchingUp &&
+    !onboardingOpen &&
+    (reportQuery.isSuccess || reportQuery.isError)
+  if (reportReady && !reportOpen) {
+    setReportOpen(true)
+  }
   const ackReport = useMutation({
     mutationFn: () => worldApi.ackOfflineReport(),
     onSuccess: () => {

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Eye, EyeOff, ShoppingBag, Trash2 } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
 import { lotsApi } from '../../api/endpoints'
 import type { LotView } from '../../api/types'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLotDetail } from '../../hooks/venueQueries'
@@ -52,14 +53,12 @@ export function LotDetailModal({
 
   const minNext = lot ? minNextBidCents(lot) : 0
   const bidSignature = lot ? `${lot.id}:${minNext}:${lot.bid_count}:${lot.status}` : ''
-  useEffect(() => {
+  useResetOnChange(`${open}:${bidSignature}`, () => {
     if (lot) {
       setBidInput(centsToInput(minNext))
       setActionError(null)
     }
-    // Reset the bid input when the minimum next bid changes or a new lot opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bidSignature, open])
+  })
 
   const bidCents = parseUsdToCents(bidInput)
   const bidBelowMin = bidCents != null && bidCents < minNext

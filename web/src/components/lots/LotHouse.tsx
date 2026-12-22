@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Building2, Gavel, History, Layers } from 'lucide-react'
 
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { Tabs } from '../ui/Tabs'
 import { AuctionsTab } from './AuctionsTab'
 import { BundleLotsTab } from './BundleLotsTab'
@@ -22,9 +23,9 @@ export function LotHouse({
   const [tab, setTab] = useState<LotTab>(initialTab)
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null)
 
-  useEffect(() => {
+  useResetOnChange(initialTab, () => {
     setTab(initialTab)
-  }, [initialTab])
+  })
 
   const openLot = (lotId: string) => setSelectedLotId(lotId)
 

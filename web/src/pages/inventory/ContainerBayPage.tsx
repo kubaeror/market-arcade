@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Package, Search } from 'lucide-react'
@@ -12,6 +12,7 @@ import type {
   ContainerPreviewResponse,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatQty } from '../../lib/format'
@@ -57,9 +58,6 @@ export function ContainerBayPage() {
 
   const [previewRequest, setPreviewRequest] = useState<ContainerOpenRequest | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [preview, setPreview] = useState<ContainerPreviewResponse | null>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const [previewError, setPreviewError] = useState<unknown>(null)
   const [previewReload, setPreviewReload] = useState(0)
   const [serverLimits, setServerLimits] = useState<Record<string, ContainerServerLimits>>({})
   const [confirming, setConfirming] = useState(false)
@@ -80,44 +78,30 @@ export function ContainerBayPage() {
     title: 'List selected',
   })
 
-  useEffect(() => {
-    if (!previewOpen || !previewRequest) {
-      return
-    }
-    let cancelled = false
-    setPreviewLoading(true)
-    setPreviewError(null)
-    setPreview(null)
-    containersApi
-      .preview(previewRequest)
-      .then((data) => {
-        if (!cancelled) {
-          setPreview(data)
-          setServerLimits((current) => ({
-            ...current,
-            [data.sku]: { maxBulkOpen: data.max_bulk_open, maxOpens: data.max_opens },
-          }))
-          setPreviewLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setPreview(null)
-          setPreviewError(error)
-          setPreviewLoading(false)
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [previewOpen, previewRequest, previewReload])
+  const previewKey =
+    previewOpen && previewRequest
+      ? `${JSON.stringify(previewRequest)}:${previewReload}`
+      : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<ContainerPreviewResponse>(
+    previewKey,
+    () => containersApi.preview(previewRequest as ContainerOpenRequest),
+    0,
+    (data) => {
+      setServerLimits((current) => ({
+        ...current,
+        [data.sku]: { maxBulkOpen: data.max_bulk_open, maxOpens: data.max_opens },
+      }))
+    },
+  )
 
   const startPreview = (request: ContainerOpenRequest) => {
     setPreviewRequest(request)
     setPreviewOpen(true)
     setOpenError(null)
-    setPreviewError(null)
-    setPreview(null)
   }
 
   const confirmOpen = async () => {

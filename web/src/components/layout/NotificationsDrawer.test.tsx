@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { deepLinkFor } from './NotificationsDrawer'
+import { deepLinkFor } from './notificationLinks'
 
 describe('notification deep links', () => {
   it('maps notification kinds to their owning destinations consistently', () => {

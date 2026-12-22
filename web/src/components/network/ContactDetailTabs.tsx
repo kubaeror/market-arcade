@@ -24,7 +24,8 @@ import { consignmentEligible, contactServiceActions } from '../../lib/network'
 import { offerStatusMeta, partnerKindLabel } from '../../lib/exchange'
 import { questStatusMeta } from '../../lib/quests'
 import { Badge } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { InlineError } from '../ui/States'
 
 export function ContactProfileTab({

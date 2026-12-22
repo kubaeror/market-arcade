@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Coins, Info, PackageOpen, ShieldCheck } from 'lucide-react'
 
 import type {
@@ -8,6 +8,7 @@ import type {
 } from '../../api/types'
 import { useCreditBorrow, useCreditPreview } from '../../hooks/creditQueries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
 import {
   collateralRequestFromItems,
@@ -16,7 +17,8 @@ import {
   formatLtvPercent,
 } from '../../lib/credit'
 import { formatRateBps, formatUsd, parseUsdToCents } from '../../lib/format'
-import { Badge, readableAccentText } from '../ui/Badge'
+import { Badge } from '../ui/Badge'
+import { readableAccentText } from '../ui/badgeUtils'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
 import { EmptyState } from '../ui/States'
@@ -37,8 +39,7 @@ export function BorrowPanel({
   const borrowMutation = useCreditBorrow()
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [amountInput, setAmountInput] = useState('')
-  const [preview, setPreview] = useState<CreditBorrowPreview | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  const [borrowError, setBorrowError] = useState<unknown>(null)
   const debouncedAmount = useDebouncedValue(amountInput, 260)
 
   const pledgedIds = useMemo(
@@ -66,46 +67,48 @@ export function BorrowPanel({
   // and principal rows until a real amount is entered.
   const previewPrincipal = hasAmount ? parsedAmount : 1
 
-  useEffect(() => {
+  const previewKey = useMemo(() => {
     if (selectedItems.length === 0) {
-      setPreview(null)
-      setError(null)
-      return
+      return null
     }
-    let cancelled = false
     const request = collateralRequestFromItems(selectedItems)
-    previewMutation.mutate(
-      {
-        action: 'borrow',
-        principal_cents: previewPrincipal,
-        instance_ids: request.instance_ids,
-        stacks: request.stacks,
-      },
-      {
-        onSuccess: (data) => {
-          if (!cancelled) {
-            setPreview(data.preview as CreditBorrowPreview)
-            setError(null)
-          }
-        },
-        onError: (err) => {
-          if (!cancelled) {
-            setPreview(null)
-            setError(err)
-          }
-        },
-      },
-    )
-    return () => {
-      cancelled = true
+    return JSON.stringify({
+      principal: previewPrincipal,
+      instance_ids: request.instance_ids,
+      stacks: request.stacks,
+    })
+  }, [selectedItems, previewPrincipal])
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<CreditBorrowPreview>(previewKey, () => {
+    if (selectedItems.length === 0) {
+      return Promise.resolve(null as unknown as CreditBorrowPreview)
     }
-  }, [selectedItems, previewPrincipal, previewMutation.mutate])
+    const request = collateralRequestFromItems(selectedItems)
+    return new Promise<CreditBorrowPreview>((resolve, reject) => {
+      previewMutation.mutate(
+        {
+          action: 'borrow',
+          principal_cents: previewPrincipal,
+          instance_ids: request.instance_ids,
+          stacks: request.stacks,
+        },
+        {
+          onSuccess: (data) => resolve(data.preview as CreditBorrowPreview),
+          onError: (err) => reject(err),
+        },
+      )
+    })
+  })
+  const error = borrowError ?? previewError
 
   const toggleItem = (id: string) => {
     setSelectedIds((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     )
-    setError(null)
+    setBorrowError(null)
   }
 
   const amountValid = amountInput.trim() !== '' && parsedAmount != null
@@ -140,9 +143,9 @@ export function BorrowPanel({
           )
           setSelectedIds([])
           setAmountInput('')
-          setPreview(null)
+          setBorrowError(null)
         },
-        onError: (err) => setError(err),
+        onError: (err) => setBorrowError(err),
       },
     )
   }
@@ -285,7 +288,7 @@ export function BorrowPanel({
                   value={amountInput}
                   onChange={(event) => {
                     setAmountInput(event.target.value)
-                    setError(null)
+                    setBorrowError(null)
                   }}
                   placeholder={preview ? (preview.max_borrow_cents / 100).toFixed(2) : '0.00'}
                   className="num h-10 w-full bg-transparent px-2 text-sm text-text outline-none placeholder:text-text3"
@@ -295,7 +298,7 @@ export function BorrowPanel({
                     type="button"
                     onClick={() => {
                       setAmountInput((preview.max_borrow_cents / 100).toFixed(2))
-                      setError(null)
+                      setBorrowError(null)
                     }}
                     className="pr-3 text-[10px] font-semibold text-lavender uppercase hover:text-text"
                   >
@@ -387,7 +390,7 @@ export function BorrowPanel({
                     )}
                   </>
                 )}
-                {!preview && previewMutation.isPending && (
+                {!preview && previewLoading && (
                   <p className="text-[11px] text-text3">Calculating server preview…</p>
                 )}
               </div>

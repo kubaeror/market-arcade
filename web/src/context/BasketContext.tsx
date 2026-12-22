@@ -1,27 +1,8 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { BasketLeg } from '../api/types'
+import { BasketContext, type BasketContextValue, type BasketItem } from './basket'
 import { readBasket, writeBasket } from '../lib/storage'
-
-export interface BasketItem {
-  id: string
-  sku: string
-  name: string
-  image: string
-  rarityColor: string
-  leg: BasketLeg
-  addedAt: number
-}
-
-interface BasketContextValue {
-  items: BasketItem[]
-  count: number
-  addItem: (meta: Omit<BasketItem, 'id' | 'addedAt' | 'leg'>, leg: BasketLeg) => void
-  removeItem: (id: string) => void
-  clear: () => void
-}
-
-const BasketContext = createContext<BasketContextValue | null>(null)
 
 function normalizeLeg(leg: BasketLeg): BasketLeg {
   return {
@@ -113,12 +94,4 @@ export function BasketProvider({ profileId, children }: { profileId: string; chi
   )
 
   return <BasketContext.Provider value={value}>{children}</BasketContext.Provider>
-}
-
-export function useBasket(): BasketContextValue {
-  const context = useContext(BasketContext)
-  if (!context) {
-    throw new Error('useBasket must be used inside BasketProvider')
-  }
-  return context
 }

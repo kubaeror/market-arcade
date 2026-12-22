@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Layers, Snowflake, TrendingUp, Zap } from 'lucide-react'
 
 import type { MarketItemSummary, OrderSide } from '../../../api/types'
+import { useResetOnChange } from '../../../hooks/useResetOnChange'
 import { cn } from '../../../lib/cn'
 import { formatUsd } from '../../../lib/format'
 import { Badge } from '../../ui/Badge'
@@ -35,9 +36,9 @@ export function OrderTicket({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const owned = useOwnedInventory(item.sku, side === 'sell')
 
-  useEffect(() => {
+  useResetOnChange(`${item.sku}:${side}`, () => {
     setSelectedIds([])
-  }, [item.sku, side])
+  })
 
   const common = {
     sku: item.sku,

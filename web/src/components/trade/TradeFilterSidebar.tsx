@@ -3,11 +3,14 @@ import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
 import type { TradeFacets } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { formatUsd } from '../../lib/format'
 import {
   activeTradeFilterCount,
   addRecentTradeSearch,
   DEFAULT_TRADE_FILTERS,
+  csvHas,
+  toggleCsv,
   readRecentTradeSearches,
   type TradeFilters,
 } from '../../lib/tradeFilters'
@@ -19,8 +22,6 @@ import {
   FloatField,
   PriceField,
   ToggleRow,
-  csvHas,
-  toggleCsv,
 } from './TradeFilterControls'
 import { TradeSavedFilters } from './TradeSavedFilters'
 
@@ -46,14 +47,13 @@ export function TradeFilterSidebar({
   const [recent, setRecent] = useState<string[]>(() => readRecentTradeSearches(profileId))
   const [recentSelection, setRecentSelection] = useState('')
 
-  useEffect(() => {
+  useResetOnChange(filters.search, () => {
     setSearchDraft(filters.search)
-  }, [filters.search])
-
-  useEffect(() => {
+  })
+  useResetOnChange(profileId, () => {
     setRecent(readRecentTradeSearches(profileId))
     setRecentSelection('')
-  }, [profileId])
+  })
 
   // Debounce free-text search into the URL/API query (~250 ms).
   useEffect(() => {

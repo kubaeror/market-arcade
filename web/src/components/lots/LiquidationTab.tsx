@@ -7,14 +7,15 @@ import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLots } from '../../hooks/venueQueries'
 import { formatCountdown, formatQty, formatUsd } from '../../lib/format'
-import { auctionTimeState, lotStatusLabel, lotStatusTone } from '../../lib/lots'
+import { auctionTimeState, lotStatusLabel, lotStatusTone, lotSellerLabel, lotSourceFirmLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Card } from '../ui/Card'
 import { SkeletonCard } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
-import { LotContents, lotSellerLabel, lotSourceFirmLabel } from './LotParts'
+import { LotContents } from './LotParts'
 
 export function LiquidationTab({
   profileId,

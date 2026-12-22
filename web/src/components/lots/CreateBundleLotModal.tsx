@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Check, Tag } from 'lucide-react'
 
@@ -6,6 +6,7 @@ import { errorMessage } from '../../api/client'
 import { lotsApi } from '../../api/endpoints'
 import type { BundlePreview, InventoryItem } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, parseUsdToCents } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
@@ -59,9 +60,6 @@ export function CreateBundleLotModal({
   const [durationDays, setDurationDays] = useState('3')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [preview, setPreview] = useState<BundlePreview | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitError, setSubmitError] = useState<unknown>(null)
 
@@ -77,59 +75,39 @@ export function CreateBundleLotModal({
     setDurationDays('3')
     setTitle('')
     setDescription('')
-    setPreview(null)
-    setPreviewError(null)
-    setPreviewLoading(false)
     setConfirmOpen(false)
     setSubmitError(null)
   }
 
   // Quote the bundle preview from the server whenever items/duration change.
-  useEffect(() => {
-    if (!open || step !== 2 || units === 0) {
-      return
-    }
-    let cancelled = false
-    setPreviewLoading(true)
-    setPreviewError(null)
-    const timer = window.setTimeout(() => {
-      lotsApi
-        .previewBundle({
-          instances: selection.instances,
-          stacks: selection.stacks,
-          price_cents: priceCents ?? 0,
-          duration_days: Number(durationDays),
-          title: title.trim(),
-          description: description.trim(),
-        })
-        .then((response) => {
-          if (!cancelled) {
-            setPreview(response)
-            setPreviewLoading(false)
-            setPriceInput((current) => {
-              if (current.trim()) {
-                return current
-              }
-              return response.suggested_price_cents > 0
-                ? (response.suggested_price_cents / 100).toFixed(2)
-                : current
-            })
-          }
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setPreview(null)
-            setPreviewError(error)
-            setPreviewLoading(false)
-          }
-        })
-    }, 250)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, step, selectionSig])
+  const previewKey = open && step === 2 && units > 0 ? selectionSig : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<BundlePreview>(
+    previewKey,
+    () =>
+      lotsApi.previewBundle({
+        instances: selection.instances,
+        stacks: selection.stacks,
+        price_cents: priceCents ?? 0,
+        duration_days: Number(durationDays),
+        title: title.trim(),
+        description: description.trim(),
+      }),
+    250,
+    (response) => {
+      setPriceInput((current) => {
+        if (current.trim()) {
+          return current
+        }
+        return response.suggested_price_cents > 0
+          ? (response.suggested_price_cents / 100).toFixed(2)
+          : current
+      })
+    },
+  )
 
   const mutation = useMutation({
     mutationFn: async () =>

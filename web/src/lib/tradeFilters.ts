@@ -441,3 +441,17 @@ export function addRecentTradeSearch(profileId: string, query: string): string[]
   writeStoredRecentTradeSearches(profileId, next)
   return next
 }
+
+export function toggleCsv(raw: string, id: string, checked: boolean): string {
+  const current = raw ? raw.split(',').filter(Boolean) : []
+  const next = checked
+    ? current.includes(id)
+      ? current
+      : [...current, id]
+    : current.filter((value) => value !== id)
+  return next.join(',')
+}
+
+export function csvHas(raw: string, id: string): boolean {
+  return raw.split(',').includes(id)
+}

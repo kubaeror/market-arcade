@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Package, RotateCcw } from 'lucide-react'
 
@@ -7,6 +7,7 @@ import { useBootstrap } from '../../hooks/queries'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useInventoryActions } from '../../hooks/useInventoryActions'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import {
@@ -110,9 +111,9 @@ export function InventoryPage() {
   } = useInventoryActions()
 
   const filterSignature = searchParams.toString()
-  useEffect(() => {
+  useResetOnChange(filterSignature, () => {
     setSelectedIds(new Set())
-  }, [filterSignature])
+  })
 
   const selectedEntries = useMemo(
     () => items.filter((item) => selectedIds.has(item.id)),

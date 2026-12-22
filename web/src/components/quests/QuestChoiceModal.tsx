@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ScrollText } from 'lucide-react'
 
 import type { QuestView } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { choiceConsequenceHints } from '../../lib/quests'
 import { RewardChips } from './QuestRewards'
 import { Badge } from '../ui/Badge'
@@ -25,12 +26,12 @@ export function QuestChoiceModal({
   onClose: () => void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
-  useEffect(() => {
+  useResetOnChange(`${quest?.id ?? ''}:${open}`, () => {
     setSelected(null)
+  })
+  useEffect(() => {
     actions.choose.reset()
-    // Reset selection when a different quest opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quest?.id, open])
+  }, [quest?.id, open, actions.choose])
 
   const chosenChoice = useMemo(
     () => quest?.choices.find((choice) => choice.id === selected) ?? null,

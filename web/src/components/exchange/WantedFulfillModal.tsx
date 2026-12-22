@@ -6,6 +6,7 @@ import { errorMessage } from '../../api/client'
 import { wantedApi } from '../../api/endpoints'
 import type { InventoryItem, StackLine, WantedAdView, WantedFulfillResult } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useWantedMatches } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
@@ -96,11 +97,15 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     setSubmitError(null)
   }, [ad, matches, matchesQuery.data, open, result])
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (!open) {
       setConfirmOpen(false)
       setSubmitError(null)
       setResult(null)
+    }
+  })
+  useEffect(() => {
+    if (!open) {
       initKeyRef.current = ''
     }
   }, [open])

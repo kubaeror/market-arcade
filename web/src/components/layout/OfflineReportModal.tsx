@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronUp, Newspaper, Radio, Wallet } from 'lucide-react'
 
 import type { OfflineReport, OfflineReportSummary } from '../../api/types'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -35,11 +36,11 @@ export function OfflineReportModal({
 }) {
   const [showDetails, setShowDetails] = useState(false)
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (open) {
       setShowDetails(false)
     }
-  }, [open])
+  })
 
   const dismiss = () => {
     if (report && !report.acknowledged) {

@@ -41,8 +41,7 @@ export function NewsArticleModal({
     }
     markedRef.current = article.id
     markRead.mutate(article.id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [article?.id])
+  }, [article, markRead])
 
   useEffect(() => {
     if (!articleId) {

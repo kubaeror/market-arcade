@@ -11,19 +11,12 @@ import {
   formatWorldTime,
   humanizeKey,
 } from '../../lib/format'
-import {
-  auctionTimeState,
-  lotDiscountBps,
-  lotFvmTotalCents,
-  lotKindLabel,
-  lotStatusLabel,
-  lotStatusTone,
-} from '../../lib/lots'
+import { auctionTimeState, lotDiscountBps, lotFvmTotalCents, lotKindLabel, lotStatusLabel, lotStatusTone, lotSellerLabel, lotSourceFirmLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
-import { LotContents, lotSellerLabel, lotSourceFirmLabel } from './LotParts'
+import { LotContents } from './LotParts'
 
 function bidderLabel(bidderId: string, profileId: string): string {
   if (bidderId === profileId) {

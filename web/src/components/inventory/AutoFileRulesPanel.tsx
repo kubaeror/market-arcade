@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDown,
@@ -20,6 +20,7 @@ import type {
   InventoryLockerSummary,
 } from '../../api/types'
 import { useAutoFileRules } from '../../hooks/inventoryQueries'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import {
   buildRuleInputFromForm,
   conditionSummary,
@@ -69,7 +70,7 @@ export function AutoFileRulesPanel({
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<unknown>(null)
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (!open) {
       setShowForm(false)
       setForm(EMPTY_AUTO_FILE_FORM)
@@ -77,7 +78,7 @@ export function AutoFileRulesPanel({
       setApplyPreview(null)
       setApplyError(null)
     }
-  }, [open])
+  })
 
   const lockerName = (id: string | null | undefined) => {
     if (!id) {

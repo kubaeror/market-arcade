@@ -1,7 +1,7 @@
 /** Lot House presentation helpers (countdown, bid increment, discount). */
 
 import type { LotItemView, LotView } from '../api/types'
-import { formatCountdown } from './format'
+import { formatCountdown, humanizeKey } from './format'
 
 export function lotKindLabel(kind: string): string {
   switch (kind) {
@@ -111,3 +111,66 @@ export const AUCTION_DURATIONS_MS = [
   3 * 86_400_000,
   7 * 86_400_000,
 ] as const
+
+export interface GroupedLotItem {
+  key: string
+  sku: string
+  kind: string
+  qty: number
+  fvmCents: number
+  positions: number
+}
+
+export function groupLotItems(items: LotItemView[]): GroupedLotItem[] {
+  const map = new Map<string, GroupedLotItem>()
+  for (const item of items) {
+    const key = item.kind === 'stack' ? `stack:${item.sku}` : `instance:${item.instance_id ?? item.sku}`
+    const existing = map.get(key)
+    if (existing) {
+      existing.qty += item.qty
+      existing.fvmCents += item.fvm_cents
+      existing.positions += 1
+    } else {
+      map.set(key, {
+        key,
+        sku: item.sku,
+        kind: item.kind,
+        qty: item.qty,
+        fvmCents: item.fvm_cents,
+        positions: 1,
+      })
+    }
+  }
+  return [...map.values()].sort((a, b) => b.fvmCents - a.fvmCents || a.sku.localeCompare(b.sku))
+}
+
+export function lotSellerLabel(lot: Pick<LotView, 'owner_id' | 'owner_profile_id'>, profileId: string): string {
+  if (lot.owner_profile_id && lot.owner_profile_id === profileId) {
+    return 'You'
+  }
+  if (lot.owner_profile_id) {
+    return `Profile ${lot.owner_profile_id}`
+  }
+  if (lot.owner_id.startsWith('bot_')) {
+    return humanizeKey(lot.owner_id.slice(4))
+  }
+  if (lot.owner_id.startsWith('contact_')) {
+    return humanizeKey(lot.owner_id.slice(8))
+  }
+  return humanizeKey(lot.owner_id)
+}
+
+export function lotSourceFirmLabel(source: string, ownerLabel: string): string {
+  const trimmed = source.trim()
+  if (!trimmed) {
+    return ownerLabel
+  }
+  const withoutPrefix = trimmed.replace(/^liquidation:/, '')
+  if (withoutPrefix.startsWith('bot_')) {
+    return humanizeKey(withoutPrefix.slice(4))
+  }
+  if (withoutPrefix === 'liquidation') {
+    return ownerLabel
+  }
+  return humanizeKey(withoutPrefix)
+}

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Award, CheckCircle2, Info, Lock, ShieldCheck } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { itemSystemsApi } from '../../api/endpoints'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type {
   CertificationPreviewResponse,
   CertificationResultResponse,
@@ -57,52 +59,26 @@ export function CuratorCertifyModal({
   const queryClient = useQueryClient()
   const toast = useToast()
   const instanceId = instance?.instance_id ?? instance?.id ?? ''
-  const [preview, setPreview] = useState<CertificationPreviewResponse | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
-  const [loading, setLoading] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
   const [success, setSuccess] = useState<CertificationResultResponse | null>(null)
-  const seqRef = useRef(0)
-
-  useEffect(() => {
-    if (!open || !instanceId || success) {
-      if (!open) {
-        seqRef.current += 1
-        setPreview(null)
-        setPreviewError(null)
-        setLoading(false)
-        setExecuteError(null)
-        setSuccess(null)
-      }
-      return
+  useResetOnChange(open, () => {
+    if (!open) {
+      setExecuteError(null)
+      setSuccess(null)
     }
-    const seq = ++seqRef.current
-    setLoading(true)
-    setPreviewError(null)
-    setExecuteError(null)
-    itemSystemsApi
-      .certifyPreview(instanceId)
-      .then((data) => {
-        if (seq === seqRef.current) {
-          setPreview(data)
-          setLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (seq === seqRef.current) {
-          setPreview(null)
-          setPreviewError(error)
-          setLoading(false)
-        }
-      })
-    return () => {
-      seqRef.current += 1
-    }
-  }, [open, instanceId, reloadNonce, success])
+  })
+  const previewKey = open && instanceId && !success ? `${instanceId}:${reloadNonce}` : null
+  const {
+    data: preview,
+    error: previewError,
+    loading,
+  } = useKeyedAsync<CertificationPreviewResponse>(previewKey, () =>
+    itemSystemsApi.certifyPreview(instanceId),
+  )
 
-  const execute = useCallback(async () => {
+  const execute = async () => {
     if (!preview || !preview.can_certify || submitting) {
       return
     }
@@ -126,7 +102,7 @@ export function CuratorCertifyModal({
     } finally {
       setSubmitting(false)
     }
-  }, [instance?.name, preview, queryClient, submitting, toast])
+  }
 
   const hint = preview ? unlockHint(preview) : null
 

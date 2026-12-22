@@ -6,7 +6,7 @@ import { isApiError } from '../../api/client'
 import { formatRateBps } from '../../lib/format'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
-import { buttonClasses } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Card } from '../ui/Card'
 
 export interface QuietLockedStateProps {

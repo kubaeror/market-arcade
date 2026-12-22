@@ -6,7 +6,8 @@ import { editionLabel, rarityColor, rarityLabel, wearLabel } from '../../lib/cat
 import { formatFloatMicro, formatUsd, formatWorldTime } from '../../lib/format'
 import { formatNormalizedFloatPercent } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Modal } from '../ui/Modal'
 import { RarityBar } from '../ui/RarityBar'
 

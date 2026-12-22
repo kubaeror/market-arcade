@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { CheckCircle2, Clock3, Coins, Sparkles, Users } from 'lucide-react'
 
 import type { Contact, WantedAdView } from '../../api/types'
@@ -43,11 +42,6 @@ export function WantedAdCard({
   onFulfill,
   onCancel,
 }: WantedAdCardProps) {
-  const [clock, setClock] = useState(nowMs)
-  useEffect(() => {
-    setClock(nowMs)
-  }, [nowMs])
-
   const rawPoster = ad.poster_id.replace(/^(contact_|bot_)/, '')
   const contact = contacts.find((item) => item.id === rawPoster || item.id === ad.poster_id)
   const posterName = contact
@@ -61,7 +55,7 @@ export function WantedAdCard({
             .replace(/\b\w/g, (letter) => letter.toUpperCase())
   const initials = contact?.avatar.initials ?? posterName.slice(0, 2).toUpperCase()
   const isMine = ad.poster_profile_id === profileId || ad.poster_id === profileId
-  const open = ad.status === 'open' && ad.expires_at_ms > clock
+  const open = ad.status === 'open' && ad.expires_at_ms > nowMs
   const chips = formatWantedCriteria(ad.criteria)
   const progress = wantedProgressPct(ad)
   const canFulfill = ad.for_you || ad.match_units > 0
@@ -107,7 +101,7 @@ export function WantedAdCard({
             <Clock3 className="size-2.5" aria-hidden /> Expires in
           </p>
           <p className={cn('num mt-0.5 text-sm font-semibold', open ? 'text-text' : 'text-text3')}>
-            {ad.status === 'open' ? countdownLabel(ad.expires_at_ms, clock) : humanizeKey(ad.status)}
+            {ad.status === 'open' ? countdownLabel(ad.expires_at_ms, nowMs) : humanizeKey(ad.status)}
           </p>
         </div>
       </div>
