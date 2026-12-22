@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { deepLinkFor, notificationTabFor } from './NotificationsDrawer'
+import { deepLinkFor, notificationTabFor } from './notificationLinks'
 
 describe('notification deep links', () => {
   it('classifies trade lock expiries explicitly under Orders', () => {

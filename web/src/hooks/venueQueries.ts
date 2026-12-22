@@ -10,12 +10,13 @@ import {
 import type { TradeItemsParams } from '../api/endpoints'
 import type { TradeFavoritesResponse } from '../api/types'
 import { queryKeys } from '../api/queryKeys'
+import { QUERY_STALE_MS } from '../api/queryConfig'
 
 export function useExchangePartners() {
   return useQuery({
     queryKey: [...queryKeys.exchange, 'partners'] as const,
     queryFn: exchangeApi.partners,
-    staleTime: 5_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 
@@ -176,7 +177,7 @@ export function useTradeFavorites(profileId: string) {
     queryKey: queryKeys.tradeFavorites(profileId),
     queryFn: exchangeApi.favorites,
     enabled: Boolean(profileId),
-    staleTime: 5_000,
+    staleTime: QUERY_STALE_MS.staticContent,
   })
 }
 

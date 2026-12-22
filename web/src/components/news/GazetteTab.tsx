@@ -11,15 +11,17 @@ import { ItemImage } from '../ui/ItemImage'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 
+export interface GazetteTabProps {
+  issueNumber: number | null
+  onSelectIssue: (issue: number | null) => void
+  onOpenArticle: (id: string) => void
+}
+
 export function GazetteTab({
   issueNumber,
   onSelectIssue,
   onOpenArticle,
-}: {
-  issueNumber: number | null
-  onSelectIssue: (issue: number | null) => void
-  onOpenArticle: (id: string) => void
-}) {
+}: GazetteTabProps) {
   const listQuery = useGazetteList()
   const issueQuery = useGazetteIssue(issueNumber, issueNumber != null)
   const list = listQuery.data

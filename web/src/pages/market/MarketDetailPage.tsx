@@ -16,7 +16,7 @@ import {
   useToggleWatchlist,
   useWatchlist,
 } from '../../hooks/queries'
-import { useBasket } from '../../context/BasketContext'
+import { useBasket } from '../../context/basket'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -26,7 +26,8 @@ import {
   formatUsd,
 } from '../../lib/format'
 import { Badge, RarityPill } from '../../components/ui/Badge'
-import { Button, buttonClasses } from '../../components/ui/Button'
+import { Button } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 import { Panel } from '../../components/ui/Card'
 import { ItemImage } from '../../components/ui/ItemImage'
 import { RarityBar } from '../../components/ui/RarityBar'

@@ -388,6 +388,19 @@ pub struct FacetOptionCount {
     pub count: usize,
 }
 
+/// Response for `GET /api/catalog/lookup`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogLookupResponse {
+    /// Requested SKU summaries in request order (known SKUs only).
+    pub items: Vec<MarketItemSummary>,
+    /// Requested SKU ids that are not present in the loaded catalog.
+    pub missing: Vec<String>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
 /// Response for `GET /api/market/facets`.
 #[derive(Debug, Clone, Serialize)]
 pub struct MarketFacetsResponse {

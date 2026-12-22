@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
 
@@ -15,12 +16,12 @@ export function OperatorKeyModal({
   const [key, setKey] = useState('')
   const [rememberInTab, setRememberInTab] = useState(false)
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (open) {
       setKey('')
       setRememberInTab(false)
     }
-  }, [open])
+  })
 
   const submit = () => {
     const trimmed = key.trim()

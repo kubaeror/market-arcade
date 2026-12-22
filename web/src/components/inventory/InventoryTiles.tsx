@@ -7,13 +7,8 @@ import { tradeVariantLine } from '../../lib/trade'
 import { Badge } from '../ui/Badge'
 import { SkinCard } from '../skins/SkinCard'
 import { InventoryBundleCard } from './InventoryBundleCard'
-import {
-  EntryBadges,
-  SelectCheckbox,
-  SourceIcon,
-  StickerDots,
-  lockLabel,
-} from './InventoryTileParts'
+import { EntryBadges, SelectCheckbox, SourceIcon, StickerDots } from './InventoryTileParts'
+import { lockLabel } from './inventoryTileHelpers'
 
 export function InventoryTileCard({
   tile,

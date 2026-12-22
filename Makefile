@@ -1,6 +1,10 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test e2e lint build bundle-check up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
+
+DEV_UP_ARGS ?=
+DEV_DOWN_ARGS ?=
+CONFIRM_RESET ?=
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -19,13 +23,49 @@ dev-api:
 dev-web:
 	npm --prefix web run dev
 
-# All workspace and frontend tests.
+# One-command local stack: db + api + web, readiness wait, demo profile seed.
+# Flags: make dev-up DEV_UP_ARGS="--no-seed" (or --no-web).
+dev-up:
+	scripts/dev-up.sh $(DEV_UP_ARGS)
+
+# Stop the local stack; preserves pgdata unless DEV_DOWN_ARGS=--volumes --yes.
+dev-down:
+	scripts/dev-down.sh $(DEV_DOWN_ARGS)
+
+dev-logs:
+	docker compose logs -f
+
+# DANGER (local dev only): prompt to delete vault730_pgdata, then start fresh.
+# Interactive: confirm at the prompt. Non-interactive requires CONFIRM_RESET=1.
+dev-reset:
+	@if [ "$${CONFIRM_RESET:-}" = "1" ]; then \
+		scripts/dev-down.sh --volumes --yes; \
+	else \
+		scripts/dev-down.sh --volumes; \
+	fi
+	scripts/dev-up.sh $(DEV_UP_ARGS)
+
+# Re-create the disposable demo profile via the public API (no secrets).
+dev-seed:
+	scripts/dev-seed.sh
+
+# Workspace/frontend tests (excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
 test:
 	cargo test --workspace
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- harness --data-dir data
+	npm --prefix web run typecheck
+	npm --prefix web run lint
 	npm --prefix web test -- --run
+	npm --prefix web run build
+
+# Fast CI parity (excludes E2E): lint + test + content determinism + both compose
+# configs (Playwright E2E stays in `make e2e`).
+check: lint test gen-content-check
+	docker compose config -q
+	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
+		POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
 
 # Playwright E2E against a disposable in-memory API with TEST_HELPERS=1.
 # Requires Chromium once: `cd web && npx playwright install chromium`.
@@ -39,6 +79,9 @@ validate-catalog:
 # Validate the committed content data pack against the catalog.
 validate-content:
 	cargo run --locked -p importer -- validate-content --data-dir data
+
+# Validate both data layers (the API Docker build runs the same checks).
+validate-data: validate-catalog validate-content
 
 # Regenerate the deterministic content data pack (validates before writing).
 gen-content:
@@ -60,7 +103,7 @@ harness-long:
 perf:
 	cargo test --release -p server --test perf -- --ignored --nocapture
 
-# Format check, clippy with warnings as errors, frontend typecheck + lint.
+# Format check, clippy with warnings as errors, frontend typecheck + lint (warnings fail).
 lint:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings

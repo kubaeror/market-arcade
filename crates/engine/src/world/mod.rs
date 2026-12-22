@@ -7,7 +7,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use domain::DomainError;
 use domain::enums::ContactId;
 use domain::rng::RngState;
 
@@ -32,17 +31,22 @@ use crate::venues::VenueAccountsState;
 use crate::wanted::WantedState;
 
 mod codes;
+mod hydration;
 mod init;
 mod portfolio;
 mod profiles;
 mod retire;
 mod session;
+pub mod snapshot;
 
 pub use init::*;
 pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};
+pub use snapshot::{
+    OLDEST_SUPPORTED_SCHEMA_VERSION, SNAPSHOT_MIGRATIONS, SnapshotDrift, SnapshotMetadata,
+    SnapshotMigrationStep, WORLD_SCHEMA_VERSION, migrate_snapshot, snapshot_metadata_for,
+    validate_runtime_data,
+};
 
-/// Current snapshot schema version.
-pub const WORLD_SCHEMA_VERSION: u32 = 1;
 /// Default maximum number of non-retired profiles.
 pub const DEFAULT_MAX_PROFILES: usize = 12;
 
@@ -71,6 +75,10 @@ pub struct World {
     pub catalog_schema_version: u32,
     /// Content semantic version at world creation/last reset.
     pub content_version: String,
+    /// Optional provenance metadata (catalog/content/config versions and
+    /// fingerprints). Legacy snapshots omit it and decode as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_meta: Option<SnapshotMetadata>,
     /// All profiles, including retired ones (kept for history).
     pub profiles: Vec<Profile>,
     /// Next profile serial number.
@@ -293,68 +301,16 @@ impl World {
     /// migration path.
     pub fn from_snapshot_value(value: Value) -> Result<Self, WorldError> {
         let migrated = migrate_snapshot(value)?;
-        serde_json::from_value(migrated).map_err(|err| WorldError::Snapshot(err.to_string()))
+        let world: Self = serde_json::from_value(migrated)
+            .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+        world.validate_invariants()?;
+        Ok(world)
     }
-}
-
-/// Snapshot schema migration hook.
-///
-/// Task 4 ships schema version 1. Future tasks bump
-/// [`WORLD_SCHEMA_VERSION`] and add step migrations here; older snapshots are
-/// upgraded in order, newer ones are rejected.
-///
-/// # Errors
-///
-/// Returns [`WorldError::Domain`] with [`DomainError::UnsupportedSchema`] when
-/// the snapshot is newer than this build, or [`WorldError::Snapshot`] when the
-/// version is missing or has no migration path.
-pub fn migrate_snapshot(value: Value) -> Result<Value, WorldError> {
-    let version = value
-        .get("schema_version")
-        .and_then(Value::as_u64)
-        .and_then(|raw| u32::try_from(raw).ok())
-        .unwrap_or(0);
-    if version == WORLD_SCHEMA_VERSION {
-        return Ok(value);
-    }
-    if version > WORLD_SCHEMA_VERSION {
-        return Err(WorldError::Domain(DomainError::UnsupportedSchema {
-            found: version,
-            supported: WORLD_SCHEMA_VERSION,
-        }));
-    }
-    if version == 0 {
-        return Err(WorldError::Snapshot(
-            "snapshot is missing schema_version".to_string(),
-        ));
-    }
-    Err(WorldError::Snapshot(format!(
-        "no migration path from schema version {version}"
-    )))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_MAX_PROFILES, WORLD_SCHEMA_VERSION, World};
-    use crate::error::WorldError;
-    use domain::DomainError;
-
-    #[test]
-    fn migration_rejects_newer_and_missing_versions() {
-        let newer = serde_json::json!({ "schema_version": WORLD_SCHEMA_VERSION + 1 });
-        let err = super::migrate_snapshot(newer).unwrap_err();
-        assert!(matches!(
-            err,
-            WorldError::Domain(DomainError::UnsupportedSchema { .. })
-        ));
-        let missing = serde_json::json!({});
-        assert!(matches!(
-            super::migrate_snapshot(missing).unwrap_err(),
-            WorldError::Snapshot(_)
-        ));
-        let current = serde_json::json!({ "schema_version": WORLD_SCHEMA_VERSION });
-        assert!(super::migrate_snapshot(current).is_ok());
-    }
+    use super::{DEFAULT_MAX_PROFILES, World};
 
     #[test]
     fn profile_limit_constant_is_twelve() {

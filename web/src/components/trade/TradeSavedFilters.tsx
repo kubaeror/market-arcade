@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Bookmark } from 'lucide-react'
 
 import {
@@ -8,6 +8,7 @@ import {
   type SavedTradeFilter,
   type TradeFilters,
 } from '../../lib/tradeFilters'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { Select } from '../ui/Select'
 
 export interface TradeSavedFiltersProps {
@@ -21,10 +22,10 @@ export function TradeSavedFilters({ filters, profileId, onChange }: TradeSavedFi
   const [selectedSavedId, setSelectedSavedId] = useState('')
   const [saveName, setSaveName] = useState('')
 
-  useEffect(() => {
+  useResetOnChange(profileId, () => {
     setSaved(readSavedTradeFilters(profileId))
     setSelectedSavedId('')
-  }, [profileId])
+  })
 
   const allSaved = useMemo(() => [...DEFAULT_SAVED_TRADE_FILTERS, ...saved], [saved])
   const selectedSaved = allSaved.find((entry) => entry.id === selectedSavedId)

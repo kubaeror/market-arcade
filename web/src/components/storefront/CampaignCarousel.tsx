@@ -130,12 +130,6 @@ export function CampaignCarousel({
   const count = slides.length
 
   useEffect(() => {
-    if (index >= count && count > 0) {
-      setIndex(0)
-    }
-  }, [index, count])
-
-  useEffect(() => {
     if (count <= 1 || userPaused || hoverPaused) {
       return
     }
@@ -157,8 +151,8 @@ export function CampaignCarousel({
     return null
   }
 
-  const slide = slides[Math.min(index, count - 1)]
   const safeIndex = Math.min(index, count - 1)
+  const slide = slides[safeIndex]
   const montage = slide.items.slice(0, 3)
   const Heading = headingLevel
 
@@ -271,7 +265,7 @@ export function CampaignCarousel({
                 size="md"
                 tone="ghost"
                 className="pointer-events-auto border border-white/20 bg-black/30 text-white hover:bg-black/50"
-                onClick={() => setIndex((value) => (value - 1 + count) % count)}
+                onClick={() => setIndex((safeIndex - 1 + count) % count)}
               >
                 <ChevronLeft className="size-4" />
               </IconButton>
@@ -282,7 +276,7 @@ export function CampaignCarousel({
                 size="md"
                 tone="ghost"
                 className="pointer-events-auto border border-white/20 bg-black/30 text-white hover:bg-black/50"
-                onClick={() => setIndex((value) => (value + 1) % count)}
+                onClick={() => setIndex((safeIndex + 1) % count)}
               >
                 <ChevronRight className="size-4" />
               </IconButton>

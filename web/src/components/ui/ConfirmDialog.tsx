@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { Button, type ButtonVariant } from './Button'
+import { Button } from './Button'
+import type { ButtonVariant } from './buttonClasses'
 import { Modal } from './Modal'
 
 export interface ConfirmDialogProps {

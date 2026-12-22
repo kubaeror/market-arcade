@@ -1,26 +1,100 @@
-import { Suspense } from 'react'
+import { Suspense, useState, type ReactNode } from 'react'
 import { Outlet } from 'react-router-dom'
 
-import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
-import { useBasket } from '../../context/BasketContext'
-import { useVaultCart } from '../../context/VaultCartContext'
+import type {
+  BootstrapResponse,
+  MeResponse,
+  OfflineReport,
+  WorldStatusResponse,
+} from '../../api/types'
+import { useBasket } from '../../context/basket'
+import { useVaultCart } from '../../context/vaultCart'
 import type { useOfflineReport } from '../../hooks/queries'
 import type { ConnectionState } from '../../hooks/useEventStream'
-import { BasketDrawer } from './BasketDrawer'
-import { CatchupOverlay } from './CatchupOverlay'
+import { lazyNamed } from '../../lib/lazyNamed'
+import { QuestTracker } from '../quests/QuestTracker'
 import { CategoryRail } from './CategoryRail'
-import { CommandPalette } from './CommandPalette'
-import { InstantSellModal } from './InstantSellModal'
-import { MobileNavDrawer } from './MobileNavDrawer'
-import { NotificationsDrawer } from './NotificationsDrawer'
-import { OfflineReportModal } from './OfflineReportModal'
-import { OnboardingModal } from './OnboardingModal'
-import { RedeemCodeModal } from './RedeemCodeModal'
 import { RouteSkeleton } from './RouteSkeleton'
 import { TickerStrip } from './TickerStrip'
 import { TopBar } from './TopBar'
-import { VaultCartDrawer } from '../vault/VaultCartDrawer'
-import { QuestTracker } from '../quests/QuestTracker'
+
+const BasketDrawer = lazyNamed<{ open: boolean; onClose: () => void }>(
+  () => import('./BasketDrawer'),
+  'BasketDrawer',
+)
+const CatchupOverlay = lazyNamed<{
+  profileName: string
+  progress: WorldStatusResponse['catchup_progress']
+}>(() => import('./CatchupOverlay'), 'CatchupOverlay')
+const CommandPalette = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  onRedeem: () => void
+}>(() => import('./CommandPalette'), 'CommandPalette')
+const InstantSellModal = lazyNamed<{ open: boolean; onClose: () => void }>(
+  () => import('./InstantSellModal'),
+  'InstantSellModal',
+)
+const MobileNavDrawer = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  me: MeResponse | undefined
+  onLeave: () => void
+  leaving: boolean
+  bootstrap?: BootstrapResponse
+  status?: WorldStatusResponse
+  worldTime?: number
+  onOpenPalette?: () => void
+  onOpenInstantSell?: () => void
+}>(() => import('./MobileNavDrawer'), 'MobileNavDrawer')
+const NotificationsDrawer = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  notifications: MeResponse['recent_notifications']
+  readIds: number[]
+  onMarkRead: (id: number) => void
+  onMarkAllRead: (ids: number[]) => void
+}>(() => import('./NotificationsDrawer'), 'NotificationsDrawer')
+const OfflineReportModal = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  report: OfflineReport | null | undefined
+  loading: boolean
+  error: unknown
+  onRetry: () => void
+  onAck: () => void
+  acking: boolean
+}>(() => import('./OfflineReportModal'), 'OfflineReportModal')
+const OnboardingModal = lazyNamed<{
+  open: boolean
+  profileName: string
+  onClose: () => void
+}>(() => import('./OnboardingModal'), 'OnboardingModal')
+const RedeemCodeModal = lazyNamed<{ open: boolean; onClose: () => void }>(
+  () => import('./RedeemCodeModal'),
+  'RedeemCodeModal',
+)
+const VaultCartDrawer = lazyNamed<{ open: boolean; onClose: () => void }>(
+  () => import('../vault/VaultCartDrawer'),
+  'VaultCartDrawer',
+)
+
+/** Mounts an overlay chunk only after its first open, then keeps it mounted so
+ * close/reopen internal state (filters, forms) matches the eager behaviour. */
+function useEverOpened(open: boolean): boolean {
+  const [opened, setOpened] = useState(open)
+  if (open && !opened) {
+    setOpened(true)
+  }
+  return open || opened
+}
+
+function OverlaySlot({ mounted, children }: { mounted: boolean; children: ReactNode }) {
+  if (!mounted) {
+    return null
+  }
+  return <Suspense fallback={null}>{children}</Suspense>
+}
 
 export interface ShellContentProps {
   me: MeResponse
@@ -101,6 +175,17 @@ export function ShellContent({
 }: ShellContentProps) {
   const basket = useBasket()
   const vaultCart = useVaultCart()
+  const navMounted = useEverOpened(navOpen)
+  const paletteMounted = useEverOpened(paletteOpen)
+  const notificationsMounted = useEverOpened(notificationsOpen)
+  const redeemMounted = useEverOpened(redeemOpen)
+  const basketMounted = useEverOpened(basketOpen)
+  const vaultCartMounted = useEverOpened(vaultCartOpen)
+  const instantSellMounted = useEverOpened(instantSellOpen)
+  const onboardingMounted = useEverOpened(onboardingOpen)
+  const reportMounted = useEverOpened(reportOpen)
+  const catchupMounted = useEverOpened(catchingUp)
+
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-40">
@@ -144,50 +229,70 @@ export function ShellContent({
         </p>
       </footer>
 
-      <MobileNavDrawer
-        open={navOpen}
-        onClose={() => setNavOpen(false)}
-        me={me}
-        onLeave={onLeave}
-        leaving={leaving}
-        bootstrap={bootstrap}
-        status={status}
-        worldTime={worldTime}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onOpenInstantSell={() => setInstantSellOpen(true)}
-      />
-      <NotificationsDrawer
-        open={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
-        notifications={me.recent_notifications}
-        readIds={readIds}
-        onMarkRead={onMarkRead}
-        onMarkAllRead={onMarkAllRead}
-      />
-      <RedeemCodeModal open={redeemOpen} onClose={() => setRedeemOpen(false)} />
-      <BasketDrawer open={basketOpen} onClose={() => setBasketOpen(false)} />
-      <VaultCartDrawer open={vaultCartOpen} onClose={() => setVaultCartOpen(false)} />
-      <InstantSellModal open={instantSellOpen} onClose={() => setInstantSellOpen(false)} />
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        onRedeem={() => {
-          setPaletteOpen(false)
-          setRedeemOpen(true)
-        }}
-      />
-      <OnboardingModal open={onboardingOpen} profileName={me.name} onClose={closeOnboarding} />
-      <OfflineReportModal
-        open={reportOpen}
-        onClose={finishReport}
-        report={reportQuery.data?.report}
-        loading={reportRequested && !catchingUp && reportQuery.isLoading && !reportQuery.data}
-        error={reportQuery.isError ? reportQuery.error : null}
-        onRetry={() => void reportQuery.refetch()}
-        onAck={ackReportIfNeeded}
-        acking={acking}
-      />
-      {catchingUp && <CatchupOverlay profileName={me.name} progress={status.catchup_progress} />}
+      <OverlaySlot mounted={navMounted}>
+        <MobileNavDrawer
+          open={navOpen}
+          onClose={() => setNavOpen(false)}
+          me={me}
+          onLeave={onLeave}
+          leaving={leaving}
+          bootstrap={bootstrap}
+          status={status}
+          worldTime={worldTime}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenInstantSell={() => setInstantSellOpen(true)}
+        />
+      </OverlaySlot>
+      <OverlaySlot mounted={notificationsMounted}>
+        <NotificationsDrawer
+          open={notificationsOpen}
+          onClose={() => setNotificationsOpen(false)}
+          notifications={me.recent_notifications}
+          readIds={readIds}
+          onMarkRead={onMarkRead}
+          onMarkAllRead={onMarkAllRead}
+        />
+      </OverlaySlot>
+      <OverlaySlot mounted={redeemMounted}>
+        <RedeemCodeModal open={redeemOpen} onClose={() => setRedeemOpen(false)} />
+      </OverlaySlot>
+      <OverlaySlot mounted={basketMounted}>
+        <BasketDrawer open={basketOpen} onClose={() => setBasketOpen(false)} />
+      </OverlaySlot>
+      <OverlaySlot mounted={vaultCartMounted}>
+        <VaultCartDrawer open={vaultCartOpen} onClose={() => setVaultCartOpen(false)} />
+      </OverlaySlot>
+      <OverlaySlot mounted={instantSellMounted}>
+        <InstantSellModal open={instantSellOpen} onClose={() => setInstantSellOpen(false)} />
+      </OverlaySlot>
+      <OverlaySlot mounted={paletteMounted}>
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          onRedeem={() => {
+            setPaletteOpen(false)
+            setRedeemOpen(true)
+          }}
+        />
+      </OverlaySlot>
+      <OverlaySlot mounted={onboardingMounted}>
+        <OnboardingModal open={onboardingOpen} profileName={me.name} onClose={closeOnboarding} />
+      </OverlaySlot>
+      <OverlaySlot mounted={reportMounted}>
+        <OfflineReportModal
+          open={reportOpen}
+          onClose={finishReport}
+          report={reportQuery.data?.report}
+          loading={reportRequested && !catchingUp && reportQuery.isLoading && !reportQuery.data}
+          error={reportQuery.isError ? reportQuery.error : null}
+          onRetry={() => void reportQuery.refetch()}
+          onAck={ackReportIfNeeded}
+          acking={acking}
+        />
+      </OverlaySlot>
+      <OverlaySlot mounted={catchupMounted}>
+        {catchingUp && <CatchupOverlay profileName={me.name} progress={status.catchup_progress} />}
+      </OverlaySlot>
     </div>
   )
 }

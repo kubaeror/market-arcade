@@ -96,6 +96,7 @@ import type {
   LockerMutationResponse,
   MarketItemDetail,
   MarketItemsResponse,
+  CatalogLookupResponse,
   MeResponse,
   MoveInventoryResponse,
   MoveInventoryRequest,
@@ -249,10 +250,19 @@ export const worldApi = {
 
 export type MarketItemsQuery = MarketItemsParams & QueryParams
 
+export interface VaultIntakeQuery extends QueryParams {
+  page?: number
+  per_page?: number
+  category?: string
+  skus?: string
+}
+
 export const marketApi = {
   items: (params: MarketItemsQuery) =>
     api.get<MarketItemsResponse>('/market/items', params),
   detail: (sku: string) => api.get<MarketItemDetail>(`/market/items/${encodeURIComponent(sku)}`),
+  lookup: (skus: string[]) =>
+    api.get<CatalogLookupResponse>('/catalog/lookup', { skus: skus.join(',') }),
   book: (sku: string) =>
     api.get<OrderBookResponse>(`/market/items/${encodeURIComponent(sku)}/book`),
   trades: (sku: string, params: TapeParams = {}) =>
@@ -322,7 +332,8 @@ export const vaultApi = {
     api.post<BuybackPreviewResponse>('/vault/buyback/preview', body),
   buyback: (body: BuybackRequest) =>
     api.post<BuybackResultResponse>('/vault/buyback', body),
-  intake: () => api.get<VaultIntakeResponse>('/vault/intake'),
+  intake: (params: VaultIntakeQuery = {}) =>
+    api.get<VaultIntakeResponse>('/vault/intake', params),
   promos: (includeHistory = false) =>
     api.get<VaultPromosResponse>('/vault/promos', includeHistory ? { include_history: true } : {}),
   campaigns: (includeEnded = false) =>

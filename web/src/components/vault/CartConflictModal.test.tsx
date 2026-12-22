@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { CheckoutPreviewResponse } from '../../api/types'
-import { CartConflictModal, conflictConfirmable } from './CartConflictModal'
+import { CartConflictModal } from './CartConflictModal'
+import { conflictConfirmable } from './cartConflict'
 
 function conflictPreview(overrides: Partial<CheckoutPreviewResponse> = {}): CheckoutPreviewResponse {
   return {

@@ -1,8 +1,9 @@
+import { memo } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, ShieldCheck, ShoppingBasket } from 'lucide-react'
 
 import type { MarketItemSummary } from '../../api/types'
-import { useBasket } from '../../context/BasketContext'
+import { useBasket } from '../../context/basket'
 import { cn } from '../../lib/cn'
 import {
   formatDiscountBps,
@@ -15,7 +16,7 @@ import { editionLabel } from '../../lib/catalogFacets'
 import { cardFromMarketItem } from '../../lib/skinCard'
 import { tradeVariantLine } from '../../lib/trade'
 import { Badge, RarityPill } from '../ui/Badge'
-import { buttonClasses } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
 import { Sparkline } from '../ui/Sparkline'
@@ -44,7 +45,12 @@ function shortWear(wear: string | null): string | null {
   return wear ? wear.toUpperCase() : null
 }
 
-export function MarketCard({ item, watched, watchPending, onToggleWatch }: MarketCardProps) {
+export const MarketCard = memo(function MarketCard({
+  item,
+  watched,
+  watchPending,
+  onToggleWatch,
+}: MarketCardProps) {
   const basket = useBasket()
   const toast = useToast()
   const data = cardFromMarketItem(item)
@@ -136,9 +142,14 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
       }
     />
   )
-}
+})
 
-export function MarketListRow({ item, watched, watchPending, onToggleWatch }: MarketCardProps) {
+export const MarketListRow = memo(function MarketListRow({
+  item,
+  watched,
+  watchPending,
+  onToggleWatch,
+}: MarketCardProps) {
   const price = priceLabel(item)
   const variantLine = [shortWear(item.wear), editionLabel(item.edition), item.category_name]
     .filter(Boolean)
@@ -224,4 +235,4 @@ export function MarketListRow({ item, watched, watchPending, onToggleWatch }: Ma
       </div>
     </article>
   )
-}
+})

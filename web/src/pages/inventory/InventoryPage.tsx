@@ -1,19 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Package, RotateCcw } from 'lucide-react'
 
-import type { InventoryItem } from '../../api/types'
 import { useBootstrap } from '../../hooks/queries'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useInventoryActions } from '../../hooks/useInventoryActions'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
-import {
-  applyInventoryChips,
-  buildInventoryTiles,
-  summarizeInventory,
-} from '../../lib/inventory'
+import { applyInventoryChips } from '../../lib/inventory'
 import {
   DEFAULT_INVENTORY_FILTERS,
   inventoryFiltersToApiParams,
@@ -32,6 +27,13 @@ import { LockerSidebar } from '../../components/inventory/Lockers'
 import { Button } from '../../components/ui/Button'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
+import {
+  buildGroupedSections,
+  buildInventorySummary,
+  buildUngroupedTiles,
+  hasActiveInventoryFilters,
+} from './inventoryPageModel'
+import { useInventorySelection } from './useInventorySelection'
 
 export function InventoryPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -71,8 +73,6 @@ export function InventoryPage() {
 
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [rulesOpen, setRulesOpen] = useState(false)
-  const [selectMode, setSelectMode] = useState(false)
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const {
     detailEntry,
     setDetailEntry,
@@ -110,124 +110,34 @@ export function InventoryPage() {
   } = useInventoryActions()
 
   const filterSignature = searchParams.toString()
-  useEffect(() => {
-    setSelectedIds(new Set())
-  }, [filterSignature])
+  const {
+    selectMode,
+    selectedIds,
+    setSelectedIds,
+    selectedEntries,
+    toggleEntry,
+    toggleTile,
+    selectAllFiltered,
+    handleSelectMode,
+  } = useInventorySelection(filterSignature, items, filteredEntries)
 
-  const selectedEntries = useMemo(
-    () => items.filter((item) => selectedIds.has(item.id)),
-    [items, selectedIds],
+  const summary = useMemo(
+    () => buildInventorySummary(data, filteredEntries, filters.chips.length),
+    [data, filteredEntries, filters.chips.length],
   )
 
-  const summary = useMemo(() => {
-    const computed = summarizeInventory(filteredEntries)
-    if (filters.chips.length === 0 && data) {
-      return {
-        totalValueCents: data.total_value_cents ?? computed.totalValueCents,
-        totalPnlCents: data.total_pnl_cents ?? computed.totalPnlCents,
-        totalCostCents: data.total_cost_basis_cents ?? computed.totalValueCents - computed.totalPnlCents,
-        totalUnits: data.total_units ?? computed.totalUnits,
-        instanceCount: data.instance_count ?? computed.instanceCount,
-        stackCount: data.stack_count ?? computed.stackCount,
-        lockedCount: computed.lockedCount,
-        listedCount: computed.listedCount,
-      }
-    }
-    return {
-      totalValueCents: computed.totalValueCents,
-      totalPnlCents: computed.totalPnlCents,
-      totalCostCents: computed.totalValueCents - computed.totalPnlCents,
-      totalUnits: computed.totalUnits,
-      instanceCount: computed.instanceCount,
-      stackCount: computed.stackCount,
-      lockedCount: computed.lockedCount,
-      listedCount: computed.listedCount,
-    }
-  }, [data, filteredEntries, filters.chips.length])
+  const groupedSections = useMemo(
+    () => buildGroupedSections(data, filteredEntries, filters.groupBy),
+    [data, filteredEntries, filters.groupBy],
+  )
 
-  const groupedSections = useMemo(() => {
-    if (filters.groupBy === 'stack' || filters.groupBy === 'none') {
-      return []
-    }
-    const visibleIds = new Set(filteredEntries.map((entry) => entry.id))
-    return (data?.groups ?? [])
-      .map((group) => ({
-        key: group.key,
-        label: group.label,
-        entries: group.items.filter((item) => visibleIds.has(item.id)),
-      }))
-      .filter((group) => group.entries.length > 0)
-  }, [data?.groups, filteredEntries, filters.groupBy])
-
-  const ungroupedTiles = useMemo(() => {
-    if (filters.groupBy === 'stack') {
-      return buildInventoryTiles(filteredEntries, false)
-    }
-    if (filters.groupBy === 'none') {
-      return buildInventoryTiles(filteredEntries, true)
-    }
-    return []
-  }, [filteredEntries, filters.groupBy])
-
-  const toggleEntry = (entry: InventoryItem) => {
-    setSelectedIds((current) => {
-      const next = new Set(current)
-      if (next.has(entry.id)) {
-        next.delete(entry.id)
-      } else {
-        next.add(entry.id)
-      }
-      return next
-    })
-  }
-
-  const toggleTile = (tile: { entries: InventoryItem[] }) => {
-    setSelectedIds((current) => {
-      const next = new Set(current)
-      const allSelected = tile.entries.every((entry) => next.has(entry.id))
-      for (const entry of tile.entries) {
-        if (allSelected) {
-          next.delete(entry.id)
-        } else {
-          next.add(entry.id)
-        }
-      }
-      return next
-    })
-  }
-
-  const selectAllFiltered = () => {
-    setSelectedIds(new Set(filteredEntries.map((entry) => entry.id)))
-  }
-
-  const handleSelectMode = () => {
-    setSelectMode((current) => {
-      if (current) {
-        setSelectedIds(new Set())
-      }
-      return !current
-    })
-  }
+  const ungroupedTiles = useMemo(
+    () => buildUngroupedTiles(filteredEntries, filters.groupBy),
+    [filteredEntries, filters.groupBy],
+  )
 
   const categories = bootstrap.data?.categories ?? []
-  const hasActiveFilters =
-    filters.chips.length > 0 ||
-    Boolean(
-      filters.search ||
-        filters.category ||
-        filters.rarity ||
-        filters.collection ||
-        filters.wear ||
-        filters.edition ||
-        filters.floatMinMicro ||
-        filters.floatMaxMicro ||
-        filters.status ||
-        filters.source ||
-        filters.kind ||
-        filters.hasStickers ||
-        filters.minValueCents ||
-        filters.maxValueCents,
-    )
+  const hasActiveFilters = hasActiveInventoryFilters(filters)
 
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">

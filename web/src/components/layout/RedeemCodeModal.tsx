@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { CheckCircle2, Gift } from 'lucide-react'
 
 import { isApiError, errorMessage } from '../../api/client'
 import type { RedeemCodeResponse } from '../../api/types'
 import { useRedeemCode } from '../../hooks/queries'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -18,13 +19,13 @@ export function RedeemCodeModal({ open, onClose }: { open: boolean; onClose: () 
   const redeem = useRedeemCode()
   const toast = useToast()
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (open) {
       setCode('')
       setResult(null)
       setError(null)
     }
-  }, [open])
+  })
 
   const submit = () => {
     const trimmed = code.trim()

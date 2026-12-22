@@ -260,8 +260,14 @@ pub struct VaultIntakeResponse {
     pub categories: Vec<VaultCategorySummary>,
     /// SKU summaries.
     pub items: Vec<VaultIntakeSkuSummary>,
-    /// Total SKU summaries.
+    /// Total matching SKU summaries before pagination.
     pub total: usize,
+    /// 1-based page number.
+    pub page: usize,
+    /// Page size.
+    pub per_page: usize,
+    /// Total pages.
+    pub total_pages: usize,
     /// Viewer quota summary when authenticated.
     pub user_quota: Option<QuotaSummary>,
     /// Viewer quota reset timestamp in game ms, when authenticated.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
 import type { Category } from '../../api/types'
@@ -8,6 +8,7 @@ import {
   RARITY_OPTIONS,
   WEAR_OPTIONS,
 } from '../../lib/catalogFacets'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { SOURCE_LABELS } from '../../lib/inventory'
 import {
   activeInventoryFilterCount,
@@ -28,9 +29,9 @@ function MoneyField({
   onCommit: (cents: string) => void
 }) {
   const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
-  useEffect(() => {
+  useResetOnChange(cents, () => {
     setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-  }, [cents])
+  })
   const commit = () => {
     const trimmed = draft.trim().replace(/[$,\s]/g, '')
     if (trimmed === '') {
@@ -90,9 +91,7 @@ function FloatField({
   onCommit: (micro: string) => void
 }) {
   const [draft, setDraft] = useState(formatFloatDraft(micro))
-  useEffect(() => {
-    setDraft(formatFloatDraft(micro))
-  }, [micro])
+  useResetOnChange(micro, () => setDraft(formatFloatDraft(micro)))
   const commit = () => {
     const trimmed = draft.trim().replace(/[\s]/g, '')
     if (trimmed === '') {

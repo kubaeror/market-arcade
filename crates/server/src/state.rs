@@ -32,11 +32,12 @@ use crate::snapshot::{
 /// Stored chunked catch-up task handle keyed by owning session token.
 pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
+use crate::catalog_index::CatalogIndex;
+
 /// Default coalesced tick persistence interval (`TICK_PERSIST_INTERVAL_MS`).
 pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
 /// Upper bound for exponential backoff between failed coalesced tick saves.
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
-
 use crate::error::ApiError;
 use crate::hardening::HardeningState;
 
@@ -254,6 +255,8 @@ pub struct AppState {
     pub writer_guard: Option<Arc<dyn WriterGuard>>,
     /// Parsed catalog (`data/catalog.json`).
     pub catalog: Arc<Catalog>,
+    /// Precomputed lookup index over the immutable catalog.
+    pub(crate) catalog_index: Arc<CatalogIndex>,
     /// Parsed content bundle (`data/content/*.json`).
     pub content: Arc<ContentBundle>,
     /// Parsed config anchors.

@@ -4,38 +4,41 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { SseEvent, WorldStatusResponse } from '../../api/types'
 import { useWorldStatus } from '../../hooks/queries'
 import { EventStreamContext, type ConnectionState } from '../../hooks/useEventStream'
-
-// Screener and operator pages poll/refresh explicitly (heavy multi-request
-// datasets and admin reads should not refetch on every simulation tick).
-const SKIP_INVALIDATION_ROOTS = new Set(['bootstrap', 'screener', 'operator', 'trade-journal'])
-
-function invalidateLiveQueries(queryClient: ReturnType<typeof useQueryClient>): void {
-  void queryClient.invalidateQueries({
-    predicate: (query) => {
-      const root = query.queryKey[0]
-      return typeof root !== 'string' || !SKIP_INVALIDATION_ROOTS.has(root)
-    },
-  })
-}
+import {
+  LiveInvalidationScheduler,
+  invalidateForScope,
+} from '../../lib/liveInvalidation'
 
 /**
  * Polling fallback bridge: always observes `/api/world/status` (fast while
  * catching up or disconnected). A revision change from polling invalidates
  * dependent queries, matching SSE revision behaviour.
  */
-function StatusRevisionBridge() {
+function StatusRevisionBridge({
+  sseRevision,
+}: {
+  sseRevision: { current: number | null }
+}) {
   const queryClient = useQueryClient()
   const { data } = useWorldStatus()
   const previous = useRef<number | null>(null)
   useEffect(() => {
-    if (data?.revision == null) {
+    const revision = data?.revision
+    if (revision == null) {
       return
     }
-    if (previous.current != null && previous.current !== data.revision) {
-      invalidateLiveQueries(queryClient)
+    if (previous.current != null && previous.current !== revision) {
+      // Revisions written by SSE frames are already handled by the
+      // LiveInvalidationScheduler (throttled/scoped for ticks, fast for
+      // mutation revision events). Only a revision observed from polling /
+      // refetching (not equal to the last SSE revision) is treated as a
+      // missed-event reconciliation trigger.
+      if (sseRevision.current !== revision) {
+        invalidateForScope(queryClient, 'revision')
+      }
     }
-    previous.current = data.revision
-  }, [data?.revision, queryClient])
+    previous.current = revision
+  }, [data?.revision, queryClient, sseRevision])
   return null
 }
 
@@ -47,45 +50,29 @@ function StatusRevisionBridge() {
  */
 export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
-  const [connection, setConnection] = useState<ConnectionState>('connecting')
+  const [connection, setConnection] = useState<ConnectionState>(() =>
+    typeof EventSource === 'undefined' ? 'polling' : 'connecting',
+  )
   const [lastEventAt, setLastEventAt] = useState<number | null>(null)
   const [lastRevision, setLastRevision] = useState<number | null>(null)
-  const pendingTimer = useRef<number | null>(null)
-  const pendingKind = useRef<'tick' | 'revision' | 'session' | null>(null)
-
+  const sseRevisionRef = useRef<number | null>(null)
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
-      setConnection('polling')
       return
     }
     let source: EventSource | null = null
     let disposed = false
     let retryTimer: number | null = null
+    const scheduler = new LiveInvalidationScheduler(queryClient)
 
     const scheduleInvalidation = (kind: 'tick' | 'revision' | 'session') => {
-      const priority = { tick: 0, revision: 1, session: 2 } as const
-      if (!pendingKind.current || priority[kind] >= priority[pendingKind.current]) {
-        pendingKind.current = kind
-      }
-      if (pendingTimer.current != null) {
-        return
-      }
-      const delay = kind === 'session' ? 60 : kind === 'tick' ? 1_200 : 250
-      pendingTimer.current = window.setTimeout(() => {
-        const current = pendingKind.current
-        pendingTimer.current = null
-        pendingKind.current = null
-        if (current === 'session') {
-          void queryClient.invalidateQueries()
-          return
-        }
-        invalidateLiveQueries(queryClient)
-      }, delay)
+      scheduler.schedule(kind)
     }
 
     const handleEvent = (event: SseEvent) => {
       setLastEventAt(Date.now())
       if (typeof event.revision === 'number') {
+        sseRevisionRef.current = event.revision
         setLastRevision(event.revision)
       }
       if (event.type === 'tick' || event.type === 'revision') {
@@ -189,10 +176,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
       if (retryTimer != null) {
         window.clearTimeout(retryTimer)
       }
-      if (pendingTimer.current != null) {
-        window.clearTimeout(pendingTimer.current)
-        pendingTimer.current = null
-      }
+      scheduler.dispose()
       source?.close()
     }
   }, [queryClient])
@@ -208,7 +192,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
 
   return (
     <EventStreamContext.Provider value={value}>
-      <StatusRevisionBridge />
+      <StatusRevisionBridge sseRevision={sseRevisionRef} />
       {children}
     </EventStreamContext.Provider>
   )

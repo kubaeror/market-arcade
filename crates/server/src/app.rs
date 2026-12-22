@@ -47,6 +47,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/codes/redeem", post(routes::codes::redeem_code))
         .route("/events", get(crate::sse::events))
+        .merge(routes::catalog::router())
         .merge(routes::market::router())
         .merge(routes::vault::router())
         .merge(routes::inventory::router())

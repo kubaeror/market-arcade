@@ -1,0 +1,42 @@
+{
+  "name": "VAULT730 Dev",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04@sha256:d94c97dd9cacf183d0a6fd12a8e87b526e9e928307674ae9c94139139c0c6eae",
+  "features": {
+    "ghcr.io/devcontainers/features/rust:1.6.1": {
+      "version": "1.98.1",
+      "profile": "minimal"
+    },
+    "ghcr.io/devcontainers/features/node:2.1.2": {
+      "version": "26.13.1"
+    },
+    "ghcr.io/devcontainers/features/docker-in-docker:4.1.4": {},
+    "ghcr.io/devcontainers/features/github-cli:1.1.3": {}
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "forwardPorts": [5173, 8080, 5432],
+  "portsAttributes": {
+    "5173": {
+      "label": "Vite dev server (make dev-web)",
+      "onAutoForward": "notify"
+    },
+    "8080": {
+      "label": "VAULT730 web + API (make dev-up / make dev-api)",
+      "onAutoForward": "openBrowserOnce"
+    },
+    "5432": {
+      "label": "PostgreSQL (make dev-db)",
+      "onAutoForward": "silent"
+    }
+  },
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer"]
+    }
+  },
+  "remoteUser": "vscode"
+}

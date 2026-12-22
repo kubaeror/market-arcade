@@ -3,6 +3,7 @@ import { Lock, LogOut, Repeat, Search, ShieldCheck, Zap } from 'lucide-react'
 
 import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { routePrefetchHandlers } from '../../lib/routePrefetch'
 import { PRIMARY_NAV, SECONDARY_NAV } from './nav'
 import { WorldClockSpeed } from './WorldClockSpeed'
 import { Drawer } from '../ui/Drawer'
@@ -86,6 +87,7 @@ export function MobileNavDrawer({
               to={item.to}
               onClick={onClose}
               aria-current={active ? 'page' : undefined}
+              {...routePrefetchHandlers(item.to)}
               className={cn(
                 'flex items-center gap-3 rounded-control border px-3 py-2.5 text-sm font-medium transition-colors',
                 active
@@ -114,6 +116,7 @@ export function MobileNavDrawer({
                 key={item.to}
                 to={item.to}
                 onClick={onClose}
+                {...routePrefetchHandlers(item.to)}
                 className={cn(
                   'flex items-center gap-3 rounded-control px-3 py-2 text-xs font-medium transition-colors',
                   active ? 'bg-white/8 text-text' : 'text-text2 hover:bg-white/5 hover:text-text',
@@ -150,6 +153,7 @@ export function MobileNavDrawer({
           <Link
             to="/profiles"
             onClick={onClose}
+            {...routePrefetchHandlers('/profiles')}
             className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-control border border-line bg-surface text-xs font-semibold text-text hover:border-purple/50"
           >
             <Repeat className="size-3.5" aria-hidden /> Switch profile

@@ -4,7 +4,7 @@ import { CheckCircle2, Gift, Lock, RefreshCw, Sparkles, Ticket } from 'lucide-re
 
 import { errorMessage } from '../../api/client'
 import { armoryApi } from '../../api/endpoints'
-import type { ArmoryOfferView, ArmoryRedeemResult, MarketItemDetail } from '../../api/types'
+import type { ArmoryOfferView, ArmoryRedeemResult, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { armoryOfferLimitLabel } from '../../lib/armory'
 import { formatQty, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
@@ -28,7 +28,7 @@ export function ArmoryOffersGrid({
 }: {
   offers: ArmoryOfferView[]
   credits: number
-  lookup: Map<string, MarketItemDetail>
+  lookup: Map<string, MarketItemSummary>
   refreshing?: boolean
   onRefresh?: () => void
   previewLeadDays: number

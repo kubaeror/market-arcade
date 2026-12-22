@@ -6,7 +6,8 @@ import { cn } from '../../lib/cn'
 import { formatWorldTime } from '../../lib/format'
 import type { ReplayEventOption, ReplaySnapshot, ReplaySpeed, ReplayState } from '../../lib/replay'
 import { Badge } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { KIND_META } from './replayUi'
 
 export function ReplayTimelineControls({

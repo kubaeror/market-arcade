@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Clock3, Wallet } from 'lucide-react'
 
 import type { CreditRepayPreview, CreditSummaryView } from '../../api/types'
@@ -7,6 +7,7 @@ import { formatRateBps, formatUsd, formatWorldTime, parseUsdToCents } from '../.
 import { creditErrorGuidance, formatLtvPercent, ltvTone } from '../../lib/credit'
 import { useCreditPreview, useCreditRepay } from '../../hooks/creditQueries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Countdown } from '../ui/Countdown'
@@ -29,42 +30,35 @@ export function ActiveLoanPanel({
   const repayMutation = useCreditRepay()
   const [mode, setMode] = useState<RepayMode>('full')
   const [amountInput, setAmountInput] = useState('')
-  const [preview, setPreview] = useState<CreditRepayPreview | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  const [actionError, setActionError] = useState<unknown>(null)
   const debouncedAmount = useDebouncedValue(amountInput, 260)
 
   const parsedAmount = useMemo(() => parseUsdToCents(debouncedAmount), [debouncedAmount])
   const partialValid = mode === 'full' || (parsedAmount != null && debouncedAmount.trim() !== '')
 
-  useEffect(() => {
+  const previewKey =
+    loan && partialValid
+      ? `${loan.id}:${loan.debt_cents}:${loan.accrued_interest_cents}:${mode}:${mode === 'full' ? 'full' : parsedAmount}`
+      : null
+  const {
+    data: preview,
+    error: previewError,
+  } = useKeyedAsync<CreditRepayPreview>(previewKey, () => {
     if (!loan || !partialValid) {
-      setPreview(null)
-      return
+      return Promise.resolve(null as unknown as CreditRepayPreview)
     }
-    let cancelled = false
     const body = {
       action: 'repay' as const,
       amount_cents: mode === 'full' ? null : parsedAmount,
     }
-    previewMutation.mutate(body, {
-      onSuccess: (data) => {
-        if (!cancelled) {
-          setPreview(data.preview as CreditRepayPreview)
-          setError(null)
-        }
-      },
-      onError: (err) => {
-        if (!cancelled) {
-          setError(err)
-          setPreview(null)
-        }
-      },
+    return new Promise<CreditRepayPreview>((resolve, reject) => {
+      previewMutation.mutate(body, {
+        onSuccess: (data) => resolve(data.preview as CreditRepayPreview),
+        onError: (err) => reject(err),
+      })
     })
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loan?.id, loan?.debt_cents, loan?.accrued_interest_cents, mode, parsedAmount, partialValid])
+  })
+  const error = actionError ?? previewError
 
   if (!loan) {
     return null
@@ -90,10 +84,10 @@ export function ActiveLoanPanel({
             'Credit repayment',
           )
           setAmountInput('')
-          setPreview(null)
+          setActionError(null)
           setMode('full')
         },
-        onError: (err) => setError(err),
+        onError: (err) => setActionError(err),
       },
     )
   }
@@ -197,8 +191,7 @@ export function ActiveLoanPanel({
                   aria-pressed={mode === option}
                   onClick={() => {
                     setMode(option)
-                    setError(null)
-                    setPreview(null)
+                    setActionError(null)
                     if (option === 'full') {
                       setAmountInput('')
                     }
@@ -226,7 +219,7 @@ export function ActiveLoanPanel({
                     value={amountInput}
                     onChange={(event) => {
                       setAmountInput(event.target.value)
-                      setError(null)
+                      setActionError(null)
                     }}
                     placeholder={(loan.debt_cents / 100).toFixed(2)}
                     className="num h-10 w-full bg-transparent px-2 text-sm text-text outline-none placeholder:text-text3"

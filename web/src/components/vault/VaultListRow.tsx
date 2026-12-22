@@ -1,18 +1,20 @@
 import { Link } from 'react-router-dom'
 import { ShoppingCart } from 'lucide-react'
 
-import { useVaultCart } from '../../context/VaultCartContext'
+import { useVaultCart } from '../../context/vaultCart'
 import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
 import { intakeMeta } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
-import { Button, buttonClasses } from '../ui/Button'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Countdown } from '../ui/Countdown'
 import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
 import { useToast } from '../ui/ToastContext'
 import { WatchlistButton } from '../market/WatchlistButton'
-import { maxOrderableQty, variantLineFor, type VaultCardProps } from './VaultCard'
+import type { VaultCardProps } from './VaultCard'
+import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
 
 export function VaultListRow({
   item,
