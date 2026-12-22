@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { MarketItemSummary } from '../api/types'
+import { invalidateForScope } from '../lib/liveInvalidation'
 import { chunkSkuLookup, SKU_LOOKUP_BATCH_SIZE, useSkuLookup } from './useSkuLookup'
 
 function summary(sku: string): MarketItemSummary {
@@ -130,5 +131,14 @@ describe('useSkuLookup', () => {
     )
     await screen.findByText((text) => text.includes('Item sku-000'))
     expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Active batches are refreshed by the throttled tick scope even though the
+    // query staleTime is 30 s, keeping live summary quote fields near-live.
+    await act(async () => {
+      invalidateForScope(client, 'tick')
+    })
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+    })
   })
 })

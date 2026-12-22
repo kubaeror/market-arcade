@@ -20,7 +20,8 @@ export function chunkSkuLookup(skus: string[], batchSize = SKU_LOOKUP_BATCH_SIZE
 
 /** Resolves catalog names/images/summary fields for SKU lists via bounded,
  * cached batch lookups (`GET /api/catalog/lookup`) instead of one detail
- * request per SKU. */
+ * request per SKU. Active batches still refresh on the throttled 4 s live tick
+ * cadence because summary quotes include FVM/change/sparkline fields. */
 export function useSkuLookup(skus: string[]): Map<string, MarketItemSummary> {
   const chunks = useMemo(() => chunkSkuLookup(skus), [skus])
   const queries = useQueries({

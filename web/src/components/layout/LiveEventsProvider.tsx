@@ -14,19 +14,31 @@ import {
  * catching up or disconnected). A revision change from polling invalidates
  * dependent queries, matching SSE revision behaviour.
  */
-function StatusRevisionBridge() {
+function StatusRevisionBridge({
+  sseRevision,
+}: {
+  sseRevision: { current: number | null }
+}) {
   const queryClient = useQueryClient()
   const { data } = useWorldStatus()
   const previous = useRef<number | null>(null)
   useEffect(() => {
-    if (data?.revision == null) {
+    const revision = data?.revision
+    if (revision == null) {
       return
     }
-    if (previous.current != null && previous.current !== data.revision) {
-      invalidateForScope(queryClient, 'revision')
+    if (previous.current != null && previous.current !== revision) {
+      // Revisions written by SSE frames are already handled by the
+      // LiveInvalidationScheduler (throttled/scoped for ticks, fast for
+      // mutation revision events). Only a revision observed from polling /
+      // refetching (not equal to the last SSE revision) is treated as a
+      // missed-event reconciliation trigger.
+      if (sseRevision.current !== revision) {
+        invalidateForScope(queryClient, 'revision')
+      }
     }
-    previous.current = data.revision
-  }, [data?.revision, queryClient])
+    previous.current = revision
+  }, [data?.revision, queryClient, sseRevision])
   return null
 }
 
@@ -41,6 +53,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<ConnectionState>('connecting')
   const [lastEventAt, setLastEventAt] = useState<number | null>(null)
   const [lastRevision, setLastRevision] = useState<number | null>(null)
+  const sseRevisionRef = useRef<number | null>(null)
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
       setConnection('polling')
@@ -58,6 +71,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
     const handleEvent = (event: SseEvent) => {
       setLastEventAt(Date.now())
       if (typeof event.revision === 'number') {
+        sseRevisionRef.current = event.revision
         setLastRevision(event.revision)
       }
       if (event.type === 'tick' || event.type === 'revision') {
@@ -177,7 +191,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
 
   return (
     <EventStreamContext.Provider value={value}>
-      <StatusRevisionBridge />
+      <StatusRevisionBridge sseRevision={sseRevisionRef} />
       {children}
     </EventStreamContext.Provider>
   )
