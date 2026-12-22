@@ -1,7 +1,8 @@
 # VAULT730 Dependencies, Container Bases and CI Actions
 
-Audit date: **2026-12-21**. Tool versions used: Rust `1.98.1` / Cargo `1.98.1`,
-Node `26.13.1` / npm `11.20.0`, Docker 29.
+Audit date: **2026-12-21**; CI/security baseline extended **2026-12-22**.
+Tool versions used: Rust `1.98.1` / Cargo `1.98.1`, Node `26.13.1` /
+npm `11.20.0`, Docker 29, Trivy `0.77.0`.
 
 This document is the dependency baseline for the repository: direct Rust crates,
 web packages, Docker base images and GitHub Actions. It records the audit
@@ -137,7 +138,10 @@ use npm (`web/package-lock.json`); do not switch to pnpm.
 
 ## Docker base images
 
-Tags were verified via Docker Hub on 2026-12-21.
+Tags were verified via Docker Hub on 2026-12-21. On 2026-12-22 every Dockerfile
+base image (and the CI PostgreSQL service) was additionally pinned by
+manifest-list digest (`tag@sha256:...`) verified with
+`docker buildx imagetools inspect` and local builds:
 
 | Image | File | Current tag | Latest stable | Action |
 | --- | --- | --- | --- | --- |
@@ -149,7 +153,36 @@ Tags were verified via Docker Hub on 2026-12-21.
 | `alpine` (runtime) | `web/Dockerfile` | `3.25` | `3.25` (3.25.1) | current |
 | `golang` (gosu build) | `db/Dockerfile` | `1.27-alpine` | `1.27-alpine` (1.27.5) | **updated** `1.26-alpine → 1.27-alpine` (matches web build image) |
 | `gosu` source | `db/Dockerfile` | commit `ac5dd1d` | same (latest commit) | current |
-| `postgres` (runtime) | `db/Dockerfile` | `18-alpine` | `18-alpine` (18.7) / `19-alpine` (19.0) | **major deferred** (see plan) |
+| `postgres` (runtime) | `db/Dockerfile`, CI service | `18-alpine` | `18-alpine` (18.7) / `19-alpine` (19.0) | **major deferred** (see plan) |
+
+Digest pins (2026-12-22):
+
+- `rust:1.98.1-slim@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7`
+- `debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c`
+- `node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33`
+- `golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa`
+- `alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e`
+- `postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5`
+
+### Caddy Go dependency pins (`web/Dockerfile`)
+
+Caddy v2.11.9 is built from source with `go get`; the six previously unpinned
+`@latest` upgrades are now pinned to the current stable module versions
+(checked against `proxy.golang.org/<module>/@latest` on 2026-12-22) so rebuilds
+do not drift:
+
+| Go module | Pinned version |
+| --- | --- |
+| `github.com/klauspost/compress` | `v1.21.0` |
+| `golang.org/x/net` | `v0.65.0` |
+| `go.opentelemetry.io/otel` | `v1.48.0` |
+| `go.opentelemetry.io/otel/sdk` | `v1.48.0` |
+| `go.opentelemetry.io/otel/trace` | `v1.48.0` |
+| `go.opentelemetry.io/otel/sdk/log` | `v1.48.0` |
+
+These embedded `go get` pins are not visible to Dependabot; review them with
+the Go module proxy (and rebuild `web/Dockerfile`) during dependency maintenance
+or when upgrading Caddy.
 
 ### Docker migration plan
 
@@ -167,27 +200,32 @@ Tags were verified via Docker Hub on 2026-12-21.
    the controller's production window, test `db/Dockerfile` on `postgres:19-alpine`
    with a fresh volume and a restored dump, update `docs/DEPLOY.md`, and keep
    `18-alpine` for the deployed world until verified.
-3. **Refresh rolling base tags** (`alpine:3.25`, `node:26-alpine`,
-   `golang:1.27-alpine`, `postgres:18-alpine`) only via CI image builds;
-   major base upgrades are separate planned changes.
+3. **Refresh pinned base digests** (`alpine:3.25`, `node:26-alpine`,
+   `golang:1.27-alpine`, `postgres:18-alpine`, `rust:1.98.1-slim`,
+   `debian:bookworm-slim`) via Dependabot's weekly docker updates or CI image
+   builds; major base upgrades are separate planned changes.
 
 ## GitHub Actions
 
 Workflow actions were checked via the GitHub releases API and `git ls-remote`
-on 2026-12-21. `ci.yml` jobs now also declare `permissions: contents: read`,
-explicit `timeout-minutes`, and a `workflow_dispatch` trigger.
+on 2026-12-21; on 2026-12-22 every `uses:` was pinned to its full commit SHA
+(release tag kept in the inline comment). `ci.yml` jobs declare top-level
+`permissions: contents: read`, explicit `timeout-minutes`, concurrency
+cancellation and a `workflow_dispatch` trigger.
 
-| Action | Used in | Previous | Current | Notes |
-| --- | --- | --- | --- | --- |
-| `actions/checkout` | CI, Images | `@v4` | `@v7` | latest release `v7.0.1`; v7 is the current stable major |
-| `actions/setup-node` | CI | `@v4` | `@v7` | latest release `v7.2.0`; Node 26 cached via npm lock |
-| `actions/upload-artifact` | CI (E2E failure) | `@v4` | `@v7` | latest release `v7.0.2` |
-| `Swatinem/rust-cache` | CI | `@v2` | `@v2` | v2 is latest major; latest release `v2.9.3` |
-| `dtolnay/rust-toolchain` | CI | `@stable` with `toolchain: 1.98.1` | unchanged | action branch `stable`; Rust toolchain pinned to `1.98.1` (matches `rust-version = "1.98"` and local `rustc 1.98.1`) |
-| `docker/setup-buildx-action` | Images (new) | — | `@v4` | latest release `v4.4.1` |
-| `docker/login-action` | Images (new) | — | `@v4` | latest release `v4.8.0` |
-| `docker/metadata-action` | Images (new) | — | `@v6` | latest release `v6.2.0` |
-| `docker/build-push-action` | Images (new) | — | `@v7` | latest release `v7.4.0` |
+| Action | Used in | Previous | Current | Pinned commit | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `actions/checkout` | CI, Images | `@v4` | `@v7` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | release `v7.0.1` |
+| `actions/setup-node` | CI (web, e2e) | `@v4` | `@v7` | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | release `v7.2.0`; Node 26 cached via npm lock |
+| `actions/upload-artifact` | CI (E2E failure) | `@v4` | `@v7` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | release `v7.0.2` |
+| `Swatinem/rust-cache` | CI (rust, postgres, e2e) | `@v2` | `@v2` | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` | release `v2.9.3` |
+| `dtolnay/rust-toolchain` | CI (rust, postgres, audit, e2e) | `@stable` | `stable` branch commit | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` | toolchain input pinned to `1.98.1` (matches `rust-version = "1.98"`) |
+| `taiki-e/install-action` | CI (audit, new) | — | `@v2` | `cb21635faa06ceaf680d847699fdb2eecaf38b39` | release `v2.91.6`; installs `cargo-audit` |
+| `docker/setup-buildx-action` | Images (new) | — | `@v4` | `f87e5991a6d7451dcb8d9637bfbc97413f497069` | release `v4.4.1` |
+| `docker/login-action` | Images (new) | — | `@v4` | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` | release `v4.8.0` |
+| `docker/metadata-action` | Images (new) | — | `@v6` | `dc802804100637a589fabce1cb79ff13a1411302` | release `v6.2.0` |
+| `docker/build-push-action` | Images (new) | — | `@v7` | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` | release `v7.4.0`; PR `load`, non-PR `push` + `sbom` |
+| `aquasecurity/trivy-action` | Images (new) | — | `@v0.36.0` | `ed142fd0673e97e23eac54620cfb913e5ce36c25` | scans built images with Trivy `v0.77.0` |
 
 Toolchain tradeoff: Rust stable is `1.100.1`, but the workspace declares
 `rust-version = "1.98"`. CI, local tooling and the API build image are kept on
@@ -204,12 +242,21 @@ Added a matrix workflow that builds all three Dockerfiles:
 
 Behavior:
 
-- **Pull requests:** builds all images with push disabled (validation only).
-- **Push to `main`:** builds and pushes to GHCR with branch tag `main`, `latest`
-  on the default branch, `sha-<short>`, and semver tags for `v*` tags.
+- **Pull requests:** builds all images with push disabled and `load: true`
+  into the runner's Docker daemon (validation only), then scans the loaded
+  image with Trivy.
+- **Push to `main`:** builds, pushes to GHCR with an SBOM attestation
+  (`sbom: true`), then scans the pushed image; tags include branch `main`,
+  `latest` on the default branch, `sha-<short>`, and semver tags for `v*`
+  tags.
 - **`workflow_dispatch`:** builds/pushes on demand from the selected ref;
   non-default branches produce `sha-*` (plus `latest` when dispatched on the
   default branch), while branch-name tags come from branch pushes.
+- **Vulnerability gate:** `aquasecurity/trivy-action` runs Trivy `v0.77.0`
+  with `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `scanners: vuln`
+  and `exit-code: '1'`, so fixable HIGH/CRITICAL findings fail the image job.
+  It uses the runner's `GITHUB_TOKEN` login on non-PR events or the local
+  loaded image on PRs; no additional secrets are required.
 - Uses `docker/setup-buildx-action`, `docker/login-action` (GHCR with
   `GITHUB_TOKEN` via `packages: write` permission), `docker/metadata-action`
   and `docker/build-push-action` with GitHub Actions cache (`type=gha`, one
@@ -229,6 +276,48 @@ add registry credentials for `ghcr.io` in Coolify (a PAT with `read:packages`
 or a GitHub App token) or make the three packages public if the host is
 appropriately restricted. Pin production to a semver tag or `sha-*` digest
 rather than `latest` for rollback clarity.
+
+## CI security baseline (P0-4, H-5/H-7)
+
+- **PostgreSQL integration job (`postgres` in `ci.yml`):** service container
+  `postgres:18-alpine@sha256:8b91ad...` (matches production Postgres 18 base)
+  with `pg_isready -U vault -d vault` health options and
+  `TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault`. It runs the
+  two env/ignore-gated PostgreSQL tests sequentially because both clear
+  `world_state`:
+  - `cargo test --locked -p persistence --test postgres_store -- --ignored --nocapture`
+  - `cargo test --locked -p server --test postgres_bootstrap -- --ignored --nocapture`
+
+  `postgres_bootstrap` connects via `ServerConfig.database_url`, verifies
+  `/api/health` reports `database: "ok"`, creates a profile (persisted
+  snapshot), drops the state, re-bootstraps from the same database and asserts
+  the profile/revision survive, then creates another profile and checks the
+  revision advances before clearing the row. Both tests remain ignored by
+  default in `cargo test --workspace`. The job has a 45-minute timeout, Rust
+  cache and no secrets beyond the throwaway service credentials.
+- **Rust dependency audit (`audit` in `ci.yml`):** installs current
+  `cargo-audit` via `taiki-e/install-action` and runs `cargo audit`, which
+  reads `.cargo/audit.toml`. Two advisories are ignored because they affect
+  optional SQLx driver crates that are not enabled by this workspace's
+  PostgreSQL-only SQLx feature set (they remain in `Cargo.lock` because Cargo
+  resolves optional dependency metadata): `RUSTSEC-2026-0459`
+  (`libsqlite3-sys 0.30.1` via optional `sqlx-sqlite`) and
+  `RUSTSEC-2023-0071` (`rsa 0.9.10` via optional `sqlx-mysql`). Both disappear
+  with the planned SQLx 0.9 migration; new advisories still fail the job.
+- **Web dependency audit:** the `web` job runs
+  `npm audit --omit=dev --audit-level=high` after `npm ci`; it reports
+  0 vulnerabilities.
+- **Dependabot (`.github/dependabot.yml`):** weekly grouped updates for
+  `cargo` (`/`), `npm` (`/web`), `github-actions` (`/`) and `docker` (`/`,
+  `/web`, `/db`), with a 5-PR limit per ecosystem. Cargo/npm group minor and
+  patch updates (majors stay individual for review/toolchain coordination);
+  GitHub Actions and per-Dockerfile base digests are grouped; PRs run CI and
+  image scans before merge.
+- **Local image scan results (2026-12-22):** built `api`, `web` and `db`
+  images locally from the pinned Dockerfiles and scanned each with Trivy
+  `0.77.0` using the CI flags; all three reported 0 fixable HIGH/CRITICAL
+  vulnerabilities. The `web` image bundled Go dependencies and `db` rebuilt
+  `gosu` also reported 0 findings.
 
 ## Commands
 
@@ -257,11 +346,21 @@ npm run lint
 npm run build
 
 # Workflows / compose
-python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml']]"
+cargo audit
+npm audit --omit=dev --audit-level=high
+TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
+  cargo test --locked -p persistence --test postgres_store -- --ignored
+TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
+  cargo test --locked -p server --test postgres_bootstrap -- --ignored
+python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml','.github/dependabot.yml']]"
+actionlint .github/workflows/ci.yml .github/workflows/images.yml
 docker compose config -q
 DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
   POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
 ```
+
+The two PostgreSQL tests expect a dedicated database (`world_state` is
+cleared); run them sequentially as in CI.
 
 ## Verification
 
@@ -283,6 +382,26 @@ The audit run verified the following locally:
 - Playwright E2E was not run in this audit; the new `Container Images` workflow
   runs the Docker builds on PRs and the controller runs the final gate.
 
+CI/security baseline addendum (2026-12-22, same branch):
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+  and `cargo test --workspace --quiet` pass (one timing-sensitive engine
+  catch-up budget test exceeded its 20 s debug budget under local load, then
+  passed when rerun alone; no code change was involved).
+- Local `postgres:18-alpine` container: both ignored tests passed
+  (`postgres_roundtrip_conflict_and_clear` and
+  `postgres_bootstrap_persists_world_and_restarts`).
+- `cargo audit` passes with the documented optional-SQLx ignores;
+  `npm audit --omit=dev --audit-level=high` reports 0 vulnerabilities;
+  web typecheck, 225 Vitest tests, lint and build pass.
+- Workflow/dependabot YAML parses with PyYAML and workflows pass
+  `actionlint 1.7.12`.
+- Local builds of all three images from the pinned Dockerfiles succeeded; Trivy
+  `0.77.0` scans of each image with the CI flags returned 0 fixable
+  HIGH/CRITICAL findings.
+- Playwright E2E was not rerun; GitHub Actions runs were not triggered
+  (no push from this branch).
+
 ## Risks and follow-ups
 
 - **Debian build/runtime mismatch:** `rust:1.98.1-slim` is trixie while the
@@ -292,12 +411,19 @@ The audit run verified the following locally:
   trixie runtime need dedicated PRs with the checks above.
 - **GHCR packages:** private by default; Coolify image consumption needs
   registry credentials or public packages and is not changed here.
-- **First image workflow run:** Docker actions `@v4`/`@v6`/`@v7` are current
-  stable majors but should be watched on the first GitHub Actions run (the local
-  audit validates YAML only).
-- **Audit H-5/H-7 follow-ups (separate CI/security PR):** pin container image
-  digests and GitHub Actions by SHA, make Caddy `go get` pins reproducible
-  (remove `@latest`), add `cargo audit` / `npm audit` / image vulnerability
-  scans / SBOM, add a CI PostgreSQL service running
-  `persistence/tests/postgres_store.rs`, add built-image smoke tests, and add
-  Dependabot/Renovate. See `docs/AUDIT-2026-12-22-PLAN.md` (P0-4).
+- **First image workflow run with scans:** Trivy and the SBOM attestation were
+  validated locally (image scans and Docker builds); watch the first GitHub
+  Actions run of the updated workflow, especially GHCR scan pull auth on
+  push events.
+- **Remaining container hardening (P0-4 residual):** `web` Caddy still runs as
+  root on port 80; run it non-root (port 8080/reverse-proxy mapping or
+  `setcap`), add compose `read_only` with writable tmpfs paths for Caddy
+  (`/config`, `/data`), `cap_drop: [ALL]`, `security_opt:
+  [no-new-privileges:true]` and `pids_limit`, and add a CI built-image smoke
+  test (health/SPA/Caddy headers/media) — coordinate these with the
+  `chore/coolify-split`/compose changes and rerun the pre-deploy smoke.
+- **Dependency audit follow-up:** `.cargo/audit.toml` ignores two advisories
+  from optional SQLx MySQL/SQLite crates that are not built with the
+  PostgreSQL-only feature set; remove the ignores when SQLx 0.9 lands. Caddy's
+  `go get` pins are manual (Dependabot does not cover them); review them with
+  the Go module proxy periodically or move to a versioned Caddy build module.
