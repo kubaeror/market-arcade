@@ -1,0 +1,56 @@
+[
+  {
+    "market_hash_name": "Souvenir AK-47 | Blue Laminate (Factory New)",
+    "version": null,
+    "currency": "USD",
+    "last_24_hours": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_7_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_30_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_90_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0}
+  },
+  {
+    "market_hash_name": "Glock-18 | Gamma Doppler (Factory New)",
+    "version": "Emerald",
+    "currency": "USD",
+    "last_24_hours": {"min": 2500.0, "max": 2500.0, "avg": 2500.0, "median": 2500.0, "volume": 1},
+    "last_7_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_30_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_90_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0}
+  },
+  {
+    "market_hash_name": "AK-47 | Redline (Field-Tested)",
+    "version": null,
+    "currency": "USD",
+    "last_24_hours": {"min": 18.0, "max": 22.0, "avg": 20.0, "median": 19.5, "volume": 3},
+    "last_7_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_30_days": {"min": 17.0, "max": 30.0, "avg": 21.0, "median": 20.0, "volume": 12},
+    "last_90_days": {"min": 15.0, "max": 40.0, "avg": 22.0, "median": 21.0, "volume": 40}
+  },
+  {
+    "market_hash_name": "Glock-18 | Gamma Doppler (Factory New)",
+    "version": "Ruby",
+    "currency": "USD",
+    "last_24_hours": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_7_days": {"min": 660.0, "max": 690.0, "avg": 675.0, "median": 675.0, "volume": 5},
+    "last_30_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_90_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0}
+  },
+  {
+    "market_hash_name": "Sticker | Banana",
+    "version": null,
+    "currency": "USD",
+    "last_24_hours": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_7_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_30_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_90_days": {"min": 0.02, "max": 0.05, "avg": 0.03, "median": 0.03, "volume": 2}
+  },
+  {
+    "market_hash_name": "Glock-18 | Gamma Doppler (Factory New)",
+    "version": "Sapphire",
+    "currency": "USD",
+    "last_24_hours": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_7_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_30_days": {"min": null, "max": null, "avg": null, "median": null, "volume": 0},
+    "last_90_days": {"min": 1000.0, "max": 1000.0, "avg": 1000.0, "median": 1000.0, "volume": 1}
+  }
+]

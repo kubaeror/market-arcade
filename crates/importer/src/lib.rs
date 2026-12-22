@@ -23,6 +23,7 @@ pub mod harness;
 pub mod images;
 pub mod import;
 pub mod model;
+pub mod pricebook;
 pub mod pricing;
 pub mod selection;
 pub mod source;
