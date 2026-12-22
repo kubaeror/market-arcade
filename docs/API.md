@@ -478,6 +478,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/items/{instance_id}/pedigree` | session cookie | `pedigree` |
 | `POST` | `/api/items/{instance_id}/stickers/apply` | session cookie | `stickers_apply` |
 | `POST` | `/api/items/{instance_id}/stickers/preview` | session cookie | `stickers_preview` |
+| `POST` | `/api/items/{instance_id}/stickers/scrape` | session cookie | `stickers_scrape` |
 | `POST` | `/api/jobs/{id}/accept` | session cookie | `accept_quest` |
 | `GET` | `/api/journal` | session cookie | `journal` |
 | `GET` | `/api/leaderboard` | public | `leaderboard` |
@@ -642,7 +643,7 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
@@ -3274,7 +3275,7 @@ instances and returns `consumed_instance_ids`, `collection`,
 **Errors:** `400 invalid_trade_up` (all constraint violations),
 `400 item_locked`, `404 instance_not_found`.
 
-### `POST /api/items/{instanceId}/stickers/preview` and `/stickers/apply`
+### `POST /api/items/{instanceId}/stickers/preview`, `/stickers/apply` and `/stickers/scrape`
 
 Requires active session cookie. Body:
 
@@ -3284,7 +3285,8 @@ Requires active session cookie. Body:
 
 Applies 1–4 total unapplied stickers from owned stacks into empty slots
 (4 slots max) of an unlocked, unescrowed unique skin instance; stickers are
-consumed from stacks and never removed/scraped. Preview returns `instance_id`,
+consumed from stacks and applying never removes existing stickers (use
+`/stickers/scrape` for removal). Preview returns `instance_id`,
 `sku`, `slots_total`, `slots_used`, `slots_free`, `requested_qty`, `planned`
 (`slot`, `sticker_sku`, `cost_basis_cents`), `sticker_cost_basis_cents`,
 `current_basis_cents`, `new_basis_cents`, `current_value_cents`,
@@ -3294,7 +3296,7 @@ include server-resolved `display_name`/`image` fields, and preview odds include
 `instance_id`, `sku`, `applied` (`slot`, `sticker_sku`, `applied_at_ms`,
 `cost_basis_cents`), `applied_qty`, `sticker_cost_basis_cents`,
 `cost_basis_cents`, `slots_used`, `value_cents`, `sticker_uplift_cents`,
-`message` (plus revision/time). Uplift formula: ordered slots use weights 100/85/70/55% multiplied by an
+`message` (plus revision/time). Uplift formula: slots 0–3 use weights 100/85/70/55% multiplied by an
 authored tier rate (elite Holo/Foil/Gold 75–90%, ordinary stickers 25–50%),
 plus a 10% full-set bonus for four identical stickers, capped strictly at 90%
 of the stickers' current reference sum. Display FVM includes this capped
@@ -3302,9 +3304,22 @@ collector uplift; Vault buyback, credit collateral, liquidation and venue/bot
 valuations use a separate cash-out uplift capped at 90% of the recorded
 sticker cost basis, preventing buy-apply-cash-out loops.
 
-**Errors:** `400 invalid_sticker_craft`, `400 item_locked`,
-`400 insufficient_items` (sticker stack), `404 instance_not_found`,
-`404 sku_not_found`.
+Scraping destroys one applied sticker from a slot (`{ "slot": 0 }`) on an
+owned, unlocked, unescrowed, non-collateral unique instance; non-retired
+profile only. The sticker is removed from `stickers` permanently with no
+stack return and no cash refund. Instance cost basis is kept unchanged (the
+original sticker spend was already paid and is never recovered), while the
+removed entry no longer contributes to display or cash-out uplift; scraped
+slots can be filled again by a later craft. Response fields:
+`instance_id`, `sku`, `removed` (`slot`, `sticker_sku`, `applied_at_ms`,
+`cost_basis_cents`), `slots_used`, `cost_basis_cents`, `value_cents`,
+`sticker_uplift_cents`, `message` (plus revision/time). Eligible instances
+append a public `scraped` pedigree entry.
+
+**Errors:** `400 invalid_sticker_craft`, `400 invalid_sticker_scrape` (out-of-range
+or empty slot), `400 item_locked`, `400 insufficient_items` (sticker stack),
+`404 instance_not_found`, `404 sku_not_found`, `409 collateral_locked`,
+`409 profile_retired`.
 
 ### `GET /api/items/{instanceId}/pedigree`
 
@@ -3316,7 +3331,7 @@ Public pedigree view. **200 OK** (plus `revision`, `world_time_ms`):
 Only rare & expensive instances (eligible rarity + provenance class + FVM ≥
 `provenance.min_fvm_cents`) gain pedigree; common items always return
 `eligible: false` and empty entries. Public entries are append-only for
-mint/unbox (BIG PULL flag), forged trade-up, crafted, public venue trades
+mint/unbox (BIG PULL flag), forged trade-up, crafted, scraped, public venue trades
 (`market`, `vault_retail`, `vault_buyback`, `exchange`, `wanted`, `otc`,
 `bundle`, `auction`, `liquidation`), certifications and featured hooks.
 **Quiet Desk transfers are never recorded**: `record_public_trade_pedigree`
@@ -3508,7 +3523,7 @@ Live event shapes (all include `type` and `revision`):
   current handlers include `profile_created`, `profile_retired`,
   `code_created`, `code_revoked`, `market_order`, `market_cancel`,
   `market_ladder`, `market_ladder_cancel`, `market_basket`, `vault_checkout`,
-  `vault_buyback`, `containers_open`, `tradeup_execute`, `stickers_apply`,
+  `vault_buyback`, `containers_open`, `tradeup_execute`, `stickers_apply`, `stickers_scrape`,
   `provenance_activation`, `certify_execute`, `exchange_offer`,
   `exchange_accept`, `exchange_decline`, `exchange_counter`,
   `exchange_cancel`, `otc_execute`, `wanted_create`, `wanted_cancel`,

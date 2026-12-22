@@ -304,6 +304,9 @@ pub enum WorldError {
     /// Invalid sticker craft request.
     #[error("invalid sticker craft: {0}")]
     InvalidStickerCraft(String),
+    /// Invalid sticker scrape request.
+    #[error("invalid sticker scrape: {0}")]
+    InvalidStickerScrape(String),
     /// Item is not eligible for provenance/certification.
     #[error("item `{sku}` is not provenance eligible")]
     ProvenanceIneligible {
@@ -641,6 +644,7 @@ impl WorldError {
             Self::ArmoryPassLimit { .. } => "armory_pass_limit",
             Self::InvalidTradeUp(_) => "invalid_trade_up",
             Self::InvalidStickerCraft(_) => "invalid_sticker_craft",
+            Self::InvalidStickerScrape(_) => "invalid_sticker_scrape",
             Self::ProvenanceIneligible { .. } => "provenance_ineligible",
             Self::ContactLocked { .. } => "contact_locked",
             Self::TrustTooLow { .. } => "trust_too_low",

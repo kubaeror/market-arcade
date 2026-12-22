@@ -1,5 +1,5 @@
 //! Task 6 item routes: Container Bay preview/open, Trade-Up preview/execute,
-//! sticker craft preview/apply, public pedigree and curator certification.
+//! sticker craft preview/apply/scrape, public pedigree and curator certification.
 
 use axum::Json;
 use axum::Router;
@@ -9,7 +9,7 @@ use axum::routing::{get, post};
 use engine::items::{
     CertificationPreview, CertificationResult, ContainerOpenRequest, ContainerOpenResult,
     ContainerPreview, PedigreeView, StickerCraftPreview, StickerCraftRequest, StickerCraftResult,
-    TradeUpPreview, TradeUpRequest, TradeUpResult,
+    StickerScrapeRequest, StickerScrapeResult, TradeUpPreview, TradeUpRequest, TradeUpResult,
 };
 use serde::Deserialize;
 
@@ -31,6 +31,10 @@ pub fn router() -> Router<AppState> {
             post(stickers_preview),
         )
         .route("/items/{instance_id}/stickers/apply", post(stickers_apply))
+        .route(
+            "/items/{instance_id}/stickers/scrape",
+            post(stickers_scrape),
+        )
         .route("/items/{instance_id}/pedigree", get(pedigree))
         .route("/certify/preview", post(certify_preview))
         .route("/certify/execute", post(certify_execute))
@@ -199,6 +203,39 @@ pub async fn stickers_apply(
         .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(&state, &world, "stickers_apply");
+    Ok(Json(RevisionEnvelope {
+        revision,
+        world_time_ms,
+        data: result,
+    }))
+}
+
+/// `POST /api/items/{instanceId}/stickers/scrape` — destroys one applied
+/// sticker from its slot without refund or stack return.
+///
+/// # Errors
+///
+/// Returns structured auth/slot/ownership/lock/escrow/collateral/persistence
+/// errors.
+pub async fn stickers_scrape(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(instance_id): Path<String>,
+    ApiJson(request): ApiJson<StickerScrapeRequest>,
+) -> Result<Json<RevisionEnvelope<StickerScrapeResult>>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = crate::state::now_ms();
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .scrape_sticker(&owner, &instance_id, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
+    let world = state.world.lock().await;
+    broadcast_market_revision(&state, &world, "stickers_scrape");
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
