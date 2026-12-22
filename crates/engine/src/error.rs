@@ -558,12 +558,22 @@ pub enum WorldError {
     Domain(#[from] DomainError),
 }
 
+// Declarative code table for [`WorldError`], expanded into `code()` so adding
+// a variant without a code is a compile error.
+macro_rules! match_world_error_code {
+    ($err:expr, { $( $pattern:pat => $code:expr ),+ $(,)? }) => {
+        match $err {
+            $( $pattern => $code, )+
+        }
+    };
+}
+
 impl WorldError {
     /// Stable `snake_case` error code matching the API error envelope.
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub const fn code(&self) -> &'static str {
-        match self {
+        match_world_error_code!(self, {
             Self::InvalidName(_) => "invalid_name",
             Self::NameTaken(_) => "profile_name_taken",
             Self::InvalidAvatar(_) => "invalid_avatar",
@@ -586,7 +596,7 @@ impl WorldError {
             Self::CodeExists => "code_exists",
             Self::InvalidCodeDefinition(_) => "invalid_code_definition",
             Self::InvalidAmount(_) => "invalid_amount",
-            Self::Snapshot(_) => "snapshot_error",
+            Self::Snapshot(_) => "internal_error",
             Self::InvalidSku(_) => "sku_not_found",
             Self::InvalidPrice(_) => "invalid_price",
             Self::InvalidQty(_) => "invalid_qty",
@@ -666,7 +676,6 @@ impl WorldError {
             Self::LotSelfBid => "lot_self_bid",
             Self::LotHasBids => "lot_has_bids",
             Self::LotLimit { .. } => "lot_limit",
-
             Self::EventNotFound(_) => "event_not_found",
             Self::RivalNotFound(_) => "rival_not_found",
             Self::ChallengeNotFound(_) => "challenge_not_found",
@@ -692,20 +701,8 @@ impl WorldError {
             Self::InvalidOfficeLayout(_) => "invalid_office_layout",
             Self::OfficeItemNotOwned { .. } => "office_item_not_owned",
             Self::InvalidTradeJournal(_) => "invalid_trade_journal",
-            Self::Domain(domain_err) => match domain_err {
-                DomainError::InvalidName(_) => "invalid_name",
-                DomainError::InvalidAvatar(_) => "invalid_avatar",
-                DomainError::InvalidDifficulty(_) => "invalid_difficulty",
-                DomainError::InvalidWallet(_) => "invalid_wallet",
-                DomainError::Arithmetic { .. }
-                | DomainError::InvalidConfig(_)
-                | DomainError::Load { .. }
-                | DomainError::UnsupportedSchema { .. } => "internal_error",
-                DomainError::UnknownVocabulary { .. } | DomainError::Validation(_) => {
-                    "invalid_request"
-                }
-            },
-        }
+            Self::Domain(domain_err) => domain_error_code(domain_err),
+        })
     }
 
     /// Structured error payload for nested results such as basket legs.
@@ -715,5 +712,20 @@ impl WorldError {
             code: self.code().to_string(),
             message: self.to_string(),
         }
+    }
+}
+
+/// Stable error code for an underlying [`DomainError`].
+const fn domain_error_code(err: &DomainError) -> &'static str {
+    match err {
+        DomainError::InvalidName(_) => "invalid_name",
+        DomainError::InvalidAvatar(_) => "invalid_avatar",
+        DomainError::InvalidDifficulty(_) => "invalid_difficulty",
+        DomainError::InvalidWallet(_) => "invalid_wallet",
+        DomainError::Arithmetic { .. }
+        | DomainError::InvalidConfig(_)
+        | DomainError::Load { .. }
+        | DomainError::UnsupportedSchema { .. } => "internal_error",
+        DomainError::UnknownVocabulary { .. } | DomainError::Validation(_) => "invalid_request",
     }
 }

@@ -7,7 +7,55 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 
 > Related docs: [`README.md`](../README.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) ·
 > [`docs/API.md`](API.md) · [`docs/BALANCE.md`](BALANCE.md) ·
-> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+> [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md) ·
+> [`docs/DEPENDENCIES.md`](DEPENDENCIES.md)
+
+## Production topology — split Coolify services (2026-12-22)
+
+Production runs as **three independent Coolify resources** in project `vault730`
+(environment `production`, server `localhost`, destination `coolify`):
+
+| Resource | Coolify type | Source / build | Exposure & networking | State |
+| --- | --- | --- | --- | --- |
+| `vault730-db` | standalone PostgreSQL database | image `postgres:18.7-alpine3.25` | private only; container UUID `dup3hj8fihrygbfdyhyikjzt` is the internal DNS hostname on the `coolify` network | Coolify-managed persistent volume |
+| `vault730-api` | standalone application | Git `kubaeror/market-arcade` branch `main`, build pack Dockerfile, `/Dockerfile` | container port `8080`; **no public domain**; custom network alias `api` on the `coolify` network; health check `GET /api/health` | durable world snapshot in `vault730-db`; catalog/content/images baked into image `/data` |
+| `vault730-web` | standalone application | Git `kubaeror/market-arcade` branch `main`, build pack Dockerfile, `/web/Dockerfile` | Traefik domain `http://market.local` → container port `80`; joins the `coolify` network so Caddy reaches `api:8080` (override with `API_UPSTREAM` env if needed) | stateless; SPA + Caddy baked into image |
+
+Required `vault730-api` environment variables: `DATABASE_URL` (point at
+`postgres://vault:<POSTGRES_PASSWORD>@<vault730-db-uuid>:5432/vault`),
+`OPERATOR_KEY`, `SESSION_SECRET`, `DATA_DIR=/data`, `PORT=8080`,
+`TEST_HELPERS=0`, `WORLD_SEED` (optional; only for a brand-new empty DB),
+`RUST_LOG=info`. `vault730-web` needs no required env; optional
+`API_UPSTREAM=api:8080`. The database resource stores `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_DB` (defaults `vault`/`vault`/`vault`).
+
+Networking notes:
+
+- Standalone Coolify application containers join the server's `coolify`
+  Docker network; standalone database containers are reachable there by their
+  resource UUID. Setting `API`'s custom network alias to `api` lets the
+  unchanged `Caddyfile` proxy `/api/*`, `/api/events`, `/events*` and
+  `/images/*` to `api:8080` without exposing the API through Traefik.
+- The legacy single-resource Docker Compose production file
+  [`compose.coolify.yaml`](../compose.coolify.yaml) (services `web`, `api`,
+  `db` in one application) remains supported for local-equivalent single-app
+  deployments and as a rollback reference; the standalone split resources are
+  the production default after 2026-12-22.
+- The 2026-12-22 split started from a fresh `vault730-db` (project not yet in
+  real use; no data migration required); the legacy single compose
+  application and its volume were retired after the split smoke passed. Keep
+  `WORLD_SEED` stable if reproducible initial worlds are desired. Postgres
+  data lives on Coolify's database volume; a daily local Coolify backup
+  schedule (`0 3 * * *`, 7 backups retained) is configured on `vault730-db` —
+  add S3/offsite storage and run restore drills before relying on it for
+  disaster recovery.
+- Container images can also be built/pushed to GHCR by the repository's
+  GitHub Actions image workflow (see `.github/workflows/images.yml`). To
+  deploy those images, create/update the Coolify applications with build pack
+  Docker Image pointing at the `api`/`web` tags (public packages work without
+  registry credentials; private packages need `manage_registry`). The
+  existing Dockerfile build pack remains the default until the image workflow
+  is merged and published.
 
 ## Topology
 
@@ -15,7 +63,7 @@ uses [`compose.coolify.yaml`](../compose.coolify.yaml) from this repository.
 | --- | --- | --- | --- | --- |
 | `web` | `web/Dockerfile` (Node build → Caddy 2 built from source with Go 1.27 on Alpine 3.25) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
 | `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; catalog/content/images baked into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM final snapshot save. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
-| `db` | `db/Dockerfile` (`golang:1.26-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
+| `db` | `db/Dockerfile` (`golang:1.27-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
 Production hardening in `compose.coolify.yaml`:
 
@@ -34,16 +82,20 @@ Production hardening in `compose.coolify.yaml`:
   (`api` 2 CPU / 2 GiB, `db` 1 CPU / 512 MiB, `web` 0.5 CPU / 128 MiB).
 - `db` is built from `db/Dockerfile` instead of pulling `postgres:18-alpine`
   directly: it rebuilds `gosu` with the current Go toolchain
-  (`golang:1.26-alpine`) and runs `apk upgrade --no-cache` on the runtime
+  (`golang:1.27-alpine`) and runs `apk upgrade --no-cache` on the runtime
   image, keeping fixable CVEs out of Coolify's image vulnerability scan gate.
   It remains a drop-in PostgreSQL 18 image (base entrypoint/cmd, Postgres 18
   data layout under `/var/lib/postgresql`).
 - `web` is built from source in `web/Dockerfile` too: the Caddy 2.11.9
-  binary is compiled with `golang:1.27-alpine` and refreshed Go dependencies
-  (`klauspost/compress`, `golang.org/x/net`, OpenTelemetry) on a fresh
-  `alpine:3.25` runtime with `apk upgrade --no-cache`, instead of the
-  prebuilt `caddy:2-alpine` image whose bundled Go/stdlib and Alpine packages
-  trip Coolify's fixable-CVE scan gate.
+  binary is compiled with `golang:1.27-alpine` and pinned Go dependencies
+  (`klauspost/compress v1.21.0`, `golang.org/x/net v0.65.0`, OpenTelemetry
+  `v1.48.0`) on a fresh `alpine:3.25` runtime with `apk upgrade --no-cache`,
+  instead of the prebuilt `caddy:2-alpine` image whose bundled Go/stdlib and
+  Alpine packages trip Coolify's fixable-CVE scan gate.
+- All Dockerfile base images (including the CI PostgreSQL service) are pinned
+  by tag plus manifest-list digest, and workflow actions are pinned by commit
+  SHA; `.github/dependabot.yml` opens weekly grouped update PRs for Cargo,
+  npm, GitHub Actions and Docker bases.
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
@@ -417,6 +469,48 @@ image).
    pre-upgrade dump from before the upgrade, then redeploy/start the previous
    image. Preserve the failed deployment's dump for inspection.
 3. Re-run `/api/health` and smoke verification after rollback.
+
+## Prebuilt GHCR images (optional)
+
+The repository's `Container Images` workflow (`.github/workflows/images.yml`)
+builds the three Dockerfiles and, on pushes to `main`, `v*` tags and
+`workflow_dispatch`, publishes:
+
+- `ghcr.io/<owner>/<repo>-api` (`Dockerfile`)
+- `ghcr.io/<owner>/<repo>-web` (`web/Dockerfile`)
+- `ghcr.io/<owner>/<repo>-db` (`db/Dockerfile`)
+
+Pull requests build all three images without pushing. Tags include `latest`
+(default branch), `main`/branch tags on branch pushes, `sha-<short>` and
+semver tags from `v*` releases (`workflow_dispatch` on a non-default branch
+produces `sha-*`; on the default branch it also updates `latest`). GHCR
+packages are private by default: to let Coolify pull them, add registry
+credentials for `ghcr.io` in Coolify (a token with `read:packages`) or make the
+packages public on a suitably restricted host. For the legacy
+`compose.coolify.yaml` deployment, replace each service's `build:` block with
+the matching `image:` pinned to a semver or `sha-*` tag (keeping build contexts
+as fallback). For the split Coolify resources, switch each standalone
+application's build pack to Docker Image instead (see split-deploy docs); this
+repository's compose file still builds from source and no Coolify change is
+made here. See [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for the full
+action/base-image audit.
+
+Pull requests load each built image into the runner's Docker daemon and run a
+Trivy vulnerability scan that fails on fixable HIGH/CRITICAL findings (no
+push). Push builds attach an SBOM attestation (`sbom: true`) and are scanned
+after publication; workflow actions are pinned by commit SHA. The `CI`
+workflow also runs PostgreSQL integration tests
+(`persistence/tests/postgres_store.rs` and
+`crates/server/tests/postgres_bootstrap.rs`) against a Postgres 18 service,
+`cargo audit` (with documented ignores for two optional SQLx drivers not
+enabled in this workspace) and `npm audit --omit=dev --audit-level=high`; see
+[`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for details.
+
+Remaining container hardening is intentionally not applied here and should be
+coordinated with the split-deploy topology change: `web` still runs Caddy as
+root on port 80, compose services do not yet set `read_only`, `cap_drop: [ALL]`,
+`security_opt: [no-new-privileges:true]` or `pids_limit`, and a built-image
+smoke test (health/SPA/Caddy headers/media) is not yet part of CI.
 
 ## Local production-like check (optional)
 

@@ -23,7 +23,8 @@ test-results/
 worktrees/
 
 # tool caches
-.cargo/
+.cargo/*
+!.cargo/audit.toml
 .vite/
 *.tsbuildinfo
 
