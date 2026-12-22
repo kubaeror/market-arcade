@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, OriginalUri, Request, State};
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -30,6 +30,9 @@ pub const DEFAULT_SESSION_MAX_AGE_HOURS: u64 = 168;
 pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
 /// Default mutating-request budget per client per window.
 pub const DEFAULT_MUTATIONS_PER_MINUTE: u32 = 120;
+/// Default read-request budget per client per window (generous; protects
+/// expensive public read models from accidental/client loops).
+pub const DEFAULT_READS_PER_MINUTE: u32 = 1_200;
 /// Default failed operator-auth attempts allowed per client per window.
 pub const DEFAULT_OPERATOR_AUTH_MAX_FAILURES: u32 = 10;
 /// Default failed operator-auth attempts allowed across all clients per window.
@@ -53,7 +56,9 @@ pub struct HardeningConfig {
     pub request_timeout: Option<Duration>,
     /// Mutating requests allowed per client per window.
     pub mutation_rate_limit_per_minute: u32,
-    /// Mutation rate-limit window.
+    /// Read requests allowed per client per window.
+    pub read_rate_limit_per_minute: u32,
+    /// Fixed 60s window for mutation/read request limits.
     pub mutation_rate_limit_window: Duration,
     /// Failed operator-auth attempts allowed per client per window.
     pub operator_auth_max_failures: u32,
@@ -72,6 +77,7 @@ impl Default for HardeningConfig {
             session_max_age_secs: DEFAULT_SESSION_MAX_AGE_HOURS.saturating_mul(3_600),
             request_timeout: Some(Duration::from_secs(DEFAULT_REQUEST_TIMEOUT_SECS)),
             mutation_rate_limit_per_minute: DEFAULT_MUTATIONS_PER_MINUTE,
+            read_rate_limit_per_minute: DEFAULT_READS_PER_MINUTE,
             mutation_rate_limit_window: Duration::from_secs(60),
             operator_auth_max_failures: DEFAULT_OPERATOR_AUTH_MAX_FAILURES,
             operator_auth_global_max_failures: DEFAULT_OPERATOR_AUTH_GLOBAL_MAX_FAILURES,
@@ -89,6 +95,7 @@ impl HardeningConfig {
     pub fn permissive_for_tests() -> Self {
         Self {
             mutation_rate_limit_per_minute: u32::MAX,
+            read_rate_limit_per_minute: u32::MAX,
             operator_auth_max_failures: u32::MAX,
             operator_auth_global_max_failures: u32::MAX,
             sse_max_subscribers: 1_024,
@@ -135,6 +142,25 @@ impl LimitDecision {
 struct WindowEntry {
     window_start_ms: i64,
     count: u32,
+}
+
+/// Result of recording a failure, including whether this call first crossed
+/// the throttle threshold (used to avoid repeated denial log spam).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailureDecision {
+    /// Allow/deny + Retry-After decision.
+    pub decision: LimitDecision,
+    /// `true` only on the transition from allowed to throttled in this window.
+    pub newly_throttled: bool,
+}
+
+/// Outcome of a failed operator-auth attempt for logs/response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperatorFailureOutcome {
+    /// Combined per-client and global decision.
+    pub decision: LimitDecision,
+    /// `true` when this attempt first crossed either failure budget.
+    pub newly_throttled: bool,
 }
 
 /// Bounded per-key fixed-window limiter with deterministic time input.
@@ -228,9 +254,10 @@ impl FixedWindowLimiter {
 
     /// Counts one failure. The first `limit` failures are allowed (returned so
     /// callers can send their normal auth error); further failures are denied
-    /// until the window expires.
+    /// until the window expires. Marks whether this call first crossed the
+    /// threshold.
     #[must_use]
-    pub fn record_failure(&self, key: &str, now_ms: i64) -> LimitDecision {
+    pub fn record_failure_detailed(&self, key: &str, now_ms: i64) -> FailureDecision {
         let mut entries = self.lock_entries();
         if !entries.contains_key(key) {
             Self::evict_if_needed(&mut entries, now_ms, self.window_ms, self.max_keys);
@@ -242,13 +269,26 @@ impl FixedWindowLimiter {
         Self::fresh_window_if_needed(entry, now_ms, self.window_ms);
         entry.count = entry.count.saturating_add(1);
         if entry.count > self.limit {
-            return LimitDecision::denied(Self::retry_after(
-                entry.window_start_ms,
-                self.window_ms,
-                now_ms,
-            ));
+            return FailureDecision {
+                decision: LimitDecision::denied(Self::retry_after(
+                    entry.window_start_ms,
+                    self.window_ms,
+                    now_ms,
+                )),
+                newly_throttled: entry.count == self.limit.saturating_add(1),
+            };
         }
-        LimitDecision::allowed()
+        FailureDecision {
+            decision: LimitDecision::allowed(),
+            newly_throttled: false,
+        }
+    }
+
+    /// Counts one failure and returns the combined decision (see
+    /// [`Self::record_failure_detailed`] for transition info).
+    #[must_use]
+    pub fn record_failure(&self, key: &str, now_ms: i64) -> LimitDecision {
+        self.record_failure_detailed(key, now_ms).decision
     }
 
     /// Clears a key's failure history (used on successful auth).
@@ -263,6 +303,7 @@ pub struct HardeningState {
     /// Effective hardening configuration.
     pub config: HardeningConfig,
     mutation_limiter: FixedWindowLimiter,
+    read_limiter: FixedWindowLimiter,
     operator_client_failures: FixedWindowLimiter,
     operator_global_failures: FixedWindowLimiter,
     sse_subscribers: AtomicUsize,
@@ -274,6 +315,11 @@ impl HardeningState {
     pub fn new(config: HardeningConfig) -> Self {
         let mutation_limiter = FixedWindowLimiter::new(
             config.mutation_rate_limit_per_minute.max(1),
+            config.mutation_rate_limit_window,
+            MAX_LIMITER_KEYS,
+        );
+        let read_limiter = FixedWindowLimiter::new(
+            config.read_rate_limit_per_minute.max(1),
             config.mutation_rate_limit_window,
             MAX_LIMITER_KEYS,
         );
@@ -290,6 +336,7 @@ impl HardeningState {
         Self {
             config,
             mutation_limiter,
+            read_limiter,
             operator_client_failures,
             operator_global_failures,
             sse_subscribers: AtomicUsize::new(0),
@@ -302,15 +349,34 @@ impl HardeningState {
         self.mutation_limiter.try_acquire(client, now_ms)
     }
 
-    /// Records a failed operator-auth attempt for `client` and globally.
+    /// Checks and counts a read request for `client`.
     #[must_use]
-    pub fn record_operator_failure(&self, client: &str, now_ms: i64) -> LimitDecision {
-        let client_decision = self.operator_client_failures.record_failure(client, now_ms);
-        let global_decision = self
+    pub fn check_read(&self, client: &str, now_ms: i64) -> LimitDecision {
+        self.read_limiter.try_acquire(client, now_ms)
+    }
+
+    /// Records a failed operator-auth attempt for `client` and globally,
+    /// returning transition info so repeated throttled attempts do not emit a
+    /// warning on every request.
+    #[must_use]
+    pub fn record_operator_failure_outcome(
+        &self,
+        client: &str,
+        now_ms: i64,
+    ) -> OperatorFailureOutcome {
+        let client_outcome = self
+            .operator_client_failures
+            .record_failure_detailed(client, now_ms);
+        let global_outcome = self
             .operator_global_failures
-            .record_failure("global", now_ms);
+            .record_failure_detailed("global", now_ms);
+        let client_decision = client_outcome.decision;
+        let global_decision = global_outcome.decision;
         if client_decision.allowed && global_decision.allowed {
-            return LimitDecision::allowed();
+            return OperatorFailureOutcome {
+                decision: LimitDecision::allowed(),
+                newly_throttled: false,
+            };
         }
         let retry_after_secs = if client_decision.allowed {
             global_decision.retry_after_secs
@@ -321,7 +387,19 @@ impl HardeningState {
                 .retry_after_secs
                 .max(global_decision.retry_after_secs)
         };
-        LimitDecision::denied(retry_after_secs)
+        let newly_throttled = (!client_decision.allowed && client_outcome.newly_throttled)
+            || (!global_decision.allowed && global_outcome.newly_throttled);
+        OperatorFailureOutcome {
+            decision: LimitDecision::denied(retry_after_secs),
+            newly_throttled,
+        }
+    }
+
+    /// Records a failed operator-auth attempt for `client` and globally.
+    #[must_use]
+    pub fn record_operator_failure(&self, client: &str, now_ms: i64) -> LimitDecision {
+        self.record_operator_failure_outcome(client, now_ms)
+            .decision
     }
 
     /// Clears per-client operator-auth failures after a valid key.
@@ -384,8 +462,8 @@ pub fn client_key(
         && let Some(value) = headers
             .get("x-forwarded-for")
             .and_then(|value| value.to_str().ok())
-        && let Some(first) = value.split(',').next().map(str::trim)
-        && let Ok(ip) = first.parse::<IpAddr>()
+        && let Some(last) = value.rsplit(',').next().map(str::trim)
+        && let Ok(ip) = last.parse::<IpAddr>()
     {
         return ip.to_string();
     }
@@ -405,27 +483,37 @@ fn too_many_requests(retry_after_secs: u64, message: &'static str) -> Response {
 }
 
 /// Rejects mutating requests (`POST`/`PUT`/`PATCH`/`DELETE`) over the
-/// per-client budget with `429 rate_limited` and `Retry-After`.
-pub async fn rate_limit_mutations(
+/// per-client mutation budget and reads (`GET`/`HEAD`) over the generous
+/// per-client read budget with `429 rate_limited` and `Retry-After`.
+pub async fn rate_limit_requests(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
-    if matches!(
-        *request.method(),
+    let method = request.method().clone();
+    let is_mutation = matches!(
+        method,
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-    ) {
+    );
+    let is_read = matches!(method, Method::GET | Method::HEAD);
+    if is_mutation || is_read {
         let client = client_key(
             state.hardening.config.trust_proxy_headers,
             request.headers(),
             request.extensions(),
         );
-        let decision = state.hardening.check_mutation(&client, now_ms());
+        let now = now_ms();
+        let (decision, category) = if is_mutation {
+            (state.hardening.check_mutation(&client, now), "mutation")
+        } else {
+            (state.hardening.check_read(&client, now), "read")
+        };
         if !decision.allowed {
             warn!(
                 client = %client,
+                category,
                 retry_after_secs = decision.retry_after_secs,
-                "mutation rate limit exceeded"
+                "request rate limit exceeded"
             );
             return too_many_requests(decision.retry_after_secs, "Too many requests; retry later");
         }
@@ -433,9 +521,10 @@ pub async fn rate_limit_mutations(
     next.run(request).await
 }
 
-/// Applies the timeout and mutation-rate-limit middleware to an API router.
+/// Applies the timeout and request-rate-limit middleware to an API router.
 /// `/api/events` is explicitly exempt from the timeout so SSE streams stay
-/// open.
+/// open, and mutating requests are excluded from timeout cancellation to keep
+/// atomic commit/persist semantics intact.
 pub fn apply_hardening_layers(router: Router<AppState>, state: &AppState) -> Router<AppState> {
     router
         .layer(axum::middleware::from_fn_with_state(
@@ -444,12 +533,27 @@ pub fn apply_hardening_layers(router: Router<AppState>, state: &AppState) -> Rou
         ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
-            rate_limit_mutations,
+            rate_limit_requests,
         ))
 }
 
-/// Enforces the configured non-SSE request timeout with a structured
-/// `504 request_timeout` envelope.
+/// Returns the original full request path even when the API router is nested
+/// under `/api` (where `request.uri().path()` is stripped to `/events` etc.).
+fn original_path(request: &Request) -> String {
+    request.extensions().get::<OriginalUri>().map_or_else(
+        || request.uri().path().to_string(),
+        |uri| uri.0.path().to_string(),
+    )
+}
+
+/// Enforces the configured read timeout with a structured `504
+/// request_timeout` envelope.
+///
+/// Only safe `GET`/`HEAD` requests are timed out. Mutating requests are
+/// deliberately excluded because dropping a handler future during PR #7's
+/// atomic snapshot commit/save could leave the store and live world
+/// inconsistent; database/store timeouts bound those commands instead. SSE
+/// (`/api/events`) is explicitly exempt because it is long-lived.
 pub async fn request_timeout(
     State(state): State<AppState>,
     request: Request,
@@ -458,16 +562,20 @@ pub async fn request_timeout(
     let Some(timeout) = state.hardening.config.request_timeout else {
         return next.run(request).await;
     };
-    let path = request.uri().path().to_string();
-    if path == "/api/events" {
+    let method = request.method().clone();
+    if !matches!(method, Method::GET | Method::HEAD) {
         return next.run(request).await;
     }
-    let method = request.method().clone();
+    let full_path = original_path(&request);
+    let stripped_path = request.uri().path();
+    if full_path == "/api/events" || full_path == "/events" || stripped_path == "/events" {
+        return next.run(request).await;
+    }
     if let Ok(response) = tokio::time::timeout(timeout, next.run(request)).await {
         response
     } else {
         let timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-        warn!(%method, path = %path, timeout_ms, "request timed out");
+        warn!(%method, path = %full_path, timeout_ms, "request timed out");
         ApiError::new(
             StatusCode::GATEWAY_TIMEOUT,
             "request_timeout",
@@ -559,29 +667,73 @@ mod tests {
     }
 
     #[test]
-    fn client_key_uses_forwarded_header_only_when_trusted() {
+    fn client_key_uses_rightmost_forwarded_ip_only_when_trusted() {
         let mut headers = HeaderMap::new();
         headers.insert(
             header::HeaderName::from_static("x-forwarded-for"),
-            HeaderValue::from_static("203.0.113.9, 10.0.0.2"),
+            HeaderValue::from_static("198.51.100.7, 203.0.113.9"),
         );
         let mut extensions = Extensions::new();
         extensions.insert(ConnectInfo(std::net::SocketAddr::from((
             [127, 0, 0, 1],
             8080,
         ))));
+        // Rightmost entry is the address appended by the nearest edge proxy;
+        // a client-supplied leftmost value cannot override it.
         assert_eq!(client_key(true, &headers, &extensions), "203.0.113.9");
         assert_eq!(client_key(false, &headers, &extensions), "127.0.0.1");
 
         headers.insert(
             header::HeaderName::from_static("x-forwarded-for"),
-            HeaderValue::from_static("not-an-ip"),
+            HeaderValue::from_static(" 2001:db8::1 "),
+        );
+        assert_eq!(client_key(true, &headers, &extensions), "2001:db8::1");
+
+        headers.insert(
+            header::HeaderName::from_static("x-forwarded-for"),
+            HeaderValue::from_static("203.0.113.9, not-an-ip"),
+        );
+        assert_eq!(client_key(true, &headers, &extensions), "127.0.0.1");
+        headers.insert(
+            header::HeaderName::from_static("x-forwarded-for"),
+            HeaderValue::from_static(""),
         );
         assert_eq!(client_key(true, &headers, &extensions), "127.0.0.1");
         assert_eq!(
             client_key(true, &HeaderMap::new(), &Extensions::new()),
             "unknown"
         );
+    }
+
+    #[test]
+    fn failure_outcome_marks_only_first_throttled_attempt() {
+        let mut config = HardeningConfig::permissive_for_tests();
+        config.operator_auth_max_failures = 1;
+        config.operator_auth_global_max_failures = 10;
+        config.operator_auth_window = Duration::from_secs(60);
+        let state = HardeningState::new(config);
+        let first = state.record_operator_failure_outcome("a", 1_000);
+        assert!(first.decision.allowed);
+        assert!(!first.newly_throttled);
+        let throttled = state.record_operator_failure_outcome("a", 2_000);
+        assert!(!throttled.decision.allowed);
+        assert!(throttled.newly_throttled);
+        let repeat = state.record_operator_failure_outcome("a", 3_000);
+        assert!(!repeat.decision.allowed);
+        assert!(!repeat.newly_throttled);
+    }
+
+    #[test]
+    fn read_limiter_is_separate_from_mutation_budget() {
+        let mut config = HardeningConfig::permissive_for_tests();
+        config.read_rate_limit_per_minute = 1;
+        config.mutation_rate_limit_per_minute = 1;
+        config.mutation_rate_limit_window = Duration::from_secs(60);
+        let state = HardeningState::new(config);
+        assert!(state.check_read("a", 1_000).allowed);
+        assert!(!state.check_read("a", 2_000).allowed);
+        assert!(state.check_mutation("a", 2_000).allowed);
+        assert!(!state.check_mutation("a", 3_000).allowed);
     }
 
     #[test]
@@ -609,6 +761,7 @@ mod tests {
         assert_eq!(config.session_max_age_secs, 168 * 3_600);
         assert!(config.trust_proxy_headers);
         assert_eq!(config.mutation_rate_limit_per_minute, u32::MAX);
+        assert_eq!(config.read_rate_limit_per_minute, u32::MAX);
         assert_eq!(config.operator_auth_max_failures, u32::MAX);
         assert_eq!(config.sse_max_subscribers, 1_024);
     }

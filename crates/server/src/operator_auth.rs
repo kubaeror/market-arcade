@@ -34,26 +34,38 @@ fn reject_operator_attempt(
     reason: &str,
     error: ApiError,
 ) -> Response {
-    log_operator_failure(client, reason);
-    let decision = state.hardening.record_operator_failure(client, now_ms());
-    if !decision.allowed {
+    let outcome = state
+        .hardening
+        .record_operator_failure_outcome(client, now_ms());
+    if outcome.decision.allowed {
+        log_operator_failure(client, reason);
+        return error.into_response();
+    }
+    if outcome.newly_throttled {
         warn!(
             client = %client,
-            retry_after_secs = decision.retry_after_secs,
+            reason = %reason,
+            retry_after_secs = outcome.decision.retry_after_secs,
             "operator authentication throttled"
         );
-        let mut response = ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "Too many failed operator authentication attempts; retry later",
-        )
-        .into_response();
-        if let Ok(value) = HeaderValue::from_str(&decision.retry_after_secs.max(1).to_string()) {
-            response.headers_mut().insert(header::RETRY_AFTER, value);
-        }
-        return response;
+    } else {
+        tracing::debug!(
+            client = %client,
+            reason = %reason,
+            "operator authentication rejected while already throttled"
+        );
     }
-    error.into_response()
+    let mut response = ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        "Too many failed operator authentication attempts; retry later",
+    )
+    .into_response();
+    if let Ok(value) = HeaderValue::from_str(&outcome.decision.retry_after_secs.max(1).to_string())
+    {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
 }
 
 /// Requires `Authorization: Bearer <OPERATOR_KEY>` compared in constant time

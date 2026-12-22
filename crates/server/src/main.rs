@@ -197,8 +197,7 @@ async fn run_serve() -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind {addr}"))?;
     info!(%addr, "VAULT730 api listening");
 
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+    let serve_result = server::app::serve_with_connect_info(listener, app, shutdown_signal())
         .await
         .context("http server failed");
 

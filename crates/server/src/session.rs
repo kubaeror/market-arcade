@@ -15,11 +15,6 @@ use crate::state::AppState;
 
 /// Cookie name required by the global contract.
 pub const COOKIE_NAME: &str = "vault_session";
-/// Default cookie lifetime in seconds (7 days; configured by
-/// `SESSION_MAX_AGE_HOURS`). The server enforces the same lifetime on
-/// `issued_at_ms` and still requires the cookie to match the single active
-/// session.
-pub const COOKIE_MAX_AGE_SECS: i64 = 7 * 24 * 60 * 60;
 /// Maximum tolerated clock skew for a cookie issued slightly in the future.
 pub const MAX_FUTURE_ISSUED_SKEW_MS: i64 = 60_000;
 

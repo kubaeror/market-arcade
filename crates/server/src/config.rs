@@ -18,8 +18,8 @@ use tracing_subscriber::EnvFilter;
 use crate::hardening::{
     DEFAULT_MUTATIONS_PER_MINUTE, DEFAULT_OPERATOR_AUTH_GLOBAL_MAX_FAILURES,
     DEFAULT_OPERATOR_AUTH_MAX_FAILURES, DEFAULT_OPERATOR_AUTH_WINDOW_SECS,
-    DEFAULT_REQUEST_TIMEOUT_SECS, DEFAULT_SESSION_MAX_AGE_HOURS, DEFAULT_SSE_MAX_SUBSCRIBERS,
-    HardeningConfig,
+    DEFAULT_READS_PER_MINUTE, DEFAULT_REQUEST_TIMEOUT_SECS, DEFAULT_SESSION_MAX_AGE_HOURS,
+    DEFAULT_SSE_MAX_SUBSCRIBERS, HardeningConfig,
 };
 
 /// Default HTTP listen port when `PORT` is unset or empty.
@@ -211,17 +211,7 @@ fn validate_database_url(raw: Option<String>) -> Result<Option<String>, ConfigEr
                 "must be a valid postgres:// or postgresql:// URL",
             )
         })?;
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let host = if host_port.starts_with('[') {
-        host_port.split_once(']').map_or("", |(host, _)| &host[1..])
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-    if host.is_empty() || value.parse::<sqlx::postgres::PgConnectOptions>().is_err() {
+    if rest.trim().is_empty() || value.parse::<sqlx::postgres::PgConnectOptions>().is_err() {
         return Err(ConfigError::new(
             "DATABASE_URL",
             "must be a valid postgres:// or postgresql:// URL",
@@ -338,6 +328,14 @@ where
         1_000_000,
     )?)
     .map_err(|_| ConfigError::new("RATE_LIMIT_MUTATIONS_PER_MINUTE", "value out of range"))?;
+    let read_rate_limit_per_minute = u32::try_from(parse_u64_range(
+        &get,
+        "RATE_LIMIT_READS_PER_MINUTE",
+        u64::from(DEFAULT_READS_PER_MINUTE),
+        1,
+        1_000_000,
+    )?)
+    .map_err(|_| ConfigError::new("RATE_LIMIT_READS_PER_MINUTE", "value out of range"))?;
     let operator_auth_max_failures = u32::try_from(parse_u64_range(
         &get,
         "OPERATOR_AUTH_MAX_FAILURES",
@@ -409,6 +407,7 @@ where
         session_max_age_secs: session_max_age_hours.saturating_mul(3_600),
         request_timeout: Some(Duration::from_secs(request_timeout_secs)),
         mutation_rate_limit_per_minute,
+        read_rate_limit_per_minute,
         mutation_rate_limit_window: Duration::from_secs(60),
         operator_auth_max_failures,
         operator_auth_global_max_failures,
@@ -485,6 +484,7 @@ mod tests {
             30
         );
         assert_eq!(env.hardening.mutation_rate_limit_per_minute, 120);
+        assert_eq!(env.hardening.read_rate_limit_per_minute, 1_200);
         assert_eq!(env.hardening.operator_auth_max_failures, 10);
         assert_eq!(env.hardening.operator_auth_global_max_failures, 50);
         assert_eq!(env.hardening.operator_auth_window.as_secs(), 300);
@@ -563,12 +563,18 @@ mod tests {
                 .database_url
                 .is_some()
         );
-        assert!(
-            base(&[("DATABASE_URL", "postgres://u:p@[::1]:5432/db")])
-                .unwrap()
-                .database_url
-                .is_some()
-        );
+        for valid in [
+            "postgres:///vault?host=/var/run/postgresql",
+            "postgresql:///vault?host=/var/run/postgresql",
+            "postgres:///vault?host=localhost&port=5432",
+            "postgres://?host=/var/run/postgresql&dbname=vault",
+            "postgres://u:p@localhost/vault?sslmode=disable",
+            "postgres://u:p@[::1]:5432/db",
+        ] {
+            let env =
+                base(&[("DATABASE_URL", valid)]).unwrap_or_else(|err| panic!("{valid}: {err}"));
+            assert_eq!(env.database_url.as_deref(), Some(valid), "{valid}");
+        }
         assert!(
             base(&[("DATABASE_URL", "")])
                 .unwrap()
@@ -580,13 +586,13 @@ mod tests {
         for invalid in [
             format!("not-a-url-{secret}"),
             format!("mysql://u:{secret}@localhost/db"),
-            format!("postgres://u:{secret}@/db"),
-            format!("postgres://u:{secret}@:5432/db"),
+            format!("postgres://u:{secret}@localhost:notaport/db"),
+            format!("postgres://u:{secret}@[::1/db"),
+            "postgres://".to_string(),
         ] {
             let err = base(&[("DATABASE_URL", &invalid)]).unwrap_err();
             assert_eq!(err.variable, "DATABASE_URL");
             assert!(!err.to_string().contains(secret));
-            assert!(!err.to_string().contains(&invalid));
         }
     }
 
@@ -695,6 +701,7 @@ mod tests {
             ("SESSION_MAX_AGE_HOURS", "24"),
             ("REQUEST_TIMEOUT_SECS", "15"),
             ("RATE_LIMIT_MUTATIONS_PER_MINUTE", "30"),
+            ("RATE_LIMIT_READS_PER_MINUTE", "600"),
             ("OPERATOR_AUTH_MAX_FAILURES", "5"),
             ("OPERATOR_AUTH_GLOBAL_MAX_FAILURES", "20"),
             ("OPERATOR_AUTH_WINDOW_SECS", "120"),
@@ -707,6 +714,7 @@ mod tests {
             15
         );
         assert_eq!(custom.hardening.mutation_rate_limit_per_minute, 30);
+        assert_eq!(custom.hardening.read_rate_limit_per_minute, 600);
         assert_eq!(custom.hardening.operator_auth_max_failures, 5);
         assert_eq!(custom.hardening.operator_auth_global_max_failures, 20);
         assert_eq!(custom.hardening.operator_auth_window.as_secs(), 120);
@@ -717,6 +725,7 @@ mod tests {
             ("SESSION_MAX_AGE_HOURS", "999999"),
             ("REQUEST_TIMEOUT_SECS", "0"),
             ("RATE_LIMIT_MUTATIONS_PER_MINUTE", "0"),
+            ("RATE_LIMIT_READS_PER_MINUTE", "0"),
             ("OPERATOR_AUTH_MAX_FAILURES", "0"),
             ("OPERATOR_AUTH_GLOBAL_MAX_FAILURES", "0"),
             ("OPERATOR_AUTH_WINDOW_SECS", "0"),
