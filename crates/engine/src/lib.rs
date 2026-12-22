@@ -18,6 +18,7 @@ pub mod contacts;
 pub mod credit;
 pub mod error;
 pub mod exchange;
+pub mod idempotency;
 pub mod inventory;
 pub mod items;
 pub mod ledger;

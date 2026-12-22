@@ -163,6 +163,10 @@ pub struct World {
     /// Profile-scoped trade journal annotations (tags, notes, thesis).
     #[serde(default)]
     pub trade_journal: crate::trade_journal::TradeJournalState,
+    /// Bounded server idempotency-response cache for retried mutating
+    /// commands; persisted so retries survive restarts.
+    #[serde(default)]
+    pub idempotency: crate::idempotency::IdempotencyState,
     /// Most recent Offline Report per profile (bounded, Task 11).
     #[serde(default)]
     pub offline_reports: BTreeMap<String, crate::sim::offline::OfflineReport>,

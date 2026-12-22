@@ -43,19 +43,18 @@ async fn join_league(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let view = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let _membership = world.join_league(&owner, now).map_err(ApiError::from)?;
-        let view = world.league_view(Some(&owner), world.world_time_ms);
-        view.membership.clone()
-    };
-    state.persist_world().await?;
-    let (revision, world_time_ms) = {
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let _membership = world.join_league(&owner, now).map_err(ApiError::from)?;
+            let view = world.league_view(Some(&owner), world.world_time_ms);
+            Ok(view.membership.clone())
+        })
+        .await?;
+    {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "league_joined");
-        (world.revision, world.world_time_ms)
-    };
+    }
     Ok(Json(json!({
         "revision": revision,
         "world_time_ms": world_time_ms,
@@ -70,17 +69,16 @@ async fn leave_league(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let membership = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        world.leave_league(&owner, now).map_err(ApiError::from)?
-    };
-    state.persist_world().await?;
-    let (revision, world_time_ms) = {
+    let (membership, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world.leave_league(&owner, now).map_err(ApiError::from)
+        })
+        .await?;
+    {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "league_left");
-        (world.revision, world.world_time_ms)
-    };
+    }
     Ok(Json(json!({
         "revision": revision,
         "world_time_ms": world_time_ms,

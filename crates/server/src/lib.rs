@@ -15,6 +15,7 @@ pub mod clock;
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod idempotency;
 pub mod media;
 pub mod operator_auth;
 pub mod routes;

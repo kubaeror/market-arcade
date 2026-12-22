@@ -71,6 +71,27 @@ pub const fn protected_contact_ids() -> [ContactId; 12] {
     ContactId::ALL
 }
 
+/// Returns whether a contact inbox message exists for the profile (read-only
+/// no-op precheck for the mark-read route).
+///
+/// # Errors
+///
+/// Returns [`WorldError::ProfileNotFound`] when the profile does not exist.
+pub fn contact_message_exists(
+    world: &World,
+    profile_id: &str,
+    contact: ContactId,
+    message_id: u64,
+) -> Result<bool, WorldError> {
+    if world.profile(profile_id).is_none() {
+        return Err(WorldError::ProfileNotFound);
+    }
+    Ok(world
+        .player_progression(profile_id)
+        .and_then(|state| state.contact_messages.get(contact.as_str()))
+        .is_some_and(|bucket| bucket.iter().any(|message| message.id == message_id)))
+}
+
 /// Marks a contact inbox message as read.
 ///
 /// # Errors

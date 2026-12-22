@@ -203,8 +203,8 @@ async fn preview_trade(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_prediction_trade_at(&owner, &request, now)
         .map_err(ApiError::from)?;
@@ -222,15 +222,15 @@ async fn execute_trade(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .execute_prediction_trade(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .execute_prediction_trade(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "prediction_trade");

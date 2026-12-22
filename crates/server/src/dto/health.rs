@@ -31,6 +31,49 @@ pub struct HealthResponse {
     pub content_counts: domain::content::ContentCounts,
 }
 
+/// Database status reported by `GET /api/ready` (distinguishes an
+/// unconfigured memory-store deployment from a configured-but-down database).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadyDatabaseStatus {
+    /// The configured PostgreSQL database answered the probe.
+    Ok,
+    /// No database is configured (explicit in-memory dev/test mode).
+    NotConfigured,
+    /// A database is configured but the probe failed.
+    Unavailable,
+}
+
+/// Last snapshot persistence outcome reported by `GET /api/ready`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PersistenceStatus {
+    /// No failed save is pending.
+    Ok,
+    /// The most recent snapshot save failed.
+    Failed,
+}
+
+/// Response body for `GET /api/ready`.
+#[derive(Debug, Serialize)]
+pub struct ReadyResponse {
+    /// `"ready"` (HTTP 200) or `"not_ready"` (HTTP 503).
+    pub status: &'static str,
+    /// Whether the API can serve durable reads/writes right now.
+    pub ready: bool,
+    /// The running server crate version.
+    pub version: &'static str,
+    /// Active persistence backend: `"postgres"` or `"memory"`.
+    pub store: &'static str,
+    /// Whether PostgreSQL answered the readiness probe.
+    pub database: ReadyDatabaseStatus,
+    /// Whether the last snapshot save succeeded.
+    pub persistence: PersistenceStatus,
+    /// Machine-readable failure reasons, omitted when ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DatabaseStatus, HealthResponse};
@@ -80,5 +123,41 @@ mod tests {
             serde_json::to_value(&unavailable).unwrap()["database"],
             "unavailable"
         );
+    }
+
+    #[test]
+    fn ready_dto_serializes_status_and_reasons() {
+        let ready = super::ReadyResponse {
+            status: "ready",
+            ready: true,
+            version: "0.1.0",
+            store: "postgres",
+            database: super::ReadyDatabaseStatus::Ok,
+            persistence: super::PersistenceStatus::Ok,
+            reason: None,
+        };
+        let json = serde_json::to_value(&ready).unwrap();
+        assert_eq!(json["status"], "ready");
+        assert_eq!(json["ready"], true);
+        assert_eq!(json["store"], "postgres");
+        assert_eq!(json["database"], "ok");
+        assert_eq!(json["persistence"], "ok");
+        assert!(json.get("reason").is_none());
+
+        let not_ready = super::ReadyResponse {
+            status: "not_ready",
+            ready: false,
+            version: "0.1.0",
+            store: "postgres",
+            database: super::ReadyDatabaseStatus::Unavailable,
+            persistence: super::PersistenceStatus::Failed,
+            reason: Some("database_unavailable,persistence_failed".to_string()),
+        };
+        let json = serde_json::to_value(&not_ready).unwrap();
+        assert_eq!(json["status"], "not_ready");
+        assert_eq!(json["ready"], false);
+        assert_eq!(json["database"], "unavailable");
+        assert_eq!(json["persistence"], "failed");
+        assert_eq!(json["reason"], "database_unavailable,persistence_failed");
     }
 }

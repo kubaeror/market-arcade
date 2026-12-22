@@ -14,6 +14,7 @@ exec env -i \
   PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}" \
   HOME="${HOME:-/tmp}" \
   DATA_DIR="$ROOT/data" \
+  ALLOW_MEMORY_STORE=1 \
   TEST_HELPERS=1 \
   WORLD_SEED=730 \
   OPERATOR_KEY="${E2E_OPERATOR_KEY:-e2e-operator-key}" \

@@ -36,14 +36,37 @@ pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
         world_seed: Some(seed),
         version: "0.1.0",
         test_helpers,
+        allow_memory_store: true,
+        database_connect_attempts: Some(1),
     }
 }
 
 /// Boots a router and state sharing `store`.
 pub async fn test_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Router, AppState) {
+    let fresh = store.peek().await.is_none();
     let state = bootstrap_with_store(test_config(seed), store)
         .await
         .expect("bootstrap test app");
+    // On fresh test worlds, keep the world clock at least half a tick away
+    // from a boundary so wall time passing between /api/profiles and
+    // /api/session/select cannot trigger an unintended synchronous catch-up
+    // tick in fast tests. Restarts preserve the persisted clock for monotonic
+    // recovery assertions.
+    if fresh {
+        let mut world = state.world.lock().await;
+        let tick_ms = world.rules.tick_ms.max(1);
+        let now = server::state::now_ms();
+        let half = tick_ms / 2;
+        let mut aligned = now - now.rem_euclid(tick_ms) + half;
+        // Bias slightly forward so bootstrap-seeded campaigns/booms (whose
+        // start timestamps are `now_ms`) remain active, while keeping the next
+        // tick boundary at least half a tick away.
+        if aligned < now {
+            aligned = aligned.saturating_add(tick_ms);
+        }
+        world.world_time_ms = aligned;
+        world.last_clock_real_ms = now;
+    }
     let router = build_router(state.clone());
     (router, state)
 }

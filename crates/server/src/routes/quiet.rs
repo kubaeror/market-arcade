@@ -198,8 +198,8 @@ async fn quote(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietQuotePreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let action = parse_indication_or_deal(&body)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = match action {
         QuietAction::Indication(request) => world
             .preview_quiet_indication(&owner, &request)
@@ -223,21 +223,20 @@ async fn execute(
     let claims = mutation_claims(&state, &headers)?;
     let action = parse_indication_or_deal(&body)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = match action {
-            QuietAction::Indication(request) => world
-                .execute_quiet_indication(&owner, &request, now)
-                .map_err(ApiError::from)?,
-            QuietAction::Deal(request) => world
-                .create_quiet_deal(&owner, &request, now)
-                .map_err(ApiError::from)?,
-        };
-        (result, world.revision, world.world_time_ms)
-    };
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            match action {
+                QuietAction::Indication(request) => world
+                    .execute_quiet_indication(&owner, &request, now)
+                    .map_err(ApiError::from),
+                QuietAction::Deal(request) => world
+                    .create_quiet_deal(&owner, &request, now)
+                    .map_err(ApiError::from),
+            }
+        })
+        .await?;
     // Quiet mutations are intentionally persisted without a public SSE event.
-    state.persist_world().await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
@@ -252,15 +251,15 @@ async fn create_offer(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .create_quiet_deal(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .create_quiet_deal(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
@@ -275,15 +274,15 @@ async fn accept_deal(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .accept_quiet_deal(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .accept_quiet_deal(&owner, &id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
@@ -299,15 +298,15 @@ async fn decline_deal(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .decline_quiet_deal(&owner, &id, body.reason.as_deref(), now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .decline_quiet_deal(&owner, &id, body.reason.as_deref(), now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
@@ -322,15 +321,15 @@ async fn cancel_deal(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .cancel_quiet_deal(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .cancel_quiet_deal(&owner, &id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
@@ -346,15 +345,15 @@ async fn counter_deal(
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .counter_quiet_deal(&owner, &id, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .counter_quiet_deal(&owner, &id, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
