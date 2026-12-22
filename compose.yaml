@@ -18,6 +18,7 @@ services:
       WORLD_SEED: ${WORLD_SEED:-}
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-human}
     volumes:
       - ./data:/data:ro
     depends_on:

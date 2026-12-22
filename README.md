@@ -244,6 +244,7 @@ production values (secrets) live in Coolify, never in git.
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
+| `LOG_FORMAT`     | api     | `human` (default) or `json` structured logs        |
 | `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`); domain routing is Coolify-managed via `docker_compose_domains` for service `web` (`http://market.local`) |
 
 Production-only keys (`POSTGRES_PASSWORD`, required `DATABASE_URL`,

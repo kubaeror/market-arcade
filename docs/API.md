@@ -213,6 +213,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/calendar` | public | `calendar` |
 | `POST` | `/api/certify/execute` | session cookie | `certify_execute` |
 | `POST` | `/api/certify/preview` | session cookie | `certify_preview` |
+| `POST` | `/api/client-errors` | public | `report_client_error` |
 | `GET` | `/api/challenges` | optional cookie | `list_challenges` |
 | `POST` | `/api/challenges/offer` | session cookie | `offer_challenge` |
 | `POST` | `/api/challenges/{id}/accept` | session cookie | `accept_challenge` |
@@ -308,6 +309,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/me` | session cookie | `routes::world::me` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
+| `GET` | `/api/metrics` | public | `routes::metrics::metrics` |
 | `GET` | `/api/news` | public | `list_news` |
 | `GET` | `/api/news/{id}` | public | `news_detail` |
 | `POST` | `/api/news/{id}/read` | session cookie | `mark_read` |
@@ -440,6 +442,7 @@ server-side.
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
+| 429 Too Many Requests | `rate_limited` |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
 
 ## Health
@@ -468,6 +471,128 @@ is `"ok"` while the process serves requests. `catalog_version`,
 `content_version`, `catalog_counts` and `content_counts` mirror the loaded
 `DATA_DIR` files; `/api/bootstrap` exposes the same versions/counts with the
 public config subset.
+
+## Observability
+
+Public read-only diagnostics for operators on the private LAN. These endpoints
+never expose profile names/ids, balances, cookies, operator keys, voucher codes
+or request headers. `/api/health` remains the process liveness probe; a separate
+readiness probe (`/api/ready`) is owned by the `fix/persistence-atomicity`
+branch and is intentionally not duplicated here.
+
+### `GET /api/metrics`
+
+Bounded process-local counters and public world scalars. No auth; JSON
+(`Content-Type: application/json`). Counters are in-memory and reset on process
+restart. World scalars are copied under a short world lock and the lock is
+released before the response is built; no game state is mutated.
+
+**200 OK**
+
+```json
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "started_at_ms": 1766200000000,
+  "uptime_ms": 123456,
+  "http": {
+    "requests_total": 42,
+    "responses_4xx_total": 2,
+    "responses_5xx_total": 0,
+    "in_flight": 1,
+    "latency_ms_sum": 310,
+    "latency_ms_max": 85
+  },
+  "world": {
+    "revision": 17,
+    "world_time_ms": 1766200000000,
+    "ticks_processed": 0,
+    "active_session": false,
+    "speed": 1,
+    "catching_up": false,
+    "active_profiles": 3,
+    "active_booms": 1,
+    "active_campaigns": 1,
+    "active_promos": 2,
+    "bots": 12
+  },
+  "persistence": {
+    "store": "postgres",
+    "last_saved_revision": 17,
+    "save_success_total": 18,
+    "save_failure_total": 0,
+    "last_save_duration_ms": 14,
+    "last_save_success_ms": 1766200123000,
+    "last_save_failure_ms": null,
+    "world_lock_wait_ms_last": 0,
+    "world_lock_wait_ms_max": 3
+  },
+  "sse": {
+    "subscribers": 1,
+    "connections_total": 4,
+    "events_broadcast_total": 25
+  },
+  "client_errors": {
+    "accepted_total": 0,
+    "rate_limited_total": 0
+  }
+}
+```
+
+- `http.requests_total` counts requests started (including the current metrics
+  scrape); `in_flight` includes the current scrape until its response
+  completes. `responses_4xx_total`/`responses_5xx_total` count completed error
+  responses and `latency_ms_sum`/`latency_ms_max` cover completed requests.
+- `world.active_profiles` counts non-retired profiles; `active_campaigns`
+  counts campaigns whose window is active at the stored `world_time_ms`;
+  `active_promos` counts active promo records; `active_booms` and `bots` count
+  stored records. No profile-scoped data is returned.
+- `persistence.store` is `"postgres"` when a database pool is configured and
+  `"memory"` otherwise. `save_success_total`/`save_failure_total` and
+  `last_save_duration_ms` track `WorldStore::save` calls after bootstrap;
+  `last_saved_revision` includes the bootstrap snapshot. `world_lock_wait_ms_*`
+  track waits to acquire the world lock for persistence.
+- `sse.subscribers` is the current number of `/api/events` receivers;
+  `connections_total` counts SSE connections accepted and
+  `events_broadcast_total` counts broadcast events emitted.
+
+### `POST /api/client-errors`
+
+Best-effort client crash/error reporting used by the web `ErrorBoundary`. No
+auth or cookie required; JSON bodies are capped at **16 KiB** (larger bodies
+return `413 payload_too_large`).
+
+**Request body**
+
+```json
+{
+  "message": "boom from render",
+  "stack": "Error: boom from render\n    at ...",
+  "component_stack": "at Component ...",
+  "path": "/market"
+}
+```
+
+`message` is required and must be non-empty after trimming/sanitizing. Server
+sanitization strips control characters (including newlines), truncates
+`message` to 500 characters and `stack`/`component_stack` (accepted as
+`component_stack` or `componentStack`) to 2,000 characters, strips any query
+string/fragment from `path`, redacts path segments following a `codes` segment
+and bounds `path` to the access-log path limit. Reports are logged at `warn`
+level with the sanitized fields and the request id, never stored or echoed.
+The endpoint is rate limited to **10 accepted reports per 60 s window per
+process**; further reports return `429 rate_limited`.
+
+**204 No Content** (empty body) on success. **400 `invalid_request`** for an
+empty message; **429 `rate_limited`** when rate limited; standard extractor
+errors apply for malformed JSON (`400 invalid_request`), missing/wrong field
+types (`422 invalid_request`), wrong content type (`415
+unsupported_media_type`) and oversized bodies (`413 payload_too_large`).
+
+The web client sends only the sanitized payload with `credentials: "omit"`,
+strips query/hash from the path and does not include cookies, storage or
+headers. `VITE_CLIENT_ERROR_ENDPOINT` overrides the endpoint (default
+`/api/client-errors`; set `off` to disable client reporting at build time).
 
 ## Bootstrap & world
 
