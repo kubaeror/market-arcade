@@ -11,7 +11,7 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use engine::WorldError;
-use engine::world::{World, initialize_new_world};
+use engine::world::{World, initialize_new_world, snapshot_metadata_for, validate_runtime_data};
 use persistence::{
     MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
 };
@@ -287,6 +287,7 @@ async fn probe_writer_guard(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn bootstrap_inner(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
@@ -299,6 +300,8 @@ async fn bootstrap_inner(
     )));
     let content = load_content_data(&config.data_dir.join("content"))?;
     let game_config = content.config.clone();
+    validate_runtime_data(&catalog, &content, &game_config)?;
+    let expected_metadata = snapshot_metadata_for(&catalog, &content, &game_config)?;
     let allowed_images: Arc<BTreeSet<String>> = Arc::new(
         catalog
             .image_files()
@@ -313,9 +316,20 @@ async fn bootstrap_inner(
     let (world, last_saved_revision) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
         let mut world = World::from_snapshot_value(stored.state)?;
-        world.hydrate_legacy_market(&catalog, &game_config)?;
-        world.hydrate_progression(&content);
-        world.hydrate_world_content(&content);
+        world.hydrate_loaded_snapshot(&catalog, &content)?;
+        let drift = world.snapshot_drift(&expected_metadata);
+        if drift.legacy_missing_metadata {
+            warn!(
+                "snapshot has no metadata block (legacy format); attaching catalog/content/config fingerprints in memory (persisted on the next snapshot write)"
+            );
+        } else if drift.has_drift() {
+            warn!(
+                drift = %drift.describe(),
+                "snapshot metadata drift detected; accepting snapshot and hydrating loaded data (attached metadata persists on the next snapshot write)"
+            );
+        }
+        world.attach_snapshot_metadata(expected_metadata);
+        world.validate_against_catalog(&catalog)?;
         if world.revision != row_revision {
             return Err(BootstrapError::RevisionMismatch {
                 row: row_revision,

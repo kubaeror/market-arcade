@@ -63,12 +63,19 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    partners/books, Quiet Desk counterparties/indications and progression/world
    content, then persists revision 1. Seed comes from `WORLD_SEED` or a random
    time/pid-derived `splitmix64` value.
-4. Existing snapshot: `World::from_snapshot_value` decodes JSON (rejecting a
-   newer `schema_version`), hydrates legacy market/progression/world content,
-   verifies the row revision matches the snapshot revision, and runs
-   `recover_after_restart(now)` — clears any persisted active session, finishes
-   deferred catch-up if present, catches up elapsed real time offline at x1
-   through the full tick pipeline and persists the recovered snapshot.
+4. Existing snapshot: `World::from_snapshot_value` runs ordered schema
+   migrations (rejecting newer/missing/invalid `schema_version`), decodes JSON
+   and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
+   market/progression/world content per subsystem
+   (`World::hydrate_loaded_snapshot`), checks snapshot metadata drift
+   (legacy snapshots without metadata are accepted and have metadata attached
+   in memory, persisted on the next snapshot write), validates the hydrated
+   catalog index against loaded data, verifies the row revision
+   matches the snapshot revision, and runs `recover_after_restart(now)` — clears
+   any persisted active session, finishes deferred catch-up if present,
+   catches up elapsed real time offline at x1 through the full tick pipeline
+   and persists the recovered snapshot. Fatal catalog/content/snapshot
+   validation errors fail startup with a clear message.
 5. `AppState` holds `Arc<WorldStore>`, optional `Arc<dyn WriterGuard>` (held
    for PostgreSQL, `None` in memory mode), parsed catalog/content/config,
    `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
@@ -144,6 +151,105 @@ reports, catch-up progress, bounded idempotency-response cache and catalog
 index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
 anchors and content-derived definitions.
+
+### Snapshot schema versioning and migrations
+
+- **Ownership and version:** `engine::world::snapshot` owns
+  `WORLD_SCHEMA_VERSION` (currently `1`), `SNAPSHOT_MIGRATIONS` (ordered
+  `SnapshotMigrationStep { from, to, name, migrate }` entries, currently
+  empty), `migrate_snapshot` and the optional `World::snapshot_meta`
+  (`SnapshotMetadata`). The persisted `schema_version` field is checked
+  before deserialization.
+- **Migration behavior:** `migrate_snapshot` is deterministic and pure.
+  Current-version snapshots pass through unchanged; older versions apply
+  contiguous `N -> N+1` steps in order (updating `schema_version` after each
+  step); future versions fail with `DomainError::UnsupportedSchema` mapped to
+  `WorldError::Domain`; snapshots with missing, invalid or zero
+  `schema_version` fail with a clear `WorldError::Snapshot` error (the stored
+  format has always included `schema_version` since v1). Malformed payloads
+  fail at decode with a structured snapshot error. `World::from_snapshot_value`
+  also validates lightweight intrinsic invariants (positive tick/locks,
+  ascending speed presets including 1, offline speed 1, heartbeat bounds,
+  required difficulties, unique profile ids, active-session profile/speed
+  consistency).
+- **Metadata and drift:** new snapshots persist `snapshot_meta` with
+  `catalog_version`/`catalog_fingerprint`, `content_version`/`content_fingerprint`
+  and `config_fingerprint` (stable FNV-1a 64-bit hashes over deterministic
+  serialization and the ordered content document list). The field is optional
+  in serde: legacy snapshots without it are accepted, hydrated and have
+  metadata attached in memory by bootstrap. The metadata is persisted with the
+  next snapshot write (mutation/tick, recovery or catch-up checkpoint, or a
+  dirty shutdown save); an idle clean restart remains revision-neutral, does
+  not write, and logs the legacy warning again until such a write occurs. On
+  load, bootstrap computes `snapshot_drift`; metadata mismatch is logged as a
+  warning (not a fatal error) because hydration and catalog/content version
+  sync explicitly support data upgrades, while the hydrated world is still
+  validated against the loaded catalog (index completeness, market seeds,
+  `catalog_version`, `catalog_schema_version`). A mismatch therefore never
+  blocks a valid existing snapshot but is visible in startup logs.
+- **Hydration isolation:** `hydrate_loaded_snapshot` runs the deterministic
+  legacy load order: `hydrate_legacy_market` splits into
+  `hydrate_rules_from_config` → `hydrate_catalog_state` →
+  `hydrate_seeded_venues`, followed by `hydrate_progression` and
+  `hydrate_world_content` (events, firms, predictions, office, campaigns).
+  `hydrate_catalog_state` syncs `catalog_version` and
+  `catalog_schema_version` with the loaded catalog. Every step is idempotent
+  and preserves existing state/revision.
+- **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
+  `v1_current.json` (canonical current-schema world with metadata),
+  `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
+  serde defaults and hydration), `future_v99.json` (future version rejection),
+  `malformed_missing_version.json` and `malformed_v1_truncated.json`.
+  Tests: `crates/engine/tests/snapshot_migrations.rs`,
+  `crates/server/tests/api_snapshot_migrations.rs` and domain parser tests.
+- **Version bump procedure:** additive optional fields with `#[serde(default)]`
+  plus hydration do **not** require a version bump. Bump
+  `WORLD_SCHEMA_VERSION` and add a contiguous `from -> to` step to
+  `SNAPSHOT_MIGRATIONS` when a persisted field is renamed/removed, semantics
+  change in a way hydration cannot express, or a non-optional field is added.
+  Then: (1) update the step and its unit test; (2) capture a golden fixture
+  from the previous version (before bumping) and assert it migrates
+  deterministically to the new current fixture; (3) add/adjust regression
+  tests for old/new/future/malformed cases; (4) update this section,
+  `docs/API.md`/`docs/DEPLOY.md` where behavior is described; (5) keep the
+  rollout/rollback rule in `docs/DEPLOY.md` (older binaries reject newer
+  snapshots; restore the pre-upgrade dump to roll back). Coordinate snapshot
+  field additions with `feat/immersion-events` (F4) and persistence lifecycle
+  changes with P0 atomicity/catch-up work. Any additive field that is
+  serialized in the canonical snapshot changes `v1_current.json`'s roundtrip
+  shape: regenerate the current golden fixture (and add a legacy fixture
+  missing the field if hydration/default behavior matters) even when no
+  schema-version bump is needed.
+
+### Runtime data validation
+
+- `domain::catalog::parse_catalog`/`parse_catalog_value` run
+  `Catalog::validate_runtime`: schema/version, empty-entity checks, unique ids
+  (including containers) and cross-references (base → category/rarity/collection,
+  SKU → base/category/rarity/price, container → base/SKU/key/drop targets),
+  key requirement consistency (required key base/SKU present, keyless
+  containers without key fields), non-positive drop probabilities / invalid
+  StatTrak chances rejected and drop probability sums = 10 000 bps. Full
+  text/image/curated-count validation remains in the importer validators.
+- `domain::content::parse_content` validates all six content envelopes share
+  `schema_version`/`content_version`, config validates, runtime-consumed raw
+  sections exist with the expected shapes (quests/paths/flags/campaign, events
+  arrays/news channels, office themes/slots/guestbook, firms arrays/voices/
+  flows) and quest ids are unique/non-empty.
+- `engine::world::validate_runtime_data` adds cross-checks (config matches
+  content bundle, all difficulties/contacts present, unique non-empty quest
+  ids) before world initialization and bootstrap load.
+- Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
+  `validate` + `validate-content` over `data/` before the runtime image is
+  created; CI already runs both validators and deterministic `gen-content`.
+- Cross-crate schema compatibility:
+  `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
+  pack through importer and runtime models and checks envelope/version
+  alignment, key config anchors, representative contact/quest fields and
+  counts, events/firms/office section counts and engine hydration parser
+  outputs (a high-signal compatibility check, not a full field-by-field
+  diff). `crates/domain/tests/data_files.rs` covers runtime
+  envelope/reference/container rejection and version alignment.
 
 ### Profile retirement and retention
 
@@ -580,9 +686,17 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   private top-ups or balances. Operator legacy endpoints exist for aggregate
   audit/cancel only.
 - Deterministic seeded RNG with stream separation per domain; tick hooks are
-  idempotent per tick index; snapshot schema uses serde defaults/hydration.
+  idempotent per tick index; snapshot schema uses ordered version migrations,
+  serde defaults/hydration and startup validation (see "Snapshot schema
+  versioning and migrations" and "Runtime data validation").
 - Static media served only from an allowlist of catalog image filenames plus
-  `placeholder-item.svg`, with path traversal rejection and long cache headers.
+  `placeholder-item.svg`, with path traversal rejection, bounded streaming
+  bodies (≤32 KiB per read, capped to `Content-Length`), quoted `ETag`
+  (length + mtime)/`If-None-Match` 304 validation and `Cache-Control: public,
+  max-age=86400, stale-while-revalidate=604800` (filenames are not
+  content-hashed, so no `immutable`; symlink containment is an accepted
+  residual for baked read-only data; Caddy `encode`/edge-cache alignment is a
+  follow-up with PR #16).
 
 ## Testing, tooling and operations
 
@@ -636,8 +750,10 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   `db` (built from `db/Dockerfile` on `postgres:18-alpine` with rebuilt
   `gosu` and upgraded Alpine packages, persisted `pgdata`, loopback-only host
   port for local dev) + `web` (Caddy serving SPA and proxying `/api/*`,
-  `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and cache
-  headers; web published on localhost:8080). `compose.coolify.yaml` is the
+  `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and
+  cache headers; API media `ETag`/`Cache-Control` are forwarded by
+  `reverse_proxy`, with Caddy `encode`/edge-cache alignment tracked for PR #16;
+  web published on localhost:8080). `compose.coolify.yaml` is the
   production Coolify resource: only `web` is routed by Traefik on
   `market.local` via explicit labels on the external `coolify` network; `api`
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is

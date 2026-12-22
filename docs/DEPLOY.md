@@ -62,7 +62,7 @@ Networking notes:
 | Service | Image / build | Exposure | Persistence | Notes |
 | --- | --- | --- | --- | --- |
 | `web` | `web/Dockerfile` (Node build → Caddy 2 built from source with Go 1.27 on Alpine 3.25) | Traefik `Host(market.local)` → container port `80`; no host port published | none (SPA built into image) | Serves SPA fallback, proxies `/api/*`, `/api/events` (SSE), `/events*`, `/images/*`; adds CSP/security headers and cache headers |
-| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; catalog/content/images baked into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; initializes a new world when the DB is empty; graceful SIGTERM drains the coalesced tick persistence worker, saves the final snapshot and releases the writer lock. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
+| `api` | `Dockerfile` (Rust 1.98 release build → Debian slim, non-root `vault` uid 10001; build stage runs `vault730-importer validate` and `validate-content` before baking catalog/content/images into `/data`) | none (internal `api:8080` only) | None at runtime for catalog data (immutable copy in image); durable world state lives in `pgdata` | Auto-applies SQLx migrations at startup; validates catalog/content/runtime invariants and snapshot schema/migrations; initializes a new world when the DB is empty; graceful SIGTERM drains the coalesced tick persistence worker, saves the final snapshot and releases the writer lock. Local dev `compose.yaml` still bind-mounts `./data:/data:ro` for live iteration |
 | `db` | `db/Dockerfile` (`golang:1.27-alpine` gosu build → `postgres:18-alpine` with upgraded packages and rebuilt `gosu`) | none (no host port in production; only `db:5432` on the internal network) | named volume `pgdata` → `/var/lib/postgresql` | PostgreSQL 18 layout; healthcheck `pg_isready` |
 
 Production hardening in `compose.coolify.yaml`:
@@ -112,6 +112,17 @@ Production hardening in `compose.coolify.yaml`:
   its own structured 64 KiB JSON limit, read/mutation rate limits, 30s safe
   GET/HEAD timeout, operator-auth throttling and SSE subscriber cap as
   defense-in-depth.
+- `/images/*` is proxied to the API, which streams bounded chunks (≤32 KiB
+  per read, capped to `Content-Length`) and sets a quoted `ETag` (length +
+  mtime) plus `Cache-Control: public, max-age=86400,
+  stale-while-revalidate=604800` (`304 Not Modified` via `If-None-Match`).
+  Catalog filenames are not content-hashed, so the API does not mark them
+  `immutable`. Caddy's `reverse_proxy` forwards those headers, but its global
+  `encode zstd gzip` can compress compressible media such as SVG and may
+  alter representation headers/validators; verify/exclude `/images/*` from
+  `encode` and align edge cache policy with the API as a follow-up. ETag
+  validation is metadata-based (same-length same-mtime replacements can
+  collide); production media is baked read-only.
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
 `web` on host port `8080` mapped to container port `80` on all interfaces,
@@ -568,24 +579,39 @@ guards.
 2. Merge/push the change to the deployment branch (owner/controller manages
    GitHub; branch `main` recommended).
 3. In Coolify trigger **Deploy** / **Redeploy** on the compose resource so it
-   builds the new `api` and `web` images and recreates containers. `pgdata`
-   survives; `api` startup applies pending SQL migrations and hydrates older
-   snapshots via serde defaults. Ensure only one API writer starts at a time
-   (stop the old API before starting the replacement if necessary; a new API
-   started while the old one holds the writer lock exits fast by design).
+   builds the new `api` and `web` images and recreates containers. The `api`
+   image build validates the baked catalog/content pack before publishing the
+   image. `pgdata` survives; `api` startup applies pending SQL migrations,
+   runs ordered snapshot schema migrations, validates loaded data and hydrates
+   older snapshots per subsystem. Legacy snapshots without `snapshot_meta` are
+   accepted with metadata attached in memory and persisted on the next
+   snapshot write (idle clean restarts stay revision-neutral and may log the
+   legacy warning again until a write occurs); catalog/content/config
+   fingerprint drift is logged as a startup warning while the hydrated world
+   is validated against the loaded catalog. Missing/future `schema_version` or
+   corrupt data fails startup with a clear error instead of serving a broken
+   world. Ensure only one API writer starts at a time (stop the old API before
+   starting the replacement if necessary; a new API started while the old one
+   holds the writer lock exits fast by design).
 4. Watch `api` health, confirm `http://market.local/api/health` reflects the
    new version/counts, run `scripts/post-deploy-smoke.sh` (or read-only if a
-   player is active), and check logs. A restart clears the active session and
-   catches up elapsed time at x1; confirmed commands are persisted.
+   player is active), and check logs for migration/hydration or metadata drift
+   warnings. A restart clears the active session and catches up elapsed time
+   at x1; confirmed commands are persisted. Snapshot schema/version bump and
+   golden-fixture policy is documented in `docs/ARCHITECTURE.md` ("Snapshot
+   schema versioning and migrations").
 
 **Rollback:**
 
 1. Prefer Coolify's rollback to the previous deployment/commit (or redeploy
    the previous commit) if the database schema/snapshot is unchanged.
-2. If the new release upgraded the snapshot schema (`schema_version`), the
-   old binary will reject the newer snapshot. Stop `api`, restore the
-   pre-upgrade dump from before the upgrade, then redeploy/start the previous
-   image. Preserve the failed deployment's dump for inspection.
+2. If the new release upgraded the snapshot schema (`schema_version`, via an
+   explicit migration step in `SNAPSHOT_MIGRATIONS`), the old binary will
+   reject the newer snapshot with `unsupported snapshot schema version`.
+   Stop `api`, restore the pre-upgrade dump from before the upgrade, then
+   redeploy/start the previous image. Preserve the failed deployment's dump
+   for inspection. Metadata fingerprint drift alone is warning-only and does
+   not require a dump restore during a forward upgrade.
 3. Re-run `/api/health` and smoke verification after rollback.
 
 ## Prebuilt GHCR images (optional)
