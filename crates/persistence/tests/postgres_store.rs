@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use persistence::{
     PgWorldStore, PgWriterLock, StoreError, StoredWorld, WRITER_ADVISORY_LOCK_KEY, WorldStore,
-    WriterGuard, run_migrations,
+    run_migrations,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
@@ -184,15 +184,14 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
         .connect_with(schema_options)
         .await
         .expect("connect with alternate schema");
-    let err = PgWriterLock::acquire(&schema_pool)
-        .await
-        .expect_err("different schema in same database must still conflict");
-    assert!(matches!(err, StoreError::WriterLockHeld { .. }));
+    let schema_result = PgWriterLock::acquire(&schema_pool).await;
     schema_pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema}"))
         .execute(&pool)
         .await
-        .expect("drop temporary schema");
+        .expect("drop temporary schema before assertions");
+    let err = schema_result.expect_err("different schema in same database must still conflict");
+    assert!(matches!(err, StoreError::WriterLockHeld { .. }));
 
     // Distinct databases isolate the advisory lock (when the role permits
     // creating a temporary scratch database).
@@ -216,19 +215,24 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
             .connect_with(other_options)
             .await
             .expect("connect to temporary database");
-        let other = PgWriterLock::acquire(&other_pool)
-            .await
-            .expect("distinct database has an independent writer lock");
-        assert!(other.is_healthy());
-        other
-            .release()
-            .await
-            .expect("release distinct database lock");
+        let other_result = PgWriterLock::acquire(&other_pool).await;
+        let other_healthy = other_result.as_ref().is_ok_and(PgWriterLock::is_healthy);
+        if let Ok(other) = &other_result {
+            other
+                .release()
+                .await
+                .expect("release distinct database lock");
+        }
         other_pool.close().await;
         sqlx::query(&format!("DROP DATABASE {db_name} WITH (FORCE)"))
             .execute(&pool)
             .await
-            .expect("drop temporary database");
+            .expect("drop temporary database before assertions");
+        assert!(
+            other_result.is_ok(),
+            "distinct database must acquire an independent writer lock"
+        );
+        assert!(other_healthy);
     } else {
         eprintln!("skipping distinct-database check: current role lacks CREATEDB");
     }

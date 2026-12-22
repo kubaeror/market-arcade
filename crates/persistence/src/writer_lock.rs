@@ -137,16 +137,37 @@ impl PgWriterLock {
         self.key
     }
 
+    /// Last observed health of the guard; latches `false` permanently after
+    /// loss or release.
+    #[must_use]
+    pub fn is_healthy(&self) -> bool {
+        self.healthy.load(Ordering::SeqCst)
+    }
+
     /// Probes the held connection and confirms the advisory lock is still
-    /// granted to this session; marks the guard unhealthy on any failure.
+    /// granted to this session. A failed probe latches the guard unhealthy
+    /// permanently (a loss is sticky and never silently recovers; the process
+    /// must restart after confirming no other writer owns the lock).
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::WriterLockLost`] when the guard was released,
-    /// the connection probe fails/times out or the session no longer owns the
-    /// lock.
+    /// Returns [`StoreError::WriterLockLost`] when the guard was already
+    /// lost/released, the probe lock wait or query times out, the connection
+    /// fails or the session no longer owns the lock.
     pub async fn check_health(&self) -> Result<(), StoreError> {
-        let mut guard = self.connection.lock().await;
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(StoreError::WriterLockLost(
+                "writer lock was already lost or released; restart required".into(),
+            ));
+        }
+        let Ok(mut guard) =
+            tokio::time::timeout(WRITER_HEALTH_TIMEOUT, self.connection.lock()).await
+        else {
+            self.healthy.store(false, Ordering::SeqCst);
+            return Err(StoreError::WriterLockLost(
+                "timed out waiting to probe writer-lock connection".into(),
+            ));
+        };
         let Some(connection) = guard.as_mut() else {
             self.healthy.store(false, Ordering::SeqCst);
             return Err(StoreError::WriterLockLost(
@@ -157,10 +178,7 @@ impl PgWriterLock {
             .bind(self.key)
             .fetch_one(&mut **connection);
         match tokio::time::timeout(WRITER_HEALTH_TIMEOUT, probe).await {
-            Ok(Ok(true)) => {
-                self.healthy.store(true, Ordering::SeqCst);
-                Ok(())
-            }
+            Ok(Ok(true)) => Ok(()),
             Ok(Ok(false)) => {
                 self.healthy.store(false, Ordering::SeqCst);
                 Err(StoreError::WriterLockLost(
@@ -193,7 +211,13 @@ impl PgWriterLock {
     /// Returns [`StoreError::WriterLockLost`] when the unlock query fails,
     /// times out or reports that the lock was not held.
     pub async fn release(&self) -> Result<(), StoreError> {
-        let mut guard = self.connection.lock().await;
+        let Ok(mut guard) = tokio::time::timeout(LOCK_OP_TIMEOUT, self.connection.lock()).await
+        else {
+            self.healthy.store(false, Ordering::SeqCst);
+            return Err(StoreError::WriterLockLost(
+                "timed out waiting to release writer advisory lock".into(),
+            ));
+        };
         let Some(mut connection) = guard.take() else {
             self.healthy.store(false, Ordering::SeqCst);
             return Ok(());
@@ -230,9 +254,10 @@ fn close_connection(mut connection: PoolConnection<Postgres>) {
 impl Drop for PgWriterLock {
     fn drop(&mut self) {
         self.healthy.store(false, Ordering::SeqCst);
-        if let Ok(mut guard) = self.connection.try_lock()
-            && let Some(connection) = guard.take()
-        {
+        // `Drop` has exclusive ownership, so taking directly from the mutex is
+        // always safe and guarantees the checked-out connection is closed
+        // rather than returned to the pool while it may still hold the lock.
+        if let Some(connection) = self.connection.get_mut().take() {
             close_connection(connection);
         }
     }
@@ -241,7 +266,7 @@ impl Drop for PgWriterLock {
 #[async_trait]
 impl WriterGuard for PgWriterLock {
     fn is_healthy(&self) -> bool {
-        self.healthy.load(Ordering::SeqCst)
+        Self::is_healthy(self)
     }
 
     async fn check_health(&self) -> Result<(), StoreError> {
@@ -250,5 +275,35 @@ impl WriterGuard for PgWriterLock {
 
     async fn release(&self) -> Result<(), StoreError> {
         Self::release(self).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::{PgWriterLock, WRITER_ADVISORY_LOCK_KEY};
+    use crate::error::StoreError;
+
+    #[tokio::test]
+    async fn lost_or_released_guard_never_becomes_healthy_again() {
+        let guard = PgWriterLock {
+            key: WRITER_ADVISORY_LOCK_KEY,
+            connection: tokio::sync::Mutex::new(None),
+            healthy: AtomicBool::new(false),
+        };
+        assert!(!guard.is_healthy());
+        for _ in 0..2 {
+            assert!(matches!(
+                guard.check_health().await,
+                Err(StoreError::WriterLockLost(_))
+            ));
+            assert!(!guard.is_healthy(), "loss must be sticky");
+        }
+        guard
+            .release()
+            .await
+            .expect("release is idempotent after loss");
+        assert!(!guard.is_healthy());
     }
 }
