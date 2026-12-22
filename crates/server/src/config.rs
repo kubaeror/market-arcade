@@ -195,6 +195,50 @@ fn validate_secret(
     Ok(value)
 }
 
+/// Rejects query-string keys that `SQLx`'s URL parser would only log and ignore
+/// (potentially logging values such as mistyped credentials). Keeps the
+/// allowlist in sync with `sqlx-postgres` `PgConnectOptions::parse_from_url`.
+fn validate_database_query_keys(value: &str) -> Result<(), ConfigError> {
+    let Some((_, after_question)) = value.split_once('?') else {
+        return Ok(());
+    };
+    let query = after_question.split('#').next().unwrap_or("");
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let key = pair.split_once('=').map_or(pair, |(key, _)| key).trim();
+        let allowed = matches!(
+            key,
+            "sslmode"
+                | "ssl-mode"
+                | "sslrootcert"
+                | "ssl-root-cert"
+                | "ssl-ca"
+                | "sslcert"
+                | "ssl-cert"
+                | "sslkey"
+                | "ssl-key"
+                | "statement-cache-capacity"
+                | "host"
+                | "hostaddr"
+                | "port"
+                | "dbname"
+                | "user"
+                | "password"
+                | "application_name"
+                | "options"
+        ) || key
+            .strip_prefix("options[")
+            .and_then(|rest| rest.strip_suffix(']'))
+            .is_some_and(|inner| !inner.is_empty());
+        if !allowed {
+            return Err(ConfigError::new(
+                "DATABASE_URL",
+                "contains an unsupported query parameter",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_database_url(raw: Option<String>) -> Result<Option<String>, ConfigError> {
     let Some(value) = raw
         .map(|value| value.trim().to_string())
@@ -211,7 +255,14 @@ fn validate_database_url(raw: Option<String>) -> Result<Option<String>, ConfigEr
                 "must be a valid postgres:// or postgresql:// URL",
             )
         })?;
-    if rest.trim().is_empty() || value.parse::<sqlx::postgres::PgConnectOptions>().is_err() {
+    if rest.trim().is_empty() {
+        return Err(ConfigError::new(
+            "DATABASE_URL",
+            "must be a valid postgres:// or postgresql:// URL",
+        ));
+    }
+    validate_database_query_keys(&value)?;
+    if value.parse::<sqlx::postgres::PgConnectOptions>().is_err() {
         return Err(ConfigError::new(
             "DATABASE_URL",
             "must be a valid postgres:// or postgresql:// URL",
@@ -593,6 +644,30 @@ mod tests {
             let err = base(&[("DATABASE_URL", &invalid)]).unwrap_err();
             assert_eq!(err.variable, "DATABASE_URL");
             assert!(!err.to_string().contains(secret));
+        }
+
+        // SQLx supports options[...] and libpq query parameters; unknown keys
+        // are rejected before SQLx can warn-log their values.
+        for valid_query in [
+            "postgres:///vault?options[search_path]=public",
+            "postgres://u:p@localhost/vault?sslmode=require&application_name=api",
+            "postgres:///vault?hostaddr=127.0.0.1&port=5433&dbname=vault",
+        ] {
+            assert!(
+                base(&[("DATABASE_URL", valid_query)]).is_ok(),
+                "{valid_query}"
+            );
+        }
+        let leaked = "super-secret-mistyped-param";
+        for invalid in [
+            format!("postgres:///vault?pass={leaked}"),
+            format!("postgres:///vault?unknown_key={leaked}"),
+            format!("postgres:///vault?options[]={leaked}"),
+        ] {
+            let err = base(&[("DATABASE_URL", &invalid)]).unwrap_err();
+            assert_eq!(err.variable, "DATABASE_URL");
+            assert_eq!(err.message, "contains an unsupported query parameter");
+            assert!(!err.to_string().contains(leaked));
         }
     }
 

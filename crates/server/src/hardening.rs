@@ -546,14 +546,27 @@ fn original_path(request: &Request) -> String {
     )
 }
 
+/// Matches the public lazy-activation read `GET /api/items/{instance_id}/pedigree`,
+/// which commits and persists provenance on first eligible read. Timeout
+/// cancellation must not drop that commit mid-save; all other GET/HEAD
+/// handlers in `routes/*.rs` are read-only (verified by route audit).
+fn is_lazy_mutating_get_path(path: &str) -> bool {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    let path = path.trim_start_matches('/');
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() == 3 && parts[0] == "items" && !parts[1].is_empty() && parts[2] == "pedigree"
+}
+
 /// Enforces the configured read timeout with a structured `504
 /// request_timeout` envelope.
 ///
-/// Only safe `GET`/`HEAD` requests are timed out. Mutating requests are
+/// Only read-only `GET`/`HEAD` requests are timed out. Mutating methods are
 /// deliberately excluded because dropping a handler future during PR #7's
 /// atomic snapshot commit/save could leave the store and live world
-/// inconsistent; database/store timeouts bound those commands instead. SSE
-/// (`/api/events`) is explicitly exempt because it is long-lived.
+/// inconsistent; database/store timeouts bound those commands instead. The
+/// lazy-activating `GET /api/items/{instance_id}/pedigree` read is also
+/// exempt for the same reason. SSE (`/api/events`) is explicitly exempt
+/// because it is long-lived.
 pub async fn request_timeout(
     State(state): State<AppState>,
     request: Request,
@@ -568,7 +581,12 @@ pub async fn request_timeout(
     }
     let full_path = original_path(&request);
     let stripped_path = request.uri().path();
-    if full_path == "/api/events" || full_path == "/events" || stripped_path == "/events" {
+    if full_path == "/api/events"
+        || full_path == "/events"
+        || stripped_path == "/events"
+        || is_lazy_mutating_get_path(&full_path)
+        || is_lazy_mutating_get_path(stripped_path)
+    {
         return next.run(request).await;
     }
     if let Ok(response) = tokio::time::timeout(timeout, next.run(request)).await {
@@ -592,7 +610,10 @@ mod tests {
     use axum::extract::ConnectInfo;
     use axum::http::{Extensions, HeaderMap, HeaderValue, header};
 
-    use super::{FixedWindowLimiter, HardeningConfig, HardeningState, LimitDecision, client_key};
+    use super::{
+        FixedWindowLimiter, HardeningConfig, HardeningState, LimitDecision, client_key,
+        is_lazy_mutating_get_path,
+    };
 
     #[test]
     fn mutation_limiter_allows_budget_denies_next_and_resets_window() {
@@ -734,6 +755,18 @@ mod tests {
         assert!(!state.check_read("a", 2_000).allowed);
         assert!(state.check_mutation("a", 2_000).allowed);
         assert!(!state.check_mutation("a", 3_000).allowed);
+    }
+
+    #[test]
+    fn lazy_mutating_get_path_matches_only_pedigree() {
+        assert!(is_lazy_mutating_get_path("/api/items/inst_1/pedigree"));
+        assert!(is_lazy_mutating_get_path("/items/inst_1/pedigree"));
+        assert!(!is_lazy_mutating_get_path("/api/items/inst_1/pedigree/"));
+        assert!(!is_lazy_mutating_get_path("/api/items//pedigree"));
+        assert!(!is_lazy_mutating_get_path(
+            "/api/items/inst_1/stickers/apply"
+        ));
+        assert!(!is_lazy_mutating_get_path("/api/world/status"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use subtle::ConstantTimeEq;
 use tracing::warn;
 
 use crate::error::ApiError;
-use crate::hardening::client_key;
+use crate::hardening::{OperatorFailureOutcome, client_key};
 use crate::state::{AppState, now_ms};
 
 fn bearer_token(headers: &HeaderMap) -> Result<&str, &'static str> {
@@ -28,20 +28,10 @@ fn log_operator_failure(client: &str, reason: &str) {
     warn!(client = %client, reason = %reason, "operator authentication failed");
 }
 
-fn reject_operator_attempt(
-    state: &AppState,
-    client: &str,
-    reason: &str,
-    error: ApiError,
-) -> Response {
-    let outcome = state
-        .hardening
-        .record_operator_failure_outcome(client, now_ms());
+fn log_operator_failure_outcome(client: &str, reason: &str, outcome: OperatorFailureOutcome) {
     if outcome.decision.allowed {
         log_operator_failure(client, reason);
-        return error.into_response();
-    }
-    if outcome.newly_throttled {
+    } else if outcome.newly_throttled {
         warn!(
             client = %client,
             reason = %reason,
@@ -54,6 +44,21 @@ fn reject_operator_attempt(
             reason = %reason,
             "operator authentication rejected while already throttled"
         );
+    }
+}
+
+fn reject_operator_attempt(
+    state: &AppState,
+    client: &str,
+    reason: &str,
+    error: ApiError,
+) -> Response {
+    let outcome = state
+        .hardening
+        .record_operator_failure_outcome(client, now_ms());
+    log_operator_failure_outcome(client, reason, outcome);
+    if outcome.decision.allowed {
+        return error.into_response();
     }
     let mut response = ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
@@ -112,7 +117,9 @@ pub async fn require_operator(
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::log_operator_failure;
+    use crate::hardening::{LimitDecision, OperatorFailureOutcome};
+
+    use super::{log_operator_failure, log_operator_failure_outcome};
 
     #[derive(Clone)]
     struct BufferWriter(Arc<Mutex<Vec<u8>>>);
@@ -164,5 +171,52 @@ mod tests {
         assert!(output.contains("203.0.113.7"), "{output}");
         assert!(!output.contains("Bearer"), "{output}");
         assert!(!output.contains("OPERATOR_KEY"), "{output}");
+    }
+
+    #[test]
+    fn repeated_throttled_attempts_emit_one_warn_and_debug_afterwards() {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(BufferWriter(Arc::clone(&buffer)))
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .finish();
+        let allowed = OperatorFailureOutcome {
+            decision: LimitDecision::allowed(),
+            newly_throttled: false,
+        };
+        let first_denied = OperatorFailureOutcome {
+            decision: LimitDecision::denied(42),
+            newly_throttled: true,
+        };
+        let repeat_denied = OperatorFailureOutcome {
+            decision: LimitDecision::denied(41),
+            newly_throttled: false,
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            log_operator_failure_outcome("203.0.113.7", "invalid_key", allowed);
+            log_operator_failure_outcome("203.0.113.7", "invalid_key", first_denied);
+            log_operator_failure_outcome("203.0.113.7", "invalid_key", repeat_denied);
+            log_operator_failure_outcome("203.0.113.7", "invalid_key", repeat_denied);
+        });
+        let output = String::from_utf8(
+            buffer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+        .expect("utf8 log");
+        assert_eq!(output.matches("operator authentication failed").count(), 1);
+        assert_eq!(
+            output.matches("operator authentication throttled").count(),
+            1
+        );
+        assert_eq!(
+            output.matches("rejected while already throttled").count(),
+            2
+        );
+        assert_eq!(output.matches("WARN").count(), 2, "{output}");
+        assert_eq!(output.matches("DEBUG").count(), 2, "{output}");
+        assert!(!output.contains("Bearer"), "{output}");
     }
 }

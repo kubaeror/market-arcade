@@ -750,6 +750,95 @@ async fn sse_permit_releases_on_real_client_disconnect() {
 }
 
 #[tokio::test]
+async fn lazy_pedigree_get_commit_is_not_cancelled_by_read_timeout() {
+    const REDLINE: &str = "skin-91a429af4a60_mw_normal";
+    let store = Arc::new(SlowStore::new(Duration::from_millis(200)));
+    let mut config = test_config(53);
+    config.hardening.request_timeout = Some(Duration::from_millis(30));
+    let state = bootstrap_with_store(config, store.clone())
+        .await
+        .expect("bootstrap pedigree slow store app");
+    let app = build_router(state.clone());
+    let collector = create_profile(&app, "Pedigree Slow", "casual").await;
+    let _ = select_profile(&app, &collector, false).await;
+    let instance_id = {
+        let mut world = state.world.lock().await;
+        let instance_id = world
+            .mint_instance(
+                &collector,
+                REDLINE,
+                300_000,
+                Some("mw".into()),
+                Some("normal".into()),
+                500,
+                "test",
+                None,
+                None,
+            )
+            .expect("eligible instance");
+        let market_state = world.market.ensure_state(REDLINE).expect("market state");
+        market_state.fvm_cents = 6_000;
+        market_state.fvm_tick_start_cents = 6_000;
+        instance_id
+    };
+    let saves_before = store.saves.load(Ordering::SeqCst);
+    let started = Instant::now();
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/items/{instance_id}/pedigree"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::OK,
+        "lazy pedigree activation must not be cancelled: {:?}",
+        response.json
+    );
+    assert!(
+        started.elapsed() >= Duration::from_millis(150),
+        "expected slow store save delay"
+    );
+    assert!(
+        store.saves.load(Ordering::SeqCst) > saves_before,
+        "lazy activation must persist"
+    );
+    assert_eq!(response.json["eligible"], true);
+    assert!(response.json["activated_at_ms"].is_number());
+    let stored = store.peek().await.expect("persisted pedigree snapshot");
+    let world = state.world.lock().await;
+    assert_eq!(stored.revision, world.revision);
+    let instance = world
+        .inventory
+        .instances
+        .get(&instance_id)
+        .expect("instance present");
+    assert!(instance.provenance.eligible);
+    assert!(instance.provenance.backfilled);
+    assert!(instance.provenance.activated_at_ms.is_some());
+    assert_eq!(
+        stored.state["inventory"]["instances"][&instance_id]["provenance"]["backfilled"],
+        json!(true)
+    );
+    drop(world);
+    // Second read is a pure read (no further store save) and keeps revision.
+    let saves_after = store.saves.load(Ordering::SeqCst);
+    let second = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/items/{instance_id}/pedigree"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::OK);
+    assert_eq!(second.json["revision"], response.json["revision"]);
+    assert_eq!(store.saves.load(Ordering::SeqCst), saves_after);
+}
+
+#[tokio::test]
 async fn reads_have_generous_separate_rate_limit_budget() {
     let (app, _state) = app_with_hardening(52, |hardening| {
         hardening.trust_proxy_headers = true;
