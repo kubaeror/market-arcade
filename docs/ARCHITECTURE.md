@@ -85,6 +85,48 @@ index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
 anchors and content-derived definitions.
 
+### Profile retirement and retention
+
+`World::retire_profile` runs one deterministic, idempotent cleanup path before
+marking the profile retired and bumping the revision:
+
+| Subsystem | Retirement policy |
+| --- | --- |
+| Market | Cancel all open orders, icebergs and ladders; refund cash/locked units. |
+| Exchange | Cancel every open offer where the profile is either side; Exchange offers hold no escrow (validated at settlement). |
+| Wanted Board | Cancel open ads posted by the profile and refund remaining Vault escrow. |
+| Quiet Desk | Cancel open deals and release private item/cash escrow; remove exposure and daily depth counters. Counterparty books/indications are platform-managed synthetic liquidity. |
+| Lot House | Cancel live profile-owned bundles/auctions, refund their highest bidder and return consigned items; refund the profile's active bids on other live lots, reset those lots' price state and remove its watches. |
+| Predictions | Remove all position rows; open/closed positions are settled at the current CPMM mark from pool cash then reserved house bankroll without price impact or fee. |
+| Credit | Accrue interest, repay from available Vault Balance, release all collateral back to the profile and close the loan; unpaid secured debt becomes bounded House bad debt. No liquidation/notification path targets a retired profile. |
+| Office / social | Remove office state/guestbook authorship, league membership, rival assignments and expire open rival challenges; clear watchlist alerts. Historical journal/ledger/notifications stay under the stable id. |
+| Escrow safety | Any residual Market/Vault escrow balance is refunded with an audit ledger entry; profile escrow ends at zero. |
+
+Retired profiles are retained by default so history and audit context remain
+available. `World::purge_retired_profiles(before_ms, limit)` (operator
+`POST /api/operator/profiles/purge`) removes quiesced retired profiles in
+deterministic oldest-first batches. Each candidate is re-cleaned and skipped
+if any open reference remains; purge removes the profile row and all
+per-profile state (owned inventory, progression, office/guestbook rows, credit
+account, trade journal, offline report, league/rival/Quiet records, profile
+ledger tail, idempotency cache entries and MIB signals) while active/current
+profiles are never touched. Retiring a profile whose active session is in
+deferred catch-up preserves the unprocessed game interval by rebasing the
+real-clock anchor backward before ending the session, so the next session
+processes exactly the remaining deferred ticks (once) plus later elapsed time;
+`catchup_progress` and active-session state are cleared.
+The default retention window is
+`DEFAULT_RETIRED_PROFILE_RETENTION_MS` = 30 days; operator requests may pass
+an explicit `before_ms`/`limit` (max 500) or explicit retired `profile_ids`
+(smoke cleanup). Bounded world histories (Global Tape, per-SKU recent trades
+and other profiles' ledger tail) remain by design. Active prediction markets
+whose self-referential subject (`profile_upper_half`) belonged to a purged
+profile keep their `params.profile_id` reference and resolve `NO` once the
+profile is absent from league tables, matching its post-retirement behavior;
+resolved/voided markets have the subject reference scrubbed. Operator retire
+uses `commit_mutation` and operator purge uses `commit_mutation_if` so failed
+snapshot saves roll back the trial and true no-ops skip persistence.
+
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention
 (5 000 entries), candles (500 tick candles per SKU), recent trades (100 per
@@ -356,7 +398,7 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   (`api_journey_core.rs`, `api_journey_inventory_items.rs`,
   `api_journey_venues.rs`, `api_journey_progression_world.rs`,
   `api_journey_special.rs`) exercise the complete flow from
-  bootstrap/profile/session through every system to operator retire/reset,
+  bootstrap/profile/session through every system to operator retire/purge/reset,
   structured 401/403/409 errors, Quiet privacy and non-negative balances.
   `api_docs_inventory.rs` enforces that every registered route has
   method/path/auth documentation in `docs/API.md`.

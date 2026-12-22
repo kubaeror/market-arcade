@@ -298,7 +298,8 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    - operator auth, no active session, disposable `Smoke-*` profile creation,
      session select (waiting for deferred catch-up if needed), operator
      voucher create + redeem, Market limit buy order + cancel, VAULT730
-     sticker purchase, session leave, and operator retire cleanup.
+     sticker purchase, session leave, operator retire cleanup and explicit
+     purge of the disposable smoke profile.
 
    Options: `SMOKE_READ_ONLY=1` runs only read-only checks (no operator key
    needed, no mutations); `SMOKE_HOST=market.local` sends a `Host` header when
@@ -313,10 +314,11 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
      OPERATOR_KEY="$OPERATOR_KEY" scripts/post-deploy-smoke.sh
    ```
 
-   The smoke creates one retired `Smoke-*` profile and one exhausted voucher
-   code in the world history by design; retire cleanup removes it from the
-   picker. If another profile has an active session the mutating smoke
-   refuses to run (use `SMOKE_READ_ONLY=1` or wait until the player leaves).
+   The smoke retires and then purges its disposable `Smoke-*` profile (no
+   retired smoke profile remains in world state on success); one exhausted
+   voucher code remains in world history by design. If another profile has an
+   active session the mutating smoke refuses to run (use `SMOKE_READ_ONLY=1`
+   or wait until the player leaves).
 
 3. **Manual/browser check:** open `http://market.local` in a browser with the
    hosts entry; confirm the profile picker loads, create a profile, Market
