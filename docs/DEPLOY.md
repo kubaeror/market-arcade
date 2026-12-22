@@ -56,6 +56,52 @@ reachable at `http://localhost:8080`, and `db` on loopback `127.0.0.1:5432`
 for `make dev-db`/`make dev-api`). Because `web` is bound on all interfaces
 in `compose.yaml`, do not deploy that file as-is on Coolify.
 
+## Single-writer enforcement and deployment order
+
+The API enforces **one writer process per PostgreSQL database** at runtime:
+
+- On startup with `DATABASE_URL`, the server acquires a session-level
+  PostgreSQL advisory lock with fixed key `VAULT730`
+  (`0x5641554C54373330`, i64 `6215342747066774320`) on a dedicated pooled
+  connection held for the process lifetime. PostgreSQL advisory locks are
+  database-scoped (not schema-scoped), so a separate schema/search_path still
+  contends while a separate database is isolated.
+- If another API server or CLI reset already holds the lock, startup fails
+  fast before migrations/world load with an actionable error starting
+  `another vault730-server instance already holds the PostgreSQL writer
+  advisory lock (key 6215342747066774320); only one API writer may run per
+  database — stop the other server or reset process and retry`. Stop the
+  duplicate/old writer; never run overlapping API instances.
+- In-memory mode (`ALLOW_MEMORY_STORE=1` without `DATABASE_URL`) has no
+  advisory lock and is single-process local dev/E2E only (`/api/ready`
+  reports `writer_lock: "not_applicable"`).
+- A 5 s keepalive and `/api/ready` verify the held connection and `pg_locks`
+  ownership (bounded probe). If the lock connection/session is lost,
+  `/api/ready` returns HTTP 503 with `writer_lock: "lost"` and
+  `reason: "writer_lock_lost"`, mutating calls return HTTP 503
+  `writer_lock_lost`, and tick/idle/catch-up workers stop advancing. Confirm
+  no other writer is running, then restart `api`; `/api/health` remains
+  liveness-only (HTTP 200 while the process serves). Do not run multiple API
+  replicas or expect read-only replicas to be writable (v1 has no leader
+  election/horizontal API scale-out).
+- **Split Coolify deploy order** (`vault730-db` → migrations → `vault730-api` →
+  `vault730-web`):
+  1. `vault730-db` is healthy.
+  2. Apply migrations with `vault730-server migrate` (SQLx's own migration
+     lock/transaction; it does not take the API writer lock), or let the API's
+     startup auto-migrate once the previous API is stopped.
+  3. Start/redeploy **exactly one** `vault730-api` instance. No horizontal
+     replicas, autoscaling or overlapping old/new API writers: if the new
+     process starts while the old one holds the lock it exits with the error
+     above. Stop the old API first, then start the replacement (brief
+     downtime in v1). Wait for `/api/ready` with `writer_lock: "ok"` (and
+     `ready: true`) before routing traffic.
+  4. Start/route `vault730-web` (`api:8080` upstream via Caddy alias).
+  The legacy `compose.coolify.yaml` stack follows the same `db` → `api` →
+  `web` order and single-writer rule. Merge note: the split resources come
+  from `chore/coolify-split` (PR #1); preserve this single-writer section and
+  deploy order when merging the split topology/runbook.
+
 ## Production environment variables
 
 Set these in Coolify's resource → Environment Variables UI (never commit
@@ -218,10 +264,13 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
 
    ```sh
    curl -fsS http://market.local/api/health | jq .
+   curl -fsS http://market.local/api/ready | jq .
    ```
 
    Expect `"status": "ok"`, `"database": "ok"`, `catalog_counts.base_items`
-   550, `skus` 4108, and `content_counts.quests` 271. If `database` is
+   550, `skus` 4108, and `content_counts.quests` 271. On `/api/ready` expect
+   `"ready": true`, `"persistence": "ok"` and `"writer_lock": "ok"` for
+   PostgreSQL (`"not_applicable"` in explicit memory mode). If `database` is
    `"unavailable"`, check `db` health/logs and `DATABASE_URL` /
    `POSTGRES_PASSWORD` consistency.
 
@@ -307,9 +356,12 @@ curl -fsS -X POST http://market.local/api/operator/world/reset \
 ```
 
 Back up first (`pg_dump`, below) if the previous world may ever be needed.
-CLI alternative for a stopped stack (never run the CLI reset while the `api`
-process is still running, because its in-memory world would later overwrite
-the reset snapshot):
+CLI alternative for a stopped stack: `reset` now acquires the same exclusive
+PostgreSQL writer advisory lock before migrations and the destructive
+clear/save. While a live `api` still holds the lock, reset fails clearly with
+the held-lock error and leaves the stored snapshot untouched; after `api`
+stops it acquires the lock, writes the fresh snapshot and releases the lock.
+Keeping the stop/reset/start sequence below is still recommended:
 
 ```sh
 docker compose -f compose.coolify.yaml stop api
@@ -402,7 +454,9 @@ image).
 3. In Coolify trigger **Deploy** / **Redeploy** on the compose resource so it
    builds the new `api` and `web` images and recreates containers. `pgdata`
    survives; `api` startup applies pending SQL migrations and hydrates older
-   snapshots via serde defaults.
+   snapshots via serde defaults. Ensure only one API writer starts at a time
+   (stop the old API before starting the replacement if necessary; a new API
+   started while the old one holds the writer lock exits fast by design).
 4. Watch `api` health, confirm `http://market.local/api/health` reflects the
    new version/counts, run `scripts/post-deploy-smoke.sh` (or read-only if a
    player is active), and check logs. A restart clears the active session and
@@ -503,7 +557,10 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | --- | --- |
 | `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
 | API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
-| `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; the API retries the startup connection up to 5 times (0.5s–4s backoff) before falling back to the in-memory store, so fix env and restart `api`. |
+| API container exits at startup: log says `already holds the PostgreSQL writer advisory lock` | Another `api` or `reset` process still writes to the same database. Check Coolify replicas/old API containers and `vault730-server` reset jobs, stop duplicates so exactly one API writer remains, then start/redeploy the API. Never run two API replicas horizontally. |
+| `/api/ready` returns 503 with `writer_lock: "lost"` / `reason: "writer_lock_lost"` | The dedicated advisory-lock connection/session was lost. Mutations return 503 `writer_lock_lost`. Confirm no other writer is running, restart `api`, and wait for `/api/ready` `writer_lock: "ok"`; do not keep serving writes from an unguarded process. |
+| CLI `reset` fails with the held writer advisory lock error | A live `api` still owns the world. Use the in-process operator reset endpoint while it runs, or stop `api` first and rerun CLI `reset`; the refused reset did not modify the stored snapshot. |
+| `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials. The API retries the startup connection up to 5 times (0.5s–4s backoff) and then exits non-zero (fail-closed, no silent memory fallback); fix env and restart `api`. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
 | SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
 | Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |

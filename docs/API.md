@@ -495,6 +495,7 @@ server-side.
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
+| 503 Service Unavailable | `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
 
 ## Health
 
@@ -528,10 +529,12 @@ versions/counts with the public config subset.
 
 Readiness probe for container orchestration and deploy gates. No auth.
 Returns **200 OK** only when the configured snapshot store/database is
-reachable and the most recent snapshot save has not failed; otherwise returns
-**503 Service Unavailable** with the same JSON shape and `ready: false`.
+reachable, the most recent snapshot save has not failed, and (in PostgreSQL
+mode) this process still holds its exclusive writer advisory lock; otherwise
+returns **503 Service Unavailable** with the same JSON shape and
+`ready: false`.
 
-**200 OK**
+**200 OK (PostgreSQL)**
 
 ```json
 {
@@ -540,7 +543,22 @@ reachable and the most recent snapshot save has not failed; otherwise returns
   "version": "0.1.0",
   "store": "postgres",
   "database": "ok",
-  "persistence": "ok"
+  "persistence": "ok",
+  "writer_lock": "ok"
+}
+```
+
+**200 OK (in-memory dev/E2E mode)**
+
+```json
+{
+  "status": "ready",
+  "ready": true,
+  "version": "0.1.0",
+  "store": "memory",
+  "database": "not_configured",
+  "persistence": "ok",
+  "writer_lock": "not_applicable"
 }
 ```
 
@@ -555,22 +573,38 @@ snapshot save failed)
   "store": "postgres",
   "database": "unavailable",
   "persistence": "failed",
-  "reason": "database_unavailable,persistence_failed"
+  "writer_lock": "lost",
+  "reason": "database_unavailable,persistence_failed,writer_lock_lost"
 }
 ```
 
 Fields: `store` is `"postgres"` or `"memory"`; `database` is `"ok"`,
 `"unavailable"` (configured PostgreSQL probe failed) or `"not_configured"`
 (explicit memory mode); `persistence` is `"ok"` or `"failed"` (the most
-recent snapshot save failed); `reason` is omitted when ready. After a failed
+recent snapshot save failed); `writer_lock` is `"ok"` (the dedicated
+PostgreSQL advisory-lock connection is healthy and still owns the lock),
+`"lost"` (the lock connection/probe failed or the lock is no longer owned), or
+`"not_applicable"` (in-memory single-process mode, no cross-process guard);
+`reason` is omitted when ready. Possible reasons are `database_unavailable`,
+`persistence_failed` and `writer_lock_lost` (comma-separated). After a failed
 save the `persistence: "failed"` marker clears only on the next successful
 store save (a committed mutation, tick/catch-up checkpoint, shutdown save or
 operator reset) — probing `/api/ready`, idempotent replays and no-op requests
 do not clear it. In a fully quiescent world (no active session/ticks and no
 writes) readiness can therefore stay 503 after database recovery until the
-next write; this is deliberate fail-closed behavior. Production
-startup is fail-closed: when `DATABASE_URL` is set, an unreachable database or
-migration error aborts startup instead of falling back to memory. The
+next write; this is deliberate fail-closed behavior. Losing the writer lock
+also makes `/api/ready` return `503` with `writer_lock: "lost"` (the probe
+re-checks `pg_locks` on the held connection within a 2 s bound) and makes
+mutating endpoints fail closed with HTTP `503` `writer_lock_lost` without
+changing the stored or in-memory world; `/api/health` remains liveness-only
+(HTTP 200 while serving). The server does not silently reacquire a lost lock —
+restart it after confirming no other API writer is running. Production startup
+is fail-closed: when `DATABASE_URL` is set, an unreachable database, a writer
+lock already held by another API/reset process (`WriterLockHeld`) or a
+migration error aborts startup instead of falling back to memory. With
+`DATABASE_URL` set, the API takes the fixed database-scoped advisory lock
+before migrations/world load and holds it until shutdown after the final
+snapshot save; operational details are in [`docs/DEPLOY.md`](DEPLOY.md). The
 in-memory store requires no `DATABASE_URL` **and** explicit
 `ALLOW_MEMORY_STORE=1` (local dev/E2E only).
 
