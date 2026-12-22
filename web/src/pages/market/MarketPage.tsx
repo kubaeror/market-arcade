@@ -54,7 +54,11 @@ export function MarketPage() {
   const facetsQuery = useMarketFacets()
 
   const watchlist = useWatchlist(true)
-  const toggleWatch = useToggleWatchlist()
+  const {
+    isPending: watchPending,
+    variables: watchVariables,
+    mutate: toggleWatch,
+  } = useToggleWatchlist()
   const watchedSet = useMemo(() => new Set(watchlist.data?.items ?? []), [watchlist.data?.items])
   const openOrders = useMyOrders('open', true)
 
@@ -65,25 +69,28 @@ export function MarketPage() {
     writeMarketSavedViews(savedViews)
   }, [savedViews])
 
-  const onToggleWatch = (sku: string, next: boolean) => {
-    if (toggleWatch.isPending) {
-      return
-    }
-    toggleWatch.mutate(
-      { sku, watched: next },
-      {
-        onSuccess: (data) => {
-          toast.success(
-            data.toggle?.watched ?? next
-              ? 'Added to your watchlist.'
-              : 'Removed from your watchlist.',
-            'Watchlist',
-          )
+  const onToggleWatch = useCallback(
+    (sku: string, next: boolean) => {
+      if (watchPending) {
+        return
+      }
+      toggleWatch(
+        { sku, watched: next },
+        {
+          onSuccess: (data) => {
+            toast.success(
+              data.toggle?.watched ?? next
+                ? 'Added to your watchlist.'
+                : 'Removed from your watchlist.',
+              'Watchlist',
+            )
+          },
+          onError: (error) => toast.error(errorMessage(error), 'Watchlist update failed'),
         },
-        onError: (error) => toast.error(errorMessage(error), 'Watchlist update failed'),
-      },
-    )
-  }
+      )
+    },
+    [toast, toggleWatch, watchPending],
+  )
 
   const categories = bootstrap.data?.categories ?? []
   const activeCount = activeMarketFilterCount(filters)
@@ -122,7 +129,7 @@ export function MarketPage() {
   const total = itemsQuery.data?.total ?? 0
   const totalPages = Math.max(1, itemsQuery.data?.total_pages ?? 1)
   const page = itemsQuery.data?.page ?? filters.page
-  const watchPendingSku = toggleWatch.isPending ? toggleWatch.variables?.sku : undefined
+  const watchPendingSku = watchPending ? watchVariables?.sku : undefined
 
   const filterPanel = (
     <FilterPanel

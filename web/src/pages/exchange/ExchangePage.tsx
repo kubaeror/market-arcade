@@ -1,24 +1,50 @@
-import { useCallback, useMemo, useState } from 'react'
+import { Suspense, useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Gavel, History, Inbox, ShieldAlert, Target, Vault } from 'lucide-react'
 
 import { isApiError } from '../../api/client'
 import type { ExchangeOffer } from '../../api/types'
+import type { HistoryPanelProps } from '../../components/exchange/HistoryPanel'
+import type { OfferInboxProps } from '../../components/exchange/OfferInbox'
+import type { ExchangeDraft, TradeBuilderProps } from '../../components/exchange/TradeBuilder'
+import type { LotHouseProps } from '../../components/lots/LotHouse'
+import type { QuietDeskProps } from '../../components/quiet/QuietDesk'
 import { useMe } from '../../hooks/queries'
 import { useExchangeOffers } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
 import { isIncomingOffer, isOfferOpen } from '../../lib/exchange'
 import { formatUsd } from '../../lib/format'
-import { OfferInbox } from '../../components/exchange/OfferInbox'
-import { TradeBuilder, type ExchangeDraft } from '../../components/exchange/TradeBuilder'
-import { WantedBoard } from '../../components/exchange/WantedBoard'
-import { HistoryPanel } from '../../components/exchange/HistoryPanel'
-import { QuietDesk } from '../../components/quiet/QuietDesk'
-import { LotHouse } from '../../components/lots/LotHouse'
+import { lazyNamed } from '../../lib/lazyNamed'
 import { Badge } from '../../components/ui/Badge'
 import { Tabs } from '../../components/ui/Tabs'
 import { FullScreenLoader } from '../../components/layout/AppShell'
+import { SectionSkeleton } from '../../components/layout/RouteSkeleton'
 import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
+
+const TradeBuilder = lazyNamed<TradeBuilderProps>(
+  () => import('../../components/exchange/TradeBuilder'),
+  'TradeBuilder',
+)
+const OfferInbox = lazyNamed<OfferInboxProps>(
+  () => import('../../components/exchange/OfferInbox'),
+  'OfferInbox',
+)
+const WantedBoard = lazyNamed<Record<string, never>>(
+  () => import('../../components/exchange/WantedBoard'),
+  'WantedBoard',
+)
+const QuietDesk = lazyNamed<QuietDeskProps>(
+  () => import('../../components/quiet/QuietDesk'),
+  'QuietDesk',
+)
+const LotHouse = lazyNamed<LotHouseProps>(
+  () => import('../../components/lots/LotHouse'),
+  'LotHouse',
+)
+const HistoryPanel = lazyNamed<HistoryPanelProps>(
+  () => import('../../components/exchange/HistoryPanel'),
+  'HistoryPanel',
+)
 
 type ExchangeTab = 'trade' | 'offers' | 'wanted' | 'quiet' | 'lots' | 'history'
 
@@ -189,33 +215,35 @@ export function ExchangePage() {
         aria-label={`${tab} panel`}
         className={cn('animate-fade-in', tab === 'trade' && 'min-h-[420px]')}
       >
-        {tab === 'trade' && (
-          <TradeBuilder
-            profileId={profileId}
-            vaultBalanceCents={me.balances.vault_cents}
-            draft={draft}
-            initialPartnerId={searchParams.get('partner') ?? undefined}
-            onDraftConsumed={consumeDraft}
-            onCreated={(offer) => {
-              const open = offer.status === 'pending' || offer.status === 'countered'
-              setInboxStart(open ? 'outgoing' : 'closed')
-              setTab('offers')
-            }}
-          />
-        )}
-        {tab === 'offers' && (
-          <OfferInbox profileId={profileId} onCounter={openCounter} initialBox={inboxStart} />
-        )}
-        {tab === 'wanted' && <WantedBoard />}
-        {tab === 'quiet' && <QuietDesk profileId={profileId} />}
-        {tab === 'lots' && (
-          <LotHouse
-            profileId={profileId}
-            vaultBalanceCents={me.balances.vault_cents}
-            initialTab={parseLotTab(searchParams.get('lot'))}
-          />
-        )}
-        {tab === 'history' && <HistoryPanel profileId={profileId} onOpenTab={setTab} />}
+        <Suspense fallback={<SectionSkeleton label={`Loading ${tab} section…`} />}>
+          {tab === 'trade' && (
+            <TradeBuilder
+              profileId={profileId}
+              vaultBalanceCents={me.balances.vault_cents}
+              draft={draft}
+              initialPartnerId={searchParams.get('partner') ?? undefined}
+              onDraftConsumed={consumeDraft}
+              onCreated={(offer) => {
+                const open = offer.status === 'pending' || offer.status === 'countered'
+                setInboxStart(open ? 'outgoing' : 'closed')
+                setTab('offers')
+              }}
+            />
+          )}
+          {tab === 'offers' && (
+            <OfferInbox profileId={profileId} onCounter={openCounter} initialBox={inboxStart} />
+          )}
+          {tab === 'wanted' && <WantedBoard />}
+          {tab === 'quiet' && <QuietDesk profileId={profileId} />}
+          {tab === 'lots' && (
+            <LotHouse
+              profileId={profileId}
+              vaultBalanceCents={me.balances.vault_cents}
+              initialTab={parseLotTab(searchParams.get('lot'))}
+            />
+          )}
+          {tab === 'history' && <HistoryPanel profileId={profileId} onOpenTab={setTab} />}
+        </Suspense>
       </div>
     </div>
   )

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { armoryApi, contactsApi, questsApi } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
+import { QUERY_STALE_MS } from '../api/queryConfig'
 
 export interface QuestQueryParams {
   group?: string
@@ -26,7 +27,7 @@ export function usePaths() {
   return useQuery({
     queryKey: queryKeys.paths,
     queryFn: questsApi.paths,
-    staleTime: 5_000,
+    staleTime: QUERY_STALE_MS.staticContent,
   })
 }
 
@@ -35,7 +36,7 @@ export function useJournal(enabled = true) {
     queryKey: queryKeys.journal,
     queryFn: questsApi.journal,
     enabled,
-    staleTime: 5_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 
@@ -44,7 +45,7 @@ export function useContactDetail(id: string | null) {
     queryKey: queryKeys.contact(id ?? ''),
     queryFn: () => contactsApi.detail(id ?? ''),
     enabled: Boolean(id),
-    staleTime: 4_000,
+    staleTime: QUERY_STALE_MS.staticContent,
   })
 }
 

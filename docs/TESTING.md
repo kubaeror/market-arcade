@@ -114,16 +114,20 @@ Baseline and budgets on 2026-12-22 (Node 26, Vite production build):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (85 chunks) | 1,902,844 B | 2,100,000 B | 529,089 B | 580,000 B |
-| Total CSS (1 file) | 149,665 B | 165,000 B | 20,212 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 539,814 B | 600,000 B | 158,976 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 539,814 B | 600,000 B | 158,976 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 149,665 B | 165,000 B | 20,212 B | 22,500 B |
+| Total JS (166 chunks) | 1,960,592 B | 2,100,000 B | 600,008 B | 650,000 B |
+| Total CSS (1 file) | 150,164 B | 165,000 B | 20,254 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 436,412 B | 600,000 B | 133,972 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 436,412 B | 600,000 B | 133,972 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 150,164 B | 165,000 B | 20,254 B | 22,500 B |
 
-Budgets carry roughly 10% headroom over the baseline. To update after an
-intentional size change: run the build and script, confirm the increase is
-expected/reviewed (e.g. a new dependency or route), then update `BUDGETS` in
-`web/scripts/check-bundle-size.mjs` and the table above in the same change.
+Budgets carry ~8–10% headroom over the baseline. Route/overlay code-splitting
+reduces the entry payload substantially (`543→436 kB` raw) while aggregate
+gzip rises ~13% because chunks compress independently; the total-JS gzip
+budget was raised deliberately to 650,000 B for that trade-off. To update
+after an intentional size change: run the build and script, confirm the
+increase is expected/reviewed (e.g. a new dependency or route), then update
+`BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table above in the
+same change.
 Chunk filenames are content-hashed, so the script identifies entries from
 `index.html` rather than hard-coding names.
 

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, ShieldCheck, ShoppingBasket } from 'lucide-react'
 
@@ -41,7 +42,12 @@ function shortWear(wear: string | null): string | null {
   return wear ? wear.toUpperCase() : null
 }
 
-export function MarketCard({ item, watched, watchPending, onToggleWatch }: MarketCardProps) {
+export const MarketCard = memo(function MarketCard({
+  item,
+  watched,
+  watchPending,
+  onToggleWatch,
+}: MarketCardProps) {
   const basket = useBasket()
   const toast = useToast()
   const price = priceLabel(item)
@@ -237,9 +243,14 @@ export function MarketCard({ item, watched, watchPending, onToggleWatch }: Marke
       </div>
     </article>
   )
-}
+})
 
-export function MarketListRow({ item, watched, watchPending, onToggleWatch }: MarketCardProps) {
+export const MarketListRow = memo(function MarketListRow({
+  item,
+  watched,
+  watchPending,
+  onToggleWatch,
+}: MarketCardProps) {
   const price = priceLabel(item)
   const variantLine = [shortWear(item.wear), editionLabel(item.edition), item.category_name]
     .filter(Boolean)
@@ -328,4 +339,4 @@ export function MarketListRow({ item, watched, watchPending, onToggleWatch }: Ma
       </div>
     </article>
   )
-}
+})

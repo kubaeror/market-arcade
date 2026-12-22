@@ -7,6 +7,7 @@ import {
   type NewsListParams,
 } from '../api/domainApi'
 import { queryKeys } from '../api/queryKeys'
+import { QUERY_STALE_MS } from '../api/queryConfig'
 import type { GazetteFirmReport } from '../api/types'
 
 export function useNewsList(params: NewsListParams = {}, enabled = true) {
@@ -24,7 +25,7 @@ export function useNewsDetail(id: string | null) {
     queryKey: queryKeys.newsDetail(id ?? ''),
     queryFn: () => newsApi.detail(id ?? ''),
     enabled: Boolean(id),
-    staleTime: 5_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 
@@ -43,7 +44,7 @@ export function useGazetteList() {
   return useQuery({
     queryKey: queryKeys.gazette,
     queryFn: newsApi.gazetteList,
-    staleTime: 10_000,
+    staleTime: QUERY_STALE_MS.staticContent,
   })
 }
 
@@ -52,7 +53,7 @@ export function useGazetteIssue(issue: number | null, enabled = true) {
     queryKey: queryKeys.gazetteDetail(issue ?? 0),
     queryFn: () => newsApi.gazetteIssue(issue ?? 0),
     enabled: Boolean(issue) && enabled,
-    staleTime: 10_000,
+    staleTime: QUERY_STALE_MS.staticContent,
   })
 }
 
@@ -78,7 +79,7 @@ export function useConsensusAll(enabled = true) {
     queryKey: queryKeys.consensusAll,
     queryFn: fetchAllConsensus,
     enabled,
-    staleTime: 15_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 
@@ -86,7 +87,7 @@ export function useSentiment() {
   return useQuery({
     queryKey: queryKeys.sentiment,
     queryFn: analystApi.sentiment,
-    staleTime: 15_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 
@@ -103,7 +104,7 @@ export function useFirmReports(limitIssues = 4) {
     queries: issues.map((issue) => ({
       queryKey: queryKeys.gazetteDetail(issue),
       queryFn: () => newsApi.gazetteIssue(issue),
-      staleTime: 30_000,
+      staleTime: QUERY_STALE_MS.staticContent,
     })),
   })
   const reports: FirmReportRow[] = []
