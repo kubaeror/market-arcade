@@ -54,8 +54,9 @@ impl World {
                     .collect()
             };
         for instance in owned_instances {
-            total = total
-                .saturating_add(crate::vault::pricing::instance_value_cents(self, instance).max(1));
+            total = total.saturating_add(
+                crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
+            );
         }
         let owned_stacks: Vec<&crate::inventory::ItemStack> =
             if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {

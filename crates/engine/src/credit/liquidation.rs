@@ -82,7 +82,7 @@ impl World {
         if instance.owner_id != actor_id {
             return 0;
         }
-        let fvm = crate::vault::pricing::instance_value_cents(self, &instance).max(1);
+        let fvm = crate::vault::pricing::instance_cashout_value_cents(self, &instance).max(1);
         let price = self.liquidation_price_cents(&instance.sku, fvm);
         let old_owner = instance.owner_id.clone();
         if let Some(stored) = self.inventory.instances.get_mut(instance_id) {

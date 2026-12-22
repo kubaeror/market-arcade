@@ -6,7 +6,9 @@
 mod common;
 
 use domain::enums::{Difficulty, LockKind};
-use engine::items::stickers::sticker_uplift_cents;
+use engine::items::stickers::{
+    sticker_cashout_uplift_cents, sticker_tier_rate_bps, sticker_uplift_cents,
+};
 use engine::items::{StickerCraftRequest, StickerLineRequest};
 use engine::world::World;
 
@@ -278,19 +280,16 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
 }
 
 #[test]
-fn uplift_heuristic_is_bounded_and_combo_bonus_applies() {
+fn uplift_uses_slot_weights_tier_rate_and_strict_cost_caps() {
     let (mut world, profile) = setup();
     let skin_id = mint_skin(&mut world, &profile);
     world
-        .mint_stack(&profile, STICKER_A, 8, 264, "test", None, None)
+        .mint_stack(&profile, STICKER_A, 8, 8_000, "test", None, None)
         .expect("stack");
-    let instance = world
-        .inventory
-        .instances
-        .get(&skin_id)
-        .expect("skin")
-        .clone();
     let base_ref = 1_000_000;
+    let sticker_ref = world.sku_fvm_cents(STICKER_A).max(1);
+    let tier_rate = sticker_tier_rate_bps(&world, STICKER_A);
+    assert!((2_500..=9_000).contains(&tier_rate));
     let single = StickerCraftRequest {
         stickers: vec![StickerLineRequest {
             sku: STICKER_A.into(),
@@ -307,7 +306,12 @@ fn uplift_heuristic_is_bounded_and_combo_bonus_applies() {
         .expect("skin")
         .clone();
     let one_uplift = sticker_uplift_cents(&world, &after_one, base_ref);
-    assert!(one_uplift > 0);
+    let expected_one = engine::valuation::mul_div_sat(sticker_ref, tier_rate, 10_000);
+    assert_eq!(one_uplift, expected_one);
+    assert!(one_uplift * 10 <= sticker_ref * 9);
+    let one_cashout = sticker_cashout_uplift_cents(&world, &after_one, base_ref);
+    let one_basis: i64 = after_one.stickers.iter().map(|s| s.cost_basis_cents).sum();
+    assert!(one_cashout <= engine::valuation::mul_div_sat(one_basis, 9_000, 10_000));
     let four = StickerCraftRequest {
         stickers: vec![StickerLineRequest {
             sku: STICKER_A.into(),
@@ -324,28 +328,20 @@ fn uplift_heuristic_is_bounded_and_combo_bonus_applies() {
         .expect("skin")
         .clone();
     let four_uplift = sticker_uplift_cents(&world, &after_four, base_ref);
-    let cfg = &world.rules.crafting.stickers;
-    let cap = engine::valuation::mul_div_sat(
-        base_ref,
-        i64::try_from(cfg.uplift_cap_bps).expect("cap"),
-        10_000,
-    );
     assert!(four_uplift > one_uplift);
-    assert!(four_uplift <= cap);
-    // Explicit combo check: 4 identical stickers add the configured combo bonus.
-    let sticker_ref = world.sku_fvm_cents(STICKER_A).max(1);
-    let sum = sticker_ref * 4;
-    let expected_no_combo = engine::valuation::mul_div_sat(
-        sum,
-        i64::try_from(cfg.apply_rate_bps).expect("rate"),
-        10_000,
-    );
-    let expected_combo = expected_no_combo
-        + engine::valuation::mul_div_sat(
-            sum,
-            i64::try_from(cfg.combo_bonus_bps).expect("combo"),
-            10_000,
-        );
-    assert_eq!(four_uplift, expected_combo.min(cap));
-    let _ = instance;
+    // Four identical stickers: weighted sum (100/85/70/55%) * tier + 10% set
+    // bonus, capped strictly at 90% of the sticker reference sum.
+    let per_sticker = engine::valuation::mul_div_sat(sticker_ref, tier_rate, 10_000);
+    let weighted: i64 = [10_000_i64, 8_500, 7_000, 5_500]
+        .iter()
+        .map(|weight| engine::valuation::mul_div_sat(per_sticker, *weight, 10_000))
+        .sum();
+    let bonus = engine::valuation::mul_div_sat(sticker_ref * 4, 1_000, 10_000);
+    let cap = engine::valuation::mul_div_sat(sticker_ref * 4, 9_000, 10_000);
+    assert_eq!(four_uplift, (weighted + bonus).min(cap));
+    assert!(four_uplift * 10 <= sticker_ref * 4 * 9);
+    let four_cashout = sticker_cashout_uplift_cents(&world, &after_four, base_ref);
+    let four_basis: i64 = after_four.stickers.iter().map(|s| s.cost_basis_cents).sum();
+    assert!(four_cashout <= engine::valuation::mul_div_sat(four_basis, 9_000, 10_000));
+    assert!(four_cashout <= four_uplift);
 }

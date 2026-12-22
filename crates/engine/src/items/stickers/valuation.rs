@@ -1,7 +1,6 @@
 //! Sticker display previews and deterministic collector uplift valuation.
 
 use crate::inventory::{AppliedSticker, ItemInstance};
-use crate::valuation::mul_div_sat;
 
 use super::types::StickerPreview;
 
@@ -48,50 +47,103 @@ pub fn sticker_previews_for_instance(
     previews
 }
 
-/// Inputs for the pure sticker collector uplift calculation.
+/// Slot weights in bps applied to a sticker's reference value by slot order
+/// (best slot first). Four identical elite stickers sum to 310% before the
+/// tier rate, and the final uplift is always capped below sticker cost.
+pub const SLOT_WEIGHTS_BPS: [i64; 4] = [10_000, 8_500, 7_000, 5_500];
+/// Maximum display uplift as a fraction of the stickers' current reference sum
+/// (90%, strictly below replacement cost after fees/spread).
+pub const DISPLAY_UPLIFT_CAP_BPS: i64 = 9_000;
+/// Maximum cash-out/collateral sticker uplift as a fraction of actual sticker
+/// cost basis (90%), preventing buy-apply-buyback/credit loops.
+pub const CASHOUT_UPLIFT_CAP_BPS: i64 = 9_000;
+/// Four identical stickers filling all slots add 10% of the sticker sum before
+/// the hard display cap.
+pub const FULL_SET_BONUS_BPS: i64 = 1_000;
+
+/// Authored tier rate (bps) for one sticker reference value.
 ///
-/// `sticker_sum_cents` is the sum of per-sticker reference values; the combo
-/// bonus applies when all `sticker_count` stickers share one SKU and fill at
-/// least the configured slot count. The result is capped by
-/// `uplift_cap_bps` of `base_reference_cents`.
-pub(super) struct UpliftInput {
-    pub sticker_sum_cents: i64,
-    pub sticker_count: usize,
-    pub all_same: bool,
-    pub max_slots: u8,
-    pub apply_rate_bps: u64,
-    pub combo_bonus_bps: u64,
-    pub uplift_cap_bps: u64,
-    pub base_reference_cents: i64,
-}
-
-/// Pure collector uplift calculation for a sticker set.
+/// Elite foil/holo/gold finishes receive 75–90%; ordinary stickers receive
+/// 25–50% based on rarity tier. Unknown SKUs get the conservative bottom rate.
 #[must_use]
-pub(super) fn sticker_uplift_from_values(input: &UpliftInput) -> i64 {
-    let apply_rate = i64::try_from(input.apply_rate_bps)
-        .unwrap_or(3_000)
-        .clamp(0, 9_999);
-    let mut uplift = mul_div_sat(input.sticker_sum_cents, apply_rate, 10_000);
-    let slots = input.max_slots;
-    if input.all_same && input.sticker_count >= usize::from(slots.max(1)) && input.sticker_count > 0
-    {
-        let combo = i64::try_from(input.combo_bonus_bps)
-            .unwrap_or(1_000)
-            .clamp(0, 5_000);
-        uplift = uplift.saturating_add(mul_div_sat(input.sticker_sum_cents, combo, 10_000));
+pub fn sticker_tier_rate_bps(world: &crate::world::World, sticker_sku: &str) -> i64 {
+    let name = world
+        .catalog
+        .sku(sticker_sku)
+        .and_then(|meta| world.catalog.base(&meta.base_id))
+        .map(|base| (base.name.to_ascii_lowercase(), base.rarity.clone()));
+    let Some((name, rarity)) = name else {
+        return 2_500;
+    };
+    if name.contains("(holo") || name.contains("(foil") || name.contains("(gold") {
+        return 9_000;
     }
-    let cap_bps = i64::try_from(input.uplift_cap_bps)
-        .unwrap_or(5_000)
-        .clamp(0, 9_999);
-    let cap_cents = mul_div_sat(input.base_reference_cents.max(1), cap_bps, 10_000).max(1);
-    uplift.clamp(0, cap_cents)
+    if name.contains("(glitter") || name.contains("(lenticular") || name.contains("(ruby") {
+        return 7_500;
+    }
+    match domain::catalog::rarity_tier(&rarity) {
+        Some(tier) if tier >= 5 => 5_000,
+        Some(tier) if tier >= 4 => 4_000,
+        Some(tier) if tier >= 3 => 3_000,
+        _ => 2_500,
+    }
 }
 
-/// Deterministic collector uplift in cents for the stickers currently on an
-/// instance: `Σ(sticker reference × apply_rate) + combo bonus`, capped by
-/// `uplift_cap_bps` of the base skin reference (no free loops).
+/// Deterministic display uplift for one instance's applied stickers.
+///
+/// Formula: `sum(v_i * tier_rate_i * slot_weight_i / 1e8) + full_set_bonus`
+/// capped at 90% of `sum(v_i)`. `v_i` is the sticker's current reference FVM.
 #[must_use]
 pub fn sticker_uplift_cents(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+    _base_reference_cents: i64,
+) -> i64 {
+    if instance.stickers.is_empty() {
+        return 0;
+    }
+    let mut stickers: Vec<&AppliedSticker> = instance.stickers.iter().collect();
+    stickers.sort_by_key(|sticker| sticker.slot);
+    let cfg_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
+    let mut sticker_sum = 0_i64;
+    let mut raw = 0_i64;
+    let first_sku = stickers.first().map(|sticker| sticker.sticker_sku.as_str());
+    let mut all_same = true;
+    for (index, sticker) in stickers.iter().enumerate() {
+        let value = world.sku_fvm_cents(&sticker.sticker_sku).max(1);
+        sticker_sum = sticker_sum.saturating_add(value);
+        if Some(sticker.sticker_sku.as_str()) != first_sku {
+            all_same = false;
+        }
+        if index >= cfg_slots {
+            continue;
+        }
+        let slot_weight = SLOT_WEIGHTS_BPS
+            .get(index)
+            .copied()
+            .unwrap_or(SLOT_WEIGHTS_BPS[3]);
+        let rate = sticker_tier_rate_bps(world, &sticker.sticker_sku).clamp(2_500, 9_000);
+        let weighted = crate::valuation::mul_div_sat(value, rate, 10_000);
+        let slot_part = crate::valuation::mul_div_sat(weighted, slot_weight, 10_000);
+        raw = raw.saturating_add(slot_part);
+    }
+    let count = stickers.len().min(cfg_slots);
+    if all_same && count >= cfg_slots && count > 0 {
+        raw = raw.saturating_add(crate::valuation::mul_div_sat(
+            sticker_sum,
+            FULL_SET_BONUS_BPS,
+            10_000,
+        ));
+    }
+    let cap = crate::valuation::mul_div_sat(sticker_sum, DISPLAY_UPLIFT_CAP_BPS, 10_000);
+    raw.clamp(0, cap)
+}
+
+/// Cash-out / collateral uplift: capped at the sticker cost basis actually
+/// paid, so self-applied stickers cannot create riskless buyback or credit
+/// loops. Seeded/applied stickers with no recorded cost basis contribute zero.
+#[must_use]
+pub fn sticker_cashout_uplift_cents(
     world: &crate::world::World,
     instance: &ItemInstance,
     base_reference_cents: i64,
@@ -99,81 +151,24 @@ pub fn sticker_uplift_cents(
     if instance.stickers.is_empty() {
         return 0;
     }
-    let cfg = &world.rules.crafting.stickers;
-    let mut sticker_sum = 0i64;
-    for sticker in &instance.stickers {
-        sticker_sum = sticker_sum.saturating_add(world.sku_fvm_cents(&sticker.sticker_sku).max(1));
-    }
-    let first = instance.stickers.first().map(|s| s.sticker_sku.as_str());
-    let all_same = first.is_some()
-        && instance
-            .stickers
-            .iter()
-            .all(|sticker| Some(sticker.sticker_sku.as_str()) == first);
-    sticker_uplift_from_values(&UpliftInput {
-        sticker_sum_cents: sticker_sum,
-        sticker_count: instance.stickers.len(),
-        all_same,
-        max_slots: cfg.max_slots,
-        apply_rate_bps: cfg.apply_rate_bps,
-        combo_bonus_bps: cfg.combo_bonus_bps,
-        uplift_cap_bps: cfg.uplift_cap_bps,
-        base_reference_cents,
-    })
+    let display = sticker_uplift_cents(world, instance, base_reference_cents);
+    let basis: i64 = instance
+        .stickers
+        .iter()
+        .map(|sticker| sticker.cost_basis_cents.max(0))
+        .fold(0_i64, i64::saturating_add);
+    let cap = crate::valuation::mul_div_sat(basis, CASHOUT_UPLIFT_CAP_BPS, 10_000);
+    display.min(cap)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{UpliftInput, sticker_uplift_from_values};
-
-    fn input(
-        sticker_sum_cents: i64,
-        sticker_count: usize,
-        all_same: bool,
-        base_reference_cents: i64,
-    ) -> UpliftInput {
-        UpliftInput {
-            sticker_sum_cents,
-            sticker_count,
-            all_same,
-            max_slots: 4,
-            apply_rate_bps: 3_000,
-            combo_bonus_bps: 1_000,
-            uplift_cap_bps: 5_000,
-            base_reference_cents,
-        }
-    }
+    use super::{CASHOUT_UPLIFT_CAP_BPS, DISPLAY_UPLIFT_CAP_BPS, SLOT_WEIGHTS_BPS};
 
     #[test]
-    fn uplift_applies_rate_combo_cap_and_template_fallbacks() {
-        // Single sticker: 12_000 * 3_000 / 10_000 = 3_600, below the 50% cap.
-        assert_eq!(
-            sticker_uplift_from_values(&input(12_000, 1, true, 1_000_000)),
-            3_600
-        );
-        // Four identical stickers add the 10% combo bonus: 48_000 * 40%.
-        assert_eq!(
-            sticker_uplift_from_values(&input(48_000, 4, true, 1_000_000)),
-            19_200
-        );
-        // Mixed stickers skip the combo bonus even when all slots are filled.
-        assert_eq!(
-            sticker_uplift_from_values(&input(48_000, 4, false, 1_000_000)),
-            14_400
-        );
-        // Cap clamps at 5_000 bps of the base reference (10_000 cents).
-        assert_eq!(
-            sticker_uplift_from_values(&input(48_000, 4, true, 20_000)),
-            10_000
-        );
-        // Out-of-range configured inputs use the documented fallbacks/clamps.
-        let mut high_rate = input(12_000, 1, true, 1_000_000);
-        high_rate.apply_rate_bps = 12_345;
-        assert_eq!(sticker_uplift_from_values(&high_rate), 11_999);
-        let mut high_cap = input(12_000, 1, true, 1_000_000);
-        high_cap.uplift_cap_bps = 12_345;
-        assert_eq!(sticker_uplift_from_values(&high_cap), 3_600);
-        // Zero base reference is floored to 1, cap floor is 1 cent.
-        assert_eq!(sticker_uplift_from_values(&input(12_000, 1, true, 0)), 1);
+    fn slot_and_cashout_caps_stay_strictly_below_sticker_cost() {
+        assert_eq!(SLOT_WEIGHTS_BPS.iter().sum::<i64>(), 31_000);
+        assert!(DISPLAY_UPLIFT_CAP_BPS < 10_000);
+        assert!(CASHOUT_UPLIFT_CAP_BPS < 10_000);
     }
 }

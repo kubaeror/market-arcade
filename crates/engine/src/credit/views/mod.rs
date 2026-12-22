@@ -210,7 +210,8 @@ impl World {
             if let Some(instance) = self.inventory.instances.get(id)
                 && instance.owner_id == actor_id
             {
-                let value = crate::vault::pricing::instance_value_cents(self, instance).max(1);
+                let value =
+                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
                 let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, value);
                 market = market.saturating_add(value);
                 collateral = collateral.saturating_add(coll);
@@ -387,7 +388,8 @@ impl World {
                 if let Some(instance) = self.inventory.instances.get(id)
                     && instance.owner_id == actor_id
                 {
-                    let value = crate::vault::pricing::instance_value_cents(self, instance).max(1);
+                    let value =
+                        crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
                     let (coll, haircut) =
                         self.credit_collateral_value_for_sku(&instance.sku, value);
                     collateral.push(CreditCollateralItemView {

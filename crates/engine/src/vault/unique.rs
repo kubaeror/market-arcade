@@ -6,7 +6,7 @@ use domain::content::config::CraftingConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::inventory::ItemInstance;
-use crate::items::stickers::sticker_uplift_cents;
+use crate::items::stickers::{sticker_cashout_uplift_cents, sticker_uplift_cents};
 use crate::valuation::mul_div_sat;
 use crate::vault::pricing::round_bps;
 
@@ -132,35 +132,58 @@ pub fn pattern_premium_bps(tier: Option<&str>, cfg: &CraftingConfig) -> i64 {
     }
 }
 
-/// Full premium breakdown for a unique instance and a base price.
-#[must_use]
-pub fn unique_premiums(
+fn premiums_from_sticker_cents(
     world: &crate::world::World,
     instance: &ItemInstance,
     base_reference_cents: i64,
+    sticker_cents: i64,
 ) -> UniquePremiums {
     let crafting = &world.rules.crafting;
     let float_bps = float_premium_bps(instance.float_micro, crafting);
     let pattern_bps = pattern_premium_bps(instance.pattern_tier.as_deref(), crafting);
-    let sticker_cents = sticker_uplift_cents(world, instance, base_reference_cents);
     let sticker_bps = if base_reference_cents > 0 {
         mul_div_sat(sticker_cents, 10_000, base_reference_cents)
     } else {
         0
     };
     let attr_cap = i64::try_from(crafting.unique_pricing.total_premium_cap_bps).unwrap_or(8_000);
-    let attr_total = float_bps
-        .saturating_add(pattern_bps)
-        .saturating_add(sticker_bps)
-        .clamp(0, attr_cap);
+    // The base-reference cap bounds float/pattern traits only. Sticker craft
+    // value is capped separately against sticker value/cost basis so elite
+    // crafts are not artificially flattened to a cheap skin's base price.
+    let core_bps = float_bps.saturating_add(pattern_bps).clamp(0, attr_cap);
     let provenance_bps = world.provenance_premium_bps(&instance.id);
     UniquePremiums {
         float_bps,
         pattern_bps,
         sticker_bps,
         provenance_bps,
-        total_bps: attr_total.saturating_add(provenance_bps),
+        total_bps: core_bps
+            .saturating_add(sticker_bps.max(0))
+            .saturating_add(provenance_bps),
     }
+}
+
+/// Full display premium breakdown for a unique instance and a base price.
+#[must_use]
+pub fn unique_premiums(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+    base_reference_cents: i64,
+) -> UniquePremiums {
+    let sticker_cents = sticker_uplift_cents(world, instance, base_reference_cents);
+    premiums_from_sticker_cents(world, instance, base_reference_cents, sticker_cents)
+}
+
+/// Cash-out/collateral premium breakdown: sticker uplift is capped by the
+/// actual sticker cost basis (90%), closing self-applied sticker loops.
+#[must_use]
+pub fn unique_premiums_cashout(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+    base_reference_cents: i64,
+) -> UniquePremiums {
+    let sticker_cents = sticker_cashout_uplift_cents(world, instance, base_reference_cents);
+    premiums_from_sticker_cents(world, instance, base_reference_cents, sticker_cents)
 }
 
 /// Applies a bps premium to a base price (round half-up, min 1).
@@ -170,12 +193,23 @@ pub fn apply_premium(base_cents: i64, premium_bps: i64) -> i64 {
     round_bps(base_cents.max(1), scale).max(1)
 }
 
-/// Fair market value of one instance (float/pattern/sticker premiums applied
-/// to the canonical FVM; provenance is reflected through the SKU FVM hook).
+/// Fair market display value of one instance (capped sticker collector value
+/// included on top of the canonical SKU FVM).
 #[must_use]
 pub fn instance_value_cents(world: &crate::world::World, instance: &ItemInstance) -> i64 {
     let base = world.sku_fvm_cents(&instance.sku).max(1);
     let premiums = unique_premiums(world, instance, base);
+    let attr = premiums.total_bps.saturating_sub(premiums.provenance_bps);
+    apply_premium(base, attr)
+}
+
+/// Conservative cash-out/collateral value: sticker uplift is capped at 90% of
+/// the recorded sticker cost basis, so applying stickers cannot create
+/// riskless buyback, collateral or liquidation loops.
+#[must_use]
+pub fn instance_cashout_value_cents(world: &crate::world::World, instance: &ItemInstance) -> i64 {
+    let base = world.sku_fvm_cents(&instance.sku).max(1);
+    let premiums = unique_premiums_cashout(world, instance, base);
     let attr = premiums.total_bps.saturating_sub(premiums.provenance_bps);
     apply_premium(base, attr)
 }

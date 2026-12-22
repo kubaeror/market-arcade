@@ -389,7 +389,9 @@ impl World {
             let fvm_sum: i64 = unique_ids
                 .iter()
                 .filter_map(|id| self.inventory.instances.get(id))
-                .map(|instance| crate::vault::pricing::instance_value_cents(self, instance).max(1))
+                .map(|instance| {
+                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1)
+                })
                 .fold(0, i64::saturating_add);
             let start = mul_div_sat(fvm_sum, 5_000, 10_000).max(1);
             let buy_now = mul_div_sat(fvm_sum, 8_000, 10_000).max(start);

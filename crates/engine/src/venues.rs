@@ -10,7 +10,7 @@ use domain::enums::{ContactId, Wallet};
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::vault::state::HOUSE_TRADE_DESK_ACTOR;
-use crate::vault::{instance_value_cents, stack_unit_value_cents};
+use crate::vault::{instance_cashout_value_cents, stack_unit_value_cents};
 
 /// Partner id of the VAULT730 Trade Desk.
 pub const TRADE_DESK_PARTNER_ID: &str = "trade_desk";
@@ -473,7 +473,7 @@ impl crate::world::World {
         if let Some(id) = instance_id
             && let Some(instance) = self.inventory.instances.get(id)
         {
-            return instance_value_cents(self, instance).max(1);
+            return instance_cashout_value_cents(self, instance).max(1);
         }
         stack_unit_value_cents(self, sku).max(1)
     }
@@ -485,7 +485,7 @@ impl crate::world::World {
         let mut total = 0i64;
         for id in instance_ids {
             if let Some(instance) = self.inventory.instances.get(id) {
-                total = total.saturating_add(instance_value_cents(self, instance).max(1));
+                total = total.saturating_add(instance_cashout_value_cents(self, instance).max(1));
             }
         }
         for line in stacks {

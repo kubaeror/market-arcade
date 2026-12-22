@@ -17,4 +17,7 @@ pub use types::{
     StickerCraftPreview, StickerCraftRequest, StickerCraftResult, StickerLineRequest,
     StickerPlanItem, StickerPreview,
 };
-pub use valuation::{sticker_preview_for, sticker_previews_for_instance, sticker_uplift_cents};
+pub use valuation::{
+    sticker_cashout_uplift_cents, sticker_preview_for, sticker_previews_for_instance,
+    sticker_tier_rate_bps, sticker_uplift_cents,
+};

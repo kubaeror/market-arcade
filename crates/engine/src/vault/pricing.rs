@@ -450,6 +450,7 @@ pub fn instance_quote(
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     let base_sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
     let premiums = unique_premiums(world, instance, base_sale);
+    let cashout_premiums = unique_premiums_cashout(world, instance, base_sale);
     let sale_cents = apply_premium(base_sale, premiums.total_bps);
     let guard_cap = buyback_guard_cap(
         sale_cents,
@@ -461,7 +462,7 @@ pub fn instance_quote(
     if !meta_stackable && base.buyback_cents.is_some() && guard_cap >= min_buyback {
         // Base buyback already includes state/reserve multipliers; scale by the
         // unique attribute premium, then enforce the hard guard.
-        let attr_only = premiums.total_bps;
+        let attr_only = cashout_premiums.total_bps;
         let premium_base = apply_premium(base.normal_buyback_cents.unwrap_or(1).max(1), attr_only);
         let tier = base.tier_multiplier_bps;
         let reserve = base.reserve_multiplier_bps;

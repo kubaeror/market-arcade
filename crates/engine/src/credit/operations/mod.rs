@@ -102,7 +102,7 @@ impl World {
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
                 });
             }
-            let fvm = crate::vault::pricing::instance_value_cents(self, instance).max(1);
+            let fvm = crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
             let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, fvm);
             value = value.saturating_add(coll);
         }
@@ -145,7 +145,7 @@ impl World {
             let _ = actor_id;
             if let Some(instance) = self.inventory.instances.get(id) {
                 value = value.saturating_add(
-                    crate::vault::pricing::instance_value_cents(self, instance).max(1),
+                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
                 );
             }
         }
@@ -180,7 +180,8 @@ impl World {
                 )));
             }
             if let Some(instance) = self.inventory.instances.get(id) {
-                let fvm = crate::vault::pricing::instance_value_cents(self, instance).max(1);
+                let fvm =
+                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
                 let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, fvm);
                 value = value.saturating_add(coll);
             }
@@ -229,7 +230,7 @@ impl World {
         for id in instance_ids {
             if let Some(instance) = self.inventory.instances.get(id) {
                 value = value.saturating_add(
-                    crate::vault::pricing::instance_value_cents(self, instance).max(1),
+                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
                 );
             }
         }
