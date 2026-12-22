@@ -289,7 +289,7 @@ impl crate::world::World {
     }
 
     /// Returns escrowed items to the lot owner (cancel/unsold).
-    pub(super) fn return_lot_items(&mut self, lot: &Lot, now_ms: i64) {
+    pub(crate) fn return_lot_items(&mut self, lot: &Lot, now_ms: i64) {
         let marker = format!("lot:{}", lot.id);
         let mut stack_lots = Vec::new();
         for item in &lot.items {

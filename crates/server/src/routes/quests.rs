@@ -228,15 +228,15 @@ async fn accept_quest(
 ) -> Result<Json<RevisionEnvelope<QuestView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .accept_quest(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .accept_quest(&owner, &id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "quest_accepted");
@@ -255,15 +255,15 @@ async fn claim_quest(
 ) -> Result<Json<RevisionEnvelope<ClaimOutcome>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .claim_quest(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .claim_quest(&owner, &id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "quest_claimed");
@@ -287,15 +287,15 @@ async fn choose_quest(
         .ok_or_else(|| ApiError::bad_request("invalid_choice", "choice id is required"))?;
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .choose_quest(&owner, &id, &choice, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .choose_quest(&owner, &id, &choice, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "quest_choice");
@@ -314,15 +314,15 @@ async fn decline_quest(
 ) -> Result<Json<RevisionEnvelope<QuestView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .decline_quest(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .decline_quest(&owner, &id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "quest_declined");
@@ -342,22 +342,18 @@ async fn track_quest(
 ) -> Result<Json<RevisionEnvelope<TrackResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let tracked_flag = request.tracked.unwrap_or(true);
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let tracked = world
-            .track_quest(&owner, &id, tracked_flag)
-            .map_err(ApiError::from)?;
-        (
-            TrackResult {
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let tracked = world
+                .track_quest(&owner, &id, tracked_flag)
+                .map_err(ApiError::from)?;
+            Ok(TrackResult {
                 quest_id: id.clone(),
                 tracked,
-            },
-            world.revision,
-            world.world_time_ms,
-        )
-    };
-    state.persist_world().await?;
+            })
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "quest_tracked");
@@ -401,15 +397,15 @@ async fn declare_path(
         .ok_or_else(|| ApiError::bad_request("invalid_path", "path id is required"))?;
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .declare_path(&owner, &path_id, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .declare_path(&owner, &path_id, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "path_declared");

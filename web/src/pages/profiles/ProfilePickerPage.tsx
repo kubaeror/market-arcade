@@ -23,9 +23,9 @@ import {
   readOnboardingDone,
   readPendingPath,
   setOfflineReportPending,
-  writeOperatorKey,
   writePendingPath,
 } from '../../lib/storage'
+import { setOperatorKey } from '../../lib/operatorKey'
 import {
   dealSectionsFromSources,
   landingFallbackSlides,
@@ -236,8 +236,8 @@ export function ProfilePickerPage() {
     })
   }
 
-  const storeOperatorKey = (key: string) => {
-    writeOperatorKey(key)
+  const storeOperatorKey = (key: string, rememberInTab: boolean) => {
+    setOperatorKey(key, rememberInTab)
     setOperatorOpen(false)
     navigate('/operator')
   }
