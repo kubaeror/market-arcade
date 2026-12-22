@@ -1,14 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  ArrowDown,
-  ArrowUp,
-  ListChecks,
-  Plus,
-  Power,
-  Sparkles,
-  Trash2,
-} from 'lucide-react'
+import { ListChecks, Plus, Sparkles } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { inventoryApi } from '../../api/endpoints'
@@ -23,19 +15,16 @@ import { useAutoFileRules } from '../../hooks/inventoryQueries'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import {
   buildRuleInputFromForm,
-  conditionSummary,
   EMPTY_AUTO_FILE_FORM,
   type AutoFileFormState,
 } from '../../lib/autoFile'
-import { cn } from '../../lib/cn'
 import { invalidateInventoryState } from '../../lib/invalidation'
-import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Drawer } from '../ui/Drawer'
-import { SkeletonRows } from '../ui/Skeleton'
-import { ErrorState, InlineError } from '../ui/States'
+import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
 import { ApplyRulesPreviewModal } from './ApplyRulesPreviewModal'
+import { AutoFileRulesList } from './AutoFileRulesList'
 import { AutoFileRuleForm } from './AutoFileRuleForm'
 
 /**
@@ -307,119 +296,19 @@ export function AutoFileRulesPanel({
             />
           )}
 
-          {rulesQuery.isLoading && !rulesQuery.data ? (
-            <SkeletonRows rows={4} />
-          ) : rulesQuery.isError ? (
-            <ErrorState
-              error={rulesQuery.error}
-              title="Could not load auto-file rules"
-              onRetry={() => void rulesQuery.refetch()}
-              compact
-            />
-          ) : rules.length === 0 ? (
-            <div className="rounded-panel border border-dashed border-line-strong bg-surface/50 px-5 py-8 text-center">
-              <p className="font-display text-sm font-semibold text-text">No auto-file rules yet</p>
-              <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-text2">
-                Create a rule to route new purchases, container pulls, trade-up results and armory
-                redemptions into the right locker automatically. Without a match, items stay on Main
-                Shelf.
-              </p>
-              <Button
-                variant="primary"
-                size="sm"
-                className="mt-3"
-                onClick={openNewRule}
-                leftIcon={<Plus className="size-3.5" />}
-              >
-                Create first rule
-              </Button>
-            </div>
-          ) : (
-            <ol className="space-y-2">
-              {rules.map((rule, index) => (
-                <li
-                  key={rule.id}
-                  className={cn(
-                    'rounded-card border p-2.5',
-                    rule.enabled
-                      ? 'border-line bg-bg/40'
-                      : 'border-line/60 bg-bg/25 opacity-75',
-                  )}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <span className="num flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-[10px] text-text3">
-                      {index + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-semibold text-text">
-                          {rule.name?.trim() || `Rule ${index + 1}`}
-                        </span>
-                        <Badge tone={rule.enabled ? 'profit' : 'neutral'} className="px-1.5 py-0 text-[9px]">
-                          {rule.enabled ? 'Enabled' : 'Disabled'}
-                        </Badge>
-                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
-                          → {lockerName(rule.locker_id)}
-                        </Badge>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-snug text-text2">
-                        {conditionSummary(rule.conditions)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateRule(rule, { enabled: !rule.enabled })
-                        }
-                        disabled={busyRuleId === rule.id}
-                        aria-label={rule.enabled ? `Disable rule ${index + 1}` : `Enable rule ${index + 1}`}
-                        title={rule.enabled ? 'Disable rule' : 'Enable rule'}
-                        className={cn(
-                          'flex size-7 items-center justify-center rounded-lg border transition-colors disabled:opacity-40',
-                          rule.enabled
-                            ? 'border-profit/35 bg-profit/10 text-profit'
-                            : 'border-line bg-bg/50 text-text3 hover:text-text',
-                        )}
-                      >
-                        <Power className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void reorder(index, -1)}
-                        disabled={index === 0 || busyRuleId !== null}
-                        aria-label={`Move rule ${index + 1} up`}
-                        title="Higher priority"
-                        className="flex size-7 items-center justify-center rounded-lg text-text3 hover:bg-white/8 hover:text-text disabled:opacity-30"
-                      >
-                        <ArrowUp className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void reorder(index, 1)}
-                        disabled={index === rules.length - 1 || busyRuleId !== null}
-                        aria-label={`Move rule ${index + 1} down`}
-                        title="Lower priority"
-                        className="flex size-7 items-center justify-center rounded-lg text-text3 hover:bg-white/8 hover:text-text disabled:opacity-30"
-                      >
-                        <ArrowDown className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteRule(rule)}
-                        disabled={busyRuleId === rule.id}
-                        aria-label={`Delete rule ${index + 1}`}
-                        title="Delete rule"
-                        className="flex size-7 items-center justify-center rounded-lg text-text3 hover:bg-loss/12 hover:text-loss disabled:opacity-40"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          )}
+          <AutoFileRulesList
+            rules={rules}
+            isLoading={rulesQuery.isLoading && !rulesQuery.data}
+            isError={rulesQuery.isError}
+            error={rulesQuery.error}
+            onRetry={() => void rulesQuery.refetch()}
+            onCreateFirst={openNewRule}
+            lockerLabel={(id) => lockerName(id)}
+            busyRuleId={busyRuleId}
+            onToggle={updateRule}
+            onReorder={reorder}
+            onDelete={deleteRule}
+          />
         </div>
       </Drawer>
 
