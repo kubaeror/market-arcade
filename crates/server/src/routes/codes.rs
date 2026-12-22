@@ -13,7 +13,8 @@ use crate::state::{AppState, now_ms};
 
 /// `POST /api/codes/redeem` — normalizes the code, validates it, credits the
 /// configured wallet, appends a ledger entry and notification, persists and
-/// broadcasts a `notification` event.
+/// broadcasts a generic `notification` invalidation event (no private content
+/// on the public SSE stream).
 ///
 /// # Errors
 ///
@@ -63,16 +64,6 @@ pub async fn redeem_code(
     state.broadcast(json!({
         "type": "notification",
         "revision": revision,
-        "profile_id": claims.profile_id,
-        "notification": {
-            "id": outcome.notification_id,
-            "kind": "code_redeemed",
-            "title": "Code redeemed",
-            "message": format!(
-                "Voucher code credited to your {} balance.",
-                outcome.wallet.as_str()
-            ),
-        },
         "world_time_ms": world_time_ms,
     }));
     Ok(Json(RedeemCodeResponse {

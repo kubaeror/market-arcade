@@ -339,16 +339,34 @@ async fn code_redeem_does_not_broadcast_voucher_secret_in_notification() {
             break event;
         }
     };
-    assert_eq!(notification_event["notification"]["kind"], "code_redeemed");
+    assert_eq!(notification_event["type"], "notification");
+    assert!(notification_event["revision"].is_i64());
+    assert!(notification_event["world_time_ms"].is_i64());
+    assert!(
+        notification_event.get("notification").is_none()
+            && notification_event.get("profile_id").is_none()
+            && notification_event.get("title").is_none()
+            && notification_event.get("message").is_none(),
+        "public SSE notification frame must be a generic invalidation hint: {notification_event}"
+    );
     assert!(notification_event.get("code").is_none());
-    assert!(notification_event["notification"].get("code").is_none());
     let serialized = notification_event.to_string();
     assert!(!serialized.contains("SECRET-MULTI"));
     assert!(!serialized.contains("secret-multi"));
+    assert!(!serialized.contains("code_redeemed"));
+    assert!(!serialized.contains("Code redeemed"));
+    assert!(!serialized.contains(&alice));
 
     let me = get_with_cookie(&app, "/api/me", &cookie).await;
     assert_eq!(me.status, StatusCode::OK);
     assert!(!me.json.to_string().contains("SECRET-MULTI"));
+    let inbox = me.json["recent_notifications"]
+        .as_array()
+        .expect("recent_notifications");
+    assert!(
+        inbox.iter().any(|note| note["kind"] == "code_redeemed"),
+        "private inbox must still receive the code redemption notification"
+    );
 }
 
 #[tokio::test]
