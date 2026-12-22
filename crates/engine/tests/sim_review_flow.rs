@@ -946,7 +946,7 @@ fn catchup_state_machine_rejects_concurrent_ops_tokens_and_recovers_cleanly() {
     assert!(session2.session.catching_up);
     let _ = restarted.advance_catchup_step(40);
     let ended = restarted
-        .recover_after_restart(T0 + 2 * DAY)
+        .recover_after_restart_with_budget(T0 + 2 * DAY, 1_000)
         .expect("recovered");
     assert_eq!(ended.session_id, session2.session.id);
     assert!(restarted.active_session.is_none());
@@ -1244,4 +1244,139 @@ fn armory_redemption_lowers_theme_fvm_and_meta_for_profile_and_bot() {
             < bot_control.vault_popularity_bps(&bot_category_key),
         "bot armory redemption must cool theme meta"
     );
+}
+
+#[test]
+fn bounded_restart_recovery_matches_full_and_resumes_exactly_once() {
+    use engine::sim::catchup::CatchupOrigin;
+
+    let (mut base, profile) = load_world_with_profile();
+    base.world_time_ms = T0;
+    base.last_clock_real_ms = T0;
+    let select_at = T0 + 15 * TICK;
+    let (start, _) = base
+        .select_session_deferred(&profile, false, select_at)
+        .expect("deferred session");
+    assert!(start.session.catching_up);
+    assert_eq!(start.offline.ticks, 15);
+    let _ = base.advance_catchup_step(3);
+    let restart_at = select_at + 8 * TICK;
+
+    let mut full = base.clone();
+    let ended_full = full
+        .recover_after_restart_with_budget(restart_at, u64::MAX)
+        .expect("full recovery ended session");
+    assert!(full.catchup_progress.is_none());
+    assert!(full.active_session.is_none());
+
+    let mut split = base.clone();
+    let ended_split = split
+        .recover_after_restart_with_budget(restart_at, 4)
+        .expect("bounded recovery ended session");
+    assert_eq!(ended_full, ended_split);
+    assert!(split.active_session.is_none());
+    assert!(split.restart_catchup_pending());
+    assert_eq!(
+        split.catchup_progress.as_ref().expect("progress").origin,
+        CatchupOrigin::RestartDeferred
+    );
+    assert_eq!(
+        split
+            .catchup_progress
+            .as_ref()
+            .expect("progress")
+            .processed_ticks,
+        7
+    );
+    assert_eq!(split.world_time_ms, T0 + 7 * TICK);
+
+    let mut chunk = 5u64;
+    let mut steps = 0usize;
+    while let Some(progress) = split.catchup_progress.clone() {
+        let step = split.advance_catchup_step(chunk);
+        if step.done {
+            let _ = split.finish_deferred_catchup(progress.target_real_ms);
+        }
+        chunk = (chunk % 7) + 1;
+        steps += 1;
+        assert!(steps < 1_000, "drain loop did not converge");
+    }
+    assert_eq!(full.world_time_ms, split.world_time_ms);
+    assert_eq!(full.ticks_processed, split.ticks_processed);
+    assert_eq!(full.revision, split.revision);
+    assert_eq!(
+        full.to_snapshot_value().expect("full snapshot"),
+        split.to_snapshot_value().expect("split snapshot")
+    );
+
+    // Persist mid-recovery progress and resume from the saved snapshot.
+    let mut mid = base.clone();
+    let _ = mid
+        .recover_after_restart_with_budget(restart_at, 4)
+        .expect("mid recovery ended session");
+    let saved = mid.to_snapshot_value().expect("mid snapshot");
+    let mut resumed = World::from_snapshot_value(saved).expect("decode snapshot");
+    assert!(
+        resumed
+            .recover_after_restart_with_budget(restart_at, u64::MAX)
+            .is_none()
+    );
+    assert!(resumed.catchup_progress.is_none());
+    assert!(resumed.active_session.is_none());
+    assert_eq!(
+        resumed.to_snapshot_value().expect("resumed snapshot"),
+        full.to_snapshot_value().expect("full snapshot")
+    );
+}
+
+#[test]
+fn bounded_restart_offline_recovery_resumes_and_extends_to_new_boot_time() {
+    use engine::sim::catchup::CatchupOrigin;
+
+    let (mut base, profile) = load_world_with_profile();
+    base.world_time_ms = T0;
+    base.last_clock_real_ms = T0;
+    let _ = base
+        .select_session(&profile, false, T0)
+        .expect("active session");
+    let restart_at = T0 + 12 * TICK;
+    let mut full = base.clone();
+    let _ = full
+        .recover_after_restart_with_budget(restart_at, u64::MAX)
+        .expect("full recovery ended session");
+
+    let mut split = base.clone();
+    let _ = split
+        .recover_after_restart_with_budget(restart_at, 5)
+        .expect("bounded recovery ended session");
+    let progress = split.catchup_progress.as_ref().expect("progress");
+    assert_eq!(progress.origin, CatchupOrigin::RestartOffline);
+    assert_eq!(progress.processed_ticks, 5);
+    assert_eq!(progress.total_ticks, 12);
+    assert_eq!(split.world_time_ms, T0 + 5 * TICK);
+
+    let later = restart_at + 4 * TICK;
+    let saved = split.to_snapshot_value().expect("mid offline snapshot");
+    let mut resumed = World::from_snapshot_value(saved).expect("decode snapshot");
+    assert!(
+        resumed
+            .recover_after_restart_with_budget(later, u64::MAX)
+            .is_none()
+    );
+    assert!(resumed.catchup_progress.is_none());
+    assert_eq!(resumed.world_time_ms, T0 + 16 * TICK);
+    assert_eq!(resumed.ticks_processed, 16);
+
+    let mut fresh = base.clone();
+    let _ = fresh
+        .recover_after_restart_with_budget(later, u64::MAX)
+        .expect("fresh recovery ended session");
+    assert_eq!(resumed.world_time_ms, fresh.world_time_ms);
+    assert_eq!(resumed.ticks_processed, fresh.ticks_processed);
+    assert_eq!(resumed.last_catchup, fresh.last_catchup);
+    assert_eq!(
+        resumed.to_snapshot_value().expect("resumed snapshot"),
+        fresh.to_snapshot_value().expect("fresh snapshot")
+    );
+    assert_eq!(full.ticks_processed, 12);
 }
