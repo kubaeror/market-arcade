@@ -68,10 +68,12 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    and produces the same tick state as the unbounded synchronous path, only
    differing in intermediate progress snapshots. Public reads and
    `/api/world/status` (`catching_up: true`, `catchup_progress`, `active_session:
-   null`) remain available while recovery runs; writable routes, profile
-   creation and session select/leave return `409 catching_up`. An idle snapshot
-   with no active session does not run startup catch-up; elapsed idle time is
-   projected read-only and applied lazily on the next select.
+   null`) remain available while recovery runs; session-scoped GETs return
+   `409 no_active_session` because the active session was cleared; writable
+   routes, profile creation and session select/leave return `409 catching_up`.
+   An idle snapshot with no active session does not run startup catch-up;
+   elapsed idle time is projected read-only and applied lazily on the next
+   select.
 5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
    `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
    image names, operator/session secrets, save lock and last-saved
@@ -148,11 +150,15 @@ Snapshot save/load and tick performance are measured in release mode by
   immediately with `catching_up = true`/`offline_report_pending = true` and a
   background Tokio task runs `World::advance_catchup_step(10)` chunks, yields
   between chunks, broadcasts throttled `catchup_progress` (≤4 Hz), persists
-  checkpoints every 200 ticks, then finishes with `catchup_completed`,
+  revision-neutral checkpoints every 200 ticks (same stored revision, no
+  simulation revision bump), then finishes with `catchup_completed`,
   `offline_report` ready and the profile's Offline Report. While a session or
   startup/restart recovery is catching up, writable mutations and session
-  select/leave return `409 catching_up`; reads remain available; the idle
-  watchdog does not end a catching-up session.
+  select/leave return `409 catching_up`; session-owned catch-up keeps its active
+  session so reads remain available, while restart recovery has no active
+  session (public reads remain available; session-scoped GETs return
+  `409 no_active_session`); the idle watchdog does not end a catching-up
+  session.
 - The background clock ticker runs every 250 ms: while a session is active and
   not catching up it advances `world_time_ms` by elapsed real time × speed via
   `World::advance_online_to`, persists when tick boundaries crossed and emits
@@ -160,6 +166,12 @@ Snapshot save/load and tick performance are measured in release mode by
   session after the configured inactivity window (30 s), returning speed to
   x1. Speed presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always
   x1. Catch-up parity with live x1 is covered by server/engine tests.
+- Catch-up progress checkpoints every 200 ticks use a revision-neutral store
+  checkpoint (`WorldStore::save_checkpoint`), updating the stored progress/time
+  snapshot without advancing the simulation `revision`; normal mutation saves
+  keep the strict `stored.revision < snapshot.revision` optimistic check. This
+  keeps final revision and tape-entry revisions identical to unbounded
+  synchronous recovery.
 - Graceful SIGINT/SIGTERM shutdown signals the shared cooperative
   `CancelToken`, stops the ticker/idle watchdog, cancels and awaits the
   active catch-up worker (session-owned or restart recovery) before taking the

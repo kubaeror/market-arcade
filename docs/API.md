@@ -114,10 +114,15 @@ this file with their own route sections.
    remainder is reported by `/api/world/status` with `catching_up: true`,
    `active_session: null` and `catchup_progress`, and is processed by the
    background catch-up worker (resumable across another restart, extending the
-   offline target to the new boot time). Public reads stay available; profile
-   creation, session select/leave, heartbeats and writable-session mutations
-   return `409 catching_up` until recovery completes and clears progress. Final
-   ticks/state equal the unbounded synchronous recovery path.
+   offline target to the new boot time). Public read-only GETs (world status,
+   bootstrap, profiles picker/list, public market/catalog/regime reads, health,
+   static images) stay available; session-scoped GETs that require an active
+   session cookie (for example credit, predictions positions, offline report,
+   inventory/wanted/Exchange/Lot/Quiet session reads) return
+   `409 no_active_session` because restart recovery clears the active session.
+   Profile creation, session select/leave, heartbeats and writable-session
+   mutations return `409 catching_up` until recovery completes and clears
+   progress. Final ticks/state equal the unbounded synchronous recovery path.
 
 ### Idempotency, atomicity and optimistic concurrency
 
@@ -729,14 +734,17 @@ SameSite=Lax; Max-Age=86400[; Secure]`)
 Task 11 adds `offline_report` (compact summary when catch-up completed
 synchronously) and `offline_report_pending` (`true` when deferred catch-up is
 running and the full report will be available from `GET /api/offline-report`
-after `catching_up` becomes `false`). While `catching_up` is true (including
-startup/restart recovery with no active session), session mutations,
-`POST /api/profiles`, `POST /api/session/leave`/`select`/`heartbeat`, speed
-changes, code redemption, trading/preview mutations and other writable-session
-endpoints return `409 catching_up`; public/read-only GET endpoints (for example
-`/api/world/status`, `/api/profiles`, `GET /api/credit*`,
+after `catching_up` becomes `false`). While `catching_up` is true, session
+mutations, `POST /api/profiles`, `POST /api/session/leave`/`select`/`heartbeat`,
+speed changes, code redemption, trading/preview mutations and other
+writable-session endpoints return `409 catching_up`. During session-owned
+catch-up the active session still exists, so public and session-scoped reads
+remain available; during startup/restart recovery `active_session` is `null`,
+so only public read-only GETs (`/api/world/status`, `/api/profiles`,
+`/api/bootstrap`, public market/catalog/regime reads, `/api/health`, images)
+remain available, while session-scoped GETs (`GET /api/credit*`,
 `GET /api/predictions/positions`, `GET /api/offline-report`, inventory/wanted/
-Exchange/Lot/Quiet reads) remain available for inspection. A concurrent
+Exchange/Lot/Quiet session reads) return `409 no_active_session`. A concurrent
 select/leave during catch-up is rejected with `409 catching_up`; session
 progress is bound to the owning session token, startup progress is persisted
 for restart resume, and stale progress is cleared on restart.
@@ -2953,8 +2961,12 @@ read via `GET /api/offline-report`.
   event.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
   `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
-  embedded and run at startup. Saves are serialized and use an optimistic
-  revision check (`WHERE world_state.revision < EXCLUDED.revision`). Startup
+  embedded and run at startup. Normal saves are serialized and use an
+  optimistic revision check (`WHERE world_state.revision < EXCLUDED.revision`);
+  catch-up progress checkpoints persist revision-neutrally (same row revision
+  while updating progress/time snapshot bookkeeping, never bumping
+  `world.revision`), so final revision/tape metadata stays identical to
+  unbounded recovery. Startup
   loads the snapshot, rejects a newer `schema_version`, recovers any persisted
   active session by clearing it and catching up elapsed real time offline at
   x1 within the bounded startup budget (deferring the remainder to the
@@ -4543,28 +4555,30 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   `offline.{elapsed_real_ms, game_ms, ticks, world_time_ms}`; a background task
   advances chunks (~10 ticks), yields between chunks so APIs stay responsive,
   broadcasts throttled `catchup_progress` (≤4 Hz), persists periodic
-  checkpoints, then `session` (`reason: "catchup_completed"`) and
-  `offline_report` (`ready: true`, no private payload) and stores the Offline
-  Report. While `catching_up`, writable-session requests and concurrent
-  session select/leave return `409 catching_up`, read-only GETs remain
-  available, and the clock ticker skips online advancement; the idle watchdog
-  does not end a catching-up session. Catch-up progress carries the owning
-  session token (or a restart recovery origin); restart recovery clears the
-  active session and processes up to the bounded startup budget (default 32
-  ticks, `STARTUP_CATCHUP_MAX_TICKS`) synchronously, deferring the remainder to
-  the same background worker with persisted checkpoint progress and resuming
-  exactly once on another restart. While startup recovery runs,
-  `/api/world/status` reports `catching_up: true` with `active_session: null`
-  and `catchup_progress`; public/read-only GETs stay available while profile
+  revision-neutral checkpoints, then `session` (`reason: "catchup_completed"`)
+  and `offline_report` (`ready: true`, no private payload) and stores the
+  Offline Report. While `catching_up`, writable-session requests and concurrent
+  session select/leave return `409 catching_up`, public and session-scoped
+  read-only GETs remain available (the session exists), and the clock ticker
+  skips online advancement; the idle watchdog does not end a catching-up
+  session. Catch-up progress carries the owning session token (or a restart
+  recovery origin); restart recovery clears the active session and processes up
+  to the bounded startup budget (default 32 ticks, `STARTUP_CATCHUP_MAX_TICKS`)
+  synchronously, deferring the remainder to the same background worker with
+  persisted checkpoint progress and resuming exactly once on another restart.
+  While startup recovery runs, `/api/world/status` reports `catching_up: true`
+  with `active_session: null` and `catchup_progress`; public read-only GETs stay
+  available, session-scoped GETs return `409 no_active_session`, and profile
   creation, session select/leave and writable routes return `409 catching_up`.
   Zero-tick/sub-tick/1–2 tick catch-up completes synchronously and embeds
   `offline_report` summary in the select response. Exact x1 catch-up uses the
   same `advance_ticks` pipeline and is snapshot-equivalent to live x1 (same
   seed/commands) apart from session/catch-up metadata; bounded restart
-  recovery with checkpoints/worker drain produces the same tick state as
-  unbounded recovery, and graceful shutdown cancels/awaits the catch-up worker
-  before the single final snapshot so progress is resumable with no stale
-  overwrite.
+  recovery with checkpoints/worker drain produces the same final tick state,
+  revision and tape metadata as unbounded recovery (checkpoints persist without
+  bumping the simulation revision), and graceful shutdown cancels/awaits the
+  catch-up worker before the single final snapshot so progress is resumable
+  with no stale overwrite.
 - `GET /api/offline-report` — requires session; returns `{revision,
   world_time_ms, report: OfflineReport|null}`. The bounded latest report per
   profile includes elapsed real/game time, ticks, balances/escrow/net worth/
