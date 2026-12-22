@@ -31,5 +31,28 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     // Playwright specs live in e2e/ and are run via `npm run e2e`.
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text-summary', 'json-summary', 'html'],
+      reportsDirectory: './coverage',
+      include: ['src/**/*.{ts,tsx}'],
+      // Tests/setup are not production code; `types.ts` is declarations only
+      // and `main.tsx` is the browser bootstrap mount point.
+      exclude: [
+        'src/**/*.{test,spec}.{ts,tsx}',
+        'src/test/**',
+        'src/api/types.ts',
+        'src/main.tsx',
+      ],
+      // Ratchet baseline: full-src coverage on 2026-12-22 was about
+      // statements 38.6%, branches 31.0%, functions 31.2%, lines 39.1%.
+      // Keep thresholds slightly below measured values; raise them with new tests.
+      thresholds: {
+        statements: 38,
+        branches: 30,
+        functions: 30,
+        lines: 38,
+      },
+    },
   },
 })
