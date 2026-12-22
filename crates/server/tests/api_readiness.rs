@@ -57,6 +57,19 @@ async fn bootstrap_with_unreachable_database_fails_closed() {
 }
 
 #[tokio::test]
+async fn bootstrap_with_malformed_database_url_fails_closed() {
+    let mut config = test_config(81);
+    config.database_url = Some("not a valid postgres url".to_string());
+    config.allow_memory_store = true;
+    config.database_connect_attempts = Some(1);
+    let err = bootstrap(config)
+        .await
+        .err()
+        .expect("malformed DATABASE_URL must abort bootstrap");
+    assert!(matches!(err, BootstrapError::DatabaseUnavailable(_)));
+}
+
+#[tokio::test]
 async fn health_is_liveness_and_ready_is_readiness_in_memory_mode() {
     let (app, _state) = test_app(9).await;
     let health = send_json(&app, Method::GET, "/api/health", &[], None).await;
@@ -127,6 +140,10 @@ impl WorldStore for FailOnceSaveStore {
             ));
         }
         self.inner.save(snapshot).await
+    }
+
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.inner.replace(snapshot).await
     }
 
     async fn clear(&self) -> Result<(), StoreError> {

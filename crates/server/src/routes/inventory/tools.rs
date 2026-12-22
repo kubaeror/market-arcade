@@ -386,15 +386,35 @@ pub async fn apply_rules(
     ApiJson(request): ApiJson<ApplyRulesRequest>,
 ) -> Result<Json<ApplyRulesResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
+    if request.dry_run {
+        // Preview is read-only: never clone/persist or flush volatile clock
+        // changes into the snapshot.
+        let world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        if world.profile(&owner).is_none() {
+            return Err(engine::WorldError::ProfileNotFound.into());
+        }
+        let moves = world.preview_apply_auto_file_rules(&owner);
+        let moved_instances = moves.iter().filter(|m| m.kind == "instance").count();
+        let moved_stacks = moves.iter().filter(|m| m.kind == "stack").count();
+        return Ok(Json(ApplyRulesResponse {
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+            dry_run: true,
+            moves,
+            moved_instances,
+            moved_stacks,
+        }));
+    }
     let (result, revision, world_time_ms) = state
         .commit_mutation(|world| {
             let owner = verified_owner(world, &claims)?;
             world
-                .apply_auto_file_rules(&owner, request.dry_run)
+                .apply_auto_file_rules(&owner, false)
                 .map_err(ApiError::from)
         })
         .await?;
-    if !request.dry_run {
+    {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "inventory_rule_apply");
     }

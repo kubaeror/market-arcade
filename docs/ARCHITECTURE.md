@@ -25,8 +25,8 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | --- | --- | --- |
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
-| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations. Startup is fail-closed: a configured `DATABASE_URL` must connect and migrate, or startup aborts; the in-memory store is only an explicit dev/E2E mode (`ALLOW_MEMORY_STORE=1` with no `DATABASE_URL`). `WorldStore` trait (`load`, optimistic `save`, `clear`, `seed`) with `PgWorldStore` and `MemoryWorldStore`. Single row `world_state(id=1, revision, saved_at, state JSONB)`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
-| `crates/server` | Thin Axum transport: bootstrap/wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
+| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`. Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
+| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
@@ -116,19 +116,30 @@ Snapshot save/load and tick performance are measured in release mode by
    mutation so failures leave state untouched; successes return typed views or
    summaries.
 4. Mutation handlers call `AppState::commit_mutation` (or
+   `commit_mutation_if` when a command can legitimately be a no-op, or
    `commit_idempotent_mutation` for the five idempotency-key endpoints): under
    the `save_lock` and world mutex it clones the world into a trial, runs the
    command on the trial, serializes and saves the snapshot with the optimistic
    revision check, and only after a successful store write swaps the trial into
    memory and updates the last-saved revision/fingerprint. A failed save
    discards the trial and returns `500 internal_error`, leaving the in-memory
-   world identical and flipping `GET /api/ready` to 503 until a save succeeds;
-   the returned `revision` is the persisted revision. Supported idempotent
-   endpoints also store a bounded response cache in `World.idempotency` inside
-   the same snapshot (replays return the original body without mutating;
-   `409 idempotency_key_reused` on a different body). Background tick/idle/
-   catch-up saves use `AppState::persist_world()` with the same lock and
-   fingerprint bump path. Handlers then broadcast a public SSE event
+   world identical and flipping `GET /api/ready` to 503 until a later store
+   save succeeds; the returned `revision` is the persisted revision.
+   `commit_mutation_if` skips serialization/save/swap when the closure reports
+   no change, so no-op requests never flush pending volatile clock changes.
+   Read-only/preview/dry-run paths avoid the commit helper entirely: public
+   pedigree reads check activation eligibility under a plain read lock,
+   `inventory/rules/apply` dry-run uses the read-only engine preview, and
+   trade-journal no-ops, missing contact-message marks, no-op notification
+   marks, no-op lot watches and ack-without-report return without saving.
+   Supported idempotent endpoints check the cache on the live world before
+   cloning (replays do not clone or save; only mutating successes are cached)
+   and store the bounded response cache in `World.idempotency` inside the same
+   snapshot (`409 idempotency_key_reused` on a different body). Background
+   tick/idle/catch-up saves use `AppState::persist_world()` with the same lock
+   and fingerprint bump path. Operator reset uses `WorldStore::replace`, a
+   single atomic unconditional upsert so failed resets leave the old stored
+   snapshot intact. Handlers then broadcast a public SSE event
    (`revision`/`session`/`notification`/`tick` or catch-up events; quiet/private
    values never broadcast). Mutations return at least `revision` plus their
    result; lists return `{ items, total, ... }`.

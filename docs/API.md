@@ -53,13 +53,19 @@ this file with their own route sections.
 - **Idempotency keys (opt-in):** creating mutations on `POST /api/market/orders`,
   `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem` and
   `POST /api/vault/checkout` accept an optional `X-Idempotency-Key: <1..=128
-  printable ASCII>` header. Retrying the same request body with the same
-  key/profile/route replays the original HTTP status and JSON body (including
-  its original `revision`) without applying the command again; the cache is
-  persisted atomically with the world snapshot and bounded to 256 entries.
-  Reusing a key with a different body returns `409 idempotency_key_reused`;
-  an invalid header returns `400 invalid_request`. Requests without the
-  header keep the domain-guard retry behavior below.
+  visible ASCII characters (no spaces)>` header (leading/trailing whitespace is
+  trimmed; internal whitespace is rejected). Retrying the same request body
+  with the same key/profile/route replays the original HTTP status and JSON
+  body (including its original `revision`) without applying the command again;
+  the cache is persisted atomically with the world snapshot and bounded to 256
+  entries. Reusing a key with a different body returns
+  `409 idempotency_key_reused`; an invalid header returns `400 invalid_request`.
+  Request bodies are hashed verbatim after JSON decoding, so cosmetic variants
+  such as voucher-code case/whitespace differences count as a different body
+  (send the same normalized payload on retry). Only mutating successes are
+  cached (all five wired endpoints mutate on success); a hypothetical no-op
+  success is returned without cache insertion. Requests without the header
+  keep the domain-guard retry behavior below.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -126,25 +132,35 @@ this file with their own route sections.
 ### Idempotency, atomicity and optimistic concurrency
 
 - **Atomic mutation persistence:** HTTP mutation handlers call
-  `AppState::commit_mutation` (or `commit_idempotent_mutation`), which holds
-  the commit/save lock, clones the world into a trial, applies the engine
-  operation to the trial, serializes and writes the snapshot to the store,
-  and only then swaps the trial into the in-memory world. If snapshot
-  serialization or `WorldStore::save` fails, the trial is discarded: balances,
-  inventory, escrow, orders, profiles, votes/tape, revision and tick state
-  remain identical to the pre-request snapshot, the response is the structured
-  `500 internal_error`, and `GET /api/ready` reports `503` with
-  `persistence: "failed"` until a later save succeeds. Commands that leave
-  the world byte-identical (for example no-op read marks) skip the store write.
-  Tick-boundary/catch-up/shutdown saves still go through `persist_world`,
-  serialized by the same save lock; the PostgreSQL snapshot store enforces
+  `AppState::commit_mutation` / `commit_mutation_if` (or
+  `commit_idempotent_mutation`), which holds the commit/save lock, clones the
+  world into a trial, applies the engine operation to the trial, serializes
+  and writes the snapshot to the store, and only then swaps the trial into the
+  in-memory world. If snapshot serialization or `WorldStore::save` fails, the
+  trial is discarded: balances, inventory, escrow, orders, profiles,
+  votes/tape, revision and tick state remain identical to the pre-request
+  snapshot, the response is the structured `500 internal_error`, and
+  `GET /api/ready` reports `503` with `persistence: "failed"` until a later
+  store save succeeds. Read-only, preview, dry-run and no-op paths never take
+  the clone/persist/swap path: `GET /api/items/{instance_id}/pedigree` serves
+  already-activated instances under a plain read lock (only the one-time lazy
+  activation commits), `POST /api/inventory/rules/apply` with `dry_run: true`
+  uses the read-only engine preview, and no-op trade-journal updates/deletes,
+  missing-message read marks, already-read notification marks, no-op lot
+  watch toggles and ack-without-offline-report return without saving or
+  flushing pending volatile clock/heartbeat changes. Tick-boundary/catch-up/
+  shutdown saves still go through `persist_world`, serialized by the same save
+  lock; the PostgreSQL snapshot store enforces
   `stored_revision < new_revision` (optimistic concurrency) and rejects stale
   writes. Concurrent mutations are totally ordered, and each response returns
-  the revision that was actually persisted for that commit.
+  the revision that was actually persisted for that commit. Operator
+  `POST /api/operator/world/reset` uses `WorldStore::replace` (single atomic
+  row upsert regardless of prior revision), so a failed reset leaves both the
+  old stored snapshot and old in-memory world intact.
 - **Client idempotency keys:** supported on `POST /api/market/orders`,
   `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem`
   and `POST /api/vault/checkout` via the optional `X-Idempotency-Key` header
-  (1–128 printable ASCII). Successful responses are cached in the persisted
+  (trimmed 1–128 visible non-space ASCII characters). Successful responses are cached in the persisted
   `World.idempotency` table (bounded to 256 entries, oldest evicted, keyed by
   profile + route scope + key) inside the same atomic snapshot save. A retry
   with the same key/profile/route and identical request body returns the
@@ -152,9 +168,11 @@ this file with their own route sections.
   now reject a fresh command (for example an exhausted voucher code), without
   mutating or broadcasting again. Reusing the key with a different request
   body returns `409 idempotency_key_reused`; an invalid/empty/overlong key
-  returns `400 invalid_request`. A failed save never caches a response, so
-  retrying the same key after a persistence failure executes the command
-  once. Other mutating endpoints do not yet accept keys (follow-up rollout).
+  returns `400 invalid_request`. Cache hits are checked before cloning the
+  world, so a replay never pays the trial-clone/serialize cost. Only mutating
+  successes are cached; a failed save never caches a response, so retrying the
+  same key after a persistence failure executes the command once. Other
+  mutating endpoints do not yet accept keys (follow-up rollout).
 - **Retries without a key:** duplicate HTTP retries of other creating
   mutations (basket legs, quest rewards, armory redemptions, predictions,
   etc.) are distinct commands unless the domain explicitly guards them.
@@ -544,7 +562,13 @@ snapshot save failed)
 Fields: `store` is `"postgres"` or `"memory"`; `database` is `"ok"`,
 `"unavailable"` (configured PostgreSQL probe failed) or `"not_configured"`
 (explicit memory mode); `persistence` is `"ok"` or `"failed"` (the most
-recent snapshot save failed); `reason` is omitted when ready. Production
+recent snapshot save failed); `reason` is omitted when ready. After a failed
+save the `persistence: "failed"` marker clears only on the next successful
+store save (a committed mutation, tick/catch-up checkpoint, shutdown save or
+operator reset) — probing `/api/ready`, idempotent replays and no-op requests
+do not clear it. In a fully quiescent world (no active session/ticks and no
+writes) readiness can therefore stay 503 after database recovery until the
+next write; this is deliberate fail-closed behavior. Production
 startup is fail-closed: when `DATABASE_URL` is set, an unreachable database or
 migration error aborts startup instead of falling back to memory. The
 in-memory store requires no `DATABASE_URL` **and** explicit
@@ -1210,9 +1234,12 @@ internal_error`.
 
 Dangerous **dev/test only** reset: verifies `confirm == "RESET"`, builds a
 brand-new world (fresh seed unless `seed` is supplied; empty profiles/codes/
-ledger, revision `1`), clears the stored snapshot and saves the new one, and
-broadcasts a `session` event with `reason: "world_reset"`. Any active session
-is discarded.
+ledger, revision `1`), atomically replaces the stored snapshot row
+(`WorldStore::replace`, single upsert regardless of prior revision) and swaps
+the in-memory world, then broadcasts a `session` event with
+`reason: "world_reset"`. Any active session is discarded. A failed store
+replacement leaves both the old stored snapshot and old in-memory world
+intact (no clear-then-save window).
 
 **Request:** `{ "confirm": "RESET", "seed": 999 }` (`seed` optional u64)
 

@@ -19,8 +19,8 @@ use tracing::{info, warn};
 
 use crate::state::{AppState, now_ms, snapshot_fingerprint};
 
-/// Attempts made when connecting to PostgreSQL at startup before falling back
-/// to the in-memory store.
+/// Attempts made when connecting to PostgreSQL at startup before aborting
+/// bootstrap (startup is fail-closed; there is no in-memory fallback).
 const DB_CONNECT_ATTEMPTS: u32 = 5;
 /// Initial retry backoff; doubled after every failed attempt.
 const DB_CONNECT_BASE_DELAY_MS: u64 = 500;

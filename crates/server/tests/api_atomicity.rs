@@ -54,6 +54,10 @@ impl WorldStore for ToggleFailStore {
         self.inner.save(snapshot).await
     }
 
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.inner.replace(snapshot).await
+    }
+
     async fn clear(&self) -> Result<(), StoreError> {
         self.inner.clear().await
     }
@@ -636,4 +640,232 @@ async fn exchange_offer_idempotency_does_not_duplicate_settlement() {
         tape_total_before,
         "replayed offer must not create another tape print"
     );
+}
+
+#[tokio::test]
+async fn same_idempotency_key_is_isolated_across_profiles() {
+    let store = Arc::new(ToggleFailStore::default());
+    let (app, _state) = helper_app_with_store(106, store).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let bob = create_profile(&app, "Bob", "standard").await;
+    let (alice_cookie, _) = select_profile(&app, &alice, false).await;
+    grant_market_funds(&app, &alice, 50_000).await;
+    let body = order_body(100);
+    let key_headers = [
+        ("Cookie", alice_cookie.as_str()),
+        ("X-Idempotency-Key", "shared-key"),
+    ];
+    let alice_first = send_json(
+        &app,
+        Method::POST,
+        "/api/market/orders",
+        &key_headers,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(alice_first.status, StatusCode::OK, "{:?}", alice_first.json);
+    let alice_order_id = alice_first.json["order"]["id"]
+        .as_str()
+        .expect("alice order id")
+        .to_string();
+
+    let (bob_cookie, _) = select_profile(&app, &bob, true).await;
+    grant_market_funds(&app, &bob, 50_000).await;
+    let bob_headers = [
+        ("Cookie", bob_cookie.as_str()),
+        ("X-Idempotency-Key", "shared-key"),
+    ];
+    let bob_first = send_json(
+        &app,
+        Method::POST,
+        "/api/market/orders",
+        &bob_headers,
+        Some(body),
+    )
+    .await;
+    assert_eq!(bob_first.status, StatusCode::OK, "{:?}", bob_first.json);
+    let bob_order_id = bob_first.json["order"]["id"]
+        .as_str()
+        .expect("bob order id")
+        .to_string();
+    assert_ne!(alice_order_id, bob_order_id);
+    assert_ne!(bob_first.json, alice_first.json);
+    let bob_orders = send_json(
+        &app,
+        Method::GET,
+        "/api/market/orders",
+        &[("Cookie", bob_cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(bob_orders.json["total"], 1);
+    assert_eq!(bob_orders.json["items"][0]["id"], bob_order_id);
+
+    // Alice's own retry still replays her original response, not Bob's.
+    let (alice_cookie_again, _) = select_profile(&app, &alice, true).await;
+    let alice_replay = send_json(
+        &app,
+        Method::POST,
+        "/api/market/orders",
+        &[
+            ("Cookie", alice_cookie_again.as_str()),
+            ("X-Idempotency-Key", "shared-key"),
+        ],
+        Some(order_body(100)),
+    )
+    .await;
+    assert_eq!(alice_replay.status, StatusCode::OK);
+    assert_eq!(alice_replay.json, alice_first.json);
+    let alice_orders = send_json(
+        &app,
+        Method::GET,
+        "/api/market/orders",
+        &[("Cookie", alice_cookie_again.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(alice_orders.json["total"], 1);
+    assert_eq!(alice_orders.json["items"][0]["id"], alice_order_id);
+}
+
+#[tokio::test]
+async fn concurrent_same_idempotency_key_commits_once_and_replays() {
+    let store = Arc::new(ToggleFailStore::default());
+    let (app, _state) = helper_app_with_store(107, store.clone()).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    grant_market_funds(&app, &alice, 50_000).await;
+    let saves_before = store.saves.load(Ordering::SeqCst);
+    let body = order_body(100);
+    let headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-Idempotency-Key", "concurrent-same-key"),
+    ];
+    let (left, right) = tokio::join!(
+        send_json(
+            &app,
+            Method::POST,
+            "/api/market/orders",
+            &headers,
+            Some(body.clone())
+        ),
+        send_json(
+            &app,
+            Method::POST,
+            "/api/market/orders",
+            &headers,
+            Some(body)
+        )
+    );
+    assert_eq!(left.status, StatusCode::OK, "{:?}", left.json);
+    assert_eq!(right.status, StatusCode::OK, "{:?}", right.json);
+    assert_eq!(left.json, right.json);
+    assert_eq!(right.json["order"]["status"], "open");
+    assert_eq!(
+        store.saves.load(Ordering::SeqCst) - saves_before,
+        1,
+        "concurrent identical-key request must commit/save only once"
+    );
+    let orders = send_json(
+        &app,
+        Method::GET,
+        "/api/market/orders",
+        &[("Cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(orders.json["total"], 1);
+    assert_eq!(orders.json["items"][0]["id"], left.json["order"]["id"]);
+    let stored = store.peek().await.expect("snapshot");
+    assert_eq!(stored.revision, left.json["revision"].as_u64().unwrap_or(0));
+}
+
+#[tokio::test]
+async fn expired_exchange_offer_accept_save_failure_rolls_back_expiry() {
+    let store = Arc::new(ToggleFailStore::default());
+    let (app, state) = helper_app_with_store(108, store.clone()).await;
+    let alice = create_profile(&app, "Alice", "casual").await;
+    let bob = create_profile(&app, "Bob", "casual").await;
+    let (alice_cookie, _) = select_profile(&app, &alice, false).await;
+    let minted = send_json(
+        &app,
+        Method::POST,
+        "/api/test/items",
+        &[],
+        Some(json!({ "profile_id": alice, "sku": STACK, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(minted.status, StatusCode::OK, "{:?}", minted.json);
+    let sent = send_json(
+        &app,
+        Method::POST,
+        "/api/exchange/offers",
+        &[("Cookie", alice_cookie.as_str())],
+        Some(json!({
+            "partner_id": format!("profile_{bob}"),
+            "give_stacks": [{ "sku": STACK, "qty": 1 }],
+            "partner_topup_cents": 10_000,
+        })),
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json);
+    let offer_id = sent.json["id"].as_str().expect("offer id").to_string();
+    let (bob_cookie, _) = select_profile(&app, &bob, true).await;
+    {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        if let Some(offer) = world.exchange.offers.get_mut(&offer_id) {
+            offer.expires_at_ms = now;
+        }
+    }
+    let world_before = state.world.lock().await.clone();
+    let stored_before = store.peek().await.expect("snapshot");
+
+    store.fail_next_save();
+    let failed = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/exchange/offers/{offer_id}/accept"),
+        &[("Cookie", bob_cookie.as_str())],
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(failed.json["error"]["code"], "internal_error");
+    assert_eq!(state.world.lock().await.clone(), world_before);
+    let stored_after = store.peek().await.expect("snapshot");
+    assert_eq!(stored_after.revision, stored_before.revision);
+    assert_eq!(stored_after.state, stored_before.state);
+    let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;
+    assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready.json["persistence"], "failed");
+
+    // Retry now persists the expiry transition and returns the domain error.
+    let rejected = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/exchange/offers/{offer_id}/accept"),
+        &[("Cookie", bob_cookie.as_str())],
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::CONFLICT);
+    assert_eq!(rejected.json["error"]["code"], "offer_not_pending");
+    let detail = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/exchange/offers/{offer_id}"),
+        &[("Cookie", bob_cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(detail.json["offer"]["status"], "expired");
+    let stored = store.peek().await.expect("snapshot");
+    assert_eq!(
+        stored.revision,
+        detail.json["revision"].as_u64().unwrap_or(0)
+    );
+    let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;
+    assert_eq!(ready.status, StatusCode::OK);
+    assert_eq!(ready.json["persistence"], "ok");
 }

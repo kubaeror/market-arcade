@@ -215,11 +215,33 @@ pub async fn pedigree(
     State(state): State<AppState>,
     Path(instance_id): Path<String>,
 ) -> Result<Json<RevisionEnvelope<PedigreeView>>, ApiError> {
+    // Common case: provenance is already activated (or not eligible). Serve
+    // the view under a plain read lock without cloning/serializing the world.
+    let read_only = {
+        let world = state.world.lock().await;
+        if world
+            .pedigree_needs_activation(&instance_id)
+            .map_err(ApiError::from)?
+        {
+            None
+        } else {
+            let view = world.pedigree_view(&instance_id).map_err(ApiError::from)?;
+            Some((view, world.revision, world.world_time_ms))
+        }
+    };
+    if let Some((view, revision, world_time_ms)) = read_only {
+        return Ok(Json(RevisionEnvelope {
+            revision,
+            world_time_ms,
+            data: view,
+        }));
+    }
     let ((view, changed), revision, world_time_ms) = state
-        .commit_mutation(|world| {
-            world
+        .commit_mutation_if(|world| {
+            let (view, changed) = world
                 .refresh_instance_pedigree(&instance_id)
-                .map_err(ApiError::from)
+                .map_err(ApiError::from)?;
+            Ok(((view, changed), changed))
         })
         .await?;
     if changed {

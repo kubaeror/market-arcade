@@ -1,6 +1,7 @@
 //! HTTP idempotency-key extraction and request hashing helpers.
 //!
-//! Clients may send `X-Idempotency-Key: <1..=128 printable ASCII>` on
+//! Clients may send `X-Idempotency-Key: <1..=128 visible ASCII>` (leading and
+//! trailing whitespace is trimmed; internal whitespace is rejected) on
 //! supported mutating endpoints. The response is cached inside the persisted
 //! world snapshot keyed by profile + operation scope + key, so retries with
 //! the same key/profile and identical request replay the original result
@@ -22,9 +23,10 @@ pub const IDEMPOTENCY_HEADER: &str = "x-idempotency-key";
 ///
 /// # Errors
 ///
-/// Returns `400 invalid_request` when the header is present but empty,
-/// longer than [`engine::idempotency::MAX_IDEMPOTENCY_KEY_LEN`] bytes, or not
-/// printable ASCII.
+/// Returns `400 invalid_request` when the header is present but empty after
+/// trimming, longer than [`engine::idempotency::MAX_IDEMPOTENCY_KEY_LEN`]
+/// bytes, or contains anything other than visible non-space ASCII characters
+/// (`is_ascii_graphic`).
 pub fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     let Some(raw) = headers.get(IDEMPOTENCY_HEADER) else {
         return Ok(None);
@@ -32,7 +34,7 @@ pub fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> 
     let value = raw.to_str().map_err(|_| {
         ApiError::bad_request(
             "invalid_request",
-            "X-Idempotency-Key must contain printable ASCII characters",
+            "X-Idempotency-Key must contain visible ASCII characters",
         )
     })?;
     let value = value.trim();
@@ -43,7 +45,7 @@ pub fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> 
         return Err(ApiError::bad_request(
             "invalid_request",
             format!(
-                "X-Idempotency-Key must be 1..={} printable ASCII characters",
+                "X-Idempotency-Key must be 1..={} visible ASCII characters (no spaces)",
                 engine::idempotency::MAX_IDEMPOTENCY_KEY_LEN
             ),
         ));

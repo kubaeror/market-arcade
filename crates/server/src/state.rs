@@ -162,8 +162,9 @@ pub struct AppState {
     pub last_saved_revision: Arc<AtomicU64>,
     /// Fingerprint of the last successfully persisted snapshot payload.
     pub last_saved_fingerprint: Arc<Mutex<Option<u64>>>,
-    /// Set when the most recent snapshot save failed; cleared after a
-    /// subsequent successful save. Drives `GET /api/ready`.
+    /// Set when the most recent snapshot save failed; cleared only after a
+    /// subsequent successful store save (not by replays/no-ops/probes).
+    /// Drives `GET /api/ready`.
     pub last_persistence_failed: Arc<AtomicBool>,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
@@ -227,8 +228,9 @@ impl AppState {
     /// discards the trial: balances, orders, profiles, revision and tick state
     /// stay identical to the pre-request snapshot and the caller receives a
     /// structured `500 internal_error`. The returned revision is the revision
-    /// that was actually persisted. Commands that leave the world unchanged
-    /// (for example idempotent no-op updates) skip the store write.
+    /// that was actually persisted. Use [`AppState::commit_mutation_if`] for
+    /// commands that can legitimately be a no-op; this helper always treats
+    /// the command as a mutation and persists volatile clock changes too.
     ///
     /// # Errors
     ///
@@ -238,12 +240,34 @@ impl AppState {
     where
         F: FnOnce(&mut World) -> Result<T, ApiError>,
     {
+        self.commit_mutation_if(|world| Ok((apply(world)?, true)))
+            .await
+    }
+
+    /// Like [`AppState::commit_mutation`] but the closure reports whether it
+    /// actually changed the world. When it returns `changed == false`, the
+    /// trial is discarded without snapshot serialization, store write, or
+    /// swapping, and volatile clock/heartbeat changes are not persisted. The
+    /// live world `revision`/`world_time_ms` are returned.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    #[allow(clippy::too_many_lines)]
+    pub async fn commit_mutation_if<T, F>(&self, apply: F) -> Result<(T, u64, i64), ApiError>
+    where
+        F: FnOnce(&mut World) -> Result<(T, bool), ApiError>,
+    {
         let _guard = self.save_lock.lock().await;
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
         let last_fingerprint = *self.last_saved_fingerprint.lock().await;
         let mut world_guard = self.world.lock().await;
         let mut trial = world_guard.clone();
-        let value = apply(&mut trial)?;
+        let (value, changed) = apply(&mut trial)?;
+        if !changed {
+            return Ok((value, world_guard.revision, world_guard.world_time_ms));
+        }
         let prepared = match prepare_snapshot(&mut trial, last_revision, last_fingerprint) {
             Ok(prepared) => prepared,
             Err(err) => {
@@ -282,6 +306,11 @@ impl AppState {
     ///   replay still requires a valid active session.
     /// * Without a key this behaves like [`AppState::commit_mutation`], built
     ///   through `build` to produce the JSON body.
+    /// * Cache hits are checked on the live world before cloning, so replays
+    ///   do not pay the trial-clone cost.
+    /// * Only mutating successes are cached: a successful command that leaves
+    ///   the world byte-identical is returned but not stored in the cache
+    ///   (all five wired endpoints always mutate/bump revision on success).
     ///
     /// # Errors
     ///
@@ -308,10 +337,9 @@ impl AppState {
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
         let last_fingerprint = *self.last_saved_fingerprint.lock().await;
         let mut world_guard = self.world.lock().await;
-        let mut trial = world_guard.clone();
-        validate(&trial)?;
+        validate(&world_guard)?;
         if let Some(key) = key
-            && let Some(entry) = trial.idempotency.lookup(profile_id, scope, key)
+            && let Some(entry) = world_guard.idempotency.lookup(profile_id, scope, key)
         {
             if entry.request_hash != request_hash {
                 return Err(ApiError::new(
@@ -328,6 +356,7 @@ impl AppState {
                 world_time_ms: entry.world_time_ms,
             });
         }
+        let mut trial = world_guard.clone();
         let value = apply(&mut trial)?;
         if trial.revision <= last_revision {
             match prepare_snapshot(&mut trial, last_revision, last_fingerprint) {
@@ -407,13 +436,12 @@ impl AppState {
         })
     }
 
-    /// Replaces the world (operator reset): clears the stored row, saves the
-    /// new snapshot, then swaps the in-memory world. Holding the world lock
-    /// across the store update keeps the reset atomic from the perspective of
-    /// concurrent commands. If clearing succeeds but saving the new snapshot
-    /// fails, the old in-memory world is kept and the saved markers are reset
-    /// so the next `persist_world` call retries instead of being skipped by
-    /// stale revision/fingerprint bookkeeping.
+    /// Replaces the world (operator reset): atomically replaces the stored
+    /// snapshot row (regardless of its prior revision) and then swaps the
+    /// in-memory world. Holding the world lock across the store update keeps
+    /// the reset atomic from the perspective of concurrent commands; a failed
+    /// store replacement leaves both the old stored snapshot and the old
+    /// in-memory world untouched (no clear-then-save window).
     ///
     /// # Errors
     ///
@@ -446,16 +474,7 @@ impl AppState {
         let revision = snapshot.revision;
         let mut world = self.world.lock().await;
         self.store
-            .clear()
-            .await
-            .map_err(|err| persistence_error(err.to_string()))?;
-        // The stored row is gone from here on. Reset bookkeeping before the
-        // save so a failure cannot leave the old higher revision in place and
-        // skip later persistence attempts.
-        self.last_saved_revision.store(0, Ordering::SeqCst);
-        *self.last_saved_fingerprint.lock().await = None;
-        self.store
-            .save(snapshot)
+            .replace(snapshot)
             .await
             .map_err(|err| persistence_error(err.to_string()))?;
         *world = new_world;

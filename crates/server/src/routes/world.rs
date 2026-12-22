@@ -256,14 +256,43 @@ async fn mark_read_inner(
     }
     let claims = crate::routes::market::mutation_claims(state, headers)?;
     let now = now_ms();
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = crate::routes::market::verified_owner(&world, &claims)?;
+        let profile = world
+            .profile(&owner)
+            .ok_or(engine::WorldError::ProfileNotFound)?;
+        let has_unread = profile
+            .notifications
+            .iter()
+            .any(|notification| !notification.read && (all || ids.contains(&notification.id)));
+        if has_unread {
+            None
+        } else {
+            Some((
+                profile.unread_notification_count(),
+                world.revision,
+                world.world_time_ms,
+            ))
+        }
+    };
+    if let Some((unread_count, revision, world_time_ms)) = noop {
+        return Ok(Json(MarkNotificationsReadResponse {
+            revision,
+            world_time_ms,
+            marked_read: 0,
+            unread_count,
+        }));
+    }
     let ((marked_read, unread_count, mutated), revision, world_time_ms) = state
-        .commit_mutation(|world| {
+        .commit_mutation_if(|world| {
             let owner = crate::routes::market::verified_owner(world, &claims)?;
             let before = world.revision;
             let (marked, unread) = world
                 .mark_notifications_read(&owner, all, ids, now)
                 .map_err(ApiError::from)?;
-            Ok((marked, unread, world.revision != before))
+            let mutated = world.revision != before;
+            Ok(((marked, unread, mutated), mutated))
         })
         .await?;
     if mutated {

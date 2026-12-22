@@ -6,7 +6,8 @@ use domain::enums::ContactId;
 use serde_json::Value;
 
 pub use super::contact_inbox::{
-    contact_is_protected, mark_contact_message_read, protected_contact_ids, push_contact_message,
+    contact_is_protected, contact_message_exists, mark_contact_message_read, protected_contact_ids,
+    push_contact_message,
 };
 
 use crate::contacts::{ContactDefinition, ContactTrustState, level_for_xp};

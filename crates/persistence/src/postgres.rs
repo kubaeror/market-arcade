@@ -89,6 +89,25 @@ impl WorldStore for PgWorldStore {
         })
     }
 
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        let revision = i64::try_from(snapshot.revision)
+            .map_err(|_| StoreError::InvalidSnapshot("revision out of range".into()))?;
+        sqlx::query(
+            "INSERT INTO world_state (id, revision, saved_at, state) \
+             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
+             ON CONFLICT (id) DO UPDATE \
+             SET revision = EXCLUDED.revision, \
+                 saved_at = EXCLUDED.saved_at, \
+                 state = EXCLUDED.state",
+        )
+        .bind(revision)
+        .bind(snapshot.saved_at_ms)
+        .bind(Json(snapshot.state))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     async fn clear(&self) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM world_state WHERE id = 1")
             .execute(&self.pool)

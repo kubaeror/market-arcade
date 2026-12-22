@@ -51,14 +51,30 @@ async fn put_note(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        world
+            .preview_trade_journal_upsert(&owner, &entry_id, &request, now)
+            .map_err(ApiError::from)?
+            .map(|annotation| (annotation, world.revision, world.world_time_ms))
+    };
+    if let Some((annotation, revision, world_time_ms)) = noop {
+        return Ok(Json(json!({
+            "revision": revision,
+            "world_time_ms": world_time_ms,
+            "note": annotation,
+        })));
+    }
     let ((annotation, changed), revision, world_time_ms) = state
-        .commit_mutation(|world| {
+        .commit_mutation_if(|world| {
             let owner = verified_owner(world, &claims)?;
             let before = world.revision;
             let annotation = world
                 .upsert_trade_journal_note(&owner, &entry_id, &request, now)
                 .map_err(ApiError::from)?;
-            Ok((annotation, world.revision != before))
+            let changed = world.revision != before;
+            Ok(((annotation, changed), changed))
         })
         .await?;
     if changed {
@@ -77,12 +93,35 @@ async fn delete_note(
     Path(entry_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (removed, revision, world_time_ms) = state
-        .commit_mutation(|world| {
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        if world
+            .preview_trade_journal_remove(&owner, &entry_id)
+            .map_err(ApiError::from)?
+        {
+            None
+        } else {
+            Some((world.revision, world.world_time_ms))
+        }
+    };
+    if let Some((revision, world_time_ms)) = noop {
+        return Ok(Json(json!({
+            "revision": revision,
+            "world_time_ms": world_time_ms,
+            "entry_id": entry_id,
+            "removed": false,
+        })));
+    }
+    let ((removed, _changed), revision, world_time_ms) = state
+        .commit_mutation_if(|world| {
             let owner = verified_owner(world, &claims)?;
-            world
+            let before = world.revision;
+            let removed = world
                 .remove_trade_journal_note(&owner, &entry_id)
-                .map_err(ApiError::from)
+                .map_err(ApiError::from)?;
+            let changed = world.revision != before;
+            Ok(((removed, changed), changed))
         })
         .await?;
     if removed {

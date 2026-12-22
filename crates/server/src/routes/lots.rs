@@ -303,13 +303,34 @@ async fn watch_lot(
     ApiJson(body): ApiJson<WatchBody>,
 ) -> Result<Json<RevisionEnvelope<LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (view, revision, world_time_ms) = state
-        .commit_mutation(|world| {
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        if world.lot_watch_value(&owner, &id).map_err(ApiError::from)? == body.watching {
+            let view = world
+                .lot_detail(Some(&owner), &id)
+                .map_err(ApiError::from)?;
+            Some((view, world.revision, world.world_time_ms))
+        } else {
+            None
+        }
+    };
+    if let Some((view, revision, world_time_ms)) = noop {
+        return Ok(Json(RevisionEnvelope {
+            revision,
+            world_time_ms,
+            data: view,
+        }));
+    }
+    let ((view, _changed), revision, world_time_ms) = state
+        .commit_mutation_if(|world| {
             let owner = verified_owner(world, &claims)?;
+            let before = world.revision;
             let view = world
                 .set_lot_watch(&owner, &id, body.watching)
                 .map_err(ApiError::from)?;
-            Ok(view)
+            let changed = world.revision != before;
+            Ok(((view, changed), changed))
         })
         .await?;
     Ok(Json(RevisionEnvelope {
