@@ -155,7 +155,9 @@ this file with their own route sections.
   bounded and pending memory is O(1); mutations, idle-session end, catch-up
   checkpoints (every 200 ticks), catch-up completion, operator reset and
   shutdown still persist immediately. A failed coalesced tick save marks
-  `persistence: "failed"` in `/api/ready` and retries on the next cadence; a
+  `persistence: "failed"` in `/api/ready` and retries with bounded exponential
+  backoff (base cadence doubling up to 30 s; repeated failures log at debug
+  after the first warning); readiness stays failed until a save succeeds. A
   coalesced save that loses an optimistic revision race is dropped as stale
   and retried with the latest world without surfacing an error to clients.
   The PostgreSQL snapshot store enforces
@@ -579,10 +581,11 @@ save the `persistence: "failed"` marker clears only on the next successful
 store save (a committed mutation, coalesced tick save, catch-up checkpoint,
 shutdown save or operator reset) — probing `/api/ready`, idempotent replays
 and no-op requests do not clear it. A failed coalesced tick save re-arms the
-pending flag and retries on the next `TICK_PERSIST_INTERVAL_MS` cadence. In a
-fully quiescent world (no active session/ticks and no writes) readiness can
-therefore stay 503 after database recovery until the next write; this is
-deliberate fail-closed behavior. Production
+pending flag and retries with bounded exponential backoff (`TICK_PERSIST_INTERVAL_MS`
+doubling up to 30 s) while readiness remains failed. In a fully quiescent world
+(no active session/ticks and no writes) readiness can stay 503 after database
+recovery until the next retry/write succeeds; this is deliberate fail-closed
+behavior. Production
 startup is fail-closed: when `DATABASE_URL` is set, an unreachable database or
 migration error aborts startup instead of falling back to memory. The
 in-memory store requires no `DATABASE_URL` **and** explicit

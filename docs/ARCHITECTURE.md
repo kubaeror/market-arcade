@@ -125,20 +125,41 @@ Snapshot save/load and tick performance are measured in release mode by
   queued snapshot copy; each flush captures the latest world under lock, so
   pending memory is O(1) and no saves overlap. A crash can therefore lose at
   most the tick-only interval window, while commands/session state remain
-  durable immediately.
+  durable immediately. The production worker reads the wall clock **after**
+  acquiring `save_lock` (so lock contention cannot record a stale cadence
+  timestamp); deterministic tests pass an explicit fake timestamp to
+  `flush_tick_persist_if_due`. `start_tick_persist_worker` is guarded against
+  duplicate starts and is terminal after shutdown; background workers are
+  spawned only after the listener binds so bind failure leaves none detached.
 - **Failures and stale saves:** a failed coalesced tick save marks
-  `persistence: "failed"` (readiness 503) and re-arms the pending flag for the
-  next cadence; a later successful save clears it. A coalesced tick save that
+  `persistence: "failed"` (readiness 503) and re-arms the pending flag with
+  bounded exponential backoff (the configured cadence for the first retry,
+  then doubling up to 30 s; the first consecutive failure logs at `warn`, later
+  retries at `debug`). Readiness stays failed until a save succeeds; a later
+  successful save clears it and resets the backoff. A coalesced tick save that
   hits an optimistic `RevisionConflict` is treated as stale (recorded as
   `save_skipped_stale`, not a failure): it never surfaces to clients,
   never degrades readiness, advances the last-saved revision to the store's
   newer revision and re-arms pending so the next cadence writes the latest
   world with a fresh revision. Mutation conflicts/failures still return `500`
   and roll back the trial.
+- **Readiness and cancellation ordering:** every readiness marker update
+  (`mark_persistence_ok`/`mark_persistence_failed`) and last-saved bookkeeping
+  write runs while `save_lock` is held, including `replace_world` (no marker
+  update after the lock drops), so concurrent saves/resets cannot invert the
+  marker. After a store write succeeds, revision/fingerprint bookkeeping and
+  readiness are updated before awaiting the world lock for the trial/reset
+  swap; if a handler future is cancelled while waiting for that lock, the next
+  save sees the persisted revision and bumps past it to heal (the in-memory
+  world can lag the store until that next save, tracked as a residual for the
+  cooperative-shutdown merge).
 - **Shutdown:** SIGINT/SIGTERM stops the ticker/idle tasks, calls
   `AppState::shutdown_persistence()` to stop the tick persistence worker and
   await any in-flight coalesced save, then `persist_world()` writes the latest
   coherent world once (a no-op when the drained save already persisted it).
+  The drain await has no internal timeout and is bounded by store/database
+  timeouts and the compose stop grace period; pending unsaved tick state is
+  left dirty for the final `persist_world`.
 - **Stats and observability:** `state.persistence_metrics()` returns lock-free
   `save_attempted`/`save_succeeded`/`save_failed`/
   `save_skipped_unchanged`/`save_skipped_stale` counters,

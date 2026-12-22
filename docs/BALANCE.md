@@ -336,7 +336,9 @@ Tape 5 000, 500 tick candles/SKU, 100 recent trades/SKU, 1 000 terminal market
 orders, ledger tail 5 000, per-profile journal/notifications/story/contact
 messages/progression history, regime/index history 600, whale alerts 200,
 float estimates 120, quiet ledger/leaks, lot bid history, latest Offline Report
-per profile, watchlist seen-promo history).
+per profile, watchlist seen-promo history). These bounds keep 7-day and
+14-day snapshots bounded (~19–24 MB with the expanded 4,108-SKU catalog, as
+in the table above) without unbounded growth during long catch-ups.
 
 ### Snapshot persistence efficiency and tick coalescing (P1-2 / H-1)
 
@@ -349,8 +351,9 @@ per profile, watchlist seen-promo history).
   Mutations, idle-session end, operator reset, catch-up checkpoints (every 200
   ticks), catch-up completion and shutdown remain immediately durable; a hard
   crash can lose at most the tick-only interval window. Failed coalesced tick
-  saves mark readiness failed and retry on the next cadence; stale coalesced
-  saves are dropped and retried latest (no client error).
+  saves mark readiness failed and retry with bounded exponential backoff
+  (base cadence doubling up to 30 s; first failure warns, later retries debug);
+  stale coalesced saves are dropped and retried latest (no client error).
 - **Lock hold reduction (debug workspace measurement, fresh catalog world
   ~13.3 MB JSON):** `World::clone` (with `Arc<CatalogIndex>`, removing ~6 ms
   of deep catalog-index copy) measured ~15–20 ms in debug; `serde_json` value
@@ -370,10 +373,9 @@ per profile, watchlist seen-promo history).
   bytes, and save/world lock wait & hold last/max ms for `/api/ready` health,
   logs and the PR #10 `/api/metrics` merge hook. The new server integration
   suite `crates/server/tests/api_persistence_efficiency.rs` validates
-  coalescing with a fake clock, stale-save safety, retry/readiness, shutdown
-  drain, snapshot round-trip parity and concurrent request/tick stress. These bounds keep 7-day and 14-day
-snapshots around 10–12.3 MB (Batch P) without unbounded growth during long
-catch-ups.
+  coalescing with a fake clock and live worker, stale-save safety, bounded
+  retry backoff/readiness, shutdown drain, snapshot round-trip parity,
+  reset/save readiness ordering and concurrent request/tick stress.
 
 Heartbeat/catch-up SSE throttling is covered by the Task 11 server tests
 (`api_sim.rs`); the Task 12 HTTP journeys also verify deferred catch-up

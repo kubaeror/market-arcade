@@ -90,7 +90,10 @@ this interval on a hard crash; committed mutations, session ends, catch-up
 checkpoints and graceful shutdown persist immediately. Failed coalesced tick
 saves mark `/api/ready` persistence failed and retry on the next cadence;
 persistence counters are available on server state for logs/health and the
-PR #10 `/api/metrics` hook.
+PR #10 `/api/metrics` hook. Failed coalesced tick saves retry with bounded
+exponential backoff (base cadence doubling up to 30 s) and keep `/api/ready`
+degraded until a save succeeds; warnings log once per failure streak, then at
+debug.
 
 ### Generating secrets
 
