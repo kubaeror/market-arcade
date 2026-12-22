@@ -35,7 +35,6 @@ describe('InventoryFilterDrawer float inputs', () => {
   })
 
   it('accepts partial decimal drafts like 0. and .5, clears cleanly and rejects invalid text', async () => {
-    const user = userEvent.setup()
     const onChange = vi.fn()
     render(
       <InventoryFilterDrawer
