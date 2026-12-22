@@ -2,7 +2,7 @@
 
 use super::super::calendar::world_week_number;
 use super::super::news::{format_index_micros, format_pct_bps};
-use super::{ArticleDraft, BTreeMap, World, format_usd};
+use super::{ArticleDraft, BTreeMap, World, format_usd, sanitize_plain};
 use crate::items::provenance::actor_handle;
 use crate::market::OrderSide;
 use crate::progression::time::{DAY_MS, week_index};
@@ -60,6 +60,121 @@ impl World {
         self.publish_calendar_article(now_ms);
         let _ = self.publish_rumor(None, now_ms);
         self.publish_daily_whale_watch(now_ms);
+        self.record_daily_recap(now_ms);
+    }
+
+    /// Builds/updates the bounded daily market recap card for the current game
+    /// day (exposed through `/api/calendar`, the Newsroom and Offline Report).
+    #[allow(clippy::too_many_lines)]
+    pub fn record_daily_recap(&mut self, now_ms: i64) {
+        use super::super::state::MAX_DAILY_RECAPS;
+        let summary = self.market_index_summary(now_ms);
+        let day = crate::progression::time::day_index(now_ms);
+        let day_cutoff = now_ms.saturating_sub(DAY_MS);
+        let mut top: Option<(i64, String)> = None;
+        for (sku, state) in &self.market.skus {
+            let previous = state
+                .daily_candles
+                .iter()
+                .rev()
+                .find(|candle| candle.start_ms < day_cutoff)
+                .map_or(state.seed_price_cents.max(1), |candle| {
+                    candle.close_cents.max(1)
+                });
+            if previous <= 0 {
+                continue;
+            }
+            let change = crate::valuation::mul_div_sat(
+                state.fvm_cents.saturating_sub(previous),
+                10_000,
+                previous,
+            );
+            if top.as_ref().is_none_or(|(best, best_sku)| {
+                change.abs() > best.abs() || (change.abs() == best.abs() && *sku < *best_sku)
+            }) {
+                top = Some((change, sku.clone()));
+            }
+        }
+        let mut active_events: Vec<String> = self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| event.is_active(now_ms))
+            .map(|event| event.name.clone())
+            .collect();
+        active_events.sort();
+        active_events.dedup();
+        let mut active_boom_kinds: Vec<String> = self
+            .world_events
+            .active_booms
+            .iter()
+            .filter(|boom| boom.is_active_at(now_ms))
+            .map(|boom| boom.kind.clone())
+            .collect();
+        active_boom_kinds.sort();
+        active_boom_kinds.dedup();
+        let top_sku = top.as_ref().map(|(_, sku)| sku.clone());
+        let top_change = top.as_ref().map_or(0, |(change, _)| *change);
+        let mover_label = top_sku.as_deref().map_or_else(
+            || "the basket".to_string(),
+            |sku| self.item_display_name(sku),
+        );
+        let mut recap_ctx = BTreeMap::new();
+        recap_ctx.insert("regime".to_string(), summary.regime.clone());
+        recap_ctx.insert("item".to_string(), mover_label.clone());
+        recap_ctx.insert("day".to_string(), day.to_string());
+        let recap_headline = self.render_headline_template(
+            "head_vault_today",
+            "Daily Vault recap: {regime} tape with {item} leading.",
+            &recap_ctx,
+        );
+        let mover_suffix = if top_sku.is_some() {
+            format!("; top mover at {}.", format_pct_bps(top_change))
+        } else {
+            ".".to_string()
+        };
+        let headline = format!(
+            "Day {day}: {recap_headline} V730 {} ({}), {} volume{mover_suffix}",
+            format_index_micros(summary.index_value_micros),
+            format_pct_bps(summary.change_24h_bps),
+            format_usd(summary.volume_gross_cents)
+        );
+        let recap = super::super::state::DailyRecap {
+            day_index: day,
+            world_time_ms: now_ms,
+            regime: summary.regime.clone(),
+            index_value_micros: summary.index_value_micros,
+            change_24h_bps: summary.change_24h_bps,
+            volume_gross_cents: summary.volume_gross_cents,
+            active_events,
+            active_boom_kinds,
+            top_mover_sku: top_sku,
+            top_mover_name: top.as_ref().map(|(_, sku)| self.item_display_name(sku)),
+            top_mover_change_bps: top_change,
+            headline: sanitize_plain(&headline),
+        };
+        if let Some(existing) = self
+            .world_events
+            .daily_recaps
+            .iter_mut()
+            .find(|item| item.day_index == day)
+        {
+            *existing = recap;
+        } else {
+            self.world_events.daily_recaps.push(recap);
+        }
+        self.world_events
+            .daily_recaps
+            .sort_by_key(|item| item.day_index);
+        while self.world_events.daily_recaps.len() > MAX_DAILY_RECAPS {
+            self.world_events.daily_recaps.remove(0);
+        }
+    }
+
+    /// Returns bounded daily recap cards (oldest first).
+    #[must_use]
+    pub fn daily_recaps(&self) -> Vec<super::super::state::DailyRecap> {
+        self.world_events.daily_recaps.clone()
     }
 
     #[allow(clippy::too_many_lines)]

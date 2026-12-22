@@ -40,28 +40,47 @@ impl World {
                 if let Some(event) = event {
                     self.apply_event_instance(&event.id);
                     let _ = self.publish_event_article(&event, now_ms);
+                    self.notify_world_event_start(&event, "schedule", now_ms);
                 }
             }
         }
         let current_slot = now_ms.div_euclid(DIRECTOR_SLOT_MS);
-        let Some(last_slot) = self.world_events.last_director_slot else {
+        if let Some(last_slot) = self.world_events.last_director_slot {
+            if current_slot > last_slot {
+                let start_slot = last_slot.saturating_add(1);
+                let span = current_slot.saturating_sub(start_slot).min(2_000);
+                for offset in 0..=span {
+                    let slot = start_slot.saturating_add(offset);
+                    let slot_now = slot.saturating_mul(DIRECTOR_SLOT_MS);
+                    let _ = self.run_director_slot(
+                        slot,
+                        slot_now.max(now_ms.min(slot_now.saturating_add(DIRECTOR_SLOT_MS - 1))),
+                    );
+                }
+            }
             self.world_events.last_director_slot = Some(current_slot);
-            return;
-        };
-        if current_slot <= last_slot {
-            return;
+        } else {
+            self.world_events.last_director_slot = Some(current_slot);
         }
-        let start_slot = last_slot.saturating_add(1);
-        let span = current_slot.saturating_sub(start_slot).min(2_000);
-        for offset in 0..=span {
-            let slot = start_slot.saturating_add(offset);
-            let slot_now = slot.saturating_mul(DIRECTOR_SLOT_MS);
-            let _ = self.run_director_slot(
-                slot,
-                slot_now.max(now_ms.min(slot_now.saturating_add(DIRECTOR_SLOT_MS - 1))),
-            );
+        // Guaranteed daily market beat: every game day gets lively content
+        // once the 12h slots have had their chance, with deterministic
+        // catch-up across idle restarts and no duplicate day runs.
+        let day = crate::progression::time::day_index(now_ms);
+        if self.world_events.last_daily_beat_day != Some(day) {
+            self.world_events.last_daily_beat_day = Some(day);
+            let day_start = crate::progression::time::day_start_ms(now_ms);
+            let day_end = day_start.saturating_add(crate::progression::time::DAY_MS);
+            // Booms have their own faster cadence; the daily beat guarantees
+            // flash/macro policy variety on every game day regardless.
+            let started_today = self.world_events.events.iter().any(|event| {
+                matches!(event.tier.as_str(), "flash" | "macro")
+                    && event.start_at_ms >= day_start
+                    && event.start_at_ms < day_end
+            });
+            if !started_today {
+                let _ = self.run_daily_market_beat(day, now_ms);
+            }
         }
-        self.world_events.last_director_slot = Some(current_slot);
     }
 
     /// Finalizes events whose end timestamp has passed (idempotent).
@@ -109,7 +128,9 @@ impl World {
             if event.tier != "macro" {
                 continue;
             }
-            active_ids.push(event.id.clone());
+            if !active_ids.contains(&event.id) {
+                active_ids.push(event.id.clone());
+            }
             let effect = &event.effects;
             if effect.external_demand_multiplier_bps > 10_000 {
                 external_uplift =
@@ -148,6 +169,8 @@ impl World {
                 liquidity = Some(condition.clone());
             }
         }
+        active_ids.sort();
+        active_ids.dedup();
         state.active_macro_ids = active_ids;
         state.external_demand_multiplier_bps = 10_000i64
             .saturating_add(external_uplift)

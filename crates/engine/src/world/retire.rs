@@ -454,12 +454,11 @@ impl World {
         }
 
         // 10. Profile-scoped transient state and residual escrow safety.
-        // (When F4 `feat/immersion-events` lands, also clear
-        // `profile.price_alerts` here and include it in the dirty check.)
         if let Some(profile) = self.profile_mut(profile_id) {
             if !profile.watchlist.is_empty()
                 || !profile.watchlist_last_price_cents.is_empty()
                 || !profile.watchlist_seen_promos.is_empty()
+                || !profile.price_alerts.is_empty()
                 || !profile.trade_favorites.is_empty()
                 || profile.prediction_value_cents != 0
                 || profile.debt_cents != 0
@@ -469,6 +468,7 @@ impl World {
             profile.watchlist.clear();
             profile.watchlist_last_price_cents.clear();
             profile.watchlist_seen_promos.clear();
+            profile.price_alerts.clear();
             profile.trade_favorites.clear();
             profile.prediction_value_cents = 0;
             profile.debt_cents = 0;

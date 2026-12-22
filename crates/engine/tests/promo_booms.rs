@@ -422,8 +422,8 @@ fn legacy_snapshot_hydrates_campaigns_and_boom_without_reset() {
             .any(|kind| kind == "sticker_boom"),
         "hydrated legacy world must expose the bootstrap boom kind"
     );
-    assert_eq!(decoded.world_events.content.promo_campaigns.len(), 9);
-    assert_eq!(decoded.world_events.content.boom_events.len(), 7);
+    assert_eq!(decoded.world_events.content.promo_campaigns.len(), 13);
+    assert_eq!(decoded.world_events.content.boom_events.len(), 9);
     // Existing clearance promos are preserved alongside campaign promos.
     assert!(
         decoded

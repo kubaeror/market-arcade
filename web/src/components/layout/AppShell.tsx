@@ -83,21 +83,25 @@ export function AppShell() {
   const [instantSellOpen, setInstantSellOpen] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [onboardingCheckedId, setOnboardingCheckedId] = useState<string | null>(null)
+  const [tourOpen, setTourOpen] = useState(false)
 
   // Storefront cart/redeem/onboarding shortcuts can be triggered from pages.
   useEffect(() => {
     const onOpenCart = () => setVaultCartOpen(true)
     const onOpenRedeem = () => setRedeemOpen(true)
     const onOpenOnboarding = () => setOnboardingOpen(true)
+    const onOpenTour = () => setTourOpen(true)
     const onOpenInstantSell = () => setInstantSellOpen(true)
     window.addEventListener('vault:open-cart', onOpenCart)
     window.addEventListener('vault:open-redeem', onOpenRedeem)
     window.addEventListener('vault:open-onboarding', onOpenOnboarding)
+    window.addEventListener('vault:open-tour', onOpenTour)
     window.addEventListener('vault:open-instant-sell', onOpenInstantSell)
     return () => {
       window.removeEventListener('vault:open-cart', onOpenCart)
       window.removeEventListener('vault:open-redeem', onOpenRedeem)
       window.removeEventListener('vault:open-onboarding', onOpenOnboarding)
+      window.removeEventListener('vault:open-tour', onOpenTour)
       window.removeEventListener('vault:open-instant-sell', onOpenInstantSell)
     }
   }, [])
@@ -172,6 +176,9 @@ export function AppShell() {
       markOnboardingDone(me.id)
     }
     setOnboardingOpen(false)
+  }
+  const closeTour = () => {
+    setTourOpen(false)
   }
 
   // Offline report entry point (auto after catch-up or from profile menu).
@@ -306,6 +313,8 @@ export function AppShell() {
           leaving={leaveSession.isPending}
           onboardingOpen={onboardingOpen}
           closeOnboarding={closeOnboarding}
+          tourOpen={tourOpen}
+          closeTour={closeTour}
           reportOpen={reportOpen}
           reportRequested={reportRequested}
           setReportRequested={setReportRequested}

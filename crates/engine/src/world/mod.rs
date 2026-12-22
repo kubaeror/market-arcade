@@ -31,15 +31,18 @@ use crate::venues::VenueAccountsState;
 use crate::wanted::WantedState;
 
 mod codes;
+mod daily;
 mod hydration;
 mod init;
 mod portfolio;
 mod profiles;
+mod public_profile;
 mod retire;
 mod session;
 pub mod snapshot;
 
 pub use init::*;
+pub use public_profile::{PublicPrintView, PublicProfileView, PublicTitleView};
 pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};
 pub use snapshot::{
     OLDEST_SUPPORTED_SCHEMA_VERSION, SNAPSHOT_MIGRATIONS, SnapshotDrift, SnapshotMetadata,

@@ -2,11 +2,19 @@
 //! counter, cancel and expiry.
 
 use super::offer_quote::{validate_and_quote, validate_and_quote_actor};
+use super::partners::{
+    PartnerItemSide, list_partners, partner_inventory, partner_line_value_cents, partner_name,
+};
 use super::state::{
     ExchangeOffer, ExchangeOfferRequest, ExchangePreview, OfferInitiator, OfferStatus,
     PartnerDecision,
 };
 use crate::error::WorldError;
+use crate::progression::time::day_index;
+use crate::util::fnv1a;
+use crate::venues::{StackLine, TRADE_DESK_PARTNER_ID};
+use domain::Wallet;
+use domain::rng::StreamRng;
 
 impl crate::world::World {
     /// Previews an Exchange offer with partner values, commission and the
@@ -114,6 +122,17 @@ impl crate::world::World {
         match preview.decision {
             PartnerDecision::Manual => {
                 self.exchange.offers.insert(id, offer.clone());
+                if let Some(recipient_id) = preview.partner.profile_id.clone() {
+                    let sender_label = self
+                        .profile(profile_id)
+                        .map_or_else(|| profile_id.to_string(), |profile| profile.name.clone());
+                    self.notify_exchange_offer_received(
+                        &recipient_id,
+                        &offer,
+                        &sender_label,
+                        now_ms,
+                    );
+                }
             }
             PartnerDecision::Decline => {
                 offer.status = OfferStatus::Declined;
@@ -381,7 +400,7 @@ impl crate::world::World {
         &mut self,
         profile_id: &str,
         request: &ExchangeOfferRequest,
-        _now_ms: i64,
+        now_ms: i64,
     ) -> Result<ExchangeOffer, WorldError> {
         let validated = validate_and_quote(self, profile_id, request)?;
         let preview = validated.preview;
@@ -390,6 +409,7 @@ impl crate::world::World {
                 "incoming partner offers require a non-profile partner".to_string(),
             ));
         }
+        let counterpart_label = partner_name(self, &preview.partner);
         let serial = self.exchange.next_offer_serial;
         self.exchange.next_offer_serial = serial.saturating_add(1);
         let id = format!("xoff_{serial:06}");
@@ -420,8 +440,172 @@ impl crate::world::World {
             settlement: None,
         };
         self.exchange.offers.insert(id, offer.clone());
+        self.notify_exchange_offer_received(
+            profile_id,
+            &offer,
+            &counterpart_label,
+            now_ms.max(self.world_time_ms),
+        );
         self.revision = self.revision.saturating_add(1);
         Ok(offer)
+    }
+
+    /// Pushes one bounded `exchange_offer_received` notification (and journal
+    /// entry) to the recipient profile. Idempotent per offer id.
+    pub(super) fn notify_exchange_offer_received(
+        &mut self,
+        recipient_id: &str,
+        offer: &ExchangeOffer,
+        counterpart_label: &str,
+        at_ms: i64,
+    ) {
+        let world_time_ms = self.world_time_ms;
+        let Some(profile) = self.profile_mut(recipient_id) else {
+            return;
+        };
+        let marker = format!("offer {}", offer.id);
+        if profile
+            .notifications
+            .iter()
+            .rev()
+            .take(20)
+            .any(|note| note.kind == "exchange_offer_received" && note.message.contains(&marker))
+        {
+            return;
+        }
+        profile.push_notification(
+            at_ms,
+            world_time_ms,
+            "exchange_offer_received",
+            "New Exchange offer",
+            &format!(
+                "Incoming {marker} from {counterpart_label} awaits your decision; it expires at game time {}.",
+                super::super::world_events::calendar::format_time_ms(offer.expires_at_ms)
+            ),
+        );
+        profile.push_journal(
+            at_ms,
+            world_time_ms,
+            "exchange_offer_received",
+            &format!("New incoming Exchange {marker}"),
+        );
+    }
+
+    /// Deterministic autonomous incoming-offer hook: once per game day at
+    /// midday, a bounded set of non-retired profiles with Vault balance and no
+    /// recent incoming offer receives one valid partner offer (partner gives a
+    /// stack, profile pays the Vault top-up). Bounded to one per profile/day,
+    /// at most 8 offers per tick and idempotent per tick index; the profile
+    /// scan starts at a day-rotated offset so all profiles are served fairly
+    /// over time. Safe on catch-up and legacy hydration.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn autonomous_incoming_offers_tick(&mut self, tick_end_ms: i64) {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        if tick_index % 288 != 144
+            || self.exchange.last_incoming_offer_tick_index == Some(tick_index)
+        {
+            return;
+        }
+        self.exchange.last_incoming_offer_tick_index = Some(tick_index);
+        let now = self.world_time_ms.max(tick_end_ms);
+        let day = day_index(now);
+        let mut profile_ids: Vec<String> = self
+            .profiles
+            .iter()
+            .filter(|profile| !profile.retired)
+            .map(|profile| profile.id.clone())
+            .collect();
+        profile_ids.sort();
+        if profile_ids.is_empty() {
+            return;
+        }
+        let profile_count = u64::try_from(profile_ids.len()).unwrap_or(1).max(1);
+        let start = usize::try_from(day.wrapping_mul(8) % profile_count).unwrap_or(0);
+        profile_ids.rotate_left(start);
+        let mut created_total = 0usize;
+        for profile_id in profile_ids {
+            if created_total >= 8 {
+                break;
+            }
+            let recent_offer = self.exchange.offers.values().any(|offer| {
+                offer.profile_id == profile_id
+                    && offer.initiator == OfferInitiator::Partner
+                    && (offer.status.is_open()
+                        || offer.created_at_ms.saturating_add(43_200_000) > now)
+            });
+            if recent_offer {
+                continue;
+            }
+            let vault_balance = self.venue_balance(&profile_id, Wallet::Vault).max(0);
+            if vault_balance < 100 {
+                continue;
+            }
+            let mut partners: Vec<_> = list_partners(self, Some(&profile_id))
+                .into_iter()
+                .filter(|info| {
+                    !info.partner.is_profile()
+                        && info.partner.unlocked
+                        && info.partner.id != TRADE_DESK_PARTNER_ID
+                        && info.inventory_positions > 0
+                })
+                .collect();
+            partners.sort_by(|a, b| a.partner.id.cmp(&b.partner.id));
+            if partners.is_empty() {
+                continue;
+            }
+            let salt = day
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(fnv1a(profile_id.as_bytes()));
+            let mut rng = StreamRng::derive(self.seed, "exchange_incoming_offer", salt);
+            rng.shuffle(&mut partners);
+            for info in partners.into_iter().take(4) {
+                let mut options: Vec<(i64, String)> = partner_inventory(self, &info.partner)
+                    .into_iter()
+                    .filter(|item| item.kind == "stack" && item.qty > 0)
+                    .map(|item| {
+                        (
+                            partner_line_value_cents(
+                                self,
+                                info.partner.model,
+                                &item.sku,
+                                None,
+                                1,
+                                PartnerItemSide::PartnerGives,
+                            )
+                            .max(1),
+                            item.sku,
+                        )
+                    })
+                    .collect();
+                options.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                let margin = info.partner.model.margin_bps().max(0);
+                let commission_bps = self.exchange_commission_bps();
+                let chosen = options.into_iter().find_map(|(unit_value, sku)| {
+                    let topup =
+                        crate::valuation::mul_div_sat(unit_value, 10_000 + margin, 10_000).max(1);
+                    let commission =
+                        crate::valuation::mul_div_sat(unit_value, commission_bps, 10_000).max(0);
+                    (topup.saturating_add(commission) <= vault_balance).then_some((sku, topup))
+                });
+                let Some((sku, topup)) = chosen else {
+                    continue;
+                };
+                let request = ExchangeOfferRequest {
+                    partner_id: info.partner.id.clone(),
+                    receive_stacks: vec![StackLine { sku, qty: 1 }],
+                    profile_topup_cents: topup,
+                    message: "Unsolicited Exchange offer".to_string(),
+                    ..ExchangeOfferRequest::default()
+                };
+                if let Ok(offer) = self.create_incoming_exchange_offer(&profile_id, &request, now)
+                    && offer.status.is_open()
+                {
+                    created_total += 1;
+                    break;
+                }
+            }
+        }
     }
 
     /// Tick hook: expires open Exchange offers past their 12 game-hour window

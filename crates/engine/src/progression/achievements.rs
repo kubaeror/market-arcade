@@ -1,7 +1,7 @@
 //! Titles and achievements evaluated from progression milestones, with
 //! notification/journal and Gazette hooks.
 //!
-//! The 26 title ids live in `events.json`. Engine milestones implemented here
+//! The 28 title ids live in `events.json`. Engine milestones implemented here
 //! cover the gameplay achievements; awards, league titles, certificates and
 //! rival titles are granted by Tasks 9/10 through [`World::award_title`].
 

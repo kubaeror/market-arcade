@@ -38,9 +38,20 @@ export function OnboardingModal({
               <Newspaper className="size-3.5" aria-hidden /> Read the Newsroom
             </Link>
           </div>
-          <Button variant="primary" onClick={onClose} rightIcon={<ArrowRight className="size-4" />}>
-            Start trading
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                onClose()
+                window.dispatchEvent(new CustomEvent('vault:open-tour'))
+              }}
+            >
+              Take the tour
+            </Button>
+            <Button variant="primary" onClick={onClose} rightIcon={<ArrowRight className="size-4" />}>
+              Start trading
+            </Button>
+          </div>
         </div>
       }
     >

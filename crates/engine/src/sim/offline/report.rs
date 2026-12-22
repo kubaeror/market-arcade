@@ -349,6 +349,14 @@ impl World {
                 }
             }
         }
+        let start_day = crate::progression::time::day_index(start);
+        let daily_recaps: Vec<crate::world_events::DailyRecap> = self
+            .world_events
+            .daily_recaps
+            .iter()
+            .filter(|recap| recap.day_index >= start_day && recap.world_time_ms <= end)
+            .cloned()
+            .collect();
         let report = OfflineReport {
             profile_id,
             generated_at_ms: now_real_ms,
@@ -393,6 +401,7 @@ impl World {
             quiet_leaks,
             locker_events,
             notifications,
+            daily_recaps,
             acknowledged: false,
         };
         self.offline_reports

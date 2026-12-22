@@ -48,6 +48,8 @@ import {
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
+import { PriceAlertControl } from '../../components/market/PriceAlertControl'
+import { PriceFlash } from '../../components/ui/PriceFlash'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
 import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
 import { useRef, useState, type ReactNode } from 'react'
@@ -284,7 +286,7 @@ export function MarketDetailPage() {
                   {bestAsk != null ? 'Buy now · best ask' : 'Reference · no live ask'}
                 </p>
                 <p className="num text-[32px] leading-none font-extrabold tracking-tight text-white">
-                  {formatUsd(liveAsk)}
+                  <PriceFlash valueCents={liveAsk}>{formatUsd(liveAsk)}</PriceFlash>
                 </p>
               </div>
               <div className="pb-0.5">
@@ -334,6 +336,7 @@ export function MarketDetailPage() {
                 withLabel
                 size="md"
               />
+              <PriceAlertControl sku={detail.sku} />
               <Link
                 to={`/tape?sku=${encodeURIComponent(detail.sku)}`}
                 className={buttonClasses('ghost', 'md')}
@@ -461,12 +464,20 @@ export function MarketDetailPage() {
           >
             <div className="grid grid-cols-2 gap-2">
               <DetailStat label="Best ask">
-                {bestAsk != null ? formatUsd(bestAsk) : '—'}
+                {bestAsk != null ? (
+                  <PriceFlash valueCents={bestAsk}>{formatUsd(bestAsk)}</PriceFlash>
+                ) : (
+                  '—'
+                )}
               </DetailStat>
               <DetailStat label="Best bid">
                 {bestBid != null ? formatUsd(bestBid) : '—'}
               </DetailStat>
-              <DetailStat label="FVM">{formatUsd(detail.fvm_cents)}</DetailStat>
+              <DetailStat label="FVM">
+                <PriceFlash valueCents={detail.fvm_cents}>
+                  {formatUsd(detail.fvm_cents)}
+                </PriceFlash>
+              </DetailStat>
               <DetailStat label="Spread">
                 {detail.spread_bps != null
                   ? formatPercentBps(detail.spread_bps, { signed: false, decimals: 1 })

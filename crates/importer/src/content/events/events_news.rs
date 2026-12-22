@@ -87,6 +87,18 @@ pub(super) fn news_content() -> NewsContent {
                 "record_break",
                 "Record: {item} changed hands at {price}, the week's biggest flip by {handle}.",
             ),
+            wire(
+                "wire_market_armory_drop",
+                "market_wire",
+                "armory_drop",
+                "{event}: fresh Armory offers lift {category} attention across the desks.",
+            ),
+            wire(
+                "wire_market_flash_sale",
+                "market_wire",
+                "vault_flash_sale",
+                "{event}: storefront flash discounts on {category} draw heavy demand.",
+            ),
         ],
         headline_templates: vec![
             headline(
@@ -124,6 +136,21 @@ pub(super) fn news_content() -> NewsContent {
                 "head_regime",
                 "market_pulse",
                 "Market regime shifts to {regime} after {trigger}.",
+            ),
+            headline(
+                "head_boom",
+                "calendar",
+                "{event} sweeps {category}: {summary}",
+            ),
+            headline(
+                "head_rumor_verdict",
+                "rumor_mill",
+                "{event}: {credibility} verdict on {rumor_text}",
+            ),
+            headline(
+                "head_vault_today",
+                "in_the_vault",
+                "Daily Vault recap: {regime} tape with {item} leading.",
             ),
         ],
         gazette_sections: vec![

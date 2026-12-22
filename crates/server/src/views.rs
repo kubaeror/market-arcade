@@ -108,16 +108,7 @@ pub fn me_response(world: &World, profile: &Profile, lock_rules: LockRulesDto) -
         .notifications
         .iter()
         .skip(notifications_len.saturating_sub(20))
-        .map(|notification| NotificationDto {
-            id: notification.id,
-            at_ms: notification.at_ms,
-            world_time_ms: notification.world_time_ms,
-            kind: notification.kind.clone(),
-            title: notification.title.clone(),
-            message: notification.message.clone(),
-            read: notification.read,
-            read_at_ms: notification.read_at_ms,
-        })
+        .map(notification_dto)
         .collect();
     let journal_len = profile.journal.len();
     let recent_journal = profile
@@ -172,8 +163,27 @@ pub fn me_response(world: &World, profile: &Profile, lock_rules: LockRulesDto) -
         auto_file_rules: profile.auto_file_rules.clone(),
         lock_rules,
         contacts,
+        login_streak_days: profile.login_streak_days,
+        best_login_streak_days: profile.best_login_streak_days,
+        last_login_day: profile.last_login_day,
+        price_alerts: profile.price_alerts.values().cloned().collect(),
         recent_notifications,
         recent_journal,
+    }
+}
+
+/// Maps one engine notification into its DTO.
+#[must_use]
+pub fn notification_dto(notification: &engine::profile::Notification) -> NotificationDto {
+    NotificationDto {
+        id: notification.id,
+        at_ms: notification.at_ms,
+        world_time_ms: notification.world_time_ms,
+        kind: notification.kind.clone(),
+        title: notification.title.clone(),
+        message: notification.message.clone(),
+        read: notification.read,
+        read_at_ms: notification.read_at_ms,
     }
 }
 

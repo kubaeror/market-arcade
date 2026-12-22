@@ -52,10 +52,10 @@ fn committed_content_validates_with_required_counts() {
     assert_eq!(summary.perks, 60);
     assert_eq!(summary.paths, 4);
     assert_eq!(summary.world_events, 5);
-    assert_eq!(summary.flash_events, 17);
+    assert_eq!(summary.flash_events, 19);
     assert_eq!(summary.macro_events, 6);
-    assert_eq!(summary.promo_campaigns, 9);
-    assert_eq!(summary.boom_events, 7);
+    assert_eq!(summary.promo_campaigns, 13);
+    assert_eq!(summary.boom_events, 9);
     assert!(summary.titles >= 15);
     assert!(summary.prediction_templates >= 6);
     assert!(summary.rival_challenges >= 4);

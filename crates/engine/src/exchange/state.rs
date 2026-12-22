@@ -371,6 +371,9 @@ pub struct ExchangeState {
     /// Last processed venues tick index.
     #[serde(default)]
     pub last_tick_index: Option<u64>,
+    /// Last midday tick index processed by the autonomous incoming-offer hook.
+    #[serde(default)]
+    pub last_incoming_offer_tick_index: Option<u64>,
 }
 
 const fn one() -> u64 {

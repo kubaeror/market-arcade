@@ -1,6 +1,24 @@
 /** Deep links into the destination that owns each notification kind. */
 export function deepLinkFor(kind: string): { to: string; label: string } {
   const value = kind.toLowerCase()
+  if (value.includes('auction_ending') || value.includes('liquidation_ending')) {
+    return { to: '/exchange?tab=lots', label: 'Open Lot House' }
+  }
+  if (value.includes('exchange_offer')) {
+    return { to: '/exchange?tab=offers', label: 'Open Exchange' }
+  }
+  if (value.includes('event_started') || value.includes('boom_started') || value.includes('boom_bust')) {
+    return { to: '/news?tab=calendar', label: 'Open Calendar' }
+  }
+  if (value.includes('daily_streak')) {
+    return { to: '/quests', label: 'Open daily contracts' }
+  }
+  if (value.includes('target_alert') || value === 'price_alert') {
+    return { to: '/market', label: 'Open Market' }
+  }
+  if (value === 'watchlist_price_alert') {
+    return { to: '/vault', label: 'Open VAULT730' }
+  }
   if (value.includes('credit') || value.includes('margin') || value.includes('loan') || value.includes('collateral') || value.includes('liquidation')) {
     return { to: '/credit', label: 'Open Credit' }
   }
@@ -49,7 +67,14 @@ export function deepLinkFor(kind: string): { to: string; label: string } {
   return { to: '/portfolio', label: 'Open portfolio' }
 }
 
-export type NotificationFilterTab = 'all' | 'orders' | 'portfolio' | 'quests' | 'market' | 'other'
+export type NotificationFilterTab =
+  | 'all'
+  | 'alerts'
+  | 'orders'
+  | 'portfolio'
+  | 'quests'
+  | 'market'
+  | 'other'
 
 /** Maps a notification kind to its filter tab (exported for tests). */
 export function notificationTabFor(kind: string): Exclude<NotificationFilterTab, 'all'> {
@@ -58,6 +83,21 @@ export function notificationTabFor(kind: string): Exclude<NotificationFilterTab,
     // Trade-lock expiries are trade-offer lifecycle events, so they live in
     // Orders even though their deep link opens the Trade workspace.
     return 'orders'
+  }
+  if (
+    value.includes('watchlist') ||
+    value.includes('price_alert') ||
+    value.includes('target_alert') ||
+    value.includes('auction_ending') ||
+    value.includes('liquidation_ending') ||
+    value.includes('event_started') ||
+    value.includes('boom_started') ||
+    value.includes('boom_bust') ||
+    value.includes('daily_streak') ||
+    value.includes('promo_started') ||
+    value.includes('exchange_offer')
+  ) {
+    return 'alerts'
   }
   if (
     value.includes('rival') ||

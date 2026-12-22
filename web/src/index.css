@@ -207,4 +207,28 @@
     background-size: 200% 100%;
     animation: var(--animate-shimmer);
   }
+
+  /* Subtle live revision feedback on server-priced values. */
+  .price-flash-up {
+    animation: price-flash-up 700ms ease-out;
+  }
+  .price-flash-down {
+    animation: price-flash-down 700ms ease-out;
+  }
+  @keyframes price-flash-up {
+    0% {
+      background-color: rgb(38 255 133 / 0.24);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
+  @keyframes price-flash-down {
+    0% {
+      background-color: rgb(255 128 149 / 0.24);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
 }

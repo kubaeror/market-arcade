@@ -31,6 +31,10 @@ const CommandPalette = lazyNamed<{
   onClose: () => void
   onRedeem: () => void
 }>(() => import('./CommandPalette'), 'CommandPalette')
+const FirstStepsTour = lazyNamed<{ open: boolean; onClose: () => void }>(
+  () => import('./FirstStepsTour'),
+  'FirstStepsTour',
+)
 const InstantSellModal = lazyNamed<{ open: boolean; onClose: () => void }>(
   () => import('./InstantSellModal'),
   'InstantSellModal',
@@ -121,6 +125,8 @@ export interface ShellContentProps {
   leaving: boolean
   onboardingOpen: boolean
   closeOnboarding: () => void
+  tourOpen: boolean
+  closeTour: () => void
   reportOpen: boolean
   reportRequested: boolean
   setReportRequested: (requested: boolean) => void
@@ -160,6 +166,8 @@ export function ShellContent({
   leaving,
   onboardingOpen,
   closeOnboarding,
+  tourOpen,
+  closeTour,
   reportOpen,
   reportRequested,
   setReportRequested,
@@ -183,6 +191,7 @@ export function ShellContent({
   const vaultCartMounted = useEverOpened(vaultCartOpen)
   const instantSellMounted = useEverOpened(instantSellOpen)
   const onboardingMounted = useEverOpened(onboardingOpen)
+  const tourMounted = useEverOpened(tourOpen)
   const reportMounted = useEverOpened(reportOpen)
   const catchupMounted = useEverOpened(catchingUp)
 
@@ -277,6 +286,9 @@ export function ShellContent({
       </OverlaySlot>
       <OverlaySlot mounted={onboardingMounted}>
         <OnboardingModal open={onboardingOpen} profileName={me.name} onClose={closeOnboarding} />
+      </OverlaySlot>
+      <OverlaySlot mounted={tourMounted}>
+        <FirstStepsTour open={tourOpen} onClose={closeTour} />
       </OverlaySlot>
       <OverlaySlot mounted={reportMounted}>
         <OfflineReportModal

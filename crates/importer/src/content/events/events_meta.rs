@@ -212,6 +212,22 @@ pub(super) fn titles() -> Vec<Title> {
             "Featured item.",
             "Pedigree entry.",
         ),
+        title(
+            "title_streak_week",
+            "Seven-Day Regular",
+            "Check in on seven consecutive game days.",
+            "achievement",
+            "Seven-day check-in streak.",
+            "Profile badge and a regular's nod from the newsroom.",
+        ),
+        title(
+            "title_streak_month",
+            "Desk Veteran",
+            "Check in on thirty consecutive game days.",
+            "achievement",
+            "Thirty-day check-in streak.",
+            "Profile badge and a Gazette profile.",
+        ),
     ]
 }
 
@@ -405,6 +421,28 @@ pub(super) fn rival_challenges() -> Vec<RivalChallenge> {
             None,
             "house",
             &[("cash", "market", 1_000, None)],
+        ),
+        challenge(
+            "rival_newsroom_sprint",
+            "Newsroom Sprint",
+            "Read five newsroom or Gazette articles this week.",
+            "read_article",
+            5,
+            None,
+            None,
+            "theo_ghost",
+            &[("cash", "vault", 600, None)],
+        ),
+        challenge(
+            "rival_armory_push",
+            "Armory Push",
+            "Activate two Armory Passes and keep grinding.",
+            "armory_pass",
+            2,
+            None,
+            None,
+            "hana_sato",
+            &[("cash", "market", 700, None)],
         ),
     ]
 }

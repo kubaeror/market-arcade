@@ -445,6 +445,10 @@ impl crate::world::World {
     pub fn hydrate_progression(&mut self, content: &ContentBundle) {
         if self.progression.content.quests.is_empty() {
             self.progression.content = ProgressionContent::from_bundle(content);
+        } else if !content.titles.is_empty() && self.progression.content.titles != content.titles {
+            // Title/achievement definitions are static content: refresh stale
+            // legacy snapshots so newly added titles can be awarded.
+            self.progression.content.titles.clone_from(&content.titles);
         }
         let rotation_weeks = self.rules.armory.rotation_weeks;
         let current = crate::progression::time::rotation_index(self.world_time_ms, rotation_weeks);

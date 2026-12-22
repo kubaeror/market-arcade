@@ -140,15 +140,25 @@ pub async fn tick_once(state: &AppState) {
         {
             None
         } else {
+            let last_notification_id = world
+                .active_profile()
+                .and_then(|profile| profile.notifications.last().map(|note| note.id))
+                .unwrap_or(0);
             let summary = world.advance_online_to(now);
             if summary.ticks > 0 {
-                Some((summary, session_info(&world)))
+                let has_new_notifications = world.active_profile().is_some_and(|profile| {
+                    profile
+                        .notifications
+                        .iter()
+                        .any(|note| note.id > last_notification_id)
+                });
+                Some((summary, session_info(&world), has_new_notifications))
             } else {
                 None
             }
         }
     };
-    let Some((summary, session)) = outcome else {
+    let Some((summary, session, has_new_notifications)) = outcome else {
         return;
     };
     state.request_tick_persist();
@@ -164,6 +174,17 @@ pub async fn tick_once(state: &AppState) {
         "session_id": session_id,
         "profile_id": profile_id,
     }));
+    if has_new_notifications {
+        // Private notification content (titles, target prices, watched items,
+        // offers) is never broadcast on the public SSE stream. This frame is a
+        // generic invalidation hint; authenticated clients fetch their own
+        // inbox through `/api/me` with the session cookie.
+        state.broadcast(json!({
+            "type": "notification",
+            "revision": summary.revision,
+            "world_time_ms": summary.world_time_ms,
+        }));
+    }
 }
 
 /// One idle-watchdog pass: ends the active session after the configured

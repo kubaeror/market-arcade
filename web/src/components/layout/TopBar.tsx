@@ -118,6 +118,7 @@ export function TopBar({
         <div className="ml-auto flex shrink-0 items-center gap-1.5 lg:gap-2">
           <button
             type="button"
+            data-tour="instant-sell"
             onClick={onOpenInstantSell}
             className="inline-flex h-9 items-center gap-1 rounded-[9px] bg-gradient-to-r from-[#a4ffc0] via-[#7dffaa] to-mint px-2.5 text-xs font-black tracking-tight text-[#08150d] uppercase italic shadow-[0_8px_20px_-12px_rgba(38,255,133,0.85)] transition-all hover:brightness-105 sm:px-3.5"
           >
@@ -128,6 +129,7 @@ export function TopBar({
 
           <button
             type="button"
+            data-tour="search"
             onClick={onOpenPalette}
             className="hidden size-8 items-center justify-center gap-2 rounded-full border border-line bg-raised/60 px-0 text-left text-[11px] text-text3 transition-colors hover:border-line-strong hover:text-text2 2xl:inline-flex 2xl:w-auto 2xl:justify-start 2xl:px-3"
             aria-label="Open command palette"
@@ -147,7 +149,7 @@ export function TopBar({
             <WorldClockSpeed bootstrap={bootstrap} status={status} worldTime={worldTime} />
           </div>
 
-          <div className="hidden md:flex">
+          <div className="hidden md:flex" data-tour="balances">
             <BalancePills me={me} onRedeem={onOpenRedeem} compact />
           </div>
 

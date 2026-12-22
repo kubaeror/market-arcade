@@ -246,12 +246,11 @@ anchors and content-derived definitions.
   `docs/API.md`/`docs/DEPLOY.md` where behavior is described; (5) keep the
   rollout/rollback rule in `docs/DEPLOY.md` (older binaries reject newer
   snapshots; restore the pre-upgrade dump to roll back). Coordinate snapshot
-  field additions with `feat/immersion-events` (F4) and persistence lifecycle
-  changes with P0 atomicity/catch-up work. Any additive field that is
-  serialized in the canonical snapshot changes `v1_current.json`'s roundtrip
-  shape: regenerate the current golden fixture (and add a legacy fixture
-  missing the field if hydration/default behavior matters) even when no
-  schema-version bump is needed.
+  field additions with persistence lifecycle changes (atomicity/catch-up).
+  Any additive field that is serialized in the canonical snapshot changes
+  `v1_current.json`'s roundtrip shape: regenerate the current golden fixture
+  (and add a legacy fixture missing the field if hydration/default behavior
+  matters) even when no schema-version bump is needed.
 
 ### Runtime data validation
 
@@ -297,7 +296,7 @@ marking the profile retired and bumping the revision:
 | Lot House | Cancel live profile-owned bundles/auctions, refund their highest bidder and return consigned items; refund the profile's active bids on other live lots, reset those lots' price state and remove its watches. |
 | Predictions | Remove all position rows; open/closed positions are settled at the current CPMM mark from pool cash then reserved house bankroll without price impact or fee. |
 | Credit | Accrue interest, repay from available Vault Balance, release all collateral back to the profile and close the loan; unpaid secured debt becomes bounded House bad debt. No liquidation/notification path targets a retired profile. |
-| Office / social | Remove office state/guestbook authorship, league membership, rival assignments and expire open rival challenges; clear watchlist alerts. Historical journal/ledger/notifications stay under the stable id. |
+| Office / social | Remove office state/guestbook authorship, league membership, rival assignments and expire open rival challenges; clear watchlist and price-alert targets. Historical journal/ledger/notifications stay under the stable id. |
 | Escrow safety | Any residual Market/Vault escrow balance is refunded with an audit ledger entry; profile escrow ends at zero. |
 
 Retired profiles are retained by default so history and audit context remain
@@ -768,6 +767,46 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   hydration preserves existing state/MIB/rules and does not bump or roll back
   revision, deferring bot quote/wallet side effects to the first tick. See
   `docs/API.md` and `docs/BALANCE.md`.
+- **Faza 4 (immersion & autonomous liveliness):** the event director keeps
+  its deterministic 12-hour weighted flash/macro slots (base 1 800 bps ×
+  difficulty `event_frequency_multiplier_micro`, active caps ≤3 flash / ≤2
+  macro, per-kind active guards and template cooldowns) and adds a guaranteed
+  daily market beat (`last_daily_beat_day` serde default) that starts one
+  deterministic flash event — or a macro policy with 25% chance when free —
+  on every game day with no flash/macro start yet. Flash/macro/boom/promo
+  starts push bounded `event_started` / `boom_started` / `boom_bust_started` /
+  `promo_started` profile notifications at most once per event/boom/campaign
+  id (deduped by start id so distinct same-day starts each alert; suppressed
+  on legacy hydration and `manual`/`test` triggers); scheduled
+  `major`/`content_update` starts notify from the schedule path too. Public
+  `GET /api/events` emits only generic `notification` invalidation frames
+  (`{type, revision, world_time_ms}`); private titles/messages stay behind
+  authenticated `/api/me`. Watchlists gain user-set `price_alerts` (above/below
+  targets, once per crossing with re-arm, idempotent per tick, capped at 60
+  rules/profile matching the tick scan, bounded ≤12 alerts/profile/tick);
+  auction/liquidation lots alert owners/watchers/active bidders once in the
+  final 30 game minutes (`lots.ending_notified`, pruned to live lots, capped
+  at 24 global / 3 per profile per sweep); incoming Exchange offers notify the
+  profile on both manual PvP offers and a deterministic autonomous midday
+  partner-offer hook (one per profile/day, ≤8 offers/tick, idempotent per tick
+  index/offer id, day-rotated profile scan). `event_start_notified`,
+  `boom_start_notified` and `campaign_start_notified` are pruned to retained
+  records. Event starts publish their event-kind wires when a matching
+  `market_wire` template exists (currently `armory_drop`/`vault_flash_sale`)
+  and use `head_boom` / `head_rumor_verdict` / `head_vault_today` in
+  newsroom/recap generation. The deterministic tick
+  pipeline records the daily check-in streak (`login_streak_days` /
+  `best_login_streak_days` / `last_login_day`, cosmetic titles at 7/30 days,
+  no cash stipend; first-ever check-in silent). Day boundaries write bounded
+  `daily_recaps` (14, with `top_mover_name`) surfaced via `/api/calendar`,
+  the Newsroom recap card and Offline Reports. `GET /api/profiles/{id}/public`
+  exposes a public profile/showcase (titles, live stats, cosmetic showcase,
+  recent public tape prints only). Legacy hydration refreshes stale event
+  templates and titles/backfills campaigns/boom without bumping the row
+  revision or bursting notifications. Web adds price-alert controls,
+  notification Alerts/unread filters and deep links, a dismissible/replayable
+  first-steps tour (launched from onboarding/Profile menu), command-palette
+  recents + shortcuts cheat-sheet and reduced-motion-aware price flash.
 - **R14**: Promo-purchased items carry an item/stack `promo_purchase` marker
   whose Vault buyback quote is capped at `floor(purchase_basis × (1 −
   min_buyback_margin))` for life (suspended if below the minimum), preserved

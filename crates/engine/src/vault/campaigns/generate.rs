@@ -129,6 +129,9 @@ impl World {
                     .promos
                     .iter()
                     .any(|promo| promo.sku == *sku && promo.is_active(now_ms))
+                || self.vault.skus.get(sku).is_some_and(|state| {
+                    state.intake_state == crate::vault::state::IntakeState::Full
+                })
             {
                 continue;
             }
@@ -305,7 +308,19 @@ impl World {
             ended_early_ms: None,
         };
         self.vault.next_campaign_serial = serial.saturating_add(1);
+        let campaign_title = campaign.title.clone();
+        let campaign_subtitle = campaign.subtitle.clone();
         self.vault.promo_campaigns.push(campaign);
+        if active_now && !self.seed_only {
+            let _ = self.notify_all_profiles_once(
+                crate::world_events::StartNotifyScope::Campaign,
+                "promo_started",
+                &campaign_id,
+                &format!("Promo live: {campaign_title}"),
+                &campaign_subtitle,
+                now_ms,
+            );
+        }
         for promo in promos {
             let active = promo.is_active(now_ms);
             let sku = promo.sku.clone();
@@ -367,6 +382,16 @@ impl World {
                 .promos
                 .retain(|promo| promo.campaign_id.as_deref() != Some(removed.id.as_str()));
         }
+        // Bound the start-notification idempotency set to retained campaigns.
+        let retained: BTreeSet<String> = self
+            .vault
+            .promo_campaigns
+            .iter()
+            .map(|campaign| campaign.id.clone())
+            .collect();
+        self.world_events
+            .campaign_start_notified
+            .retain(|id| retained.contains(id));
     }
 
     /// Ends a campaign early (used only to make room for a boom tie-in or the

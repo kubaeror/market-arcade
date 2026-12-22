@@ -391,6 +391,9 @@ pub struct LotsState {
     /// Last processed venues tick index.
     #[serde(default)]
     pub last_tick_index: Option<u64>,
+    /// Lots already notified as ending soon (idempotency keys).
+    #[serde(default)]
+    pub ending_notified: BTreeSet<String>,
 }
 
 pub use super::view_state::{LotFilter, LotItemView, LotView, MyBidView};

@@ -154,6 +154,8 @@ impl World {
             quiet_trade_count: stats.quiet_trade_count,
             auction_win_count: stats.auction_win_count,
             max_float_share_bps: stats.max_float_share_bps.max(live),
+            read_article_count: stats.read_article_count,
+            armory_pass_count: stats.armory_pass_count,
         }
     }
 
@@ -169,7 +171,7 @@ impl World {
         };
         match challenge.objective.kind.as_str() {
             "realized_profit" => span(100, 800 + i64::from(tier) * 300),
-            "vault_purchase" | "quiet_trade" => span(
+            "vault_purchase" | "quiet_trade" | "read_article" | "armory_pass" => span(
                 1,
                 i64::try_from(challenge.objective.count.max(1)).unwrap_or(1),
             ),

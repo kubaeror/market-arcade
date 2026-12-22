@@ -109,7 +109,7 @@ pub const WORLD_EVENT_KINDS: [&str; 5] = [
 ];
 
 /// Flash event kinds (Task 9 consumes these fixed kinds).
-pub const FLASH_EVENT_KINDS: [&str; 17] = [
+pub const FLASH_EVENT_KINDS: [&str; 19] = [
     "streamer_hype",
     "vault_clearance_sale",
     "case_discontinued",
@@ -127,6 +127,8 @@ pub const FLASH_EVENT_KINDS: [&str; 17] = [
     "armory_reveal",
     "vault_awards",
     "vault_anniversary",
+    "armory_drop",
+    "vault_flash_sale",
 ];
 
 /// Macro event kinds (Task 9 consumes these fixed kinds).
@@ -140,7 +142,7 @@ pub const MACRO_EVENT_KINDS: [&str; 6] = [
 ];
 
 /// Boom/correction event kinds (Batch P deterministic scheduler).
-pub const BOOM_EVENT_KINDS: [&str; 7] = [
+pub const BOOM_EVENT_KINDS: [&str; 9] = [
     "sticker_boom",
     "capsule_boom",
     "case_opening_frenzy",
@@ -148,10 +150,12 @@ pub const BOOM_EVENT_KINDS: [&str; 7] = [
     "collection_rally",
     "sticker_bust",
     "container_correction",
+    "charm_agent_boom",
+    "rifle_meta_boom",
 ];
 
 /// Promo campaign kinds (Batch P hero campaigns).
-pub const PROMO_CAMPAIGN_KINDS: [&str; 9] = [
+pub const PROMO_CAMPAIGN_KINDS: [&str; 13] = [
     "sticker_boom",
     "capsule_case_sale",
     "knife_glove_deals",
@@ -161,6 +165,10 @@ pub const PROMO_CAMPAIGN_KINDS: [&str; 9] = [
     "collection_spotlight",
     "under_price",
     "boomer",
+    "seasonal_cheer",
+    "case_opening",
+    "collector_carousel",
+    "anniversary_sale",
 ];
 
 /// Firm archetypes.

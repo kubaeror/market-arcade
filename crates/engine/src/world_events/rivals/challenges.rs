@@ -107,6 +107,25 @@ impl World {
                         .clamp(0, 10_000);
                     (current, required, challenge.rival_target.max(0), progress)
                 }
+                "read_article" | "armory_pass" => {
+                    let stats = self
+                        .player_progression(&challenge.profile_id)
+                        .map(|p| p.stats.clone())
+                        .unwrap_or_default();
+                    let (total, baseline_count) = if challenge.objective.kind == "read_article" {
+                        (stats.read_article_count, baseline.read_article_count)
+                    } else {
+                        (stats.armory_pass_count, baseline.armory_pass_count)
+                    };
+                    let delta = total.saturating_sub(baseline_count).cast_signed();
+                    let required = i64::try_from(challenge.objective.count.max(1))
+                        .unwrap_or(1)
+                        .max(challenge.rival_target)
+                        .max(1);
+                    let progress = crate::valuation::mul_div_sat(delta.max(0), 10_000, required)
+                        .clamp(0, 10_000);
+                    (delta, required, challenge.rival_target.max(0), progress)
+                }
                 _ => (0, 1, 0, 0),
             };
         let objective_met = current_value >= required_value;

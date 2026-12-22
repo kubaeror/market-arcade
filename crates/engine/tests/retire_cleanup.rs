@@ -358,6 +358,16 @@ fn retire_cleans_every_subsystem_and_is_idempotent() {
             .watchlist_last_price_cents
             .insert(stack_sku.clone(), 123);
         profile.watchlist_seen_promos.insert("promo-x".to_string());
+        profile.price_alerts.insert(
+            stack_sku.clone(),
+            engine::profile::PriceAlert {
+                sku: stack_sku.clone(),
+                above_cents: Some(500),
+                below_cents: Some(100),
+                above_triggered: false,
+                below_triggered: false,
+            },
+        );
     }
     world
         .quiet
@@ -510,6 +520,7 @@ fn retire_cleans_every_subsystem_and_is_idempotent() {
         market_before_retire + order_escrow_cash
     );
     assert!(alice_after.watchlist.is_empty());
+    assert!(alice_after.price_alerts.is_empty());
     assert!(alice_after.trade_favorites.is_empty());
     assert!(alice_after.watchlist_last_price_cents.is_empty());
     assert!(alice_after.watchlist_seen_promos.is_empty());

@@ -16,9 +16,12 @@ impl World {
         now_ms: i64,
     ) -> Result<NewsArticle, crate::error::WorldError> {
         let category = match event.kind.as_str() {
-            "vault_clearance_sale" | "vault_anniversary" | "wholesale_shock" => "vault",
+            "vault_clearance_sale"
+            | "vault_flash_sale"
+            | "vault_anniversary"
+            | "wholesale_shock" => "vault",
             "quiet_desk_expose" => "quiet_desk",
-            "armory_reveal" | "armory_rotation" => "armory",
+            "armory_reveal" | "armory_drop" | "armory_rotation" => "armory",
             "whale_liquidation" => "whale_watch",
             "rumor_confirmed" | "rumor_denied" | "streamer_hype" => "market",
             _ => "updates",
@@ -27,15 +30,33 @@ impl World {
             "market" | "whale_watch" => "desk_market",
             _ => "desk_vault",
         };
+        let category_label = if event.categories.is_empty() {
+            "the market".to_string()
+        } else {
+            event
+                .categories
+                .iter()
+                .map(|category| {
+                    self.catalog
+                        .category_names
+                        .get(category)
+                        .cloned()
+                        .unwrap_or_else(|| category.clone())
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let mut context = BTreeMap::new();
         context.insert("event".to_string(), event.name.clone());
         context.insert("summary".to_string(), event.summary.clone());
         context.insert("when".to_string(), self.world_calendar_label(now_ms));
-        let headline = self.render_headline_template(
-            "head_event",
-            "{event} begins {when}: {summary}",
-            &context,
-        );
+        context.insert("category".to_string(), category_label);
+        let (headline_id, headline_fallback) = if event.tier == "boom" {
+            ("head_boom", "{event} sweeps {category}: {summary}")
+        } else {
+            ("head_event", "{event} begins {when}: {summary}")
+        };
+        let headline = self.render_headline_template(headline_id, headline_fallback, &context);
         let targets: Vec<String> = event
             .targets
             .iter()
@@ -123,6 +144,43 @@ impl World {
         {
             stored.news_id = Some(article.id.clone());
         }
+        self.publish_event_wire(event, &context, now_ms);
         Ok(article)
+    }
+
+    /// Publishes the event's channel wire when a wire template exists for its
+    /// kind (e.g. `armory_drop` / `vault_flash_sale` on Market Wire). Guarded
+    /// by `(trigger, event_id)` so repeated article refreshes never duplicate.
+    fn publish_event_wire(
+        &mut self,
+        event: &WorldEvent,
+        context: &BTreeMap<String, String>,
+        now_ms: i64,
+    ) {
+        let Some(template) = self
+            .world_events
+            .content
+            .render_wire_template(&event.kind, "market_wire")
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if self.world_events.wires.iter().any(|wire| {
+            wire.trigger == event.kind && wire.event_id.as_deref() == Some(event.id.as_str())
+        }) {
+            return;
+        }
+        let body = Self::render_placeholders(&template, context);
+        let _ = self.push_wire(
+            "market_wire",
+            &event.kind,
+            &body,
+            &body,
+            "desk_market",
+            event.targets.clone(),
+            Some(event.id.clone()),
+            Vec::new(),
+            now_ms,
+        );
     }
 }

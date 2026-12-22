@@ -165,11 +165,17 @@ impl World {
             || "the market".to_string(),
             |sku| self.item_display_name(sku),
         );
-        let headline = if confirmed {
-            format!("Rumor confirmed ({verdict}): {}", rumor.headline)
-        } else {
-            format!("Rumor denied: {}", rumor.headline)
-        };
+        let headline_ctx = BTreeMap::from([
+            ("credibility".to_string(), rumor.credibility_tier.clone()),
+            ("rumor_text".to_string(), rumor.headline.clone()),
+            ("event".to_string(), event.name.clone()),
+            ("verdict".to_string(), verdict.to_string()),
+        ]);
+        let headline = self.render_headline_template(
+            "head_rumor_verdict",
+            "{event}: {credibility} verdict on {rumor_text}",
+            &headline_ctx,
+        );
         let headline = sanitize_plain(&headline);
         let lead = format!(
             "The {} rumor about {item} has been {verdict} at {} credibility ({} bps).",

@@ -9,6 +9,25 @@ use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::world::World;
 
+/// Remaining global promo slots for an event-created promo (bounded by the
+/// live `promos.max_concurrent` cap and, for clearance promos, the live
+/// `promos.max_clearance_concurrent` cap).
+pub(super) fn event_promo_capacity(world: &World, now_ms: i64, clearance: bool) -> usize {
+    let max_concurrent = usize::from(world.rules.promos.max_concurrent.max(1));
+    let mut capacity = max_concurrent.saturating_sub(world.vault_live_promo_count(now_ms));
+    if clearance {
+        let max_clearance = usize::from(world.rules.promos.max_clearance_concurrent.max(1));
+        let active_clearance = world
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now_ms) && promo.kind == "clearance")
+            .count();
+        capacity = capacity.min(max_clearance.saturating_sub(active_clearance));
+    }
+    capacity
+}
+
 pub(super) fn vault_clearance_sale(
     world: &mut World,
     event: &WorldEvent,
@@ -24,6 +43,7 @@ pub(super) fn vault_clearance_sale(
         .end_at_ms
         .saturating_sub(event.start_at_ms)
         .max(3_600_000);
+    let capacity = event_promo_capacity(world, event.start_at_ms, true).min(3);
     let mut candidates: Vec<String> = world
         .vault_clearance_candidates()
         .into_iter()
@@ -33,7 +53,7 @@ pub(super) fn vault_clearance_sale(
         let cats = vec!["cases_capsules".to_string(), "rifles".to_string()];
         candidates = world.pick_skus(rng, &cats, 5, None);
     }
-    for sku in candidates.into_iter().take(3) {
+    for sku in candidates.into_iter().take(capacity) {
         if world.vault_stock_units(&sku) == 0 {
             continue;
         }

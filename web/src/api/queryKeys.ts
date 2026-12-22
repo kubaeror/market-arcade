@@ -32,6 +32,8 @@ export const queryKeys = {
   journal: ['journal'] as const,
   armory: ['armory'] as const,
   watchlist: ['watchlist'] as const,
+  priceAlerts: ['watchlist', 'alerts'] as const,
+  publicProfile: (id: string) => ['profiles', 'public', id] as const,
   market: {
     all: ['market'] as const,
     items: (params: MarketItemsParams) => ['market', 'items', params] as const,

@@ -73,7 +73,7 @@ fn content_parses_and_validates_config() {
     assert_eq!(bundle.content_version, "1.0.0");
     assert_eq!(bundle.contacts.len(), 12);
     assert_eq!(bundle.counts.quests, 271);
-    assert_eq!(bundle.counts.titles, 26);
+    assert_eq!(bundle.counts.titles, 28);
     assert_eq!(bundle.counts.firms, 28);
     assert!(bundle.raw("office").is_some());
     assert!(bundle.raw("firms").is_some());

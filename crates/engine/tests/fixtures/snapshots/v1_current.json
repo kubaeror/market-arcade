@@ -1417,6 +1417,7 @@
     "total_liquidations": 0
   },
   "exchange": {
+    "last_incoming_offer_tick_index": null,
     "last_tick_index": null,
     "next_offer_serial": 0,
     "offers": {}
@@ -1473,6 +1474,7 @@
   },
   "ledger": [],
   "lots": {
+    "ending_notified": [],
     "last_tick_index": null,
     "lots": {},
     "next_bid_serial": 0,
@@ -2310,7 +2312,7 @@
     "catalog_fingerprint": "d4419fcdc3731059",
     "catalog_version": "1.0.0",
     "config_fingerprint": "ff3263689db4ba69",
-    "content_fingerprint": "234314d4eae4352a",
+    "content_fingerprint": "ff9ccbb6bbd0e213",
     "content_version": "1.0.0"
   },
   "speed": 1,
@@ -2398,6 +2400,8 @@
     "boom_bootstrapped": false,
     "boom_cooldowns": {},
     "boom_history": [],
+    "boom_start_notified": [],
+    "campaign_start_notified": [],
     "content": {
       "boom_events": [],
       "flash_events": [],
@@ -2425,13 +2429,16 @@
       "last_tape_id": 0,
       "processed_lot_ids": []
     },
+    "daily_recaps": [],
     "discontinued_containers": [],
     "epoch_week_index": 0,
+    "event_start_notified": [],
     "events": [],
     "firm_reports": [],
     "gazette_issues": [],
     "initialized": false,
     "last_boom_started_ms": null,
+    "last_daily_beat_day": null,
     "last_day_index": null,
     "last_director_slot": null,
     "last_tick_index": null,

@@ -312,7 +312,8 @@ impl crate::world::World {
         self.lot_detail(Some(profile_id), lot_id)
     }
 
-    /// Tick hook: deterministic lot expiry and auction/liquidation settlement.
+    /// Tick hook: deterministic lot expiry, ending-soon alerts and
+    /// auction/liquidation settlement.
     pub(crate) fn tick_lots(&mut self, tick_end_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
@@ -321,6 +322,7 @@ impl crate::world::World {
         }
         self.lots.last_tick_index = Some(tick_index);
         let now = self.world_time_ms.max(tick_end_ms);
+        self.sweep_lot_ending_alerts(now);
         let mut due: Vec<String> = self
             .lots
             .lots
@@ -331,6 +333,99 @@ impl crate::world::World {
         due.sort();
         for lot_id in due {
             let _ = self.settle_due_lot(&lot_id, now);
+        }
+        // Keep the idempotency set bounded to currently live lots.
+        self.lots.ending_notified.retain(|id| {
+            self.lots
+                .lots
+                .get(id)
+                .is_some_and(|lot| lot.status == LotStatus::Live)
+        });
+    }
+
+    /// Notifies owners, watchers and active bidders once per lot when an
+    /// auction/liquidation lot enters its final 30 game minutes.
+    fn sweep_lot_ending_alerts(&mut self, now_ms: i64) {
+        const ENDING_SOON_MS: i64 = 1_800_000;
+        let mut candidates: Vec<(String, String, String, i64, Vec<String>)> = Vec::new();
+        for lot in self.lots.lots.values() {
+            if lot.status != LotStatus::Live
+                || !matches!(lot.kind, LotKind::CollectorAuction | LotKind::Liquidation)
+                || lot.end_at_ms <= now_ms
+                || lot.end_at_ms.saturating_sub(now_ms) > ENDING_SOON_MS
+                || self.lots.ending_notified.contains(&lot.id)
+            {
+                continue;
+            }
+            let mut recipients: Vec<String> = Vec::new();
+            if let Some(owner) = &lot.owner_profile_id {
+                recipients.push(owner.clone());
+            }
+            recipients.extend(lot.watchers.iter().cloned());
+            recipients.extend(
+                lot.bids
+                    .iter()
+                    .filter(|bid| bid.status == LotBidStatus::Active)
+                    .map(|bid| bid.bidder_id.clone()),
+            );
+            recipients.retain(|id| self.profile(id).is_some_and(|profile| !profile.retired));
+            recipients.sort();
+            recipients.dedup();
+            if recipients.is_empty() {
+                continue;
+            }
+            candidates.push((
+                lot.id.clone(),
+                lot.kind.as_str().to_string(),
+                lot.title.clone(),
+                lot.end_at_ms,
+                recipients,
+            ));
+        }
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+        let world_time_ms = self.world_time_ms;
+        let mut created = 0usize;
+        let mut per_profile: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for (lot_id, kind_label, title, end_at_ms, recipients) in candidates {
+            if created >= 24 {
+                break;
+            }
+            if !self.lots.ending_notified.insert(lot_id.clone()) {
+                continue;
+            }
+            let minutes = (end_at_ms.saturating_sub(now_ms).max(0) / 60_000).max(1);
+            let kind = if kind_label == "liquidation" {
+                "liquidation_ending_soon"
+            } else {
+                "auction_ending_soon"
+            };
+            let message = format!(
+                "{title} ends in about {minutes} game minute(s). Review your bid or watchlist before settlement."
+            );
+            for profile_id in recipients {
+                if created >= 24 {
+                    break;
+                }
+                let count = per_profile.entry(profile_id.clone()).or_insert(0);
+                if *count >= 3 {
+                    continue;
+                }
+                if let Some(profile) = self.profile_mut(&profile_id) {
+                    profile.push_notification(
+                        now_ms,
+                        world_time_ms,
+                        kind,
+                        "Auction ending soon",
+                        &message,
+                    );
+                    *count += 1;
+                    created += 1;
+                }
+            }
+        }
+        if created > 0 {
+            self.revision = self.revision.saturating_add(1);
         }
     }
 

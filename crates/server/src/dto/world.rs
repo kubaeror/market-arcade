@@ -215,7 +215,7 @@ pub struct ContactTrustDto {
 }
 
 /// Recent notification row.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct NotificationDto {
     /// Notification id.
     pub id: u64,
@@ -301,6 +301,14 @@ pub struct MeResponse {
     pub lock_rules: LockRulesDto,
     /// Contact trust state keyed by contact id.
     pub contacts: BTreeMap<String, ContactTrustDto>,
+    /// Consecutive game-day check-in streak.
+    pub login_streak_days: u32,
+    /// Best consecutive check-in streak achieved.
+    pub best_login_streak_days: u32,
+    /// Last game day index with a recorded check-in.
+    pub last_login_day: Option<u64>,
+    /// User-set watchlist price alert targets.
+    pub price_alerts: Vec<engine::profile::PriceAlert>,
     /// Most recent notifications (up to 20).
     pub recent_notifications: Vec<NotificationDto>,
     /// Most recent journal entries (up to 20).

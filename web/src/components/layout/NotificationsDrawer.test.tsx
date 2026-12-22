@@ -7,7 +7,7 @@ describe('notification deep links', () => {
     expect(notificationTabFor('trade_lock_expired')).toBe('orders')
     expect(notificationTabFor('offer_received')).toBe('orders')
     expect(notificationTabFor('market_fill')).toBe('orders')
-    expect(notificationTabFor('promo_started')).toBe('market')
+    expect(notificationTabFor('promo_started')).toBe('alerts')
     expect(notificationTabFor('unknown_kind')).toBe('other')
   })
 

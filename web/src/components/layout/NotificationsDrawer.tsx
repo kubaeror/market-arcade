@@ -10,10 +10,12 @@ import { EmptyState } from '../ui/States'
 import { Button } from '../ui/Button'
 import { deepLinkFor, notificationTabFor, type NotificationFilterTab } from './notificationLinks'
 
+
 type FilterTab = NotificationFilterTab
 
 const FILTERS: Array<{ id: FilterTab; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'alerts', label: 'Alerts' },
   { id: 'orders', label: 'Orders' },
   { id: 'portfolio', label: 'Portfolio' },
   { id: 'quests', label: 'Quests' },
@@ -37,13 +39,22 @@ export function NotificationsDrawer({
   onMarkAllRead: (ids: number[]) => void
 }) {
   const [filter, setFilter] = useState<FilterTab>('all')
+  const [unreadOnly, setUnreadOnly] = useState(false)
   const navigate = useNavigate()
   const readSet = useMemo(() => new Set(readIds), [readIds])
   const isRead = (item: NotificationItem) => item.read || readSet.has(item.id)
   const unread = notifications.filter((item) => !isRead(item))
   const filtered = notifications.filter(
-    (item) => filter === 'all' || notificationTabFor(item.kind) === filter,
+    (item) =>
+      (filter === 'all' || notificationTabFor(item.kind) === filter) &&
+      (!unreadOnly || !isRead(item)),
   )
+  const countFor = (tab: FilterTab) =>
+    notifications.filter(
+      (item) =>
+        (tab === 'all' || notificationTabFor(item.kind) === tab) &&
+        (!unreadOnly || !isRead(item)),
+    ).length
 
   const markAll = () => {
     onMarkAllRead(notifications.map((item) => item.id))
@@ -71,7 +82,7 @@ export function NotificationsDrawer({
         </div>
       }
     >
-      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter notifications">
+      <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter notifications">
         {FILTERS.map((tab) => (
           <button
             key={tab.id}
@@ -86,8 +97,27 @@ export function NotificationsDrawer({
             )}
           >
             {tab.label}
+            <span className="num ml-1 text-[9px] text-text3">{countFor(tab.id)}</span>
           </button>
         ))}
+      </div>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-pressed={unreadOnly}
+          onClick={() => setUnreadOnly((value) => !value)}
+          className={cn(
+            'rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-wide uppercase transition-colors',
+            unreadOnly
+              ? 'border-purple/50 bg-purple/15 text-lavender'
+              : 'border-line bg-white/4 text-text3 hover:text-text2',
+          )}
+        >
+          Unread only
+        </button>
+        <span className="text-[10px] text-text3">
+          {unread.length} unread · {notifications.length} recent
+        </span>
       </div>
 
       <p className="mb-2.5 text-[10px] leading-relaxed text-text3">

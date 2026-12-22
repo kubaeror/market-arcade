@@ -1,5 +1,6 @@
 //! Boom start: event/runtime creation, promo tie-in, cooldowns and seed mode.
 
+use super::super::StartNotifyScope;
 use super::super::content::BoomEventTemplate;
 use super::super::state::{BoomRuntime, EventEffects, MAX_WORLD_EVENTS, WorldEvent};
 use super::MAX_BOOM_TARGETS;
@@ -229,6 +230,7 @@ impl World {
             let overflow = self.world_events.events.len() - MAX_WORLD_EVENTS;
             self.world_events.events.drain(0..overflow);
         }
+        self.world_events.prune_start_notified();
         let collection_scoped = template.target_mode == "collection" || !collections.is_empty();
         let entry_reference_cents = self.boom_targets_reference_avg(&targets);
         let entry_target_units: std::collections::BTreeMap<String, u64> = targets
@@ -283,6 +285,24 @@ impl World {
         if announce {
             let _ = self.publish_event_article(&event, now_ms);
             self.sync_active_event_kinds(now_ms);
+            if !self.seed_only && !matches!(source, "manual" | "test") {
+                let _ = self.notify_all_profiles_once(
+                    StartNotifyScope::Boom,
+                    if template.is_bust {
+                        "boom_bust_started"
+                    } else {
+                        "boom_started"
+                    },
+                    &boom_id,
+                    &format!("{} is live", template.name),
+                    &format!(
+                        "{} Ends near {}.",
+                        template.description,
+                        super::super::calendar::format_time_ms(ends_at_ms)
+                    ),
+                    now_ms,
+                );
+            }
         } else {
             self.merge_active_event_kinds_seeded(std::slice::from_ref(&template.kind));
         }

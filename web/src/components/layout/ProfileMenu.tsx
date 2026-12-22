@@ -79,7 +79,7 @@ export function ProfileMenu({
   }
 
   return (
-    <div className="relative" ref={menuRef}>
+    <div className="relative" ref={menuRef} data-tour="profile-menu">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -146,6 +146,14 @@ export function ProfileMenu({
               <p className="num text-[10px] text-text3">
                 Net worth <span className="text-lavender-dim">{formatUsd(me.net_worth_cents)}</span>
               </p>
+              {(me.login_streak_days ?? 0) > 0 && (
+                <p className="num text-[10px] text-text3">
+                  {me.login_streak_days}-day check-in streak
+                  {me.best_login_streak_days != null && me.best_login_streak_days > (me.login_streak_days ?? 0)
+                    ? ` · best ${me.best_login_streak_days}`
+                    : ''}
+                </p>
+              )}
             </div>
           </div>
           <MenuButton icon={<CreditCard className="size-3.5" />} onClick={() => go('/credit')}>
@@ -174,6 +182,15 @@ export function ProfileMenu({
             }}
           >
             Onboarding guide
+          </MenuButton>
+          <MenuButton
+            icon={<Compass className="size-3.5" />}
+            onClick={() => {
+              setOpen(false)
+              window.dispatchEvent(new CustomEvent('vault:open-tour'))
+            }}
+          >
+            First-steps tour
           </MenuButton>
           <MenuButton
             icon={<Gift className="size-3.5" />}
