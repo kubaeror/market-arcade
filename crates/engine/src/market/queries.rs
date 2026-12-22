@@ -6,7 +6,9 @@ use crate::market::book::{
     aggregate_levels, iceberg_view, ladder_view, mid_and_spread, order_view,
 };
 use crate::market::candles::aggregate_candles;
-use crate::market::query_views::{CandleInterval, MarketQuote, OrderBookView, OrderStatusFilter};
+use crate::market::query_views::{
+    CandleInterval, MarketQuote, MarketQuoteLite, OrderBookView, OrderStatusFilter,
+};
 use crate::market::state::{Candle, OrderSide};
 use crate::market::views::{IcebergView, LadderView, OrderView};
 use crate::valuation::{self, mul_div_sat};
@@ -26,6 +28,7 @@ fn compute_quote_stats(
     sku_state: &crate::market::SkuMarketState,
     current_tick: u64,
     ticks_per_day: u64,
+    include_sparkline: bool,
 ) -> QuoteStats {
     let window_start = current_tick.saturating_sub(ticks_per_day.saturating_sub(1));
     let mut out = QuoteStats::default();
@@ -93,16 +96,18 @@ fn compute_quote_stats(
             }
         });
     }
-    out.sparkline = sku_state
-        .candles
-        .iter()
-        .rev()
-        .take(48)
-        .map(|candle| candle.close_cents)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    if include_sparkline {
+        out.sparkline = sku_state
+            .candles
+            .iter()
+            .rev()
+            .take(48)
+            .map(|candle| candle.close_cents)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+    }
     out
 }
 
@@ -117,6 +122,20 @@ pub(crate) struct QuoteCore {
     pub best_bid_cents: Option<i64>,
     /// Public best ask price.
     pub best_ask_cents: Option<i64>,
+}
+
+struct QuoteInputs {
+    seed_price_cents: i64,
+    liquidity_tier: String,
+    reference_price_cents: i64,
+    fvm_cents: i64,
+    confidence_bps: i64,
+    best_bid_cents: Option<i64>,
+    best_ask_cents: Option<i64>,
+    mid_cents: Option<i64>,
+    spread_bps: Option<i64>,
+    last_price_cents: Option<i64>,
+    stats: QuoteStats,
 }
 
 impl crate::world::World {
@@ -150,13 +169,65 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
-    pub(crate) fn market_reference_price(&self, sku: &str) -> Result<i64, WorldError> {
+    pub fn market_reference_price(&self, sku: &str) -> Result<i64, WorldError> {
         let seed = self.market.require_seed(sku)?;
         Ok(self
             .market
             .skus
             .get(sku)
             .map_or(seed.seed_price_cents, |state| state.reference_price_cents))
+    }
+
+    fn quote_inputs(
+        &self,
+        sku: &str,
+        viewer: Option<&str>,
+        books: Option<&valuation::TopOfBookSnapshot>,
+        include_sparkline: bool,
+    ) -> Result<QuoteInputs, WorldError> {
+        let seed = self.market.require_seed(sku)?;
+        let fallback;
+        let state = if let Some(state) = self.market.skus.get(sku) {
+            state
+        } else {
+            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
+            &fallback
+        };
+        let (fvm_cents, confidence_bps, best_bid, best_ask) = if let Some(books) = books {
+            valuation::fvm_and_public_book_for_viewer_with_book(
+                &self.market,
+                sku,
+                viewer,
+                &self.rules.valuation,
+                books,
+            )?
+        } else {
+            valuation::fvm_and_public_book_for_viewer(
+                &self.market,
+                sku,
+                viewer,
+                &self.rules.valuation,
+            )?
+        };
+        let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);
+        let tick_ms = self.rules.tick_ms.max(1);
+        let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
+        let quote_stats =
+            compute_quote_stats(state, current_tick, ticks_per_day, include_sparkline);
+        Ok(QuoteInputs {
+            seed_price_cents: seed.seed_price_cents,
+            liquidity_tier: seed.liquidity_tier.clone(),
+            reference_price_cents: state.reference_price_cents,
+            fvm_cents,
+            confidence_bps,
+            best_bid_cents: best_bid,
+            best_ask_cents: best_ask,
+            mid_cents,
+            spread_bps,
+            last_price_cents: state.last_price_cents,
+            stats: quote_stats,
+        })
     }
 
     /// Returns a quote and market stats summary for `sku`.
@@ -168,45 +239,94 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn quote(&self, sku: &str, viewer: Option<&str>) -> Result<MarketQuote, WorldError> {
-        let seed = self.market.require_seed(sku)?;
-        let fallback;
-        let state = if let Some(state) = self.market.skus.get(sku) {
-            state
-        } else {
-            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
-            &fallback
-        };
-        let (fvm_cents, confidence_bps, best_bid, best_ask) =
-            valuation::fvm_and_public_book_for_viewer(
-                &self.market,
-                sku,
-                viewer,
-                &self.rules.valuation,
-            )?;
-        let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);
-        let tick_ms = self.rules.tick_ms.max(1);
-        let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
-        let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
-        let quote_stats = compute_quote_stats(state, current_tick, ticks_per_day);
+        let inputs = self.quote_inputs(sku, viewer, None, true)?;
         Ok(MarketQuote {
             sku: sku.to_string(),
-            seed_price_cents: seed.seed_price_cents,
-            reference_price_cents: state.reference_price_cents,
-            fvm_cents,
-            confidence_bps,
-            best_bid_cents: best_bid,
-            best_ask_cents: best_ask,
-            mid_cents,
-            spread_bps,
-            last_price_cents: state.last_price_cents,
-            change_24h_bps: quote_stats.change_24h_bps,
-            change_7d_bps: quote_stats.change_7d_bps,
-            volume_24h_qty: quote_stats.volume_24h_qty,
-            volume_24h_gross_cents: quote_stats.volume_24h_gross_cents,
-            sparkline: quote_stats.sparkline,
-            high_24h_cents: quote_stats.high_24h_cents,
-            low_24h_cents: quote_stats.low_24h_cents,
-            liquidity_tier: seed.liquidity_tier.clone(),
+            seed_price_cents: inputs.seed_price_cents,
+            reference_price_cents: inputs.reference_price_cents,
+            fvm_cents: inputs.fvm_cents,
+            confidence_bps: inputs.confidence_bps,
+            best_bid_cents: inputs.best_bid_cents,
+            best_ask_cents: inputs.best_ask_cents,
+            mid_cents: inputs.mid_cents,
+            spread_bps: inputs.spread_bps,
+            last_price_cents: inputs.last_price_cents,
+            change_24h_bps: inputs.stats.change_24h_bps,
+            change_7d_bps: inputs.stats.change_7d_bps,
+            volume_24h_qty: inputs.stats.volume_24h_qty,
+            volume_24h_gross_cents: inputs.stats.volume_24h_gross_cents,
+            sparkline: inputs.stats.sparkline,
+            high_24h_cents: inputs.stats.high_24h_cents,
+            low_24h_cents: inputs.stats.low_24h_cents,
+            liquidity_tier: inputs.liquidity_tier,
+        })
+    }
+
+    /// Returns a quote and market stats summary for `sku` using a
+    /// precomputed [`valuation::TopOfBookSnapshot`] instead of rescanning the
+    /// order book. Results match [`World::quote`] for the same world state and
+    /// viewer; rebuild the snapshot after any mutation or tick.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn quote_with_book(
+        &self,
+        sku: &str,
+        viewer: Option<&str>,
+        books: &valuation::TopOfBookSnapshot,
+    ) -> Result<MarketQuote, WorldError> {
+        let inputs = self.quote_inputs(sku, viewer, Some(books), true)?;
+        Ok(MarketQuote {
+            sku: sku.to_string(),
+            seed_price_cents: inputs.seed_price_cents,
+            reference_price_cents: inputs.reference_price_cents,
+            fvm_cents: inputs.fvm_cents,
+            confidence_bps: inputs.confidence_bps,
+            best_bid_cents: inputs.best_bid_cents,
+            best_ask_cents: inputs.best_ask_cents,
+            mid_cents: inputs.mid_cents,
+            spread_bps: inputs.spread_bps,
+            last_price_cents: inputs.last_price_cents,
+            change_24h_bps: inputs.stats.change_24h_bps,
+            change_7d_bps: inputs.stats.change_7d_bps,
+            volume_24h_qty: inputs.stats.volume_24h_qty,
+            volume_24h_gross_cents: inputs.stats.volume_24h_gross_cents,
+            sparkline: inputs.stats.sparkline,
+            high_24h_cents: inputs.stats.high_24h_cents,
+            low_24h_cents: inputs.stats.low_24h_cents,
+            liquidity_tier: inputs.liquidity_tier,
+        })
+    }
+
+    /// Returns a compact quote without the sparkline using a precomputed
+    /// [`valuation::TopOfBookSnapshot`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn quote_lite_with_book(
+        &self,
+        sku: &str,
+        viewer: Option<&str>,
+        books: &valuation::TopOfBookSnapshot,
+    ) -> Result<MarketQuoteLite, WorldError> {
+        let inputs = self.quote_inputs(sku, viewer, Some(books), false)?;
+        Ok(MarketQuoteLite {
+            reference_price_cents: inputs.reference_price_cents,
+            fvm_cents: inputs.fvm_cents,
+            confidence_bps: inputs.confidence_bps,
+            best_bid_cents: inputs.best_bid_cents,
+            best_ask_cents: inputs.best_ask_cents,
+            mid_cents: inputs.mid_cents,
+            spread_bps: inputs.spread_bps,
+            last_price_cents: inputs.last_price_cents,
+            change_24h_bps: inputs.stats.change_24h_bps,
+            change_7d_bps: inputs.stats.change_7d_bps,
+            volume_24h_qty: inputs.stats.volume_24h_qty,
+            volume_24h_gross_cents: inputs.stats.volume_24h_gross_cents,
+            high_24h_cents: inputs.stats.high_24h_cents,
+            low_24h_cents: inputs.stats.low_24h_cents,
         })
     }
 

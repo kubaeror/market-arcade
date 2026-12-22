@@ -234,11 +234,9 @@ fn scan_top_of_book(
     (public_bid, public_ask, excl_bid, excl_ask)
 }
 
-/// Best bid/ask (price, aggregate qty) for every SKU with resting limit
-/// orders, computed in a single pass over the book.
-#[must_use]
-pub fn top_of_book_by_sku(
+fn top_of_book_filtered(
     market: &MarketState,
+    exclude_owner: Option<&str>,
 ) -> std::collections::HashMap<String, (BookSide, BookSide)> {
     let mut out: std::collections::HashMap<String, (BookSide, BookSide)> =
         std::collections::HashMap::new();
@@ -246,6 +244,7 @@ pub fn top_of_book_by_sku(
         if !order.status.is_open()
             || order.remaining_qty == 0
             || order.kind != crate::market::state::OrderKind::Limit
+            || exclude_owner.is_some_and(|owner| order.owner_id == owner)
         {
             continue;
         }
@@ -259,6 +258,83 @@ pub fn top_of_book_by_sku(
         }
     }
     out
+}
+
+/// Best bid/ask (price, aggregate qty) for every SKU with resting limit
+/// orders, computed in a single pass over the book.
+#[must_use]
+pub fn top_of_book_by_sku(
+    market: &MarketState,
+) -> std::collections::HashMap<String, (BookSide, BookSide)> {
+    top_of_book_filtered(market, None)
+}
+
+/// Best bid/ask (price, aggregate qty) for every SKU excluding one owner's
+/// resting quotes, computed in a single pass over the book.
+#[must_use]
+pub fn top_of_book_by_sku_excluding(
+    market: &MarketState,
+    exclude_owner: &str,
+) -> std::collections::HashMap<String, (BookSide, BookSide)> {
+    top_of_book_filtered(market, Some(exclude_owner))
+}
+
+/// Best bid/ask levels for one SKU.
+type BookSides = (BookSide, BookSide);
+/// Top-of-book levels keyed by SKU id.
+type TopOfBookMap = std::collections::HashMap<String, BookSides>;
+
+/// Precomputed top-of-book snapshot for a single world revision.
+///
+/// Read paths build this once per request and pass it into quote helpers
+/// instead of rescanning every resting order for each SKU. The snapshot only
+/// mirrors the current order book; rebuild it after any mutation/tick.
+#[derive(Debug, Clone, Default)]
+pub struct TopOfBookSnapshot {
+    public: TopOfBookMap,
+    excluded: Option<(String, TopOfBookMap)>,
+}
+
+impl TopOfBookSnapshot {
+    /// Builds public top-of-book levels and, when a viewer is supplied, a
+    /// second map excluding that viewer's own resting quotes.
+    #[must_use]
+    pub fn new(market: &MarketState, viewer: Option<&str>) -> Self {
+        let public = top_of_book_by_sku(market);
+        let excluded = viewer.map(|owner| {
+            (
+                owner.to_string(),
+                top_of_book_by_sku_excluding(market, owner),
+            )
+        });
+        Self { public, excluded }
+    }
+
+    /// Public best bid/ask `(price, aggregate qty)` for `sku`.
+    #[must_use]
+    pub fn public_book(&self, sku: &str) -> (BookSide, BookSide) {
+        self.public.get(sku).copied().unwrap_or((None, None))
+    }
+
+    /// Best bid/ask for `exclude_owner`'s view. Returns `None` when the
+    /// snapshot was built for a different viewer so callers can fall back to a
+    /// direct scan instead of returning stale/wrong own-quote handling.
+    #[must_use]
+    pub fn viewer_book(
+        &self,
+        sku: &str,
+        exclude_owner: Option<&str>,
+    ) -> Option<(BookSide, BookSide)> {
+        match exclude_owner {
+            None => Some(self.public_book(sku)),
+            Some(owner) => match &self.excluded {
+                Some((snapshot_owner, map)) if snapshot_owner == owner => {
+                    Some(map.get(sku).copied().unwrap_or((None, None)))
+                }
+                Some(_) | None => None,
+            },
+        }
+    }
 }
 
 /// Returns top-of-book best bid `(price, qty)` and best ask `(price, qty)`
@@ -336,20 +412,16 @@ pub fn fvm_for_viewer(
     ))
 }
 
-/// FVM for `exclude_owner`'s view plus the public best bid/ask prices,
-/// computed in one order-book pass without cloning per-SKU state.
-///
-/// # Errors
-///
-/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
-pub fn fvm_and_public_book_for_viewer(
+fn fvm_and_public_book_from_sides(
     market: &MarketState,
     sku: &str,
-    exclude_owner: Option<&str>,
+    public_bid: BookSide,
+    public_ask: BookSide,
+    excl_bid: BookSide,
+    excl_ask: BookSide,
     config: &ValuationConfig,
 ) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
     let seed = market.require_seed(sku)?;
-    let (public_bid, public_ask, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
     let state = market.skus.get(sku);
     let min_cents = config.fvm.min_cents.max(1);
     let reference_price_cents = state.map_or(seed.seed_price_cents, |s| s.reference_price_cents);
@@ -380,4 +452,47 @@ pub fn fvm_and_public_book_for_viewer(
         public_bid.map(|(price, _)| price),
         public_ask.map(|(price, _)| price),
     ))
+}
+
+/// FVM for `exclude_owner`'s view plus the public best bid/ask prices,
+/// computed in one order-book pass without cloning per-SKU state.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_and_public_book_for_viewer(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    config: &ValuationConfig,
+) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
+    let (public_bid, public_ask, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+    fvm_and_public_book_from_sides(
+        market, sku, public_bid, public_ask, excl_bid, excl_ask, config,
+    )
+}
+
+/// FVM for `exclude_owner`'s view plus the public best bid/ask prices using a
+/// precomputed [`TopOfBookSnapshot`] instead of rescanning the order book.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_and_public_book_for_viewer_with_book(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    config: &ValuationConfig,
+    books: &TopOfBookSnapshot,
+) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
+    let (public_bid, public_ask) = books.public_book(sku);
+    let (excl_bid, excl_ask) = if let Some(levels) = books.viewer_book(sku, exclude_owner) {
+        levels
+    } else {
+        let (_, _, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+        (excl_bid, excl_ask)
+    };
+    fvm_and_public_book_from_sides(
+        market, sku, public_bid, public_ask, excl_bid, excl_ask, config,
+    )
 }

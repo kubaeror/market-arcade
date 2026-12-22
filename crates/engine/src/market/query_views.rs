@@ -88,6 +88,41 @@ pub struct MarketQuote {
     pub liquidity_tier: String,
 }
 
+/// Compact quote view without the recent-close sparkline. Used by list/mover
+/// read paths that only need sorting/filtering keys or select a few rows
+/// before building full summaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarketQuoteLite {
+    /// Simulated Steam reference price in cents.
+    pub reference_price_cents: i64,
+    /// Fair Value Mark in cents (viewer-excluded when a viewer is supplied).
+    pub fvm_cents: i64,
+    /// FVM confidence in bps.
+    pub confidence_bps: i64,
+    /// Best bid price in cents.
+    pub best_bid_cents: Option<i64>,
+    /// Best ask price in cents.
+    pub best_ask_cents: Option<i64>,
+    /// Mid price in cents.
+    pub mid_cents: Option<i64>,
+    /// Spread in bps of mid.
+    pub spread_bps: Option<i64>,
+    /// Last trade price in cents.
+    pub last_price_cents: Option<i64>,
+    /// 24h change in bps.
+    pub change_24h_bps: Option<i64>,
+    /// 7d change in bps.
+    pub change_7d_bps: Option<i64>,
+    /// 24h volume in units.
+    pub volume_24h_qty: u64,
+    /// 24h gross volume in cents.
+    pub volume_24h_gross_cents: i64,
+    /// 24h high in cents.
+    pub high_24h_cents: Option<i64>,
+    /// 24h low in cents.
+    pub low_24h_cents: Option<i64>,
+}
+
 /// Candle aggregation interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
