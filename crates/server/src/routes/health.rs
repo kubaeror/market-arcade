@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 
 use crate::dto::{
     DatabaseStatus, HealthResponse, PersistenceStatus, ReadyDatabaseStatus, ReadyResponse,
+    WriterLockStatus,
 };
 use crate::state::AppState;
 
@@ -49,8 +50,14 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResp
     } else {
         PersistenceStatus::Ok
     };
+    let writer_lock = match &state.writer_guard {
+        Some(guard) if guard.check_health().await.is_ok() => WriterLockStatus::Ok,
+        Some(_) => WriterLockStatus::Lost,
+        None => WriterLockStatus::NotApplicable,
+    };
     let database_ok = database != ReadyDatabaseStatus::Unavailable;
     let persistence_ok = persistence == PersistenceStatus::Ok;
+    let writer_lock_ok = writer_lock != WriterLockStatus::Lost;
     let mut reasons: Vec<&str> = Vec::new();
     if !database_ok {
         reasons.push("database_unavailable");
@@ -58,7 +65,10 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResp
     if !persistence_ok {
         reasons.push("persistence_failed");
     }
-    let ready = database_ok && persistence_ok;
+    if !writer_lock_ok {
+        reasons.push("writer_lock_lost");
+    }
+    let ready = database_ok && persistence_ok && writer_lock_ok;
     let response = ReadyResponse {
         status: if ready { "ready" } else { "not_ready" },
         ready,
@@ -66,6 +76,7 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResp
         store,
         database,
         persistence,
+        writer_lock,
         reason: (!reasons.is_empty()).then(|| reasons.join(",")),
     };
     let status = if ready {

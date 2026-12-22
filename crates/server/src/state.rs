@@ -14,7 +14,7 @@ use domain::content::ContentBundle;
 use domain::content::config::GameConfig;
 use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::world::World;
-use persistence::{StoredWorld, WorldStore};
+use persistence::{StoredWorld, WorldStore, WriterGuard};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
@@ -57,6 +57,14 @@ pub fn snapshot_fingerprint(value: &Value) -> Result<u64, serde_json::Error> {
 
 fn persistence_error(message: impl std::fmt::Display) -> ApiError {
     ApiError::internal(format!("persistence failed: {message}"))
+}
+
+fn writer_lock_lost_error() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "writer_lock_lost",
+        "This API instance no longer holds the PostgreSQL writer lock; restart it after confirming no other API writer is running",
+    )
 }
 
 /// A snapshot prepared for persistence along with its bookkeeping markers.
@@ -131,6 +139,10 @@ impl AppState {
 pub struct AppState {
     /// Snapshot store (PostgreSQL or in-memory).
     pub store: Arc<dyn WorldStore>,
+    /// Exclusive writer guard for this process (`Some` for PostgreSQL, `None`
+    /// for the single-process in-memory store). Held until shutdown's final
+    /// snapshot save completes.
+    pub writer_guard: Option<Arc<dyn WriterGuard>>,
     /// Parsed catalog (`data/catalog.json`).
     pub catalog: Arc<Catalog>,
     /// Parsed content bundle (`data/content/*.json`).
@@ -176,6 +188,99 @@ impl AppState {
         let _ = self.events.send(event);
     }
 
+    /// Whether this process currently owns a healthy writer guard, or whether
+    /// the backend has no cross-process writer guard (memory store).
+    #[must_use]
+    pub fn writer_lock_healthy(&self) -> bool {
+        self.writer_guard
+            .as_ref()
+            .is_none_or(|guard| guard.is_healthy())
+    }
+
+    /// Fails closed when this instance lost the exclusive database writer
+    /// lock so it cannot diverge from or overwrite a replacement writer.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 503 `writer_lock_lost` when the guard exists and is
+    /// unhealthy.
+    pub(crate) fn ensure_writer_lock_healthy(&self) -> Result<(), ApiError> {
+        if self.writer_lock_healthy() {
+            Ok(())
+        } else {
+            Err(writer_lock_lost_error())
+        }
+    }
+
+    /// Actively probes the writer guard immediately before a store write so a
+    /// lost advisory-lock connection cannot slip through the keepalive window.
+    async fn probe_writer_lock_writable(&self) -> Result<(), ApiError> {
+        if let Some(guard) = &self.writer_guard {
+            let was_healthy = guard.is_healthy();
+            if let Err(err) = guard.check_health().await {
+                if was_healthy {
+                    tracing::warn!(
+                        %err,
+                        "PostgreSQL writer advisory lock lost during persistence; rejecting write"
+                    );
+                }
+                return Err(writer_lock_lost_error());
+            }
+        }
+        Ok(())
+    }
+
+    /// Probes the writer guard for readiness and keepalive reporting.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`persistence::StoreError::WriterLockLost`] when the guard
+    /// is lost or its connection probe fails.
+    pub async fn check_writer_lock(&self) -> Result<(), persistence::StoreError> {
+        if let Some(guard) = &self.writer_guard {
+            guard.check_health().await?;
+        }
+        Ok(())
+    }
+
+    /// Aborts and awaits the active chunked catch-up worker, if any.
+    pub async fn abort_catchup_task(&self) {
+        let handle = {
+            let mut slot = self.catchup_task.lock().await;
+            slot.take().map(|(_, handle)| handle)
+        };
+        if let Some(handle) = handle {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+
+    /// Graceful shutdown ordering: stop background workers, attempt the final
+    /// snapshot save, then release the exclusive writer guard. The guard is
+    /// released even when the final save fails (the task called for stopping
+    /// writers and saving before releasing; the lock connection's close
+    /// releases the session advisory lock in all error paths).
+    ///
+    /// # Errors
+    ///
+    /// Returns the final snapshot persistence error, if any.
+    pub async fn finalize_shutdown(&self, workers: Vec<JoinHandle<()>>) -> Result<u64, ApiError> {
+        self.abort_catchup_task().await;
+        for worker in &workers {
+            worker.abort();
+        }
+        for worker in workers {
+            let _ = worker.await;
+        }
+        let result = self.persist_world().await;
+        if let Some(guard) = &self.writer_guard
+            && let Err(err) = guard.release().await
+        {
+            tracing::warn!(%err, "failed to release PostgreSQL writer advisory lock");
+        }
+        result
+    }
+
     /// Persists the current world snapshot whenever its state changed since
     /// the last successful save. Saves are serialized through `save_lock` and
     /// hold the world mutex across the store write so background ticks,
@@ -193,7 +298,9 @@ impl AppState {
     /// Returns a generic `500 internal_error` error when the snapshot cannot
     /// be serialized or written (detail logged server-side).
     pub async fn persist_world(&self) -> Result<u64, ApiError> {
+        self.ensure_writer_lock_healthy()?;
         let _guard = self.save_lock.lock().await;
+        self.ensure_writer_lock_healthy()?;
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
         let last_fingerprint = *self.last_saved_fingerprint.lock().await;
         let mut world = self.world.lock().await;
@@ -209,6 +316,8 @@ impl AppState {
         };
         let revision = prepared.revision;
         let fingerprint = prepared.fingerprint;
+        self.ensure_writer_lock_healthy()?;
+        self.probe_writer_lock_writable().await?;
         if let Err(err) = self.store.save(prepared.snapshot).await {
             self.mark_persistence_failed();
             return Err(persistence_error(err.to_string()));
@@ -259,7 +368,9 @@ impl AppState {
     where
         F: FnOnce(&mut World) -> Result<(T, bool), ApiError>,
     {
+        self.ensure_writer_lock_healthy()?;
         let _guard = self.save_lock.lock().await;
+        self.ensure_writer_lock_healthy()?;
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
         let last_fingerprint = *self.last_saved_fingerprint.lock().await;
         let mut world_guard = self.world.lock().await;
@@ -281,6 +392,8 @@ impl AppState {
         let revision = prepared.revision;
         let fingerprint = prepared.fingerprint;
         let world_time_ms = trial.world_time_ms;
+        self.ensure_writer_lock_healthy()?;
+        self.probe_writer_lock_writable().await?;
         if let Err(err) = self.store.save(prepared.snapshot).await {
             self.mark_persistence_failed();
             return Err(persistence_error(err.to_string()));
@@ -333,7 +446,9 @@ impl AppState {
         F: FnOnce(&mut World) -> Result<T, ApiError>,
         B: FnOnce(T, u64, i64) -> Result<Value, ApiError>,
     {
+        self.ensure_writer_lock_healthy()?;
         let _guard = self.save_lock.lock().await;
+        self.ensure_writer_lock_healthy()?;
         let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
         let last_fingerprint = *self.last_saved_fingerprint.lock().await;
         let mut world_guard = self.world.lock().await;
@@ -417,6 +532,8 @@ impl AppState {
         };
         let persisted_revision = prepared.revision;
         let fingerprint = prepared.fingerprint;
+        self.ensure_writer_lock_healthy()?;
+        self.probe_writer_lock_writable().await?;
         if let Err(err) = self.store.save(prepared.snapshot).await {
             self.mark_persistence_failed();
             return Err(persistence_error(err.to_string()));
@@ -463,7 +580,9 @@ impl AppState {
     }
 
     async fn replace_world_inner(&self, new_world: World) -> Result<u64, ApiError> {
+        self.ensure_writer_lock_healthy()?;
         let _guard = self.save_lock.lock().await;
+        self.ensure_writer_lock_healthy()?;
         let value = new_world
             .to_snapshot_value()
             .map_err(|err| persistence_error(err.to_string()))?;
@@ -473,6 +592,8 @@ impl AppState {
             .map_err(|err| persistence_error(err.to_string()))?;
         let revision = snapshot.revision;
         let mut world = self.world.lock().await;
+        self.ensure_writer_lock_healthy()?;
+        self.probe_writer_lock_writable().await?;
         self.store
             .replace(snapshot)
             .await

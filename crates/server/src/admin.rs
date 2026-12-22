@@ -16,6 +16,11 @@ use crate::state::now_ms;
 
 /// Applies pending PostgreSQL migrations to `database_url`.
 ///
+/// `SQLx` acquires its own migration lock/transaction; `migrate` intentionally
+/// does not take the single-writer API lock so it can run before bootstrapping
+/// the server, while concurrent migration attempts still serialize on `SQLx`'s
+/// migration lock.
+///
 /// # Errors
 ///
 /// Returns an error when the database cannot be reached or a migration fails.
@@ -76,10 +81,19 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
     let pool = persistence::db::connect(&options.database_url)
         .await
         .context("connect to PostgreSQL")?;
+    let store = PgWorldStore::new(pool.clone());
+    // Acquire the same exclusive advisory lock as the API server before any
+    // migration/snapshot write: refuse safely while a live API owns the world.
+    let writer_guard = store
+        .acquire_writer_guard()
+        .await
+        .context(
+            "acquire exclusive PostgreSQL writer lock (stop the running API server before reset)",
+        )?
+        .context("PostgreSQL writer guard unavailable")?;
     persistence::run_migrations(&pool)
         .await
         .context("run migrations")?;
-    let store = PgWorldStore::new(pool);
     let now = now_ms();
     let seed = options.seed.unwrap_or_else(random_world_seed);
     let mut world = initialize_new_world(&catalog, &content, &config, seed, now)
@@ -99,8 +113,20 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
     let snapshot = StoredWorld::from_world_value(value, now)
         .map_err(|err| anyhow::anyhow!("snapshot: {err}"))?;
     let revision = snapshot.revision;
+    writer_guard
+        .check_health()
+        .await
+        .context("verify exclusive PostgreSQL writer lock before reset")?;
     store.clear().await.context("clear existing snapshot")?;
+    writer_guard
+        .check_health()
+        .await
+        .context("verify exclusive PostgreSQL writer lock before saving reset snapshot")?;
     store.save(snapshot).await.context("save fresh snapshot")?;
+    writer_guard
+        .release()
+        .await
+        .context("release PostgreSQL writer lock")?;
     Ok(ResetSummary {
         seed,
         revision,

@@ -12,7 +12,9 @@ use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use engine::WorldError;
 use engine::world::{World, initialize_new_world};
-use persistence::{MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore};
+use persistence::{
+    MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
+};
 use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
@@ -219,11 +221,7 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         )
         .await;
         match connected {
-            Ok(pool) => {
-                persistence::run_migrations(&pool).await?;
-                info!("connected to PostgreSQL and ran migrations");
-                Some(pool)
-            }
+            Ok(pool) => Some(pool),
             Err(err) => {
                 tracing::error!(
                     %err,
@@ -242,11 +240,17 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         );
         None
     };
-    let store: Arc<dyn WorldStore> = match &db {
-        Some(pool) => Arc::new(PgWorldStore::new(pool.clone())),
-        None => Arc::new(MemoryWorldStore::new()),
+    let (store, writer_guard): (Arc<dyn WorldStore>, Option<Arc<dyn WriterGuard>>) = match &db {
+        Some(pool) => {
+            let pg_store = PgWorldStore::new(pool.clone());
+            let guard = pg_store.acquire_writer_guard().await?;
+            persistence::run_migrations(pool).await?;
+            info!("connected to PostgreSQL, acquired writer advisory lock and ran migrations");
+            (Arc::new(pg_store), guard.map(Arc::from))
+        }
+        None => (Arc::new(MemoryWorldStore::new()), None),
     };
-    bootstrap_inner(config, store, db).await
+    bootstrap_inner(config, store, db, writer_guard).await
 }
 
 /// Boots with an explicit store and no database pool (used by tests to share
@@ -259,13 +263,15 @@ pub async fn bootstrap_with_store(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
 ) -> Result<AppState, BootstrapError> {
-    bootstrap_inner(config, store, None).await
+    let writer_guard = store.acquire_writer_guard().await?.map(Arc::from);
+    bootstrap_inner(config, store, None, writer_guard).await
 }
 
 async fn bootstrap_inner(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
     db: Option<PgPool>,
+    writer_guard: Option<Arc<dyn WriterGuard>>,
 ) -> Result<AppState, BootstrapError> {
     let catalog = load_catalog_data(&config.data_dir)?;
     let content = load_content_data(&config.data_dir.join("content"))?;
@@ -333,6 +339,7 @@ async fn bootstrap_inner(
     let (events, _) = broadcast::channel(256);
     Ok(AppState {
         store,
+        writer_guard,
         catalog: Arc::new(catalog),
         content: Arc::new(content),
         config: Arc::new(game_config),

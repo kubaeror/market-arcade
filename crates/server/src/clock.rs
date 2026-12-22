@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::task::JoinHandle;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::state::{AppState, now_ms};
 use crate::views::session_info;
@@ -13,8 +13,12 @@ use crate::views::session_info;
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle watchdog cadence.
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
+/// Writer-lock connection keepalive cadence (also catches lock loss even
+/// when no readiness probes arrive).
+const WRITER_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Spawns the virtual-clock ticker and idle-session watchdog tasks.
+/// Spawns the virtual-clock ticker, idle-session watchdog and (when a
+/// PostgreSQL writer guard is active) the writer-lock keepalive task.
 #[must_use]
 pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
     let ticker_state = state.clone();
@@ -26,6 +30,7 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
             tick_once(&ticker_state).await;
         }
     });
+    let writer_state = state.clone();
     let idle = tokio::spawn(async move {
         let mut interval = tokio::time::interval(IDLE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -34,13 +39,51 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
             idle_check_once(&state).await;
         }
     });
-    vec![ticker, idle]
+    let mut tasks = vec![ticker, idle];
+    if writer_state.writer_guard.is_some() {
+        tasks.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(WRITER_KEEPALIVE_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                writer_keepalive_once(&writer_state).await;
+            }
+        }));
+    }
+    tasks
+}
+
+/// One writer-lock keepalive probe: pings the held advisory-lock connection
+/// and logs only on healthy -> lost or lost -> healthy transitions.
+pub async fn writer_keepalive_once(state: &AppState) {
+    let Some(guard) = &state.writer_guard else {
+        return;
+    };
+    let was_healthy = guard.is_healthy();
+    match guard.check_health().await {
+        Ok(()) => {
+            if !was_healthy {
+                info!("PostgreSQL writer advisory lock probe healthy again");
+            }
+        }
+        Err(err) => {
+            if was_healthy {
+                warn!(
+                    %err,
+                    "PostgreSQL writer advisory lock lost or unhealthy; /api/ready will fail and writes are rejected until restart"
+                );
+            }
+        }
+    }
 }
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
 /// a session is active, broadcasts a `tick` event and persists when tick
 /// boundaries were crossed.
 pub async fn tick_once(state: &AppState) {
+    if !state.writer_lock_healthy() {
+        return;
+    }
     let now = now_ms();
     let outcome = {
         let mut world = state.world.lock().await;
@@ -82,6 +125,9 @@ pub async fn tick_once(state: &AppState) {
 /// One idle-watchdog pass: ends the active session after the configured
 /// inactivity window (x1 from that point on), persists and broadcasts.
 pub async fn idle_check_once(state: &AppState) {
+    if !state.writer_lock_healthy() {
+        return;
+    }
     let now = now_ms();
     let ended = {
         let mut world = state.world.lock().await;
@@ -118,6 +164,9 @@ pub fn spawn_catchup_task(state: AppState, session_id: String) -> JoinHandle<()>
     tokio::spawn(async move {
         let mut last_progress_ms = 0i64;
         loop {
+            if !state.writer_lock_healthy() {
+                break;
+            }
             let (step, progress, owns_token) = {
                 let mut world = state.world.lock().await;
                 let owns_token = world
