@@ -2,19 +2,107 @@
 
 mod common;
 
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use common::{
     OPERATOR_KEY, bearer, create_profile, get_raw, select_profile, send_json, test_app,
-    test_app_with_store,
+    test_app_with_store, test_config,
 };
 use http_body_util::BodyExt;
 use persistence::MemoryWorldStore;
 use serde_json::json;
+use server::app::build_router;
+use server::bootstrap::{bootstrap_with_store, default_data_dir};
 use tower::ServiceExt;
+
+const CACHE_CONTROL: &str = "public, max-age=86400, stale-while-revalidate=604800";
+
+/// Temporary data directory copying catalog/content and holding mutable images.
+struct TempDataDir {
+    path: PathBuf,
+}
+
+impl TempDataDir {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let path = std::env::temp_dir().join(format!(
+            "vault730-media-test-{}-{}-{nonce}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let repo = default_data_dir();
+        fs::create_dir_all(path.join("images")).expect("create temp images dir");
+        fs::copy(repo.join("catalog.json"), path.join("catalog.json")).expect("copy catalog");
+        let content_dest = path.join("content");
+        fs::create_dir_all(&content_dest).expect("create temp content dir");
+        for entry in fs::read_dir(repo.join("content")).expect("read repo content dir") {
+            let entry = entry.expect("content entry");
+            if entry.path().is_file() {
+                fs::copy(entry.path(), content_dest.join(entry.file_name()))
+                    .expect("copy content file");
+            }
+        }
+        Self { path }
+    }
+}
+
+impl Drop for TempDataDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+async fn temp_app(data: &TempDataDir) -> Router {
+    let mut config = test_config(25);
+    config.data_dir = data.path.clone();
+    let store = Arc::new(MemoryWorldStore::new());
+    let state = bootstrap_with_store(config, store)
+        .await
+        .expect("bootstrap temp data app");
+    build_router(state)
+}
+
+/// Sends a request with optional extra headers and returns status, headers, bytes.
+async fn request_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    extra_headers: &[(&str, &str)],
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in extra_headers {
+        builder = builder.header(*name, *value);
+    }
+    let request = builder.body(Body::empty()).expect("request builds");
+    let response = app.clone().oneshot(request).await.expect("router responds");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body collects")
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
+fn header_str(headers: &HeaderMap, name: header::HeaderName) -> &str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+}
 
 #[tokio::test]
 async fn images_are_served_from_allowlist_with_types_cache_and_traversal_rejection() {
@@ -36,18 +124,21 @@ async fn images_are_served_from_allowlist_with_types_cache_and_traversal_rejecti
         content_type.starts_with("image/"),
         "unexpected content type {content_type}"
     );
+    assert_eq!(header_str(&headers, header::CACHE_CONTROL), CACHE_CONTROL);
     assert_eq!(
-        headers
-            .get(header::CACHE_CONTROL)
-            .and_then(|value| value.to_str().ok()),
-        Some("public, max-age=86400")
+        header_str(&headers, header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
+    let etag = header_str(&headers, header::ETAG);
+    assert!(
+        etag.starts_with('"') && etag.ends_with('"') && etag.len() > 2,
+        "expected strong ETag, got {etag:?}"
     );
     assert_eq!(
-        headers
-            .get(header::X_CONTENT_TYPE_OPTIONS)
-            .and_then(|value| value.to_str().ok()),
-        Some("nosniff")
+        header_str(&headers, header::CONTENT_LENGTH),
+        bytes.len().to_string()
     );
+    assert!(headers.get(header::LAST_MODIFIED).is_none());
     assert!(!bytes.is_empty());
 
     let (status, _, body) = get_raw(&app, "/images/not-a-real-file.png").await;
@@ -67,6 +158,195 @@ async fn images_are_served_from_allowlist_with_types_cache_and_traversal_rejecti
             StatusCode::NOT_FOUND,
             "traversal should be rejected: {uri}"
         );
+    }
+}
+
+#[tokio::test]
+async fn images_support_etag_conditional_304_head_and_weak_or_list_forms() {
+    let (app, state) = test_app(23).await;
+    let image = state
+        .catalog
+        .base_items
+        .first()
+        .map(|item| item.image.clone())
+        .expect("catalog has images");
+    let uri = format!("/images/{image}");
+    let (status, headers, bytes) = get_raw(&app, &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let etag = header_str(&headers, header::ETAG).to_string();
+    assert!(etag.starts_with('"') && etag.ends_with('"'));
+    let content_length = bytes.len().to_string();
+    assert_eq!(header_str(&headers, header::CONTENT_LENGTH), content_length);
+    assert_eq!(header_str(&headers, header::CACHE_CONTROL), CACHE_CONTROL);
+    assert!(headers.get(header::LAST_MODIFIED).is_none());
+
+    // HEAD returns GET metadata and an empty body.
+    let (status, head_headers, head_body) = request_raw(&app, Method::HEAD, &uri, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(head_body.is_empty());
+    assert_eq!(
+        header_str(&head_headers, header::CONTENT_LENGTH),
+        content_length
+    );
+    assert_eq!(
+        header_str(&head_headers, header::CONTENT_TYPE),
+        header_str(&headers, header::CONTENT_TYPE)
+    );
+    assert_eq!(header_str(&head_headers, header::ETAG), etag);
+    assert_eq!(
+        header_str(&head_headers, header::CACHE_CONTROL),
+        CACHE_CONTROL
+    );
+
+    // Strong, weak, list and wildcard conditional forms all return 304.
+    let weak = format!("W/{etag}");
+    let list = format!("\"other\", {etag}");
+    let malformed_then_match = format!("garbage, {etag}");
+    for value in [
+        etag.clone(),
+        weak,
+        list,
+        malformed_then_match,
+        "*".to_string(),
+    ] {
+        let (status, cond_headers, body) = request_raw(
+            &app,
+            Method::GET,
+            &uri,
+            &[("If-None-Match", value.as_str())],
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "value {value}");
+        assert!(body.is_empty(), "304 must not carry a body");
+        assert_eq!(header_str(&cond_headers, header::ETAG), etag);
+        assert_eq!(
+            header_str(&cond_headers, header::CACHE_CONTROL),
+            CACHE_CONTROL
+        );
+    }
+    let (status, cond_headers, body) = request_raw(
+        &app,
+        Method::HEAD,
+        &uri,
+        &[("If-None-Match", etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    assert_eq!(header_str(&cond_headers, header::ETAG), etag);
+    assert_eq!(
+        header_str(&cond_headers, header::CACHE_CONTROL),
+        CACHE_CONTROL
+    );
+
+    // Non-matching validators and ignored If-Modified-Since fall back to 200.
+    for (name, value) in [
+        ("If-None-Match", "\"other\""),
+        ("If-None-Match", "W/\"other\""),
+        ("If-None-Match", ""),
+        ("If-Modified-Since", "Wed, 21 Oct 2099 07:28:00 GMT"),
+    ] {
+        let (status, resp_headers, body) =
+            request_raw(&app, Method::GET, &uri, &[(name, value)]).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {value}");
+        assert_eq!(body, bytes);
+        assert_eq!(header_str(&resp_headers, header::ETAG), etag);
+    }
+}
+
+#[tokio::test]
+async fn image_etag_changes_when_file_changes_and_missing_allowlisted_is_404() {
+    let temp = TempDataDir::new();
+    let image_path = temp.path.join("images").join("placeholder-item.svg");
+    fs::write(&image_path, b"first image").expect("write initial image");
+    let app = temp_app(&temp).await;
+    let uri = "/images/placeholder-item.svg";
+
+    let (status, headers, bytes) = get_raw(&app, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, b"first image");
+    assert_eq!(header_str(&headers, header::CONTENT_TYPE), "image/svg+xml");
+    let first_etag = header_str(&headers, header::ETAG).to_string();
+    let (status, _, _) = request_raw(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", first_etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+
+    fs::write(&image_path, b"second longer image").expect("replace image");
+    let (status, headers, bytes) = get_raw(&app, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, b"second longer image");
+    assert_eq!(
+        header_str(&headers, header::CONTENT_LENGTH),
+        "second longer image".len().to_string()
+    );
+    let second_etag = header_str(&headers, header::ETAG).to_string();
+    assert_ne!(second_etag, first_etag);
+
+    let (status, _, body) = request_raw(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", first_etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"second longer image");
+    let (status, _, _) = request_raw(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", second_etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+
+    fs::remove_file(&image_path).expect("remove image");
+    let (status, _, body) = get_raw(&app, uri).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json 404");
+    assert_eq!(json["error"]["code"], "image_not_found");
+}
+
+#[tokio::test]
+async fn concurrent_image_requests_return_consistent_bytes_and_etags() {
+    let (app, state) = test_app(24).await;
+    let image = state
+        .catalog
+        .base_items
+        .first()
+        .map(|item| item.image.clone())
+        .expect("catalog has images");
+    let uri = format!("/images/{image}");
+    let expected = tokio::fs::read(state.data_dir.join("images").join(&image))
+        .await
+        .expect("read image fixture");
+
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        let app = app.clone();
+        let uri = uri.clone();
+        let expected = expected.clone();
+        handles.push(tokio::spawn(async move {
+            let (status, headers, bytes) = get_raw(&app, &uri).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(bytes, expected);
+            header_str(&headers, header::ETAG).to_string()
+        }));
+    }
+    let mut expected_etag: Option<String> = None;
+    for handle in handles {
+        let etag = handle.await.expect("task join");
+        assert!(!etag.is_empty());
+        if let Some(first) = &expected_etag {
+            assert_eq!(first, &etag, "ETag must be stable across requests");
+        } else {
+            expected_etag = Some(etag);
+        }
     }
 }
 
