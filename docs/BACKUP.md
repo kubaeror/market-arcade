@@ -153,16 +153,131 @@ verification and before local retention. A non-zero hook exit code makes the
 backup command exit `7` while keeping the verified local dump in place; hook
 output and the command string are not printed.
 
-Recommendations:
+### Encrypted offsite pipeline
 
-- Use a separate bucket/account or credentials scoped to write-only uploads,
-  and enable versioning/object lock or a lifecycle rule matching your offsite
-  retention (e.g. 30–90 days; longer than local 7 days).
-- If the dump itself must be encrypted at rest beyond provider SSE, encrypt in
-  the hook (e.g. `age -r <recipient> "$1" > "$1.age"`) and store the key
-  outside the backup host; make sure the restore drill can decrypt.
-- Alert on backup job failure (exit code ≠ 0) and on missing daily objects.
-- Periodically restore **from the offsite copy**, not just from local disk.
+Provider-side encryption (SSE) is worth enabling, but encrypting before upload
+also protects against bucket/provider/credential compromise. `age` is a good
+fit because the public recipient can live in the hook environment while the
+private identity stays off the backup host and is only fetched for drills:
+
+```sh
+# Public recipient only; this is not a secret.
+export VAULT730_AGE_RECIPIENT='age1...'
+
+export BACKUP_OFFSITE_CMD='
+  set -eu
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/vault730-offsite.XXXXXX")"
+  cleanup() {
+    rm -f -- "$tmp"/*.age 2>/dev/null || true
+    rmdir -- "$tmp" 2>/dev/null || true
+  }
+  trap cleanup EXIT
+  age -r "$VAULT730_AGE_RECIPIENT" -o "$tmp/$(basename "$1").age" "$1"
+  age -r "$VAULT730_AGE_RECIPIENT" -o "$tmp/$(basename "$2").age" "$2"
+  rclone copy "$tmp" vault730-offsite:vault730-backups/
+'
+```
+
+The same pattern works with `gpg --batch --yes --trust-model always --encrypt
+--recipient "$VAULT730_GPG_RECIPIENT" --output "$tmp/$(basename "$1").gpg"
+"$1"` (or `openssl enc`), adding `.gpg` objects instead of `.age`. The scripts
+do not require `age`/`gpg`; if encryption fails or is missing, the hook exits
+non-zero, backup exits `7`, and the verified local dump is kept for retry.
+
+Encrypt **both** the dump and its `.sha256` file. The checksum file records the
+plaintext dump basename, so after downloading `.dump.age` and `.sha256.age`,
+decrypt them back to the original `vault730-db-YYYYMMDDTHHMMSSZ.dump` and
+`.dump.sha256` names before `sha256sum -c` / `restore-db.sh --verify-only`.
+Never upload only the dump or rename the decrypted checksum target.
+
+Key management and rotation:
+
+- Keep the private identity/decryption key out of the offsite bucket and off
+  the backup host where possible (password manager or separate secret store).
+  For unattended drills it may live in a root-only `0600` file on the operator
+  workstation; never commit it, pass key material in argv/env values that get
+  logged, or copy it into `BACKUP_DIR`.
+- Use bucket credentials scoped to write-only uploads plus lifecycle/object
+  lock/versioning; keep provider SSE enabled as an extra layer.
+- To rotate: generate a new keypair, update `VAULT730_AGE_RECIPIENT` (and the
+  hook environment) and take a fresh backup, verify download + decrypt +
+  `--verify-only` with the new identity, then keep the old identity only until
+  all objects encrypted with it expire from offsite retention. If a key is
+  compromised, generate a new keypair immediately, rotate bucket credentials,
+  and re-encrypt retained artifacts; losing every copy of the private key makes
+  the offsite backups unrecoverable.
+
+### Offsite restore drill
+
+Run this at least monthly and after backup/restore script, key, or PostgreSQL
+image changes, using a disposable scratch target (never production). The
+example fetches the pair from offsite; for encrypted backups also download the
+`.age`/`.gpg` objects and decrypt them into `$DRILL_DIR` with the original
+filenames first (private identity `0600`, `umask 077`).
+
+```sh
+umask 077
+DRILL_DIR="$(mktemp -d /tmp/vault730-drill.XXXXXX)"
+STAMP=YYYYMMDDTHHMMSSZ
+
+# 1. Download the dump + checksum pair (or .age/.gpg objects, then decrypt).
+rclone copy "vault730-offsite:vault730-backups/vault730-db-${STAMP}.dump" "$DRILL_DIR"/
+rclone copy "vault730-offsite:vault730-backups/vault730-db-${STAMP}.dump.sha256" "$DRILL_DIR"/
+# Encrypted variant:
+#   age -d -i /root/.config/vault730/age-identity.txt \
+#     -o "$DRILL_DIR/vault730-db-${STAMP}.dump" \
+#     "$DRILL_DIR/vault730-db-${STAMP}.dump.age"
+#   age -d -i /root/.config/vault730/age-identity.txt \
+#     -o "$DRILL_DIR/vault730-db-${STAMP}.dump.sha256" \
+#     "$DRILL_DIR/vault730-db-${STAMP}.dump.sha256.age"
+DUMP="$DRILL_DIR/vault730-db-${STAMP}.dump"
+
+# 2. Verify checksum (must succeed; mismatch exits 6) and archive contents.
+scripts/restore-db.sh --verify-only "$DUMP"
+
+# 3. Start a disposable scratch Postgres (matching major version) and wait for readiness.
+docker run --rm -d --name vault730-restore-drill \
+  -e POSTGRES_USER=vault -e POSTGRES_PASSWORD=drill-only-password -e POSTGRES_DB=vault \
+  -p 127.0.0.1:55432:5432 postgres:18-alpine
+until docker exec vault730-restore-drill pg_isready -U vault -d vault >/dev/null 2>&1; do
+  sleep 1
+done
+
+# 4. Dry-run, then restore into scratch only.
+SCRATCH_URL='postgres://vault:drill-only-password@127.0.0.1:55432/vault'
+DATABASE_URL="$SCRATCH_URL" scripts/restore-db.sh --dry-run "$DUMP"
+DATABASE_URL="$SCRATCH_URL" scripts/restore-db.sh --yes "$DUMP"
+
+# 5. Sanity-check restored schema/snapshot (do not print secrets).
+PGPASSWORD=drill-only-password psql -h 127.0.0.1 -p 55432 -U vault -d vault \
+  -c 'select count(*) from world_state; select version from _sqlx_migrations order by version;'
+
+# 6. Clean up the disposable scratch container and files.
+docker rm -f vault730-restore-drill
+rm -f -- "$DUMP" "${DUMP}.sha256" \
+  "$DRILL_DIR/vault730-db-${STAMP}.dump.age" "$DRILL_DIR/vault730-db-${STAMP}.dump.sha256.age"
+rmdir -- "$DRILL_DIR"
+```
+
+Record the drill date, backup filename/stamp, checksum+verify-only result,
+restore duration, and any anomalies in the ops log. A corrupted offsite copy
+(mismatched dump or checksum) must be refused with exit `6` before `pg_restore`
+runs; investigate bucket integrity/versioning before retrying.
+
+### Schedule, retention and monitoring
+
+- Daily 03:00 UTC production schedule is configured on `vault730-db` with
+  7-day local retention. Keep offsite retention longer than local (for example
+  30–90 days by bucket lifecycle/versioning, optionally weekly/monthly
+  archives) and enable object versioning/object lock if the provider supports
+  it.
+- Alert on non-zero backup exits (especially `4`/`5`/`6` verification and `7`
+  offsite hook failures), on missing or stale offsite objects (no object newer
+  than ~26 hours, or a dump missing its paired checksum), on unexpected size
+  drops, and on overdue/failed monthly restore drills. Send alerts to a
+  channel independent of the backup host/bucket.
+- Keep `BACKUP_OFFSITE_CMD` command strings and credentials out of logs; the
+  scripts redact hook output and connection URLs.
 
 ## Restore
 
@@ -240,8 +355,10 @@ one replica when restarted. See `docs/ARCHITECTURE.md` and `docs/DEPLOY.md`.
 ## Restore drill
 
 Run a restore drill at least monthly and after backup/restore script or
-PostgreSQL image changes. Never point a drill at production. Use a disposable
-local/scratch PostgreSQL container:
+PostgreSQL image changes. Never point a drill at production. Drill from the
+offsite copy (decrypting first if encryption is enabled) using
+[Offsite restore drill](#offsite-restore-drill) at least as often as local
+drills. Use a disposable local/scratch PostgreSQL container:
 
 ```sh
 # 1. Copy the dump + checksum to a scratch location (example)
@@ -271,7 +388,63 @@ rmdir /tmp/vault730-drill
 For a fuller drill, start the API with `TEST_HELPERS=0` against the scratch
 database, confirm `/api/health` and a read-only smoke, then tear down. Record
 the date, backup filename, checksum result, and restore duration in the ops
-log. Also test a restore from an offsite copy on a regular cadence.
+log.
+
+## Point-in-time recovery and managed PostgreSQL (optional)
+
+The current deployment is a self-managed PostgreSQL 18 container with one
+`pgdata` volume and the daily logical `pg_dump -Fc` backup described above.
+No WAL archiving, streaming replica, or managed PITR service is configured in
+this repository. The supported baseline is verified daily dumps (RPO up to
+the last successful scheduled run, typically up to 24 h) with offsite copies
+and tested restore drills.
+
+### Logical snapshot vs PITR
+
+- `pg_dump -Fc` is a consistent logical snapshot at one instant. It cannot
+  replay transactions or game ticks between dumps; a restore recovers the
+  `world_state` JSONB row and SQLx migrations exactly as of that dump.
+- PITR requires continuous WAL archiving plus a base backup: either a managed
+  PostgreSQL service with automated backups/PITR, or self-managed
+  `pg_basebackup`/pgBackRest/WAL-G with `wal_level = replica` (or `logical`),
+  `archive_mode = on`, and a working `archive_command`/`archive_library`.
+  `pg_dump` alone does not provide PITR; make sure archiving failures
+  (`pg_stat_archiver`) are monitored and WAL/base backups are encrypted and
+  copied offsite with retention at least as long as the PITR window.
+- Database backups (logical or physical/WAL) contain profiles, ledger and
+  history, but not Coolify/managed env secrets or the git-committed catalog
+  and content pack. Protect PITR archives and keys with the same controls as
+  offsite dumps.
+- Consider managed PostgreSQL with PITR (or add WAL archiving) when the
+  required RPO is shorter than a day or when recovering from a bad
+  mutation/deploy within minutes matters. Confirm major-version compatibility
+  (currently PostgreSQL 18) and point `DATABASE_URL` at the new instance;
+  keep logical dumps/drills as an independent recovery path.
+
+### VAULT730 world semantics after PITR
+
+PITR recovers **database transaction state only**. The engine's authoritative
+world lives in the single API process's memory and persists one JSONB world
+snapshot; after any PITR recovery:
+
+1. Stop `api` before pointing it at the recovered database (single writer).
+2. Start exactly one `api` replica. Startup loads the snapshot, clears any
+   persisted active session, finishes any deferred catch-up, catches up
+   elapsed real time offline at x1, and persists recovery.
+3. The recovered snapshot is as of the PITR target time. If that is earlier
+   than wall clock, offline catch-up advances the world at x1 to real time,
+   but it cannot recreate commands, edits, or ticks after the target (or
+   state that was only in memory). PITR does not change the world snapshot's
+   single-writer, offline catch-up, or forward-migration semantics; to
+   recover to before a schema migration, run the matching older API image.
+4. Verify `/api/health`, run the smoke, and check logs as in
+   [Restore](#restore).
+
+Accepted residual: fully encrypted offsite copies together with PITR (and a
+managed PostgreSQL migration) are deployment-dependent. Until an operator
+provisions, monitors, and drills them, this repository guarantees only the
+tested scripts and runbook baseline above, not provider-side PITR, automatic
+key management, or offsite scheduling.
 
 ## Automated tests
 
@@ -286,7 +459,11 @@ make test-scripts
 Coverage includes backup success + checksum + `pg_restore --list` verify,
 percent-encoded URL parsing and secret redaction, failure cleanup (no partial
 final file), retention days/count pruning only inside `BACKUP_DIR`, offsite
-hook invocation/failure, restore checksum mismatch refusal, verify-only,
+hook invocation/failure, offsite restore drill (backup -> fake offsite copy ->
+local loss -> fetch -> `--verify-only` -> dry-run -> restore), refusal of a
+corrupted offsite dump/checksum before `pg_restore`, encrypted offsite hook
+pipeline using a stub `age` (encrypt + cleanup + decrypt + checksum + restore,
+no real keys/network), restore checksum mismatch refusal, verify-only,
 dry-run, target/confirmation guards, and restore flag/env checks.
 
 ## Exit codes
