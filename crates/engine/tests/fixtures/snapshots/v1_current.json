@@ -2298,6 +2298,7 @@
   "session_ended_at_ms": null,
   "snapshot_meta": {
     "catalog_fingerprint": "d4419fcdc3731059",
+    "catalog_structure_fingerprint": "2893785bbb1807ea",
     "catalog_version": "1.0.0",
     "config_fingerprint": "fa6ebd20331b9349",
     "content_fingerprint": "edb5d8df31459ae6",

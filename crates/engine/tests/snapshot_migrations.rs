@@ -53,6 +53,7 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
     assert_eq!(metadata.catalog_version, "1.0.0");
     assert_eq!(metadata.content_version, "1.0.0");
     assert_eq!(metadata.catalog_fingerprint.len(), 16);
+    assert_eq!(metadata.catalog_structure_fingerprint.len(), 16);
     assert_eq!(metadata.content_fingerprint.len(), 16);
     assert_eq!(metadata.config_fingerprint.len(), 16);
     let (catalog, content) = common::load_catalog_and_content(&data_dir());

@@ -7,9 +7,9 @@
 //! market seed maps are always rebuilt from the loaded data.
 //!
 //! 1. [`World::hydrate_rules_from_config`] fills missing snapshot-tuned rules
-//!    and market seeds from the loaded config/catalog.
+//!    and rebuilds market seeds from the loaded catalog.
 //! 2. [`World::hydrate_catalog_state`] synchronizes the compact catalog index,
-//!    display metadata and difficulty anchors.
+//!    display metadata, structural-change detection and difficulty anchors.
 //! 3. [`World::hydrate_seeded_venues`] seeds VAULT730, Exchange/Wanted/OTC
 //!    venues, Quiet Desk books/indications and lock notifications.
 //! 4. [`World::hydrate_progression`] and [`World::hydrate_world_content`]
@@ -87,8 +87,8 @@ impl World {
         config: &GameConfig,
     ) -> Result<(), WorldError> {
         self.hydrate_rules_from_config(catalog, config);
-        self.hydrate_catalog_state(catalog, config)?;
-        self.hydrate_seeded_venues(catalog)?;
+        let backfill_trade_desk = self.hydrate_catalog_state(catalog, config);
+        self.hydrate_seeded_venues(catalog, backfill_trade_desk)?;
         Ok(())
     }
 
@@ -155,35 +155,29 @@ impl World {
     }
 
     /// Step 2: synchronizes the compact catalog index, display metadata and
-    /// per-difficulty anchors with the loaded catalog/config.
-    fn hydrate_catalog_state(
-        &mut self,
-        catalog: &Catalog,
-        config: &GameConfig,
-    ) -> Result<(), WorldError> {
+    /// per-difficulty anchors with the loaded catalog/config. Returns whether
+    /// a safe Trade Desk structural backfill is needed.
+    fn hydrate_catalog_state(&mut self, catalog: &Catalog, config: &GameConfig) -> bool {
         // Derived catalog metadata is never persisted; snapshots decode with an
         // empty index and every load rebuilds it unconditionally from the
         // loaded catalog. Existing market state, prices and inventory are
         // preserved.
-        // Legacy snapshots without metadata trust their persisted
-        // version/schema to avoid re-running the Trade Desk backfill (and
-        // potentially duplicating sold showcase uniques) when catalog data
-        // did not actually change.
-        let catalog_changed = self.catalog_version != catalog.catalog_version
-            || self.catalog_schema_version != catalog.schema_version
-            || match &self.snapshot_meta {
-                Some(meta) => {
-                    meta.catalog_fingerprint != super::snapshot::catalog_fingerprint(catalog)?
-                }
-                None => false,
-            };
+        //
+        // Only structural catalog changes (SKU/base ID sets) trigger a Trade
+        // Desk backfill. Metadata-only edits detected via the full fingerprint
+        // must not re-seed stock or re-mint sold showcase uniques. Snapshots
+        // without a structural signature (legacy metadata or metadata-less)
+        // take the safe stackable-only backfill path instead of full reseeding.
+        let current_structure = super::snapshot::catalog_structure_fingerprint(catalog);
+        let backfill_trade_desk = match self
+            .snapshot_meta
+            .as_ref()
+            .map(|meta| meta.catalog_structure_fingerprint.as_str())
+        {
+            Some(stored) if !stored.is_empty() => stored != current_structure,
+            _ => true,
+        };
         self.catalog = Arc::new(crate::catalog_index::CatalogIndex::from_catalog(catalog));
-        if catalog_changed {
-            // Re-run the content-keyed Trade Desk backfill so upgraded
-            // catalogs add missing positions while keeping existing unique
-            // showcases and preserved market state.
-            self.venue_accounts.trade_desk_assortment_seeded = false;
-        }
         // Keep the snapshot's semantic catalog version/schema in sync with the
         // loaded catalog even when only metadata/version changed (same SKU set).
         self.catalog_version.clone_from(&catalog.catalog_version);
@@ -225,16 +219,24 @@ impl World {
                 }
             }
         }
-        Ok(())
+        backfill_trade_desk
     }
 
     /// Step 3: deterministic venue seeding and derived book backfills.
-    fn hydrate_seeded_venues(&mut self, catalog: &Catalog) -> Result<(), WorldError> {
+    fn hydrate_seeded_venues(
+        &mut self,
+        catalog: &Catalog,
+        backfill_trade_desk: bool,
+    ) -> Result<(), WorldError> {
         if !self.vault.seeded {
             crate::vault::seed::seed_initial_vault(self, catalog)?;
         }
         crate::exchange::seed::seed_secondary_venues(self)?;
-        crate::exchange::seed::ensure_trade_desk_assortment(self)?;
+        if backfill_trade_desk {
+            crate::exchange::seed::backfill_trade_desk_assortment(self)?;
+        } else {
+            crate::exchange::seed::ensure_trade_desk_assortment(self)?;
+        }
         crate::exchange::seed::ensure_partner_bot_assortment(self)?;
         self.seed_expired_trade_lock_notifications();
         self.ensure_quiet_books();

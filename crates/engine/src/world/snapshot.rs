@@ -75,6 +75,10 @@ pub struct SnapshotMetadata {
     /// Stable fingerprint of the serialized catalog used to create/update it.
     #[serde(default)]
     pub catalog_fingerprint: String,
+    /// Stable fingerprint of the catalog structural IDs (sorted SKU and base
+    /// item ID sets) used for safe structural-only backfill decisions.
+    #[serde(default)]
+    pub catalog_structure_fingerprint: String,
     /// Content semantic version at the time the snapshot was written.
     #[serde(default)]
     pub content_version: String,
@@ -263,6 +267,40 @@ pub(crate) fn catalog_fingerprint(catalog: &Catalog) -> Result<String, WorldErro
     fingerprint_serialized(catalog)
 }
 
+/// Stable fingerprint of the catalog's structural identity: sorted base item
+/// and SKU ID sets. Display/metadata-only edits do not change this value, so
+/// Trade Desk structural backfill is not triggered by renames, images,
+/// prices or tags.
+pub(crate) fn catalog_structure_fingerprint(catalog: &Catalog) -> String {
+    let mut base_ids: Vec<&str> = catalog
+        .base_items
+        .iter()
+        .map(|base| base.id.as_str())
+        .collect();
+    let mut sku_ids: Vec<&str> = catalog.skus.iter().map(|sku| sku.id.as_str()).collect();
+    base_ids.sort_unstable();
+    sku_ids.sort_unstable();
+    let mut hash = FNV_OFFSET;
+    for (label, ids) in [
+        (b"bases".as_slice(), base_ids),
+        (b"skus".as_slice(), sku_ids),
+    ] {
+        hash = fnv1a_update(hash, label);
+        hash = fnv1a_update(
+            hash,
+            &u64::try_from(ids.len()).unwrap_or(u64::MAX).to_le_bytes(),
+        );
+        for id in ids {
+            hash = fnv1a_update(
+                hash,
+                &u64::try_from(id.len()).unwrap_or(u64::MAX).to_le_bytes(),
+            );
+            hash = fnv1a_update(hash, id.as_bytes());
+        }
+    }
+    format!("{hash:016x}")
+}
+
 /// Builds the snapshot metadata for the currently loaded catalog, content
 /// pack and config.
 ///
@@ -279,6 +317,7 @@ pub fn snapshot_metadata_for(
     config: &GameConfig,
 ) -> Result<SnapshotMetadata, WorldError> {
     let catalog_fp = catalog_fingerprint(catalog)?;
+    let catalog_structure_fp = catalog_structure_fingerprint(catalog);
     let config_fingerprint = fingerprint_serialized(config)?;
     let mut content_hash = fnv1a_update(FNV_OFFSET, &content.schema_version.to_le_bytes());
     content_hash = fnv1a_update(content_hash, content.content_version.as_bytes());
@@ -298,6 +337,7 @@ pub fn snapshot_metadata_for(
     Ok(SnapshotMetadata {
         catalog_version: catalog.catalog_version.clone(),
         catalog_fingerprint: catalog_fp,
+        catalog_structure_fingerprint: catalog_structure_fp,
         content_version: content.content_version.clone(),
         content_fingerprint: format!("{content_hash:016x}"),
         config_fingerprint,

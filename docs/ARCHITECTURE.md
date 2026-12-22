@@ -206,7 +206,8 @@ derived catalog/seeds and legacy market anchors/content definitions.
   required difficulties, unique profile ids, active-session profile/speed
   consistency).
 - **Metadata and drift:** new snapshots persist `snapshot_meta` with
-  `catalog_version`/`catalog_fingerprint`, `content_version`/`content_fingerprint`
+  `catalog_version`/`catalog_fingerprint`, `catalog_structure_fingerprint`
+  (sorted SKU/base ID sets), `content_version`/`content_fingerprint`
   and `config_fingerprint` (stable FNV-1a 64-bit hashes over deterministic
   serialization and the ordered content document list). The field is optional
   in serde: legacy snapshots without it are accepted, hydrated and have
@@ -225,12 +226,15 @@ derived catalog/seeds and legacy market anchors/content definitions.
   `hydrate_rules_from_config` (unconditionally rebuilds market `seeds` from the
   loaded catalog and fills missing rules) → `hydrate_catalog_state`
   (unconditionally rebuilds the compact `CatalogIndex`, syncs `catalog_version`
-  and `catalog_schema_version`, and re-runs the Trade Desk backfill when
-  version or catalog-fingerprint metadata indicates a catalog change) →
-  `hydrate_seeded_venues`, followed by `hydrate_progression` and
+  and `catalog_schema_version`, and compares `catalog_structure_fingerprint`
+  to detect structural SKU/base-set changes without reacting to metadata-only
+  edits) → `hydrate_seeded_venues`, followed by `hydrate_progression` and
   `hydrate_world_content` (events, firms, predictions, office, campaigns).
-  Decoded snapshots start with empty derived catalog/seeds maps, hydrate
-  idempotently, and preserve existing actor/market state/revision. Bootstrap
+  Structural changes (and legacy snapshots with missing structure metadata)
+  run a safe Trade Desk stackable-only backfill, preserving existing/sold
+  showcase uniques. Decoded snapshots start with empty derived catalog/seeds
+  maps, hydrate idempotently, and preserve existing actor/market
+  state/revision. Bootstrap
   then validates the hydrated catalog index and seeds against the loaded
   catalog. Legacy snapshots that still contain the old serialized `catalog` or
   market `seeds` fields decode with those fields ignored and hydrate the same
