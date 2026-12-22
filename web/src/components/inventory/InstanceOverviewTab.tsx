@@ -2,8 +2,8 @@ import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Clock3, Tag, Trash2 } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
 import { itemSystemsApi } from '../../api/endpoints'
+import { queryKeys } from '../../api/queryKeys'
 import type { AppliedSticker, InventoryItem, StickerScrapeResultResponse } from '../../api/types'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
@@ -18,21 +18,31 @@ import {
 import { SOURCE_LABELS, inventoryLockStatusLabel, sourceLabel } from '../../lib/inventory'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import {
+  isStaleStickerScrapeError,
+  stickerScrapeErrorMessage,
+} from '../../lib/stickerScrapeErrors'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useToast } from '../ui/ToastContext'
+
+export type CollateralStatus = 'known' | 'pending' | 'error'
 
 export function InstanceOverviewTab({
   entry,
   lockerName,
   worldTimeMs,
   isCollateral = false,
+  collateralStatus = 'known',
+  onRetryCollateral,
   onScraped,
 }: {
   entry: InventoryItem
   lockerName: string
   worldTimeMs: number
   isCollateral?: boolean
+  collateralStatus?: CollateralStatus
+  onRetryCollateral?: () => void
   onScraped?: (result: StickerScrapeResultResponse) => void
 }) {
   const queryClient = useQueryClient()
@@ -54,7 +64,7 @@ export function InstanceOverviewTab({
     sticker: AppliedSticker
   } | null>(null)
   const [scraping, setScraping] = useState(false)
-  const [scrapeError, setScrapeError] = useState<unknown>(null)
+  const [scrapeError, setScrapeError] = useState<string | null>(null)
   const [removedSlots, setRemovedSlots] = useState<Set<number>>(() => new Set())
 
   useResetOnChange(`${entry.kind}:${entry.id}:${stickerSignature}`, () => {
@@ -66,13 +76,21 @@ export function InstanceOverviewTab({
   const escrowed = entry.status === 'listed' || entry.escrow_order_id != null
   const locked =
     entry.locked || entry.status === 'locked' || (!escrowed && entry.status !== 'available')
+  const collateralBlockedReason =
+    collateralStatus === 'pending'
+      ? 'Checking credit collateral status… Scraping is disabled until verification completes.'
+      : collateralStatus === 'error'
+        ? 'Cannot verify collateral status right now. Scraping is disabled until credit collateral can be checked.'
+        : isCollateral
+          ? 'Scraping is unavailable while this instance is pledged as credit collateral.'
+          : null
   const scrapeBlockedReason = escrowed
     ? 'Scraping is unavailable while this instance is listed or held in escrow.'
     : locked
       ? `Scraping is unavailable while this instance is ${inventoryLockStatusLabel(entry, worldTimeMs).toLowerCase()}.`
-      : isCollateral
-        ? 'Scraping is unavailable while this instance is pledged as credit collateral.'
-        : null
+      : collateralBlockedReason
+  const showCollateralRetry =
+    collateralStatus === 'error' && !escrowed && !locked && onRetryCollateral != null
   const scrapeDisabled = scrapeBlockedReason != null || scraping
 
   const openScrape = (sticker: AppliedSticker) => {
@@ -110,11 +128,17 @@ export function InstanceOverviewTab({
       )
       invalidateItemSystems(queryClient)
     } catch (error) {
-      setScrapeError(error)
-      toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
-        'Sticker scrape failed',
-      )
+      const message = stickerScrapeErrorMessage(error, {
+        entry,
+        stickerSku: scrapeTarget.sticker.sticker_sku,
+        slot,
+      })
+      setScrapeError(message)
+      toast.error(message, 'Sticker scrape failed')
+      if (isStaleStickerScrapeError(error)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.credit })
+      }
     } finally {
       setScraping(false)
     }
@@ -320,13 +344,25 @@ export function InstanceOverviewTab({
                 })}
               </div>
               {scrapeBlockedReason && entry.stickers.length > 0 && (
-                <p
+                <div
                   id={blockedHintId}
-                  className="mt-2 flex items-start gap-1.5 text-[11px] text-warn"
+                  className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-warn"
                 >
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  {scrapeBlockedReason}
-                </p>
+                  <span className="flex items-start gap-1.5">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    {scrapeBlockedReason}
+                  </span>
+                  {showCollateralRetry && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 px-1.5 text-[11px] text-lavender"
+                      onClick={onRetryCollateral}
+                    >
+                      Retry collateral check
+                    </Button>
+                  )}
+                </div>
               )}
             </>
           ) : (
@@ -378,9 +414,7 @@ export function InstanceOverviewTab({
             role="alert"
             className="mt-3 rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
           >
-            {isApiError(scrapeError)
-              ? `${scrapeError.code}: ${scrapeError.message}`
-              : errorMessage(scrapeError)}
+            {scrapeError}
           </p>
         )}
       </ConfirmDialog>

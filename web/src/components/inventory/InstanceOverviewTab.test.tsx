@@ -1,19 +1,36 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../../api/client'
-import type { InventoryItem, StickerScrapeResultResponse } from '../../api/types'
+import type {
+  CreditSummaryResponse,
+  InventoryItem,
+  StickerScrapeResultResponse,
+} from '../../api/types'
 import { ToastProvider } from '../ui/ToastProvider'
+import { InstanceDetailDrawer } from './InstanceDetailDrawer'
 import { InstanceOverviewTab } from './InstanceOverviewTab'
 
-const { stickerScrapeMock } = vi.hoisted(() => ({
+const { stickerScrapeMock, creditSummaryMock, marketTradesMock } = vi.hoisted(() => ({
   stickerScrapeMock: vi.fn(),
+  creditSummaryMock: vi.fn(),
+  marketTradesMock: vi.fn(),
 }))
 
 vi.mock('../../api/endpoints', () => ({
   itemSystemsApi: {
     stickerScrape: stickerScrapeMock,
+  },
+  marketApi: {
+    trades: marketTradesMock,
+  },
+}))
+
+vi.mock('../../api/domainApi', () => ({
+  creditApi: {
+    summary: creditSummaryMock,
   },
 }))
 
@@ -104,6 +121,49 @@ function scrapeResult(overrides: Partial<StickerScrapeResultResponse> = {}): Sti
   }
 }
 
+function creditSummary(collateralIds: string[] = []): CreditSummaryResponse {
+  return {
+    revision: 1,
+    world_time_ms: 1_766_210_000_000,
+    summary: {
+      actor_id: 'p_1',
+      loan: null,
+      collateral: collateralIds.map((id) => ({
+        kind: 'instance',
+        id,
+        sku: 'skin-ak-redline_ft_normal',
+        qty: 1,
+        market_value_cents: 1_200,
+        haircut_bps: 7_000,
+        collateral_value_cents: 840,
+      })),
+      collateral_value_cents: collateralIds.length * 840,
+      collateral_market_value_cents: collateralIds.length * 1_200,
+      ltv_bps: 0,
+      credit_limit_cents: 10_000,
+      available_credit_cents: 10_000,
+      balance_vault_cents: 0,
+      rates: {
+        difficulty: 'standard',
+        base_daily_rate_bps: 100,
+        effective_daily_rate_bps: 100,
+        utilization_bps: 0,
+        utilization_tighten_threshold_bps: 8_000,
+        max_ltv_bps: 5_000,
+        effective_max_ltv_bps: 5_000,
+        margin_call_ltv_bps: 7_000,
+        liquidation_ltv_bps: 8_500,
+        grace_period_ms: 1_000,
+        origination_fee_bps: 100,
+        liquidation_discount_bps: 500,
+        house_credit_budget_cents: 100_000,
+        house_outstanding_cents: 0,
+        house_available_cents: 100_000,
+      },
+    },
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason?: unknown) => void
@@ -117,10 +177,14 @@ function deferred<T>() {
 function renderTab({
   entry = makeInstance(),
   isCollateral = false,
+  collateralStatus = 'known',
+  onRetryCollateral,
   onScraped = vi.fn(),
 }: {
   entry?: InventoryItem
   isCollateral?: boolean
+  collateralStatus?: 'known' | 'pending' | 'error'
+  onRetryCollateral?: () => void
   onScraped?: (result: StickerScrapeResultResponse) => void
 } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -133,6 +197,8 @@ function renderTab({
           lockerName="Main Shelf"
           worldTimeMs={1_766_210_000_000}
           isCollateral={isCollateral}
+          collateralStatus={collateralStatus}
+          onRetryCollateral={onRetryCollateral}
           onScraped={onScraped}
         />
       </ToastProvider>
@@ -141,12 +207,37 @@ function renderTab({
   return { invalidateSpy, onScraped }
 }
 
+function renderDrawer(entry = makeInstance()) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <ToastProvider>
+          <InstanceDetailDrawer
+            open
+            entry={entry}
+            lockers={[]}
+            worldTimeMs={1_766_210_000_000}
+            onClose={vi.fn()}
+            onSell={vi.fn()}
+            onMove={vi.fn()}
+            onApplySticker={vi.fn()}
+            onCertify={vi.fn()}
+          />
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
 
 beforeEach(() => {
   stickerScrapeMock.mockReset()
+  creditSummaryMock.mockReset()
+  marketTradesMock.mockReset()
 })
 
 describe('InstanceOverviewTab sticker scraping', () => {
@@ -176,6 +267,19 @@ describe('InstanceOverviewTab sticker scraping', () => {
     ).toBeInTheDocument()
     expect(within(dialog).getByText(/Cost basis is unchanged at \$10\.00/i)).toBeInTheDocument()
     expect(stickerScrapeMock).not.toHaveBeenCalled()
+  })
+
+  it('does not call the API when the confirmation is cancelled', async () => {
+    const { invalidateSpy, onScraped } = renderTab()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep sticker' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(stickerScrapeMock).not.toHaveBeenCalled()
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    expect(onScraped).not.toHaveBeenCalled()
   })
 
   it('scrapes the requested slot after confirmation and invalidates inventory/market/vault queries', async () => {
@@ -218,30 +322,55 @@ describe('InstanceOverviewTab sticker scraping', () => {
     })
   })
 
-  it('shows the API error inline and in a toast while keeping the dialog open', async () => {
-    stickerScrapeMock.mockRejectedValueOnce(new ApiError(400, 'item_locked', 'Item is locked'))
-    const { invalidateSpy, onScraped } = renderTab()
+  it.each([
+    {
+      code: 'item_locked',
+      message: 'item `inst_1` is locked until 1766210001000',
+      expected: /AK-47 \| Redline is locked, so its stickers cannot be scraped/i,
+      forbidden: /inst_|1766210001000|slot 0/i,
+    },
+    {
+      code: 'collateral_locked',
+      message: 'item `inst_1` is locked as credit collateral',
+      expected: /AK-47 \| Redline is pledged as credit collateral/i,
+      forbidden: /inst_|slot 0/i,
+    },
+    {
+      code: 'invalid_sticker_scrape',
+      message: 'invalid sticker scrape: no applied sticker in slot 0',
+      expected: /Sticker \| Banana is no longer in slot 1 of AK-47 \| Redline/i,
+      forbidden: /inst_|slot 0/i,
+    },
+  ])(
+    'maps $code to display-safe 1-based copy and refetches inventory/credit',
+    async ({ code, message, expected, forbidden }) => {
+      stickerScrapeMock.mockRejectedValueOnce(new ApiError(400, code, message))
+      const { invalidateSpy, onScraped } = renderTab()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Scrape Sticker #34 from slot 3' }))
-    const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Scrape sticker' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }))
+      const dialog = screen.getByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Scrape sticker' }))
 
-    await waitFor(() =>
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(
-        'item_locked: Item is locked',
-      ),
-    )
-    expect(await screen.findByText('Sticker scrape failed')).toBeInTheDocument()
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Scrape sticker' }),
-    ).toBeEnabled()
-    expect(invalidateSpy).not.toHaveBeenCalled()
-    expect(onScraped).not.toHaveBeenCalled()
-    expect(
-      screen.getByRole('button', { name: 'Scrape Sticker #34 from slot 3' }),
-    ).toBeInTheDocument()
-  })
+      await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent(expected))
+      const alertText = within(dialog).getByRole('alert').textContent ?? ''
+      expect(alertText).not.toMatch(forbidden)
+      expect(document.body.textContent ?? '').not.toMatch(/inst_/)
+      expect(await screen.findByText('Sticker scrape failed')).toBeInTheDocument()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Scrape sticker' }),
+      ).toBeEnabled()
+      await waitFor(() => {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['inventory'] })
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['credit'] })
+      })
+      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['market'] })
+      expect(onScraped).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
+      ).toBeInTheDocument()
+    },
+  )
 
   it('blocks scraping when the instance is locked, escrowed or pledged as collateral', () => {
     const cases: Array<{
@@ -287,5 +416,51 @@ describe('InstanceOverviewTab sticker scraping', () => {
       expect(screen.queryByRole('dialog'), testCase.label).not.toBeInTheDocument()
       unmountCase()
     }
+  })
+})
+
+describe('InstanceDetailDrawer credit collateral gate', () => {
+  it('disables scraping while the credit summary is pending', async () => {
+    const pending = deferred<CreditSummaryResponse>()
+    creditSummaryMock.mockReturnValueOnce(pending.promise)
+    renderDrawer()
+
+    expect(creditSummaryMock).toHaveBeenCalledTimes(1)
+    const button = screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' })
+    expect(button).toBeDisabled()
+    expect(screen.getByText(/Checking credit collateral status/)).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(screen.queryByRole('button', { name: 'Scrape sticker' })).not.toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve(creditSummary())
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
+      ).toBeEnabled(),
+    )
+    expect(screen.queryByText(/Checking credit collateral status/)).not.toBeInTheDocument()
+  })
+
+  it('fails closed while the credit summary is unavailable and retries on demand', async () => {
+    creditSummaryMock.mockRejectedValueOnce(new Error('credit unavailable'))
+    creditSummaryMock.mockResolvedValueOnce(creditSummary())
+    renderDrawer()
+
+    const button = screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' })
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(await screen.findByText(/Cannot verify collateral status/)).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(screen.queryByRole('button', { name: 'Scrape sticker' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry collateral check' }))
+    await waitFor(() => expect(creditSummaryMock).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
+      ).toBeEnabled(),
+    )
+    expect(screen.queryByText(/Cannot verify collateral status/)).not.toBeInTheDocument()
   })
 })

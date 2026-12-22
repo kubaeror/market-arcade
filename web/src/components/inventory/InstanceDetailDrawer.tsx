@@ -34,7 +34,7 @@ import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
 import { Tabs } from '../ui/Tabs'
 import { Tooltip } from '../ui/Tooltip'
-import { InstanceOverviewTab } from './InstanceOverviewTab'
+import { InstanceOverviewTab, type CollateralStatus } from './InstanceOverviewTab'
 import { PedigreePanel, RecentTradesList } from './PedigreePanel'
 import { useQuery } from '@tanstack/react-query'
 import { marketApi } from '../../api/endpoints'
@@ -81,12 +81,21 @@ export function InstanceDetailDrawer({
   const blockedReason = entry ? inventoryLockStatusLabel(entry, worldTimeMs) : ''
   const stickerCount = entry?.stickers?.length ?? 0
   const freeSlots = Math.max(0, 4 - stickerCount)
-  const creditQuery = useCreditSummary(open && isInstance && stickerCount > 0)
+  const needsCreditCheck = Boolean(open && isInstance && stickerCount > 0)
+  const creditQuery = useCreditSummary(needsCreditCheck)
+  const collateralStatus: CollateralStatus = !needsCreditCheck || creditQuery.data
+    ? 'known'
+    : creditQuery.isError
+      ? 'error'
+      : 'pending'
   const isCollateral = Boolean(
     creditQuery.data?.summary.collateral.some(
       (item) => item.kind === 'instance' && item.id === instanceId,
     ),
   )
+  const retryCollateralCheck = () => {
+    void creditQuery.refetch()
+  }
   const stackTradesQuery = useQuery({
     queryKey: queryKeys.market.trades(entry?.sku ?? '', { limit: 8 }),
     queryFn: () => marketApi.trades(entry?.sku ?? '', { limit: 8 }),
@@ -250,6 +259,8 @@ export function InstanceDetailDrawer({
             lockerName={locker?.name ?? 'Main Shelf'}
             worldTimeMs={worldTimeMs}
             isCollateral={isCollateral}
+            collateralStatus={collateralStatus}
+            onRetryCollateral={retryCollateralCheck}
             onScraped={onStickerScraped}
           />
         )}
