@@ -74,7 +74,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::InvalidDistribution(_) | WorldError::SelfMatch
                 | WorldError::NoLiquidity | WorldError::InvalidChoice(_)
                 | WorldError::InvalidPath(_) | WorldError::InvalidTradeUp(_)
-                | WorldError::InvalidStickerCraft(_) | WorldError::InvalidLocker(_)
+                | WorldError::InvalidStickerCraft(_) | WorldError::InvalidStickerScrape(_)
+                | WorldError::InvalidLocker(_)
                 | WorldError::InvalidAutoFileRule(_) | WorldError::InvalidOffer(_)
                 | WorldError::WantedNoMatch | WorldError::WantedCriteriaMismatch(_)
                 | WorldError::InvalidWantedAd(_) | WorldError::OtcPriceOutOfRange

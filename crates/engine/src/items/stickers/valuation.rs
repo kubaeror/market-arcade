@@ -47,9 +47,11 @@ pub fn sticker_previews_for_instance(
     previews
 }
 
-/// Slot weights in bps applied to a sticker's reference value by slot order
-/// (best slot first). Four identical elite stickers sum to 310% before the
-/// tier rate, and the final uplift is always capped below sticker cost.
+/// Slot weights in bps applied to a sticker's reference value by slot index
+/// (slot 0 is best). Weighting by stored slot keeps scrapes monotonic: removing
+/// a sticker never promotes another sticker's weight. Four identical elite
+/// stickers sum to 310% before the tier rate, and the final uplift is always
+/// capped below sticker cost.
 pub const SLOT_WEIGHTS_BPS: [i64; 4] = [10_000, 8_500, 7_000, 5_500];
 /// Maximum display uplift as a fraction of the stickers' current reference sum
 /// (90%, strictly below replacement cost after fees/spread).
@@ -109,17 +111,18 @@ pub fn sticker_uplift_cents(
     let mut raw = 0_i64;
     let first_sku = stickers.first().map(|sticker| sticker.sticker_sku.as_str());
     let mut all_same = true;
-    for (index, sticker) in stickers.iter().enumerate() {
+    for sticker in &stickers {
         let value = world.sku_fvm_cents(&sticker.sticker_sku).max(1);
         sticker_sum = sticker_sum.saturating_add(value);
         if Some(sticker.sticker_sku.as_str()) != first_sku {
             all_same = false;
         }
-        if index >= cfg_slots {
+        let slot = usize::from(sticker.slot);
+        if slot >= cfg_slots {
             continue;
         }
         let slot_weight = SLOT_WEIGHTS_BPS
-            .get(index)
+            .get(slot)
             .copied()
             .unwrap_or(SLOT_WEIGHTS_BPS[3]);
         let rate = sticker_tier_rate_bps(world, &sticker.sticker_sku).clamp(2_500, 9_000);

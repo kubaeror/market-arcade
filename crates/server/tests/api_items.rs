@@ -344,6 +344,66 @@ async fn stickers_pedigree_and_certification_http_flow() {
     assert_eq!(too_many.status, StatusCode::BAD_REQUEST);
     assert_eq!(too_many.json["error"]["code"], "invalid_sticker_craft");
 
+    // Sticker scrape removes one slot and destroys the sticker with no refund.
+    let row_before_scrape = inv.json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["instance_id"] == skin_id)
+        .expect("skin row before scrape")
+        .clone();
+    let basis_before_scrape = row_before_scrape["cost_basis_cents"]
+        .as_i64()
+        .expect("basis");
+    let value_before_scrape = row_before_scrape["value_cents"].as_i64().expect("value");
+    let scraped = post(
+        &app,
+        &format!("/api/items/{skin_id}/stickers/scrape"),
+        &cookie,
+        json!({ "slot": 0 }),
+    )
+    .await;
+    assert_eq!(scraped.status, StatusCode::OK, "{:?}", scraped.json);
+    assert_eq!(scraped.json["removed"]["slot"], 0);
+    assert_eq!(scraped.json["removed"]["sticker_sku"], STICKER);
+    assert_eq!(scraped.json["slots_used"], 1);
+    assert_eq!(scraped.json["cost_basis_cents"], basis_before_scrape);
+    assert!(scraped.json["value_cents"].as_i64().unwrap_or(i64::MAX) <= value_before_scrape);
+    let inv_after_scrape = send(
+        &app,
+        Method::GET,
+        "/api/inventory?kind=instance",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    let row_after_scrape = inv_after_scrape.json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["instance_id"] == skin_id)
+        .expect("skin row after scrape");
+    assert_eq!(
+        row_after_scrape["stickers"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(row_after_scrape["stickers"][0]["slot"], 1);
+    assert_eq!(row_after_scrape["cost_basis_cents"], basis_before_scrape);
+    // Invalid slot and repeat scrape return structured errors without mutation.
+    let revision_after_scrape = state.world.lock().await.revision;
+    for slot in [0, 4] {
+        let bad = post(
+            &app,
+            &format!("/api/items/{skin_id}/stickers/scrape"),
+            &cookie,
+            json!({ "slot": slot }),
+        )
+        .await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+        assert_eq!(bad.json["error"]["code"], "invalid_sticker_scrape");
+    }
+    assert_eq!(state.world.lock().await.revision, revision_after_scrape);
+
     // Common items never gain pedigree/certification; unknown instance is 404.
     let common_pedigree = get(&app, &format!("/api/items/{common_second}/pedigree")).await;
     assert_eq!(common_pedigree.status, StatusCode::OK);

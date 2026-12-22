@@ -10,7 +10,7 @@ use crate::items::provenance::InstanceProvenance;
 
 use super::owner_index::OwnerIndex;
 
-/// One sticker applied to a unique instance slot (no removal/scraping).
+/// One sticker applied to a unique instance slot (removed by scraping).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedSticker {
     /// Slot index (`0..=3`, empty slots are absent entries).
@@ -77,7 +77,7 @@ pub struct ItemInstance {
     /// Pattern tier key (`ruby`, `sapphire`, `blue_gem`, `fade`, …).
     #[serde(default)]
     pub pattern_tier: Option<String>,
-    /// Applied stickers (slots are immutable once filled).
+    /// Applied stickers (one per slot; scraping clears a slot permanently).
     #[serde(default)]
     pub stickers: Vec<AppliedSticker>,
     /// Locker assignment (`None` is the Main Shelf).
