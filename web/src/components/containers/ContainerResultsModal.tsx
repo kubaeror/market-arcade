@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   CheckSquare,
@@ -171,10 +171,6 @@ export function ContainerResultsModal({
   const pageStart = safePage * RESULTS_PAGE_SIZE
   const visible = filtered.slice(pageStart, pageStart + RESULTS_PAGE_SIZE)
 
-  useEffect(() => {
-    setPage(0)
-  }, [hitsOnly, minValueDollars, sort, result])
-
   const selectedOutcomes = useMemo(
     () => indexed.filter(({ index }) => selected.has(index)).map(({ outcome }) => outcome),
     [indexed, selected],
@@ -287,7 +283,10 @@ export function ContainerResultsModal({
             aria-label="Sort results"
             size="sm"
             value={sort}
-            onChange={(value) => setSort(value as ResultSort)}
+            onChange={(value) => {
+              setSort(value as ResultSort)
+              setPage(0)
+            }}
             options={RESULT_SORTS}
             containerClassName="w-40"
           />
@@ -295,7 +294,10 @@ export function ContainerResultsModal({
             <input
               type="checkbox"
               checked={hitsOnly}
-              onChange={(event) => setHitsOnly(event.target.checked)}
+              onChange={(event) => {
+                setHitsOnly(event.target.checked)
+                setPage(0)
+              }}
               className="size-3.5 accent-lavender"
             />
             HIT only (≥ {formatUsd(bigPullThresholdCents)})
@@ -306,7 +308,10 @@ export function ContainerResultsModal({
               type="text"
               inputMode="decimal"
               value={minValueDollars}
-              onChange={(event) => setMinValueDollars(event.target.value.replace(/[^\d.]/g, ''))}
+              onChange={(event) => {
+                setMinValueDollars(event.target.value.replace(/[^\d.]/g, ''))
+                setPage(0)
+              }}
               placeholder="0.00"
               aria-label="Minimum result value in USD"
               className="num h-8 w-20 rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
