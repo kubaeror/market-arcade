@@ -6,7 +6,7 @@ import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import { formatCountdown, formatQty, formatUsd } from '../../lib/format'
 import { quietPctLabel } from '../../lib/quiet'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -171,6 +171,7 @@ function IndicationTable({
               const impliedCents =
                 detail != null ? Math.round((detail.fvm_cents * indication.pct_bps) / 10_000) : null
               const expired = indication.expires_at_ms <= nowMs
+              const displayName = itemDisplayName({ name: detail?.name, sku: indication.sku })
               return (
                 <TR key={indication.id}>
                   <TD>
@@ -183,14 +184,17 @@ function IndicationTable({
                             : undefined,
                         }}
                       >
-                        <ItemImage image={detail?.image} alt={detail?.name ?? indication.sku} className="size-full p-1" />
+                        <ItemImage image={detail?.image} alt={displayName} className="size-full p-1" />
                       </div>
                       <div className="min-w-0">
-                        <p className="max-w-[220px] truncate text-xs font-semibold text-text">
-                          {detail?.name ?? prettySkuName(indication.sku)}
+                        <p
+                          className="max-w-[220px] truncate text-xs font-semibold text-text"
+                          title={displayName}
+                        >
+                          {displayName}
                         </p>
-                        <p className="text-[10px] text-text3">
-                          {prettySkuName(indication.sku)} · {indication.stackable ? 'Stackable' : 'Unique'}
+                        <p className="text-[10px] text-text3" title={indication.sku}>
+                          {skuDisplayName(indication.sku)} · {indication.stackable ? 'Stackable' : 'Unique'}
                         </p>
                       </div>
                     </div>

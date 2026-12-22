@@ -7,6 +7,8 @@ import { Panel } from '../ui/Card'
 import { ProgressBar } from '../ui/ProgressBar'
 import { SkeletonRows } from '../ui/Skeleton'
 import { ChangeBadge } from '../ui/Usd'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export function NewsAnalystPanel({
   loading,
@@ -17,6 +19,7 @@ export function NewsAnalystPanel({
   sentiment: SentimentResponse | undefined
   consensusMovers: ConsensusSnapshot[]
 }) {
+  const lookup = useSkuLookup(consensusMovers.map((row) => row.sku))
   return (
     <Panel
       title="Analyst Desk"
@@ -56,7 +59,7 @@ export function NewsAnalystPanel({
               <table className="w-full text-left text-[11px]">
                 <thead className="border-b border-line text-[9px] tracking-wide text-text3 uppercase">
                   <tr>
-                    <th className="py-1.5 pr-2">SKU</th>
+                    <th className="py-1.5 pr-2">Item</th>
                     <th className="px-2 py-1.5 text-right">Target</th>
                     <th className="px-2 py-1.5 text-right">Expected</th>
                     <th className="py-1.5 pl-2 text-right">Bullish</th>
@@ -69,8 +72,9 @@ export function NewsAnalystPanel({
                         <Link
                           to={`/market/${encodeURIComponent(row.sku)}`}
                           className="text-text hover:text-lavender-dim"
+                          title={`${itemDisplayName({ name: lookup.get(row.sku)?.name, sku: row.sku })} · ${row.sku}`}
                         >
-                          {row.sku}
+                          {itemDisplayName({ name: lookup.get(row.sku)?.name, sku: row.sku })}
                         </Link>
                       </td>
                       <td className="num px-2 py-1.5 text-right text-text2">
@@ -80,7 +84,7 @@ export function NewsAnalystPanel({
                         <ChangeBadge bps={row.expected_change_bps} compact />
                       </td>
                       <td className="num py-1.5 pl-2 text-right text-text2">
-                        {(row.bullish_bps / 100).toFixed(0)}%
+                        {formatPercentBps(row.bullish_bps, { signed: false, decimals: 0 })}
                       </td>
                     </tr>
                   ))}

@@ -6,6 +6,7 @@ import type { ExchangePreview, TradeSuggestRequest, TradeSuggestion } from '../.
 import { queryKeys } from '../../api/queryKeys'
 import { selectionUnitCount, type ItemSelection } from '../../lib/items'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { cn } from '../../lib/cn'
 import { ItemImage } from '../ui/ItemImage'
 import { Skeleton } from '../ui/Skeleton'
@@ -34,6 +35,9 @@ function SuggestionCard({
   onApply: (suggestion: TradeSuggestion) => void
 }) {
   const primary = suggestion.receive_items[0]
+  const primaryName = primary
+    ? itemDisplayName({ name: primary.name, base_name: primary.base_name, sku: primary.sku })
+    : null
   const extraCount = Math.max(0, suggestion.receive_items.length - 1)
   return (
     <article
@@ -51,15 +55,15 @@ function SuggestionCard({
         {primary && (
           <ItemImage
             image={primary.image}
-            alt={primary.name}
+            alt={primaryName ?? 'Suggested item'}
             className="size-full p-1"
             glowColor={primary.rarity_color}
           />
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[12px] font-semibold text-white" title={primary?.name ?? ''}>
-          {primary?.name ?? 'Receive bundle'}
+        <p className="truncate text-[12px] font-semibold text-white" title={primaryName ?? ''}>
+          {primaryName ?? 'Receive bundle'}
           {extraCount > 0 ? ` +${extraCount}` : ''}
         </p>
         <p className="num mt-0.5 text-[11px] font-semibold text-mint">
@@ -77,7 +81,7 @@ function SuggestionCard({
       <button
         type="button"
         onClick={() => onApply(suggestion)}
-        aria-label={`Apply ${primary?.name ?? 'suggestion'} · ${formatUsd(suggestion.partner_value_cents)}`}
+        aria-label={`Apply ${primaryName ?? 'suggestion'} · ${formatUsd(suggestion.partner_value_cents)}`}
         className="h-7 shrink-0 rounded-md border border-purple/45 bg-purple/15 px-2 text-[11px] font-semibold text-lavender transition-colors hover:bg-purple/25"
       >
         Apply

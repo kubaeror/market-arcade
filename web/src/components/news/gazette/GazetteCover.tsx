@@ -15,6 +15,7 @@ import { Button } from '../../ui/Button'
 import { ItemImage } from '../../ui/ItemImage'
 import { ChangeBadge } from '../../ui/Usd'
 import { IndexStat } from './gazetteParts'
+import { itemDisplayName } from '../../../lib/skuDisplay'
 
 export function GazetteCover({
   issue,
@@ -89,8 +90,9 @@ export function GazetteCover({
                     key={sku}
                     to={`/market/${encodeURIComponent(sku)}`}
                     className="inline-flex items-center gap-1 rounded-full border border-lavender/25 bg-lavender/[0.06] px-2 py-0.5 text-[10px] text-lavender hover:border-lavender/50"
+                    title={`${itemDisplayName({ name: lookup.get(sku)?.name, sku })} · ${sku}`}
                   >
-                    {lookup.get(sku)?.name ?? sku}
+                    {itemDisplayName({ name: lookup.get(sku)?.name, sku })}
                     <ArrowRight className="size-2.5" aria-hidden />
                   </Link>
                 ))}
@@ -102,7 +104,7 @@ export function GazetteCover({
               <div className="flex w-full items-center gap-3 rounded-card border border-lavender/25 bg-bg/50 p-3">
                 <ItemImage
                   image={cover.image}
-                  alt={cover.name}
+                  alt={itemDisplayName({ name: cover.name, sku: cover.sku })}
                   className="size-20 shrink-0 rounded-lg"
                 />
                 <div className="min-w-0">
@@ -111,7 +113,7 @@ export function GazetteCover({
                     to={`/market/${encodeURIComponent(cover.sku)}`}
                     className="mt-0.5 block truncate font-display text-xs font-semibold text-text hover:text-lavender"
                   >
-                    {cover.name}
+                    {itemDisplayName({ name: cover.name, sku: cover.sku })}
                   </Link>
                   <p className="num mt-1 text-[11px] text-text2">
                     {formatUsd(cover.reference_price_cents)} ref

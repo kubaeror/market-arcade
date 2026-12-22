@@ -8,6 +8,7 @@ import type { ArmoryOfferView, ArmoryRedeemResult, MarketItemSummary } from '../
 import { cn } from '../../lib/cn'
 import { armoryOfferLimitLabel } from '../../lib/armory'
 import { formatQty, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { invalidateArmory } from '../../lib/invalidation'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -149,7 +150,7 @@ export function ArmoryOffersGrid({
                         {name}
                       </h3>
                       <p className="mt-0.5 truncate text-[10px] text-text3">
-                        {detail?.base_name ?? humanizeKey(offer.base_id)} · {humanizeKey(offer.category)}
+                        {itemDisplayName({ name: detail?.base_name, sku: offer.base_id })} · {humanizeKey(offer.category)}
                       </p>
                     </div>
                   </div>
@@ -217,7 +218,7 @@ export function ArmoryOffersGrid({
             setActionError(null)
           }
         }}
-        title={target ? `Redeem ${target.name}?` : 'Redeem offer'}
+        title={target ? `Redeem ${itemDisplayName({ name: target.name, sku: target.sku })}?` : 'Redeem offer'}
         description="Credits are spent immediately and are non-refundable. The reward is minted with a reward lock and adds supply pressure to the live market."
         confirmLabel={target ? `Redeem · ${target.cost_credits} credits` : 'Redeem'}
         variant="primary"
@@ -234,7 +235,7 @@ export function ArmoryOffersGrid({
             <div className="flex justify-between">
               <span className="text-text3">Item</span>
               <span className="text-right font-semibold text-text">
-                {lookup.get(target.sku)?.name ?? target.name} ×{formatQty(target.qty)}
+                {itemDisplayName({ name: lookup.get(target.sku)?.name ?? target.name, sku: target.sku })} ×{formatQty(target.qty)}
               </span>
             </div>
             <div className="flex justify-between">
@@ -287,7 +288,7 @@ export function ArmoryOffersGrid({
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-profit" aria-hidden />
               <div>
                 <p className="font-display text-sm font-semibold text-text">
-                  {result.offer.name} ×{formatQty(result.redemption.qty)}
+                  {itemDisplayName({ name: result.offer.name, sku: result.offer.sku })} ×{formatQty(result.redemption.qty)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-text2">
                   Cost {formatQty(result.redemption.cost_credits)} credits · {formatQty(result.credits_after)} credits
@@ -311,13 +312,17 @@ export function ArmoryOffersGrid({
               {result.redemption.instance_id && (
                 <div className="flex justify-between">
                   <span className="text-text3">Instance</span>
-                  <span className="num text-text2">{result.redemption.instance_id}</span>
+                  <span className="num text-text2" title={result.redemption.instance_id}>
+                    {instanceDisplayName(result.redemption.instance_id)}
+                  </span>
                 </div>
               )}
               {result.redemption.stack_id && (
                 <div className="flex justify-between">
                   <span className="text-text3">Stack</span>
-                  <span className="num text-text2">{result.redemption.stack_id}</span>
+                  <span className="num text-text2" title={result.redemption.stack_id}>
+                    {stackDisplayName(result.redemption.stack_id)}
+                  </span>
                 </div>
               )}
             </div>

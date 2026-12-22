@@ -5,6 +5,7 @@ import { rarityColor, rarityLabel } from '../../lib/catalogFacets'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatUsd, humanizeKey } from '../../lib/format'
 import { isHitOutcome } from '../../lib/containers'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 
@@ -29,6 +30,11 @@ export function ContainerOutcomeCard({
   onToggle: (index: number) => void
 }) {
   const hit = isHitOutcome(outcome, bigPullThresholdCents)
+  const resolvedName = itemDisplayName({
+    display_name: displayName,
+    sku: outcome.sku,
+    base_id: outcome.base_id,
+  })
   const color = rarityColor(outcome.rarity)
   const variant = [
     outcome.wear,
@@ -59,7 +65,7 @@ export function ContainerOutcomeCard({
         type="checkbox"
         checked={checked}
         onChange={() => onToggle(index)}
-        aria-label={`Select ${displayName}`}
+        aria-label={`Select ${resolvedName}`}
         className="mt-1 size-4 shrink-0 accent-lavender"
       />
       <span
@@ -68,13 +74,13 @@ export function ContainerOutcomeCard({
           background: `radial-gradient(100% 100% at 50% 0%, ${color}2e, #16141d 72%)`,
         }}
       >
-        <ItemImage image={image} alt={displayName} className="size-full p-1" glowColor={color} />
+        <ItemImage image={image} alt={resolvedName} className="size-full p-1" glowColor={color} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="line-clamp-1 text-xs font-semibold text-text" title={displayName}>
-              {displayName}
+            <p className="line-clamp-1 text-xs font-semibold text-text" title={resolvedName}>
+              {resolvedName}
             </p>
             <p className="mt-0.5 truncate text-[10px] text-text3">
               {variant || 'Stackable item'}
@@ -109,7 +115,9 @@ export function ContainerOutcomeCard({
           </Badge>
         </div>
         {outcome.instance_id && (
-          <p className="num mt-1 truncate text-[9px] text-text3">{outcome.instance_id}</p>
+          <p className="num mt-1 truncate text-[9px] text-text3" title={outcome.instance_id}>
+            Instance #{outcome.instance_id.replace(/^inst_/, '').slice(0, 8)}
+          </p>
         )}
       </div>
     </div>

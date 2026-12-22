@@ -5,6 +5,7 @@ import { Newspaper } from 'lucide-react'
 import type { NewsArticle } from '../../api/types'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { formatWorldTime } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   credibilityLabel,
   credibilityTone,
@@ -105,7 +106,7 @@ export function NewsHeadlinesPanel({
                   {thumb && (
                     <ItemImage
                       image={thumb.image}
-                      alt={thumb.name}
+                      alt={itemDisplayName({ name: thumb.name, base_name: thumb.base_name, sku: thumb.sku })}
                       className="relative z-10 size-16 shrink-0 rounded-lg"
                     />
                   )}

@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react'
 import type { InventoryItem, StickerCraftPreviewResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 
@@ -35,13 +35,18 @@ export function StickerSlotPreview({
         >
           <ItemImage
             image={instance.image}
-            alt={instance.name}
+            alt={itemDisplayName({ name: instance.name, sku: instance.sku })}
             className="size-full p-1"
             glowColor={instance.rarity_color}
           />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-display text-sm font-semibold text-text">{instance.name}</p>
+          <p
+            className="truncate font-display text-sm font-semibold text-text"
+            title={itemDisplayName({ name: instance.name, sku: instance.sku })}
+          >
+            {itemDisplayName({ name: instance.name, sku: instance.sku })}
+          </p>
           <p className="mt-0.5 text-[11px] text-text3">
             {existingStickers.length}/{slotsTotal} slots used · {freeSlots} free
           </p>
@@ -70,11 +75,20 @@ export function StickerSlotPreview({
               )}
             >
               <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
-              <span className="mt-1 line-clamp-2 break-all">
+              <span
+                className="mt-1 line-clamp-2 break-all"
+                title={
+                  existing
+                    ? skuDisplayName(existing.sticker_sku)
+                    : plannedSlot
+                      ? skuDisplayName(plannedSlot.sticker_sku)
+                      : undefined
+                }
+              >
                 {existing
-                  ? prettySkuName(existing.sticker_sku)
+                  ? skuDisplayName(existing.sticker_sku)
                   : plannedSlot
-                    ? prettySkuName(plannedSlot.sticker_sku)
+                    ? skuDisplayName(plannedSlot.sticker_sku)
                     : 'Open slot'}
               </span>
               {plannedSlot && (

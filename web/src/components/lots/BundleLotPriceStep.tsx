@@ -2,7 +2,7 @@ import { Sparkles } from 'lucide-react'
 
 import type { BundlePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
+import { formatPercentBps, formatUsd } from '../../lib/format'
 import { InlineError } from '../ui/States'
 import { Select } from '../ui/Select'
 
@@ -77,7 +77,7 @@ export function BundleLotPriceStep({
               <span className="block font-display font-semibold text-lavender">Suggested price</span>
               <span className="text-[10px] text-text3">
                 FVM {formatUsd(preview.fvm_total_cents)} × suggested discount{' '}
-                {(preview.suggested_discount_bps / 100).toFixed(0)}%
+                {formatPercentBps(preview.suggested_discount_bps, { signed: false, decimals: 0 })}
               </span>
             </span>
             <span className="num shrink-0 font-semibold text-text">

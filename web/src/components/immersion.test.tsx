@@ -91,7 +91,7 @@ describe('PriceAlertControl', () => {
     removeAlertMock.mockResolvedValue({ ...EMPTY_ALERTS, removed: true })
     renderWithProviders(<PriceAlertControl sku="sticker-34_stack" />)
 
-    const toggle = await screen.findByRole('button', { name: /Price alert for sticker-34_stack/i })
+    const toggle = await screen.findByRole('button', { name: /Price alert for Sticker #34/i })
     fireEvent.click(toggle)
     const above = screen.getByLabelText(/Alert above/i)
     const below = screen.getByLabelText(/Alert below/i)

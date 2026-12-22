@@ -17,6 +17,7 @@ import {
   useWatchlist,
 } from '../../hooks/queries'
 import { useBasket } from '../../context/basket'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -140,6 +141,7 @@ export function MarketDetailPage() {
     )
   }
 
+  const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const bestAsk = detail.best_ask_cents
   const bestBid = detail.best_bid_cents
   const variantLine = [detail.wear_name, editionLabel(detail.edition)].filter(Boolean).join(' · ')
@@ -172,7 +174,7 @@ export function MarketDetailPage() {
     basket.addItem(
       {
         sku: detail.sku,
-        name: detail.name,
+        name: displayName,
         image: detail.image,
         rarityColor: detail.rarity_color,
       },
@@ -185,7 +187,7 @@ export function MarketDetailPage() {
       },
     )
     toast.success(
-      `${detail.name} added as a limit buy @ ${formatUsd(liveAsk)}. Open the basket to preview and execute.`,
+      `${displayName} added as a limit buy @ ${formatUsd(liveAsk)}. Open the basket to preview and execute.`,
       'Added to basket',
     )
   }
@@ -210,7 +212,7 @@ export function MarketDetailPage() {
           </>
         )}
         <ChevronRight className="size-3" aria-hidden />
-        <span className="max-w-[260px] truncate text-text2">{detail.name}</span>
+        <span className="max-w-[260px] truncate text-text2">{displayName}</span>
       </nav>
 
       <section
@@ -228,7 +230,7 @@ export function MarketDetailPage() {
           >
             <ItemImage
               image={detail.image}
-              alt={detail.name}
+              alt={displayName}
               className="size-full p-6"
               glowColor={detail.rarity_color}
               eager
@@ -276,7 +278,7 @@ export function MarketDetailPage() {
             </div>
 
             <h1 className="mt-2 text-[24px] leading-tight font-bold tracking-tight text-white md:text-[32px]">
-              {detail.name}
+              {displayName}
             </h1>
             {variantLine && <p className="mt-1 text-xs text-text2">{variantLine}</p>}
 
@@ -330,13 +332,14 @@ export function MarketDetailPage() {
               </Link>
               <WatchlistButton
                 sku={detail.sku}
+                displayName={displayName}
                 watched={watched}
                 pending={toggleWatch.isPending}
                 onToggle={handleToggleWatch}
                 withLabel
                 size="md"
               />
-              <PriceAlertControl sku={detail.sku} />
+              <PriceAlertControl sku={detail.sku} displayName={displayName} />
               <Link
                 to={`/tape?sku=${encodeURIComponent(detail.sku)}`}
                 className={buttonClasses('ghost', 'md')}
@@ -371,7 +374,7 @@ export function MarketDetailPage() {
                 {previewStickers.map((sticker) => (
                   <span
                     key={`${sticker.slot}:${sticker.sticker_sku}`}
-                    title={sticker.name}
+                    title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
                     className="inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5 text-[10px] text-text2"
                   >
                     {sticker.image ? (
@@ -382,7 +385,9 @@ export function MarketDetailPage() {
                         className="size-4 object-contain"
                       />
                     ) : null}
-                    <span className="max-w-[160px] truncate">{sticker.name}</span>
+                    <span className="max-w-[160px] truncate">
+                      {itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
+                    </span>
                   </span>
                 ))}
               </div>
@@ -429,7 +434,7 @@ export function MarketDetailPage() {
                         ? 'border-purple/55 bg-purple/15 text-lavender'
                         : 'border-line bg-surface/60 text-text2 hover:border-line-strong hover:text-text',
                     )}
-                    title={variant.name}
+                    title={itemDisplayName({ name: variant.name, sku: variant.sku })}
                   >
                     <span className="font-medium">{label || 'Variant'}</span>
                     {variant.best_ask_cents == null && (

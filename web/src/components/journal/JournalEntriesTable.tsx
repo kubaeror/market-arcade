@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight, BookOpen, Edit3, Lock, Search } from 'lucide-react'
 
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import type { JournalEntryView } from '../../lib/journal'
 import {
   formatDateTime,
@@ -36,6 +38,8 @@ export function JournalEntriesTable({
   onEdit: (entryId: string) => void
   onResetFilters: () => void
 }) {
+  const lookupSkus = filtered.map((entry) => entry.sku)
+  const lookup = useSkuLookup(lookupSkus)
   return (
           <section className="panel-surface overflow-hidden">
             <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -137,9 +141,9 @@ export function JournalEntriesTable({
                               <Link
                                 to={`/market/${encodeURIComponent(entry.sku)}`}
                                 className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-lavender-dim"
-                                title={entry.sku}
+                                title={`${itemDisplayName({ name: lookup.get(entry.sku)?.name, sku: entry.sku })} · ${entry.sku}`}
                               >
-                                {entry.sku}
+                                {itemDisplayName({ name: lookup.get(entry.sku)?.name, sku: entry.sku })}
                               </Link>
                             )}
                             <span className="num block max-w-[220px] truncate text-[9px] text-text3">

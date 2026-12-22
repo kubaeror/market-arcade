@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight } from 'lucide-react'
 import type { CheckoutPreviewResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -89,7 +90,9 @@ export function CartConflictModal({
                   <span className="num">
                     Available now: <span className="text-text2">{change.available}</span>
                   </span>
-                  <span className="num text-text3">{change.sku}</span>
+                  <span className="num text-text3" title={change.sku}>
+                    {skuDisplayName(change.sku)}
+                  </span>
                 </div>
               </li>
             ))}

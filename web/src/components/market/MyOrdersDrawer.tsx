@@ -8,6 +8,7 @@ import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import { useMyOrders } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatQty, formatUsd } from '../../lib/format'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -180,7 +181,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                           setCancelTarget({
                             type: 'ladder',
                             id: ladder.id,
-                            label: `${ladder.side.toUpperCase()} ladder · ${ladder.sku} · ${ladder.steps} steps`,
+                            label: `${ladder.side.toUpperCase()} ladder · ${itemDisplayName({ sku: ladder.sku })} · ${ladder.steps} steps`,
                           })
                         }
                         cancelling={cancelLadder.isPending && cancelLadder.variables === ladder.id}

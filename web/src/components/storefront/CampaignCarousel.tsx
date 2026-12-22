@@ -3,6 +3,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, Flame, Pause, Play, Timer, Zap }
 
 import type { CampaignItemView, PromoCampaignView } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatDiscountBps, formatQty } from '../../lib/format'
 import { rarityColor } from '../../lib/catalogFacets'
 import { PURPLE_HERO_GRADIENT, heroAccentOverlay } from '../../lib/heroTheme'
@@ -342,26 +343,29 @@ function HeroMontage({
         className="pointer-events-none absolute inset-x-10 top-1/2 h-36 -translate-y-1/2 rounded-full bg-white/20 blur-3xl"
         aria-hidden
       />
-      {items.map((item, position) => (
-        <button
-          key={item.sku}
-          type="button"
-          onClick={() => onViewItem(item)}
-          aria-label={`View deal: ${item.name}`}
-          className={cn(
-            'group absolute flex aspect-[5/4] items-center justify-center rounded-2xl border border-white/15 bg-gradient-to-br from-white/18 to-white/5 p-2 shadow-[0_26px_50px_-20px_rgba(0,0,0,0.75)] backdrop-blur-[2px] transition-transform duration-300 hover:scale-[1.03]',
-            layouts[position] ?? layouts[0],
-          )}
-        >
-          <ItemImage
-            image={item.image}
-            alt={item.name}
-            className="size-full"
-            glowColor={rarityColor(item.rarity)}
-            eager={position === 0}
-          />
-        </button>
-      ))}
+      {items.map((item, position) => {
+        const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+        return (
+          <button
+            key={item.sku}
+            type="button"
+            onClick={() => onViewItem(item)}
+            aria-label={`View deal: ${displayName}`}
+            className={cn(
+              'group absolute flex aspect-[5/4] items-center justify-center rounded-2xl border border-white/15 bg-gradient-to-br from-white/18 to-white/5 p-2 shadow-[0_26px_50px_-20px_rgba(0,0,0,0.75)] backdrop-blur-[2px] transition-transform duration-300 hover:scale-[1.03]',
+              layouts[position] ?? layouts[0],
+            )}
+          >
+            <ItemImage
+              image={item.image}
+              alt={displayName}
+              className="size-full"
+              glowColor={rarityColor(item.rarity)}
+              eager={position === 0}
+            />
+          </button>
+        )
+      })}
     </div>
   )
 }

@@ -14,6 +14,7 @@ import { useWires } from '../../hooks/newsQueries'
 import { cn } from '../../lib/cn'
 import { formatWorldTime, humanizeKey } from '../../lib/format'
 import { WIRE_CHANNELS } from '../../lib/news'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
@@ -148,8 +149,9 @@ export function WiresTab() {
                               key={sku}
                               to={`/market/${encodeURIComponent(sku)}`}
                               className="inline-flex items-center gap-0.5 rounded-full border border-line bg-surface px-2 py-0.5 text-lavender-dim hover:border-lavender-dim/40"
+                              title={sku}
                             >
-                              {sku}
+                              {skuDisplayName(sku)}
                               <ArrowRight className="size-2.5" aria-hidden />
                             </Link>
                           ))}

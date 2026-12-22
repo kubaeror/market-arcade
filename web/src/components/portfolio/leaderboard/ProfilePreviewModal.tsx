@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ExternalLink } from 'lucide-react'
 
@@ -11,6 +12,8 @@ import { Button } from '../../ui/Button'
 import { buttonClasses } from '../../ui/buttonClasses'
 import { Modal } from '../../ui/Modal'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
+import { useSkuLookup } from '../../../hooks/useSkuLookup'
+import { itemDisplayName } from '../../../lib/skuDisplay'
 
 export function ProfilePreviewModal({
   selected,
@@ -24,6 +27,11 @@ export function ProfilePreviewModal({
   const isBot = selected?.participant_type === 'bot'
   const rivalQuery = useRivalProfile(isBot && selected ? selected.participant_id : null)
   const rival = rivalQuery.data
+  const printSkus = useMemo(
+    () => [...new Set((rival?.recent_public_prints ?? []).map((print) => print.sku))],
+    [rival],
+  )
+  const printLookup = useSkuLookup(printSkus)
   return (
     <Modal
       open={Boolean(selected)}
@@ -139,7 +147,7 @@ export function ProfilePreviewModal({
                 <THead>
                   <TR>
                     <TH>Time</TH>
-                    <TH>SKU</TH>
+                    <TH>Item</TH>
                     <TH>Venue</TH>
                     <TH className="text-right">Qty</TH>
                     <TH className="text-right">Price</TH>
@@ -149,7 +157,12 @@ export function ProfilePreviewModal({
                   {rival.recent_public_prints.slice(0, 6).map((print) => (
                     <TR key={print.id}>
                       <TD className="num text-[10px] text-text3">{print.world_time_ms}</TD>
-                      <TD className="max-w-[180px] truncate text-[11px]">{print.sku}</TD>
+                      <TD
+                        className="max-w-[180px] truncate text-[11px]"
+                        title={`${itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })} · ${print.sku}`}
+                      >
+                        {itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })}
+                      </TD>
                       <TD className="text-[11px] capitalize">{print.venue.replace(/_/g, ' ')}</TD>
                       <TD className="num text-right">{print.qty}</TD>
                       <TD className="num text-right">{formatUsd(print.unit_price_cents)}</TD>

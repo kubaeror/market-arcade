@@ -3,9 +3,9 @@ import { ShieldCheck, ShoppingCart, Sparkles, Tag } from 'lucide-react'
 
 import type { VaultInstanceSummary, VaultItemDetail } from '../../api/types'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
-import { formatFloatMicro, formatUsd } from '../../lib/format'
+import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -31,6 +31,7 @@ export function VaultInstanceList({
   }
 
   const promoExhausted = detail.promo != null && detail.promo.remaining_qty <= 0
+  const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
 
   return (
     <div className="space-y-2">
@@ -56,7 +57,7 @@ export function VaultInstanceList({
             >
               <ItemImage
                 image={detail.image}
-                alt={detail.name}
+                alt={displayName}
                 className="size-full p-1.5"
                 glowColor={detail.rarity_color}
               />
@@ -86,7 +87,7 @@ export function VaultInstanceList({
                 {instance.provenance.featured && <Badge tone="lavender">Featured</Badge>}
                 {cert && (
                   <Badge tone="profit">
-                    {certificateTierLabel(cert.tier)} · +{(cert.premium_bps / 100).toFixed(1)}%
+                    {certificateTierLabel(cert.tier)} · {formatPercentBps(cert.premium_bps, { signed: true, decimals: 1 })}
                   </Badge>
                 )}
               </div>
@@ -110,7 +111,7 @@ export function VaultInstanceList({
                       {stickers.map((sticker) => (
                         <span
                           key={`${sticker.slot}-${sticker.sticker_sku}`}
-                          title={`Slot ${sticker.slot + 1}: ${prettySkuName(sticker.sticker_sku)}`}
+                          title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
                           className="flex size-5 items-center justify-center rounded border border-line bg-raised text-[9px] font-semibold text-text2"
                         >
                           {sticker.slot + 1}
@@ -148,7 +149,7 @@ export function VaultInstanceList({
                   disabled={buyDisabled}
                   onClick={() => onAdd(instance)}
                   leftIcon={<ShoppingCart className="size-3.5" />}
-                  aria-label={`Add instance ${instance.id} to cart`}
+                  aria-label={`Add ${itemDisplayName({ name: detail.name, sku: detail.sku })} to cart`}
                 >
                   Add
                 </Button>

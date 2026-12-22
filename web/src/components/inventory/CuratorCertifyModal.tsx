@@ -20,6 +20,7 @@ import { Modal } from '../ui/Modal'
 import { SkeletonRows } from '../ui/Skeleton'
 import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 
 function unlockHint(preview: CertificationPreviewResponse): string {
   switch (preview.reason) {
@@ -91,7 +92,7 @@ export function CuratorCertifyModal({
       const result = await itemSystemsApi.certifyExecute(preview.instance_id)
       setSuccess(result)
       toast.success(
-        result.message || `${result.certificate.tier} certificate issued for ${instance?.name ?? result.sku}.`,
+        result.message || `${result.certificate.tier} certificate issued for ${itemDisplayName({ name: instance?.name, sku: result.sku })}.`,
         'Certified by Iris Chen',
       )
       invalidateItemSystems(queryClient)
@@ -201,8 +202,18 @@ export function CuratorCertifyModal({
           {instance && (
             <div className="flex items-center justify-between gap-2 rounded-card border border-line bg-bg/45 px-3 py-2">
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-text">{instance.name}</p>
-                <p className="num truncate text-[10px] text-text3">{instance.instance_id ?? instance.id}</p>
+                <p
+                  className="truncate text-xs font-semibold text-text"
+                  title={itemDisplayName({ name: instance.name, sku: instance.sku })}
+                >
+                  {itemDisplayName({ name: instance.name, sku: instance.sku })}
+                </p>
+                <p
+                  className="num truncate text-[10px] text-text3"
+                  title={instance.instance_id ?? instance.id}
+                >
+                  {instanceDisplayName(instance.instance_id ?? instance.id)}
+                </p>
               </div>
               <Badge tone={instance.provenance_eligible ? 'lavender-dim' : 'neutral'}>
                 <ShieldCheck className="size-3" aria-hidden />

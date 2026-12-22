@@ -4,7 +4,7 @@ import { CheckCircle2, History, RefreshCw, Ticket } from 'lucide-react'
 import { useArmoryHistory } from '../../hooks/progressionQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { formatQty, formatWorldTime } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
@@ -83,8 +83,11 @@ export function ArmoryHistoryPanel() {
                           <span className="block text-[10px] text-text3">rot #{redemption.rotation_index}</span>
                         </TD>
                         <TD>
-                          <p className="text-xs font-semibold text-text">
-                            {detail?.name ?? prettySkuName(redemption.sku)}
+                          <p
+                            className="text-xs font-semibold text-text"
+                            title={itemDisplayName({ name: detail?.name, sku: redemption.sku })}
+                          >
+                            {itemDisplayName({ name: detail?.name, sku: redemption.sku })}
                           </p>
                           <p className="num text-[10px] text-text3">{redemption.offer_id}</p>
                         </TD>
@@ -94,9 +97,13 @@ export function ArmoryHistoryPanel() {
                         </TD>
                         <TD className="text-[11px] text-text2">
                           {redemption.instance_id ? (
-                            <span className="num">Instance {redemption.instance_id}</span>
+                            <span className="num" title={redemption.instance_id}>
+                              {instanceDisplayName(redemption.instance_id)}
+                            </span>
                           ) : redemption.stack_id ? (
-                            <span className="num">Stack {redemption.stack_id}</span>
+                            <span className="num" title={redemption.stack_id}>
+                              {stackDisplayName(redemption.stack_id)}
+                            </span>
                           ) : (
                             '—'
                           )}

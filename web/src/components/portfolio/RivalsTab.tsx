@@ -4,6 +4,7 @@ import { Award, Crosshair, MessageSquare, Swords, Trophy } from 'lucide-react'
 import type { ChallengeProgressView } from '../../api/types'
 import { useChallengeAction, useOfferChallenge, useRivals } from '../../hooks/portfolioQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { cn } from '../../lib/cn'
 import {
   formatDateTime,
@@ -286,8 +287,8 @@ export function RivalsTab() {
                           <span className="text-[10px] text-text3">None yet</span>
                         ) : (
                           rival.ledger.shared_skus.slice(0, 3).map((sku) => (
-                            <Badge key={sku} tone="outline" mono className="text-[9px]">
-                              {sku}
+                            <Badge key={sku} tone="outline" mono className="text-[9px]" title={sku}>
+                              {skuDisplayName(sku)}
                             </Badge>
                           ))
                         )}

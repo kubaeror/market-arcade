@@ -3,12 +3,11 @@ import { Package, ShieldCheck, Tag } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { humanizeKey } from '../../lib/format'
 import { sourceLabel } from '../../lib/inventory'
 import { SOURCE_ICONS } from './inventoryTileHelpers'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge } from '../ui/Badge'
-
+import { skuDisplayName } from '../../lib/skuDisplay'
 
 export function SourceIcon({ source, className }: { source: string; className?: string }) {
   const Icon = SOURCE_ICONS[source] ?? Tag
@@ -68,7 +67,7 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
         .map((sticker) => (
           <span
             key={`${sticker.slot}-${sticker.sticker_sku}`}
-            title={`Slot ${sticker.slot + 1}: ${humanizeKey(sticker.sticker_sku.replace(/[-_]/g, ' '))}`}
+            title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
             className="flex size-4 items-center justify-center rounded border border-line bg-raised text-[9px] font-semibold text-text2"
           >
             {sticker.slot + 1}

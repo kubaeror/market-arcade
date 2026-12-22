@@ -6,6 +6,7 @@ import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { COLLECTION_OPTIONS, RARITY_OPTIONS, editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatUsd, humanizeKey } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   TRADE_UP_COVERT_RARITIES,
   TRADE_UP_STANDARD_RARITIES,
@@ -90,7 +91,7 @@ export function TradeUpCandidatePanel({
     const term = search.trim().toLowerCase()
     const filtered = eligibleCandidates.filter((item) => {
       if (term) {
-        const haystack = `${item.name} ${item.base_name} ${item.sku}`.toLowerCase()
+        const haystack = `${itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })} ${item.base_name} ${item.sku}`.toLowerCase()
         if (!haystack.includes(term)) return false
       }
       if (rarityFilter && item.rarity !== rarityFilter) return false
@@ -221,6 +222,7 @@ export function TradeUpCandidatePanel({
           <ul className="space-y-1.5">
             {filteredCandidates.map((item) => {
               const key = itemKeyOf(item)
+              const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
               const selectedIndex = selectedIds.indexOf(key)
               const selected = selectedIndex >= 0
               const contractFull = selectedIds.length >= requiredSlots
@@ -250,14 +252,14 @@ export function TradeUpCandidatePanel({
                     >
                       <ItemImage
                         image={item.image}
-                        alt={item.name}
+                        alt={displayName}
                         className="size-full p-1"
                         glowColor={item.rarity_color}
                       />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11px] font-semibold text-text" title={item.name}>
-                        {item.name}
+                      <p className="truncate text-[11px] font-semibold text-text" title={displayName}>
+                        {displayName}
                       </p>
                       <p className="num mt-0.5 truncate text-[10px] text-text3">
                         {formatFloatMicro(item.float_micro)} ·{' '}
@@ -280,7 +282,7 @@ export function TradeUpCandidatePanel({
                         size="xs"
                         onClick={() => onRemove(selectedIndex)}
                         leftIcon={<Check className="size-3" />}
-                        aria-label={`Remove ${item.name} from contract`}
+                        aria-label={`Remove ${displayName} from contract`}
                       >
                         Added
                       </Button>
@@ -292,7 +294,7 @@ export function TradeUpCandidatePanel({
                             size="xs"
                             disabled
                             leftIcon={<Plus className="size-3" />}
-                            aria-label={`Add ${item.name} (unavailable)`}
+                            aria-label={`Add ${displayName} (unavailable)`}
                           >
                             Add
                           </Button>
@@ -304,7 +306,7 @@ export function TradeUpCandidatePanel({
                         size="xs"
                         onClick={() => onAdd(item)}
                         leftIcon={<Plus className="size-3" />}
-                        aria-label={`Add ${item.name} to contract`}
+                        aria-label={`Add ${displayName} to contract`}
                       >
                         Add
                       </Button>

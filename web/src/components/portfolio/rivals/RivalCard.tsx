@@ -7,6 +7,7 @@ import {
   rivalryLabelTone,
 } from '../../../lib/league'
 import { formatUsd } from '../../../lib/format'
+import { skuDisplayName } from '../../../lib/skuDisplay'
 import { Avatar } from '../../ui/Avatar'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -74,8 +75,8 @@ export function RivalCard({
               <span className="text-[10px] text-text3">No overlapping tape activity yet.</span>
             ) : (
               ledger.shared_skus.slice(0, 4).map((sku) => (
-                <Badge key={sku} tone="outline" mono className="text-[9px]">
-                  {sku}
+                <Badge key={sku} tone="outline" mono className="text-[9px]" title={sku}>
+                  {skuDisplayName(sku)}
                 </Badge>
               ))
             )}

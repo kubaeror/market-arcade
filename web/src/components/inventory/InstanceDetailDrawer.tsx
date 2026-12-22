@@ -23,6 +23,7 @@ import {
   formatWorldTime,
 } from '../../lib/format'
 import { inventoryLockStatusLabel } from '../../lib/inventory'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -89,6 +90,7 @@ export function InstanceDetailDrawer({
   }
 
   const locker = lockers.find((item) => item.id === entry.effective_locker_id)
+  const displayName = itemDisplayName({ name: entry.name, base_name: entry.base_name, sku: entry.sku, base_id: entry.base_id })
   const variantLine = isInstance
     ? [
         wearLabel(entry.wear),
@@ -123,7 +125,7 @@ export function InstanceDetailDrawer({
       width="lg"
       title={
         <span className="flex flex-wrap items-center gap-2">
-          {entry.name}
+          {displayName}
           <RarityPill
             label={entry.rarity_name}
             color={entry.rarity_color}
@@ -161,7 +163,7 @@ export function InstanceDetailDrawer({
           >
             <ItemImage
               image={entry.image}
-              alt={entry.name}
+              alt={displayName}
               className="size-full p-2"
               glowColor={entry.rarity_color}
             />
@@ -190,8 +192,8 @@ export function InstanceDetailDrawer({
             </div>
             <p className="mt-1.5 text-[11px] text-text3">
               {isInstance
-                ? `${editionLabel(entry.edition) ?? 'Unique instance'} · ${entry.instance_id ?? entry.id}`
-                : `Stack ${entry.stack_id ?? entry.id} · ${entry.qty} unit${entry.qty === 1 ? '' : 's'}`}
+                ? `${editionLabel(entry.edition) ?? 'Unique instance'} · ${instanceDisplayName(entry.instance_id ?? entry.id)}`
+                : `${instanceDisplayName(entry.stack_id ?? entry.id).replace('Instance', 'Stack')} · ${entry.qty} unit${entry.qty === 1 ? '' : 's'}`}
             </p>
             <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4">
               <div>

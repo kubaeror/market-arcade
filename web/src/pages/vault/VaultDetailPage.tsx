@@ -12,6 +12,7 @@ import { useWorldNow } from '../../hooks/useWorldNow'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
 import { Button } from '../../components/ui/Button'
@@ -132,6 +133,7 @@ export function VaultDetailPage() {
     )
   }
 
+  const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const watched = (watchlist.data?.items ?? []).includes(detail.sku)
   const variantLine = variantLineFor(detail)
   const discount = detail.discount_vs_reference_bps
@@ -176,7 +178,7 @@ export function VaultDetailPage() {
     }
     cart.addStack({
       sku: detail.sku,
-      name: detail.name,
+      name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
       variantLine,
@@ -186,7 +188,7 @@ export function VaultDetailPage() {
       qty: effectiveQty,
     })
     toast.success(
-      `${detail.name} ×${effectiveQty} added to your VAULT730 cart.`,
+      `${displayName} ×${effectiveQty} added to your VAULT730 cart.`,
       'Added to cart',
     )
   }
@@ -199,7 +201,7 @@ export function VaultDetailPage() {
       sku: detail.sku,
       qty: effectiveQty,
       unitPriceCents: detail.sale_cents,
-      name: detail.name,
+      name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
       variantLine,
@@ -210,7 +212,7 @@ export function VaultDetailPage() {
     cart.addInstance({
       sku: detail.sku,
       instanceId: instance.id,
-      name: detail.name,
+      name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
       variantLine: instanceVariantLine(instance),
@@ -218,7 +220,7 @@ export function VaultDetailPage() {
       promoId: instance.promo_id,
     })
     toast.success(
-      `${detail.name} (${formatFloatMicro(instance.float_micro)}) added to your VAULT730 cart.`,
+      `${displayName} (${formatFloatMicro(instance.float_micro)}) added to your VAULT730 cart.`,
       'Added to cart',
     )
   }
@@ -229,7 +231,7 @@ export function VaultDetailPage() {
       instanceId: instance.id,
       qty: 1,
       unitPriceCents: instance.sale_cents,
-      name: detail.name,
+      name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
       variantLine: instanceVariantLine(instance),
@@ -268,7 +270,7 @@ export function VaultDetailPage() {
           </>
         )}
         <ChevronRight className="size-3" aria-hidden />
-        <span className="max-w-[260px] truncate text-text2">{detail.name}</span>
+        <span className="max-w-[260px] truncate text-text2">{displayName}</span>
         <Button
           variant="primary"
           size="sm"
@@ -281,7 +283,7 @@ export function VaultDetailPage() {
       </nav>
 
       <div className="flex justify-end">
-        <PriceAlertControl sku={detail.sku} />
+        <PriceAlertControl sku={detail.sku} displayName={displayName} />
       </div>
       <VaultDetailHero
         detail={detail}

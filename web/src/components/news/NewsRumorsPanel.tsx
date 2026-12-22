@@ -1,7 +1,7 @@
 import { Radio } from 'lucide-react'
 
 import type { RumorRecord } from '../../api/types'
-import { formatWorldTime } from '../../lib/format'
+import { formatPercentBps, formatWorldTime } from '../../lib/format'
 import { credibilityLabel, credibilityTone } from '../../lib/news'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
@@ -25,7 +25,7 @@ export function NewsRumorsPanel({ rumors }: { rumors: RumorRecord[] }) {
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <Badge tone={credibilityTone(rumor.credibility_tier)}>
                   {credibilityLabel(rumor.credibility_tier)} ·{' '}
-                  {(rumor.credibility_bps / 100).toFixed(0)}%
+                  {formatPercentBps(rumor.credibility_bps, { signed: false, decimals: 0 })}
                 </Badge>
                 <span className="num text-[10px] text-text3">
                   {formatWorldTime(rumor.created_at_ms)}

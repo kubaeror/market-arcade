@@ -1,6 +1,7 @@
 import { ShieldAlert } from 'lucide-react'
 
 import type { QuietQuotePreview } from '../../api/types'
+import { formatPercentBps } from '../../lib/format'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { InlineError } from '../ui/States'
 import { QuietQuoteSummary } from './QuietQuoteSummary'
@@ -61,7 +62,11 @@ export function QuietDealConfirmDialog({
                 from your Vault Balance. Exposure rises by{' '}
                 <span className="num">{preview.exposure_after - preview.exposure_before}</span> to{' '}
                 <span className="num">{preview.exposure_after}</span>/100, with an estimated leak
-                chance of <span className="num">{(preview.leak_chance_bps / 100).toFixed(2)}%</span>. A
+                chance of{' '}
+                <span className="num">
+                  {formatPercentBps(preview.leak_chance_bps, { signed: false, decimals: 2 })}
+                </span>
+                . A
                 leak can surface a Rumor, Whale Watch or named Exposé and move markets later. Received
                 items are locked for 30 game minutes.
               </p>

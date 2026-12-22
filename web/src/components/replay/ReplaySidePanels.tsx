@@ -3,6 +3,7 @@ import { CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Newspaper } fr
 
 import type { NewsArticle, OrderView } from '../../api/types'
 import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { newsCategoryLabel, newsCategoryTone } from '../../lib/news'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
@@ -96,7 +97,12 @@ export function ReplaySidePanels({
                                 <TD className="num whitespace-nowrap text-[10px] text-text3">
                                   {formatWorldTime(order.created_at_ms)}
                                 </TD>
-                                <TD className="num max-w-[120px] truncate text-[10px]">{order.sku}</TD>
+                                <TD
+                                  className="num max-w-[120px] truncate text-[10px]"
+                                  title={order.sku}
+                                >
+                                  {skuDisplayName(order.sku)}
+                                </TD>
                                 <TD>
                                   <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'lavender'} className="text-[9px] uppercase">
                                     {order.side}

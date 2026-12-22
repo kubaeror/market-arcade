@@ -3,6 +3,7 @@ import { cn } from '../../lib/cn'
 import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
 import { cardFromInventoryEntry } from '../../lib/skinCard'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { tradeVariantLine } from '../../lib/trade'
 import { Badge } from '../ui/Badge'
 import { SkinCard } from '../skins/SkinCard'
@@ -45,6 +46,7 @@ export function InventoryTileCard({
   }
 
   const entry = tile.entries[0]
+  const displayName = itemDisplayName({ name: entry.name, base_name: entry.base_name, sku: entry.sku, base_id: entry.base_id })
   const isStack = tile.kind === 'stack'
   const pnlPositive = tile.pnlCents > 0
   const pnlNegative = tile.pnlCents < 0
@@ -73,12 +75,12 @@ export function InventoryTileCard({
       selected={selected}
       worldTimeMs={worldTimeMs}
       onOpen={() => onOpenEntry(entry)}
-      openLabel={`Open ${entry.name} details`}
+      openLabel={`Open ${displayName} details`}
       leadingControl={
         selectMode ? (
           <SelectCheckbox
             checked={selected}
-            label={`Select ${entry.name}`}
+            label={`Select ${displayName}`}
             onChange={() => onToggleEntry(entry)}
           />
         ) : undefined

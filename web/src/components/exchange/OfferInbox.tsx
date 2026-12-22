@@ -9,6 +9,7 @@ import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useExchangeOffers, useExchangePartners } from '../../hooks/venueQueries'
 import { isIncomingOffer, isOfferOpen } from '../../lib/exchange'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { invalidateVenues } from '../../lib/invalidation'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -57,8 +58,12 @@ export function OfferInbox({
   const inventoryNames = useMemo(() => {
     const names = new Map<string, string>()
     for (const item of inventoryQuery.data?.items ?? []) {
+      const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku, base_id: item.base_id })
       if (item.instance_id) {
-        names.set(item.instance_id, item.name)
+        names.set(item.instance_id, displayName)
+      }
+      if (item.sku) {
+        names.set(item.sku, displayName)
       }
     }
     return names

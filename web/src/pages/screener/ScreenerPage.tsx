@@ -17,6 +17,7 @@ import {
   type AlertState,
 } from '../../lib/screener'
 import { useBasket } from '../../context/basket'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useMe } from '../../hooks/queries'
 import { useScreenerData } from '../../hooks/screenerQueries'
@@ -310,10 +311,11 @@ export function ScreenerPage() {
     navigate(
       `/market/${encodeURIComponent(first.sku)}?ticket=ladder&side=buy&from=screener`,
     )
+    const firstName = itemDisplayName({ name: first.name, sku: first.sku })
     toast.info(
       selectedRows.length > 1
-        ? `Opening the ladder ticket for ${first.name}. Configure steps and distribution in the Market ticket; repeat for other selected rows.`
-        : `Opening the ladder ticket for ${first.name}.`,
+        ? `Opening the ladder ticket for ${firstName}. Configure steps and distribution in the Market ticket; repeat for other selected rows.`
+        : `Opening the ladder ticket for ${firstName}.`,
       'Create ladder',
     )
   }

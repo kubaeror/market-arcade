@@ -4,6 +4,7 @@ import { Check, PackageOpen } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   filterInventoryItems,
   setSelectionStackQty,
@@ -68,6 +69,7 @@ export function ItemPicker({
         ) : (
           filtered.map((item) => {
             const instanceId = item.instance_id ?? item.id
+            const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
             const isInstance = item.kind === 'instance'
             const selectedInstance = isInstance && selection.instances.includes(instanceId)
             const stackLine = !isInstance ? selection.stacks.find((line) => line.sku === item.sku) : undefined
@@ -86,7 +88,7 @@ export function ItemPicker({
                     <button
                       type="button"
                       aria-pressed={selectedInstance}
-                      aria-label={`${selectedInstance ? 'Remove' : 'Add'} ${item.name}`}
+                      aria-label={`${selectedInstance ? 'Remove' : 'Add'} ${displayName}`}
                       onClick={() => onChange(toggleSelectionInstance(selection, instanceId))}
                       className={cn(
                         'relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border',
@@ -94,7 +96,7 @@ export function ItemPicker({
                       )}
                       style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #16141d 80%)` }}
                     >
-                      <ItemImage image={item.image} alt={item.name} className="size-full p-1" />
+                      <ItemImage image={item.image} alt={displayName} className="size-full p-1" />
                       {selectedInstance && (
                         <span className="absolute inset-0 flex items-center justify-center bg-lavender-dim/35">
                           <Check className="size-4 text-white" aria-hidden />
@@ -106,11 +108,13 @@ export function ItemPicker({
                       className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                       style={{ background: `radial-gradient(circle at 50% 30%, ${item.rarity_color}30, #16141d 80%)` }}
                     >
-                      <ItemImage image={item.image} alt={item.name} className="size-full p-1" />
+                      <ItemImage image={item.image} alt={displayName} className="size-full p-1" />
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-display text-xs font-semibold text-text">{item.name}</p>
+                    <p className="truncate font-display text-xs font-semibold text-text" title={displayName}>
+                      {displayName}
+                    </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <RarityPill
                         label={item.rarity_name}
@@ -150,7 +154,7 @@ export function ItemPicker({
                       onChange={(next) =>
                         onChange(setSelectionStackQty(selection, item.sku, next, item.qty))
                       }
-                      label={`${item.name} quantity`}
+                      label={`${displayName} quantity`}
                       className="[&_button]:size-7 [&_button]:text-xs [&_input]:h-7 [&_input]:w-12 [&_input]:text-xs"
                     />
                   </div>

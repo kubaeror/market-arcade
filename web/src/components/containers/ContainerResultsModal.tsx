@@ -15,7 +15,7 @@ import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime } from '../../lib/format'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { isHitOutcome } from '../../lib/containers'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ContainerOutcomeCard } from './ContainerOutcomeCard'
@@ -130,9 +130,12 @@ export function ContainerResultsModal({
 
   const nameFor = useCallback(
     (outcome: ContainerOutcome) =>
-      outcome.display_name ||
-      lookup.get(outcome.sku)?.name ||
-      prettySkuName(outcome.base_id || outcome.sku),
+      itemDisplayName({
+        display_name: outcome.display_name,
+        name: lookup.get(outcome.sku)?.name,
+        sku: outcome.sku,
+        base_id: outcome.base_id,
+      }),
     [lookup],
   )
 

@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, MessageSquare, Shield } from 'lucide-react'
 
@@ -20,6 +21,8 @@ import { Modal } from '../../ui/Modal'
 import { SkeletonRows } from '../../ui/Skeleton'
 import { ErrorState } from '../../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
+import { useSkuLookup } from '../../../hooks/useSkuLookup'
+import { itemDisplayName } from '../../../lib/skuDisplay'
 
 export function RivalProfileModal({
   firmId,
@@ -30,6 +33,11 @@ export function RivalProfileModal({
 }) {
   const profileQuery = useRivalProfile(firmId)
   const profile = profileQuery.data
+  const printSkus = useMemo(
+    () => [...new Set((profile?.recent_public_prints ?? []).map((print) => print.sku))],
+    [profile],
+  )
+  const printLookup = useSkuLookup(printSkus)
   return (
     <Modal
       open={Boolean(firmId)}
@@ -110,7 +118,7 @@ export function RivalProfileModal({
                 <THead>
                   <TR>
                     <TH>Time</TH>
-                    <TH>SKU</TH>
+                    <TH>Item</TH>
                     <TH>Venue</TH>
                     <TH className="text-right">Qty</TH>
                     <TH className="text-right">Price</TH>
@@ -123,7 +131,12 @@ export function RivalProfileModal({
                       <TD className="num whitespace-nowrap text-[10px] text-text3">
                         {formatWorldTime(print.world_time_ms)}
                       </TD>
-                      <TD className="max-w-[180px] truncate text-[11px]">{print.sku}</TD>
+                      <TD
+                        className="max-w-[180px] truncate text-[11px]"
+                        title={`${itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })} · ${print.sku}`}
+                      >
+                        {itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })}
+                      </TD>
                       <TD className="text-[11px] capitalize">{print.venue.replace(/_/g, ' ')}</TD>
                       <TD className="num text-right">{print.qty}</TD>
                       <TD className="num text-right">{formatUsd(print.unit_price_cents)}</TD>

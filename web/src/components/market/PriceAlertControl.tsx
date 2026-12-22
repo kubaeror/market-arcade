@@ -10,6 +10,7 @@ import {
 } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/ToastContext'
 
@@ -29,7 +30,8 @@ function parseUsdToCents(raw: string): number | null | 'invalid' {
  * Server-persisted watchlist price target control (above/below in USD). The
  * world tick checks targets and creates bounded profile notifications.
  */
-export function PriceAlertControl({ sku }: { sku: string }) {
+export function PriceAlertControl({ sku, displayName }: { sku: string; displayName?: string }) {
+  const itemName = itemDisplayName({ name: displayName, sku })
   const alertsQuery = usePriceAlerts(true)
   const setAlert = useSetPriceAlert()
   const removeAlert = useRemovePriceAlert()
@@ -97,7 +99,7 @@ export function PriceAlertControl({ sku }: { sku: string }) {
       <button
         type="button"
         aria-expanded={open}
-        aria-label={`Price alert for ${sku}${existing ? ' (target set)' : ''}`}
+        aria-label={`Price alert for ${itemName}${existing ? ' (target set)' : ''}`}
         onClick={() => setOpen((value) => !value)}
         className={cn(
           'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',

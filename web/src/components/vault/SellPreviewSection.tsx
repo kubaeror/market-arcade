@@ -5,6 +5,7 @@ import { errorMessage, isApiError } from '../../api/client'
 import type { BuybackPreviewResponse } from '../../api/types'
 import { formatCountdown, formatPercentBps, formatUsd } from '../../lib/format'
 import type { SellCandidate } from '../../lib/sell'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { quotaRemainingUnits, quotaRemainingValueCents } from '../../lib/vault'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
@@ -51,6 +52,9 @@ export function SellPreviewSection({
   onRetryPreview: () => void
 }) {
   const previewQuota = preview?.quota
+  const primaryName = primaryCandidate
+    ? itemDisplayName({ name: primaryCandidate.name, sku: primaryCandidate.sku })
+    : null
   const resetAt = preview?.quota_reset_at_ms ?? previewQuota?.reset_at_ms ?? null
   const toggleWatch = { isPending: toggleWatchPending }
   const toggleNotify = onToggleNotify
@@ -85,8 +89,8 @@ export function SellPreviewSection({
                   </div>
                   <p className="text-[11px] text-text2">
                     Alternatives for{' '}
-                    <span className="font-medium text-text">
-                      {primaryCandidate?.name ?? 'this item'}
+                    <span className="font-medium text-text" title={primaryName ?? undefined}>
+                      {primaryName ?? 'this item'}
                     </span>
                     :
                   </p>
@@ -178,7 +182,7 @@ export function SellPreviewSection({
                     <table className="w-full text-[11px]">
                       <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
                         <tr>
-                          <th className="px-2 py-1.5 text-left font-medium">SKU</th>
+                          <th className="px-2 py-1.5 text-left font-medium">Item</th>
                           <th className="px-2 py-1.5 text-right font-medium">Qty</th>
                           <th className="px-2 py-1.5 text-right font-medium">Unit quote</th>
                           <th className="px-2 py-1.5 text-right font-medium">Line total</th>
@@ -188,8 +192,11 @@ export function SellPreviewSection({
                       <tbody className="divide-y divide-line/70">
                         {preview.lines.map((line) => (
                           <tr key={`${line.index}-${line.sku}-${line.instance_id ?? ''}`}>
-                            <td className="max-w-[180px] truncate px-2 py-1.5 text-text2" title={line.sku}>
-                              {line.sku}
+                            <td
+                              className="max-w-[180px] truncate px-2 py-1.5 text-text2"
+                              title={`${skuDisplayName(line.sku)} · ${line.sku}`}
+                            >
+                              {skuDisplayName(line.sku)}
                               <span className="ml-1.5 text-[9px] text-text3 uppercase">
                                 {line.intake_state}
                               </span>

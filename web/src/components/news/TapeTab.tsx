@@ -32,6 +32,7 @@ import { Select } from '../ui/Select'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 
 
 export function TapeTab() {
@@ -146,8 +147,11 @@ export function TapeTab() {
             </label>
             {selectedSku ? (
               <div className="flex h-10 items-center justify-between gap-2 rounded-control border border-lavender-dim/35 bg-lavender-dim/[0.06] px-3">
-                <span className="truncate text-xs text-text">
-                  {lookup.get(selectedSku)?.name ?? selectedSku}
+                <span
+                  className="truncate text-xs text-text"
+                  title={itemDisplayName({ name: lookup.get(selectedSku)?.name, sku: selectedSku })}
+                >
+                  {itemDisplayName({ name: lookup.get(selectedSku)?.name, sku: selectedSku })}
                 </span>
                 <button
                   type="button"
@@ -197,8 +201,12 @@ export function TapeTab() {
                             }}
                             className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] text-text2 hover:bg-white/5 hover:text-text"
                           >
-                            <span className="truncate">{item.name}</span>
-                            <span className="num shrink-0 text-[9px] text-text3">{item.sku}</span>
+                            <span className="truncate">
+                              {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
+                            </span>
+                            <span className="num shrink-0 text-[9px] text-text3" title={item.sku}>
+                              {skuDisplayName(item.sku)}
+                            </span>
                           </button>
                         </li>
                       ))
@@ -319,6 +327,7 @@ export function TapeTab() {
               <TBody>
                 {entries.map((entry) => {
                   const detail = lookup.get(entry.sku)
+                  const displayName = itemDisplayName({ name: detail?.name, sku: entry.sku })
                   return (
                     <TR
                       key={entry.id}
@@ -346,18 +355,21 @@ export function TapeTab() {
                         <div className="flex items-center gap-2">
                           <ItemImage
                             image={detail?.image}
-                            alt={detail?.name ?? entry.sku}
+                            alt={displayName}
                             className="size-8 shrink-0 rounded-lg border border-line/60 bg-bg/50"
                           />
                           <div className="min-w-0">
                             <Link
                               to={`/market/${encodeURIComponent(entry.sku)}`}
                               className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-lavender-dim"
-                              title={detail?.name ?? entry.sku}
+                              title={`${displayName} · ${entry.sku}`}
                             >
-                              {detail?.name ?? entry.sku}
+                              {displayName}
                             </Link>
-                            <span className="num block max-w-[220px] truncate text-[9px] text-text3">
+                            <span
+                              className="num block max-w-[220px] truncate text-[9px] text-text3"
+                              title={entry.sku}
+                            >
                               {entry.sku}
                             </span>
                           </div>
@@ -398,7 +410,7 @@ export function TapeTab() {
                           to={`/replay?sku=${encodeURIComponent(entry.sku)}&at=${entry.world_time_ms}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[10px] font-semibold text-lavender-dim transition-colors hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
                           title="Replay this print on the tape timeline"
-                          aria-label={`Replay ${entry.sku} print from ${formatWorldTime(entry.world_time_ms)}`}
+                          aria-label={`Replay ${displayName} print from ${formatWorldTime(entry.world_time_ms)}`}
                         >
                           <PlayCircle className="size-3.5" aria-hidden /> Replay
                         </Link>

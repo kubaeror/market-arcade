@@ -6,6 +6,7 @@ import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatPercentBps, formatUsd } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatTradeLockRemaining, tradeVariantLine } from '../../lib/trade'
 import { ItemImage } from '../ui/ItemImage'
 
@@ -69,7 +70,7 @@ function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
       {visible.map((sticker) => (
         <span
           key={`${sticker.slot}:${sticker.sticker_sku}`}
-          title={sticker.name}
+          title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
           className="flex size-[22px] shrink-0 items-center justify-center rounded-[5px] border border-line bg-canvas/70 p-0.5"
         >
           {sticker.image ? (
@@ -148,6 +149,7 @@ export function SkinCard({
     remainingLock ||
     (item.locked ? 'Locked' : item.status === 'listed' ? 'Listed' : '')
   const lockLabel = lockLabelOverride !== undefined ? lockLabelOverride : autoLockLabel
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const variant =
     variantLineOverride ??
     tradeVariantLine({
@@ -236,7 +238,7 @@ export function SkinCard({
       )}
       <ItemImage
         image={item.image}
-        alt={item.name}
+        alt={displayName}
         className="size-full p-1.5"
         imgClassName="group-hover:scale-[1.06]"
         glowColor={item.rarity_color}
@@ -248,9 +250,9 @@ export function SkinCard({
     <div className={cn('min-w-0', layout === 'grid' ? 'mt-1.5' : 'mt-1')}>
       <p
         className="line-clamp-2 min-h-[2.1em] text-[13px] leading-[1.08] font-semibold text-white"
-        title={item.name}
+        title={displayName}
       >
-        {item.name}
+        {displayName}
       </p>
       <p className="num mt-1 truncate text-[10px] font-medium tracking-wide text-text3 uppercase">
         {variant}
@@ -354,7 +356,7 @@ export function SkinCard({
   } else if (onOpen) {
     main = (
       <button type="button" onClick={onOpen} className={mainClass}>
-        <span className="sr-only">{openLabel ?? `Open ${item.name} details`} </span>
+        <span className="sr-only">{openLabel ?? `Open ${displayName} details`} </span>
         {cardBody}
       </button>
     )
@@ -400,7 +402,7 @@ export function SkinCard({
                 event.stopPropagation()
                 onInspect()
               }}
-              aria-label={onInspectLabel ?? `Inspect ${item.name}`}
+              aria-label={onInspectLabel ?? `Inspect ${displayName}`}
               title="Inspect item"
               className="flex size-6 items-center justify-center rounded-md border border-line bg-canvas/85 text-text2 transition-colors hover:border-lavender-dim/60 hover:text-lavender"
             >
@@ -416,8 +418,8 @@ export function SkinCard({
               }}
               aria-label={
                 favorite
-                  ? `Remove ${item.name} from favorites`
-                  : `Add ${item.name} to favorites`
+                  ? `Remove ${displayName} from favorites`
+                  : `Add ${displayName} to favorites`
               }
               aria-pressed={favorite}
               title={favorite ? 'Remove from favorites' : 'Add to favorites'}

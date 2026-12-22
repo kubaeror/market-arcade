@@ -11,7 +11,7 @@ import {
   containerTypeLabel,
   type ContainerTile as ContainerTileModel,
 } from '../../lib/containers'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -81,7 +81,10 @@ export function ContainerTileCard({
     : localMax
   const [qty, setQty] = useState(1)
   const effectiveQty = Math.min(Math.max(1, qty), Math.max(1, maxOpens))
-  const keyLabel = tile.keyName ?? (tile.keySku ? prettySkuName(tile.keySku) : 'matching key')
+  const displayName = itemDisplayName({ name: tile.name, sku: tile.sku, base_id: tile.containerId })
+  const keyLabel = tile.keyName || tile.keySku
+    ? itemDisplayName({ name: tile.keyName, sku: tile.keySku })
+    : 'matching key'
   const missingKeys = tile.requiresKey && tile.keysOwned === 0
   const partialKeys = tile.requiresKey && tile.keysOwned > 0 && tile.keysOwned < tile.qty
   const canOpenAny = maxOpens >= 1
@@ -108,7 +111,7 @@ export function ContainerTileCard({
         <div className="absolute inset-0 p-3 pt-6 pb-7">
           <ItemImage
             image={tile.image}
-            alt={tile.name}
+            alt={displayName}
             className="size-full"
             glowColor={tile.rarityColor}
           />
@@ -136,8 +139,8 @@ export function ContainerTileCard({
       </div>
 
       <div className="mt-2.5 flex min-h-0 flex-1 flex-col px-0.5">
-        <h3 className="line-clamp-2 font-display text-[13px] leading-snug font-semibold text-text" title={tile.name}>
-          {tile.name}
+        <h3 className="line-clamp-2 font-display text-[13px] leading-snug font-semibold text-text" title={displayName}>
+          {displayName}
         </h3>
         <p className="mt-0.5 truncate text-[10px] text-text3">
           Stackable container · {containerTypeLabel(tile.containerType)}
@@ -236,7 +239,7 @@ export function ContainerTileCard({
               min={1}
               max={maxOpens}
               onChange={(next) => setQty(Math.min(Math.max(1, next), Math.max(1, maxOpens)))}
-              label={`Open quantity for ${tile.name}`}
+              label={`Open quantity for ${displayName}`}
               quickMax={false}
               showSlider={maxOpens > 5}
               presets={[10, 50, 100, 250, 500].filter((preset) => preset <= maxOpens)}

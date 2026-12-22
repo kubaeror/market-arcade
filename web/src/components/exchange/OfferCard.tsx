@@ -9,8 +9,8 @@ import {
   partnerKindLabel,
   partnerModelMeta,
 } from '../../lib/exchange'
-import { formatSignedUsd, formatUsd } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { formatRateBps, formatSignedUsd, formatUsd } from '../../lib/format'
+import { instanceDisplayName, isRawItemId, itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -47,15 +47,23 @@ function LineList({
   }
   return (
     <ul className="space-y-1 text-[11px]">
-      {instances.map((id) => (
-        <li key={id} className="flex items-center justify-between gap-2">
-          <span className="truncate text-text2">{inventoryNames.get(id) ?? `Instance ${id}`}</span>
-          <span className="num shrink-0 text-[10px] text-text3">×1</span>
-        </li>
-      ))}
+      {instances.map((id) => {
+        const knownName = inventoryNames.get(id)
+        const label = knownName && !isRawItemId(knownName) ? knownName : instanceDisplayName(id)
+        return (
+          <li key={id} className="flex items-center justify-between gap-2">
+            <span className="truncate text-text2" title={label}>
+              {label}
+            </span>
+            <span className="num shrink-0 text-[10px] text-text3">×1</span>
+          </li>
+        )
+      })}
       {stacks.map((line) => (
         <li key={line.sku} className="flex items-center justify-between gap-2">
-          <span className="truncate text-text2">{prettySkuName(line.sku)}</span>
+          <span className="truncate text-text2" title={itemDisplayName({ name: inventoryNames.get(line.sku), sku: line.sku })}>
+            {itemDisplayName({ name: inventoryNames.get(line.sku), sku: line.sku })}
+          </span>
           <span className="num shrink-0 text-[10px] text-text3">×{line.qty}</span>
         </li>
       ))}
@@ -205,7 +213,7 @@ export function OfferCard({
         <span>
           Commission {formatUsd(offer.commission_cents)} ·{' '}
           <Tooltip content="Exchange commission is charged in Vault Balance on the received-side item gross.">
-            <span className="cursor-help underline decoration-dotted">rate {offer.commission_bps / 100}%</span>
+            <span className="cursor-help underline decoration-dotted">rate {formatRateBps(offer.commission_bps, 1)}</span>
           </Tooltip>
         </span>
         {offer.status === 'countered' && !swapped && offer.counter_profile_topup_cents != null && (

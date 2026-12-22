@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Clock3, EyeOff, HandCoins, Inbox } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
 import { quietApi } from '../../api/endpoints'
-import type { QuietDeal } from '../../api/types'
+import type { MarketItemSummary, QuietDeal } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatCountdown, formatSignedUsd, formatUsd } from '../../lib/format'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
   quietArchetypeLabel,
@@ -16,7 +17,7 @@ import {
   quietDealStatusTone,
   quietPctLabel,
 } from '../../lib/quiet'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -30,9 +31,11 @@ type DealAction = 'accept' | 'decline' | 'cancel'
 function LineSummary({
   instances,
   stacks,
+  lookup,
 }: {
   instances: string[]
   stacks: Array<{ sku: string; qty: number }>
+  lookup: ReadonlyMap<string, MarketItemSummary>
 }) {
   if (instances.length === 0 && stacks.length === 0) {
     return <span className="text-text3">No items</span>
@@ -41,12 +44,13 @@ function LineSummary({
     <span className="space-y-0.5">
       {stacks.map((line) => (
         <span key={line.sku} className="block">
-          {prettySkuName(line.sku)} <span className="num text-text3">×{line.qty}</span>
+          {itemDisplayName({ name: lookup.get(line.sku)?.name, sku: line.sku })}{' '}
+          <span className="num text-text3">×{line.qty}</span>
         </span>
       ))}
       {instances.map((id) => (
         <span key={id} className="block truncate text-[11px] text-text2">
-          Unique instance <span className="num">{id}</span>
+          Unique instance <span className="num">{id.replace(/^inst_/, '#').slice(0, 10)}</span>
         </span>
       ))}
     </span>
@@ -75,6 +79,11 @@ export function QuietDealsPanel({
   const [confirm, setConfirm] = useState<{ deal: QuietDeal; action: DealAction } | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const skus = useMemo(
+    () => deals.flatMap((deal) => [...deal.give_stacks, ...deal.receive_stacks].map((line) => line.sku)),
+    [deals],
+  )
+  const lookup = useSkuLookup(skus)
 
   const mutation = useMutation({
     mutationFn: async ({ deal, action }: { deal: QuietDeal; action: DealAction }) => {
@@ -192,7 +201,7 @@ export function QuietDealsPanel({
                   <span className="micro-label text-text3">You give · {quietPctLabel(deal.give_pct_bps)}</span>
                   <span className="num text-text2">{formatUsd(deal.give_value_cents)}</span>
                 </div>
-                <LineSummary instances={deal.give_instances} stacks={deal.give_stacks} />
+                <LineSummary instances={deal.give_instances} stacks={deal.give_stacks} lookup={lookup} />
                 <p className="num mt-1 text-[10px] text-text3">FVM {formatUsd(deal.give_fvm_cents)}</p>
                 {effectiveTopup > 0 && (
                   <p className="num mt-1 text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
@@ -203,7 +212,7 @@ export function QuietDealsPanel({
                   <span className="micro-label text-text3">You receive · {quietPctLabel(deal.receive_pct_bps)}</span>
                   <span className="num text-text2">{formatUsd(deal.receive_value_cents)}</span>
                 </div>
-                <LineSummary instances={deal.receive_instances} stacks={deal.receive_stacks} />
+                <LineSummary instances={deal.receive_instances} stacks={deal.receive_stacks} lookup={lookup} />
                 <p className="num mt-1 text-[10px] text-text3">FVM {formatUsd(deal.receive_fvm_cents)}</p>
                 {deal.counterparty_topup_cents > 0 && (
                   <p className="num mt-1 text-lavender-dim">+ {formatUsd(deal.counterparty_topup_cents)} counterparty top-up</p>
@@ -243,7 +252,7 @@ export function QuietDealsPanel({
                     <span className="num text-text2">
                       {deal.escrow.stack_lots
                         .filter((lot) => lot.promo_purchase)
-                        .map((lot) => `${lot.sku} ×${lot.qty}`)
+                        .map((lot) => `${itemDisplayName({ name: lookup.get(lot.sku)?.name, sku: lot.sku })} ×${lot.qty}`)
                         .join(', ')}
                     </span>
                   </p>

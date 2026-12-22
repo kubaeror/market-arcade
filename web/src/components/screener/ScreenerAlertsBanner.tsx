@@ -1,5 +1,7 @@
 import { BellRing, X } from 'lucide-react'
 
+import { skuDisplayName } from '../../lib/skuDisplay'
+
 export function ScreenerAlertsBanner({
   alerts,
   onDismiss,
@@ -30,8 +32,9 @@ export function ScreenerAlertsBanner({
                             type="button"
                             className="num mr-1.5 text-lavender-dim hover:underline"
                             onClick={() => onSelectSku(sku)}
+                            title={sku}
                           >
-                            {sku}
+                            {skuDisplayName(sku)}
                           </button>
                         ))}
                         {alert.newSkus.length > 8 && ` +${alert.newSkus.length - 8} more`}

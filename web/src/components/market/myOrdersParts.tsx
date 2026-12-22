@@ -4,6 +4,7 @@ import { XCircle } from 'lucide-react'
 import type { IcebergView, LadderView, OrderView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { TBody, TD, TH, THead, TR, Table } from '../ui/Table'
@@ -40,9 +41,9 @@ export function OrdersTable({
                 <Link
                   to={`/market/${encodeURIComponent(order.sku)}`}
                   className="max-w-[170px] truncate text-[10px] text-text3 hover:text-lavender-dim"
-                  title={order.sku}
+                  title={`${skuDisplayName(order.sku)} · ${order.sku}`}
                 >
-                  {order.sku}
+                  {skuDisplayName(order.sku)}
                 </Link>
               </div>
             </TD>
@@ -121,8 +122,9 @@ export function LadderCard({
             <Link
               to={`/market/${encodeURIComponent(ladder.sku)}`}
               className="truncate text-xs font-semibold text-text hover:text-lavender-dim"
+              title={`${skuDisplayName(ladder.sku)} · ${ladder.sku}`}
             >
-              {ladder.sku}
+              {skuDisplayName(ladder.sku)}
             </Link>
             <Badge
               tone={
@@ -202,8 +204,9 @@ export function IcebergCard({
             to={`/market/${encodeURIComponent(iceberg.sku)}`}
             onClick={onClose}
             className="font-medium text-text hover:text-lavender-dim"
+            title={`${skuDisplayName(iceberg.sku)} · ${iceberg.sku}`}
           >
-            {iceberg.sku}
+            {skuDisplayName(iceberg.sku)}
           </Link>
           <span className="num text-text2">@ {formatUsd(iceberg.price_cents)}</span>
         </span>

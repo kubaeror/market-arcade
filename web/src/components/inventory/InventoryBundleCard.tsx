@@ -17,6 +17,7 @@ import {
   formatUsd,
 } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
@@ -45,6 +46,7 @@ export function InventoryBundleCard({
 }) {
   const [expanded, setExpanded] = useState(false)
   const first = tile.entries[0]
+  const firstName = itemDisplayName({ name: first.name, base_name: first.base_name, sku: first.sku, base_id: first.base_id })
   const allSelected = tile.entries.every((entry) => selectedIds.has(entry.id))
   const someSelected = tile.entries.some((entry) => selectedIds.has(entry.id))
   const pnlPositive = tile.pnlCents > 0
@@ -73,7 +75,7 @@ export function InventoryBundleCard({
           type="button"
           onClick={() => setExpanded((value) => !value)}
           className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-lavender"
-          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${first.name} bundle of ${tile.qty}`}
+          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${firstName} bundle of ${tile.qty}`}
           aria-expanded={expanded}
         />
         {selectMode && (
@@ -81,7 +83,7 @@ export function InventoryBundleCard({
             <SelectCheckbox
               checked={allSelected}
               indeterminate={someSelected}
-              label={`Select all ${tile.qty} instances of ${first.name}`}
+              label={`Select all ${tile.qty} instances of ${firstName}`}
               onChange={() => onToggleTile(tile)}
             />
           </div>
@@ -105,7 +107,7 @@ export function InventoryBundleCard({
             <div className={cn('absolute inset-0', layout === 'grid' ? 'p-3 pt-5 pb-6' : 'p-2')}>
               <ItemImage
                 image={first.image}
-                alt={first.name}
+                alt={firstName}
                 className="size-full"
                 glowColor={first.rarity_color}
               />
@@ -136,8 +138,11 @@ export function InventoryBundleCard({
 
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
-              <h3 className="line-clamp-2 min-w-0 font-display text-[13px] leading-snug font-semibold text-text">
-                {first.name}
+              <h3
+                className="line-clamp-2 min-w-0 font-display text-[13px] leading-snug font-semibold text-text"
+                title={firstName}
+              >
+                {firstName}
               </h3>
               <span className="num shrink-0 rounded border border-lavender/30 bg-lavender/10 px-1.5 py-0.5 text-[10px] font-semibold text-lavender">
                 ×{formatQty(tile.qty)}
@@ -234,13 +239,13 @@ export function InventoryBundleCard({
                   type="button"
                   onClick={() => onOpenEntry(entry)}
                   className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-lavender"
-                  aria-label={`Open instance ${formatFloatMicro(entry.float_micro)} of ${entry.name}`}
+                  aria-label={`Open ${itemDisplayName({ name: entry.name, sku: entry.sku })} (${formatFloatMicro(entry.float_micro)})`}
                 />
                 {selectMode && (
                   <span className="relative z-20" data-no-open>
                     <SelectCheckbox
                       checked={selected}
-                      label={`Select instance ${entry.instance_id ?? entry.id}`}
+                      label={`Select ${itemDisplayName({ name: entry.name, sku: entry.sku })}${entry.instance_id ? ` · ${instanceDisplayName(entry.instance_id)}` : ''}`}
                       onChange={() => onToggleEntry(entry)}
                     />
                   </span>

@@ -15,7 +15,6 @@ import { useCalendar, useWorldStatus } from '../../hooks/queries'
 import { useLeague } from '../../hooks/portfolioQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
-import { formatWorldTime, humanizeKey } from '../../lib/format'
 import { credibilityLabel, credibilityTone } from '../../lib/news'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
@@ -24,6 +23,9 @@ import { Countdown } from '../ui/Countdown'
 import { ProgressBar } from '../ui/ProgressBar'
 import { SkeletonRows } from '../ui/Skeleton'
 import { ErrorState } from '../ui/States'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { formatPercentBps, formatWorldTime, humanizeKey } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 const SCHEDULE_KEYS = [
   { key: 'next_day_ms', label: 'Next day boundary' },
@@ -49,7 +51,12 @@ export function CalendarTab() {
     [calendar?.known_events],
   )
   const activeEvents = calendar?.active_events ?? []
-  const rumors = calendar?.rumors ?? []
+  const rumors = useMemo(() => calendar?.rumors ?? [], [calendar])
+  const rumorSkus = useMemo(
+    () => rumors.map((rumor) => rumor.target_sku).filter((sku): sku is string => Boolean(sku)),
+    [rumors],
+  )
+  const rumorLookup = useSkuLookup(rumorSkus)
   const macroState = calendar?.macro_state
   const modifiers = calendar?.macro_modifiers ?? {}
   const liveStatus = statusQuery.data
@@ -197,7 +204,7 @@ export function CalendarTab() {
                       <span className="num font-medium text-text">
                         {key.includes('multiplier') || key.includes('quota')
                           ? `${(value / 10_000).toFixed(2)}x`
-                          : `${(value / 100).toFixed(2)}%`}
+                          : formatPercentBps(value, { signed: false, decimals: 2 })}
                       </span>
                     </div>
                   ))}
@@ -295,7 +302,7 @@ export function CalendarTab() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge tone={credibilityTone(rumor.credibility_tier)}>
                           {credibilityLabel(rumor.credibility_tier)} ·{' '}
-                          {(rumor.credibility_bps / 100).toFixed(0)}%
+                          {formatPercentBps(rumor.credibility_bps, { signed: false, decimals: 0 })}
                         </Badge>
                         <Badge tone={rumor.status === 'open' ? 'warn' : 'neutral'}>
                           {humanizeKey(rumor.status)}
@@ -328,7 +335,7 @@ export function CalendarTab() {
                         className="flex-1"
                       />
                       <span className="num w-10 text-right text-[10px] text-text2">
-                        {(rumor.credibility_bps / 100).toFixed(0)}%
+                        {formatPercentBps(rumor.credibility_bps, { signed: false, decimals: 0 })}
                       </span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
@@ -336,8 +343,9 @@ export function CalendarTab() {
                         <Link
                           to={`/market/${encodeURIComponent(rumor.target_sku)}`}
                           className="text-lavender-dim hover:underline"
+                          title={`${itemDisplayName({ name: rumorLookup.get(rumor.target_sku)?.name, sku: rumor.target_sku })} · ${rumor.target_sku}`}
                         >
-                          {rumor.target_sku}
+                          {itemDisplayName({ name: rumorLookup.get(rumor.target_sku)?.name, sku: rumor.target_sku })}
                         </Link>
                       )}
                       {rumor.target_category && (

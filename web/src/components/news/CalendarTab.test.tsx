@@ -30,6 +30,10 @@ vi.mock('../../hooks/useWorldNow', () => ({
   useWorldNow: () => 1_800_000_000_000,
 }))
 
+vi.mock('../../hooks/useSkuLookup', () => ({
+  useSkuLookup: () => new Map(),
+}))
+
 const macroState = {
   external_demand_multiplier_bps: 10_000,
   supply_multiplier_bps: 10_000,

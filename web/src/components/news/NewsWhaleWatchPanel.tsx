@@ -2,10 +2,13 @@ import { Link } from 'react-router-dom'
 import { Eye } from 'lucide-react'
 
 import type { WhaleAlert } from '../../api/types'
-import { formatUsd, formatWorldTime } from '../../lib/format'
 import { Panel } from '../ui/Card'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { formatPercentBps, formatUsd, formatWorldTime } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export function NewsWhaleWatchPanel({ alerts }: { alerts: WhaleAlert[] }) {
+  const lookup = useSkuLookup(alerts.map((alert) => alert.sku))
   if (alerts.length === 0) {
     return null
   }
@@ -25,8 +28,9 @@ export function NewsWhaleWatchPanel({ alerts }: { alerts: WhaleAlert[] }) {
               <Link
                 to={`/market/${encodeURIComponent(alert.sku)}`}
                 className="font-display font-semibold text-text hover:text-lavender-dim"
+                title={`${itemDisplayName({ name: lookup.get(alert.sku)?.name, sku: alert.sku })} · ${alert.sku}`}
               >
-                {alert.sku}
+                {itemDisplayName({ name: lookup.get(alert.sku)?.name, sku: alert.sku })}
               </Link>
               <span className="num text-[10px] text-text3">
                 {formatUsd(alert.notional_cents)} · {formatWorldTime(alert.at_ms)}
@@ -35,7 +39,7 @@ export function NewsWhaleWatchPanel({ alerts }: { alerts: WhaleAlert[] }) {
             <p className="mt-1 text-[11px] text-text2">{alert.note}</p>
             <p className="num mt-1 text-[10px] text-text3">
               {alert.actor_id} · net buy {alert.net_buy_units} units ·{' '}
-              {(alert.float_share_bps / 100).toFixed(1)}% of estimated float
+              {formatPercentBps(alert.float_share_bps, { signed: false, decimals: 1 })} of estimated float
             </p>
           </li>
         ))}

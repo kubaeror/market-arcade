@@ -13,6 +13,7 @@ import {
 } from '../../lib/format'
 import { cardFromVaultItem } from '../../lib/skinCard'
 import { tradeVariantLine } from '../../lib/trade'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { intakeMeta } from '../../lib/vault'
 import { Badge } from '../ui/Badge'
 import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
@@ -45,6 +46,7 @@ export function VaultCard({
   const cart = useVaultCart()
   const toast = useToast()
   const detailPath = `/vault/${encodeURIComponent(item.sku)}`
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const intake = intakeMeta(item.intake_state)
@@ -66,7 +68,7 @@ export function VaultCard({
     }
     cart.addStack({
       sku: item.sku,
-      name: item.name,
+      name: displayName,
       image: item.image,
       rarityColor: item.rarity_color,
       variantLine: variantLineFor(item),
@@ -75,7 +77,7 @@ export function VaultCard({
       promoId: item.promo?.id ?? null,
     })
     toast.success(
-      `${item.name} added to your VAULT730 cart · ${formatUsd(item.sale_cents)} each.`,
+      `${displayName} added to your VAULT730 cart · ${formatUsd(item.sale_cents)} each.`,
       'Added to cart',
     )
   }
@@ -124,6 +126,7 @@ export function VaultCard({
       cornerActions={
         <WatchlistButton
           sku={item.sku}
+          displayName={displayName}
           watched={watched}
           pending={watchPending}
           onToggle={onToggleWatch}
@@ -174,7 +177,7 @@ export function VaultCard({
             </Button>
             <Tooltip content="Add 1 to VAULT730 cart">
               <IconButton
-                label={`Add ${item.name} to VAULT730 cart`}
+                label={`Add ${displayName} to VAULT730 cart`}
                 tone="default"
                 disabled={soldOut}
                 className="size-8 border border-line bg-raised/70"
@@ -189,14 +192,14 @@ export function VaultCard({
             <Link
               to={detailPath}
               className={cn(buttonClasses('primary', 'sm'), 'h-8 min-w-0 flex-1 text-[11.5px]')}
-              aria-label={`${soldOut ? 'Sold out' : 'Choose instance'} — ${item.name}`}
+              aria-label={`${soldOut ? 'Sold out' : 'Choose instance'} — ${displayName}`}
             >
               {soldOut ? 'Sold out' : 'Choose instance'}
             </Link>
             <Link
               to={detailPath}
               className="inline-flex size-8 items-center justify-center rounded-control border border-line bg-raised/70 text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
-              aria-label={`Details for ${item.name}`}
+              aria-label={`Details for ${displayName}`}
             >
               <Plus className="size-3.5" aria-hidden />
             </Link>

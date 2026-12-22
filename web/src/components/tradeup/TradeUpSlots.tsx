@@ -5,6 +5,7 @@ import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 
@@ -55,6 +56,7 @@ export function TradeUpSlots({
           )
         }
         const id = item.instance_id ?? item.id
+        const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
         return (
           <div
             key={id}
@@ -62,7 +64,7 @@ export function TradeUpSlots({
             data-testid="tradeup-slot"
             data-filled="true"
             className="group relative flex min-h-[112px] flex-col overflow-hidden rounded-card border border-lavender/40 bg-lavender/[0.04] p-1.5"
-            title={item.name}
+            title={displayName}
           >
             <div
               className="relative flex h-14 items-center justify-center overflow-hidden rounded-lg border border-line/80"
@@ -73,21 +75,21 @@ export function TradeUpSlots({
               <Link
                 to={`/inventory?search=${encodeURIComponent(item.sku)}`}
                 className="absolute inset-0 z-10"
-                aria-label={`Open ${item.name} in inventory`}
+                aria-label={`Open ${displayName} in inventory`}
               />
-              <ItemImage image={item.image} alt={item.name} className="size-full p-1" glowColor={item.rarity_color} />
+              <ItemImage image={item.image} alt={displayName} className="size-full p-1" glowColor={item.rarity_color} />
             </div>
             {!disabled && (
               <button
                 type="button"
                 onClick={() => onRemove(index)}
-                aria-label={`Remove ${item.name} from slot ${index + 1}`}
+                aria-label={`Remove ${displayName} from slot ${index + 1}`}
                 className="absolute top-1 right-1 z-20 flex size-6 items-center justify-center rounded-full border border-line bg-black/70 text-text2 transition-colors hover:border-loss/50 hover:text-loss"
               >
                 <X className="size-3" />
               </button>
             )}
-            <p className="mt-1 line-clamp-1 text-[10px] leading-tight font-semibold text-text">{item.name}</p>
+            <p className="mt-1 line-clamp-1 text-[10px] leading-tight font-semibold text-text" title={displayName}>{displayName}</p>
             <div className="mt-0.5 flex items-center justify-between gap-1">
               <span className="num text-[9px] text-text3">
                 {formatFloatMicro(item.float_micro)}

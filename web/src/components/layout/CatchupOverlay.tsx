@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { Clock3, FastForward } from 'lucide-react'
 
 import type { CatchupProgress } from '../../api/types'
-import { formatQty } from '../../lib/format'
+import { formatPercentBps, formatQty } from '../../lib/format'
 import { ProgressBar } from '../ui/ProgressBar'
 
 export function CatchupOverlay({
@@ -48,7 +48,9 @@ export function CatchupOverlay({
                 ? `${formatQty(progress.processed_ticks)} / ${formatQty(progress.total_ticks)} ticks`
                 : 'Preparing catch-up…'}
             </span>
-            <span className="font-semibold text-lavender">{(bps / 100).toFixed(1)}%</span>
+            <span className="font-semibold text-lavender">
+              {formatPercentBps(bps, { signed: false, decimals: 1 })}
+            </span>
           </div>
         </div>
         <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-text3">

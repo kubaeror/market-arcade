@@ -20,6 +20,7 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cleanBasketLeg, describeBasketLeg } from '../../lib/basket'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { BasketPreviewPanel, BasketResultPanel } from './BasketSummaryPanels'
 import { Button } from '../ui/Button'
@@ -250,7 +251,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                     <div className="size-12 shrink-0 overflow-hidden rounded-lg border border-line bg-bg">
                       <ItemImage
                         image={item.image}
-                        alt={item.name}
+                        alt={itemDisplayName({ name: item.name, sku: item.sku })}
                         className="size-full p-1"
                         glowColor={item.rarityColor}
                       />
@@ -261,8 +262,9 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                           to={`/market/${encodeURIComponent(item.sku)}`}
                           onClick={onClose}
                           className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender-dim"
+                          title={itemDisplayName({ name: item.name, sku: item.sku })}
                         >
-                          {item.name}
+                          {itemDisplayName({ name: item.name, sku: item.sku })}
                         </Link>
                         {!legResult && (
                           <IconButton
@@ -381,7 +383,9 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
             {basket.items.map((item, index) => (
               <li key={item.id} className="num flex gap-2 text-[11px]">
                 <span className="text-text3">{index + 1}.</span>
-                <span className="truncate text-text">{item.name}</span>
+                <span className="truncate text-text">
+                  {itemDisplayName({ name: item.name, sku: item.sku })}
+                </span>
                 <span className="ml-auto shrink-0 text-lavender-dim">{describeBasketLeg(item.leg)}</span>
               </li>
             ))}

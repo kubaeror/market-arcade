@@ -5,6 +5,7 @@ import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
 import type { MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Panel } from '../ui/Card'
 import { ItemImage } from '../ui/ItemImage'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -85,27 +86,32 @@ function MoverColumn({
         <p className="text-[11px] text-text3">No moves in this direction yet.</p>
       ) : (
         <ul className="space-y-1.5">
-          {items.map((item) => (
-            <li key={item.sku}>
-              <Link
-                to={`/market/${encodeURIComponent(item.sku)}`}
-                className="flex items-center gap-2.5 rounded-lg border border-line bg-bg/35 px-2 py-1.5 transition-colors hover:border-line-strong"
-              >
-                <ItemImage
-                  image={item.image}
-                  alt={item.name}
-                  className="size-9 shrink-0 rounded-lg border border-line/60 bg-bg/50"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-text">{item.name}</p>
-                  <p className="num text-[10px] text-text3">
-                    {formatUsd(item.reference_price_cents)} ref
-                  </p>
-                </div>
-                <ChangeBadge bps={item.change_24h_bps} />
-              </Link>
-            </li>
-          ))}
+          {items.map((item) => {
+            const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+            return (
+              <li key={item.sku}>
+                <Link
+                  to={`/market/${encodeURIComponent(item.sku)}`}
+                  className="flex items-center gap-2.5 rounded-lg border border-line bg-bg/35 px-2 py-1.5 transition-colors hover:border-line-strong"
+                >
+                  <ItemImage
+                    image={item.image}
+                    alt={displayName}
+                    className="size-9 shrink-0 rounded-lg border border-line/60 bg-bg/50"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-text" title={displayName}>
+                      {displayName}
+                    </p>
+                    <p className="num text-[10px] text-text3">
+                      {formatUsd(item.reference_price_cents)} ref
+                    </p>
+                  </div>
+                  <ChangeBadge bps={item.change_24h_bps} />
+                </Link>
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>

@@ -2,7 +2,7 @@ import { Shield } from 'lucide-react'
 
 import type { LotView, MarketItemSummary } from '../../api/types'
 import { formatQty } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { ItemImage } from '../ui/ItemImage'
 
 export function AuctionHighlights({
@@ -34,6 +34,7 @@ export function AuctionHighlights({
       <div className="flex -space-x-2">
         {shown.map((item, index) => {
           const detail = lookup.get(item.sku)
+          const displayName = itemDisplayName({ name: detail?.name, sku: item.sku })
           return (
             <div
               key={`${item.instance_id ?? item.sku}:${index}`}
@@ -43,9 +44,9 @@ export function AuctionHighlights({
                   ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}32, #16141d 82%)`
                   : undefined,
               }}
-              title={detail?.name ?? prettySkuName(item.sku)}
+              title={displayName}
             >
-              <ItemImage image={detail?.image} alt={detail?.name ?? item.sku} className="size-full p-1" />
+              <ItemImage image={detail?.image} alt={displayName} className="size-full p-1" />
               {item.qty > 1 && (
                 <span className="num absolute right-0.5 bottom-0.5 rounded bg-black/75 px-1 text-[9px] font-bold text-lavender">
                   ×{item.qty}
@@ -57,7 +58,9 @@ export function AuctionHighlights({
       </div>
       <div className="min-w-0 text-[11px]">
         <p className="truncate font-semibold text-text2">
-          {lookup.get(shown[0]?.sku ?? '')?.name ?? (shown[0] ? prettySkuName(shown[0].sku) : 'Collector items')}
+          {shown[0]
+            ? itemDisplayName({ name: lookup.get(shown[0].sku)?.name, sku: shown[0].sku })
+            : 'Collector items'}
         </p>
         <p className="text-text3">
           {lot.item_count} position{lot.item_count === 1 ? '' : 's'} · {formatQty(lot.unit_count)} units

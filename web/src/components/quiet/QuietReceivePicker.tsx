@@ -5,7 +5,7 @@ import type { QuietCounterpartyItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { Badge, RarityPill } from '../ui/Badge'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -28,11 +28,10 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
     if (!needle) {
       return items
     }
-    return items.filter((item) =>
-      `${item.sku} ${lookup.get(item.sku)?.name ?? prettySkuName(item.sku)} ${item.wear ?? ''} ${item.edition ?? ''}`
-        .toLowerCase()
-        .includes(needle),
-    )
+    return items.filter((item) => {
+      const name = itemDisplayName({ name: lookup.get(item.sku)?.name, sku: item.sku })
+      return `${name} ${item.wear ?? ''} ${item.edition ?? ''}`.toLowerCase().includes(needle)
+    })
   }, [items, query, lookup])
 
   if (items.length === 0) {
@@ -66,7 +65,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
               !isInstance ? selection.stacks.find((line) => line.sku === item.sku)?.qty ?? 0 : 0
             const active = isInstance ? selectedInstance : stackQty > 0
             const detail = lookup.get(item.sku)
-            const label = detail?.name ?? prettySkuName(item.sku)
+            const label = itemDisplayName({ name: detail?.name, sku: item.sku })
             return (
               <div
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}
@@ -94,7 +93,9 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-display text-xs font-semibold text-text">{label}</p>
+                    <p className="truncate font-display text-xs font-semibold text-text" title={label}>
+                      {label}
+                    </p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1">
                       {detail && (
                         <RarityPill

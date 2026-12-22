@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { BarChart3, Building2, CalendarClock, Eye, Flame, TrendingUp } from 'lucide-react'
 
@@ -12,8 +13,22 @@ import {
 import { Badge } from '../../ui/Badge'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
 import { EmptyNote, SectionTitle } from './gazetteParts'
+import { useSkuLookup } from '../../../hooks/useSkuLookup'
+import { itemDisplayName } from '../../../lib/skuDisplay'
 
 export function GazetteAnalystSections({ issue }: { issue: GazetteIssue }) {
+  const skus = useMemo(
+    () => [
+      ...new Set([
+        ...issue.analyst_desk.bullish_symbols,
+        ...issue.analyst_desk.bearish_symbols,
+        ...issue.firm_reports.flatMap((report) => report.top_positions),
+        ...issue.quiet_leaks.map((leak) => leak.sku),
+      ]),
+    ],
+    [issue],
+  )
+  const lookup = useSkuLookup(skus)
   return (
     <>
         <section className="panel-surface p-4">
@@ -39,8 +54,9 @@ export function GazetteAnalystSections({ issue }: { issue: GazetteIssue }) {
                       key={symbol}
                       to={`/market/${encodeURIComponent(symbol)}`}
                       className="rounded-full border border-profit/25 bg-profit/[0.06] px-2 py-0.5 text-[10px] text-profit hover:border-profit/50"
+                      title={`${itemDisplayName({ name: lookup.get(symbol)?.name, sku: symbol })} · ${symbol}`}
                     >
-                      {symbol}
+                      {itemDisplayName({ name: lookup.get(symbol)?.name, sku: symbol })}
                     </Link>
                   ))
                 )}
@@ -59,8 +75,9 @@ export function GazetteAnalystSections({ issue }: { issue: GazetteIssue }) {
                       key={symbol}
                       to={`/market/${encodeURIComponent(symbol)}`}
                       className="rounded-full border border-loss/25 bg-loss/[0.06] px-2 py-0.5 text-[10px] text-loss hover:border-loss/50"
+                      title={`${itemDisplayName({ name: lookup.get(symbol)?.name, sku: symbol })} · ${symbol}`}
                     >
-                      {symbol}
+                      {itemDisplayName({ name: lookup.get(symbol)?.name, sku: symbol })}
                     </Link>
                   ))
                 )}
@@ -130,8 +147,8 @@ export function GazetteAnalystSections({ issue }: { issue: GazetteIssue }) {
                   {report.top_positions.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {report.top_positions.slice(0, 5).map((sku) => (
-                        <Badge key={sku} tone="outline" mono>
-                          {sku}
+                        <Badge key={sku} tone="outline" title={`${itemDisplayName({ name: lookup.get(sku)?.name, sku })} · ${sku}`}>
+                          {itemDisplayName({ name: lookup.get(sku)?.name, sku })}
                         </Badge>
                       ))}
                     </div>
@@ -164,7 +181,7 @@ export function GazetteAnalystSections({ issue }: { issue: GazetteIssue }) {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone="warn">{humanizeKey(leak.tier)}</Badge>
                       <span className="num text-[10px] text-text3">
-                        {leak.qty} × {leak.sku} · {formatUsd(leak.value_cents)}
+                        {leak.qty} × {itemDisplayName({ name: lookup.get(leak.sku)?.name, sku: leak.sku })} · {formatUsd(leak.value_cents)}
                       </span>
                     </div>
                     <span className="num text-[10px] text-text3">{formatWorldTime(leak.at_ms)}</span>

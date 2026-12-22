@@ -13,6 +13,7 @@ import type {
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   TRADE_UP_COVERT_INPUTS,
   TRADE_UP_STANDARD_INPUTS,
@@ -341,7 +342,9 @@ export function TradeUpPage() {
             <ul className="max-h-36 space-y-1 overflow-y-auto rounded-card border border-line/70 bg-bg/40 p-2 text-[11px]">
               {selectedItems.map((item) => (
                 <li key={itemKeyOf(item)} className="flex items-center justify-between gap-2">
-                  <span className="truncate text-text2">{item.name}</span>
+                  <span className="truncate text-text2">
+                    {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
+                  </span>
                   <span className="num shrink-0 text-text3">{formatFloatMicro(item.float_micro)}</span>
                 </li>
               ))}

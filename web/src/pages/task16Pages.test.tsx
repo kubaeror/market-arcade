@@ -404,7 +404,7 @@ describe('JournalPage smoke + annotation persistence flow', () => {
       return undefined
     })
     renderWithQuery(<JournalPage />, '/journal')
-    expect(await screen.findByText('sku_a')).toBeInTheDocument()
+    expect(await screen.findByText('Sku A')).toBeInTheDocument()
     expect(screen.getByText(/Quiet Desk history locked/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }))
     expect(await screen.findByText('Journal entry')).toBeInTheDocument()

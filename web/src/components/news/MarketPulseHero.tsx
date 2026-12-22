@@ -5,6 +5,7 @@ import type { RegimeResponse, WorldStatusResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import {
   formatIndexMicros,
+  formatPercentBps,
   formatRateBps,
   formatUsd,
   formatWorldTime,
@@ -124,7 +125,7 @@ export function MarketPulseHero({
                     className="flex-1"
                   />
                   <span className="num w-9 shrink-0 text-right text-text2">
-                    {(entry.value / 100).toFixed(0)}%
+                    {formatPercentBps(entry.value, { signed: false, decimals: 0 })}
                   </span>
                 </div>
               ))}

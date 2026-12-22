@@ -1,4 +1,4 @@
-import { formatUsd } from '../../lib/format'
+import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import type { TradeFilters } from '../../lib/tradeFilters'
 
 export interface TradeChip {
@@ -58,7 +58,7 @@ export function activeTradeChips(filters: TradeFilters): TradeChip[] {
   if (filters.minDiscountBps) {
     chips.push({
       key: 'discount',
-      label: `Discount ≥ ${(Number(filters.minDiscountBps) / 100).toFixed(0)}%`,
+      label: `Discount ≥ ${formatPercentBps(Number(filters.minDiscountBps), { signed: false, decimals: 0 })}`,
       clear: { minDiscountBps: '' },
     })
   }
@@ -68,14 +68,14 @@ export function activeTradeChips(filters: TradeFilters): TradeChip[] {
   if (filters.floatMinMicro) {
     chips.push({
       key: 'float_min',
-      label: `Float ≥ ${(Number(filters.floatMinMicro) / 1_000_000).toFixed(4)}`,
+      label: `Float ≥ ${formatFloatMicro(Number(filters.floatMinMicro))}`,
       clear: { floatMinMicro: '' },
     })
   }
   if (filters.floatMaxMicro) {
     chips.push({
       key: 'float_max',
-      label: `Float ≤ ${(Number(filters.floatMaxMicro) / 1_000_000).toFixed(4)}`,
+      label: `Float ≤ ${formatFloatMicro(Number(filters.floatMaxMicro))}`,
       clear: { floatMaxMicro: '' },
     })
   }

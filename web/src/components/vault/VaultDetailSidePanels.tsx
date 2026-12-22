@@ -43,7 +43,7 @@ export function VaultDetailSidePanels({
     },
     {
       label: 'Demand score',
-      value: `${(detail.demand_score_bps / 100).toFixed(1)}%`,
+      value: formatPercentBps(detail.demand_score_bps, { signed: false, decimals: 1 }),
       accent: 'text-text2',
     },
     {

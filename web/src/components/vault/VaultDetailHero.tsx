@@ -22,6 +22,7 @@ import {
 } from '../../lib/format'
 import { editionLabel } from '../../lib/catalogFacets'
 import { intakeMeta } from '../../lib/vault'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Countdown } from '../ui/Countdown'
@@ -74,6 +75,7 @@ export function VaultDetailHero({
   onNotifyWatch: () => void
 }) {
   const soldOut = orderable <= 0
+  const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const limited = !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
   return (
     <section
@@ -91,7 +93,7 @@ export function VaultDetailHero({
         >
           <ItemImage
             image={detail.image}
-            alt={detail.name}
+            alt={displayName}
             className="size-full p-6"
             glowColor={detail.rarity_color}
             eager
@@ -140,8 +142,11 @@ export function VaultDetailHero({
 
           <div className="mt-2 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-[22px] leading-tight font-bold tracking-tight text-white md:text-[28px]">
-                {detail.name}
+              <h1
+                className="text-[22px] leading-tight font-bold tracking-tight text-white md:text-[28px]"
+                title={displayName}
+              >
+                {displayName}
               </h1>
               {variantLine && <p className="mt-1 text-xs text-text2">{variantLine}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
@@ -167,7 +172,10 @@ export function VaultDetailHero({
                 {(detail.preview_stickers?.length ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
                     {(detail.preview_stickers ?? []).slice(0, 4).map((sticker) => (
-                      <span key={`${sticker.slot}:${sticker.sticker_sku}`} title={sticker.name}>
+                      <span
+                        key={`${sticker.slot}:${sticker.sticker_sku}`}
+                        title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
+                      >
                         {sticker.image ? (
                           <img
                             src={`/images/${encodeURIComponent(sticker.image)}`}
@@ -186,6 +194,7 @@ export function VaultDetailHero({
             </div>
             <WatchlistButton
               sku={detail.sku}
+              displayName={displayName}
               watched={watched}
               pending={watchPending}
               onToggle={onToggleWatch}
@@ -312,7 +321,7 @@ export function VaultDetailHero({
                     min={1}
                     max={Math.max(1, orderable)}
                     onChange={onQtyChange}
-                    label={`${detail.name} quantity`}
+                    label={`${displayName} quantity`}
                     disabled={soldOut}
                     showSlider={orderable > 5 && orderable <= 500}
                     presets={[1, 5, 10].filter(
@@ -467,7 +476,7 @@ export function VaultDetailHero({
                       ? 'border-purple/55 bg-purple/15 text-lavender'
                       : 'border-line bg-surface/60 text-text2 hover:border-line-strong hover:text-text',
                   )}
-                  title={variant.name}
+                  title={itemDisplayName({ name: variant.name, sku: variant.sku })}
                 >
                   <span className="font-medium capitalize">{label || 'Variant'}</span>
                   <span className="num text-text">{formatUsd(variant.sale_cents)}</span>

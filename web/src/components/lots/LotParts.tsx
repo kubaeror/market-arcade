@@ -5,7 +5,7 @@ import type { LotItemView, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
 import { groupLotItems } from '../../lib/lots'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { ItemImage } from '../ui/ItemImage'
 
 export function LotContents({
@@ -65,6 +65,7 @@ export function LotContents({
       <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
         {grouped.slice(0, 8).map((entry) => {
           const detail = lookup.get(entry.sku)
+          const displayName = itemDisplayName({ name: detail?.name, sku: entry.sku })
           return (
             <div
               key={entry.key}
@@ -74,9 +75,9 @@ export function LotContents({
                   ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 82%)`
                   : undefined,
               }}
-              title={`${detail?.name ?? prettySkuName(entry.sku)} ×${entry.qty}`}
+              title={`${displayName} ×${entry.qty}`}
             >
-              <ItemImage image={detail?.image} alt={detail?.name ?? entry.sku} className="size-full p-1" />
+              <ItemImage image={detail?.image} alt={displayName} className="size-full p-1" />
               {entry.qty > 1 && (
                 <span className="num absolute right-1 bottom-1 rounded border border-lavender/40 bg-black/75 px-1 text-[9px] font-bold text-lavender">
                   ×{formatQty(entry.qty)}
@@ -96,6 +97,7 @@ export function LotContents({
         <ul className={cn('divide-y divide-line/60', expanded && 'max-h-[260px] overflow-y-auto')}>
           {visible.map((entry) => {
             const detail = lookup.get(entry.sku)
+            const displayName = itemDisplayName({ name: detail?.name, sku: entry.sku })
             return (
               <li key={entry.key} className="flex items-center gap-2.5 px-2.5 py-2">
                 <div
@@ -106,11 +108,11 @@ export function LotContents({
                       : undefined,
                   }}
                 >
-                  <ItemImage image={detail?.image} alt={detail?.name ?? entry.sku} className="size-full p-0.5" />
+                  <ItemImage image={detail?.image} alt={displayName} className="size-full p-0.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[11px] font-semibold text-text">
-                    {detail?.name ?? prettySkuName(entry.sku)}
+                  <p className="truncate text-[11px] font-semibold text-text" title={displayName}>
+                    {displayName}
                   </p>
                   <p className="flex flex-wrap items-center gap-1 text-[10px] text-text3">
                     {entry.kind === 'stack' ? 'Stack' : 'Unique instance'}

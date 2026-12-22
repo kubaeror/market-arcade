@@ -2,7 +2,7 @@ import { Clock3, Flame, Layers, ShoppingBag } from 'lucide-react'
 
 import type { LotView, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatDiscountBps, formatDuration, formatQty, formatUsd } from '../../lib/format'
+import { formatDiscountBps, formatDuration, formatPercentBps, formatQty, formatUsd } from '../../lib/format'
 import { lotDiscountBps, lotFvmTotalCents, lotStatusLabel, lotStatusTone, lotSellerLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -36,7 +36,7 @@ export function BundleLotCard({
       ? '—'
       : discountBps >= 0
         ? formatDiscountBps(discountBps)
-        : `+${Math.round(Math.abs(discountBps) / 100)}%`
+        : `+${formatPercentBps(Math.abs(discountBps), { signed: false, decimals: 0 })}`
 
   return (
     <Card className="flex flex-col gap-3" data-testid="bundle-lot-card">

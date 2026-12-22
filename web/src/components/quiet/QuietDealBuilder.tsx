@@ -20,7 +20,7 @@ import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
 import { bpsToInput, parsePct, parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
 import { quietPctLabel } from '../../lib/quiet'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Panel } from '../ui/Card'
 import { useToast } from '../ui/ToastContext'
 import { QuietDealConfirmDialog } from './QuietDealConfirmDialog'
@@ -106,6 +106,9 @@ export function QuietDealBuilder({
     () => counterparties.find((item) => item.id === counterpartyId) ?? null,
     [counterparties, counterpartyId],
   )
+  const indicationName = indication
+    ? itemDisplayName({ name: indicationInventory[0]?.name, sku: indication.sku })
+    : null
 
   const giveTopupParsed = useMemo(() => parseTopup(profileTopup), [profileTopup])
   const cpTopupParsed = useMemo(() => parseTopup(counterpartyTopup), [counterpartyTopup])
@@ -329,7 +332,7 @@ export function QuietDealBuilder({
             <div className="rounded-xl border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
               The counterparty delivers{' '}
               <span className="font-semibold text-text">
-                {indicationQty} × {prettySkuName(indication.sku)}
+                {indicationQty} × {indicationName}
               </span>{' '}
               at {quietPctLabel(indication.pct_bps)}. Exact instance selection happens atomically at settlement.
             </div>

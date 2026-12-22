@@ -9,6 +9,7 @@ import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type { CheckoutPreviewResponse, CheckoutResultResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatUsd, formatWorldTime } from '../../lib/format'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
@@ -102,6 +103,7 @@ export function VaultBuyNowModal({
   if (!target) {
     return null
   }
+  const displayName = itemDisplayName({ name: target.name, sku: target.sku })
   const previewLine = preview?.lines[0]
   const unitPrice = previewLine?.unit_price_cents ?? target.unitPriceCents
   const total = preview?.total_cents ?? target.unitPriceCents * Math.max(1, target.qty)
@@ -160,7 +162,7 @@ export function VaultBuyNowModal({
             <CheckCircle2 className="size-6" aria-hidden />
           </div>
           <div>
-            <p className="font-display text-base font-bold text-text">{target.name}</p>
+            <p className="font-display text-base font-bold text-text" title={displayName}>{displayName}</p>
             <p className="mt-1 text-xs text-text2">{success.message}</p>
           </div>
           <div className="grid grid-cols-2 gap-2 rounded-card border border-line bg-bg/50 p-3 text-left text-xs">
@@ -209,8 +211,8 @@ export function VaultBuyNowModal({
               </span>
             )}
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 font-display text-sm font-semibold text-text">
-                {target.name}
+              <p className="line-clamp-2 font-display text-sm font-semibold text-text" title={displayName}>
+                {displayName}
               </p>
               <p className="mt-0.5 text-[11px] text-text3">
                 {target.variantLine ? `${target.variantLine} · ` : ''}

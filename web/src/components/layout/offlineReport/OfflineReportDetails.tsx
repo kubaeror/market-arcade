@@ -12,6 +12,7 @@ import { VENUE_LABEL, VENUE_TONE } from '../../../lib/news'
 import { Badge } from '../../ui/Badge'
 import { LineChart } from '../../ui/LineChart'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
+import { skuDisplayName } from '../../../lib/skuDisplay'
 
 export function OfflineReportDetails({ report }: { report: OfflineReport }) {
   const fills = report.fills ?? []
@@ -42,7 +43,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                       <TR>
                         <TH>Time</TH>
                         <TH>Venue</TH>
-                        <TH>SKU</TH>
+                        <TH>Item</TH>
                         <TH>Role</TH>
                         <TH className="text-right">Qty</TH>
                         <TH className="text-right">Price</TH>
@@ -61,7 +62,12 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                               {VENUE_LABEL[fill.venue] ?? fill.venue.toUpperCase()}
                             </Badge>
                           </TD>
-                          <TD className="num max-w-[160px] truncate text-[10px]">{fill.sku}</TD>
+                          <TD
+                            className="max-w-[160px] truncate text-[10px]"
+                            title={`${skuDisplayName(fill.sku)} · ${fill.sku}`}
+                          >
+                            {skuDisplayName(fill.sku)}
+                          </TD>
                           <TD className="text-[10px] capitalize">
                             {fill.role}
                             {fill.side ? ` · ${fill.side}` : ''}
@@ -136,7 +142,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                           </Badge>
                           {leak.headline}
                           <span className="num ml-1 text-[10px] text-text3">
-                            {leak.sku} · {formatWorldTime(leak.at_ms)}
+                            {skuDisplayName(leak.sku)} · {formatWorldTime(leak.at_ms)}
                           </span>
                         </li>
                       ))}

@@ -2,7 +2,7 @@ import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { InlineError } from '../ui/States'
 import type { ApplyRulesResponse } from '../../api/types'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 
 export function ApplyRulesPreviewModal({
@@ -79,11 +79,19 @@ export function ApplyRulesPreviewModal({
                   {preview.moves.map((move, index) => (
                     <tr key={`${move.kind}-${move.item_id}-${index}`}>
                       <td className="max-w-[220px] px-2 py-1.5">
-                        <span className="block truncate text-text" title={move.sku}>
-                          {skuNames.get(move.sku) ?? prettySkuName(move.sku)}
+                        <span
+                          className="block truncate text-text"
+                          title={`${itemDisplayName({ name: skuNames.get(move.sku), sku: move.sku })} · ${move.sku}`}
+                        >
+                          {itemDisplayName({ name: skuNames.get(move.sku), sku: move.sku })}
                         </span>
-                        <span className="num block truncate text-[9px] text-text3">
-                          {move.item_id}
+                        <span
+                          className="num block truncate text-[9px] text-text3"
+                          title={move.item_id}
+                        >
+                          {move.item_id.startsWith('stk_')
+                            ? stackDisplayName(move.item_id)
+                            : instanceDisplayName(move.item_id)}
                         </span>
                       </td>
                       <td className="px-2 py-1.5 text-text2 capitalize">{move.kind}</td>

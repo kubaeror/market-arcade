@@ -3,7 +3,7 @@ import { LayoutGrid, List, ListOrdered, SlidersHorizontal, X } from 'lucide-reac
 import type { Category, MarketFacetsResponse } from '../../api/types'
 import { facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
+import { formatFloatMicro, formatUsd } from '../../lib/format'
 import { MARKET_SORTS } from '../../lib/filters'
 import type { MarketFilters, MarketView } from '../../lib/filters'
 import { Button } from '../ui/Button'
@@ -200,14 +200,14 @@ export function ActiveFilterChips({
   if (filters.floatMinMicro) {
     chips.push({
       key: 'float_min_micro',
-      label: `Float ≥ ${(Number(filters.floatMinMicro) / 1_000_000).toFixed(4)}`,
+      label: `Float ≥ ${formatFloatMicro(Number(filters.floatMinMicro))}`,
       clear: { floatMinMicro: '' },
     })
   }
   if (filters.floatMaxMicro) {
     chips.push({
       key: 'float_max_micro',
-      label: `Float ≤ ${(Number(filters.floatMaxMicro) / 1_000_000).toFixed(4)}`,
+      label: `Float ≤ ${formatFloatMicro(Number(filters.floatMaxMicro))}`,
       clear: { floatMaxMicro: '' },
     })
   }

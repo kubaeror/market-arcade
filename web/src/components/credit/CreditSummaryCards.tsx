@@ -3,7 +3,7 @@ import { CreditCard, Gauge, Landmark, Percent } from 'lucide-react'
 import type { CreditSummaryView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatLtvPercent, ltvTone } from '../../lib/credit'
-import { formatDuration, formatRateBps, formatUsd } from '../../lib/format'
+import { formatDuration, formatPercentBps, formatRateBps, formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { ProgressBar } from '../ui/ProgressBar'
 
@@ -11,7 +11,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
   const { rates, loan } = summary
   const tone = ltvTone(loan ? summary.ltv_bps : null, rates)
   const riskLabel = !loan ? 'No active loan' : tone === 'safe' ? 'Low risk' : tone === 'warn' ? 'Margin call' : 'Liquidation risk'
-  const utilizationPct = (rates.utilization_bps / 100).toFixed(1)
+  const utilizationPct = formatPercentBps(rates.utilization_bps, { signed: false, decimals: 1 })
   const utilTone = rates.utilization_bps >= rates.utilization_tighten_threshold_bps ? 'warn' : 'lavender-dim'
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -54,7 +54,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-[10px] tracking-wide text-text3 uppercase">House utilization</p>
-            <p className="num mt-1 text-xl font-bold text-text">{utilizationPct}%</p>
+            <p className="num mt-1 text-xl font-bold text-text">{utilizationPct}</p>
           </div>
           <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-text2">
             <Gauge className="size-4" aria-hidden />

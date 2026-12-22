@@ -22,6 +22,7 @@ import {
   formatLtvPercent,
 } from '../../lib/credit'
 import { formatRateBps, formatUsd } from '../../lib/format'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/ToastContext'
@@ -248,11 +249,14 @@ export function CollateralManager({
                             checked={checked}
                             onChange={() => toggle(item.id)}
                             className="size-4 accent-lavender-dim"
-                            aria-label={`Add ${item.name} to collateral`}
+                            aria-label={`Add ${itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })} to collateral`}
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium text-text">
-                              {item.name}
+                            <p
+                              className="truncate text-xs font-medium text-text"
+                              title={itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
+                            >
+                              {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
                               {item.qty > 1 ? ` ×${item.qty}` : ''}
                             </p>
                             <p className="num text-[10px] text-text3">{item.category_name}</p>
@@ -357,6 +361,7 @@ function CollateralRow({
   disabled: boolean
   onToggle: () => void
 }) {
+  const displayName = skuDisplayName(item.sku)
   return (
     <tr className={cn(checked && 'bg-lavender-dim/[0.05]')}>
       {selectable && (
@@ -367,12 +372,14 @@ function CollateralRow({
             disabled={disabled}
             onChange={onToggle}
             className="size-4 accent-lavender-dim disabled:opacity-40"
-            aria-label={`Release ${item.sku}`}
+            aria-label={`Release ${displayName}`}
           />
         </td>
       )}
       <td className="px-2 py-1.5">
-        <p className="max-w-[220px] truncate font-medium text-text">{item.sku}</p>
+        <p className="max-w-[220px] truncate font-medium text-text" title={`${displayName} · ${item.sku}`}>
+          {displayName}
+        </p>
         <p className="text-[10px] text-text3 capitalize">
           {item.kind} · qty {item.qty}
         </p>

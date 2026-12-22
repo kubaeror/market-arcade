@@ -3,6 +3,7 @@ import { Coins, PackageOpen } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { readableAccentText } from '../ui/badgeUtils'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -58,6 +59,7 @@ export function BorrowCollateralPanel({
             <ul className="space-y-1.5">
               {eligible.map((item) => {
                 const checked = selectedIds.includes(item.id)
+                const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku, base_id: item.base_id })
                 return (
                   <li key={item.id}>
                     <label
@@ -73,16 +75,16 @@ export function BorrowCollateralPanel({
                         checked={checked}
                         onChange={() => onToggle(item.id)}
                         className="size-4 shrink-0 accent-lavender"
-                        aria-label={`Select ${item.name} as collateral`}
+                        aria-label={`Select ${displayName} as collateral`}
                       />
                       <ItemImage
                         image={item.image}
-                        alt={item.name}
+                        alt={displayName}
                         className="size-9 shrink-0 rounded-lg border border-line/70 bg-bg/50"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-display text-xs font-semibold text-text">
-                          {item.name}
+                        <p className="truncate font-display text-xs font-semibold text-text" title={displayName}>
+                          {displayName}
                           {item.qty > 1 ? ` ×${item.qty}` : ''}
                         </p>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">

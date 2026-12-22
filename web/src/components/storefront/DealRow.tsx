@@ -5,6 +5,7 @@ import { cn } from '../../lib/cn'
 import { editionLabel, rarityColor, wearLabel } from '../../lib/catalogFacets'
 import { formatDiscountBps } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { SkinCard } from '../skins/SkinCard'
 
 /** Parses the wear/edition tokens encoded in a SKU for display when a row omits them. */
@@ -38,12 +39,13 @@ export function DealCard({ item, onViewItem }: DealCardProps) {
   const color = rarityColor(item.rarity)
   const variant = variantTokens(item)
   const promo = item.promo_id != null
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const data: SkinCardData = {
     kind: item.stackable ? 'stackable' : 'unique_skin_variant',
     instance_id: null,
     sku: item.sku,
     qty: 1,
-    name: item.name,
+    name: displayName,
     base_name: item.base_name,
     image: item.image,
     rarity: item.rarity,
@@ -68,7 +70,7 @@ export function DealCard({ item, onViewItem }: DealCardProps) {
         mode="market"
         item={data}
         onOpen={() => onViewItem(item)}
-        openLabel={`View deal: ${item.name}`}
+        openLabel={`View deal: ${displayName}`}
         variantLineOverride={variant || item.category || 'Item'}
         showSteamLine
         testId="deal-card"

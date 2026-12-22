@@ -3,7 +3,7 @@ import { ArrowRight, Clock3, Pause, Play, SkipBack, SkipForward } from 'lucide-r
 
 import type { TapeEntry } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatWorldTime } from '../../lib/format'
+import { formatPercentBps, formatWorldTime } from '../../lib/format'
 import type { ReplayEventOption, ReplaySnapshot, ReplaySpeed, ReplayState } from '../../lib/replay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -180,7 +180,7 @@ export function ReplayTimelineControls({
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-text3">
                         <span>
                           Lavender ticks = BIG PRINT · purple ticks = prints · cursor{' '}
-                          {(snapshot.progressBps / 100).toFixed(1)}%
+                          {formatPercentBps(snapshot.progressBps, { signed: false, decimals: 1 })}
                         </span>
                         <span className="num">
                           {snapshot.prints.length} prints · {snapshot.headlines.length} headlines ·{' '}

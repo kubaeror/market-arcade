@@ -16,6 +16,7 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { StickerCraftSummary } from './StickerCraftSummary'
 import { StickerSlotPreview } from './StickerSlotPreview'
 import { StickerSuccessView } from './StickerSuccessView'
@@ -111,6 +112,7 @@ export function StickerCraftModal({
   if (!instance) {
     return null
   }
+  const instanceName = itemDisplayName({ name: instance.name, base_name: instance.base_name, sku: instance.sku })
 
   const addSticker = (stack: InventoryItem) => {
     if (success || totalSelected >= freeSlots) {
@@ -150,7 +152,7 @@ export function StickerCraftModal({
       const result = await itemSystemsApi.stickerApply(instanceId, { stickers: requestLines })
       setSuccess(result)
       toast.success(
-        result.message || `Applied ${result.applied_qty} sticker(s) to ${instance.name}.`,
+        result.message || `Applied ${result.applied_qty} sticker(s) to ${instanceName}.`,
         'Sticker craft complete',
       )
       invalidateItemSystems(queryClient)
@@ -282,6 +284,7 @@ export function StickerCraftModal({
                 ) : (
                   <div className="max-h-[min(38vh,300px)] space-y-1.5 overflow-y-auto pr-0.5">
                     {filteredStacks.map((stack) => {
+                      const stackName = itemDisplayName({ name: stack.name, base_name: stack.base_name, sku: stack.sku })
                       const picked = selection[stack.sku] ?? 0
                       const atLimit = totalSelected >= freeSlots || picked >= stack.qty
                       return (
@@ -300,13 +303,13 @@ export function StickerCraftModal({
                           >
                             <ItemImage
                               image={stack.image}
-                              alt={stack.name}
+                              alt={stackName}
                               className="size-full p-1"
                             />
                           </span>
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-text" title={stack.name}>
-                              {stack.name}
+                            <p className="truncate text-xs font-semibold text-text" title={stackName}>
+                              {stackName}
                             </p>
                             <p className="num mt-0.5 text-[10px] text-text3">
                               {formatQty(stack.qty)} in stack · {formatUsd(stack.unit_value_cents)} unit FVM
@@ -317,7 +320,7 @@ export function StickerCraftModal({
                               <button
                                 type="button"
                                 onClick={() => removeSticker(stack.sku)}
-                                aria-label={`Remove one ${stack.name}`}
+                                aria-label={`Remove one ${stackName}`}
                                 className="flex size-7 items-center justify-center rounded-lg border border-line bg-raised text-text2 hover:border-lavender/40 hover:text-lavender"
                               >
                                 <Minus className="size-3.5" />
@@ -331,7 +334,7 @@ export function StickerCraftModal({
                             type="button"
                             onClick={() => addSticker(stack)}
                             disabled={atLimit}
-                            aria-label={`Add ${stack.name} to next slot`}
+                            aria-label={`Add ${stackName} to next slot`}
                             className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-text2 transition-colors hover:border-lavender/40 hover:text-lavender disabled:pointer-events-none disabled:opacity-35"
                           >
                             <Plus className="size-3.5" />

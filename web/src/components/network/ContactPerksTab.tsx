@@ -2,6 +2,7 @@ import { CheckCircle2, Lock } from 'lucide-react'
 
 import type { ContactDetail } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { formatPercentBps } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 
 export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
@@ -43,7 +44,7 @@ export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
                                   ))}
                                   {perk.params.cut_bps != null && (
                                     <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
-                                      cut {(perk.params.cut_bps / 100).toFixed(1)}%
+                                      cut {formatPercentBps(perk.params.cut_bps, { signed: false, decimals: 1 })}
                                     </Badge>
                                   )}
                                 </div>

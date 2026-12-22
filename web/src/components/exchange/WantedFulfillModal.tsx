@@ -12,6 +12,7 @@ import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatWantedCriteria } from '../../lib/wanted'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -281,11 +282,14 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                           )}
                         >
                           <div className="min-w-0">
-                            <p className="truncate font-display text-xs font-semibold text-text">
-                              {item?.name ?? match.sku}
+                            <p
+                              className="truncate font-display text-xs font-semibold text-text"
+                              title={itemDisplayName({ name: item?.name, sku: match.sku })}
+                            >
+                              {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
                             <p className="mt-0.5 truncate text-[10px] text-text3">
-                              Unique instance {id}
+                              Unique {id.replace(/^inst_/, '#').slice(0, 10)}
                               {item?.wear ? ` · ${item.wear.toUpperCase()}` : ''}
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>
@@ -300,8 +304,11 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                       <div key={`s:${match.sku}`} className="rounded-[10px] border border-line bg-bg/40 p-2.5">
                         <div className="flex items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="truncate font-display text-xs font-semibold text-text">
-                              {item?.name ?? match.sku}
+                            <p
+                              className="truncate font-display text-xs font-semibold text-text"
+                              title={itemDisplayName({ name: item?.name, sku: match.sku })}
+                            >
+                              {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
                             <p className="mt-0.5 text-[10px] text-text3">
                               Stackable · {match.qty} matching of {item?.qty ?? match.qty} owned
@@ -317,7 +324,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                             onChange={(next) =>
                               setSelection(setSelectionStackQty(selection, match.sku, next, match.qty))
                             }
-                            label={`${item?.name ?? match.sku} quantity`}
+                            label={`${itemDisplayName({ name: item?.name, sku: match.sku })} quantity`}
                             className="[&_button]:size-7 [&_button]:text-xs [&_input]:h-7 [&_input]:w-12 [&_input]:text-xs"
                           />
                         </div>

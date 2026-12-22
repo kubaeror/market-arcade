@@ -87,7 +87,7 @@ export function CalendarBoomsPanel({
                 <div className="mt-2.5">
                   <div className="mb-1 flex items-center justify-between text-[10px] text-text3">
                     <span>Boom progress</span>
-                    <span className="num">{Math.round(boom.progress_bps / 100)}%</span>
+                    <span className="num">{formatPercentBps(boom.progress_bps, { signed: false, decimals: 0 })}</span>
                   </div>
                   <ProgressBar value={boom.progress_bps} max={10_000} tone="lavender-dim" size="xs" />
                 </div>

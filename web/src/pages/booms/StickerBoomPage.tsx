@@ -13,6 +13,7 @@ import { useBooms } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatPercentBps, formatQty, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Countdown } from '../../components/ui/Countdown'
 import { ItemImage } from '../../components/ui/ItemImage'
 import { ProgressBar } from '../../components/ui/ProgressBar'
@@ -21,16 +22,17 @@ import { ErrorState } from '../../components/ui/States'
 import { Skeleton } from '../../components/ui/Skeleton'
 
 function MoverRow({ mover }: { mover: BoomMoverView }) {
+  const displayName = itemDisplayName({ name: mover.name, sku: mover.sku })
   return (
     <Link
       to={`/market/${encodeURIComponent(mover.sku)}`}
       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-card border border-line bg-bg/40 px-3 py-2 transition-colors hover:border-lavender-dim/55 sm:grid-cols-[minmax(0,1fr)_72px_80px_90px_90px]"
     >
       <div className="flex min-w-0 items-center gap-2.5">
-        <ItemImage image={mover.image} alt={mover.name} className="size-10 shrink-0" />
+        <ItemImage image={mover.image} alt={displayName} className="size-10 shrink-0" />
         <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-white" title={mover.name}>
-            {mover.name}
+          <p className="truncate text-xs font-semibold text-white" title={displayName}>
+            {displayName}
           </p>
           <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-text3">
             {humanizeKey(mover.category)}
@@ -49,7 +51,7 @@ function MoverRow({ mover }: { mover: BoomMoverView }) {
           height={26}
           positive={(mover.change_24h_bps ?? 0) >= 0}
           className="h-7 w-full"
-          ariaLabel={`${mover.name} price sparkline`}
+          ariaLabel={`${displayName} price sparkline`}
         />
       </div>
       <p className="num text-right text-xs font-semibold text-white sm:text-left">
@@ -210,7 +212,7 @@ export function StickerBoomPage() {
                     <div className="mt-3">
                       <div className="mb-1 flex items-center justify-between text-[10px] text-text3">
                         <span>Boom progress</span>
-                        <span className="num">{Math.round(boom.progress_bps / 100)}%</span>
+                        <span className="num">{formatPercentBps(boom.progress_bps, { signed: false, decimals: 0 })}</span>
                       </div>
                       <ProgressBar value={boom.progress_bps} max={10_000} tone="lavender-dim" size="xs" />
                     </div>

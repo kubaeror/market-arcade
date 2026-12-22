@@ -2,7 +2,8 @@ import { AlertTriangle, ChevronRight, Layers, ShieldAlert, Sparkles } from 'luci
 
 import type { TradeUpPreviewResponse } from '../../api/types'
 import { collectionLabel, editionLabel, rarityLabel, wearLabel } from '../../lib/catalogFacets'
-import { formatDuration, formatPercentBps, formatUsd } from '../../lib/format'
+import { formatDuration, formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatNormalizedFloatPercent } from '../../lib/vault'
 import { SkeletonRows } from '../ui/Skeleton'
 
@@ -142,15 +143,16 @@ export function TradeUpPreviewSummary({
                 const evShare = Math.round(
                   (output.estimated_value_cents * output.probability_bps) / 10_000,
                 )
+                const outputName = itemDisplayName({ name: output.name, sku: output.sku, base_id: output.base_id })
                 return (
                   <tr key={`${output.sku}-${index}`}>
                     <td className="px-2 py-1.5">
-                      <p className="font-medium text-text">{output.name}</p>
+                      <p className="font-medium text-text" title={outputName}>{outputName}</p>
                       <p className="text-[10px] text-text3">
                         {[wearLabel(output.wear), editionLabel(output.edition)]
                           .filter(Boolean)
                           .join(' · ')}{' '}
-                        · {(output.float_micro / 1_000_000).toFixed(4)}
+                        · {formatFloatMicro(output.float_micro)}
                       </p>
                     </td>
                     <td className="num px-2 py-1.5 text-right text-text">

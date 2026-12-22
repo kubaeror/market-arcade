@@ -3,6 +3,7 @@ import { ShoppingCart } from 'lucide-react'
 
 import { useVaultCart } from '../../context/vaultCart'
 import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { intakeMeta } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -27,6 +28,7 @@ export function VaultListRow({
   const cart = useVaultCart()
   const toast = useToast()
   const detailPath = `/vault/${encodeURIComponent(item.sku)}`
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const discount = item.discount_vs_reference_bps
@@ -37,7 +39,7 @@ export function VaultListRow({
     }
     cart.addStack({
       sku: item.sku,
-      name: item.name,
+      name: displayName,
       image: item.image,
       rarityColor: item.rarity_color,
       variantLine: variantLineFor(item),
@@ -45,7 +47,7 @@ export function VaultListRow({
       stockLimit: orderable,
       promoId: item.promo?.id ?? null,
     })
-    toast.success(`${item.name} added to your VAULT730 cart.`, 'Added to cart')
+    toast.success(`${displayName} added to your VAULT730 cart.`, 'Added to cart')
   }
 
   return (
@@ -63,7 +65,7 @@ export function VaultListRow({
       >
         <ItemImage
           image={item.image}
-          alt={item.name}
+          alt={displayName}
           className="size-full p-2"
           glowColor={item.rarity_color}
         />
@@ -79,8 +81,9 @@ export function VaultListRow({
           <Link
             to={detailPath}
             className="text-sm font-semibold text-text hover:text-lavender"
+            title={displayName}
           >
-            {item.name}
+            {displayName}
           </Link>
           <RarityPill label={item.rarity_name} color={item.rarity_color} />
           <Badge tone="neutral">{item.category_name}</Badge>
@@ -129,6 +132,7 @@ export function VaultListRow({
         <div className="mt-1 flex items-center gap-1.5">
           <WatchlistButton
             sku={item.sku}
+            displayName={displayName}
             watched={watched}
             pending={watchPending}
             onToggle={onToggleWatch}
@@ -144,7 +148,7 @@ export function VaultListRow({
                 Buy now
               </Button>
               <IconButton
-                label={`Add ${item.name} to VAULT730 cart`}
+                label={`Add ${displayName} to VAULT730 cart`}
                 tone="default"
                 disabled={soldOut}
                 className="border border-line bg-raised/70"

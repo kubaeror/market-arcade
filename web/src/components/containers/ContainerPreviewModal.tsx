@@ -9,7 +9,7 @@ import {
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -55,6 +55,10 @@ export function ContainerPreviewModal({
   onRetry: () => void
   onConfirm: () => void
 }) {
+  const displayName = preview ? itemDisplayName({ name: preview.name, sku: preview.sku, base_id: preview.container_id }) : null
+  const keyDisplayName = preview?.requires_key
+    ? itemDisplayName({ name: preview.key_name, sku: preview.key_sku })
+    : null
   const odds = preview
     ? [...preview.odds].sort(
         (a, b) =>
@@ -68,7 +72,7 @@ export function ContainerPreviewModal({
       title={
         preview ? (
           <span className="flex items-center gap-2">
-            <Package className="size-4 text-lavender" aria-hidden /> Open {preview.name}
+            <Package className="size-4 text-lavender" aria-hidden /> Open {displayName}
           </span>
         ) : (
           'Container preview'
@@ -138,11 +142,12 @@ export function ContainerPreviewModal({
               <span className="inline-flex items-center gap-1 text-text2">
                 <KeyRound className="size-3.5 text-lavender" aria-hidden />
                 Key:{' '}
-                <span className="text-lavender">
-                  {preview.key_name ??
-                    (preview.key_sku ? prettySkuName(preview.key_sku) : 'Matching key')}
+                <span
+                  className="text-lavender"
+                  title={preview.key_sku ?? undefined}
+                >
+                  {keyDisplayName ?? 'Matching key'}
                 </span>
-                <span className="num text-text3">({preview.key_sku})</span>
               </span>
             )}
             {!preview.requires_key && (
@@ -187,8 +192,19 @@ export function ContainerPreviewModal({
                     <tr key={`${row.target_sku}-${index}`} className={row.is_rare_special ? 'bg-lavender/[0.035]' : ''}>
                       <td className="px-2.5 py-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-text">
-                            {row.target_name || prettySkuName(row.base_id)}
+                          <span
+                            className="font-medium text-text"
+                            title={itemDisplayName({
+                              display_name: row.target_name,
+                              sku: row.target_sku,
+                              base_id: row.base_id,
+                            })}
+                          >
+                            {itemDisplayName({
+                              display_name: row.target_name,
+                              sku: row.target_sku,
+                              base_id: row.base_id,
+                            })}
                           </span>
                           {row.is_rare_special && (
                             <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
@@ -196,7 +212,9 @@ export function ContainerPreviewModal({
                             </Badge>
                           )}
                         </div>
-                        <span className="num block truncate text-[9px] text-text3">{row.target_sku}</span>
+                        <span className="num block truncate text-[9px] text-text3" title={row.target_sku}>
+                          {row.target_sku}
+                        </span>
                       </td>
                       <td className="px-2.5 py-2 text-text2">
                         {row.is_rare_special ? 'Knife / Glove' : humanizeKey(row.group)}

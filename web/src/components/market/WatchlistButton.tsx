@@ -1,9 +1,11 @@
 import { Heart } from 'lucide-react'
 
 import { cn } from '../../lib/cn'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export interface WatchlistButtonProps {
   sku: string
+  displayName?: string
   watched: boolean
   pending?: boolean
   onToggle: (sku: string, next: boolean) => void
@@ -14,6 +16,7 @@ export interface WatchlistButtonProps {
 
 export function WatchlistButton({
   sku,
+  displayName,
   watched,
   pending = false,
   onToggle,
@@ -21,7 +24,8 @@ export function WatchlistButton({
   withLabel = false,
   size = 'sm',
 }: WatchlistButtonProps) {
-  const label = watched ? `Remove ${sku} from watchlist` : `Add ${sku} to watchlist`
+  const itemName = itemDisplayName({ name: displayName, sku })
+  const label = watched ? `Remove ${itemName} from watchlist` : `Add ${itemName} to watchlist`
   return (
     <button
       type="button"

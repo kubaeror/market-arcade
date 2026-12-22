@@ -1,21 +1,26 @@
 import { useMemo } from 'react'
 import { EyeOff, History, RefreshCw, ShieldAlert } from 'lucide-react'
 
-import type { QuietLedgerEntry } from '../../api/types'
+import type { MarketItemSummary, QuietLedgerEntry } from '../../api/types'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import { formatSignedUsd, formatUsd, formatWorldTime } from '../../lib/format'
 import { leakTierLabel, quietArchetypeLabel, quietPctLabel } from '../../lib/quiet'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
-function lineList(instances: string[], stacks: Array<{ sku: string; qty: number }>): string {
+function lineList(
+  instances: string[],
+  stacks: Array<{ sku: string; qty: number }>,
+  lookup: ReadonlyMap<string, MarketItemSummary>,
+): string {
   const parts = [
-    ...stacks.map((line) => `${prettySkuName(line.sku)} ×${line.qty}`),
-    ...instances.map((id) => `Unique ${id}`),
+    ...stacks.map((line) => `${itemDisplayName({ name: lookup.get(line.sku)?.name, sku: line.sku })} ×${line.qty}`),
+    ...instances.map((id) => `Unique ${id.replace(/^inst_/, '#').slice(0, 10)}`),
   ]
   return parts.length > 0 ? parts.join(', ') : 'No items'
 }
@@ -37,6 +42,11 @@ export function QuietHistoryPanel({
     () => entries.reduce((total, entry) => total + entry.realized_pnl_cents, 0),
     [entries],
   )
+  const skus = useMemo(
+    () => entries.flatMap((entry) => [...entry.give_stacks, ...entry.receive_stacks].map((line) => line.sku)),
+    [entries],
+  )
+  const skuLookup = useSkuLookup(skus)
   if (loading) {
     return <SkeletonRows rows={5} />
   }
@@ -104,8 +114,8 @@ export function QuietHistoryPanel({
                   </Badge>
                 </TD>
                 <TD className="max-w-[190px] text-[11px] text-text2">
-                  <p className="truncate" title={lineList(entry.give_instances, entry.give_stacks)}>
-                    {lineList(entry.give_instances, entry.give_stacks)}
+                  <p className="truncate" title={lineList(entry.give_instances, entry.give_stacks, skuLookup)}>
+                    {lineList(entry.give_instances, entry.give_stacks, skuLookup)}
                   </p>
                   <p className="num mt-0.5 text-[10px] text-text3">
                     {formatUsd(entry.give_value_cents)} · {quietPctLabel(entry.give_pct_bps)} · FVM{' '}
@@ -113,8 +123,8 @@ export function QuietHistoryPanel({
                   </p>
                 </TD>
                 <TD className="max-w-[190px] text-[11px] text-text2">
-                  <p className="truncate" title={lineList(entry.receive_instances, entry.receive_stacks)}>
-                    {lineList(entry.receive_instances, entry.receive_stacks)}
+                  <p className="truncate" title={lineList(entry.receive_instances, entry.receive_stacks, skuLookup)}>
+                    {lineList(entry.receive_instances, entry.receive_stacks, skuLookup)}
                   </p>
                   <p className="num mt-0.5 text-[10px] text-text3">
                     {formatUsd(entry.receive_value_cents)} · {quietPctLabel(entry.receive_pct_bps)} · FVM{' '}

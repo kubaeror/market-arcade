@@ -1,4 +1,5 @@
 import { asSkinCardData } from '../../lib/skinCard'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import type { TradeCardData } from '../../lib/trade'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { SkinCard } from '../skins/SkinCard'
@@ -73,7 +74,7 @@ export function TradeItemCard({
             min={1}
             max={Math.max(1, maxQty ?? item.qty)}
             onChange={onQtyChange}
-            label={`${item.name} quantity`}
+            label={`${itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })} quantity`}
             showSlider={false}
             quickMax={false}
             className="[&_button]:size-6 [&_button]:rounded-md [&_input]:h-6 [&_input]:w-9 [&_input]:text-[11px]"

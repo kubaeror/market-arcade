@@ -28,6 +28,7 @@ import { OverviewHero } from './overview/OverviewHero'
 import { OverviewSidePanels } from './overview/OverviewSidePanels'
 import { BalanceRow } from './overview/overviewParts'
 import { derivedRoiBps } from './overview/derivedRoi'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 const ALLOCATION_COLORS = [
   '#ccd2ff',
@@ -183,26 +184,34 @@ export function OverviewTab() {
                   </TR>
                 </THead>
                 <TBody>
-                  {topPositions.map((item) => (
-                    <TR key={`${item.kind}:${item.id}`}>
-                      <TD>
-                        <div className="flex items-center gap-2">
-                          <ItemImage
-                            image={item.image}
-                            alt={item.name}
-                            className="size-8 shrink-0 rounded-lg border border-line/60 bg-bg/50"
-                          />
-                          <div className="min-w-0">
-                            <Link
-                              to={`/market/${encodeURIComponent(item.sku)}`}
-                              className="block max-w-[200px] truncate text-xs font-medium text-text hover:text-lavender-dim"
-                            >
-                              {item.name}
-                            </Link>
-                            <span className="text-[10px] text-text3">{item.category_name}</span>
+                  {topPositions.map((item) => {
+                    const displayName = itemDisplayName({
+                      name: item.name,
+                      base_name: item.base_name,
+                      sku: item.sku,
+                      base_id: item.base_id,
+                    })
+                    return (
+                      <TR key={`${item.kind}:${item.id}`}>
+                        <TD>
+                          <div className="flex items-center gap-2">
+                            <ItemImage
+                              image={item.image}
+                              alt={displayName}
+                              className="size-8 shrink-0 rounded-lg border border-line/60 bg-bg/50"
+                            />
+                            <div className="min-w-0">
+                              <Link
+                                to={`/market/${encodeURIComponent(item.sku)}`}
+                                className="block max-w-[200px] truncate text-xs font-medium text-text hover:text-lavender-dim"
+                                title={displayName}
+                              >
+                                {displayName}
+                              </Link>
+                              <span className="text-[10px] text-text3">{item.category_name}</span>
+                            </div>
                           </div>
-                        </div>
-                      </TD>
+                        </TD>
                       <TD className="num text-right">{formatQty(item.qty)}</TD>
                       <TD className="num text-right font-medium"><Usd cents={item.value_cents} /></TD>
                       <TD
@@ -227,7 +236,8 @@ export function OverviewTab() {
                         </Badge>
                       </TD>
                     </TR>
-                  ))}
+                    )
+                  })}
                 </TBody>
               </Table>
             )}
@@ -273,8 +283,11 @@ export function OverviewTab() {
                           >
                             {isBuy ? 'Buy' : 'Sell'}
                           </span>
-                          <span className="max-w-[190px] truncate text-text2">
-                            {detail?.name ?? entry.sku}
+                          <span
+                            className="max-w-[190px] truncate text-text2"
+                            title={itemDisplayName({ name: detail?.name, sku: entry.sku })}
+                          >
+                            {itemDisplayName({ name: detail?.name, sku: entry.sku })}
                           </span>
                         </div>
                         <div className="num flex items-center gap-2.5 text-[10px] text-text3">

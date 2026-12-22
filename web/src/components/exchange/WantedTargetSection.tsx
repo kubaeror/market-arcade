@@ -3,7 +3,7 @@ import { Check, Search } from 'lucide-react'
 import type { MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { SearchInput } from '../ui/SearchInput'
 import { InlineError } from '../ui/States'
@@ -76,8 +76,12 @@ export function WantedTargetSection({
       {selectedSku && targetMode === 'sku' && (
         <div className="flex items-center gap-2 rounded-control border border-lavender-dim/30 bg-lavender-dim/6 px-3 py-2 text-xs">
           <Check className="size-3.5 text-lavender-dim" aria-hidden />
-          <span className="min-w-0 flex-1 truncate font-semibold text-text">{selectedSku.name}</span>
-          <Badge tone="lavender-dim">{prettySkuName(selectedSku.sku)}</Badge>
+          <span className="min-w-0 flex-1 truncate font-semibold text-text" title={itemDisplayName({ name: selectedSku.name, sku: selectedSku.sku })}>
+            {itemDisplayName({ name: selectedSku.name, sku: selectedSku.sku })}
+          </span>
+          <Badge tone="lavender-dim" title={selectedSku.sku}>
+            {selectedSku.wear_name ?? itemDisplayName({ name: selectedSku.name, sku: selectedSku.sku })}
+          </Badge>
           <button type="button" className="text-[11px] text-text3 underline" onClick={() => onSkuChange(null)}>
             Change
           </button>
@@ -126,7 +130,9 @@ export function WantedTargetSection({
                 )}
               >
                 <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold text-text">{item.name}</span>
+                  <span className="block truncate text-xs font-semibold text-text" title={itemDisplayName({ name: item.name, sku: item.sku })}>
+                    {itemDisplayName({ name: item.name, sku: item.sku })}
+                  </span>
                   <span className="block truncate text-[10px] text-text3">
                     {item.wear_name ?? 'Stackable'}
                     {item.edition && item.edition !== 'normal' ? ` · ${item.edition}` : ''} · FVM{' '}
@@ -155,7 +161,9 @@ export function WantedTargetSection({
                 )}
               >
                 <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold text-text">{item.base_name}</span>
+                  <span className="block truncate text-xs font-semibold text-text" title={itemDisplayName({ name: item.base_name, sku: item.base_id })}>
+                    {itemDisplayName({ name: item.base_name, sku: item.base_id })}
+                  </span>
                   <span className="block truncate text-[10px] text-text3">
                     {item.category_name} · {item.rarity_name}
                   </span>

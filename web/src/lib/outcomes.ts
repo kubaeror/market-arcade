@@ -2,7 +2,8 @@
 
 import type { ContainerOutcome } from '../api/types'
 import { rarityColor } from './catalogFacets'
-import { prettySkuName } from './skuDisplay'
+import { formatFloatMicro } from './format'
+import { itemDisplayName } from './skuDisplay'
 import type { SellCandidate } from './sell'
 
 export interface OutcomeLookup {
@@ -14,11 +15,12 @@ export function outcomeDisplayName(
   outcome: ContainerOutcome,
   lookup: ReadonlyMap<string, OutcomeLookup>,
 ): string {
-  return (
-    outcome.display_name ||
-    lookup.get(outcome.sku)?.name ||
-    prettySkuName(outcome.base_id || outcome.sku)
-  )
+  return itemDisplayName({
+    display_name: outcome.display_name,
+    name: lookup.get(outcome.sku)?.name,
+    sku: outcome.sku,
+    base_id: outcome.base_id,
+  })
 }
 
 export interface OutcomeMoveSource {
@@ -35,7 +37,7 @@ function outcomeVariant(outcome: ContainerOutcome): string {
   return [
     outcome.wear,
     outcome.edition && outcome.edition !== 'normal' ? outcome.edition : null,
-    outcome.float_micro != null ? `float ${(outcome.float_micro / 1_000_000).toFixed(4)}` : null,
+    outcome.float_micro != null ? `float ${formatFloatMicro(outcome.float_micro)}` : null,
   ]
     .filter(Boolean)
     .join(' · ')

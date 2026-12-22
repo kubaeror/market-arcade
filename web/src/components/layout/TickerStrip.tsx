@@ -7,6 +7,7 @@ import { useCalendar, useMarketTape, useTickerMovers } from '../../hooks/queries
 import { useVaultPromos } from '../../hooks/vaultQueries'
 import { cn } from '../../lib/cn'
 import { formatDiscountBps, formatIndexMicros, formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { ChangeBadge } from '../ui/Usd'
 import { Countdown } from '../ui/Countdown'
 import { Badge } from '../ui/Badge'
@@ -177,17 +178,20 @@ export function TickerStrip({
               <span className="inline-flex items-center gap-1 text-text3">
                 <TrendingUp className="size-3" aria-hidden /> Movers
               </span>
-              {movers.map((item) => (
-                <Link
-                  key={item.sku}
-                  to={`/market/${encodeURIComponent(item.sku)}`}
-                  className="flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-white/5"
-                  title={`${item.name} · 24h change`}
-                >
-                  <span className="max-w-[110px] truncate text-text2">{item.name}</span>
-                  <ChangeBadge bps={item.change_24h_bps} compact />
-                </Link>
-              ))}
+              {movers.map((item) => {
+                const displayName = itemDisplayName({ name: item.name, sku: item.sku })
+                return (
+                  <Link
+                    key={item.sku}
+                    to={`/market/${encodeURIComponent(item.sku)}`}
+                    className="flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-white/5"
+                    title={`${displayName} · 24h change`}
+                  >
+                    <span className="max-w-[110px] truncate text-text2">{displayName}</span>
+                    <ChangeBadge bps={item.change_24h_bps} compact />
+                  </Link>
+                )
+              })}
             </div>
           </>
         )}
@@ -227,11 +231,11 @@ export function TickerStrip({
             <Link
               to={`/vault/${encodeURIComponent(promo.sku)}`}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-text3 transition-colors hover:bg-purple/15"
-              title={`VAULT730 promo · ${promo.sku}`}
+              title={`${skuDisplayName(promo.sku)} · VAULT730 promo`}
             >
               <Flame className="size-3 text-lavender-dim" aria-hidden />
               <span className="text-lavender">Promo {formatDiscountBps(promo.discount_bps)}</span>
-              <span className="max-w-[96px] truncate text-text2">{promo.sku}</span>
+              <span className="max-w-[96px] truncate text-text2">{skuDisplayName(promo.sku)}</span>
               <Countdown targetMs={promo.end_at_ms} nowMs={worldTime} className="text-lavender" />
             </Link>
           </>
@@ -274,16 +278,17 @@ export function TickerStrip({
 }
 
 function TapeChip({ entry }: { entry: TapeEntry }) {
+  const displayName = skuDisplayName(entry.sku)
   return (
     <Link
       to={`/market/${encodeURIComponent(entry.sku)}`}
       className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-white/5"
-      title={`${entry.sku} · ${entry.qty} × ${formatUsd(entry.unit_price_cents)} on ${entry.venue}`}
+      title={`${displayName} · ${entry.qty} × ${formatUsd(entry.unit_price_cents)} on ${entry.venue}`}
     >
       <span className="rounded bg-white/8 px-1 py-px text-[9px] font-semibold tracking-wide text-text3">
         {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
       </span>
-      <span className="max-w-[120px] truncate text-text2">{entry.sku}</span>
+      <span className="max-w-[120px] truncate text-text2">{displayName}</span>
       <span className="num text-text">{formatUsd(entry.unit_price_cents)}</span>
       {entry.big_print && (
         <span className="rounded bg-warn/15 px-1 text-[9px] font-bold text-warn">BIG</span>

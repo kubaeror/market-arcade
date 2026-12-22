@@ -11,7 +11,7 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import { SOURCE_LABELS, inventoryLockStatusLabel, sourceLabel } from '../../lib/inventory'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { skuDisplayName } from '../../lib/skuDisplay'
 
 export function InstanceOverviewTab({
   entry,
@@ -83,7 +83,12 @@ export function InstanceOverviewTab({
             <>
               <div>
                 <dt className="text-[10px] tracking-wide text-text3 uppercase">Key required</dt>
-                <dd className="num mt-0.5 text-text2">{entry.container_key_sku ?? 'Keyless'}</dd>
+                <dd
+                  className="num mt-0.5 text-text2"
+                  title={entry.container_key_sku ?? undefined}
+                >
+                  {entry.container_key_sku ? skuDisplayName(entry.container_key_sku) : 'Keyless'}
+                </dd>
               </div>
               <div>
                 <dt className="text-[10px] tracking-wide text-text3 uppercase">Keys owned</dt>
@@ -167,8 +172,11 @@ export function InstanceOverviewTab({
                   )}
                 >
                   <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
-                  <span className="mt-1 line-clamp-2 break-all">
-                    {sticker ? prettySkuName(sticker.sticker_sku) : 'Empty'}
+                  <span
+                    className="mt-1 line-clamp-2 break-all"
+                    title={sticker ? sticker.sticker_sku : undefined}
+                  >
+                    {sticker ? skuDisplayName(sticker.sticker_sku) : 'Empty'}
                   </span>
                   {sticker && (
                     <span className="num mt-0.5 text-[9px] text-text3">

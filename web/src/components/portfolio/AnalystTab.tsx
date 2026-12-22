@@ -9,6 +9,7 @@ import {
 } from '../../hooks/newsQueries'
 import { useInventory, useWatchlist } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   formatDateTime,
   formatPercentBps,
@@ -251,8 +252,9 @@ export function AnalystTab() {
                             key={sku}
                             to={`/market/${encodeURIComponent(sku)}`}
                             className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] text-lavender-dim hover:border-lavender-dim/40"
+                            title={sku}
                           >
-                            {sku}
+                            {itemDisplayName({ name: lookup.get(sku)?.name, sku })}
                           </Link>
                         ))}
                       </div>
@@ -303,7 +305,7 @@ export function AnalystTab() {
                   <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
                     <p className="text-[9px] tracking-wide text-text3 uppercase">Bull share</p>
                     <p className="num mt-0.5 text-xs font-semibold text-profit">
-                      {(sentiment.bullish_bps / 100).toFixed(1)}%
+                      {formatPercentBps(sentiment.bullish_bps, { signed: false, decimals: 1 })}
                     </p>
                   </div>
                   <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">

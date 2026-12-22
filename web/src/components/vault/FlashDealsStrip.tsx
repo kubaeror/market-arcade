@@ -3,6 +3,7 @@ import { Flame } from 'lucide-react'
 
 import type { VaultItemSummary } from '../../api/types'
 import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Countdown } from '../ui/Countdown'
 import { ItemImage } from '../ui/ItemImage'
 import { Skeleton } from '../ui/Skeleton'
@@ -55,6 +56,7 @@ export function FlashDealsStrip({
       <div className="flex gap-2.5 overflow-x-auto pb-1 scrollbar-none">
         {deals.map((item) => {
           const promo = item.promo!
+          const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
           const width =
             promo.qty_limit > 0
               ? Math.max(0, Math.min(100, Math.round((promo.remaining_qty / promo.qty_limit) * 100)))
@@ -73,7 +75,7 @@ export function FlashDealsStrip({
               >
                 <ItemImage
                   image={item.image}
-                  alt={item.name}
+                  alt={displayName}
                   className="size-full p-1.5"
                   glowColor={item.rarity_color}
                 />
@@ -82,8 +84,11 @@ export function FlashDealsStrip({
                 </span>
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-display text-xs font-semibold text-text group-hover:text-lavender">
-                  {item.name}
+                <span
+                  className="block truncate font-display text-xs font-semibold text-text group-hover:text-lavender"
+                  title={displayName}
+                >
+                  {displayName}
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5">
                   <span className="num text-sm font-bold text-lavender">{formatUsd(item.sale_cents)}</span>

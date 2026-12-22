@@ -1,6 +1,7 @@
 import type { SellCandidate } from '../../lib/sell'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -79,6 +80,7 @@ export function SellCandidateList({
               )}
               <div className="max-h-[min(46vh,420px)] space-y-1.5 overflow-y-auto pr-0.5">
                 {visibleCandidates.map((candidate) => {
+                  const displayName = itemDisplayName({ name: candidate.name, sku: candidate.sku })
                   const qty = selection[candidate.key] ?? 0
                   const selected = qty > 0
                   const intakeStatus = intakeBySku.get(candidate.sku)
@@ -100,7 +102,8 @@ export function SellCandidateList({
                           checked={selected}
                           disabled={candidate.locked || submitting}
                           onChange={() => toggleCandidate(candidate)}
-                          aria-label={`Select ${candidate.name} ${candidate.id}`}
+                          aria-label={`Select ${displayName}`}
+                          title={candidate.id}
                           className="mt-1 size-4 shrink-0 accent-purple disabled:opacity-40"
                         />
                         <span
@@ -111,14 +114,14 @@ export function SellCandidateList({
                         >
                           <ItemImage
                             image={candidate.image}
-                            alt={candidate.name}
+                            alt={displayName}
                             className="size-full p-1"
                           />
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="truncate text-xs font-semibold text-text" title={candidate.name}>
-                              {candidate.name}
+                            <span className="truncate text-xs font-semibold text-text" title={displayName}>
+                              {displayName}
                             </span>
                             <RarityPill
                               label={candidate.kind === 'stack' ? 'Stack' : 'Instance'}
@@ -148,7 +151,7 @@ export function SellCandidateList({
                                 min={1}
                                 max={candidate.available}
                                 onChange={(value) => setStackQty(candidate, value)}
-                                label={`Sell quantity for ${candidate.name}`}
+                                label={`Sell quantity for ${displayName}`}
                                 disabled={submitting}
                                 showSlider={candidate.available > 5}
                                 presets={[1, 5, 10].filter(

@@ -3,7 +3,7 @@ import { CheckCircle2 } from 'lucide-react'
 import type { AppliedSticker, StickerCraftResultResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { skuDisplayName } from '../../lib/skuDisplay'
 
 export function StickerSuccessView({
   result,
@@ -67,8 +67,11 @@ export function StickerSuccessView({
                   )}
                 >
                   <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
-                  <span className="mt-1 line-clamp-2 break-all">
-                    {item ? prettySkuName(item.sticker_sku) : 'Empty'}
+                  <span
+                    className="mt-1 line-clamp-2 break-all"
+                    title={item ? skuDisplayName(item.sticker_sku) : undefined}
+                  >
+                    {item ? skuDisplayName(item.sticker_sku) : 'Empty'}
                   </span>
                 </div>
               )

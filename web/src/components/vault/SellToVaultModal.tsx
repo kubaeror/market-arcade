@@ -12,6 +12,7 @@ import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildBuybackItems,
@@ -242,6 +243,9 @@ export function SellToVaultModal({
   }
 
   const primaryCandidate = selectedLines[0]?.candidate ?? null
+  const primaryName = primaryCandidate
+    ? itemDisplayName({ name: primaryCandidate.name, sku: primaryCandidate.sku })
+    : null
   const watchedSkus = useMemo(() => new Set(watchlist.data?.items ?? []), [watchlist.data?.items])
   const primaryWatched = primaryCandidate ? watchedSkus.has(primaryCandidate.sku) : false
 
@@ -256,8 +260,8 @@ export function SellToVaultModal({
         onSuccess: () =>
           toast.success(
             next
-              ? `You'll be alerted when VAULT730 buys ${primaryCandidate.name} again.`
-              : `Removed ${primaryCandidate.name} from your watchlist.`,
+              ? `You'll be alerted when VAULT730 buys ${primaryName} again.`
+              : `Removed ${primaryName} from your watchlist.`,
             'Watchlist',
           ),
         onError: (error) => toast.error(errorMessage(error), 'Watchlist update failed'),

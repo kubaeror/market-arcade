@@ -4,27 +4,13 @@ import { ArrowRight, RefreshCw, Sparkles } from 'lucide-react'
 import type { TradeUpResultResponse } from '../../api/types'
 import { editionLabel, rarityColor, rarityLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatUsd, formatWorldTime } from '../../lib/format'
+import { instanceDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { formatNormalizedFloatPercent } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/buttonClasses'
 import { Modal } from '../ui/Modal'
 import { RarityBar } from '../ui/RarityBar'
-
-function forgeName(result: TradeUpResultResponse): string {
-  const base = result.output_base_id
-    .replace(/^skin-/, '')
-    .replace(/[-_]+/g, ' ')
-    .split(' ')
-    .filter(Boolean)
-    .map((word) => {
-      if (/^ak\d*$/i.test(word)) return word.toUpperCase()
-      if (/^\d+$/.test(word)) return word
-      return word.charAt(0).toUpperCase() + word.slice(1)
-    })
-    .join(' ')
-  return base || result.output_sku
-}
 
 /** Result reveal modal shown after a server-signed Trade-Up contract. */
 export function TradeUpRevealModal({
@@ -40,7 +26,7 @@ export function TradeUpRevealModal({
     return null
   }
   const color = rarityColor(result.output_rarity)
-  const name = forgeName(result)
+  const name = skuDisplayName(result.output_sku)
   const variant = [
     wearLabel(result.wear),
     editionLabel(result.edition),
@@ -88,8 +74,9 @@ export function TradeUpRevealModal({
                 {formatFloatMicro(result.float_micro)}
               </span>
             </div>
-            <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-text">{name}</h3>
-            <p className="num mt-1 max-w-full truncate text-[11px] text-text3">{result.output_sku}</p>
+            <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-text" title={result.output_sku}>
+              {name}
+            </h3>
             <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
               <RarityPill label={rarityLabel(result.output_rarity)} color={color} />
               {variant && <span className="text-xs text-text2">{variant}</span>}
@@ -136,7 +123,9 @@ export function TradeUpRevealModal({
           </div>
           <div className="col-span-2">
             <p className="text-[10px] tracking-wide text-text3 uppercase">Output instance</p>
-            <p className="num mt-0.5 truncate text-text2">{result.output_instance_id}</p>
+            <p className="num mt-0.5 truncate text-text2" title={result.output_instance_id}>
+              {instanceDisplayName(result.output_instance_id)}
+            </p>
           </div>
         </div>
 

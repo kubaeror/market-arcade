@@ -9,6 +9,7 @@ import type {
 } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { FURNITURE_SLOTS, type OfficeSlotRef } from '../../lib/office'
 import { Badge } from '../ui/Badge'
 import { SearchInput } from '../ui/SearchInput'
@@ -348,6 +349,7 @@ export function OfficeSidebar({
                 <ul className="max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
                   {filteredInventory.map((item) => {
                     const active = layout.display.some((slot) => slot?.id === (item.instance_id ?? item.stack_id ?? item.id))
+                    const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku, base_id: item.base_id })
                     return (
                       <li key={`${item.kind}:${item.id}`}>
                         <button
@@ -363,12 +365,12 @@ export function OfficeSidebar({
                         >
                           <ItemImage
                             image={item.image}
-                            alt={item.name}
+                            alt={displayName}
                             className="size-9 shrink-0 rounded-lg border border-line/70 bg-bg/50"
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-display text-[11px] font-semibold text-text">
-                              {item.name}
+                            <p className="truncate font-display text-[11px] font-semibold text-text" title={displayName}>
+                              {displayName}
                               {item.qty > 1 ? ` ×${item.qty}` : ''}
                             </p>
                             <p className="truncate text-[10px] text-text3">

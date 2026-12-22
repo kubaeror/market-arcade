@@ -141,7 +141,9 @@ export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) 
 
       <div className="flex shrink-0 items-center gap-3 text-[11px] text-text3">
         <span className="hidden items-center gap-1 sm:inline-flex">
-          Breadth <span className="num text-text2">{(index.breadth_bps / 100).toFixed(0)}%</span>
+          Breadth <span className="num text-text2">
+            {formatPercentBps(index.breadth_bps, { signed: false, decimals: 0 })}
+          </span>
         </span>
         <Link to="/news" className="inline-flex items-center gap-1 text-lavender-dim hover:underline">
           Newsroom <ArrowRight className="size-3" aria-hidden />

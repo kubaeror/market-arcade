@@ -4,7 +4,7 @@ import { ExternalLink, Store } from 'lucide-react'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export interface MarketLinkEntry {
   sku: string
@@ -32,7 +32,7 @@ export function BulkMarketLinksModal({
   const unique = new Map<string, string>()
   for (const entry of entries) {
     if (!unique.has(entry.sku)) {
-      unique.set(entry.sku, entry.name ?? prettySkuName(entry.sku))
+      unique.set(entry.sku, itemDisplayName({ name: entry.name, sku: entry.sku }))
     }
   }
   const items = [...unique.entries()]
@@ -68,7 +68,12 @@ export function BulkMarketLinksModal({
               className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-3 py-2"
             >
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-text">{name}</p>
+                <p
+                  className="truncate text-xs font-semibold text-text"
+                  title={`${name} · ${sku}`}
+                >
+                  {name}
+                </p>
                 <p className="num truncate text-[10px] text-text3">{sku}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">

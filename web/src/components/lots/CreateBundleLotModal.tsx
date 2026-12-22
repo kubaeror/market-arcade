@@ -9,6 +9,7 @@ import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, parseUsdToCents } from '../../lib/format'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
   clearSelection,
@@ -30,10 +31,16 @@ function selectionItems(selection: ItemSelection, items: InventoryItem[]): Array
   const byStack = new Map(items.filter((i) => i.kind === 'stack').map((i) => [i.sku, i]))
   const rows: Array<{ label: string; qty: number }> = []
   for (const id of selection.instances) {
-    rows.push({ label: byInstance.get(id)?.name ?? `Instance ${id}`, qty: 1 })
+    const instance = byInstance.get(id)
+    rows.push({
+      label: instance
+        ? itemDisplayName({ name: instance.name, base_name: instance.base_name, sku: instance.sku, base_id: instance.base_id })
+        : instanceDisplayName(id),
+      qty: 1,
+    })
   }
   for (const line of selection.stacks) {
-    rows.push({ label: byStack.get(line.sku)?.name ?? line.sku, qty: line.qty })
+    rows.push({ label: itemDisplayName({ name: byStack.get(line.sku)?.name, sku: line.sku }), qty: line.qty })
   }
   return rows
 }

@@ -21,6 +21,7 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { dealSectionsFromSources, vaultFallbackSlides } from '../../lib/storefrontData'
 import {
   activeVaultFilterCount,
@@ -164,7 +165,7 @@ export function VaultPage() {
       sku: item.sku,
       qty: 1,
       unitPriceCents: item.sale_cents,
-      name: item.name,
+      name: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
       image: item.image,
       rarityColor: item.rarity_color,
       variantLine: variantLineFor(item),
@@ -391,7 +392,7 @@ export function VaultPage() {
                     to={`/vault/${encodeURIComponent(saleItems[0].sku)}`}
                     className="text-lavender-dim hover:underline"
                   >
-                    {saleItems[0].name} at {formatUsd(saleItems[0].sale_cents)}
+                    {itemDisplayName({ name: saleItems[0].name, base_name: saleItems[0].base_name, sku: saleItems[0].sku })} at {formatUsd(saleItems[0].sale_cents)}
                   </Link>
                 </>
               )}

@@ -16,6 +16,7 @@ import { Modal } from '../ui/Modal'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export interface MoveSourceItem extends MoveSource {
   sku: string
@@ -230,8 +231,11 @@ export function MoveToLockerModal({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-text">
-                        {source.name ?? source.sku}
+                      <p
+                        className="truncate text-xs font-semibold text-text"
+                        title={`${itemDisplayName({ name: source.name, sku: source.sku })} · ${source.sku}`}
+                      >
+                        {itemDisplayName({ name: source.name, sku: source.sku })}
                       </p>
                       <p className="mt-0.5 truncate text-[10px] text-text3">
                         {source.variantLine ? `${source.variantLine} · ` : ''}
@@ -250,7 +254,7 @@ export function MoveToLockerModal({
                           onChange={(value) =>
                             setStackQtys((current) => ({ ...current, [source.id]: value }))
                           }
-                          label={`Move quantity for ${source.name ?? source.sku}`}
+                          label={`Move quantity for ${itemDisplayName({ name: source.name, sku: source.sku })}`}
                           disabled={submitting}
                           showSlider={source.availableQty > 5}
                           presets={[1, 5, 10].filter(

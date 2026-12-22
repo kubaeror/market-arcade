@@ -5,7 +5,8 @@ import { ArrowRight, Newspaper, PlayCircle, Sparkles } from 'lucide-react'
 import { useNewsDetail, useMarkNewsRead } from '../../hooks/newsQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { formatPercentBps, formatUsd, formatWorldTime } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   credibilityLabel,
   credibilityTone,
@@ -72,7 +73,7 @@ export function NewsArticleModal({
               <Badge tone={credibilityTone(article.credibility)}>
                 Rumour · {credibilityLabel(article.credibility)}
                 {article.credibility_bps != null
-                  ? ` ${(article.credibility_bps / 100).toFixed(0)}%`
+                  ? ` ${formatPercentBps(article.credibility_bps, { signed: false, decimals: 0 })}`
                   : ''}
               </Badge>
             )}
@@ -170,12 +171,13 @@ export function NewsArticleModal({
           {relatedSkus.length > 0 && (
             <section aria-label="Related items" className="rounded-card border border-line bg-bg/40 p-3">
               <p className="micro-label mb-2 flex items-center gap-1.5 text-text3">
-                <Newspaper className="size-3.5" aria-hidden /> Related SKUs
+                <Newspaper className="size-3.5" aria-hidden /> Related items
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {relatedSkus.map((sku) => {
                   const detail = lookup.get(sku)
                   const spark = detail?.sparkline ?? []
+                  const displayName = itemDisplayName({ name: detail?.name, sku })
                   return (
                     <div
                       key={sku}
@@ -183,15 +185,16 @@ export function NewsArticleModal({
                     >
                       <ItemImage
                         image={detail?.image}
-                        alt={detail?.name ?? sku}
+                        alt={displayName}
                         className="size-11 shrink-0 rounded-lg border border-line/60 bg-bg/50"
                       />
                       <div className="min-w-0 flex-1">
                         <Link
                           to={`/market/${encodeURIComponent(sku)}`}
                           className="block truncate font-display text-[11px] font-semibold text-text hover:text-lavender-dim"
+                          title={`${displayName} · ${sku}`}
                         >
-                          {detail?.name ?? sku}
+                          {displayName}
                         </Link>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
                           {detail && (
@@ -204,8 +207,7 @@ export function NewsArticleModal({
                                     detail.change_24h_bps >= 0 ? 'text-profit' : 'text-loss',
                                   )}
                                 >
-                                  {detail.change_24h_bps >= 0 ? '+' : ''}
-                                  {(detail.change_24h_bps / 100).toFixed(2)}%
+                                  {formatPercentBps(detail.change_24h_bps)}
                                 </span>
                               )}
                             </>
@@ -216,7 +218,7 @@ export function NewsArticleModal({
                               width={56}
                               height={18}
                               className="h-4 w-14"
-                              ariaLabel={`${detail?.name ?? sku} price trend`}
+                              ariaLabel={`${displayName} price trend`}
                             />
                           )}
                         </div>
@@ -244,18 +246,20 @@ export function NewsArticleModal({
               <div className="flex flex-wrap gap-2">
                 {featuredSkus.map((sku) => {
                   const detail = lookup.get(sku)
+                  const displayName = itemDisplayName({ name: detail?.name, sku })
                   return (
                     <Link
                       key={sku}
                       to={`/market/${encodeURIComponent(sku)}`}
                       className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 text-[11px] text-text2 hover:border-lavender/40 hover:text-lavender"
+                      title={`${displayName} · ${sku}`}
                     >
                       <ItemImage
                         image={detail?.image}
-                        alt={detail?.name ?? sku}
+                        alt={displayName}
                         className="size-5 rounded-full"
                       />
-                      {detail?.name ?? sku}
+                      {displayName}
                       <ArrowRight className="size-3" aria-hidden />
                     </Link>
                   )

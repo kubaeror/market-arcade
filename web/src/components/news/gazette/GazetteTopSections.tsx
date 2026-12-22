@@ -16,6 +16,7 @@ import { newsCategoryLabel, newsCategoryTone, VENUE_LABEL, VENUE_TONE } from '..
 import { Badge } from '../../ui/Badge'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
 import { EmptyNote, SectionTitle } from './gazetteParts'
+import { itemDisplayName } from '../../../lib/skuDisplay'
 
 export function GazetteTopSections({
   issue,
@@ -106,8 +107,9 @@ export function GazetteTopSections({
                       <Link
                         to={`/market/${encodeURIComponent(row.sku)}`}
                         className="block max-w-[160px] truncate text-[11px] font-medium text-text hover:text-lavender-dim"
+                        title={itemDisplayName({ name: row.item_name, sku: row.sku })}
                       >
-                        {row.item_name || row.sku}
+                        {itemDisplayName({ name: row.item_name, sku: row.sku })}
                       </Link>
                       <span className="num block text-[9px] text-text3">{formatWorldTime(row.world_time_ms)}</span>
                     </TD>
@@ -148,7 +150,12 @@ export function GazetteTopSections({
                 {issue.top_flips.slice(0, 10).map((row, index_) => (
                   <TR key={`${row.handle}-${row.sku}-${index_}`}>
                     <TD className="num text-[11px] text-text2">{row.handle}</TD>
-                    <TD className="max-w-[160px] truncate text-[11px]">{row.item_name || row.sku}</TD>
+                    <TD
+                      className="max-w-[160px] truncate text-[11px]"
+                      title={itemDisplayName({ name: row.item_name, sku: row.sku })}
+                    >
+                      {itemDisplayName({ name: row.item_name, sku: row.sku })}
+                    </TD>
                     <TD className="num text-right">{formatQty(row.qty)}</TD>
                     <TD className="num text-right">{formatUsd(row.buy_price_cents)}</TD>
                     <TD className="num text-right">{formatUsd(row.sell_price_cents)}</TD>

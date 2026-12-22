@@ -3,7 +3,7 @@ import { Handshake } from 'lucide-react'
 import type { InventoryItem, QuietIndication } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { quietPctLabel } from '../../lib/quiet'
-import { prettySkuName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import type { ItemSelection } from '../../lib/items'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -43,12 +43,18 @@ export function QuietGivePanel({
   give: ItemSelection
   onGiveChange: (selection: ItemSelection) => void
 }) {
+  const indicationName = indication
+    ? itemDisplayName({
+        name: indicationInventory.find((item) => item.sku === indication.sku)?.name,
+        sku: indication.sku,
+      })
+    : null
   return (
     <Panel
       title="You give"
       subtitle={
         indication?.side === 'bid'
-          ? `Indication requires ${indicationQty} unit${indicationQty === 1 ? '' : 's'} of ${prettySkuName(indication.sku)}`
+          ? `Indication requires ${indicationQty} unit${indicationQty === 1 ? '' : 's'} of ${indicationName}`
           : 'Items from your unlocked inventory'
       }
       icon={<Handshake className="size-4" />}
@@ -68,8 +74,11 @@ export function QuietGivePanel({
                 <p className="micro-label text-lavender/80">
                   {indication.side === 'bid' ? 'Quiet bid' : 'Quiet ask'} · {indication.label}
                 </p>
-                <p className="mt-0.5 font-display text-sm font-semibold text-text">
-                  {prettySkuName(indication.sku)}
+                <p
+                  className="mt-0.5 font-display text-sm font-semibold text-text"
+                  title={indicationName ?? undefined}
+                >
+                  {indicationName}
                 </p>
                 <p className="mt-0.5 text-[11px] text-text3">
                   {indication.side === 'bid'
@@ -134,7 +143,7 @@ export function QuietGivePanel({
               }
               emptyDescription={
                 mode === 'indication'
-                  ? `You need unlocked units of ${indication ? prettySkuName(indication.sku) : 'the indicated SKU'} to fulfill this bid.`
+                  ? `You need unlocked units of ${indicationName ?? 'the indicated item'} to fulfill this bid.`
                   : 'Locked, listed or escrowed items cannot be traded quietly.'
               }
               heightClass="max-h-[360px]"

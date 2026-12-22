@@ -3,6 +3,7 @@ import { AlertTriangle, Trash2 } from 'lucide-react'
 
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import type { CartPreviewMatch, VaultCartLine } from '../../lib/vaultCart'
 import { Badge } from '../ui/Badge'
 import { IconButton } from '../ui/IconButton'
@@ -25,6 +26,7 @@ export function VaultCartLineRow({
   onRemove: () => void
   onUpdateQty: (qty: number) => void
 }) {
+  const displayName = itemDisplayName({ name: line.name, sku: line.sku })
   const previewLine = match?.line
   const changed = match?.change
   const available = previewLine?.available ?? line.stockLimit ?? line.qty
@@ -51,7 +53,7 @@ export function VaultCartLineRow({
             background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, #16141d 72%)`,
           }}
         >
-          <ItemImage image={line.image} alt={line.name} className="size-full p-1" />
+          <ItemImage image={line.image} alt={displayName} className="size-full p-1" />
         </Link>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
@@ -60,18 +62,18 @@ export function VaultCartLineRow({
                 to={`/vault/${encodeURIComponent(line.sku)}`}
                 onClick={onClose}
                 className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender"
-                title={line.name}
+                title={displayName}
               >
-                {line.name}
+                {displayName}
               </Link>
               <p className="mt-0.5 truncate text-[10px] text-text3">
                 {line.kind === 'instance'
-                  ? `${line.variantLine || 'Unique instance'} · instance ${line.instanceId?.slice(-6) ?? ''}`
+                  ? `${line.variantLine || 'Unique instance'} · ${instanceDisplayName(line.instanceId)}`
                   : line.variantLine || 'Stackable'}
               </p>
             </div>
             <IconButton
-              label={`Remove ${line.name} from cart`}
+              label={`Remove ${displayName} from cart`}
               size="sm"
               tone="ghost"
               disabled={submitting}
@@ -89,7 +91,7 @@ export function VaultCartLineRow({
                   min={1}
                   max={Math.max(1, available)}
                   onChange={onUpdateQty}
-                  label={`Quantity for ${line.name}`}
+                  label={`Quantity for ${displayName}`}
                   disabled={submitting}
                   quickMax={false}
                 />

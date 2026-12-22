@@ -7,6 +7,7 @@ import { queryKeys } from '../../api/queryKeys'
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatPercentBps, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import type { TradeCardData } from '../../lib/trade'
 import { ItemImage } from '../ui/ItemImage'
 import { Modal } from '../ui/Modal'
@@ -86,7 +87,7 @@ function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
               {sticker ? (
                 <ItemImage
                   image={sticker.image}
-                  alt={sticker.name}
+                  alt={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
                   className="size-full"
                 />
               ) : (
@@ -96,8 +97,11 @@ function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
             <div className="min-w-0 flex-1">
               {sticker ? (
                 <>
-                  <p className="truncate text-[11px] font-medium text-text" title={sticker.name}>
-                    {sticker.name}
+                  <p
+                    className="truncate text-[11px] font-medium text-text"
+                    title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
+                  >
+                    {itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
                   </p>
                   <p className="num text-[10px] text-text3">
                     Slot {slot + 1}
@@ -188,6 +192,7 @@ export function TradeInspectModal({
   if (!item) {
     return null
   }
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const wearLabel = item.wear ? `${item.wear.toUpperCase()}${item.wear_name ? ` · ${item.wear_name}` : ''}` : null
   const editionLabel =
     item.edition && item.edition !== 'normal' ? humanizeKey(item.edition) : item.edition
@@ -199,7 +204,7 @@ export function TradeInspectModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={item.name}
+      title={displayName}
       description={[item.rarity_name ?? item.rarity ?? '', item.collection_name, item.category_name]
         .filter(Boolean)
         .join(' · ')}
@@ -241,7 +246,7 @@ export function TradeInspectModal({
           >
             <ItemImage
               image={item.image}
-              alt={item.name}
+              alt={displayName}
               className="size-full p-5"
               glowColor={item.rarity_color}
               eager
@@ -358,7 +363,7 @@ export function TradeInspectModal({
                   height={64}
                   className="h-16 w-full"
                   positive={(candlesQuery.data?.fvm_cents ?? closes[closes.length - 1]) >= closes[0]}
-                  ariaLabel={`Mini price history for ${item.name} with ${closes.length} hourly candles`}
+                  ariaLabel={`Mini price history for ${displayName} with ${closes.length} hourly candles`}
                 />
                 <p className="num mt-1 text-[10px] text-text3">
                   Last close {formatUsd(closes[closes.length - 1])}

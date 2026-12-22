@@ -4,6 +4,7 @@ import { ArrowRight, BookOpen, CalendarClock, Newspaper, Sparkles } from 'lucide
 import { useGazetteIssue, useGazetteList } from '../../hooks/newsQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { formatWorldTime } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { GazetteReader } from './GazetteReader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -179,15 +180,16 @@ export function GazetteTab({
                 <div className="mt-2.5 flex items-center gap-1.5">
                   {issue.featured_items.slice(0, 4).map((sku) => {
                     const detail = lookup.get(sku)
+                    const displayName = itemDisplayName({ name: detail?.name, sku })
                     return (
                       <span
                         key={sku}
                         className="flex size-8 items-center justify-center rounded-lg border border-line bg-bg/60"
-                        title={detail?.name ?? sku}
+                        title={`${displayName} · ${sku}`}
                       >
                         <ItemImage
                           image={detail?.image}
-                          alt={detail?.name ?? sku}
+                          alt={displayName}
                           className="size-6"
                         />
                       </span>

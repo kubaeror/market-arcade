@@ -6,6 +6,7 @@ import type {
   StickerPreview,
   VaultItemSummary,
 } from '../api/types'
+import { itemDisplayName } from './skuDisplay'
 import type { TradeCardData } from './trade'
 
 export interface SkinCardData {
@@ -45,6 +46,7 @@ export interface SkinCardData {
 export function asSkinCardData(item: TradeCardData): SkinCardData {
   return {
     ...item,
+    name: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
     stickers: item.stickers ?? [],
     sticker_count: item.sticker_count ?? (item.stickers?.length ?? 0),
     promo_purchase: false,
@@ -60,7 +62,7 @@ export function cardFromMarketItem(item: MarketItemSummary): SkinCardData {
     instance_id: null,
     sku: item.sku,
     qty: 1,
-    name: item.name,
+    name: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
     base_name: item.base_name,
     image: item.image,
     rarity: item.rarity,
@@ -96,7 +98,7 @@ export function cardFromVaultItem(item: VaultItemSummary): SkinCardData {
     instance_id: null,
     sku: item.sku,
     qty: 1,
-    name: item.name,
+    name: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
     base_name: item.base_name,
     image: item.image,
     rarity: item.rarity,
@@ -142,7 +144,7 @@ export function cardFromInventoryEntry(
     instance_id: item.instance_id,
     sku: item.sku,
     qty: options.qty ?? item.qty,
-    name: item.name,
+    name: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
     base_name: item.base_name,
     image: item.image,
     rarity: item.rarity,

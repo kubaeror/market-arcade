@@ -8,6 +8,7 @@ import type {
 } from '../../api/types'
 import type { OfficeSlotRef } from '../../lib/office'
 import { cn } from '../../lib/cn'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { ItemImage } from '../ui/ItemImage'
 import {
   decorIcon,
@@ -89,9 +90,12 @@ export function OfficeCabinet({
       <CabinetSection title="Showcase" count={showcaseSlots.length}>
         {showcaseSlots.map((item, index) => {
           const resolved = displayBySlot.get(index)
+          const resolvedName = resolved
+            ? itemDisplayName({ name: resolved.name, sku: resolved.sku })
+            : null
           const ref: OfficeSlotRef = { kind: 'display', index }
           const label = resolved
-            ? `Display slot ${index + 1}: ${resolved.name}${resolved.stickers > 0 ? ` with ${resolved.stickers} stickers` : ''}`
+            ? `Display slot ${index + 1}: ${resolvedName}${resolved.stickers > 0 ? ` with ${resolved.stickers} stickers` : ''}`
             : `Display slot ${index + 1}: empty`
           const image = resolved ? resolveDisplayImage?.(resolved) : undefined
           const selected = slotMatches(selectedSlot, ref)
@@ -114,13 +118,13 @@ export function OfficeCabinet({
                 image ? (
                   <ItemImage
                     image={image}
-                    alt={resolved.name}
+                    alt={resolvedName ?? ''}
                     className="size-full p-0.5"
                     imgClassName="max-h-full max-w-full"
                   />
                 ) : (
                   <span className="px-0.5 text-center text-[7px] leading-tight font-semibold text-white/80 sm:text-[8px]">
-                    {resolved.name.slice(0, 18)}
+                    {resolvedName?.slice(0, 18) ?? ''}
                   </span>
                 )
               ) : (
@@ -131,7 +135,7 @@ export function OfficeCabinet({
                   +{resolved.stickers}
                 </span>
               )}
-              {resolved && item && <span className="sr-only">{resolved.sku}</span>}
+              {resolved && item && <span className="sr-only">{resolvedName}</span>}
             </div>
           )
         })}

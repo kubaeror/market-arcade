@@ -29,6 +29,7 @@ import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 import { ChangeBadge } from '../ui/Usd'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export function ScreenerResults({
   newScreenAlerts,
@@ -228,7 +229,9 @@ export function ScreenerResults({
                           </TR>
                         </THead>
                         <TBody>
-                          {pageRows.map((row) => (
+                          {pageRows.map((row) => {
+                            const displayName = itemDisplayName({ name: row.name, sku: row.sku })
+                            return (
                             <TR
                               key={row.sku}
                               className={cn(selectedSet.has(row.sku) && 'bg-lavender-dim/[0.045]')}
@@ -238,7 +241,7 @@ export function ScreenerResults({
                                   type="checkbox"
                                   checked={selectedSet.has(row.sku)}
                                   onChange={() => onToggleRow(row.sku)}
-                                  aria-label={`Select ${row.name}`}
+                                  aria-label={`Select ${displayName}`}
                                   className="size-3.5 accent-lavender-dim"
                                 />
                               </TD>
@@ -246,12 +249,15 @@ export function ScreenerResults({
                                 <div className="flex items-center gap-2.5">
                                   <ItemImage
                                     image={row.image}
-                                    alt={row.name}
+                                    alt={displayName}
                                     className="size-9 shrink-0 rounded-lg border border-line/60 bg-bg/50"
                                   />
                                   <div className="min-w-0">
-                                    <p className="max-w-[220px] truncate text-xs font-medium text-text" title={row.name}>
-                                      {row.name}
+                                    <p
+                                      className="max-w-[220px] truncate text-xs font-medium text-text"
+                                      title={`${displayName} · ${row.sku}`}
+                                    >
+                                      {displayName}
                                     </p>
                                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
                                       <span
@@ -265,7 +271,10 @@ export function ScreenerResults({
                                       </span>
                                       <span>{row.category_name}</span>
                                     </div>
-                                    <span className="num block max-w-[200px] truncate text-[9px] text-text3">
+                                    <span
+                                      className="num block max-w-[200px] truncate text-[9px] text-text3"
+                                      title={row.sku}
+                                    >
                                       {row.sku}
                                     </span>
                                   </div>
@@ -282,7 +291,8 @@ export function ScreenerResults({
                                 </TD>
                               ))}
                             </TR>
-                          ))}
+                            )
+                          })}
                         </TBody>
                       </Table>
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
@@ -405,18 +415,20 @@ function ScreenerCell({ column, row }: { column: ScreenerColumnId; row: Screener
       )
     case 'consensus_bullish':
       return row.consensus_bullish_bps != null ? (
-        <span className="text-profit">{(row.consensus_bullish_bps / 100).toFixed(0)}%</span>
+        <span className="text-profit">
+          {formatPercentBps(row.consensus_bullish_bps, { signed: false, decimals: 0 })}
+        </span>
       ) : (
         <span className="text-text3">—</span>
       )
     case 'consensus_confidence':
       return row.consensus_confidence_bps != null ? (
-        <span>{Math.round(row.consensus_confidence_bps / 100)}%</span>
+        <span>{formatPercentBps(row.consensus_confidence_bps, { signed: false, decimals: 0 })}</span>
       ) : (
         <span className="text-text3">—</span>
       )
     case 'confidence':
-      return <span>{Math.round(row.confidence_bps / 100)}%</span>
+      return <span>{formatPercentBps(row.confidence_bps, { signed: false, decimals: 0 })}</span>
     default:
       return null
   }

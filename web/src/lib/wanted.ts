@@ -3,7 +3,7 @@
 import type { WantedAdView, WantedCriteria } from '../api/types'
 import { editionLabel, wearLabel } from './catalogFacets'
 import { formatFloatMicro } from './format'
-import { prettySkuName } from './skuDisplay'
+import { skuDisplayName } from './skuDisplay'
 
 const FEATURE_CHIPS: Array<keyof WantedCriteria> = [
   'certified_only',
@@ -15,9 +15,9 @@ const FEATURE_CHIPS: Array<keyof WantedCriteria> = [
 export function formatWantedCriteria(criteria: WantedCriteria): string[] {
   const chips: string[] = []
   if (criteria.sku) {
-    chips.push(`SKU: ${prettySkuName(criteria.sku)}`)
+    chips.push(`SKU: ${skuDisplayName(criteria.sku)}`)
   } else if (criteria.base_id) {
-    chips.push(`Base: ${prettySkuName(criteria.base_id)}`)
+    chips.push(`Base: ${skuDisplayName(criteria.base_id)}`)
   }
   if (criteria.wear) {
     chips.push(`Wear: ${wearLabel(criteria.wear) ?? criteria.wear}`)
@@ -37,7 +37,7 @@ export function formatWantedCriteria(criteria: WantedCriteria): string[] {
     chips.push(`≥ ${criteria.min_stickers} sticker${criteria.min_stickers === 1 ? '' : 's'}`)
   }
   if (criteria.required_sticker_sku) {
-    chips.push(`Sticker: ${prettySkuName(criteria.required_sticker_sku)}`)
+    chips.push(`Sticker: ${skuDisplayName(criteria.required_sticker_sku)}`)
   }
   for (const key of FEATURE_CHIPS) {
     if (criteria[key]) {

@@ -11,6 +11,7 @@ import { Badge } from '../ui/Badge'
 import { ProgressBar } from '../ui/ProgressBar'
 import { TD, TR } from '../ui/Table'
 import { ChangeBadge } from '../ui/Usd'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export function ConsensusRow({
   row,
@@ -22,15 +23,16 @@ export function ConsensusRow({
   isFocus: boolean
 }) {
   const demand = detail?.demand
+  const displayName = itemDisplayName({ name: detail?.name, base_name: detail?.base_name, sku: row.sku })
   return (
     <TR className={cn(isFocus && 'bg-lavender-dim/[0.04]')}>
       <TD>
         <Link
           to={`/market/${encodeURIComponent(row.sku)}`}
           className="block max-w-[210px] truncate text-xs font-medium text-text hover:text-lavender-dim"
-          title={row.sku}
+          title={`${displayName} · ${row.sku}`}
         >
-          {detail?.name ?? row.sku}
+          {displayName}
         </Link>
         <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] text-text3">
           <span className="num">{row.sku}</span>
@@ -53,15 +55,17 @@ export function ConsensusRow({
         <ChangeBadge bps={row.expected_change_bps} />
       </TD>
       <TD className="text-right">
-        <span className="num text-[11px] text-profit">{(row.bullish_bps / 100).toFixed(0)}%</span>
+        <span className="num text-[11px] text-profit">
+          {formatPercentBps(row.bullish_bps, { signed: false, decimals: 0 })}
+        </span>
         <span className="num ml-1 text-[10px] text-text3">
-          / {(row.bearish_bps / 100).toFixed(0)}%
+          / {formatPercentBps(row.bearish_bps, { signed: false, decimals: 0 })}
         </span>
       </TD>
       <TD className="text-right">
         <div className="ml-auto flex w-20 flex-col items-end gap-0.5">
           <span className="num text-[11px] text-text2">
-            {(row.confidence_bps / 100).toFixed(0)}%
+            {formatPercentBps(row.confidence_bps, { signed: false, decimals: 0 })}
           </span>
           <ProgressBar
             value={row.confidence_bps}

@@ -1,9 +1,10 @@
 import { AlertTriangle, Sparkles } from 'lucide-react'
 
 import type { StickerCraftPreviewResponse } from '../../api/types'
-import { formatPercentBps, formatUsd, humanizeKey } from '../../lib/format'
+import { formatPercentBps, formatUsd } from '../../lib/format'
 import { InlineError } from '../ui/States'
 import { SkeletonRows } from '../ui/Skeleton'
+import { skuDisplayName } from '../../lib/skuDisplay'
 
 /** Right-hand craft preview (basis, uplift, slot plan) and irreversibility warning. */
 export function StickerCraftSummary({
@@ -84,7 +85,7 @@ export function StickerCraftSummary({
                       key={`${plan.slot}-${plan.sticker_sku}`}
                       className="text-[11px] text-text2"
                     >
-                      Slot {plan.slot + 1}: {humanizeKey(plan.sticker_sku.replace(/[-_]/g, ' '))}
+                      Slot {plan.slot + 1}: {skuDisplayName(plan.sticker_sku)}
                     </p>
                   ))}
                 </dd>

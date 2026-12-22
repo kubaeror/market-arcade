@@ -14,6 +14,7 @@ import {
 } from '../../lib/format'
 import { editionLabel } from '../../lib/catalogFacets'
 import { cardFromMarketItem } from '../../lib/skinCard'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { tradeVariantLine } from '../../lib/trade'
 import { Badge, RarityPill } from '../ui/Badge'
 import { buttonClasses } from '../ui/buttonClasses'
@@ -54,6 +55,7 @@ export const MarketCard = memo(function MarketCard({
   const basket = useBasket()
   const toast = useToast()
   const data = cardFromMarketItem(item)
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const price = priceLabel(item)
   const detailPath = `/market/${encodeURIComponent(item.sku)}`
   const discountBps = item.discount_vs_reference_bps
@@ -70,10 +72,10 @@ export const MarketCard = memo(function MarketCard({
   const addToBasket = () => {
     const limitPrice = item.best_ask_cents ?? item.reference_price_cents
     basket.addItem(
-      { sku: item.sku, name: item.name, image: item.image, rarityColor: item.rarity_color },
+      { sku: item.sku, name: displayName, image: item.image, rarityColor: item.rarity_color },
       { kind: 'limit', side: 'buy', sku: item.sku, price_cents: limitPrice, qty: 1 },
     )
-    toast.success(`${item.name} added as a limit buy @ ${formatUsd(limitPrice)}.`, 'Added to basket')
+    toast.success(`${displayName} added as a limit buy @ ${formatUsd(limitPrice)}.`, 'Added to basket')
   }
 
   return (
@@ -106,6 +108,7 @@ export const MarketCard = memo(function MarketCard({
       cornerActions={
         <WatchlistButton
           sku={item.sku}
+          displayName={displayName}
           watched={watched}
           pending={watchPending}
           onToggle={onToggleWatch}
@@ -118,11 +121,11 @@ export const MarketCard = memo(function MarketCard({
             className={cn(buttonClasses('primary', 'sm'), 'h-8 min-w-0 flex-1 text-[11.5px]')}
           >
             {item.best_ask_cents != null ? `Buy · ${formatUsd(item.best_ask_cents)}` : 'View item'}
-            <span className="sr-only"> {item.name}</span>
+            <span className="sr-only"> {displayName}</span>
           </Link>
           <Tooltip content="Add limit buy to basket">
             <IconButton
-              label={`Add ${item.name} to basket`}
+              label={`Add ${displayName} to basket`}
               tone="default"
               className="size-8 border border-line bg-raised/70"
               onClick={addToBasket}
@@ -133,7 +136,7 @@ export const MarketCard = memo(function MarketCard({
           <Link
             to={detailPath}
             className="inline-flex size-8 items-center justify-center rounded-control border border-line bg-raised/70 text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
-            aria-label={`Open details and chart for ${item.name}`}
+            aria-label={`Open details and chart for ${displayName}`}
             title="Details, book & chart"
           >
             <Plus className="size-3.5" aria-hidden />
@@ -151,6 +154,7 @@ export const MarketListRow = memo(function MarketListRow({
   onToggleWatch,
 }: MarketCardProps) {
   const price = priceLabel(item)
+  const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const variantLine = [shortWear(item.wear), editionLabel(item.edition), item.category_name]
     .filter(Boolean)
     .join(' · ')
@@ -170,7 +174,7 @@ export const MarketListRow = memo(function MarketListRow({
       >
         <ItemImage
           image={item.image}
-          alt={item.name}
+          alt={displayName}
           className="size-full p-2"
           glowColor={item.rarity_color}
         />
@@ -178,8 +182,12 @@ export const MarketListRow = memo(function MarketListRow({
       </Link>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Link to={detailPath} className="text-sm font-semibold text-text hover:text-lavender">
-            {item.name}
+          <Link
+            to={detailPath}
+            className="text-sm font-semibold text-text hover:text-lavender"
+            title={displayName}
+          >
+            {displayName}
           </Link>
           <RarityPill label={item.rarity_name} color={item.rarity_color} />
           {item.provenance_eligible && <Badge tone="lavender">Pedigree</Badge>}
@@ -224,6 +232,7 @@ export const MarketListRow = memo(function MarketListRow({
         <div className="mt-1 flex items-center gap-1.5">
           <WatchlistButton
             sku={item.sku}
+            displayName={displayName}
             watched={watched}
             pending={watchPending}
             onToggle={onToggleWatch}

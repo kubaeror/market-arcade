@@ -21,6 +21,7 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { readJson, writeJson } from '../../lib/storage'
 import { ALL_PAGE_SHORTCUTS } from './nav'
 import { Skeleton } from '../ui/Skeleton'
@@ -112,7 +113,7 @@ export function CommandPalette({
         list.push({
           id: `recent_${entry.sku}`,
           section: 'Recent',
-          label: entry.label,
+          label: itemDisplayName({ name: entry.label, sku: entry.sku }),
           sublabel: 'Recently viewed item',
           to: `/market/${encodeURIComponent(entry.sku)}`,
           sku: entry.sku,
@@ -125,8 +126,8 @@ export function CommandPalette({
         list.push({
           id: `item_${item.sku}`,
           section: 'Items',
-          label: item.name,
-          sublabel: `${item.wear_name ?? item.category_name} · ask ${item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'} · ref ${formatUsd(item.reference_price_cents)}`,
+          label: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
+          sublabel: `${item.wear_name ?? item.category_name} · ${itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })} · ask ${item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'} · ref ${formatUsd(item.reference_price_cents)}`,
           to: `/market/${encodeURIComponent(item.sku)}`,
           image: `/images/${encodeURIComponent(item.image)}`,
           sku: item.sku,
