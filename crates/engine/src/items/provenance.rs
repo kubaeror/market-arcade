@@ -406,6 +406,46 @@ impl crate::world::World {
             .map(|(view, _)| view)
     }
 
+    /// Returns whether a read of `instance_id` would lazily activate
+    /// provenance (the one-time eligibility backfill). Read-only handlers can
+    /// use this to skip the mutating commit path when nothing would change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InstanceNotFound`] when the instance is unknown.
+    pub fn pedigree_needs_activation(&self, instance_id: &str) -> Result<bool, WorldError> {
+        let instance = self.inventory.instances.get(instance_id).ok_or_else(|| {
+            WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            }
+        })?;
+        Ok(self.sku_is_provenance_eligible(&instance.sku) && !instance.provenance.eligible)
+    }
+
+    /// Builds the public pedigree view without mutating world state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InstanceNotFound`] when the instance is unknown.
+    pub fn pedigree_view(&self, instance_id: &str) -> Result<PedigreeView, WorldError> {
+        let instance = self.inventory.instances.get(instance_id).ok_or_else(|| {
+            WorldError::InstanceNotFound {
+                instance_id: instance_id.to_string(),
+            }
+        })?;
+        let premium_bps = self.provenance_premium_bps(instance_id);
+        Ok(PedigreeView {
+            instance_id: instance.id.clone(),
+            sku: instance.sku.clone(),
+            eligible: instance.provenance.eligible,
+            activated_at_ms: instance.provenance.activated_at_ms,
+            certificate: instance.provenance.certificate.clone(),
+            featured: instance.provenance.featured,
+            premium_bps,
+            entries: instance.provenance.entries.clone(),
+        })
+    }
+
     /// Lazily activates eligible provenance and returns `(view, changed)`
     /// where `changed` is true only when this call performed the one-time
     /// activation/backfill. Read-only endpoints can persist when changed.
@@ -433,22 +473,7 @@ impl crate::world::World {
         if changed {
             self.revision = self.revision.saturating_add(1);
         }
-        let instance = self.inventory.instances.get(instance_id).ok_or_else(|| {
-            WorldError::InstanceNotFound {
-                instance_id: instance_id.to_string(),
-            }
-        })?;
-        let premium_bps = self.provenance_premium_bps(instance_id);
-        let view = PedigreeView {
-            instance_id: instance.id.clone(),
-            sku: instance.sku.clone(),
-            eligible: instance.provenance.eligible,
-            activated_at_ms: instance.provenance.activated_at_ms,
-            certificate: instance.provenance.certificate.clone(),
-            featured: instance.provenance.featured,
-            premium_bps,
-            entries: instance.provenance.entries.clone(),
-        };
+        let view = self.pedigree_view(instance_id)?;
         Ok((view, changed))
     }
 }

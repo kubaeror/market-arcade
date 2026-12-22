@@ -46,15 +46,15 @@ async fn watchlist_toggle(
     request: &WatchlistToggleRequest,
 ) -> Result<Json<WatchlistResponse>, ApiError> {
     let claims = mutation_claims(state, headers)?;
-    let (toggle, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let toggle = world
-            .set_profile_watchlist(&owner, &request.sku, request.watched)
-            .map_err(ApiError::from)?;
-        (toggle, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (toggle, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let toggle = world
+                .set_profile_watchlist(&owner, &request.sku, request.watched)
+                .map_err(ApiError::from)?;
+            Ok(toggle)
+        })
+        .await?;
     let world = state.world.lock().await;
     broadcast_market_revision(state, &world, "watchlist");
     Ok(Json(WatchlistResponse {

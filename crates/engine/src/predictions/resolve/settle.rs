@@ -211,7 +211,7 @@ impl World {
             stored.resolved_outcome = outcome;
             stored.resolved_at_ms = Some(now_ms);
             stored.resolution_detail.clone_from(&detail);
-            stored.total_payout_cents = total_payout;
+            stored.total_payout_cents = stored.total_payout_cents.saturating_add(total_payout);
             stored.last_price_cents = price_yes;
             stored.price_yes_cents = price_yes.clamp(1, 99);
             for (actor_id, position) in actor_entries {

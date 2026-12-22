@@ -385,15 +385,15 @@ pub(super) async fn toggle_trade_favorite(
     ApiJson(request): ApiJson<TradeFavoriteRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .set_trade_favorite(&owner, &request.sku, request.favorite)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .set_trade_favorite(&owner, &request.sku, request.favorite)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     let response = {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "trade_favorites");

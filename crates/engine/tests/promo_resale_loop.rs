@@ -326,6 +326,175 @@ fn promo_overhang_persists_and_cools_linearly() {
 }
 
 #[test]
+fn otc_negotiated_sell_band_preserves_cooling_headroom_within_cap() {
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 80);
+    world
+        .vault
+        .skus
+        .entry(sku.to_string())
+        .or_default()
+        .target_units_micro = 200_000_000;
+    let alice = world
+        .create_profile("Alice", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    {
+        let profile = world.profile_mut(&alice).expect("profile");
+        profile.balances.vault_cents = 50_000_000;
+        profile.balances.market_cents = 5_000_000;
+    }
+    unlock(&mut world, &alice, ContactId::MaraVoss, 3);
+    let promo = create_promo(&mut world, sku, 5_000, 60, 2);
+    let (cost, sale) = buy_stack(&mut world, &alice, sku, 40);
+    assert_eq!(cost, sale.saturating_mul(40));
+    advance_ticks_by(&mut world, 16);
+    let desk = world
+        .otc_desks(Some(&alice))
+        .into_iter()
+        .find(|desk| desk.desk == "liquidity")
+        .expect("liquidity desk");
+    let wallet = if desk.wallet == "market" {
+        Wallet::Market
+    } else {
+        Wallet::Vault
+    };
+    world.credit_venue_wallet(
+        &desk.actor_id,
+        wallet,
+        100_000_000,
+        engine::ledger::LedgerKind::ExternalFlow,
+        None,
+        "test desk funding",
+        world.world_time_ms,
+    );
+    let min_qty = u64::try_from(
+        desk.min_ticket_cents
+            .saturating_add(sale.saturating_sub(1))
+            .saturating_div(sale.max(1))
+            .max(1),
+    )
+    .unwrap_or(1);
+    let request = OtcQuoteRequest {
+        desk: "liquidity".to_string(),
+        side: "sell".to_string(),
+        sku: sku.to_string(),
+        qty: min_qty,
+        unit_price_cents: None,
+    };
+    let window = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+    assert!(window > 0);
+    world.world_time_ms = promo.end_at_ms.saturating_add(window / 2);
+    assert!(
+        world
+            .vault_active_promo_at(sku, world.world_time_ms)
+            .is_none(),
+        "promo must be expired at the cooling midpoint"
+    );
+    let mut uncapped = world.clone();
+    uncapped.vault.promos.clear();
+    uncapped.vault.promo_overhangs.clear();
+    let normal = uncapped
+        .quote_otc(&alice, &request)
+        .expect("normal otc quote");
+    assert!(
+        normal.quote_price_cents > sale,
+        "test expects normal desk bid above promo sale"
+    );
+
+    let quote = world
+        .quote_otc(&alice, &request)
+        .expect("cooling otc quote");
+    let expected_quote = world
+        .promo_aware_max_buy_price(sku, normal.quote_price_cents)
+        .max(1);
+    let expected_max = world
+        .promo_aware_max_buy_price(sku, normal.max_unit_price_cents)
+        .max(expected_quote);
+    assert_eq!(quote.quote_price_cents, expected_quote);
+    assert_eq!(quote.max_unit_price_cents, expected_max);
+    assert!(
+        quote.max_unit_price_cents > quote.quote_price_cents,
+        "cooling must preserve partial +5% negotiated headroom: max {} quote {}",
+        quote.max_unit_price_cents,
+        quote.quote_price_cents
+    );
+    assert!(
+        quote.max_unit_price_cents < normal.max_unit_price_cents,
+        "cooling cap {} must stay below normal negotiated band {}",
+        quote.max_unit_price_cents,
+        normal.max_unit_price_cents
+    );
+
+    let negotiated = world
+        .quote_otc(
+            &alice,
+            &OtcQuoteRequest {
+                unit_price_cents: Some(quote.max_unit_price_cents),
+                ..request.clone()
+            },
+        )
+        .expect("negotiated cooling quote");
+    assert!(
+        negotiated.executable,
+        "negotiated cooling top-of-band must execute: {:?}",
+        negotiated.reason
+    );
+    let balance_before = match wallet {
+        Wallet::Market => {
+            world
+                .profile(&alice)
+                .expect("profile")
+                .balances
+                .market_cents
+        }
+        Wallet::Vault => world.profile(&alice).expect("profile").balances.vault_cents,
+    };
+    world
+        .execute_otc(
+            &alice,
+            &OtcQuoteRequest {
+                unit_price_cents: Some(quote.max_unit_price_cents),
+                ..request.clone()
+            },
+            world.world_time_ms,
+        )
+        .expect("negotiated cooling execute");
+    let balance_after = match wallet {
+        Wallet::Market => {
+            world
+                .profile(&alice)
+                .expect("profile")
+                .balances
+                .market_cents
+        }
+        Wallet::Vault => world.profile(&alice).expect("profile").balances.vault_cents,
+    };
+    let delta = balance_after.saturating_sub(balance_before);
+    assert_eq!(
+        delta, negotiated.sell_credit_cents,
+        "cooling OTC settlement must pay exactly the negotiated top-of-band net credit"
+    );
+
+    let over = world
+        .quote_otc(
+            &alice,
+            &OtcQuoteRequest {
+                unit_price_cents: Some(quote.max_unit_price_cents.saturating_add(1)),
+                ..request
+            },
+        )
+        .expect("over-band quote");
+    assert!(!over.executable);
+    assert!(
+        over.reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("outside negotiated band"))
+    );
+}
+
+#[test]
 fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
     let mut world = base_world();
     let sku = "sticker-103_stack";

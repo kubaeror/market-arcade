@@ -24,6 +24,7 @@ export const STORAGE_KEYS = {
   offlineReportPending: (profileId: string) => `vault_report_pending_${profileId}`,
   pendingPath: 'vault_pending_path',
   operatorKey: 'vault_operator_key',
+  operatorKeyRemember: 'vault_operator_key_remember',
   questTrackerOpen: 'vault_quest_tracker_open',
 } as const
 
@@ -179,7 +180,7 @@ export function clearOfflineReportPending(profileId: string): void {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Session-scoped pending path and operator key                               */
+/* Session-scoped pending path                                                */
 /* -------------------------------------------------------------------------- */
 
 export function readPendingPath(): string | null {
@@ -192,18 +193,6 @@ export function writePendingPath(path: string): void {
 
 export function clearPendingPath(): void {
   removeString(STORAGE_KEYS.pendingPath, 'session')
-}
-
-export function readOperatorKey(): string | null {
-  return readString(STORAGE_KEYS.operatorKey, 'session')
-}
-
-export function writeOperatorKey(key: string): void {
-  writeString(STORAGE_KEYS.operatorKey, key, 'session')
-}
-
-export function clearOperatorKey(): void {
-  removeString(STORAGE_KEYS.operatorKey, 'session')
 }
 
 /* -------------------------------------------------------------------------- */

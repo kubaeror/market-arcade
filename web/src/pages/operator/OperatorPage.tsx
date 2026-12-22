@@ -15,7 +15,7 @@ import {
   useOperatorProfiles,
   useOperatorWorld,
 } from '../../hooks/operatorQueries'
-import { clearOperatorKey, readOperatorKey, writeOperatorKey } from '../../lib/storage'
+import { clearOperatorKey, getOperatorKey, setOperatorKey } from '../../lib/operatorKey'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Tabs } from '../../components/ui/Tabs'
@@ -44,11 +44,10 @@ function isAuthFailure(error: unknown): boolean {
 export function OperatorPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [operatorKey, setOperatorKey] = useState<string>(() =>
-    readOperatorKey() ?? '',
-  )
+  const [operatorKey, setOperatorKeyState] = useState<string>(() => getOperatorKey())
   const [editingKey, setEditingKey] = useState(false)
   const [keyDraft, setKeyDraft] = useState('')
+  const [rememberInTab, setRememberInTab] = useState(false)
   const [tab, setTab] = useState<OperatorTab>('world')
 
   const hasKey = Boolean(operatorKey)
@@ -62,21 +61,32 @@ export function OperatorPage() {
     if (!trimmed) {
       return
     }
-    writeOperatorKey(trimmed)
+    setOperatorKey(trimmed, rememberInTab)
     queryClient.removeQueries({ queryKey: ['operator'] })
-    setOperatorKey(trimmed)
+    setOperatorKeyState(trimmed)
     setKeyDraft('')
     setEditingKey(false)
-    toast.success('Operator key stored in sessionStorage for this tab only.', 'Control Room unlocked')
+    const remembered = rememberInTab
+    setRememberInTab(false)
+    toast.success(
+      remembered
+        ? 'Operator key stored in memory and sessionStorage for this tab only.'
+        : 'Operator key kept in memory for this tab session only.',
+      'Control Room unlocked',
+    )
   }
 
   const clearKey = () => {
     clearOperatorKey()
     queryClient.removeQueries({ queryKey: ['operator'] })
-    setOperatorKey('')
+    setOperatorKeyState('')
     setKeyDraft('')
+    setRememberInTab(false)
     setEditingKey(false)
-    toast.info('Operator key removed from this tab. It is never stored in the URL or localStorage.', 'Control Room locked')
+    toast.info(
+      'Operator key removed from memory and this tab. It is never stored in the URL or localStorage.',
+      'Control Room locked',
+    )
   }
 
   const authError = useMemo(() => {
@@ -93,8 +103,9 @@ export function OperatorPage() {
       <p className="flex items-start gap-2 text-xs leading-relaxed text-warn">
         <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
         Enter the operator key to unlock the Control Room. The key is sent only in the{' '}
-        <code className="num text-[10px]">Authorization: Bearer</code> header, held in
-        sessionStorage for this tab, never shown in URLs and cleared when you close the tab.
+        <code className="num text-[10px]">Authorization: Bearer</code> header and kept in
+        memory for this tab by default. It is never shown in URLs or localStorage, and is
+        only saved to sessionStorage if you explicitly check “Remember in this tab”.
       </p>
       <label className="block">
         <span className="mb-1.5 block text-xs font-medium text-text2">Operator key</span>
@@ -112,6 +123,15 @@ export function OperatorPage() {
           placeholder="Bearer token"
           className="num h-10 w-full rounded-control border border-line bg-bg px-3 text-sm text-text outline-none focus:border-lavender/60"
         />
+      </label>
+      <label className="flex items-start gap-2 text-xs leading-relaxed text-text2">
+        <input
+          type="checkbox"
+          checked={rememberInTab}
+          onChange={(event) => setRememberInTab(event.target.checked)}
+          className="mt-0.5 size-3.5 accent-lavender"
+        />
+        <span>Remember in this tab (optional sessionStorage; cleared when the tab closes)</span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -154,8 +174,9 @@ export function OperatorPage() {
                 World control, voucher codes &amp; profiles.
               </h1>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text2">
-                Protected by the operator Bearer key stored in sessionStorage. Generate and revoke
-                voucher codes, retire profiles, inspect the single world snapshot and perform a
+                Protected by the operator Bearer key kept in memory for this tab (optionally
+                remembered in sessionStorage when explicitly chosen). Generate and revoke voucher
+                codes, retire profiles, inspect the single world snapshot and perform a
                 typed-confirmation world reset. All operator actions are broadcast as world
                 revisions.
               </p>
