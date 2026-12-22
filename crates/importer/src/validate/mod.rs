@@ -17,7 +17,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::model::{Catalog, SCHEMA_VERSION, rarity_tier};
-use crate::selection::CATEGORIES;
+use crate::selection::{CATEGORIES, EQUIPMENT_CATEGORY};
 
 /// Minimum required base items in the curated catalog.
 pub const MIN_BASE_ITEMS: usize = 350;
@@ -261,6 +261,19 @@ fn validate_categories(catalog: &Catalog) -> Result<BTreeSet<&str>> {
                 spec.id
             );
         }
+    }
+    if let Some(found) = catalog
+        .categories
+        .iter()
+        .find(|category| category.id == EQUIPMENT_CATEGORY.id)
+        && (found.name != EQUIPMENT_CATEGORY.name
+            || found.order != EQUIPMENT_CATEGORY.order
+            || found.slug != EQUIPMENT_CATEGORY.slug)
+    {
+        bail!(
+            "category `{}` metadata does not match the full-catalog contract",
+            EQUIPMENT_CATEGORY.id
+        );
     }
     Ok(ids)
 }

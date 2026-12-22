@@ -1,8 +1,11 @@
 //! Builds the curated catalog model from parsed source datasets.
 
 mod containers;
+mod full;
 mod items;
 mod stackables;
+
+pub use full::build_full_catalog;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +16,7 @@ use crate::model::{
     BaseItem, CATALOG_VERSION, Catalog, Category, Collection, Rarity, SCHEMA_VERSION, Sku,
     SourceInfo, rarity_tier,
 };
-use crate::selection::{CATEGORIES, Selection, container_kind};
+use crate::selection::{CATEGORIES, EQUIPMENT_CATEGORY, Selection, container_kind};
 use crate::source::{SourceBundle, SourceCollection, SourceCrate};
 
 use items::{build_skin, edition_order, select_unique, wear_order};
@@ -360,6 +363,9 @@ fn add_container_bases(selected_crates: &[SelectedCrate], state: &mut BuildState
 }
 
 fn category_order(category_id: &str) -> u32 {
+    if category_id == EQUIPMENT_CATEGORY.id {
+        return EQUIPMENT_CATEGORY.order;
+    }
     CATEGORIES
         .iter()
         .find(|spec| spec.id == category_id)
@@ -469,6 +475,26 @@ fn build_categories() -> Vec<Category> {
         .collect()
 }
 
+/// Validates the RFC 3339 `generated_at` timestamp parameter.
+///
+/// # Errors
+///
+/// Fails when the timestamp is empty or not valid RFC 3339.
+pub(super) fn validate_generated_at(generated_at: &str) -> Result<()> {
+    if generated_at.trim().is_empty() {
+        bail!("generated_at must not be empty");
+    }
+    if time::OffsetDateTime::parse(
+        generated_at.trim(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .is_err()
+    {
+        bail!("generated_at must be an RFC 3339 timestamp");
+    }
+    Ok(())
+}
+
 /// Builds the complete catalog model from source data and curated selection.
 ///
 /// Image fields remain `placeholder-item.svg` until `images::ensure_images`
@@ -485,17 +511,7 @@ pub fn build_catalog(
     generated_at: &str,
     data_base_url: &str,
 ) -> Result<BuiltCatalog> {
-    if generated_at.trim().is_empty() {
-        bail!("generated_at must not be empty");
-    }
-    if time::OffsetDateTime::parse(
-        generated_at.trim(),
-        &time::format_description::well_known::Rfc3339,
-    )
-    .is_err()
-    {
-        bail!("generated_at must be an RFC 3339 timestamp");
-    }
+    validate_generated_at(generated_at)?;
     let mut state = BuildState::new();
     let selected_crates = select_crates(source, selection, &mut state.collections)?;
     add_skins(source, selection, &mut state)?;

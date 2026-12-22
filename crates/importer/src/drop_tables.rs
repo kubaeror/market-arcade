@@ -424,6 +424,307 @@ pub fn build_drop_table(
     }
 }
 
+fn apportion_proportional(weights: &[i64], total: i64) -> Result<Vec<i64>> {
+    if weights.is_empty() || total < 0 || weights.iter().any(|&weight| weight <= 0) {
+        bail!("proportional apportionment requires positive weights and a non-negative total");
+    }
+    if total == 0 {
+        return Ok(vec![0; weights.len()]);
+    }
+    let sum: i64 = weights.iter().sum();
+    let mut out = Vec::with_capacity(weights.len());
+    let mut remainders: Vec<(i64, usize)> = Vec::with_capacity(weights.len());
+    let mut allocated = 0_i64;
+    for (idx, &weight) in weights.iter().enumerate() {
+        let numerator = weight * total;
+        out.push(numerator / sum);
+        allocated += numerator / sum;
+        remainders.push((numerator % sum, idx));
+    }
+    remainders.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut leftover = total - allocated;
+    for (_, idx) in remainders {
+        if leftover == 0 {
+            break;
+        }
+        out[idx] += 1;
+        leftover -= 1;
+    }
+    if leftover != 0 {
+        bail!("proportional apportionment did not converge");
+    }
+    Ok(out)
+}
+
+/// Splits `total` bps across groups proportionally to `weights`, but never
+/// below one bps per outcome (`counts`). Guarantees each group can be split
+/// uniformly into positive integer probabilities for large full-catalog pools.
+fn allocate_group_bps(weights: &[i64], counts: &[usize], total: i64) -> Result<Vec<i64>> {
+    if weights.is_empty()
+        || weights.len() != counts.len()
+        || total <= 0
+        || weights.iter().any(|&weight| weight <= 0)
+        || counts.contains(&0)
+    {
+        bail!("group allocation requires positive weights/counts and a positive total");
+    }
+    let proportional = apportion_proportional(weights, total)?;
+    if proportional
+        .iter()
+        .zip(counts)
+        .all(|(&bps, &count)| bps >= i64::try_from(count).unwrap_or(i64::MAX))
+    {
+        return Ok(proportional);
+    }
+    let minimum: i64 = counts
+        .iter()
+        .try_fold(0_i64, |sum, &count| {
+            sum.checked_add(i64::try_from(count).ok()?)
+        })
+        .context("group outcome count overflow")?;
+    if minimum > total {
+        bail!("not enough bps ({total}) for {minimum} outcomes");
+    }
+    let extras = apportion_proportional(weights, total - minimum)?;
+    let out: Vec<i64> = counts
+        .iter()
+        .zip(extras)
+        .map(|(&count, extra)| i64::try_from(count).unwrap_or(i64::MAX) + extra)
+        .collect();
+    if out.iter().sum::<i64>() != total
+        || out
+            .iter()
+            .zip(counts)
+            .any(|(&bps, &count)| bps < i64::try_from(count).unwrap_or(i64::MAX))
+    {
+        bail!("group allocation invariant failed");
+    }
+    Ok(out)
+}
+
+fn collect_groups_by_id<'a, 'b, I>(
+    container_id: &str,
+    kind: &str,
+    items: I,
+    bases_by_id: &'a BTreeMap<&'a str, &'a BaseItem>,
+) -> Result<BTreeMap<String, Vec<&'a BaseItem>>>
+where
+    I: IntoIterator<Item = &'b SourceCrateItem>,
+{
+    let Some(expected) = expected_base_types(kind) else {
+        bail!("unsupported container kind `{kind}`");
+    };
+    let mut grouped: BTreeMap<String, BTreeMap<&'a str, &'a BaseItem>> = BTreeMap::new();
+    for item in items {
+        let base = bases_by_id.get(item.id.as_str()).with_context(|| {
+            format!(
+                "container `{container_id}` outcome references unknown source item `{}`",
+                item.id
+            )
+        })?;
+        if !expected.contains(&base.item_type.as_str()) {
+            bail!(
+                "container `{container_id}` outcome `{}` has type `{}`, expected {}",
+                item.id,
+                base.item_type,
+                expected.join("/")
+            );
+        }
+        grouped
+            .entry(base.rarity.clone())
+            .or_default()
+            .insert(base.id.as_str(), base);
+    }
+    Ok(grouped
+        .into_iter()
+        .map(|(rarity, map)| {
+            let mut bases: Vec<&BaseItem> = map.into_values().collect();
+            bases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+            (rarity, bases)
+        })
+        .collect())
+}
+
+fn build_case_table_by_id<'a>(
+    krate: &SourceCrate,
+    bases_by_id: &'a BTreeMap<&'a str, &'a BaseItem>,
+    skus: &[Sku],
+) -> Result<Vec<DropEntry>> {
+    let normal_groups = collect_groups_by_id(&krate.id, "case", &krate.contains, bases_by_id)?;
+    if normal_groups.is_empty() {
+        bail!("case `{}` has no regular drop outcomes", krate.name);
+    }
+    let mut rare_map: BTreeMap<&'a str, &'a BaseItem> = BTreeMap::new();
+    for item in &krate.contains_rare {
+        let base = bases_by_id.get(item.id.as_str()).with_context(|| {
+            format!(
+                "case `{}` rare outcome references unknown source item `{}`",
+                krate.name, item.id
+            )
+        })?;
+        if base.item_type != "skin" || !matches!(base.category.as_str(), "knives" | "gloves") {
+            bail!(
+                "case `{}` rare outcome `{}` is not a knife/glove skin",
+                krate.name,
+                item.id
+            );
+        }
+        rare_map.insert(base.id.as_str(), base);
+    }
+    let mut rare_bases: Vec<&BaseItem> = rare_map.into_values().collect();
+    rare_bases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    let rare_count = i64::try_from(rare_bases.len()).context("rare outcome count overflow")?;
+    if rare_count >= 10_000 {
+        bail!("case `{}` has too many rare outcomes", krate.name);
+    }
+    let rare_bps = if rare_bases.is_empty() {
+        0
+    } else {
+        RARE_SPECIAL_BPS.max(rare_count)
+    };
+    let normal_total = 10_000 - rare_bps;
+    let mut group_keys: Vec<String> = normal_groups.keys().cloned().collect();
+    group_keys.sort_by(|a, b| {
+        rarity_tier(a)
+            .unwrap_or(99)
+            .cmp(&rarity_tier(b).unwrap_or(99))
+            .then_with(|| a.cmp(b))
+    });
+    let weights: Vec<i64> = group_keys
+        .iter()
+        .map(|rarity| case_group_weight(rarity))
+        .collect();
+    let counts: Vec<usize> = group_keys
+        .iter()
+        .map(|group| normal_groups.get(group).map_or(0, Vec::len))
+        .collect();
+    let group_bps = allocate_group_bps(&weights, &counts, normal_total)?;
+    let mut entries = Vec::new();
+    for ((group, &bps), count) in group_keys.iter().zip(&group_bps).zip(&counts) {
+        let bases = normal_groups
+            .get(group)
+            .with_context(|| format!("missing group `{group}`"))?;
+        let splits = allocate_uniform(bps, *count)?;
+        for (base, probability) in bases.iter().zip(splits) {
+            let target = pick_variant(skus, &base.id, "normal").with_context(|| {
+                format!(
+                    "case `{}` target `{}` has no normal variant SKU",
+                    krate.name, base.name
+                )
+            })?;
+            let st = stat_trak_sku_for(skus, base, target);
+            entries.push(make_entry(base, target, group, probability, false, st));
+        }
+    }
+    if !rare_bases.is_empty() {
+        let splits = allocate_uniform(rare_bps, rare_bases.len())?;
+        for (base, probability) in rare_bases.iter().zip(splits) {
+            let target = pick_variant(skus, &base.id, "normal").with_context(|| {
+                format!(
+                    "case `{}` rare target `{}` has no normal variant SKU",
+                    krate.name, base.name
+                )
+            })?;
+            let st = stat_trak_sku_for(skus, base, target);
+            entries.push(make_entry(
+                base,
+                target,
+                "rare_special",
+                probability,
+                true,
+                st,
+            ));
+        }
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+fn build_other_table_by_id<'a>(
+    krate: &SourceCrate,
+    kind: &str,
+    bases_by_id: &'a BTreeMap<&'a str, &'a BaseItem>,
+    skus: &[Sku],
+) -> Result<Vec<DropEntry>> {
+    let groups = collect_groups_by_id(
+        &krate.id,
+        kind,
+        krate.contains.iter().chain(krate.contains_rare.iter()),
+        bases_by_id,
+    )?;
+    if groups.is_empty() {
+        bail!("container `{}` has no drop outcomes", krate.name);
+    }
+    let mut group_keys: Vec<String> = groups.keys().cloned().collect();
+    group_keys.sort_by(|a, b| {
+        rarity_tier(a)
+            .unwrap_or(99)
+            .cmp(&rarity_tier(b).unwrap_or(99))
+            .then_with(|| a.cmp(b))
+    });
+    let weights: Vec<i64> = group_keys
+        .iter()
+        .map(|rarity| generic_group_weight(rarity))
+        .collect();
+    let counts: Vec<usize> = group_keys
+        .iter()
+        .map(|group| groups.get(group).map_or(0, Vec::len))
+        .collect();
+    let group_bps = allocate_group_bps(&weights, &counts, 10_000)?;
+    let expected_edition = if matches!(kind, "souvenir_package" | "souvenir_highlight") {
+        "souvenir"
+    } else {
+        "normal"
+    };
+    let mut entries = Vec::new();
+    for ((group, &bps), count) in group_keys.iter().zip(&group_bps).zip(&counts) {
+        let bases = groups
+            .get(group)
+            .with_context(|| format!("missing group `{group}`"))?;
+        let splits = allocate_uniform(bps, *count)?;
+        for (base, probability) in bases.iter().zip(splits) {
+            let target = if base.stackable {
+                pick_stackable(skus, &base.id)
+            } else {
+                pick_variant(skus, &base.id, expected_edition)
+            }
+            .with_context(|| {
+                format!(
+                    "container `{}` outcome `{}` has no eligible {expected_edition} SKU",
+                    krate.name, base.name
+                )
+            })?;
+            entries.push(make_entry(base, target, group, probability, false, None));
+        }
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+/// Builds a drop table resolving source crate outcome ids directly by source
+/// base-item id (used by the full-catalog builder, where display names collide).
+///
+/// # Errors
+///
+/// Fails when a crate outcome id is missing or has an unexpected item type,
+/// the crate is empty, targets cannot be found, or probabilities cannot be
+/// allocated as positive integers summing to 10 000 bps.
+pub fn build_drop_table_by_id(
+    krate: &SourceCrate,
+    kind: &str,
+    bases_by_id: &BTreeMap<&str, &BaseItem>,
+    skus: &[Sku],
+) -> Result<Vec<DropEntry>> {
+    if expected_base_types(kind).is_none() {
+        bail!("unsupported container kind `{kind}`");
+    }
+    if kind == "case" {
+        build_case_table_by_id(krate, bases_by_id, skus)
+    } else {
+        build_other_table_by_id(krate, kind, bases_by_id, skus)
+    }
+}
+
 /// Validates that a drop table targets unique SKUs and sums to 10 000 bps.
 ///
 /// # Errors
@@ -453,4 +754,21 @@ pub fn check_drop_table_sum(entries: &[DropEntry]) -> Result<()> {
         bail!("drop table probabilities sum to {sum} bps, expected 10000");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allocate_group_bps;
+
+    #[test]
+    fn allocate_group_bps_sums_exactly_and_respects_outcome_minimums() {
+        let exact = allocate_group_bps(&[8_000, 1_600, 320], &[2, 1, 1], 10_000).unwrap();
+        assert_eq!(exact.iter().sum::<i64>(), 10_000);
+        assert!(exact.iter().all(|&bps| bps > 0));
+        let fallback = allocate_group_bps(&[8_000, 64], &[10, 80], 10_000).unwrap();
+        assert_eq!(fallback.iter().sum::<i64>(), 10_000);
+        assert!(fallback[1] >= 80);
+        assert!(fallback[0] >= 10);
+        assert!(allocate_group_bps(&[1, 1], &[6_000, 5_000], 10_000).is_err());
+    }
 }
