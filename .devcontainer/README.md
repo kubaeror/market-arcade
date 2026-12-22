@@ -1,17 +1,29 @@
 # VAULT730 devcontainer
 
-Ubuntu 24.04 devcontainer with the toolchain pinned to match CI and the
-Dockerfiles. It is for local development only; no secrets are baked in.
+Ubuntu 24.04 devcontainer with the toolchain pinned to match CI (Rust
+1.98.1, Node 26.13.1) and the Dockerfiles' major lines. It is for local
+development only; no secrets are baked in.
 
 ## Included
 
-- Rust **1.98.1** (`rustc`/`cargo`, matches CI `toolchain: 1.98.1` and
-  `Dockerfile` `rust:1.98`; workspace `rust-version = 1.98`)
-- Node **26** + npm (matches CI `node-version: 26` and `web/Dockerfile`)
+- Rust **1.98.1** (`rustc`/`cargo`, matches CI `toolchain: 1.98.1`);
+  `Dockerfile` tracks the `rust:1.98-slim` minor line; workspace
+  `rust-version = 1.98`)
+- Node **26.13.1** + npm (pinned in devcontainer; CI uses `node-version: 26`
+  and `web/Dockerfile` uses `node:26-alpine`)
 - Docker-in-Docker feature with Docker Compose v2+ (nested Docker daemon)
 - `git`, `gh`, `curl`, `jq`, `psql` (postgresql-client)
 - Web dependencies installed by `.devcontainer/post-create.sh` (`npm --prefix
-  web ci`); the script verifies Rust/Node/Docker versions before finishing
+  web ci`); the script verifies Rust/Node, the Docker CLI/Compose plugin and
+  the nested daemon (`docker info`, up to 30 s) before finishing
+
+Reproducibility: the base image is pinned by digest
+(`mcr.microsoft.com/devcontainers/base:ubuntu-24.04@sha256:d94c97dd…`) and
+features are pinned to exact versions (`rust:1.6.1`, `node:2.1.2`,
+`docker-in-docker:4.1.4`, `github-cli:1.1.3`). Remaining moving parts are the
+Docker/Moby and Compose versions installed by the Docker-in-Docker feature's
+defaults and Ubuntu apt package patch versions (`jq`, `postgresql-client`,
+`git`, `curl`) resolved at build time.
 
 Forwarded ports:
 

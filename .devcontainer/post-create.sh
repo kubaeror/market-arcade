@@ -31,7 +31,8 @@ if ((${#packages[@]} > 0)); then
   fi
   log "Installing ${packages[*]}"
   "${sudo_cmd[@]}" apt-get update
-  DEBIAN_FRONTEND=noninteractive "${sudo_cmd[@]}" apt-get install -y --no-install-recommends "${packages[@]}"
+  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --no-install-recommends "${packages[@]}"
   "${sudo_cmd[@]}" rm -rf /var/lib/apt/lists/*
 fi
 
@@ -39,11 +40,11 @@ log "Verifying toolchain"
 command -v rustc >/dev/null 2>&1 || fail "rustc is missing (expected Rust 1.98.1)"
 command -v cargo >/dev/null 2>&1 || fail "cargo is missing (expected Rust 1.98.1)"
 rust_version="$(rustc --version)"
-[[ "${rust_version}" == "rustc 1.98.1 "* ]] || fail "Rust 1.98.1 is required (matches CI/Dockerfile), got: ${rust_version}"
+[[ "${rust_version}" == "rustc 1.98.1 "* ]] || fail "Rust 1.98.1 is required (matches CI/devcontainer pin), got: ${rust_version}"
 
-command -v node >/dev/null 2>&1 || fail "node is missing (expected Node 26)"
+command -v node >/dev/null 2>&1 || fail "node is missing (expected Node 26.13.1)"
 node_version="$(node --version)"
-[[ "${node_version}" == v26.* ]] || fail "Node 26 is required, got: ${node_version}"
+[[ "${node_version}" == "v26.13.1" ]] || fail "Node 26.13.1 is required (pinned in devcontainer), got: ${node_version}"
 command -v npm >/dev/null 2>&1 || fail "npm is missing"
 command -v docker >/dev/null 2>&1 || fail "docker CLI is missing"
 docker compose version >/dev/null 2>&1 || fail "docker compose plugin is missing"
@@ -51,6 +52,20 @@ command -v gh >/dev/null 2>&1 || fail "gh CLI is missing"
 command -v curl >/dev/null 2>&1 || fail "curl is missing"
 command -v jq >/dev/null 2>&1 || fail "jq is missing"
 command -v psql >/dev/null 2>&1 || fail "psql (postgresql-client) is missing"
+
+log "Verifying Docker daemon (Docker-in-Docker)"
+docker_ready=0
+docker_deadline=$((SECONDS + 30))
+while ((SECONDS < docker_deadline)); do
+  if docker info >/dev/null 2>&1; then
+    docker_ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "${docker_ready}" != 1 ]]; then
+  fail "docker info failed: Docker-in-Docker daemon is not reachable (requires a privileged/nested-capable host; see .devcontainer/README.md)"
+fi
 
 log "rustc: ${rust_version}"
 log "node: ${node_version}, npm: $(npm --version)"
