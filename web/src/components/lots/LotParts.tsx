@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp, Lock } from 'lucide-react'
 
-import type { LotItemView, LotView, MarketItemDetail } from '../../api/types'
+import type { LotItemView, LotView, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { prettySkuName } from '../../lib/skuDisplay'
@@ -79,7 +79,7 @@ export function LotContents({
   collapsedCount = 4,
 }: {
   items: LotItemView[]
-  lookup: Map<string, MarketItemDetail>
+  lookup: Map<string, MarketItemSummary>
   previewLocked?: boolean
   previewRequiresTrust?: number | null
   defaultExpanded?: boolean

@@ -5,7 +5,7 @@ import { errorMessage, isApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import type { BuybackPreviewResponse, BuybackResultResponse } from '../../api/types'
-import { useVaultIntake } from '../../hooks/vaultQueries'
+import { useVaultIntakeForSkus } from '../../hooks/vaultQueries'
 import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 
@@ -57,7 +57,11 @@ export function SellToVaultModal({
   const now = worldTimeMs ?? liveNow
   const queryClient = useQueryClient()
   const toast = useToast()
-  const intakeQuery = useVaultIntake()
+  const candidateSkus = useMemo(
+    () => candidates.map((candidate) => candidate.sku),
+    [candidates],
+  )
+  const intakeQuery = useVaultIntakeForSkus(candidateSkus, open)
   const watchlist = useWatchlist(open)
   const toggleWatch = useToggleWatchlist()
 

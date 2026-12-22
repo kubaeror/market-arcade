@@ -4,19 +4,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { SseEvent, WorldStatusResponse } from '../../api/types'
 import { useWorldStatus } from '../../hooks/queries'
 import { EventStreamContext, type ConnectionState } from '../../hooks/useEventStream'
-
-// Screener and operator pages poll/refresh explicitly (heavy multi-request
-// datasets and admin reads should not refetch on every simulation tick).
-const SKIP_INVALIDATION_ROOTS = new Set(['bootstrap', 'screener', 'operator', 'trade-journal'])
-
-function invalidateLiveQueries(queryClient: ReturnType<typeof useQueryClient>): void {
-  void queryClient.invalidateQueries({
-    predicate: (query) => {
-      const root = query.queryKey[0]
-      return typeof root !== 'string' || !SKIP_INVALIDATION_ROOTS.has(root)
-    },
-  })
-}
+import {
+  LiveInvalidationScheduler,
+  invalidateForScope,
+} from '../../lib/liveInvalidation'
 
 /**
  * Polling fallback bridge: always observes `/api/world/status` (fast while
@@ -32,7 +23,7 @@ function StatusRevisionBridge() {
       return
     }
     if (previous.current != null && previous.current !== data.revision) {
-      invalidateLiveQueries(queryClient)
+      invalidateForScope(queryClient, 'revision')
     }
     previous.current = data.revision
   }, [data?.revision, queryClient])
@@ -50,9 +41,6 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<ConnectionState>('connecting')
   const [lastEventAt, setLastEventAt] = useState<number | null>(null)
   const [lastRevision, setLastRevision] = useState<number | null>(null)
-  const pendingTimer = useRef<number | null>(null)
-  const pendingKind = useRef<'tick' | 'revision' | 'session' | null>(null)
-
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
       setConnection('polling')
@@ -61,26 +49,10 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
     let source: EventSource | null = null
     let disposed = false
     let retryTimer: number | null = null
+    const scheduler = new LiveInvalidationScheduler(queryClient)
 
     const scheduleInvalidation = (kind: 'tick' | 'revision' | 'session') => {
-      const priority = { tick: 0, revision: 1, session: 2 } as const
-      if (!pendingKind.current || priority[kind] >= priority[pendingKind.current]) {
-        pendingKind.current = kind
-      }
-      if (pendingTimer.current != null) {
-        return
-      }
-      const delay = kind === 'session' ? 60 : kind === 'tick' ? 1_200 : 250
-      pendingTimer.current = window.setTimeout(() => {
-        const current = pendingKind.current
-        pendingTimer.current = null
-        pendingKind.current = null
-        if (current === 'session') {
-          void queryClient.invalidateQueries()
-          return
-        }
-        invalidateLiveQueries(queryClient)
-      }, delay)
+      scheduler.schedule(kind)
     }
 
     const handleEvent = (event: SseEvent) => {
@@ -189,10 +161,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
       if (retryTimer != null) {
         window.clearTimeout(retryTimer)
       }
-      if (pendingTimer.current != null) {
-        window.clearTimeout(pendingTimer.current)
-        pendingTimer.current = null
-      }
+      scheduler.dispose()
       source?.close()
     }
   }, [queryClient])

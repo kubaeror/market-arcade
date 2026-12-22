@@ -1,6 +1,6 @@
 import { Clock3, Flame, Layers, ShoppingBag } from 'lucide-react'
 
-import type { LotView, MarketItemDetail } from '../../api/types'
+import type { LotView, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatDiscountBps, formatDuration, formatQty, formatUsd } from '../../lib/format'
 import { lotDiscountBps, lotFvmTotalCents, lotStatusLabel, lotStatusTone } from '../../lib/lots'
@@ -20,7 +20,7 @@ export function BundleLotCard({
 }: {
   lot: LotView
   profileId: string
-  lookup: Map<string, MarketItemDetail>
+  lookup: Map<string, MarketItemSummary>
   nowMs: number
   onOpen: () => void
   onBuy: () => void

@@ -14,7 +14,7 @@ import {
 
 import { errorMessage } from '../../api/client'
 import { lotsApi } from '../../api/endpoints'
-import type { LotView, MarketItemDetail } from '../../api/types'
+import type { LotView, MarketItemSummary } from '../../api/types'
 import { useContacts, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
@@ -365,7 +365,7 @@ function AuctionHighlights({
   lookup,
 }: {
   items: LotView
-  lookup: Map<string, MarketItemDetail>
+  lookup: Map<string, MarketItemSummary>
 }) {
   const shown = lot.items.slice(0, 3)
   const extra = lot.items.length - shown.length

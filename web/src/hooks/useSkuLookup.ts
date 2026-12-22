@@ -3,26 +3,40 @@ import { useQueries } from '@tanstack/react-query'
 
 import { marketApi } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
-import type { MarketItemDetail } from '../api/types'
+import type { MarketItemSummary } from '../api/types'
 
-/** Resolves catalog names/images/FVM for SKU lists returned without catalog metadata. */
-export function useSkuLookup(skus: string[]): Map<string, MarketItemDetail> {
-  const unique = useMemo(() => [...new Set(skus)].sort(), [skus])
+/** Maximum unique SKUs accepted by one `/api/catalog/lookup` request. */
+export const SKU_LOOKUP_BATCH_SIZE = 100
+
+/** Splits unique sorted SKU ids into bounded lookup batches. */
+export function chunkSkuLookup(skus: string[], batchSize = SKU_LOOKUP_BATCH_SIZE): string[][] {
+  const unique = [...new Set(skus)].sort()
+  const chunks: string[][] = []
+  for (let index = 0; index < unique.length; index += batchSize) {
+    chunks.push(unique.slice(index, index + batchSize))
+  }
+  return chunks
+}
+
+/** Resolves catalog names/images/summary fields for SKU lists via bounded,
+ * cached batch lookups (`GET /api/catalog/lookup`) instead of one detail
+ * request per SKU. */
+export function useSkuLookup(skus: string[]): Map<string, MarketItemSummary> {
+  const chunks = useMemo(() => chunkSkuLookup(skus), [skus])
   const queries = useQueries({
-    queries: unique.map((sku) => ({
-      queryKey: queryKeys.market.detail(sku),
-      queryFn: () => marketApi.detail(sku),
+    queries: chunks.map((chunk) => ({
+      queryKey: queryKeys.market.lookup(chunk),
+      queryFn: () => marketApi.lookup(chunk),
       staleTime: 30_000,
     })),
   })
   return useMemo(() => {
-    const map = new Map<string, MarketItemDetail>()
-    queries.forEach((query, index) => {
-      const sku = unique[index]
-      if (sku && query.data) {
-        map.set(sku, query.data)
+    const map = new Map<string, MarketItemSummary>()
+    for (const query of queries) {
+      for (const item of query.data?.items ?? []) {
+        map.set(item.sku, item)
       }
-    })
+    }
     return map
-  }, [queries, unique])
+  }, [queries])
 }

@@ -1,6 +1,13 @@
 /** Central TanStack Query key factory. */
 
-import type { InventoryParams, MarketItemsParams, TapeParams, TradeItemsParams, VaultItemsParams } from './endpoints'
+import type {
+  InventoryParams,
+  MarketItemsParams,
+  TapeParams,
+  TradeItemsParams,
+  VaultIntakeQuery,
+  VaultItemsParams,
+} from './endpoints'
 
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
@@ -29,6 +36,7 @@ export const queryKeys = {
     all: ['market'] as const,
     items: (params: MarketItemsParams) => ['market', 'items', params] as const,
     detail: (sku: string) => ['market', 'detail', sku] as const,
+    lookup: (skus: string[]) => ['market', 'lookup', skus] as const,
     book: (sku: string) => ['market', 'book', sku] as const,
     trades: (sku: string, params: TapeParams = {}) =>
       ['market', 'trades', sku, params] as const,
@@ -46,7 +54,7 @@ export const queryKeys = {
     all: ['vault'] as const,
     items: (params: VaultItemsParams = {}) => ['vault', 'items', params] as const,
     detail: (sku: string) => ['vault', 'detail', sku] as const,
-    intake: ['vault', 'intake'] as const,
+    intake: (params: VaultIntakeQuery = {}) => ['vault', 'intake', params] as const,
     promos: ['vault', 'promos'] as const,
     campaigns: ['vault', 'campaigns'] as const,
     deals: (limit: number) => ['vault', 'deals', limit] as const,
