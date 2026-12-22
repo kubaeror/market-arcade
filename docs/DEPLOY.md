@@ -206,6 +206,7 @@ values; only `.env.example` is tracked).
 | `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — request spans log URIs and the operator revoke voucher code is redacted to `<redacted>`, but do not enable `debug` on shared logs) |
 | `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only JSONB write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
+| `STARTUP_CATCHUP_MAX_TICKS` | no | `32` | Maximum restart-recovery catch-up ticks applied synchronously during bootstrap before remaining progress is deferred to the background catch-up worker (unsigned 64-bit integer; empty/unset uses the engine default 32 ticks = 160 game minutes). Deferred progress persists revision-neutrally and resumes across restarts; `0` defers all recovery ticks |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `SSE_REPLAY_EVENTS` | no | `256` | Bound of the in-memory SSE replay ring for `Last-Event-ID` reconnects (max 4096; `0` disables replay). Bounded memory; a larger ring widens replay catch-up, not durable event storage. Event ids are `<boot-epoch>-<seq>` so stale ids from a prior process always resync |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
@@ -226,8 +227,9 @@ values; only `.env.example` is tracked).
 `make`-only local variables (`DB_PORT`, dev defaults `OPERATOR_KEY=dev-…`,
 `SESSION_SECRET=dev-…`) do not apply to the production compose file.
 
-`TICK_PERSIST_INTERVAL_MS` is passed through both `compose.yaml` and
-`compose.coolify.yaml` on the `api` service. Tick-only state can lag up to
+`TICK_PERSIST_INTERVAL_MS` and `STARTUP_CATCHUP_MAX_TICKS` are passed through
+both `compose.yaml` and `compose.coolify.yaml` on the `api` service. Tick-only
+state can lag up to
 this interval on a hard crash; committed mutations, session ends, catch-up
 checkpoints and graceful shutdown persist immediately. Failed coalesced tick
 saves mark `/api/ready` persistence failed and retry with bounded exponential
@@ -802,7 +804,7 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | API container exits at startup: log says `already holds the PostgreSQL writer advisory lock` | Another `api` or `reset` process still writes to the same database. Check Coolify replicas/old API containers and `vault730-server` reset jobs, stop duplicates so exactly one API writer remains, then start/redeploy the API. Never run two API replicas horizontally. |
 | `/api/health` shows `database: "unavailable"` or `/api/ready` returns 503 | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials; startup is fail-closed and retries the configured database up to 5 times (0.5s–4s backoff) before aborting rather than falling back to memory. Fix env and restart `api`; `/api/ready` failing while `/api/health` is 200 indicates DB/persistence degradation. |
 | `/api/ready` returns 503 with `writer_lock: "lost"` / `reason: "writer_lock_lost"` | The dedicated advisory-lock connection/session was lost (loss is sticky until restart). Mutations return 503 `writer_lock_lost`. Confirm no other writer is running, restart `api`, and wait for `/api/ready` `writer_lock: "ok"`; do not keep serving writes from an unguarded process. |
-| `/api/ready` returns 503 with `reason: "catchup_worker_failed"` | The chunked catch-up worker exited while the active session is still marked `catching_up`. Reads still work; restart `api` so startup recovery finishes catch-up before serving writes/readiness. |
+| `/api/ready` returns 503 with `reason: "catchup_worker_failed"` | The chunked catch-up worker exited while the active session is still marked `catching_up` or restart recovery progress is still pending. Reads still work; restart `api` so startup recovery finishes catch-up from persisted progress before serving writes/readiness. |
 | `429 rate_limited` responses | Client exceeded the mutation budget (`RATE_LIMIT_MUTATIONS_PER_MINUTE`, default 120/min), read budget (`RATE_LIMIT_READS_PER_MINUTE`, default 1200/min) or operator-auth failure budget (`OPERATOR_AUTH_*`). Honor `Retry-After`; with `TRUST_PROXY_HEADERS=1` verify `CADDY_TRUSTED_PROXIES` lists the exact Traefik IP/CIDR and XFF overwrite yield real client IPs (or check `ConnectInfo` peer when 0). |
 | `503 sse_unavailable` on `/api/events` | Concurrent SSE subscriber cap reached (`SSE_MAX_SUBSCRIBERS`, default 64). Check for leaked/reconnecting browser tabs; raise the cap only after confirming memory/connection headroom. |
 | `504 request_timeout` | Read-only `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS` (default 30s), e.g. slow catch-up or host saturation; SSE, lazy pedigree GET and mutating requests are exempt. Check API logs/readiness and increase only with care. |
