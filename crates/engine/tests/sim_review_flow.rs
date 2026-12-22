@@ -1316,6 +1316,11 @@ fn bounded_restart_recovery_matches_full_and_resumes_exactly_once() {
         .expect("mid recovery ended session");
     let saved = mid.to_snapshot_value().expect("mid snapshot");
     let mut resumed = World::from_snapshot_value(saved).expect("decode snapshot");
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    resumed
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate snapshot");
     assert!(
         resumed
             .recover_after_restart_with_budget(restart_at, u64::MAX)
@@ -1358,6 +1363,11 @@ fn bounded_restart_offline_recovery_resumes_and_extends_to_new_boot_time() {
     let later = restart_at + 4 * TICK;
     let saved = split.to_snapshot_value().expect("mid offline snapshot");
     let mut resumed = World::from_snapshot_value(saved).expect("decode snapshot");
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    resumed
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate snapshot");
     assert!(
         resumed
             .recover_after_restart_with_budget(later, u64::MAX)

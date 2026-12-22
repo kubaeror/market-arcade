@@ -179,10 +179,11 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 `WorldRules`, profiles, active session and speed, ledger, operator codes,
 contact definitions, bots, market, Vault, tape, inventory, MIB, venues,
 progression, world events, leagues, predictions, credit, office, offline
-reports, catch-up progress, bounded idempotency-response cache and catalog
-index. Snapshots use serde defaults so
-newer fields hydrate older snapshots; server bootstrap hydrates legacy market
-anchors and content-derived definitions.
+reports, catch-up progress and bounded idempotency-response cache. The compact
+`CatalogIndex` and per-SKU market `seeds` are derived from the loaded catalog;
+they are kept in memory only and never serialized. Snapshots use serde
+defaults so newer fields hydrate older snapshots; server bootstrap hydrates
+derived catalog/seeds and legacy market anchors/content definitions.
 
 ### Snapshot schema versioning and migrations
 
@@ -221,14 +222,22 @@ anchors and content-derived definitions.
   blocks a valid existing snapshot but is visible in startup logs.
 - **Hydration isolation:** `hydrate_loaded_snapshot` runs the deterministic
   legacy load order: `hydrate_legacy_market` splits into
-  `hydrate_rules_from_config` → `hydrate_catalog_state` →
+  `hydrate_rules_from_config` (unconditionally rebuilds market `seeds` from the
+  loaded catalog and fills missing rules) → `hydrate_catalog_state`
+  (unconditionally rebuilds the compact `CatalogIndex`, syncs `catalog_version`
+  and `catalog_schema_version`, and re-runs the Trade Desk backfill when
+  version or catalog-fingerprint metadata indicates a catalog change) →
   `hydrate_seeded_venues`, followed by `hydrate_progression` and
   `hydrate_world_content` (events, firms, predictions, office, campaigns).
-  `hydrate_catalog_state` syncs `catalog_version` and
-  `catalog_schema_version` with the loaded catalog. Every step is idempotent
-  and preserves existing state/revision.
+  Decoded snapshots start with empty derived catalog/seeds maps, hydrate
+  idempotently, and preserve existing actor/market state/revision. Bootstrap
+  then validates the hydrated catalog index and seeds against the loaded
+  catalog. Legacy snapshots that still contain the old serialized `catalog` or
+  market `seeds` fields decode with those fields ignored and hydrate the same
+  way.
 - **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
-  `v1_current.json` (canonical current-schema world with metadata),
+  `v1_current.json` (canonical current-schema world with metadata, omitting
+  derived catalog/seeds),
   `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
   serde defaults and hydration), `future_v99.json` (future version rejection),
   `malformed_missing_version.json` and `malformed_v1_truncated.json`.

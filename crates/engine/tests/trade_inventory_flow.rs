@@ -899,6 +899,13 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
     world.market.seeds.retain(|sku, _| old_skus.contains(sku));
     world.venue_accounts.trade_desk_assortment_seeded = true;
     world.venue_accounts.partner_bots_assortment_seeded = true;
+    // Simulate a snapshot captured against the old catalog so hydration
+    // detects metadata drift and re-runs the Trade Desk backfill.
+    world
+        .snapshot_meta
+        .as_mut()
+        .expect("world has snapshot metadata")
+        .catalog_fingerprint = "0000000000000000".to_string();
     let new_sku = catalog
         .skus
         .iter()

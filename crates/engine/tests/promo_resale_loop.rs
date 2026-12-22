@@ -318,7 +318,12 @@ fn promo_overhang_persists_and_cools_linearly() {
         .as_object_mut()
         .expect("vault object")
         .remove("promo_overhangs");
-    let decoded_legacy = World::from_snapshot_value(legacy).expect("legacy decode");
+    let mut decoded_legacy = World::from_snapshot_value(legacy).expect("legacy decode");
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    decoded_legacy
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate legacy snapshot");
     assert!(
         decoded_legacy.promo_aware_max_buy_price_at(sku, desired, expiry + 1) <= sale2.max(1),
         "fallback promo history must still cool legacy snapshots"

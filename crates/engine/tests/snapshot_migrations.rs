@@ -4,9 +4,12 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use domain::content::config::{BoomsConfig, PredictionsConfig};
 use engine::WorldError;
+use engine::catalog_index::CatalogIndex;
+use engine::market::MarketState;
 use engine::world::{
     SnapshotDrift, WORLD_SCHEMA_VERSION, World, migrate_snapshot, snapshot_metadata_for,
     validate_runtime_data,
@@ -71,6 +74,150 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
 }
 
 #[test]
+fn snapshot_serialization_omits_derived_catalog_and_seed_maps() {
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    let world = engine::world::initialize_new_world(&catalog, &content, &content.config, 730, T0)
+        .expect("world initializes");
+    assert!(!world.catalog.skus.is_empty());
+    assert!(!world.market.seeds.is_empty());
+
+    let value = world.to_snapshot_value().expect("snapshot");
+    let object = value.as_object().expect("snapshot object");
+    assert!(!object.contains_key("catalog"));
+    assert!(
+        !object["market"]
+            .as_object()
+            .expect("market object")
+            .contains_key("seeds")
+    );
+
+    let decoded = World::from_snapshot_value(value).expect("decode");
+    assert!(decoded.catalog.skus.is_empty());
+    assert!(decoded.market.seeds.is_empty());
+    decoded
+        .validate_invariants()
+        .expect("freshly decoded snapshot passes intrinsic invariants");
+}
+
+#[test]
+fn hydration_rebuilds_derived_catalog_and_seeds_idempotently() {
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    let initialized =
+        engine::world::initialize_new_world(&catalog, &content, &content.config, 730, T0)
+            .expect("world initializes");
+    let expected_catalog = CatalogIndex::from_catalog(&catalog);
+    let expected_seeds = MarketState::from_catalog(&catalog).seeds;
+
+    // A legacy-shaped snapshot may still carry the old derived maps; decoding
+    // ignores them and starts empty, then hydration rebuilds from the catalog.
+    let mut legacy_value = initialized.to_snapshot_value().expect("snapshot");
+    legacy_value
+        .as_object_mut()
+        .expect("snapshot object")
+        .insert(
+            "catalog".to_string(),
+            serde_json::to_value(initialized.catalog.as_ref()).expect("catalog json"),
+        );
+    legacy_value["market"]
+        .as_object_mut()
+        .expect("market object")
+        .insert(
+            "seeds".to_string(),
+            serde_json::to_value(&initialized.market.seeds).expect("seeds json"),
+        );
+    let mut world = World::from_snapshot_value(legacy_value).expect("legacy snapshot decodes");
+    assert!(world.catalog.skus.is_empty());
+    assert!(world.market.seeds.is_empty());
+    let err = world
+        .validate_against_catalog(&catalog)
+        .expect_err("unhydrated snapshot is rejected");
+    assert!(err.to_string().contains("out of sync"), "{err}");
+
+    world
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrates decoded snapshot");
+    assert_eq!(world.catalog_version, catalog.catalog_version);
+    assert_eq!(world.catalog_schema_version, catalog.schema_version);
+    assert_eq!(world.catalog.as_ref(), &expected_catalog);
+    assert_eq!(world.market.seeds, expected_seeds);
+    world
+        .validate_against_catalog(&catalog)
+        .expect("hydrated snapshot matches loaded catalog");
+
+    let once = world.clone();
+    world
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydration is idempotent");
+    assert_eq!(world, once);
+
+    // Hydration also repairs empty derived maps in an in-memory world whose
+    // catalog version/metadata already match.
+    let mut cleared = initialized.clone();
+    cleared.catalog = Arc::new(CatalogIndex::default());
+    cleared.market.seeds.clear();
+    cleared
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrates empty maps");
+    assert_eq!(cleared.catalog.as_ref(), &expected_catalog);
+    assert_eq!(cleared.market.seeds, expected_seeds);
+    cleared
+        .validate_against_catalog(&catalog)
+        .expect("rebuilt maps validate");
+
+    // Corrupting hydrated derived state is still rejected.
+    let sku = catalog.skus[0].id.clone();
+    let mut corrupt_seed = world.clone();
+    corrupt_seed
+        .market
+        .seeds
+        .get_mut(&sku)
+        .expect("seed")
+        .seed_price_cents += 1;
+    let err = corrupt_seed
+        .validate_against_catalog(&catalog)
+        .expect_err("corrupt seed rejected");
+    assert!(err.to_string().contains("market seeds"), "{err}");
+    let mut corrupt_catalog = world;
+    Arc::make_mut(&mut corrupt_catalog.catalog)
+        .skus
+        .remove(&sku);
+    let err = corrupt_catalog
+        .validate_against_catalog(&catalog)
+        .expect_err("missing catalog SKU rejected");
+    assert!(err.to_string().contains("catalog index"), "{err}");
+}
+
+#[test]
+fn snapshot_size_drops_after_removing_derived_maps() {
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    let world = engine::world::initialize_new_world(&catalog, &content, &content.config, 730, T0)
+        .expect("world initializes");
+    let value = world.to_snapshot_value().expect("snapshot");
+    let compact_len = serde_json::to_vec(&value).expect("encode compact").len();
+    let mut legacy = value;
+    legacy.as_object_mut().expect("snapshot object").insert(
+        "catalog".to_string(),
+        serde_json::to_value(world.catalog.as_ref()).expect("catalog json"),
+    );
+    legacy["market"]
+        .as_object_mut()
+        .expect("market object")
+        .insert(
+            "seeds".to_string(),
+            serde_json::to_value(&world.market.seeds).expect("seeds json"),
+        );
+    let legacy_len = serde_json::to_vec(&legacy).expect("encode legacy").len();
+    assert!(
+        legacy_len > compact_len,
+        "legacy shape {legacy_len} vs compact {compact_len}"
+    );
+    assert!(
+        legacy_len.saturating_sub(compact_len) > 1_000_000,
+        "expected multi-MB savings (legacy {legacy_len}, compact {compact_len})"
+    );
+}
+
+#[test]
 fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
     let mut value = load_fixture("legacy_v1_minimal.json");
     assert!(value.get("snapshot_meta").is_none());
@@ -85,6 +232,7 @@ fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
     assert!(!world.quiet.books_seeded);
     assert!(world.trade_journal.profiles.is_empty());
     assert!(world.catalog.skus.is_empty());
+    assert!(world.market.seeds.is_empty());
     assert!(world.vault.promo_overhangs.is_empty());
     assert_eq!(world.rules.predictions, PredictionsConfig::default());
     assert_eq!(world.rules.booms, BoomsConfig::default());
@@ -111,7 +259,14 @@ fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
         .expect("hydration is idempotent");
     assert_eq!(world, once);
 
-    assert!(!world.catalog.skus.is_empty());
+    assert_eq!(
+        world.catalog.as_ref(),
+        &CatalogIndex::from_catalog(&catalog)
+    );
+    assert_eq!(
+        world.market.seeds,
+        MarketState::from_catalog(&catalog).seeds
+    );
     assert_eq!(world.catalog_version, catalog.catalog_version);
     assert_eq!(world.catalog_schema_version, catalog.schema_version);
     assert!(world.vault.seeded);

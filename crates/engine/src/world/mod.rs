@@ -192,10 +192,12 @@ pub struct World {
     /// (`instance_id:unlock_at_ms` or `stack:stack_id:unlock_at_ms`).
     #[serde(default)]
     pub trade_lock_notified: std::collections::BTreeSet<String>,
-    /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
-    /// Wrapped in `Arc` so snapshot/trial world clones share the immutable
-    /// catalog metadata instead of deep-copying thousands of SKU entries.
-    #[serde(default)]
+    /// Compact catalog metadata index derived from the loaded catalog.
+    /// Not persisted: deserialized worlds start empty and
+    /// [`World::hydrate_loaded_snapshot`] rebuilds it. Wrapped in `Arc` so
+    /// snapshot/trial world clones share the immutable catalog metadata
+    /// instead of deep-copying thousands of SKU entries.
+    #[serde(skip, default)]
     pub catalog: Arc<CatalogIndex>,
     /// Transient guard suppressing public progression signals during private
     /// Quiet Desk settlements (never serialized).

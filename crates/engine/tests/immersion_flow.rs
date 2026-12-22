@@ -179,6 +179,11 @@ fn scheduler_catchup_after_restart_matches_continuous_run() {
     let (world, _) = simulate_days(9001, 8);
     let snapshot = world.to_snapshot_value().expect("snapshot");
     let mut resumed = World::from_snapshot_value(snapshot).expect("decode");
+    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    resumed
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate decoded snapshot");
     for day in 8..16u64 {
         let now = T0 + i64::try_from(day).unwrap_or(0) * DAY_MS + DAY_MS / 2;
         resumed.world_time_ms = now;

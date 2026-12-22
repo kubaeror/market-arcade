@@ -4,7 +4,9 @@
 //! # Versioning policy
 //!
 //! `schema_version` is persisted on every snapshot and is checked before
-//! deserialization. Version [`WORLD_SCHEMA_VERSION`] is the only version this
+//! deserialization. Derived `World::catalog` and `MarketState::seeds` are
+//! skipped by serde, decode empty and are rebuilt by hydration from the
+//! loaded catalog. Version [`WORLD_SCHEMA_VERSION`] is the only version this
 //! build writes. Older versions are upgraded by applying the ordered entries
 //! of [`SNAPSHOT_MIGRATIONS`] (`from -> from + 1`) until the current version
 //! is reached; future versions are rejected with
@@ -251,6 +253,16 @@ fn fingerprint_serialized<T: Serialize>(value: &T) -> Result<String, WorldError>
     Ok(format!("{:016x}", fnv1a_update(FNV_OFFSET, &bytes)))
 }
 
+/// Stable fingerprint of the loaded catalog used for metadata drift and
+/// hydration backfill detection.
+///
+/// # Errors
+///
+/// Returns [`WorldError::Snapshot`] when catalog serialization fails.
+pub(crate) fn catalog_fingerprint(catalog: &Catalog) -> Result<String, WorldError> {
+    fingerprint_serialized(catalog)
+}
+
 /// Builds the snapshot metadata for the currently loaded catalog, content
 /// pack and config.
 ///
@@ -266,7 +278,7 @@ pub fn snapshot_metadata_for(
     content: &ContentBundle,
     config: &GameConfig,
 ) -> Result<SnapshotMetadata, WorldError> {
-    let catalog_fingerprint = fingerprint_serialized(catalog)?;
+    let catalog_fp = catalog_fingerprint(catalog)?;
     let config_fingerprint = fingerprint_serialized(config)?;
     let mut content_hash = fnv1a_update(FNV_OFFSET, &content.schema_version.to_le_bytes());
     content_hash = fnv1a_update(content_hash, content.content_version.as_bytes());
@@ -285,7 +297,7 @@ pub fn snapshot_metadata_for(
     }
     Ok(SnapshotMetadata {
         catalog_version: catalog.catalog_version.clone(),
-        catalog_fingerprint,
+        catalog_fingerprint: catalog_fp,
         content_version: content.content_version.clone(),
         content_fingerprint: format!("{content_hash:016x}"),
         config_fingerprint,
@@ -563,6 +575,25 @@ impl World {
                     base.id
                 )));
             }
+        }
+        let expected_seeds = crate::market::MarketState::from_catalog(catalog).seeds;
+        if self.market.seeds.len() != expected_seeds.len() {
+            return Err(WorldError::Snapshot(format!(
+                "snapshot market seeds out of sync: snapshot has {} seeds, loaded catalog has {} SKUs",
+                self.market.seeds.len(),
+                expected_seeds.len()
+            )));
+        }
+        if self.market.seeds != expected_seeds {
+            return Err(WorldError::Snapshot(
+                "snapshot market seeds do not match loaded catalog".to_string(),
+            ));
+        }
+        let expected_catalog = crate::catalog_index::CatalogIndex::from_catalog(catalog);
+        if self.catalog.as_ref() != &expected_catalog {
+            return Err(WorldError::Snapshot(
+                "snapshot catalog index does not match loaded catalog".to_string(),
+            ));
         }
         Ok(())
     }
