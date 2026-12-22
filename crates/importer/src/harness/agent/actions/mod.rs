@@ -93,7 +93,16 @@ mod tests {
                 .external_inflow_cents
                 >= state.injected_external_inflow_cents
         );
-        // Move to the repayment window so the same helper borrows and repays.
+        // Borrow at T0, then advance into the repayment window so the test
+        // exercises a real elapsed-time lifecycle rather than borrowing and
+        // repaying at the same instant.
+        attempt_credit_and_bundle(&mut world, &mut state).expect("credit borrow");
+        assert!(state.credit_attempted);
+        assert!(!state.credit_repaid, "repayment must wait for its window");
+        let opened = world.credit_summary(&state.primary);
+        assert!(opened.loan.is_some(), "scripted loan must open at T0");
+        let outstanding_opened = world.credit.house_credit_outstanding_cents;
+        assert!(outstanding_opened > 0);
         world.world_time_ms = T0 + 20 * 3_600_000;
         attempt_credit_and_bundle(&mut world, &mut state).expect("credit lifecycle");
         assert!(state.credit_repaid, "scripted repayment must execute");
@@ -105,6 +114,10 @@ mod tests {
         assert_eq!(
             world.profile(&state.primary).expect("profile").debt_cents,
             0
+        );
+        assert!(
+            world.credit.house_credit_outstanding_cents < outstanding_opened,
+            "house outstanding must fall after repayment"
         );
         assert_eq!(world.credit.house_credit_outstanding_cents, 0);
     }

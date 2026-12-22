@@ -88,7 +88,7 @@ pub(in crate::harness::agent) fn attempt_credit_and_bundle(
                 || world.credit.house_credit_outstanding_cents >= outstanding_before
             {
                 return Err(format!(
-                    "scripted credit repayment did not close reduce debt (before {debt_before}, after {debt_after}, closed {})",
+                    "scripted credit repayment did not close and zero debt (before {debt_before}, after {debt_after}, closed {})",
                     repaid.loan_closed
                 ));
             }

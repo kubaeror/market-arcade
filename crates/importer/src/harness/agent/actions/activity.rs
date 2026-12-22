@@ -53,15 +53,25 @@ pub(in crate::harness::agent) fn quiet_buy_indication(
         if indication.side != QuietIndicationSide::Ask || indication.qty_remaining == 0 {
             continue;
         }
-        // Use the existing indication/contrahent pricing as-is (never rewrite
-        // market marks in the harness); verify the mark is in a realistic range.
+        // Use the existing indication/counterparty pricing as-is (never
+        // rewrite market marks in the harness); verify the mark is positive
+        // and bounded by the live catalog price ceiling.
         let fvm_cents = world
             .quote(&indication.sku, Some(profile))
             .map_or(0, |quote| quote.fvm_cents);
+        let max_seed_price = world
+            .catalog
+            .skus
+            .values()
+            .map(|meta| meta.seed_price_cents)
+            .max()
+            .unwrap_or(0)
+            .max(1);
         assert!(
-            fvm_cents > 0 && fvm_cents <= 50_000,
-            "quiet indication `{}` FVM {fvm_cents} outside realistic range",
-            indication.id
+            fvm_cents > 0 && fvm_cents <= max_seed_price.saturating_mul(2),
+            "quiet indication `{}` FVM {fvm_cents} outside catalog-backed range (<= {})",
+            indication.id,
+            max_seed_price.saturating_mul(2)
         );
         let request = QuietIndicationRequest {
             indication_id: indication.id.clone(),
