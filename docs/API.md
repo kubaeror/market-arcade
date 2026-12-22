@@ -211,6 +211,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/armory/rotation` | public | `rotation` |
 | `GET` | `/api/bootstrap` | public | `routes::world::bootstrap` |
 | `GET` | `/api/calendar` | public | `calendar` |
+| `GET` | `/api/catalog/lookup` | optional cookie | `lookup` |
 | `POST` | `/api/certify/execute` | session cookie | `certify_execute` |
 | `POST` | `/api/certify/preview` | session cookie | `certify_preview` |
 | `GET` | `/api/challenges` | optional cookie | `list_challenges` |
@@ -1224,7 +1225,9 @@ panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "collections": [{ "id", "name", "count" }], "wears": [{ "id", "name",
 "count" }], "editions": [{ "id", "name", "count" }], "total_skus",
 "catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
-`editions` is `normal/stattrak/souvenir`, and counts are SKU counts.
+`editions` is `normal/stattrak/souvenir`, and counts are SKU counts. Responses
+include a strong `ETag`; a matching `If-None-Match` (or `*`) returns **304 Not
+Modified** with an empty body.
 
 ### `GET /api/market/movers`
 
@@ -1237,7 +1240,9 @@ Public top movers for the ticker. Query `limit` defaults to 6 and clamps to
 are positive 24h-change SKUs sorted descending, losers negative SKUs sorted
 most-negative first (deterministic SKU tie-break); when no SKU has a 24h
 change both arrays are empty. `price_cents` is last trade price else FVM.
-**Errors:** `400 invalid_request` for a non-integer `limit`.
+The handler builds one top-of-book snapshot per request and scans lightweight
+quotes to pick candidates before materializing full rows for the selected
+movers. **Errors:** `400 invalid_request` for a non-integer `limit`.
 
 ### `GET /api/market/items`
 
@@ -1316,9 +1321,25 @@ is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
 `heating`/`steady`/`cooling`) filled by the Task 6 meta tick.
 `discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
-(oldest to newest).
+(oldest to newest). The server computes one top-of-book snapshot per request,
+applies static search/filter predicates and lightweight sort keys before
+pagination, and only builds full summary cards for the requested page; the
+response contract is unchanged.
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`.
+
+### `GET /api/catalog/lookup`
+
+Public bounded batch lookup used by list/news/venue views instead of one
+`GET /api/market/items/{sku}` request per SKU. Query `skus` is required: a
+comma-separated list of SKU ids (tokens trimmed, duplicates removed preserving
+first-seen order; max 100 unique SKUs and 8,192 raw bytes). Optional session
+cookie applies own-quote-excluded FVM like the market summary reads. **200
+OK** returns `{ "items": [MarketItemSummary], "missing": ["sku"], "revision",
+"world_time_ms" }`; known SKUs appear in request order, unknown ids are
+reported in `missing` instead of failing the whole request. **Errors:** `400
+invalid_request` for a missing/empty/blank-token/malformed/oversized `skus`
+list.
 
 ### `GET /api/market/items/{sku}`
 
@@ -2041,6 +2062,11 @@ validated against the catalog — empty, blank-token or unknown categories retur
 }
 ```
 
+The default `sort=name` path (without price/discount/promo filters) filters
+and sorts static SKU fields first and only quotes the requested page; dynamic
+sort/filter modes use compact per-SKU pricing keys and still build full
+summaries only for the page. Response contract unchanged.
+
 **Errors:** `400 invalid_sort`, `400 invalid_request`.
 
 ### `GET /api/vault/items/{sku}`
@@ -2187,15 +2213,22 @@ public provenance trades for eligible instances and returns `sold_instances`,
 
 ### `GET /api/vault/intake`
 
-Public intake summary; optional session cookie adds viewer quota. **200 OK**:
-`categories` (one per catalog category with display `name` plus
-`CategoryCapStatus`: `category`, `units`, `max_units`, `fvm_cents`,
-`max_fvm_cents`, `capital_share_bps`, `max_share_house_bps`, `at_cap`,
-`near_cap`, `state`), `items` (all SKU summaries: `sku`, `category`,
-`stock_units`, `target_units_micro`, `soft_cap_units`, `hard_cap_units`,
-`intake_state`, `category_state`, `demand_score_bps`, `demand_label`,
-`days_of_supply`), `total`, `user_quota`, `quota_reset_at_ms`, `window_ms`,
-`revision`, `world_time_ms`.
+Public intake summary; optional session cookie adds viewer quota. SKU rows are
+paginated (sorted by SKU id): query `page` (1-based, default 1), `per_page`
+(default 100, clamps to `1..=500`), optional `category` (category id filter),
+optional `skus` (comma-separated filter bounded to 100 unique SKUs with the
+same validation as `/api/catalog/lookup`). **200 OK**: `categories` (one per
+catalog category with display `name` plus `CategoryCapStatus`: `category`,
+`units`, `max_units`, `fvm_cents`, `max_fvm_cents`, `capital_share_bps`,
+`max_share_house_bps`, `at_cap`, `near_cap`, `state`), `items` (page of SKU
+summaries: `sku`, `category`, `stock_units`, `target_units_micro`,
+`soft_cap_units`, `hard_cap_units`, `intake_state`, `category_state`,
+`demand_score_bps`, `demand_label`, `days_of_supply`), `total` (matching SKU
+count before pagination), `page`, `per_page`, `total_pages`, `user_quota`,
+`quota_reset_at_ms`, `window_ms`, `revision`, `world_time_ms`. The default
+page cap keeps the response bounded (~100 rows instead of all 4,108); clients
+that need every row (Screener) fetch pages of 500. **Errors:** `400
+invalid_request` for malformed pagination or an invalid `skus` list.
 
 ### `GET /api/vault/promos`
 

@@ -121,6 +121,43 @@ Snapshot save/load and tick performance are measured in release mode by
    (`/api/portfolio/history`, samples at creation and each day boundary; live
    inventory/prediction marks used by `/api/me` and portfolio reads).
 
+### Public read-model efficiency and live invalidation
+
+- **Top-of-book snapshot:** `engine::valuation::TopOfBookSnapshot` captures
+  public (and optional viewer-excluded) best bid/ask levels for every SKU in
+  one pass over resting orders. `World::quote_with_book`,
+  `World::quote_lite_with_book` and the underlying
+  `fvm_and_public_book_for_viewer_with_book` produce byte-identical results to
+  the direct scan paths; snapshots are per-request/per-revision only (rebuilt
+  after any order/tick mutation, never persisted or reused across revisions).
+- **List/mover/detail paths:** `/api/market/items` builds one snapshot per
+  request, filters statically and computes lightweight price/spread/volume
+  keys before pagination, then constructs full summary cards only for the
+  requested page; `/api/market/movers` scans lightweight quotes and materializes
+  full rows for selected gainers/losers; market/vault detail variants reuse the
+  same snapshot and catalog index instead of scanning orders per variant.
+  `/api/vault/items` does the same with compact `vault_list_key` pricing keys
+  (shared with `sku_quote`), building full summaries only for the requested
+  page; `/api/vault/intake` filters and paginates SKU rows before building
+  summaries (default 100, max 500).
+  `/api/market/facets` serves a strong ETag with 304 revalidation.
+- **Batch catalog lookup:** `GET /api/catalog/lookup?skus=...` resolves up to
+  100 unique SKUs in one request with `MarketItemSummary` rows and a `missing`
+  list; the web `useSkuLookup` hook chunks larger sets into bounded react-query
+  cached batches instead of one detail request per SKU.
+- **Client invalidation:** `LiveEventsProvider` uses
+  `LiveInvalidationScheduler`: tick-driven invalidation is throttled to 4 s and
+  skips low-churn/static roots (market lookup/facets, profiles, quests, paths,
+  contacts, journal, offline report, pedigree) while revision/notification
+  events keep the fast 250 ms broad invalidation (except screener/operator/
+  bootstrap/trade-journal) and session events still invalidate everything.
+  Polling `/api/world/status` stays the fallback and patches/reconciles the
+  revision on reconnect.
+- **Benchmarks:** `crates/server/tests/read_perf.rs` (ignored, release or debug)
+  reports average HTTP timings/bytes for market items, movers, Vault items,
+  Vault intake, detail and catalog lookup with 150 open limit orders; run with
+  `cargo test -p server --test read_perf -- --ignored --nocapture`.
+
 ### Sessions, clock and offline catch-up
 
 - `POST /api/session/select` enforces one active session; `replace: true`
