@@ -14,7 +14,11 @@ export function outcomeDisplayName(
   outcome: ContainerOutcome,
   lookup: ReadonlyMap<string, OutcomeLookup>,
 ): string {
-  return lookup.get(outcome.sku)?.name ?? prettySkuName(outcome.base_id || outcome.sku)
+  return (
+    outcome.display_name ||
+    lookup.get(outcome.sku)?.name ||
+    prettySkuName(outcome.base_id || outcome.sku)
+  )
 }
 
 export interface OutcomeMoveSource {

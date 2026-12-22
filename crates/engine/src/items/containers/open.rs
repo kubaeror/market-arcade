@@ -22,6 +22,12 @@ pub struct ContainerOutcome {
     pub sku: String,
     /// Base item id.
     pub base_id: String,
+    /// Human-readable outcome display name resolved from the catalog.
+    #[serde(default)]
+    pub display_name: String,
+    /// Catalog image filename resolved from the catalog.
+    #[serde(default)]
+    pub image: String,
     /// Rarity id.
     pub rarity: String,
     /// Outcome group.
@@ -204,9 +210,24 @@ impl crate::world::World {
                 .catalog
                 .base(&base_id)
                 .map_or(meta.rarity.clone(), |base| base.rarity.clone());
+            let base_name = self
+                .catalog
+                .base(&base_id)
+                .map_or_else(|| meta.display_name.clone(), |base| base.name.clone());
+            let display_name = if meta.display_name.is_empty() {
+                base_name.clone()
+            } else {
+                meta.display_name.clone()
+            };
             let mut outcome = ContainerOutcome {
                 sku: output_sku.clone(),
                 base_id: base_id.clone(),
+                display_name,
+                image: if meta.image.is_empty() {
+                    "placeholder-item.svg".to_string()
+                } else {
+                    meta.image.clone()
+                },
                 rarity,
                 group: row.group.clone(),
                 is_rare_special: row.is_rare_special,
@@ -333,6 +354,16 @@ impl crate::world::World {
                     related_id: Some(container.id.clone()),
                 });
                 outcome.sku = resolved_sku;
+                outcome.display_name = if resolved_meta.display_name.is_empty() {
+                    base_name
+                } else {
+                    resolved_meta.display_name.clone()
+                };
+                outcome.image = if resolved_meta.image.is_empty() {
+                    "placeholder-item.svg".to_string()
+                } else {
+                    resolved_meta.image.clone()
+                };
                 outcome.instance_id = Some(instance_id);
                 outcome.float_micro = Some(float_micro);
                 outcome.wear = Some(derived_wear.to_string());

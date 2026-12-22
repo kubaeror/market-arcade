@@ -139,7 +139,8 @@ export function ContainerPreviewModal({
                 <KeyRound className="size-3.5 text-lavender" aria-hidden />
                 Key:{' '}
                 <span className="text-lavender">
-                  {preview.key_name ?? prettySkuName(preview.key_sku ?? 'key')}
+                  {preview.key_name ??
+                    (preview.key_sku ? prettySkuName(preview.key_sku) : 'Matching key')}
                 </span>
                 <span className="num text-text3">({preview.key_sku})</span>
               </span>
@@ -187,7 +188,7 @@ export function ContainerPreviewModal({
                       <td className="px-2.5 py-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-text">
-                            {prettySkuName(row.base_id)}
+                            {row.target_name || prettySkuName(row.base_id)}
                           </span>
                           {row.is_rare_special && (
                             <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">

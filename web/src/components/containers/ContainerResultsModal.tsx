@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   CheckSquare,
@@ -29,6 +29,8 @@ export interface OutcomeLookupEntry {
 }
 
 type ResultSort = 'value_desc' | 'value_asc' | 'rarity' | 'name'
+
+const RESULTS_PAGE_SIZE = 60
 
 const RESULT_SORTS: Array<{ value: ResultSort; label: string }> = [
   { value: 'value_desc', label: 'Value: high to low' },
@@ -109,6 +111,7 @@ export function ContainerResultsModal({
   const [hitsOnly, setHitsOnly] = useState(false)
   const [minValueDollars, setMinValueDollars] = useState('')
   const [skipAnimation, setSkipAnimation] = useState(false)
+  const [page, setPage] = useState(0)
 
   useResetOnChange(open ? result : null, () => {
     if (open) {
@@ -116,6 +119,7 @@ export function ContainerResultsModal({
       setSort('value_desc')
       setHitsOnly(false)
       setMinValueDollars('')
+      setPage(0)
     }
   })
 
@@ -126,7 +130,9 @@ export function ContainerResultsModal({
 
   const nameFor = useCallback(
     (outcome: ContainerOutcome) =>
-      lookup.get(outcome.sku)?.name ?? prettySkuName(outcome.base_id || outcome.sku),
+      outcome.display_name ||
+      lookup.get(outcome.sku)?.name ||
+      prettySkuName(outcome.base_id || outcome.sku),
     [lookup],
   )
 
@@ -159,6 +165,15 @@ export function ContainerResultsModal({
         }
       })
   }, [indexed, hitsOnly, minValueDollars, sort, bigPullThresholdCents, nameFor])
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / RESULTS_PAGE_SIZE))
+  const safePage = Math.min(page, pageCount - 1)
+  const pageStart = safePage * RESULTS_PAGE_SIZE
+  const visible = filtered.slice(pageStart, pageStart + RESULTS_PAGE_SIZE)
+
+  useEffect(() => {
+    setPage(0)
+  }, [hitsOnly, minValueDollars, sort, result])
 
   const selectedOutcomes = useMemo(
     () => indexed.filter(({ index }) => selected.has(index)).map(({ outcome }) => outcome),
@@ -298,7 +313,9 @@ export function ContainerResultsModal({
             />
           </label>
           <span className="num ml-auto text-[11px] text-text3">
-            Showing {filtered.length} of {result.results.length}
+            {filtered.length === 0
+              ? `Showing 0 of ${result.results.length}`
+              : `Showing ${pageStart + 1}–${Math.min(pageStart + RESULTS_PAGE_SIZE, filtered.length)} of ${filtered.length}${filtered.length === result.results.length ? '' : ` (filtered from ${result.results.length})`}`}
           </span>
         </div>
 
@@ -312,7 +329,7 @@ export function ContainerResultsModal({
             onClick={selectAllFiltered}
             leftIcon={<CheckSquare className="size-3.5" />}
           >
-            Select shown
+            Select filtered ({filtered.length})
           </Button>
           <ResultAction
             label="Sell selected to VAULT730"
@@ -361,21 +378,48 @@ export function ContainerResultsModal({
             {result.results.length} outcome{result.results.length === 1 ? '' : 's'}.
           </p>
         ) : (
-          <div className="grid max-h-[min(48vh,460px)] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
-            {filtered.map(({ outcome, index }) => (
-              <ContainerOutcomeCard
-                key={`${index}-${outcome.sku}`}
-                outcome={outcome}
-                index={index}
-                checked={selected.has(index)}
-                skipAnimation={skipAnimation}
-                bigPullThresholdCents={bigPullThresholdCents}
-                displayName={nameFor(outcome)}
-                image={lookup.get(outcome.sku)?.image ?? null}
-                onToggle={toggle}
-              />
-            ))}
-          </div>
+          <>
+            <div className="grid max-h-[min(48vh,460px)] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
+              {visible.map(({ outcome, index }) => (
+                <ContainerOutcomeCard
+                  key={`${index}-${outcome.sku}`}
+                  outcome={outcome}
+                  index={index}
+                  checked={selected.has(index)}
+                  skipAnimation={skipAnimation}
+                  bigPullThresholdCents={bigPullThresholdCents}
+                  displayName={nameFor(outcome)}
+                  image={
+                    outcome.image || lookup.get(outcome.sku)?.image || null
+                  }
+                  onToggle={toggle}
+                />
+              ))}
+            </div>
+            {pageCount > 1 && (
+              <div className="flex items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-2.5 py-2 text-[11px] text-text2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage === 0}
+                  onClick={() => setPage(Math.max(0, safePage - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="num text-text3">
+                  Page {safePage + 1} / {pageCount}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage >= pageCount - 1}
+                  onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
+          </>
         )}
 
         <p className="num text-[10px] text-text3">

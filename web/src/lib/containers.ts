@@ -4,7 +4,7 @@ import type { ContainerOpenRequest, ContainerOutcome, InventoryItem } from '../a
 import { clampCartQty } from './vaultCart'
 
 /** Fallback stepper ceiling until the server preview returns `max_bulk_open`/`max_opens` (which are authoritative). */
-export const DEFAULT_MAX_BULK_OPEN = 50
+export const DEFAULT_MAX_BULK_OPEN = 500
 
 export interface ContainerTile {
   sku: string
@@ -18,6 +18,7 @@ export interface ContainerTile {
   containerType: string
   requiresKey: boolean
   keySku: string | null
+  keyName?: string | null
   /** Total owned containers across all stack rows/lockers. */
   qty: number
   /** Matching keys currently owned (from server inventory summary). */
@@ -103,6 +104,7 @@ export function containerTileFromStacks(entries: InventoryItem[]): ContainerTile
         containerType: entry.container_type ?? 'container',
         requiresKey,
         keySku: entry.container_key_sku ?? null,
+        keyName: entry.container_key_name ?? null,
         qty: entry.qty,
         keysOwned,
         opensAvailable: containerPossibleOpens(entry.qty, keysOwned, requiresKey),
@@ -119,8 +121,13 @@ export function containerTileFromStacks(entries: InventoryItem[]): ContainerTile
 export const CONTAINER_TYPE_LABELS: Record<string, string> = {
   case: 'Weapon Cases',
   sticker_capsule: 'Sticker Capsules',
+  autograph_capsule: 'Autograph Capsules',
   souvenir_package: 'Souvenir Packages',
+  souvenir_highlight: 'Souvenir Highlight Packages',
   pins_capsule: 'Collectible Pins Capsules',
+  patch_capsule: 'Patch Capsules',
+  music_kit_box: 'Music Kit Boxes',
+  graffiti_box: 'Graffiti Boxes',
   container: 'Other Containers',
 }
 
@@ -163,7 +170,18 @@ export function groupContainerTiles(tiles: ContainerTile[]): Array<{
   label: string
   tiles: ContainerTile[]
 }> {
-  const order = ['case', 'sticker_capsule', 'souvenir_package', 'pins_capsule', 'container']
+  const order = [
+    'case',
+    'sticker_capsule',
+    'autograph_capsule',
+    'souvenir_package',
+    'souvenir_highlight',
+    'pins_capsule',
+    'patch_capsule',
+    'music_kit_box',
+    'graffiti_box',
+    'container',
+  ]
   const groups = new Map<string, ContainerTile[]>()
   for (const tile of tiles) {
     const list = groups.get(tile.containerType) ?? []

@@ -16,6 +16,12 @@ pub struct ContainerOddsEntry {
     pub target_sku: String,
     /// Target base item id.
     pub base_id: String,
+    /// Human-readable target display name resolved from the catalog.
+    #[serde(default)]
+    pub target_name: String,
+    /// Catalog image filename for the target.
+    #[serde(default)]
+    pub target_image: String,
     /// Target rarity id.
     pub rarity: String,
     /// Outcome group (`rare_special` or rarity id).
@@ -170,9 +176,22 @@ impl crate::world::World {
         for row in &container.drop_table {
             let (normal, stattrak) = entry_estimated_value(self, row);
             ev_per_open = ev_per_open.saturating_add(ev_of_entry(self, row));
+            let target_meta = self.catalog.sku(&row.target_sku);
+            let target_base = self.catalog.base(&row.target_base_id);
+            let target_name = target_meta
+                .map(|meta| meta.display_name.clone())
+                .filter(|name| !name.is_empty())
+                .or_else(|| target_base.map(|base| base.name.clone()))
+                .unwrap_or_else(|| row.target_sku.clone());
+            let target_image = target_meta
+                .map(|meta| meta.image.clone())
+                .filter(|image| !image.is_empty())
+                .unwrap_or_else(|| "placeholder-item.svg".to_string());
             odds.push(ContainerOddsEntry {
                 target_sku: row.target_sku.clone(),
                 base_id: row.target_base_id.clone(),
+                target_name,
+                target_image,
                 rarity: row.rarity.clone(),
                 group: row.group.clone(),
                 probability_bps: row.probability_bps,

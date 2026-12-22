@@ -1,18 +1,68 @@
 /** Fallback display naming for APIs that return SKU/base ids without names. */
 
-const PREFIXES = ['skin-', 'sticker-', 'crate-', 'key-', 'collectible-', 'agent-', 'patch-']
+const PREFIXES = [
+  ['skin-', 'Skin'],
+  ['sticker-', 'Sticker'],
+  ['crate-', 'Container'],
+  ['key-', 'Key'],
+  ['collectible-', 'Collectible'],
+  ['agent-', 'Agent'],
+  ['patch-', 'Patch'],
+  ['music_kit-', 'Music Kit'],
+  ['music-kit-', 'Music Kit'],
+  ['keychain-', 'Charm'],
+  ['graffiti-', 'Graffiti'],
+] as const
+
 const WEAR_TOKENS = new Set(['fn', 'mw', 'ft', 'ww', 'bs'])
 const EDITION_TOKENS = new Set(['normal', 'stattrak', 'souvenir'])
 
+const ACRONYMS = new Set([
+  'ak',
+  'awp',
+  'm4a1',
+  'm4a4',
+  'usp',
+  'ssg',
+  'mp5',
+  'mp7',
+  'mp9',
+  'p90',
+  'p250',
+  'mac',
+  'galil',
+  'famas',
+  'tec',
+  'cz75',
+  'mag',
+  'sg',
+  'xm1014',
+  'm249',
+  'negev',
+  'nova',
+  'scar',
+  'g3sg1',
+  'bizon',
+  'r8',
+  'hkp2000',
+  'dual',
+])
+
 /**
  * Turns a catalog SKU like `skin-ak47-redline_ft_normal` or a base id like
- * `crate-4669` into a readable fallback label. Used only where an endpoint
- * (container odds/results) does not include the catalog display name.
+ * `crate-4669` into a readable fallback label. Used only where an endpoint or
+ * lookup does not provide the catalog display name; raw ids are never shown as
+ * the primary label.
  */
 export function prettySkuName(sku: string): string {
-  let value = sku
-  for (const prefix of PREFIXES) {
+  if (!sku.trim()) {
+    return 'Unknown item'
+  }
+  let value = sku.trim()
+  let category = 'Item'
+  for (const [prefix, label] of PREFIXES) {
     if (value.startsWith(prefix)) {
+      category = label
       value = value.slice(prefix.length)
       break
     }
@@ -33,17 +83,15 @@ export function prettySkuName(sku: string): string {
       parts.pop()
     }
   }
-  const words = parts
-    .join(' ')
-    .replace(/[-]+/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
-  if (words.length === 0) {
-    return sku
+  const joined = parts.join(' ').replace(/-+/g, ' ').trim()
+  if (!joined || /^[0-9a-f]+$/i.test(joined)) {
+    return `${category} #${value.replace(/^[-_]+/, '') || sku}`
   }
+  const words = joined.split(/\s+/).filter(Boolean)
   return words
     .map((word) => {
-      if (/^ak\d*$/i.test(word)) {
+      const lower = word.toLowerCase()
+      if (ACRONYMS.has(lower) || /^[a-z]+\d+[a-z0-9-]*$/i.test(word)) {
         return word.toUpperCase()
       }
       if (/^\d+$/.test(word)) {

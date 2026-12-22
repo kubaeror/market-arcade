@@ -358,7 +358,7 @@ mod tests {
         assert_invalid(&config, "invalid Task 6 provenance/crafting anchors");
         config.provenance.min_fvm_cents = 5_000;
         assert_invalid(&config, "invalid Task 6 provenance/crafting anchors");
-        config.crafting.containers.max_bulk_open = 50;
+        config.crafting.containers.max_bulk_open = 500;
         assert_invalid(&config, "invalid promo/campaign configuration anchors");
         config.promos.max_concurrent = 32;
         assert_invalid(&config, "invalid booms configuration anchors");

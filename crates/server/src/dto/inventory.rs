@@ -106,6 +106,8 @@ pub struct InventoryEntryDto {
     pub is_container: bool,
     /// Matching key SKU for key-required containers.
     pub container_key_sku: Option<String>,
+    /// Matching key display name for key-required containers.
+    pub container_key_name: Option<String>,
     /// Matching keys currently owned (containers only).
     pub container_keys_owned: Option<u64>,
     /// Opens available right now for containers.

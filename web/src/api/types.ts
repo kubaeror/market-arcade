@@ -1160,6 +1160,7 @@ export interface InventoryItem {
   container_type?: string | null
   is_container?: boolean
   container_key_sku?: string | null
+  container_key_name?: string | null
   container_keys_owned?: number | null
   container_opens_available?: number | null
   container_ev_per_open_cents?: number | null
@@ -2091,6 +2092,8 @@ export interface ContainerOpenRequest {
 export interface ContainerOddsEntry {
   target_sku: string
   base_id: string
+  target_name?: string
+  target_image?: string
   rarity: string
   group: string
   probability_bps: number
@@ -2129,6 +2132,8 @@ export interface ContainerPreviewResponse {
 export interface ContainerOutcome {
   sku: string
   base_id: string
+  display_name?: string
+  image?: string
   rarity: string
   group: string
   is_rare_special: boolean

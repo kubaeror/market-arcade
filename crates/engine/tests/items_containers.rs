@@ -219,7 +219,15 @@ fn bulk_limits_all_possible_and_deterministic_rng() {
     let (mut world, profile) = setup("Bulk");
     let max_bulk = world.rules.crafting.containers.max_bulk_open;
     world
-        .mint_stack(&profile, KEYLESS_SKU, max_bulk + 5, 550, "test", None, None)
+        .mint_stack(
+            &profile,
+            KEYLESS_SKU,
+            max_bulk + 5,
+            i64::try_from((max_bulk + 5) * 10).expect("basis"),
+            "test",
+            None,
+            None,
+        )
         .expect("capsules");
     let err = world
         .open_containers(
@@ -235,12 +243,9 @@ fn bulk_limits_all_possible_and_deterministic_rng() {
         .expect("all possible");
     assert_eq!(result.opened_qty, max_bulk);
     let total_basis: i64 = result.results.iter().map(|r| r.cost_basis_cents).sum();
-    assert_eq!(total_basis, 500);
+    assert_eq!(total_basis, i64::try_from(max_bulk).expect("qty") * 10);
     for outcome in &result.results {
-        assert_eq!(
-            outcome.cost_basis_cents,
-            500 / i64::try_from(max_bulk).expect("qty")
-        );
+        assert_eq!(outcome.cost_basis_cents, 10);
     }
     // Determinism: same seed and same operations yield identical results.
     let run = |seed_name: &str| -> Vec<String> {

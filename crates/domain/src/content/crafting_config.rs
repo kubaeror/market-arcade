@@ -27,15 +27,15 @@ pub struct CraftingConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContainerCraftConfig {
     /// Maximum containers per single open request.
-    #[serde(default = "default_50_u64")]
+    #[serde(default = "default_500_u64")]
     pub max_bulk_open: u64,
     /// Estimated output value in cents that flags a `BIG PULL`.
     #[serde(default = "default_50000")]
     pub big_pull_threshold_cents: i64,
 }
 
-const fn default_50_u64() -> u64 {
-    50
+const fn default_500_u64() -> u64 {
+    500
 }
 const fn default_50000() -> i64 {
     50_000
@@ -44,7 +44,7 @@ const fn default_50000() -> i64 {
 impl Default for ContainerCraftConfig {
     fn default() -> Self {
         Self {
-            max_bulk_open: default_50_u64(),
+            max_bulk_open: default_500_u64(),
             big_pull_threshold_cents: default_50000(),
         }
     }

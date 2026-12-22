@@ -416,7 +416,7 @@ pub fn build() -> ContentEnvelope<Config> {
             },
             crafting: CraftingRules {
                 containers: ContainerCraftRules {
-                    max_bulk_open: 50,
+                    max_bulk_open: 500,
                     big_pull_threshold_cents: 50_000,
                 },
                 trade_up: TradeUpRules {

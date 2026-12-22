@@ -128,6 +128,7 @@ pub(super) fn build_entries(
             container_type: None,
             is_container: false,
             container_key_sku: None,
+            container_key_name: None,
             container_keys_owned: None,
             container_opens_available: None,
             container_ev_per_open_cents: None,
@@ -162,6 +163,7 @@ pub(super) fn build_entries(
         let effective_locker_id = stack.locker_id.clone().or_else(|| main_locker_id.clone());
         let container_meta = world.catalog.container_by_sku(&stack.sku);
         let container_key_sku = container_meta.and_then(|c| c.key_sku.clone());
+        let container_key_name = container_meta.and_then(|c| c.key_name.clone());
         let keys_owned = container_key_sku
             .as_deref()
             .and_then(|key| key_qty.get(key).copied());
@@ -221,6 +223,7 @@ pub(super) fn build_entries(
             container_type: stack.container_type.clone(),
             is_container: stack.is_container,
             container_key_sku,
+            container_key_name,
             container_keys_owned: keys_owned,
             container_opens_available: opens_available,
             container_ev_per_open_cents: ev,

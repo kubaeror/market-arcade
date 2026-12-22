@@ -81,7 +81,7 @@ export function ContainerTileCard({
     : localMax
   const [qty, setQty] = useState(1)
   const effectiveQty = Math.min(Math.max(1, qty), Math.max(1, maxOpens))
-  const keyLabel = tile.keySku ? prettySkuName(tile.keySku) : 'matching key'
+  const keyLabel = tile.keyName ?? (tile.keySku ? prettySkuName(tile.keySku) : 'matching key')
   const missingKeys = tile.requiresKey && tile.keysOwned === 0
   const partialKeys = tile.requiresKey && tile.keysOwned > 0 && tile.keysOwned < tile.qty
   const canOpenAny = maxOpens >= 1
