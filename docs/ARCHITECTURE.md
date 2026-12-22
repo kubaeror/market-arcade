@@ -94,17 +94,28 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
   `6215342747066774320`). It is taken from a checked-out pool connection that
   stays owned by the guard, so the pool cannot return/reap the session while
   the process serves; the pool keeps its other connections for snapshots.
+- **Bootstrap probes:** startup probes the guard before `WorldStore::load`,
+  before both direct bootstrap snapshot saves (recovery and new-world
+  initialization) and again before returning `AppState`, so lock loss during
+  migrations/load/recovery aborts bootstrap without writing or serving.
 - **Health and loss of lock:** a background keepalive (5 s) and `/api/ready`
-  probe (2 s bounded) run `SELECT ... FROM pg_locks` on the held connection to
-  confirm both connectivity and that the session still owns the lock. On any
-  failure the guard becomes unhealthy: `/api/ready` returns 503
-  `reason: "writer_lock_lost"` with `writer_lock: "lost"`, mutating commit
-  helpers (`commit_mutation*`, `persist_world`, `replace_world`) reject with
-  HTTP 503 `writer_lock_lost` before any store write, and background tick,
-  idle watchdog and catch-up workers stop advancing. Reads may still be
-  served (potentially stale) while `/api/health` liveness stays 200. The server
-  does not auto-reacquire silently (which could race a replacement writer);
-  restart it after confirming no other API writer is running.
+  run a `SELECT ... FROM pg_locks` probe on the held connection to confirm
+  connectivity and ownership. The probe itself and the readiness handler bound
+  mutex wait/query time; `/api/ready` runs the DB and writer-lock probes
+  concurrently (worst case ~one 2 s probe budget, well under the 5 s Compose
+  healthcheck timeout). Loss is sticky/fail-closed: any probe failure latches
+  the guard unhealthy until restart (it never flips back healthy): `/api/ready`
+  returns 503 `reason: "writer_lock_lost"` with `writer_lock: "lost"`,
+  mutating commit helpers (`commit_mutation*`, `persist_world`,
+  `replace_world`) active-probe and reject with HTTP 503 `writer_lock_lost`
+  before any store write, and background tick/idle/catch-up workers stop
+  advancing. Reads may still be served (potentially stale) while
+  `/api/health` liveness stays 200. The server does not auto-reacquire
+  (which could race a replacement writer); restart it after confirming no
+  other API writer is running. If the catch-up worker exits unexpectedly while
+  its session is still `catching_up`, readiness fails with
+  `catchup_worker_failed` instead of leaving a wedged session; restart recovers
+  the catch-up.
 - **Shutdown and errors:** graceful SIGINT/SIGTERM drains HTTP, aborts/awaits
   background workers (including any catch-up worker), attempts the final
   `persist_world`, then releases the advisory lock and closes the dedicated
@@ -112,19 +123,15 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
   the connection (PostgreSQL releases session locks when the session ends).
   The lock connection is never returned to the pool holding a session lock.
 - **Maintenance reset / migrations:** CLI `reset` takes the same lock before
-  migrations and destructive clear/save, so it fails clearly while an API is
-  live and releases cleanly after reset; `migrate` remains available using
-  SQLx's migration lock. Routing reset remains safe through the running
-  in-process API.
-- **Split deployment and merge notes:** `chore/coolify-split` (PR #1) splits
-  Coolify into `vault730-db` → `vault730-api` (exactly one replica) →
-  `vault730-web`; deploy order is database healthy → migrations → API (wait
-  for `/api/ready` `writer_lock: "ok"`) → web, with no horizontal API replicas
-  or overlapping old/new writers. PR #7 owns the readiness/atomic persistence
-  contract, PR #11 shutdown drain/catch-up join, PR #16 hardening and PR #17
-  snapshot persistence may modify the same `bootstrap.rs`/`main.rs`/`state.rs`
-  paths: keep `finalize_shutdown` ordering (stop workers, final save, release
-  guard) and the `writer_lock` readiness field when merging.
+  migrations and atomically replaces the stored snapshot (`WorldStore::replace`,
+  no clear-then-save window), releasing the lock on success and on failure;
+  it fails clearly while an API is live and leaves the stored snapshot
+  untouched. `migrate` remains available using SQLx's migration lock. Routing
+  reset remains safe through the running in-process API.
+- **Split deployment:** separate `vault730-db` → `vault730-api` (exactly one
+  writer replica) → `vault730-web` resources use deploy order database healthy
+  → migrations → API (wait for `/api/ready` `writer_lock: "ok"`) → web, with no
+  horizontal API replicas or overlapping old/new writers.
 
 ## Game state, snapshots and bounded history
 
@@ -416,6 +423,14 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   structured 401/403/409 errors, Quiet privacy and non-negative balances.
   `api_docs_inventory.rs` enforces that every registered route has
   method/path/auth documentation in `docs/API.md`.
+- PostgreSQL integration tests are opt-in via `TEST_DATABASE_URL` and must run
+  sequentially against a given database because they contend on the fixed
+  database-scoped writer advisory key:
+  `cargo test -p persistence --test postgres_store -- --ignored --test-threads=1`
+  then `cargo test -p server --test postgres_single_writer -- --ignored --test-threads=1`.
+  Never run those ignored binaries concurrently against the same database; each
+  binary serializes its own lock tests, and parallel CI jobs should use
+  isolated databases.
 - Frontend verification (Tasks 13–17): `web` typecheck, oxlint, Vitest
   component/unit tests and a production Vite build; Playwright Chromium E2E
   suite (`web/e2e/01-profiles` … `06-a11y-responsive`) runs serially against a
@@ -452,9 +467,9 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
   pinned to `0`, containers have healthchecks/restart/log rotation/resource
   limits, and `pgdata` persists Postgres data. The split Coolify topology
-  (`chore/coolify-split` PR #1) runs `vault730-db`, `vault730-api` (one API
-  writer replica, private alias `api`) and `vault730-web` as separate
-  resources; the single-writer advisory lock is mandatory for both topologies
-  and horizontal API replicas are not supported in v1. See
+  (`vault730-db`, `vault730-api` with one API writer replica/private alias
+  `api`, and `vault730-web`) uses separate resources; the single-writer
+  advisory lock is mandatory for both topologies and horizontal API replicas
+  are not supported in v1. See
   [`docs/DEPLOY.md`](DEPLOY.md) for the runbook, backups/restore, reset,
   upgrades/rollback and `scripts/post-deploy-smoke.sh`.

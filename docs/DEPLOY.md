@@ -76,31 +76,34 @@ The API enforces **one writer process per PostgreSQL database** at runtime:
   advisory lock and is single-process local dev/E2E only (`/api/ready`
   reports `writer_lock: "not_applicable"`).
 - A 5 s keepalive and `/api/ready` verify the held connection and `pg_locks`
-  ownership (bounded probe). If the lock connection/session is lost,
-  `/api/ready` returns HTTP 503 with `writer_lock: "lost"` and
-  `reason: "writer_lock_lost"`, mutating calls return HTTP 503
+  ownership (bounded probe; startup probes before load/both boot saves and
+  before serving). Loss is sticky/fail-closed: if the lock connection/session
+  is lost, `/api/ready` returns HTTP 503 with `writer_lock: "lost"` and
+  `reason: "writer_lock_lost"` (plus `catchup_worker_failed` if a catch-up
+  worker exits while its session is stuck), mutating calls return HTTP 503
   `writer_lock_lost`, and tick/idle/catch-up workers stop advancing. Confirm
   no other writer is running, then restart `api`; `/api/health` remains
-  liveness-only (HTTP 200 while the process serves). Do not run multiple API
-  replicas or expect read-only replicas to be writable (v1 has no leader
-  election/horizontal API scale-out).
+  liveness-only (HTTP 200 while the process serves). Readiness DB and lock
+  probes run concurrently under bounded timeouts (~2 s worst case), below the
+  5 s Compose healthcheck timeout. Do not run multiple API replicas or expect
+  read-only replicas to be writable (v1 has no leader election/horizontal API
+  scale-out).
 - **Split Coolify deploy order** (`vault730-db` → migrations → `vault730-api` →
   `vault730-web`):
   1. `vault730-db` is healthy.
-  2. Apply migrations with `vault730-server migrate` (SQLx's own migration
-     lock/transaction; it does not take the API writer lock), or let the API's
-     startup auto-migrate once the previous API is stopped.
+  2. Stop the old `api` first (brief downtime in v1), then apply migrations
+     with `vault730-server migrate` (SQLx's own migration lock/transaction; it
+     does not take the API writer lock) or let the new API startup auto-migrate.
+     Online-compatible migrations can technically be applied while the old API
+     serves, but stopping first keeps deployment ordering deterministic.
   3. Start/redeploy **exactly one** `vault730-api` instance. No horizontal
      replicas, autoscaling or overlapping old/new API writers: if the new
      process starts while the old one holds the lock it exits with the error
-     above. Stop the old API first, then start the replacement (brief
-     downtime in v1). Wait for `/api/ready` with `writer_lock: "ok"` (and
-     `ready: true`) before routing traffic.
+     above. Wait for `/api/ready` with `writer_lock: "ok"` (and `ready: true`)
+     before routing traffic.
   4. Start/route `vault730-web` (`api:8080` upstream via Caddy alias).
   The legacy `compose.coolify.yaml` stack follows the same `db` → `api` →
-  `web` order and single-writer rule. Merge note: the split resources come
-  from `chore/coolify-split` (PR #1); preserve this single-writer section and
-  deploy order when merging the split topology/runbook.
+  `web` order and single-writer rule.
 
 ## Production environment variables
 
@@ -357,10 +360,11 @@ curl -fsS -X POST http://market.local/api/operator/world/reset \
 
 Back up first (`pg_dump`, below) if the previous world may ever be needed.
 CLI alternative for a stopped stack: `reset` now acquires the same exclusive
-PostgreSQL writer advisory lock before migrations and the destructive
-clear/save. While a live `api` still holds the lock, reset fails clearly with
-the held-lock error and leaves the stored snapshot untouched; after `api`
-stops it acquires the lock, writes the fresh snapshot and releases the lock.
+PostgreSQL writer advisory lock before migrations and atomically replaces the
+stored snapshot (`WorldStore::replace`, no clear-then-save window), releasing
+the lock on success and on failure. While a live `api` still holds the lock,
+reset fails clearly with the held-lock error and leaves the stored snapshot
+untouched; after `api` stops it replaces the snapshot and releases the lock.
 Keeping the stop/reset/start sequence below is still recommended:
 
 ```sh
@@ -558,7 +562,8 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | `503` / `502` / `404` from Traefik for `market.local` | Confirm `curl --resolve market.local:80:<ip> http://market.local/api/health` reaches Traefik; check `web` container logs/health. Verify the application's `docker_compose_domains` maps `web` to `http://market.local` (GET `/api/v1/applications/<uuid>`), redeploy after changing it, and inspect `docker inspect <web-container>` for Coolify's generated `traefik.*` labels plus `docker inspect <traefik-container>` networks (`COOLIFY_NETWORK`). |
 | API container exits at startup | Logs will say `DATABASE_URL`/`OPERATOR_KEY`/`SESSION_SECRET must be set` when env is missing. Check `db` is healthy and `DATABASE_URL` password matches `POSTGRES_PASSWORD` (URL-encode special chars or use hex). |
 | API container exits at startup: log says `already holds the PostgreSQL writer advisory lock` | Another `api` or `reset` process still writes to the same database. Check Coolify replicas/old API containers and `vault730-server` reset jobs, stop duplicates so exactly one API writer remains, then start/redeploy the API. Never run two API replicas horizontally. |
-| `/api/ready` returns 503 with `writer_lock: "lost"` / `reason: "writer_lock_lost"` | The dedicated advisory-lock connection/session was lost. Mutations return 503 `writer_lock_lost`. Confirm no other writer is running, restart `api`, and wait for `/api/ready` `writer_lock: "ok"`; do not keep serving writes from an unguarded process. |
+| `/api/ready` returns 503 with `writer_lock: "lost"` / `reason: "writer_lock_lost"` | The dedicated advisory-lock connection/session was lost (loss is sticky until restart). Mutations return 503 `writer_lock_lost`. Confirm no other writer is running, restart `api`, and wait for `/api/ready` `writer_lock: "ok"`; do not keep serving writes from an unguarded process. |
+| `/api/ready` returns 503 with `reason: "catchup_worker_failed"` | The chunked catch-up worker exited while the active session is still marked `catching_up`. Reads still work; restart `api` so startup recovery finishes catch-up before serving writes/readiness. |
 | CLI `reset` fails with the held writer advisory lock error | A live `api` still owns the world. Use the in-process operator reset endpoint while it runs, or stop `api` first and rerun CLI `reset`; the refused reset did not modify the stored snapshot. |
 | `/api/health` shows `database: "unavailable"` | Check `db` health/logs and volume mount `/var/lib/postgresql`; verify credentials. The API retries the startup connection up to 5 times (0.5s–4s backoff) and then exits non-zero (fail-closed, no silent memory fallback); fix env and restart `api`. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |

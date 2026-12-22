@@ -1,8 +1,7 @@
 # VAULT730 API
 
-Conventions shared by every endpoint; Task 4 established the bootstrap,
-session, world, code, operator, SSE and media contracts. Later tasks extend
-this file with their own route sections.
+Conventions shared by every endpoint; the core bootstrap, session, world,
+code, operator, SSE and media contracts anchor the route sections below.
 
 ## Conventions
 
@@ -529,10 +528,12 @@ versions/counts with the public config subset.
 
 Readiness probe for container orchestration and deploy gates. No auth.
 Returns **200 OK** only when the configured snapshot store/database is
-reachable, the most recent snapshot save has not failed, and (in PostgreSQL
-mode) this process still holds its exclusive writer advisory lock; otherwise
+reachable, the most recent snapshot save has not failed, (in PostgreSQL mode)
+this process still holds its exclusive writer advisory lock, and no chunked
+catch-up worker exited while leaving a session stuck `catching_up`; otherwise
 returns **503 Service Unavailable** with the same JSON shape and
-`ready: false`.
+`ready: false`. Database and writer-lock probes run concurrently under bounded
+timeouts (worst case ~2 s, below the 5 s Compose healthcheck timeout).
 
 **200 OK (PostgreSQL)**
 
@@ -586,27 +587,32 @@ PostgreSQL advisory-lock connection is healthy and still owns the lock),
 `"lost"` (the lock connection/probe failed or the lock is no longer owned), or
 `"not_applicable"` (in-memory single-process mode, no cross-process guard);
 `reason` is omitted when ready. Possible reasons are `database_unavailable`,
-`persistence_failed` and `writer_lock_lost` (comma-separated). After a failed
+`persistence_failed`, `writer_lock_lost` and `catchup_worker_failed`
+(comma-separated). After a failed
 save the `persistence: "failed"` marker clears only on the next successful
 store save (a committed mutation, tick/catch-up checkpoint, shutdown save or
 operator reset) — probing `/api/ready`, idempotent replays and no-op requests
 do not clear it. In a fully quiescent world (no active session/ticks and no
 writes) readiness can therefore stay 503 after database recovery until the
 next write; this is deliberate fail-closed behavior. Losing the writer lock
-also makes `/api/ready` return `503` with `writer_lock: "lost"` (the probe
-re-checks `pg_locks` on the held connection within a 2 s bound) and makes
-mutating endpoints fail closed with HTTP `503` `writer_lock_lost` without
-changing the stored or in-memory world; `/api/health` remains liveness-only
-(HTTP 200 while serving). The server does not silently reacquire a lost lock —
-restart it after confirming no other API writer is running. Production startup
-is fail-closed: when `DATABASE_URL` is set, an unreachable database, a writer
-lock already held by another API/reset process (`WriterLockHeld`) or a
-migration error aborts startup instead of falling back to memory. With
-`DATABASE_URL` set, the API takes the fixed database-scoped advisory lock
-before migrations/world load and holds it until shutdown after the final
-snapshot save; operational details are in [`docs/DEPLOY.md`](DEPLOY.md). The
-in-memory store requires no `DATABASE_URL` **and** explicit
-`ALLOW_MEMORY_STORE=1` (local dev/E2E only).
+is sticky/fail-closed: `/api/ready` returns `503` with `writer_lock: "lost"`
+(the probe re-checks `pg_locks` on the held connection within a 2 s bound and
+never flips the guard healthy again), mutating endpoints fail closed with HTTP
+`503` `writer_lock_lost` without changing the stored or in-memory world, and
+background tick/idle/catch-up workers stop; `/api/health` remains
+liveness-only (HTTP 200 while serving). The server does not auto-reacquire a
+lost lock — restart it after confirming no other API writer is running. If
+the catch-up worker exits while its session is still `catching_up`,
+`/api/ready` reports `reason: "catchup_worker_failed"` until restart recovers
+catch-up. Production startup is fail-closed: when `DATABASE_URL` is set, an
+unreachable database, a writer lock already held by another API/reset process
+(`WriterLockHeld`) or a migration error aborts startup instead of falling back
+to memory. With `DATABASE_URL` set, the API takes the fixed database-scoped
+advisory lock before migrations/world load, probes it before load, before
+both direct bootstrap snapshot saves and before serving, and holds it until
+shutdown after the final snapshot save; operational details are in
+[`docs/DEPLOY.md`](DEPLOY.md). The in-memory store requires no `DATABASE_URL`
+**and** explicit `ALLOW_MEMORY_STORE=1` (local dev/E2E only).
 
 ## Bootstrap & world
 
@@ -1240,9 +1246,9 @@ balances, net worth and `is_playing`.
 Soft-deletes a profile atomically: ends its session if active (speed → x1,
 `session_ended_at_ms` set), marks `retired` with `retired_at_ms`, removes it
 from the public picker/ranking, keeps ledger/journal/history under the stable
-id, and frees the display name for reuse. Later tasks hook cancellation of
-open orders/offers/escrow into this same engine operation; Task 4 has no such
-subsystems yet. Broadcasts a `session` event when the active session ended,
+id, and frees the display name for reuse. Retirement also cancels or releases
+open orders/offers/escrow in the same engine operation. Broadcasts a `session`
+event when the active session ended,
 otherwise a `revision` event.
 
 **200 OK**
@@ -3068,35 +3074,43 @@ reports `offline.ticks`/`offline.elapsed_real_ms`, sets
 `offline_report_pending` when catch-up is deferred, and the Offline Report is
 read via `GET /api/offline-report`.
 
-## Background tasks & persistence (Task 4 notes)
+## Background tasks & persistence
 
-- **Clock ticker** runs every 250 ms and, while a session is active, advances
-  virtual time by real elapsed × speed through the engine clock hook; when
-  tick boundaries cross it persists the snapshot and broadcasts a `tick`
-  event. At x1000 the engine may cross several ticks per real second; the
-  Task 4 simulation hook (`engine::sim::advance_ticks`) only counts processed
-  ticks and is replaced in Task 11.
+- **Clock ticker** runs every 250 ms and, while a session is active and not
+  catching up, advances virtual time by real elapsed × speed through the
+  engine clock hook; when tick boundaries cross it persists the snapshot and
+  broadcasts a `tick` event. At x1000 the engine may cross several ticks per
+  real second (deterministic engine tick pipeline; see the simulation
+  section).
 - **Idle watchdog** runs every second and ends an active session after
   `session.inactive_end_seconds` (30 s by default) without a heartbeat,
   returning speed to x1, persisting and broadcasting an `idle_timeout` session
   event.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
   `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
-  embedded and run at startup. Saves are serialized and use an optimistic
-  revision check (`WHERE world_state.revision < EXCLUDED.revision`).
-  Mutations persist the trial snapshot before swapping in-memory state (see
-  **Idempotency, atomicity and optimistic concurrency**); background tick/idle
-  saves use the same lock and fingerprint bump path. Startup
-  loads the snapshot, rejects a newer `schema_version`, recovers any persisted
-  active session by clearing it and catching up elapsed real time offline at
-  x1, and saves an initialized world when no row exists. A configured but
-  unreachable database aborts startup (no silent memory fallback); the
-  in-memory store is used only without `DATABASE_URL` and with explicit
-  `ALLOW_MEMORY_STORE=1` (local dev/E2E), where `/api/health` reports
-  `database: "unavailable"` and `/api/ready` reports `store: "memory"`,
-  `database: "not_configured"`. Graceful shutdown persists the final snapshot
-  when dirty.
-
+  embedded and run at startup. A fixed database-scoped PostgreSQL session
+  advisory lock (`writer_lock` guard) is held on a dedicated pooled connection
+  for the server lifetime; bootstrap probes it before loading, before both
+  direct bootstrap saves (recovery and fresh-world initialization) and before
+  serving. `/api/ready` reports `writer_lock: "ok" | "lost" | "not_applicable"`
+  and per-probe reasons. Saves are serialized, use an optimistic revision check
+  (`WHERE world_state.revision < EXCLUDED.revision`), and actively probe the
+  writer guard before every store write; lost lock fails closed with HTTP
+  `503 writer_lock_lost` and latches until restart. Mutations persist the
+  trial snapshot before swapping in-memory state (see **Idempotency, atomicity
+  and optimistic concurrency**); background tick/idle/catch-up saves use the
+  same lock and fingerprint bump path. Startup loads the snapshot, rejects a
+  newer `schema_version`, recovers any persisted active session by clearing it
+  and catching up elapsed real time offline at x1, and saves an initialized
+  world when no row exists. A configured but unreachable database or held
+  writer lock aborts startup (no silent memory fallback); the in-memory store
+  is used only without `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1`
+  (local dev/E2E), where `/api/health` reports `database: "unavailable"` and
+  `/api/ready` reports `store: "memory"`, `database: "not_configured"`,
+  `writer_lock: "not_applicable"`. Graceful shutdown stops/joins background
+  workers (including catch-up), saves the final dirty snapshot, then releases
+  the writer lock/connection. CLI `reset` takes the same lock and atomically
+  replaces the snapshot, releasing the lock on success or failure.
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 
 All secondary-venue money uses integer USD cents and Vault Balance unless an
