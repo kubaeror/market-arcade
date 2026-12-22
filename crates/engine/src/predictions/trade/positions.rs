@@ -98,3 +98,102 @@ impl crate::world::World {
         out
     }
 }
+
+impl crate::world::World {
+    /// Removes a profile's open prediction positions when it retires.
+    ///
+    /// Open/closed markets are settled at the current CPMM mark-to-market
+    /// value (paid from pool cash first, then the market's reserved house
+    /// bankroll) without moving prices or charging a fee. Resolved/void
+    /// markets only drop any stored position row. Never emits notifications
+    /// or progression events for the retired profile.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn liquidate_prediction_positions_for_retirement(
+        &mut self,
+        profile_id: &str,
+        now_ms: i64,
+    ) -> usize {
+        use crate::ledger::LedgerKind;
+        use domain::Wallet;
+
+        let market_ids: Vec<String> = self.predictions.markets.keys().cloned().collect();
+        let mut settled_positions = 0usize;
+        let mut changed = false;
+        for market_id in market_ids {
+            let Some(market) = self.predictions.markets.get(&market_id).cloned() else {
+                continue;
+            };
+            let Some(position) = market.positions.get(profile_id).cloned() else {
+                continue;
+            };
+            let active = matches!(
+                market.status,
+                PredictionMarketStatus::Open | PredictionMarketStatus::Closed
+            );
+            if !active || position.is_empty() {
+                if let Some(stored) = self.predictions.markets.get_mut(&market_id) {
+                    stored.positions.remove(profile_id);
+                }
+                changed = true;
+                continue;
+            }
+            let fair = crate::predictions::cpmm::position_value_cents(&market, &position).max(0);
+            let actual_house_available = self
+                .vault
+                .house
+                .treasury
+                .reserve_cents
+                .max(0)
+                .min(market.house_bankroll_cents.max(0));
+            let available = market
+                .pool_cash_cents
+                .max(0)
+                .saturating_add(actual_house_available);
+            let payout = fair.min(available).max(0);
+            let from_pool = payout.min(market.pool_cash_cents.max(0));
+            let from_house = payout.saturating_sub(from_pool).min(actual_house_available);
+            if payout > 0 {
+                self.credit_venue_wallet(
+                    profile_id,
+                    Wallet::Vault,
+                    payout,
+                    LedgerKind::PredictionPayout,
+                    Some(market_id.clone()),
+                    "Prediction position settled on retirement",
+                    now_ms,
+                );
+            }
+            if from_house > 0 {
+                let treasury = &mut self.vault.house.treasury;
+                treasury.reserve_cents = treasury.reserve_cents.saturating_sub(from_house);
+                treasury.realized_pnl_cents =
+                    treasury.realized_pnl_cents.saturating_sub(from_house);
+            }
+            if let Some(stored) = self.predictions.markets.get_mut(&market_id) {
+                stored.pool_cash_cents = stored.pool_cash_cents.saturating_sub(from_pool);
+                stored.house_bankroll_cents =
+                    stored.house_bankroll_cents.saturating_sub(from_house);
+                stored.positions.remove(profile_id);
+            }
+            self.predictions.total_house_payouts_cents = self
+                .predictions
+                .total_house_payouts_cents
+                .saturating_add(from_house);
+            self.predictions.total_payouts_cents =
+                self.predictions.total_payouts_cents.saturating_add(payout);
+            self.predictions.total_unpaid_cents = self
+                .predictions
+                .total_unpaid_cents
+                .saturating_add(fair.saturating_sub(payout));
+            settled_positions = settled_positions.saturating_add(1);
+            changed = true;
+        }
+        if changed {
+            if let Some(profile) = self.profile_mut(profile_id) {
+                profile.prediction_value_cents = 0;
+            }
+            self.revision = self.revision.saturating_add(1);
+        }
+        settled_positions
+    }
+}
