@@ -1,45 +1,41 @@
-import { Suspense, lazy, type ComponentType } from 'react'
+import { Suspense, type ComponentType } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import { useBootstrap, useMe, useWorldStatus } from './hooks/queries'
 import { AppShell, FullScreenLoader } from './components/layout/AppShell'
+import { lazyRoutePage, type RoutePageKey } from './lib/routeChunks'
 
-/** Route-level code splitting: each page loads on demand to keep the shell chunk small. */
-function lazyPage(loader: () => Promise<Record<string, unknown>>, exportName: string) {
-  return lazy(async () => {
-    const module = await loader()
-    return { default: module[exportName] as ComponentType }
-  })
+/** Route-level code splitting: each page loads on demand and shares its
+ * module promise with route intent/idle prefetching (`lib/routePrefetch`). */
+function page(key: RoutePageKey, exportName: string) {
+  return lazyRoutePage(key, exportName) as ComponentType
 }
 
-const ProfilePickerPage = lazyPage(() => import('./pages/profiles/ProfilePickerPage'), 'ProfilePickerPage')
-const MarketPage = lazyPage(() => import('./pages/market/MarketPage'), 'MarketPage')
-const MarketDetailPage = lazyPage(() => import('./pages/market/MarketDetailPage'), 'MarketDetailPage')
-const VaultPage = lazyPage(() => import('./pages/vault/VaultPage'), 'VaultPage')
-const VaultDetailPage = lazyPage(() => import('./pages/vault/VaultDetailPage'), 'VaultDetailPage')
-const InventoryPage = lazyPage(() => import('./pages/inventory/InventoryPage'), 'InventoryPage')
-const ContainerBayPage = lazyPage(() => import('./pages/inventory/ContainerBayPage'), 'ContainerBayPage')
-const TradeUpPage = lazyPage(() => import('./pages/tradeup/TradeUpPage'), 'TradeUpPage')
-const ExchangePage = lazyPage(() => import('./pages/exchange/ExchangePage'), 'ExchangePage')
-const TradePage = lazyPage(() => import('./pages/trade/TradePage'), 'TradePage')
-const StickerBoomPage = lazyPage(() => import('./pages/booms/StickerBoomPage'), 'StickerBoomPage')
-const NetworkPage = lazyPage(() => import('./pages/network/NetworkPage'), 'NetworkPage')
-const QuestsPage = lazyPage(() => import('./pages/quests/QuestsPage'), 'QuestsPage')
-const ArmoryPage = lazyPage(() => import('./pages/armory/ArmoryPage'), 'ArmoryPage')
-const PredictionsPage = lazyPage(() => import('./pages/predictions/PredictionsPage'), 'PredictionsPage')
-const PredictionDetailPage = lazyPage(
-  () => import('./pages/predictions/PredictionDetailPage'),
-  'PredictionDetailPage',
-)
-const CreditPage = lazyPage(() => import('./pages/credit/CreditPage'), 'CreditPage')
-const OfficePage = lazyPage(() => import('./pages/office/OfficePage'), 'OfficePage')
-const OfficePublicPage = lazyPage(() => import('./pages/office/OfficePublicPage'), 'OfficePublicPage')
-const NewsroomPage = lazyPage(() => import('./pages/news/NewsroomPage'), 'NewsroomPage')
-const PortfolioPage = lazyPage(() => import('./pages/portfolio/PortfolioPage'), 'PortfolioPage')
-const ScreenerPage = lazyPage(() => import('./pages/screener/ScreenerPage'), 'ScreenerPage')
-const JournalPage = lazyPage(() => import('./pages/journal/JournalPage'), 'JournalPage')
-const ReplayPage = lazyPage(() => import('./pages/replay/ReplayPage'), 'ReplayPage')
-const OperatorPage = lazyPage(() => import('./pages/operator/OperatorPage'), 'OperatorPage')
+const ProfilePickerPage = page('profilePicker', 'ProfilePickerPage')
+const MarketPage = page('market', 'MarketPage')
+const MarketDetailPage = page('marketDetail', 'MarketDetailPage')
+const VaultPage = page('vault', 'VaultPage')
+const VaultDetailPage = page('vaultDetail', 'VaultDetailPage')
+const InventoryPage = page('inventory', 'InventoryPage')
+const ContainerBayPage = page('containerBay', 'ContainerBayPage')
+const TradeUpPage = page('tradeUp', 'TradeUpPage')
+const ExchangePage = page('exchange', 'ExchangePage')
+const TradePage = page('trade', 'TradePage')
+const StickerBoomPage = page('stickerBoom', 'StickerBoomPage')
+const NetworkPage = page('network', 'NetworkPage')
+const QuestsPage = page('quests', 'QuestsPage')
+const ArmoryPage = page('armory', 'ArmoryPage')
+const PredictionsPage = page('predictions', 'PredictionsPage')
+const PredictionDetailPage = page('predictionDetail', 'PredictionDetailPage')
+const CreditPage = page('credit', 'CreditPage')
+const OfficePage = page('office', 'OfficePage')
+const OfficePublicPage = page('officePublic', 'OfficePublicPage')
+const NewsroomPage = page('newsroom', 'NewsroomPage')
+const PortfolioPage = page('portfolio', 'PortfolioPage')
+const ScreenerPage = page('screener', 'ScreenerPage')
+const JournalPage = page('journal', 'JournalPage')
+const ReplayPage = page('replay', 'ReplayPage')
+const OperatorPage = page('operator', 'OperatorPage')
 
 function HomeGate() {
   const bootstrap = useBootstrap()

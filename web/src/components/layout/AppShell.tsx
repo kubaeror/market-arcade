@@ -6,6 +6,7 @@ import { RefreshCw } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import { worldApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
+import { scheduleIdleRoutePrefetch } from '../../lib/routePrefetch'
 import {
   useBootstrap,
   useLeaveSession,
@@ -237,6 +238,10 @@ export function AppShell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  // Warm primary navigation route chunks after first paint when the browser is
+  // idle (skipped on Save-Data / slow 2G connections).
+  useEffect(() => scheduleIdleRoutePrefetch(), [])
 
   if (statusQuery.isError && !status) {
     return (
