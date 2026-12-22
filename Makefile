@@ -1,6 +1,10 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
+
+DEV_UP_ARGS ?=
+DEV_DOWN_ARGS ?=
+CONFIRM_RESET ?=
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -19,7 +23,33 @@ dev-api:
 dev-web:
 	npm --prefix web run dev
 
-# Workspace and frontend tests (Rust + web CI checks except gen-content determinism and E2E).
+# One-command local stack: db + api + web, readiness wait, demo profile seed.
+# Flags: make dev-up DEV_UP_ARGS="--no-seed" (or --no-web).
+dev-up:
+	scripts/dev-up.sh $(DEV_UP_ARGS)
+
+# Stop the local stack; preserves pgdata unless DEV_DOWN_ARGS=--volumes --yes.
+dev-down:
+	scripts/dev-down.sh $(DEV_DOWN_ARGS)
+
+dev-logs:
+	docker compose logs -f
+
+# DANGER (local dev only): prompt to delete vault730_pgdata, then start fresh.
+# Interactive: confirm at the prompt. Non-interactive requires CONFIRM_RESET=1.
+dev-reset:
+	@if [ "$${CONFIRM_RESET:-}" = "1" ]; then \
+		scripts/dev-down.sh --volumes --yes; \
+	else \
+		scripts/dev-down.sh --volumes; \
+	fi
+	scripts/dev-up.sh $(DEV_UP_ARGS)
+
+# Re-create the disposable demo profile via the public API (no secrets).
+dev-seed:
+	scripts/dev-seed.sh
+
+# Workspace/frontend tests (excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
 test:
 	cargo test --workspace
 	cargo run --locked -p importer -- validate --data-dir data
@@ -30,7 +60,8 @@ test:
 	npm --prefix web test -- --run
 	npm --prefix web run build
 
-# Fast CI parity (lint + test + content determinism + both compose configs; Playwright E2E stays in `make e2e`).
+# Fast CI parity (excludes E2E): lint + test + content determinism + both compose
+# configs (Playwright E2E stays in `make e2e`).
 check: lint test gen-content-check
 	docker compose config -q
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
