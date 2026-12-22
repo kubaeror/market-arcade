@@ -21,6 +21,7 @@ pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
 use crate::catalog_index::CatalogIndex;
 use crate::error::ApiError;
+use crate::sse::SseHub;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
 #[must_use]
@@ -71,8 +72,10 @@ pub struct AppState {
     pub config: Arc<GameConfig>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
-    /// SSE broadcast channel of JSON event payloads.
+    /// Legacy raw SSE broadcast channel of JSON event payloads (tests/back-compat).
     pub events: broadcast::Sender<Value>,
+    /// SSE hub with monotonic ids, bounded replay ring and lag resync.
+    pub event_hub: Arc<SseHub>,
     /// Optional PostgreSQL pool for `/api/health`.
     pub db: Option<PgPool>,
     /// Root data directory (`DATA_DIR`).
@@ -95,12 +98,22 @@ pub struct AppState {
     pub last_saved_fingerprint: Arc<Mutex<Option<u64>>>,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
+    /// Count of expensive read-model builds executed after conditional-GET
+    /// misses (observability and tests proving 304 responses avoid work).
+    pub read_model_builds: Arc<AtomicU64>,
 }
 
 impl AppState {
     /// Broadcasts an SSE event payload; ignored when no clients are connected.
+    /// The hub assigns the monotonic event id and retains the event for replay.
     pub fn broadcast(&self, event: Value) {
+        self.event_hub.publish(event.clone());
         let _ = self.events.send(event);
+    }
+
+    /// Records one expensive read-model build (conditional-GET miss).
+    pub fn record_read_model_build(&self) {
+        self.read_model_builds.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Persists the current world snapshot whenever its state changed since

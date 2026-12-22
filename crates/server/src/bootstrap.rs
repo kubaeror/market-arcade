@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
+use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{AppState, now_ms, snapshot_fingerprint};
 
 /// Attempts made when connecting to PostgreSQL at startup before falling back
@@ -308,6 +309,9 @@ async fn bootstrap_inner(
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
     let (events, _) = broadcast::channel(256);
+    let sse_replay_events = replay_events_from_env();
+    info!(sse_replay_events, "configured SSE replay buffer");
+    let event_hub = Arc::new(SseHub::new(sse_replay_events));
     Ok(AppState {
         store,
         catalog,
@@ -316,6 +320,7 @@ async fn bootstrap_inner(
         config: Arc::new(game_config),
         world: Arc::new(Mutex::new(world)),
         events,
+        event_hub,
         db,
         data_dir: config.data_dir,
         allowed_images,
@@ -327,6 +332,7 @@ async fn bootstrap_inner(
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
         catchup_task: Arc::new(Mutex::new(None)),
+        read_model_builds: Arc::new(AtomicU64::new(0)),
     })
 }
 
