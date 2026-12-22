@@ -72,7 +72,12 @@ pub struct AppState {
     pub config: Arc<GameConfig>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
-    /// Legacy raw SSE broadcast channel of JSON event payloads (tests/back-compat).
+    /// Legacy raw SSE broadcast channel of JSON event payloads.
+    ///
+    /// Kept for existing white-box tests/back-compat; production `/api/events`
+    /// and replay/resync use [`Self::event_hub`]. Metrics/observability (#10)
+    /// must report `event_hub.subscriber_count()` rather than
+    /// `events.receiver_count()` (the legacy channel is not subscribed by SSE).
     pub events: broadcast::Sender<Value>,
     /// SSE hub with monotonic ids, bounded replay ring and lag resync.
     pub event_hub: Arc<SseHub>,
@@ -105,7 +110,12 @@ pub struct AppState {
 
 impl AppState {
     /// Broadcasts an SSE event payload; ignored when no clients are connected.
-    /// The hub assigns the monotonic event id and retains the event for replay.
+    /// The hub assigns the epoch-qualified monotonic event id and retains the
+    /// event for replay; the legacy raw channel is also fed for existing tests.
+    ///
+    /// Merge hook (#10 observability): keep
+    /// `self.observability.metrics().record_broadcast();` at the top of this
+    /// method alongside `event_hub.publish(...)`.
     pub fn broadcast(&self, event: Value) {
         self.event_hub.publish(event.clone());
         let _ = self.events.send(event);

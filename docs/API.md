@@ -75,7 +75,8 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/catalog/lookup` (parsed, deduplicated `skus` order),
 - `GET /api/market/facets` (catalog-derived body hash).
 
-Each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
+Except `/api/market/facets` (which hashes its catalog-derived response body),
+each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
 world `revision` and `world_time_ms`, catalog/content versions, every
 normalized query parameter that affects the body, and the resolved active
 viewer profile id for optional-cookie reads. A matching `If-None-Match` returns
@@ -2831,36 +2832,45 @@ comments do not carry or advance event ids. Clients should refetch via TanStack
 Query when the revision changes and fall back to `GET /api/world/status` after
 reconnect/gaps.
 
-**Event ids and replay.** Every data frame has an SSE `id:` line carrying a
-process-local monotonic decimal sequence number (published events start at 1;
-the initial snapshot uses the hub's current latest id, `0` before any event, so
-reconnects resume after everything the snapshot covers). The API keeps a
-bounded in-memory replay ring of the last `SSE_REPLAY_EVENTS` published events
-(default 256, max clamp 4096; `0` disables replay and forces resync when
-behind). All event kinds (`revision`, `tick`, `session`, `notification`,
-`catchup_progress`, `offline_report`, and any future generic payload) go
-through the same ring. A reconnect with `Last-Event-ID: <n>` atomically
-subscribes first and then replays every retained event with id `> n` in order
+**Event ids and replay.** Every data frame has an SSE `id:` line of the form
+`<boot-epoch>-<seq>`: `<boot-epoch>` is a per-process identifier generated at
+API startup and `<seq>` is a process-local monotonic decimal sequence within
+that epoch (initial snapshot uses the current `<boot-epoch>-<latest_seq>` id,
+which is `<boot-epoch>-0` before any event; published events start at
+`<boot-epoch>-1`). The epoch isolates sequence spaces across process
+restarts, so a stale `Last-Event-ID` from a previous process always triggers
+`resync_required` even when its numeric sequence would fall inside the new
+process's range. The API keeps a bounded in-memory replay ring of the last
+`SSE_REPLAY_EVENTS` published events (default 256, max clamp 4096; `0`
+disables replay and forces resync when behind). All event kinds (`revision`,
+`tick`, `session`, `notification`, `catchup_progress`, `offline_report`, and
+any future generic payload) go through the same ring. A reconnect with
+`Last-Event-ID: <boot-epoch>-<seq>` in the current epoch atomically subscribes
+first and then replays every retained event with sequence `> seq` in order
 exactly once before continuing live; a reconnect at the current latest id
-replays nothing and waits for new events. The live broadcast queue is bounded
-too (derived from the ring capacity, min 256/max 8192).
+replays nothing and waits for new events. Repeated duplicate `Last-Event-ID`
+headers resolve the same id; conflicting duplicates are malformed. The live
+broadcast queue is bounded too (derived from the ring capacity, min 256/max
+8192).
 
-If `Last-Event-ID` is malformed/non-UTF-8/negative, refers to a future id
-(including a stale id after an API restart), or refers to an event already
-evicted from the ring, the server sends an explicit named SSE event
-`event: resync_required` whose JSON payload has the same shape as an initial
-snapshot plus `type: "resync_required"`, `reason` (`malformed_last_event_id`,
-`last_event_id_future`, `last_event_id_evicted`, or `client_lagged`) and
-`current_event_id`. The stream then continues with events after the resync
-boundary. A slow client that lags the broadcast channel also receives
+If `Last-Event-ID` is malformed/non-UTF-8/negative (including legacy numeric
+ids without an epoch), refers to a different boot epoch, refers to a future
+sequence, or refers to an event already evicted from the ring, the server
+sends an explicit named SSE event `event: resync_required` whose JSON payload
+has the same shape as an initial snapshot plus `type: "resync_required"`,
+`reason` (`malformed_last_event_id`, `last_event_id_epoch_mismatch`,
+`last_event_id_future`, `last_event_id_evicted`, or `client_lagged`),
+`current_event_id` (the full `<boot-epoch>-<seq>` resync boundary id as a
+string). The stream then continues with events after the
+resync boundary. A slow client that lags the broadcast channel also receives
 `resync_required` (with current world revision/time/session status and latest
 id) instead of silently dropping events; clients must invalidate all cached
-queries and refetch `/api/world/status` on it. Event ids are in-memory and
-reset when the API process restarts; the API is the single writer and clients
-that reconnect across a restart with an out-of-range id receive
-`resync_required`. Repeated ids on reconnect are not replayed, and replay +
-live delivery never duplicate an event id.
-
+queries and refetch `/api/world/status` on it. Event ids/replay are in-memory
+per process; after a restart the new boot epoch is different, so any reconnect
+with an id from the previous process receives `resync_required` regardless of
+sequence overlap. Repeated ids on reconnect are not replayed, and replay +
+live delivery never duplicate an event id. The API logs emitted resyncs at
+`debug` level (`RUST_LOG=debug`).
 Initial event:
 
 ```json
@@ -2926,9 +2936,10 @@ Live event shapes (all include `type` and `revision`):
   `GET /api/offline-report` with the session cookie.
 - `resync_required` — named SSE event (also JSON `type: "resync_required"`):
   `{ "type":"resync_required", "revision", "world_time_ms", "speed",
-  "active_session": SessionInfo|null, "reason", "current_event_id" }`. Sent on
-  malformed/evicted/future `Last-Event-ID` or slow-client lag; clients must
-  invalidate all queries and refetch world status.
+  "active_session": SessionInfo|null, "reason", "current_event_id" }`, where
+  `current_event_id` is the full `<boot-epoch>-<seq>` string. Sent on
+  malformed/evicted/future/other-epoch `Last-Event-ID` or slow-client lag;
+  clients must invalidate all queries and refetch world status.
 - `tick` events are also emitted by the `/api/test/*` tick helper (only when
   `TEST_HELPERS=1`) with `reason: "test_ticks"`.
 
@@ -4685,10 +4696,12 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   `recent_buy_units`, `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`);
   unknown SKU → `404 sku_not_found`.
 - SSE `/api/events` carries at most ~4 updates/second (`tick`, `session`,
-  `revision`, `catchup_progress`, `offline_report` ready flag) with monotonic
-  `id:` frames, bounded `SSE_REPLAY_EVENTS` `Last-Event-ID` replay and explicit
-  `resync_required` on malformed/evicted/lagged streams; it never contains
-  Quiet Ledger details, private top-ups, balances or Offline Report payloads. Quiet settlements still produce no public tape prints/newsroom
+  `revision`, `catchup_progress`, `offline_report` ready flag) with
+  epoch-qualified monotonic `<boot-epoch>-<seq>` `id:` frames, bounded
+  `SSE_REPLAY_EVENTS` `Last-Event-ID` replay within one epoch and explicit
+  `resync_required` on malformed/evicted/future/epoch-mismatch/lagged streams;
+  it never contains Quiet Ledger details, private top-ups, balances or Offline
+  Report payloads. Quiet settlements still produce no public tape prints/newsroom
   data until a deterministic leak record is consumed (R9).
 
 ### Task 11 error additions

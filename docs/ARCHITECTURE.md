@@ -161,20 +161,29 @@ Snapshot save/load and tick performance are measured in release mode by
   100 unique SKUs in one request with `MarketItemSummary` rows and a `missing`
   list; the web `useSkuLookup` hook chunks larger sets into bounded react-query
   cached batches instead of one detail request per SKU.
-- **SSE ids/replay/resync:** `SseHub` assigns process-local monotonic ids to
-  every broadcast payload (all existing event kinds), appends to a bounded
-  replay ring (`SSE_REPLAY_EVENTS`, default 256, max 4096), and fans out via a
-  bounded broadcast channel (min 256/max 8192). `/api/events` atomically
-  subscribes then snapshots the ring under the hub lock: no `Last-Event-ID`
-  sends the initial `revision` snapshot with the current latest id; a valid
-  retained `Last-Event-ID` replays every later event once then continues live;
-  a caught-up id replays nothing; malformed/evicted/future ids or a lagged
-  subscriber receive a named `resync_required` event with current
-  revision/status (`client_lagged` renews the receiver at the resync boundary
-  first so no gap can follow). Keepalive comments never carry ids. Ids are
-  in-memory and reset on process restart (only one API writer, so clients
-  connecting across a restart with an out-of-range id resync). See
-  `docs/API.md` for the protocol and merge notes for subscriber caps.
+- **SSE ids/replay/resync:** `SseHub` embeds a per-process boot epoch in every
+  event id (`<boot-epoch>-<seq>`) and a monotonic sequence within that epoch,
+  assigns ids to every broadcast payload (all existing event kinds), appends to
+  a bounded replay ring (`SSE_REPLAY_EVENTS`, default 256, max 4096), and fans
+  out via a bounded broadcast channel (min 256/max 8192). The boot epoch
+  isolates sequence spaces across restarts, so any `Last-Event-ID` from a
+  previous process triggers `resync_required` even if its sequence falls inside
+  the new process range. `/api/events` atomically subscribes then snapshots the
+  ring under the hub lock: no `Last-Event-ID` sends the initial `revision`
+  snapshot with the current `<epoch>-<latest_seq>` id (`<epoch>-0` before any
+  event); a valid retained id in the current epoch replays every later event
+  once then continues live; a caught-up id replays nothing;
+  malformed/epoch-mismatch/future/evicted ids or a lagged subscriber receive a
+  named `resync_required` event with current revision/status and string
+  `current_event_id` (`client_lagged` renews the receiver at the resync
+  boundary first so no gap can follow). Keepalive comments never carry ids.
+  Keepalive/state ids are in-memory per process; only one API writer runs.
+  `SseHub` exposes merge/observability stats: `subscriber_count()`,
+  `connections_total()`, `resyncs_total()`, `replayed_events_total()` plus
+  `record_connection()` (called by the handler); the legacy `state.events` raw
+  channel is only for existing white-box tests and must not be used for SSE
+  subscriber metrics. See `docs/API.md` for the protocol and merge notes for
+  subscriber caps/metrics.
 - **Client invalidation:** `LiveEventsProvider` uses
   `LiveInvalidationScheduler`: tick-driven invalidation is throttled to 4 s and
   skips static facets and low-churn roots (profiles, quests, paths, contacts,
@@ -184,9 +193,11 @@ Snapshot save/load and tick performance are measured in release mode by
   invalidation (except screener/operator/bootstrap/trade-journal and the
   SSE-patched `world.status` query), and session events still invalidate
   everything. `resync_required` (named SSE event or JSON `type`) cancels
-  pending throttled work, immediately invalidates all queries, refetches
-  `/api/world/status`, resets throttled/revision tracking and SSE revision ref
-  so `StatusRevisionBridge` does not double-invalidate the refetch. Transient
+  pending throttled work and immediately invalidates all queries (which marks
+  the active `/api/world/status` query stale and refetches it once, without a
+  separate duplicate `refetchQueries`), resets throttled/revision tracking and
+  SSE revision ref so `StatusRevisionBridge` does not double-invalidate that
+  refetch. Transient
   EventSource errors rely on native reconnect (which sends `Last-Event-ID`);
   only a permanently `CLOSED` stream reopens, at most once with a single timer.
   `LiveEventsProvider` records the last SSE-applied revision so

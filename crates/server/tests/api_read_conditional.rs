@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
-use common::{create_profile, select_profile, test_app};
+use common::{OPERATOR_KEY, bearer, create_profile, select_profile, test_app};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use server::state::AppState;
@@ -353,6 +353,143 @@ async fn viewer_profile_and_session_changes_miss_conditional_requests() {
     .await;
     assert_eq!(after_leave.status, StatusCode::OK);
     assert_ne!(after_leave.etag(), with_bob.etag());
+}
+
+#[tokio::test]
+async fn conditional_get_normalizes_equivalent_queries_and_ignores_unknown_params() {
+    let (app, state) = test_app(107).await;
+    let (sku, _) = sample_skus(&state);
+    let categories: Vec<String> = state
+        .catalog
+        .categories
+        .iter()
+        .take(2)
+        .map(|category| category.id.clone())
+        .collect();
+    assert!(categories.len() >= 2);
+    let cat_a = &categories[0];
+    let cat_b = &categories[1];
+    let pairs = [
+        (
+            "/api/market/items?sort=Price_Asc&page=1&per_page=5".to_string(),
+            "/api/market/items?sort=price_asc&page=1&per_page=5".to_string(),
+        ),
+        (
+            "/api/market/items?page=0&per_page=5&sort=price_asc".to_string(),
+            "/api/market/items?page=1&per_page=5&sort=price_asc".to_string(),
+        ),
+        (
+            "/api/market/items?search=%20Banana%20&per_page=5".to_string(),
+            "/api/market/items?search=banana&per_page=5".to_string(),
+        ),
+        (
+            format!("/api/vault/items?categories={cat_a},{cat_b}&per_page=5"),
+            format!("/api/vault/items?categories={cat_b},{cat_a},{cat_b}&per_page=5"),
+        ),
+        (
+            format!("/api/catalog/lookup?skus={sku}"),
+            format!("/api/catalog/lookup?skus=%20{sku}%20,{sku}"),
+        ),
+        (
+            format!("/api/market/items/{sku}?unknown=1"),
+            format!("/api/market/items/{sku}"),
+        ),
+        (
+            format!("/api/vault/items/{sku}?foo=bar"),
+            format!("/api/vault/items/{sku}"),
+        ),
+    ];
+    for (first_uri, second_uri) in &pairs {
+        let first = get(&app, first_uri).await;
+        let second = get(&app, second_uri).await;
+        assert_eq!(first.status, StatusCode::OK, "{first_uri}");
+        assert_eq!(second.status, StatusCode::OK, "{second_uri}");
+        assert_eq!(
+            first.etag(),
+            second.etag(),
+            "equivalent queries must share ETag: {first_uri} vs {second_uri}"
+        );
+        assert_eq!(first.bytes, second.bytes, "body parity {first_uri}");
+        let cached = conditional(&app, second_uri, first.etag()).await;
+        assert_eq!(cached.status, StatusCode::NOT_MODIFIED, "{second_uri}");
+    }
+}
+
+#[tokio::test]
+async fn tampered_cookie_and_retired_profile_cannot_hit_viewer_etag() {
+    let (app, _state) = test_app(108).await;
+    let uri = "/api/market/items?per_page=5&page=1&sort=price_asc";
+    let anon = get(&app, uri).await;
+    let anon_etag = anon.etag().to_string();
+
+    let alice = create_profile(&app, "Alice Retire ETag", "casual").await;
+    let (alice_cookie, _) = select_profile(&app, &alice, false).await;
+    let with_alice = request(&app, Method::GET, uri, &[("Cookie", &alice_cookie)]).await;
+    assert_eq!(with_alice.status, StatusCode::OK);
+    assert_ne!(with_alice.etag(), anon_etag);
+    assert_eq!(
+        with_alice.header("cache-control"),
+        Some("private, no-cache")
+    );
+    let alice_etag = with_alice.etag().to_string();
+
+    // A tampered cookie is treated as anonymous at the current revision, so
+    // it must not 304 the old authenticated viewer ETag.
+    let anon_after_select = get(&app, uri).await;
+    assert_ne!(anon_after_select.etag(), alice_etag);
+    let tampered_cookie = format!("{alice_cookie}tampered");
+    let with_tampered = request(&app, Method::GET, uri, &[("Cookie", &tampered_cookie)]).await;
+    assert_eq!(with_tampered.status, StatusCode::OK);
+    assert_eq!(with_tampered.etag(), anon_after_select.etag());
+    assert_eq!(
+        with_tampered.header("cache-control"),
+        Some("public, no-cache, must-revalidate")
+    );
+    let tampered_cond = request(
+        &app,
+        Method::GET,
+        uri,
+        &[("Cookie", &tampered_cookie), ("If-None-Match", &alice_etag)],
+    )
+    .await;
+    assert_eq!(tampered_cond.status, StatusCode::OK);
+    assert_ne!(tampered_cond.etag(), alice_etag);
+
+    // Retiring the active profile invalidates both viewer and stale-cookie
+    // representations (revision changes and viewer no longer resolves).
+    let auth = bearer(OPERATOR_KEY);
+    let retired = request(
+        &app,
+        Method::POST,
+        &format!("/api/operator/profiles/{alice}/retire"),
+        &[("Authorization", &auth)],
+    )
+    .await;
+    assert_eq!(
+        retired.status,
+        StatusCode::OK,
+        "retire response: {}",
+        retired.json()
+    );
+    let after_retire = request(&app, Method::GET, uri, &[("Cookie", &alice_cookie)]).await;
+    assert_eq!(after_retire.status, StatusCode::OK);
+    assert_ne!(after_retire.etag(), alice_etag);
+    assert_eq!(
+        after_retire.header("cache-control"),
+        Some("public, no-cache, must-revalidate")
+    );
+    let old_viewer_etag = request(
+        &app,
+        Method::GET,
+        uri,
+        &[("Cookie", &alice_cookie), ("If-None-Match", &alice_etag)],
+    )
+    .await;
+    assert_eq!(old_viewer_etag.status, StatusCode::OK);
+    assert_ne!(old_viewer_etag.etag(), alice_etag);
+    let old_anon_etag = request(&app, Method::GET, uri, &[("If-None-Match", &anon_etag)]).await;
+    assert_eq!(old_anon_etag.status, StatusCode::OK);
+    assert_ne!(old_anon_etag.etag(), anon_etag);
 }
 
 #[tokio::test]
