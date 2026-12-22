@@ -16,6 +16,10 @@ use server::app::build_router;
 use server::bootstrap::bootstrap_with_store;
 use server::trace::is_valid_request_id;
 
+/// Serializes this binary's tests: `tracing` uses a process-wide callsite
+/// interest cache while each test installs its own thread-scoped subscriber.
+static TRACING_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Clone, Default)]
 struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
@@ -57,6 +61,7 @@ fn response_header<'a>(response: &'a common::TestResponse, name: &str) -> &'a st
 
 #[tokio::test]
 async fn request_id_is_generated_accepted_and_invalid_values_are_replaced() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let (app, _state) = test_app(100).await;
     let first = send_json(&app, Method::GET, "/api/health", &[], None).await;
     assert_eq!(first.status, StatusCode::OK);
@@ -100,6 +105,7 @@ async fn request_id_is_generated_accepted_and_invalid_values_are_replaced() {
 
 #[tokio::test]
 async fn access_log_has_request_id_fields_and_never_logs_secrets() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let (app, _state) = test_app(101).await;
     let buffer = LogBuffer::default();
     let subscriber = tracing_subscriber::fmt()
@@ -108,6 +114,7 @@ async fn access_log_has_request_id_fields_and_never_logs_secrets() {
         .with_target(false)
         .finish();
     let guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
 
     let health = send_json(
         &app,
@@ -170,8 +177,9 @@ async fn access_log_has_request_id_fields_and_never_logs_secrets() {
     }
 }
 
-#[test]
-fn json_log_format_emits_structured_records_with_request_id() {
+#[tokio::test]
+async fn json_log_format_emits_structured_records_with_request_id() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let buffer = LogBuffer::default();
     let subscriber = tracing_subscriber::fmt()
         .json()
@@ -182,6 +190,7 @@ fn json_log_format_emits_structured_records_with_request_id() {
         .with_span_list(false)
         .finish();
     let guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
     {
         let span = tracing::info_span!(
             "request",
@@ -212,6 +221,7 @@ fn json_log_format_emits_structured_records_with_request_id() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn metrics_is_public_bounded_and_counts_requests_world_and_sse() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let (app, state) = test_app(102).await;
     let profile_id = create_profile(&app, "Private Metrics Name", "standard").await;
 
@@ -359,6 +369,7 @@ impl WorldStore for ToggleFailStore {
 
 #[tokio::test]
 async fn metrics_records_persistence_failures() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let fail = Arc::new(AtomicBool::new(false));
     let store: Arc<dyn WorldStore> = Arc::new(ToggleFailStore {
         inner: MemoryWorldStore::new(),
@@ -404,6 +415,7 @@ async fn metrics_records_persistence_failures() {
 
 #[tokio::test]
 async fn client_errors_validate_sanitize_and_never_log_secrets() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let (app, _state) = test_app(103).await;
     let buffer = LogBuffer::default();
     let subscriber = tracing_subscriber::fmt()
@@ -412,6 +424,7 @@ async fn client_errors_validate_sanitize_and_never_log_secrets() {
         .with_target(false)
         .finish();
     let guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
 
     let long_message = format!("boom {}MESSAGE_TAIL_SECRET", "m".repeat(600));
     let long_stack = format!("stack {}STACK_TAIL_SECRET", "s".repeat(2100));
@@ -494,6 +507,7 @@ async fn client_errors_validate_sanitize_and_never_log_secrets() {
 
 #[tokio::test]
 async fn client_errors_are_rate_limited_per_process() {
+    let _serial = TRACING_TEST_LOCK.lock().await;
     let (app, _state) = test_app(104).await;
     for index in 0..10 {
         let response = send_json(
