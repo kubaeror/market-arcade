@@ -112,6 +112,17 @@ Production hardening in `compose.coolify.yaml`:
   its own structured 64 KiB JSON limit, read/mutation rate limits, 30s safe
   GET/HEAD timeout, operator-auth throttling and SSE subscriber cap as
   defense-in-depth.
+- `/images/*` is proxied to the API, which streams bounded chunks (≤32 KiB
+  per read, capped to `Content-Length`) and sets a quoted `ETag` (length +
+  mtime) plus `Cache-Control: public, max-age=86400,
+  stale-while-revalidate=604800` (`304 Not Modified` via `If-None-Match`).
+  Catalog filenames are not content-hashed, so the API does not mark them
+  `immutable`. Caddy's `reverse_proxy` forwards those headers, but its global
+  `encode zstd gzip` can compress compressible media such as SVG and may
+  alter representation headers/validators; verify/exclude `/images/*` from
+  `encode` and align edge cache policy with the API as a follow-up. ETag
+  validation is metadata-based (same-length same-mtime replacements can
+  collide); production media is baked read-only.
 
 `compose.yaml` remains the **local development** stack (`make up`: publishes
 `web` on host port `8080` mapped to container port `80` on all interfaces,

@@ -3137,18 +3137,48 @@ strings, balances or Offline Report payloads.
 
 ## Static media
 
-### `GET /images/{file}`
+### `GET /images/{file}` (and `HEAD /images/{file}`)
 
 Serves a catalog image from `DATA_DIR/images` (read-only). No auth. Only
 filenames referenced by the loaded catalog plus `placeholder-item.svg` are
 served; any other name, path separator, `..`, leading dot or unsupported
 extension returns `404` with the structured envelope (`code:
-"image_not_found"`). Traversal attempts are rejected.
+"image_not_found"`). Traversal attempts are rejected. Missing allowlisted
+files also return `image_not_found`; other read failures return `500
+image_unavailable`.
 
 **200 OK** headers: `Content-Type` from extension (`image/png`, `image/jpeg`,
-`image/webp`, `image/svg+xml`, `image/gif`), `Cache-Control: public,
-max-age=86400`, `X-Content-Type-Options: nosniff`. Body is the raw image
-bytes.
+`image/webp`, `image/svg+xml`, `image/gif`), `Content-Length`, quoted `ETag`
+derived from file length and modification time (stable across restarts for an
+unchanged file; changes on normal replacement via length or mtime),
+`Cache-Control: public, max-age=86400, stale-while-revalidate=604800`,
+`X-Content-Type-Options: nosniff`. Body is the raw image bytes streamed from disk with each read
+bounded to at most 32 KiB and capped at the declared `Content-Length` (current
+catalog images are all ≤30,406 B, so they finish in one chunk; larger files
+stream in multiple chunks). `HEAD` returns the same headers with an empty
+body.
+
+**Conditional requests:** `If-None-Match` uses weak entity-tag comparison and
+accepts an exact quoted tag, a `W/`-prefixed form, a comma-separated list, or
+`*`. A match returns `304 Not Modified` with an empty body and includes
+`ETag`, `Cache-Control` and `X-Content-Type-Options: nosniff`; the file body
+is not read. `Last-Modified` is not emitted, so `If-Modified-Since` is
+ignored. Catalog filenames (`<base_id>.<ext>`) are stable rather than
+content-hashed, so responses are not marked `immutable`; clients revalidate
+via `ETag` after `max-age`. The validator is metadata-based, not a content
+hash: a same-length replacement that preserves mtime (or a pre-epoch/unknown
+mtime falling back to `0`) can produce the same ETag, so normal replacement
+via length/mtime change is what invalidates it. Caddy's `reverse_proxy`
+forwards API headers, but Caddy's global `encode zstd gzip` can compress
+compressible responses (such as SVG) and may alter representation headers or
+validators; verifying/handling `encode` behavior and any edge cache policy is
+a follow-up with PR #16 (Caddy hardening).
+
+**Filesystem note:** allowlisted names are opened inside `DATA_DIR/images`;
+symlink containment is not canonicalized. Production `data/` is baked
+read-only with no upload/write route, so this is an accepted residual; if
+`DATA_DIR` becomes writable or untrusted, canonicalize and reject escaping
+symlinks before opening.
 
 ## Test helpers (non-production, `TEST_HELPERS=1`)
 
