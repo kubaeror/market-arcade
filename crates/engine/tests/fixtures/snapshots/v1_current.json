@@ -2311,8 +2311,8 @@
   "snapshot_meta": {
     "catalog_fingerprint": "d4419fcdc3731059",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "ff3263689db4ba69",
-    "content_fingerprint": "ff9ccbb6bbd0e213",
+    "config_fingerprint": "fa6ebd20331b9349",
+    "content_fingerprint": "edb5d8df31459ae6",
     "content_version": "1.0.0"
   },
   "speed": 1,
