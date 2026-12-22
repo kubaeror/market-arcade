@@ -74,7 +74,8 @@ controller performs the external GitHub push and Coolify deployment at
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
   [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md),
   [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (dependency/container/action
-  baseline, updates and major-migration plan).
+  baseline, updates and major-migration plan), [`docs/TESTING.md`](docs/TESTING.md)
+  (CI/nightly gates, web coverage baseline, bundle-size budget).
 - Production assets: `compose.coolify.yaml` (web-only Traefik exposure,
   private api/db, required secrets, `TEST_HELPERS=0`, healthchecks, log
   rotation, resource limits, `pgdata` volume + read-only catalog mount) and
@@ -197,6 +198,10 @@ cargo run -p importer -- harness --data-dir data [--long] [--days N]
 # Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
 make perf
 
+# Frontend coverage baseline and bundle-size budget (see docs/TESTING.md)
+npm --prefix web run test:coverage
+npm --prefix web run build && npm --prefix web run bundle:check   # or: make bundle-check
+
 # Frontend E2E (Playwright Chromium against an isolated in-memory API with TEST_HELPERS=1)
 cd web && npx playwright install chromium   # first run only
 npm run e2e
@@ -218,13 +223,17 @@ Task 12 integration evidence lives in `crates/server/tests`:
 (promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
 prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
 tests, `validate`, `validate-content`, `gen-content` determinism diff, the
-short harness, web typecheck/Vitest/lint/build, Playwright E2E (Chromium, axe
-+ responsive) and `docker compose config -q` for both local and production
-compose files. A separate `Container Images` workflow builds the `api`, `web`
+short harness, web typecheck/Vitest/coverage/lint/build/bundle budget,
+Playwright E2E (Chromium, axe + responsive) and `docker compose config -q`
+for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
 and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
 `ghcr.io/<owner>/<repo>-{api,web,db}` on `main`, `v*` tags and
 `workflow_dispatch`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for
 image tags, Coolify consumption notes and the dependency/migration baseline.
+A daily `Nightly` workflow runs the ignored PostgreSQL/release perf/30-day
+catch-up tests and the long balance harness, uploading logs as artifacts; see
+[`docs/TESTING.md`](docs/TESTING.md) for the nightly workflow, web coverage
+thresholds (enforced in PR CI) and the bundle-size budget.
 
 ```sh
 # Validate both compose manifests (production compose requires env vars to be
@@ -275,7 +284,7 @@ Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/
 scripts/             post-deploy-smoke.sh (health/bootstrap/catalog/image/profile/code/trade smoke)
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
-.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files) + Container Images (api/web/db builds on PRs, GHCR push on main/tags)
+.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files) + Nightly (Postgres ignored/release perf + long harness) + Container Images (api/web/db builds on PRs, GHCR push on main/tags)
 ```
 
 ## Deployment

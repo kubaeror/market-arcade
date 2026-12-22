@@ -122,6 +122,7 @@ All web packages are on their latest published versions as of the audit date.
 | `typescript` | `~7.1.2` | `7.1.2` | **updated** `7.0.2 → 7.1.2` (range bumped) |
 | `vite` | `^8.4.3` | `8.4.5` | **updated** `8.4.4 → 8.4.5` |
 | `vitest` | `^5.1.2` | `5.1.2` | up to date |
+| `@vitest/coverage-v8` | `^5.1.2` | `5.1.2` | **added** 2026-12-22 for coverage thresholds (see `docs/TESTING.md`) |
 
 Lockfile-only patch refreshes within existing ranges also occurred for the
 transitive `@types/react` resolution and `@oxlint/*` platform binaries. Always
@@ -342,8 +343,10 @@ npm update
 npm install --save-dev typescript@~7.1.2
 npm run typecheck
 npm test -- --run
+npm run test:coverage
 npm run lint
 npm run build
+npm run bundle:check
 
 # Workflows / compose
 cargo audit
@@ -352,8 +355,8 @@ TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked -p persistence --test postgres_store -- --ignored
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked -p server --test postgres_bootstrap -- --ignored
-python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml','.github/dependabot.yml']]"
-actionlint .github/workflows/ci.yml .github/workflows/images.yml
+python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml','.github/workflows/nightly.yml','.github/dependabot.yml']]"
+actionlint .github/workflows/ci.yml .github/workflows/images.yml .github/workflows/nightly.yml
 docker compose config -q
 DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
   POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
