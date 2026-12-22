@@ -111,16 +111,19 @@ metadata.
 
 ### Retention safety
 
-Pruning only considers **regular files directly inside `BACKUP_DIR`** whose
-names match exactly:
+Pruning only considers **regular, non-symlink files directly inside
+`BACKUP_DIR`** whose names match exactly:
 
 ```text
 ^vault730-db-[0-9]{8}T[0-9]{6}Z\.dump$
 ```
 
-The matching `.dump.sha256` is deleted with its dump. Other files, non-UTC or
-manual names, nested directories, symlinks, and anything outside `BACKUP_DIR`
-are never touched. There are no wildcard deletes on arbitrary paths.
+A matching regular dump is deleted together with its regular `.dump.sha256`
+checksum when present; if the dump or its checksum entry is a symlink or other
+non-regular file, pruning skips the pair and leaves both untouched. Other
+files, non-UTC or manual names, nested directories, symlinks, and anything
+outside `BACKUP_DIR` are never touched. There are no wildcard deletes on
+arbitrary paths.
 
 ## Offsite copies (S3/rclone)
 
@@ -220,10 +223,13 @@ umask 077
 DRILL_DIR="$(mktemp -d /tmp/vault730-drill.XXXXXX)"
 STAMP=YYYYMMDDTHHMMSSZ
 
-# 1. Download the dump + checksum pair (or .age/.gpg objects, then decrypt).
+# 1. Download the pair from offsite (plaintext remote):
 rclone copy "vault730-offsite:vault730-backups/vault730-db-${STAMP}.dump" "$DRILL_DIR"/
 rclone copy "vault730-offsite:vault730-backups/vault730-db-${STAMP}.dump.sha256" "$DRILL_DIR"/
-# Encrypted variant:
+# Encrypted remote (age): download both ciphertext objects, then decrypt both
+# back to the original dump/checksum names (for gpg substitute .gpg + gpg -d).
+#   rclone copy "vault730-offsite:vault730-backups/vault730-db-${STAMP}.dump.age" "$DRILL_DIR"/
+#   rclone copy "vault730-offsite:vault730-backups/vault730-db-${STAMP}.dump.sha256.age" "$DRILL_DIR"/
 #   age -d -i /root/.config/vault730/age-identity.txt \
 #     -o "$DRILL_DIR/vault730-db-${STAMP}.dump" \
 #     "$DRILL_DIR/vault730-db-${STAMP}.dump.age"
@@ -255,7 +261,8 @@ PGPASSWORD=drill-only-password psql -h 127.0.0.1 -p 55432 -U vault -d vault \
 # 6. Clean up the disposable scratch container and files.
 docker rm -f vault730-restore-drill
 rm -f -- "$DUMP" "${DUMP}.sha256" \
-  "$DRILL_DIR/vault730-db-${STAMP}.dump.age" "$DRILL_DIR/vault730-db-${STAMP}.dump.sha256.age"
+  "$DRILL_DIR/vault730-db-${STAMP}.dump.age" "$DRILL_DIR/vault730-db-${STAMP}.dump.sha256.age" \
+  "$DRILL_DIR/vault730-db-${STAMP}.dump.gpg" "$DRILL_DIR/vault730-db-${STAMP}.dump.sha256.gpg"
 rmdir -- "$DRILL_DIR"
 ```
 
@@ -431,12 +438,14 @@ snapshot; after any PITR recovery:
 2. Start exactly one `api` replica. Startup loads the snapshot, clears any
    persisted active session, finishes any deferred catch-up, catches up
    elapsed real time offline at x1, and persists recovery.
-3. The recovered snapshot is as of the PITR target time. If that is earlier
-   than wall clock, offline catch-up advances the world at x1 to real time,
-   but it cannot recreate commands, edits, or ticks after the target (or
-   state that was only in memory). PITR does not change the world snapshot's
-   single-writer, offline catch-up, or forward-migration semantics; to
-   recover to before a schema migration, run the matching older API image.
+3. The recovered `world_state` row is the latest persisted snapshot at or
+   before the PITR target time (state that was only in memory or never
+   committed is not in the database). If that snapshot's clock is earlier than
+   wall clock, offline catch-up advances the world at x1 to real time, but it
+   cannot recreate commands, edits, or ticks after the snapshot/target. PITR
+   does not change the world snapshot's single-writer, offline catch-up, or
+   forward-migration semantics; to recover to before a schema migration, run
+   the matching older API image.
 4. Verify `/api/health`, run the smoke, and check logs as in
    [Restore](#restore).
 
@@ -458,13 +467,15 @@ make test-scripts
 
 Coverage includes backup success + checksum + `pg_restore --list` verify,
 percent-encoded URL parsing and secret redaction, failure cleanup (no partial
-final file), retention days/count pruning only inside `BACKUP_DIR`, offsite
+final file), retention days/count pruning only inside `BACKUP_DIR` (including
+skipping symlink/non-regular entries and preserving their targets), offsite
 hook invocation/failure, offsite restore drill (backup -> fake offsite copy ->
 local loss -> fetch -> `--verify-only` -> dry-run -> restore), refusal of a
 corrupted offsite dump/checksum before `pg_restore`, encrypted offsite hook
-pipeline using a stub `age` (encrypt + cleanup + decrypt + checksum + restore,
-no real keys/network), restore checksum mismatch refusal, verify-only,
-dry-run, target/confirmation guards, and restore flag/env checks.
+pipeline using a stub `age` (encrypt + temp cleanup on success and hook
+failure + decrypt + checksum + restore, no real keys/network), restore
+checksum mismatch refusal, verify-only, dry-run, target/confirmation guards,
+and restore flag/env checks.
 
 ## Exit codes
 
