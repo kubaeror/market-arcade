@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { officeApi } from '../api/domainApi'
 import { queryKeys } from '../api/queryKeys'
+import { QUERY_STALE_MS } from '../api/queryConfig'
 import type { OfficeLayout } from '../api/types'
 
 export function useOffice(enabled = true) {
@@ -18,7 +19,7 @@ export function useOfficePublic(profileId: string | undefined, enabled = true) {
     queryKey: queryKeys.officePublic(profileId ?? ''),
     queryFn: () => officeApi.publicOffice(profileId ?? ''),
     enabled: Boolean(profileId) && enabled,
-    staleTime: 5_000,
+    staleTime: QUERY_STALE_MS.reference,
   })
 }
 
