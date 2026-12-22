@@ -1656,6 +1656,7 @@ dependencies = [
  "sha2 0.11.3",
  "sqlx",
  "subtle",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-stream",
