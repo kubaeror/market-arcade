@@ -53,6 +53,15 @@ pub trait WorldStore: Send + Sync {
     /// revision must be lower than `snapshot.revision`.
     async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError>;
 
+    /// Saves a revision-neutral progress checkpoint. Stores that support
+    /// checkpoints may overwrite a row with the same revision (strictly older
+    /// rows are still rejected) while normal [`WorldStore::save`] keeps its
+    /// strictly-increasing optimistic revision contract. Implementations used
+    /// by the server serialize calls under the single-writer save lock.
+    async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.save(snapshot).await
+    }
+
     /// Deletes the stored snapshot (used by the operator world reset and
     /// tests). Missing rows are not an error.
     async fn clear(&self) -> Result<(), StoreError>;
@@ -116,6 +125,20 @@ impl WorldStore for MemoryWorldStore {
         Ok(())
     }
 
+    async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        let mut guard = self.inner.lock().await;
+        if let Some(existing) = guard.as_ref()
+            && existing.revision > snapshot.revision
+        {
+            return Err(StoreError::RevisionConflict {
+                stored: Some(existing.revision),
+                attempted: snapshot.revision,
+            });
+        }
+        *guard = Some(snapshot);
+        Ok(())
+    }
+
     async fn clear(&self) -> Result<(), StoreError> {
         *self.inner.lock().await = None;
         Ok(())
@@ -153,6 +176,26 @@ mod tests {
             let err = store.save(snapshot(attempted)).await.unwrap_err();
             assert!(matches!(err, StoreError::RevisionConflict { .. }));
         }
+        store.save(snapshot(6)).await.unwrap();
+        assert_eq!(store.load().await.unwrap().unwrap().revision, 6);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_save_allows_equal_revision_without_weakening_save() {
+        let store = MemoryWorldStore::new();
+        let mut first = snapshot(5);
+        first.state = serde_json::json!({"revision": 5, "progress": 1});
+        store.save(first).await.unwrap();
+        let mut checkpoint = snapshot(5);
+        checkpoint.state = serde_json::json!({"revision": 5, "progress": 2});
+        store.save_checkpoint(checkpoint.clone()).await.unwrap();
+        let loaded = store.load().await.unwrap().unwrap();
+        assert_eq!(loaded.revision, 5);
+        assert_eq!(loaded.state, checkpoint.state);
+        let err = store.save_checkpoint(snapshot(4)).await.unwrap_err();
+        assert!(matches!(err, StoreError::RevisionConflict { .. }));
+        let err = store.save(snapshot(5)).await.unwrap_err();
+        assert!(matches!(err, StoreError::RevisionConflict { .. }));
         store.save(snapshot(6)).await.unwrap();
         assert_eq!(store.load().await.unwrap().unwrap().revision, 6);
     }
