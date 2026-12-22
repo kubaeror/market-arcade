@@ -2,6 +2,7 @@
 //! ledger, codes, contact catalogue and placeholder subsystem state.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -179,8 +180,10 @@ pub struct World {
     #[serde(default)]
     pub trade_lock_notified: std::collections::BTreeSet<String>,
     /// Compact catalog metadata index (Task 6; hydrated for legacy snaps).
+    /// Wrapped in `Arc` so snapshot/trial world clones share the immutable
+    /// catalog metadata instead of deep-copying thousands of SKU entries.
     #[serde(default)]
-    pub catalog: CatalogIndex,
+    pub catalog: Arc<CatalogIndex>,
     /// Transient guard suppressing public progression signals during private
     /// Quiet Desk settlements (never serialized).
     #[serde(skip, default)]
