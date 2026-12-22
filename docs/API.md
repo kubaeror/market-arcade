@@ -2945,8 +2945,9 @@ read via `GET /api/offline-report`.
   validates the loaded catalog/content pack, applies ordered snapshot schema
   migrations (rejecting a newer, missing or malformed `schema_version`),
   hydrates legacy fields per subsystem, accepts legacy snapshots without
-  metadata and backfills it, logs catalog/content/config fingerprint drift as
-  a warning, validates the hydrated world against the loaded catalog, recovers
+  metadata and attaches it in memory (persisted on the next snapshot write),
+  logs catalog/content/config fingerprint drift as a warning, validates the
+  hydrated world against the loaded catalog, recovers
   any persisted active session by clearing it and catching up elapsed real
   time offline at x1, and saves an initialized world when no row exists.
   Without a reachable database the API boots with an in-memory store and

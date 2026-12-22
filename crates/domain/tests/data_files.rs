@@ -175,11 +175,78 @@ fn catalog_runtime_validation_rejects_broken_references() {
     let err = parse_catalog_value(bad_sku).expect_err("unknown base rejected");
     assert!(err.to_string().contains("unknown base item"), "{err}");
 
-    let mut duplicate = value;
+    let mut duplicate = value.clone();
     let first = duplicate["skus"][0].clone();
     duplicate["skus"].as_array_mut().expect("skus").push(first);
     let err = parse_catalog_value(duplicate).expect_err("duplicate sku rejected");
     assert!(err.to_string().contains("duplicate catalog sku"), "{err}");
+
+    let mut duplicate_container = value.clone();
+    let first_container = duplicate_container["containers"][0].clone();
+    duplicate_container["containers"]
+        .as_array_mut()
+        .expect("containers")
+        .push(first_container);
+    let err = parse_catalog_value(duplicate_container).expect_err("duplicate container rejected");
+    assert!(
+        err.to_string().contains("duplicate catalog container id"),
+        "{err}"
+    );
+
+    let mut empty_container_id = value.clone();
+    empty_container_id["containers"][0]["id"] = serde_json::json!(" ");
+    let err = parse_catalog_value(empty_container_id).expect_err("empty container id rejected");
+    assert!(
+        err.to_string().contains("container id must not be empty"),
+        "{err}"
+    );
+
+    let mut missing_key_base = value.clone();
+    missing_key_base["containers"][0]["key_base_id"] = serde_json::Value::Null;
+    let err = parse_catalog_value(missing_key_base).expect_err("missing key base rejected");
+    assert!(
+        err.to_string()
+            .contains("requires_key but has no key_base_id"),
+        "{err}"
+    );
+
+    let mut missing_key_sku = value.clone();
+    missing_key_sku["containers"][0]["key_sku"] = serde_json::Value::Null;
+    let err = parse_catalog_value(missing_key_sku).expect_err("missing key sku rejected");
+    assert!(
+        err.to_string().contains("requires_key but has no key_sku"),
+        "{err}"
+    );
+
+    let mut keyless_with_key = value.clone();
+    let keyless = keyless_with_key["containers"]
+        .as_array_mut()
+        .expect("containers")
+        .iter_mut()
+        .find(|container| container["requires_key"] == serde_json::json!(false))
+        .expect("keyless container");
+    keyless["key_sku"] = serde_json::json!("key-1385_stack");
+    let err = parse_catalog_value(keyless_with_key).expect_err("keyless key fields rejected");
+    assert!(
+        err.to_string()
+            .contains("declares key fields but requires_key is false"),
+        "{err}"
+    );
+
+    let mut bad_drop_probability = value.clone();
+    bad_drop_probability["containers"][0]["drop_table"][0]["probability_bps"] =
+        serde_json::json!(-1);
+    let err = parse_catalog_value(bad_drop_probability).expect_err("negative drop rejected");
+    assert!(
+        err.to_string().contains("non-positive drop probability"),
+        "{err}"
+    );
+
+    let mut bad_stat_trak_chance = value;
+    bad_stat_trak_chance["containers"][0]["drop_table"][0]["stat_trak_chance_bps"] =
+        serde_json::json!(10_001);
+    let err = parse_catalog_value(bad_stat_trak_chance).expect_err("bad StatTrak chance rejected");
+    assert!(err.to_string().contains("invalid StatTrak chance"), "{err}");
 }
 
 #[test]

@@ -1,9 +1,12 @@
-//! Cross-crate content schema completeness test (audit M-4).
+//! Cross-crate content schema compatibility test (audit M-4).
 //!
 //! The importer owns the authoring/validation model while `domain`/`engine`
 //! own the runtime subset. This test loads the committed data pack through
-//! both models and asserts every runtime-consumed section/field is present
-//! and agrees, so importer/runtime field drift fails in CI.
+//! both models and asserts envelope/version alignment, key config anchors,
+//! representative contact/quest fields and counts, events/firms/office
+//! section counts, and engine hydration parser outputs agree. It is a
+//! high-signal compatibility check, not a full field-by-field diff of every
+//! nested payload field.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

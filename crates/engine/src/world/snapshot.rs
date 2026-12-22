@@ -63,7 +63,8 @@ pub const SNAPSHOT_MIGRATIONS: &[SnapshotMigrationStep] = &[];
 /// Optional snapshot provenance metadata stored alongside the world state.
 ///
 /// Legacy snapshots that predate this field decode with `None`; bootstrap
-/// accepts them and backfills the current metadata after hydration.
+/// accepts them and attaches current metadata in memory after hydration
+/// (persisted on the next snapshot write).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SnapshotMetadata {
     /// Catalog semantic version at the time the snapshot was written.
@@ -387,8 +388,9 @@ impl World {
         }
     }
 
-    /// Records the current runtime metadata on the world (used for new worlds
-    /// and to backfill legacy snapshots after successful hydration).
+    /// Attaches current runtime metadata in memory (used for new worlds and
+    /// for legacy snapshots after successful hydration); it is persisted with
+    /// the next snapshot write.
     pub fn attach_snapshot_metadata(&mut self, metadata: SnapshotMetadata) {
         self.snapshot_meta = Some(metadata);
     }
@@ -523,6 +525,12 @@ impl World {
                 self.catalog_version, catalog.catalog_version
             )));
         }
+        if self.catalog_schema_version != catalog.schema_version {
+            return Err(WorldError::Snapshot(format!(
+                "snapshot catalog_schema_version {} does not match loaded catalog schema {}",
+                self.catalog_schema_version, catalog.schema_version
+            )));
+        }
         if self.catalog.skus.len() != catalog.skus.len()
             || self.catalog.bases.len() != catalog.base_items.len()
         {
@@ -637,6 +645,9 @@ mod tests {
         let second = run_migration_steps(input, 3, STEPS).expect("migrates again");
         assert_eq!(first, second);
         assert_eq!(first, json!({"schema_version": 3, "revision": 7}));
+        let rerun =
+            run_migration_steps(first.clone(), 3, STEPS).expect("already-migrated is a no-op");
+        assert_eq!(rerun, first);
         assert!(SNAPSHOT_MIGRATIONS.is_empty());
         assert_eq!(OLDEST_SUPPORTED_SCHEMA_VERSION, 1);
     }
@@ -657,6 +668,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("invalid migration step"));
+        let err = run_migration_steps(
+            json!({"schema_version": 1}),
+            3,
+            &[SnapshotMigrationStep {
+                from: 1,
+                to: 2,
+                name: "v1_to_v2",
+                migrate: add_v2_field,
+            }],
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("no migration path from schema version 2 to 3"),
+            "{err}"
+        );
         let err = run_migration_steps(json!({"schema_version": 1}), 2, &[]).unwrap_err();
         assert!(err.to_string().contains("no migration path"));
     }

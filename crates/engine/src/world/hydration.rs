@@ -178,9 +178,10 @@ impl World {
             }
             self.venue_accounts.trade_desk_assortment_seeded = false;
         }
-        // Keep the snapshot's semantic catalog version in sync with the loaded
-        // catalog even when only metadata/version changed (same SKU set).
+        // Keep the snapshot's semantic catalog version/schema in sync with the
+        // loaded catalog even when only metadata/version changed (same SKU set).
         self.catalog_version.clone_from(&catalog.catalog_version);
+        self.catalog_schema_version = catalog.schema_version;
         self.catalog.backfill_display_metadata(catalog);
         for difficulty in Difficulty::ALL {
             if let (Some(anchors), Ok(profile)) = (

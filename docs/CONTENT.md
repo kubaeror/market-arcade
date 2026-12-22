@@ -34,8 +34,10 @@ envelope versions, runtime section shapes, unique quest ids and catalog
 cross-references at startup; `engine::world::validate_runtime_data` checks the
 cross-crate runtime subset; and
 `crates/importer/tests/runtime_schema_completeness.rs` compares the importer
-authoring model with the runtime schema/engine parsers field-by-field. See
-`docs/ARCHITECTURE.md` ("Runtime data validation").
+authoring model with the runtime schema/engine parsers across envelope
+versions, key config anchors, representative contact/quest fields and counts,
+events/firms/office section counts, and hydration parser outputs (not a full
+field-by-field diff). See `docs/ARCHITECTURE.md` ("Runtime data validation").
 
 ## Units and conventions
 

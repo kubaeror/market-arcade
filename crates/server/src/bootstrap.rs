@@ -263,12 +263,12 @@ async fn bootstrap_inner(
         let drift = world.snapshot_drift(&expected_metadata);
         if drift.legacy_missing_metadata {
             warn!(
-                "snapshot has no metadata block (legacy format); backfilling catalog/content/config fingerprints after hydration"
+                "snapshot has no metadata block (legacy format); attaching catalog/content/config fingerprints in memory (persisted on the next snapshot write)"
             );
         } else if drift.has_drift() {
             warn!(
                 drift = %drift.describe(),
-                "snapshot metadata drift detected; accepting snapshot and hydrating loaded data"
+                "snapshot metadata drift detected; accepting snapshot and hydrating loaded data (attached metadata persists on the next snapshot write)"
             );
         }
         world.attach_snapshot_metadata(expected_metadata);

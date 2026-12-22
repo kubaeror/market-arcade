@@ -355,7 +355,8 @@ impl Catalog {
     ///
     /// Checks schema/version sanity, unique ids and the cross-entity
     /// references the engine relies on (SKU -> base/category/rarity,
-    /// container -> base/SKU/key/drop targets, drop-table probability sums).
+    /// container -> base/SKU/key/drop targets, key requirements, non-positive
+    /// drop probabilities and drop-table probability sums).
     /// It intentionally does not duplicate the full importer validation
     /// (text hygiene, image files, curated minimum counts), which runs in CI
     /// and during the Docker build.
@@ -403,6 +404,12 @@ impl Catalog {
             "base item",
         )?;
         let sku_ids = unique_catalog_ids(self.skus.iter().map(|sku| sku.id.as_str()), "sku")?;
+        let _container_ids = unique_catalog_ids(
+            self.containers
+                .iter()
+                .map(|container| container.id.as_str()),
+            "container",
+        )?;
 
         for item in &self.base_items {
             if !category_ids.contains(item.category.as_str()) {
@@ -472,25 +479,58 @@ impl Catalog {
                 )));
             }
             if container.requires_key {
-                if let Some(key_base) = container.key_base_id.as_deref()
-                    && !base_ids.contains(key_base)
-                {
+                let Some(key_base) = container
+                    .key_base_id
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                else {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` requires_key but has no key_base_id",
+                        container.id
+                    )));
+                };
+                if !base_ids.contains(key_base) {
                     return Err(crate::error::DomainError::Validation(format!(
                         "container `{}` references unknown key base `{key_base}`",
                         container.id
                     )));
                 }
-                if let Some(key_sku) = container.key_sku.as_deref()
-                    && !sku_ids.contains(key_sku)
-                {
+                let Some(key_sku) = container
+                    .key_sku
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                else {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` requires_key but has no key_sku",
+                        container.id
+                    )));
+                };
+                if !sku_ids.contains(key_sku) {
                     return Err(crate::error::DomainError::Validation(format!(
                         "container `{}` references unknown key sku `{key_sku}`",
                         container.id
                     )));
                 }
+            } else if container.key_base_id.is_some() || container.key_sku.is_some() {
+                return Err(crate::error::DomainError::Validation(format!(
+                    "container `{}` declares key fields but requires_key is false",
+                    container.id
+                )));
             }
             let mut probability_sum = 0_i64;
             for entry in &container.drop_table {
+                if entry.probability_bps <= 0 {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` has non-positive drop probability {} bps",
+                        container.id, entry.probability_bps
+                    )));
+                }
+                if !(0..=BPS_DENOMINATOR).contains(&entry.stat_trak_chance_bps) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "container `{}` has invalid StatTrak chance {} bps",
+                        container.id, entry.stat_trak_chance_bps
+                    )));
+                }
                 if !base_ids.contains(entry.target_base_id.as_str()) {
                     return Err(crate::error::DomainError::Validation(format!(
                         "container `{}` drop entry references unknown base `{}`",

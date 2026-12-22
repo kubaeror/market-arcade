@@ -9,7 +9,7 @@ use std::sync::Arc;
 use domain::DomainError;
 use engine::WorldError;
 use engine::world::{SnapshotMetadata, snapshot_metadata_for};
-use persistence::{MemoryWorldStore, StoredWorld};
+use persistence::{MemoryWorldStore, StoredWorld, WorldStore};
 use serde_json::Value;
 use server::bootstrap::{
     BootstrapError, bootstrap_with_store, default_data_dir, load_content_data,
@@ -35,26 +35,43 @@ fn store_with_fixture(name: &str) -> Arc<MemoryWorldStore> {
 }
 
 #[tokio::test]
-async fn legacy_snapshot_fixture_boots_backfills_metadata_and_hydrates() {
+async fn legacy_snapshot_fixture_boots_attaches_metadata_and_hydrates() {
     let store = store_with_fixture("legacy_v1_minimal.json");
-    let state = bootstrap_with_store(common::test_config(999), store)
+    let state = bootstrap_with_store(common::test_config(999), store.clone())
         .await
         .expect("legacy snapshot boots");
     let expected = snapshot_metadata_for(&state.catalog, &state.content, &state.config)
         .expect("expected metadata");
-    let world = state.world.lock().await;
-    assert_eq!(world.snapshot_meta.as_ref(), Some(&expected));
-    assert_eq!(world.revision, 1);
-    assert!(!world.catalog.skus.is_empty());
-    assert!(world.vault.seeded);
-    assert!(!world.quiet.counterparties.is_empty());
-    assert!(!world.progression.content.quests.is_empty());
-    assert!(!world.world_events.content.world_events.is_empty());
-    assert!(world.office.initialized);
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.snapshot_meta.as_ref(), Some(&expected));
+        assert_eq!(world.revision, 1);
+        assert!(!world.catalog.skus.is_empty());
+        assert!(world.vault.seeded);
+        assert!(!world.quiet.counterparties.is_empty());
+        assert!(!world.progression.content.quests.is_empty());
+        assert!(!world.world_events.content.world_events.is_empty());
+        assert!(world.office.initialized);
+    }
+    // The idle legacy load is revision-neutral and does not write; metadata is
+    // attached in memory and persisted with the next snapshot write.
+    let before_write = store.load().await.expect("load").expect("stored snapshot");
+    assert_eq!(before_write.revision, 1);
+    assert!(before_write.state.get("snapshot_meta").is_none());
+
+    let app = server::app::build_router(state.clone());
+    let profile = common::create_profile(&app, "Legacy", "standard").await;
+    assert_eq!(profile, "p_0001");
+    let after_write = store.load().await.expect("load").expect("stored snapshot");
+    assert!(after_write.revision > 1);
+    assert_eq!(
+        after_write.state.get("snapshot_meta"),
+        Some(&serde_json::to_value(&expected).expect("metadata json"))
+    );
 }
 
 #[tokio::test]
-async fn drifted_snapshot_metadata_is_accepted_and_backfilled() {
+async fn drifted_snapshot_metadata_is_accepted_and_attached_in_memory() {
     let mut value = load_fixture("v1_current.json");
     let metadata = value
         .get_mut("snapshot_meta")

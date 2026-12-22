@@ -405,10 +405,13 @@ image).
    image. `pgdata` survives; `api` startup applies pending SQL migrations,
    runs ordered snapshot schema migrations, validates loaded data and hydrates
    older snapshots per subsystem. Legacy snapshots without `snapshot_meta` are
-   accepted with metadata backfilled; catalog/content/config fingerprint
-   drift is logged as a startup warning while the hydrated world is validated
-   against the loaded catalog. Missing/future `schema_version` or corrupt data
-   fails startup with a clear error instead of serving a broken world.
+   accepted with metadata attached in memory and persisted on the next
+   snapshot write (idle clean restarts stay revision-neutral and may log the
+   legacy warning again until a write occurs); catalog/content/config
+   fingerprint drift is logged as a startup warning while the hydrated world
+   is validated against the loaded catalog. Missing/future `schema_version` or
+   corrupt data fails startup with a clear error instead of serving a broken
+   world.
 4. Watch `api` health, confirm `http://market.local/api/health` reflects the
    new version/counts, run `scripts/post-deploy-smoke.sh` (or read-only if a
    player is active), and check logs for migration/hydration or metadata drift

@@ -8,12 +8,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# Build both binaries before copying data so data/catalog/content changes do
+# not invalidate the release compilation layer.
+RUN cargo build --release -p server -p importer \
+    && strip target/release/vault730-server
 # Copy data into the build stage so the importer validators can reject a
 # corrupted catalog/content pack before it is baked into the runtime image.
 COPY data ./data
-RUN cargo build --release -p server -p importer \
-    && strip target/release/vault730-server \
-    && ./target/release/vault730-importer validate --data-dir data \
+RUN ./target/release/vault730-importer validate --data-dir data \
     && ./target/release/vault730-importer validate-content --data-dir data
 
 FROM debian:bookworm-slim AS runtime

@@ -52,6 +52,14 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
     assert_eq!(metadata.catalog_fingerprint.len(), 16);
     assert_eq!(metadata.content_fingerprint.len(), 16);
     assert_eq!(metadata.config_fingerprint.len(), 16);
+    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    let expected_metadata = snapshot_metadata_for(&catalog, &content, &content.config)
+        .expect("build expected metadata");
+    assert_eq!(
+        world.snapshot_meta.as_ref(),
+        Some(&expected_metadata),
+        "golden fixture fingerprints must match current committed data"
+    );
 
     let reserialized = world.to_snapshot_value().expect("serialize world");
     assert_eq!(
@@ -64,13 +72,15 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
 
 #[test]
 fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
-    let value = load_fixture("legacy_v1_minimal.json");
+    let mut value = load_fixture("legacy_v1_minimal.json");
     assert!(value.get("snapshot_meta").is_none());
+    value["catalog_schema_version"] = json!(0);
     let migrated = migrate_snapshot(value.clone()).expect("legacy v1 is current schema version");
     assert_eq!(migrated, value);
     let mut world = World::from_snapshot_value(migrated).expect("decode legacy fixture");
 
     assert!(world.snapshot_meta.is_none());
+    assert_eq!(world.catalog_schema_version, 0);
     assert!(world.quiet.counterparties.is_empty());
     assert!(!world.quiet.books_seeded);
     assert!(world.trade_journal.profiles.is_empty());
@@ -87,7 +97,10 @@ fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
     assert!(drift.has_drift());
     assert!(!drift.is_clean());
     assert!(drift.describe().contains("legacy"));
-    assert!(world.validate_against_catalog(&catalog).is_err());
+    let err = world
+        .validate_against_catalog(&catalog)
+        .expect_err("stale catalog schema rejected before hydration");
+    assert!(err.to_string().contains("catalog_schema_version"), "{err}");
 
     world
         .hydrate_loaded_snapshot(&catalog, &content)
@@ -99,6 +112,8 @@ fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
     assert_eq!(world, once);
 
     assert!(!world.catalog.skus.is_empty());
+    assert_eq!(world.catalog_version, catalog.catalog_version);
+    assert_eq!(world.catalog_schema_version, catalog.schema_version);
     assert!(world.vault.seeded);
     assert!(!world.quiet.counterparties.is_empty());
     assert!(!world.progression.content.quests.is_empty());

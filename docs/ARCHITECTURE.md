@@ -55,8 +55,9 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
    market/progression/world content per subsystem
    (`World::hydrate_loaded_snapshot`), checks snapshot metadata drift
-   (legacy snapshots without metadata are accepted and backfilled), validates
-   the hydrated catalog index against loaded data, verifies the row revision
+   (legacy snapshots without metadata are accepted and have metadata attached
+   in memory, persisted on the next snapshot write), validates the hydrated
+   catalog index against loaded data, verifies the row revision
    matches the snapshot revision, and runs `recover_after_restart(now)` — clears
    any persisted active session, finishes deferred catch-up if present,
    catches up elapsed real time offline at x1 through the full tick pipeline
@@ -107,19 +108,25 @@ anchors and content-derived definitions.
   `catalog_version`/`catalog_fingerprint`, `content_version`/`content_fingerprint`
   and `config_fingerprint` (stable FNV-1a 64-bit hashes over deterministic
   serialization and the ordered content document list). The field is optional
-  in serde: legacy snapshots without it are accepted, hydrated and backfilled
-  by bootstrap. On load, bootstrap computes `snapshot_drift`; metadata
-  mismatch is logged as a warning (not a fatal error) because hydration and
-  catalog/content version sync explicitly support data upgrades, while the
-  hydrated world is still validated against the loaded catalog (index
-  completeness, market seeds, `catalog_version`). A mismatch therefore never
+  in serde: legacy snapshots without it are accepted, hydrated and have
+  metadata attached in memory by bootstrap. The metadata is persisted with the
+  next snapshot write (mutation/tick, recovery or catch-up checkpoint, or a
+  dirty shutdown save); an idle clean restart remains revision-neutral, does
+  not write, and logs the legacy warning again until such a write occurs. On
+  load, bootstrap computes `snapshot_drift`; metadata mismatch is logged as a
+  warning (not a fatal error) because hydration and catalog/content version
+  sync explicitly support data upgrades, while the hydrated world is still
+  validated against the loaded catalog (index completeness, market seeds,
+  `catalog_version`, `catalog_schema_version`). A mismatch therefore never
   blocks a valid existing snapshot but is visible in startup logs.
 - **Hydration isolation:** `hydrate_loaded_snapshot` runs the deterministic
   legacy load order: `hydrate_legacy_market` splits into
   `hydrate_rules_from_config` → `hydrate_catalog_state` →
   `hydrate_seeded_venues`, followed by `hydrate_progression` and
   `hydrate_world_content` (events, firms, predictions, office, campaigns).
-  Every step is idempotent and preserves existing state/revision.
+  `hydrate_catalog_state` syncs `catalog_version` and
+  `catalog_schema_version` with the loaded catalog. Every step is idempotent
+  and preserves existing state/revision.
 - **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
   `v1_current.json` (canonical current-schema world with metadata),
   `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
@@ -150,10 +157,12 @@ anchors and content-derived definitions.
 
 - `domain::catalog::parse_catalog`/`parse_catalog_value` run
   `Catalog::validate_runtime`: schema/version, empty-entity checks, unique ids
-  and cross-references (base → category/rarity/collection, SKU → base/category
-  /rarity/price, container → base/SKU/key/drop targets and drop probability
-  sums = 10 000 bps). Full text/image/curated-count validation remains in the
-  importer validators.
+  (including containers) and cross-references (base → category/rarity/collection,
+  SKU → base/category/rarity/price, container → base/SKU/key/drop targets),
+  key requirement consistency (required key base/SKU present, keyless
+  containers without key fields), non-positive drop probabilities / invalid
+  StatTrak chances rejected and drop probability sums = 10 000 bps. Full
+  text/image/curated-count validation remains in the importer validators.
 - `domain::content::parse_content` validates all six content envelopes share
   `schema_version`/`content_version`, config validates, runtime-consumed raw
   sections exist with the expected shapes (quests/paths/flags/campaign, events
@@ -165,12 +174,14 @@ anchors and content-derived definitions.
 - Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
   `validate` + `validate-content` over `data/` before the runtime image is
   created; CI already runs both validators and deterministic `gen-content`.
-- Cross-crate schema completeness:
+- Cross-crate schema compatibility:
   `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
-  pack through importer and runtime models and compares config anchors,
-  contacts/perks, quests/paths/flags, events/firms/office counts and engine
-  hydration parsers. `crates/domain/tests/data_files.rs` covers runtime
-  envelope/reference rejection and version alignment.
+  pack through importer and runtime models and checks envelope/version
+  alignment, key config anchors, representative contact/quest fields and
+  counts, events/firms/office section counts and engine hydration parser
+  outputs (a high-signal compatibility check, not a full field-by-field
+  diff). `crates/domain/tests/data_files.rs` covers runtime
+  envelope/reference/container rejection and version alignment.
 
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention
