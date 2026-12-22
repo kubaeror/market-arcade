@@ -1,17 +1,37 @@
-import type { ReactNode } from 'react'
+import { Suspense, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BookOpen, CalendarClock, Flame, Newspaper, Radio, Rss } from 'lucide-react'
 
 import type { NewsTab } from '../../lib/news'
 import { NEWS_TABS, parseNewsTab } from '../../lib/news'
+import type { GazetteTabProps } from '../../components/news/GazetteTab'
+import type { NewsFrontPageProps } from '../../components/news/NewsFrontPage'
 import { NewsArticleModal } from '../../components/news/NewsArticleModal'
-import { NewsFrontPage } from '../../components/news/NewsFrontPage'
-import { TapeTab } from '../../components/news/TapeTab'
-import { GazetteTab } from '../../components/news/GazetteTab'
-import { WiresTab } from '../../components/news/WiresTab'
-import { CalendarTab } from '../../components/news/CalendarTab'
+import { lazyNamed } from '../../lib/lazyNamed'
+import { SectionSkeleton } from '../../components/layout/RouteSkeleton'
 import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
 import { Tabs } from '../../components/ui/Tabs'
+
+const NewsFrontPage = lazyNamed<NewsFrontPageProps>(
+  () => import('../../components/news/NewsFrontPage'),
+  'NewsFrontPage',
+)
+const TapeTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/news/TapeTab'),
+  'TapeTab',
+)
+const GazetteTab = lazyNamed<GazetteTabProps>(
+  () => import('../../components/news/GazetteTab'),
+  'GazetteTab',
+)
+const WiresTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/news/WiresTab'),
+  'WiresTab',
+)
+const CalendarTab = lazyNamed<Record<string, never>>(
+  () => import('../../components/news/CalendarTab'),
+  'CalendarTab',
+)
 
 const TAB_ICONS: Record<NewsTab, ReactNode> = {
   front: <Newspaper className="size-3.5" aria-hidden />,
@@ -123,17 +143,19 @@ export function NewsroomPage() {
         </p>
       </div>
 
-      {tab === 'front' && <NewsFrontPage onOpenArticle={openArticle} />}
-      {tab === 'tape' && <TapeTab />}
-      {tab === 'gazette' && (
-        <GazetteTab
-          issueNumber={issueNumber}
-          onSelectIssue={selectIssue}
-          onOpenArticle={openArticle}
-        />
-      )}
-      {tab === 'wires' && <WiresTab />}
-      {tab === 'calendar' && <CalendarTab />}
+      <Suspense fallback={<SectionSkeleton label="Loading newsroom section…" />}>
+        {tab === 'front' && <NewsFrontPage onOpenArticle={openArticle} />}
+        {tab === 'tape' && <TapeTab />}
+        {tab === 'gazette' && (
+          <GazetteTab
+            issueNumber={issueNumber}
+            onSelectIssue={selectIssue}
+            onOpenArticle={openArticle}
+          />
+        )}
+        {tab === 'wires' && <WiresTab />}
+        {tab === 'calendar' && <CalendarTab />}
+      </Suspense>
 
       <NewsArticleModal articleId={articleParam} onClose={closeArticle} />
     </div>

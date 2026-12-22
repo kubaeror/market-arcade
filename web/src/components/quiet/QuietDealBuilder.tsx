@@ -35,7 +35,7 @@ export type QuietBuilderSpec =
 
 export type QuietBuilderRequest = QuietBuilderSpec & { key: number }
 
-interface QuietDealBuilderProps {
+export interface QuietDealBuilderProps {
   request: QuietBuilderRequest
   counterparties: QuietCounterpartyInventory[]
   counterpartiesLoading: boolean

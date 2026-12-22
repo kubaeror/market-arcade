@@ -1,5 +1,19 @@
 import { Skeleton } from '../ui/Skeleton'
 
+/** Lightweight inline loading placeholder for code-split tab sections. */
+export function SectionSkeleton({ label = 'Loading section…' }: { label?: string }) {
+  return (
+    <div className="panel-surface p-4" role="status" aria-label={label}>
+      <div className="space-y-2" aria-hidden>
+        {Array.from({ length: 5 }).map((_, index) => (
+          <Skeleton key={index} className="h-10 w-full" />
+        ))}
+      </div>
+      <span className="sr-only">{label}</span>
+    </div>
+  )
+}
+
 /** In-shell loading placeholder while a route chunk downloads. */
 export function RouteSkeleton() {
   return (
