@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web test e2e lint build up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
+.PHONY: dev-db dev-api dev-web test e2e lint build bundle-check up down logs validate-catalog validate-content gen-content gen-content-check harness harness-long perf
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -71,6 +71,11 @@ lint:
 build:
 	cargo build --release --workspace
 	npm --prefix web run build
+
+# Verify the built SPA against the JS/CSS bundle-size budgets.
+bundle-check:
+	npm --prefix web run build
+	npm --prefix web run bundle:check
 
 # Full stack via compose: api + db + web, web published on localhost:8080.
 up:

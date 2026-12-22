@@ -113,10 +113,47 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm test -- --run
+      - name: Test coverage (thresholds in vite.config.ts)
+        run: npm run test:coverage
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e '
+              const fs = require("node:fs");
+              const { total } = JSON.parse(fs.readFileSync("coverage/coverage-summary.json", "utf8"));
+              const rows = [
+                ["Statements", total.statements],
+                ["Branches", total.branches],
+                ["Functions", total.functions],
+                ["Lines", total.lines],
+              ];
+              const out = [
+                "### Web coverage",
+                "",
+                "| Metric | Coverage | Covered/Total |",
+                "| --- | ---: | ---: |",
+              ]
+                .concat(rows.map(([name, m]) => "| " + name + " | " + m.pct + "% | " + m.covered + "/" + m.total + " |"))
+                .concat("")
+                .join("\n");
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
+            '
+          fi
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-coverage
+          path: web/coverage
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Lint
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: Bundle size budget
+        run: npm run bundle:check
 
   e2e:
     name: Web E2E (Playwright Chromium, axe + responsive)
