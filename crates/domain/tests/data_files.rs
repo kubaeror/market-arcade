@@ -161,3 +161,70 @@ fn contacts_expose_trust_levels_and_starting_unlock() {
     assert_eq!(mara.xp_required(5), Some(15_000));
     assert_eq!(mara.contact_id().unwrap(), ContactId::MaraVoss);
 }
+
+#[test]
+fn catalog_runtime_validation_rejects_broken_references() {
+    let value: serde_json::Value = serde_json::from_str(&catalog_text()).expect("catalog value");
+    let mut bad_base = value.clone();
+    bad_base["base_items"][0]["rarity"] = serde_json::json!("rarity_missing");
+    let err = parse_catalog_value(bad_base).expect_err("unknown rarity rejected");
+    assert!(err.to_string().contains("unknown rarity"), "{err}");
+
+    let mut bad_sku = value.clone();
+    bad_sku["skus"][0]["base_id"] = serde_json::json!("skin_missing");
+    let err = parse_catalog_value(bad_sku).expect_err("unknown base rejected");
+    assert!(err.to_string().contains("unknown base item"), "{err}");
+
+    let mut duplicate = value;
+    let first = duplicate["skus"][0].clone();
+    duplicate["skus"].as_array_mut().expect("skus").push(first);
+    let err = parse_catalog_value(duplicate).expect_err("duplicate sku rejected");
+    assert!(err.to_string().contains("duplicate catalog sku"), "{err}");
+}
+
+#[test]
+fn content_runtime_validation_rejects_envelope_and_section_drift() {
+    let mut docs = content_texts();
+    let mut config: serde_json::Value =
+        serde_json::from_str(docs.get("config").expect("config")).expect("config json");
+    config["schema_version"] = serde_json::json!(2);
+    docs.insert("config".to_string(), config.to_string());
+    let err = parse_content(&docs).expect_err("unsupported content schema rejected");
+    assert!(err.to_string().contains("schema_version"), "{err}");
+
+    let mut docs = content_texts();
+    let mut contacts: serde_json::Value =
+        serde_json::from_str(docs.get("contacts").expect("contacts")).expect("contacts json");
+    contacts["content_version"] = serde_json::json!("9.9.9");
+    docs.insert("contacts".to_string(), contacts.to_string());
+    let err = parse_content(&docs).expect_err("content version mismatch rejected");
+    assert!(err.to_string().contains("content_version"), "{err}");
+
+    let mut docs = content_texts();
+    let mut events: serde_json::Value =
+        serde_json::from_str(docs.get("events").expect("events")).expect("events json");
+    events["news"] = serde_json::json!({});
+    docs.insert("events".to_string(), events.to_string());
+    let err = parse_content(&docs).expect_err("missing news channels rejected");
+    assert!(err.to_string().contains("news.channels"), "{err}");
+
+    let mut docs = content_texts();
+    let mut quests: serde_json::Value =
+        serde_json::from_str(docs.get("quests").expect("quests")).expect("quests json");
+    let first = quests["quests"][0].clone();
+    quests["quests"].as_array_mut().expect("quests").push(first);
+    docs.insert("quests".to_string(), quests.to_string());
+    let err = parse_content(&docs).expect_err("duplicate quest rejected");
+    assert!(err.to_string().contains("duplicate quest id"), "{err}");
+}
+
+#[test]
+fn cross_crate_content_envelope_version_matches_importer_schema() {
+    let bundle = load_content();
+    assert_eq!(
+        bundle.schema_version,
+        domain::content::CONTENT_SCHEMA_VERSION
+    );
+    assert_eq!(bundle.schema_version, 1);
+    assert_eq!(bundle.content_version, "1.0.0");
+}

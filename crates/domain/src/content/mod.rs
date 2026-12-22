@@ -15,7 +15,7 @@ pub mod special_config;
 pub mod vault_config;
 pub mod venue_config;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,6 +51,8 @@ pub use venue_config::{
 
 /// File stems of the six content documents.
 pub const CONTENT_FILES: [&str; 6] = ["config", "contacts", "quests", "events", "office", "firms"];
+/// Runtime content envelope schema version supported by this build.
+pub const CONTENT_SCHEMA_VERSION: u32 = 1;
 
 /// One title/achievement definition from `events.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,12 +187,27 @@ pub fn parse_content_values(
 }
 
 fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, DomainError> {
+    let (schema_version, content_version) = validate_content_envelopes(&raw)?;
+    validate_runtime_sections(&raw)?;
+
     let config_value = raw
         .get("config")
         .cloned()
         .ok_or_else(|| DomainError::Validation("missing content document `config.json`".into()))?;
     let config: GameConfig = serde_json::from_value(config_value)
         .map_err(|source| DomainError::Validation(format!("invalid `config.json`: {source}")))?;
+    if config.schema_version != schema_version {
+        return Err(DomainError::Validation(format!(
+            "`config.json` schema_version {} does not match the content envelope version {schema_version}",
+            config.schema_version
+        )));
+    }
+    if config.content_version != content_version {
+        return Err(DomainError::Validation(format!(
+            "`config.json` content_version `{}` does not match the content envelope version `{content_version}`",
+            config.content_version
+        )));
+    }
     config.validate()?;
 
     let contacts_value = raw.get("contacts").cloned().ok_or_else(|| {
@@ -208,13 +225,31 @@ fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, Domai
         .ok_or_else(|| DomainError::Validation("missing content document `quests.json`".into()))?;
     let quests: QuestsDoc = serde_json::from_value(quests_value)
         .map_err(|source| DomainError::Validation(format!("invalid `quests.json`: {source}")))?;
+    let mut quest_ids = BTreeSet::new();
+    for quest in &quests.quests {
+        if quest.id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "invalid `quests.json`: quest id must not be empty".to_string(),
+            ));
+        }
+        if !quest_ids.insert(quest.id.as_str()) {
+            return Err(DomainError::Validation(format!(
+                "invalid `quests.json`: duplicate quest id `{}`",
+                quest.id
+            )));
+        }
+    }
 
     let events = raw.get("events");
     let titles: Vec<Title> = match events.and_then(|doc| doc.get("titles")) {
         Some(value) => serde_json::from_value(value.clone()).map_err(|source| {
             DomainError::Validation(format!("invalid `events.json` titles: {source}"))
         })?,
-        None => Vec::new(),
+        None => {
+            return Err(DomainError::Validation(
+                "invalid `events.json`: missing `titles` array".to_string(),
+            ));
+        }
     };
 
     let counts = ContentCounts {
@@ -236,11 +271,144 @@ fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, Domai
         contacts: contacts_doc.contacts,
         titles,
         quests,
-        schema_version: contacts_doc.schema_version,
-        content_version: contacts_doc.content_version,
+        schema_version,
+        content_version,
         counts,
         raw,
     })
+}
+
+fn validate_content_envelopes(raw: &BTreeMap<String, Value>) -> Result<(u32, String), DomainError> {
+    let mut shared: Option<(u32, String)> = None;
+    for stem in CONTENT_FILES {
+        let Some(doc) = raw.get(stem).and_then(Value::as_object) else {
+            return Err(DomainError::Validation(format!(
+                "invalid `{stem}.json`: document must be a JSON object"
+            )));
+        };
+        let schema_version = doc
+            .get("schema_version")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| {
+                DomainError::Validation(format!(
+                    "invalid `{stem}.json`: missing integer schema_version"
+                ))
+            })?;
+        if schema_version != CONTENT_SCHEMA_VERSION {
+            return Err(DomainError::Validation(format!(
+                "invalid `{stem}.json`: unsupported content schema_version {schema_version} (expected {CONTENT_SCHEMA_VERSION})"
+            )));
+        }
+        let content_version = doc
+            .get("content_version")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                DomainError::Validation(format!(
+                    "invalid `{stem}.json`: missing non-empty content_version"
+                ))
+            })?;
+        if let Some((_, expected)) = &shared {
+            if expected != content_version {
+                return Err(DomainError::Validation(format!(
+                    "invalid `{stem}.json`: content_version `{content_version}` does not match `{expected}`"
+                )));
+            }
+        } else {
+            shared = Some((schema_version, content_version.to_string()));
+        }
+    }
+    shared.ok_or_else(|| DomainError::Validation("content packet has no documents".to_string()))
+}
+
+/// Structural checks for the raw documents consumed by the engine at runtime
+/// (events/firms/office hydration and quests). The full semantic validator
+/// lives in the importer; this lightweight pass rejects corrupted or
+/// severely incomplete content before the server starts serving.
+fn validate_runtime_sections(raw: &BTreeMap<String, Value>) -> Result<(), DomainError> {
+    let require_array = |stem: &str, key: &str| -> Result<(), DomainError> {
+        let doc = raw.get(stem);
+        let value = doc.and_then(|doc| doc.get(key));
+        if !value.is_some_and(Value::is_array) {
+            return Err(DomainError::Validation(format!(
+                "invalid `{stem}.json`: missing `{key}` array"
+            )));
+        }
+        Ok(())
+    };
+    let require_nonempty_array = |stem: &str, key: &str| -> Result<(), DomainError> {
+        let doc = raw.get(stem);
+        let value = doc.and_then(|doc| doc.get(key));
+        if value.and_then(Value::as_array).is_none_or(Vec::is_empty) {
+            return Err(DomainError::Validation(format!(
+                "invalid `{stem}.json`: `{key}` array must be present and non-empty"
+            )));
+        }
+        Ok(())
+    };
+    let require_object = |stem: &str, key: &str| -> Result<(), DomainError> {
+        let doc = raw.get(stem);
+        let value = doc.and_then(|doc| doc.get(key));
+        if !value.is_some_and(Value::is_object) {
+            return Err(DomainError::Validation(format!(
+                "invalid `{stem}.json`: missing `{key}` object"
+            )));
+        }
+        Ok(())
+    };
+
+    require_nonempty_array("quests", "quests")?;
+    require_array("quests", "paths")?;
+    require_array("quests", "flags")?;
+    require_object("quests", "campaign")?;
+
+    for key in [
+        "world_events",
+        "flash_events",
+        "macro_events",
+        "promo_campaigns",
+        "boom_events",
+        "rumors",
+        "titles",
+        "predictions",
+        "rival_challenges",
+    ] {
+        require_nonempty_array("events", key)?;
+    }
+    require_object("events", "news")?;
+    let news = raw.get("events").and_then(|doc| doc.get("news"));
+    if news
+        .and_then(|news| news.get("channels"))
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        return Err(DomainError::Validation(
+            "invalid `events.json`: `news.channels` must be present and non-empty".to_string(),
+        ));
+    }
+
+    require_object("office", "slots")?;
+    require_nonempty_array("office", "themes")?;
+    require_nonempty_array("office", "furniture")?;
+    require_nonempty_array("office", "decor")?;
+    require_object("office", "default_office")?;
+    require_object("office", "guestbook")?;
+
+    for key in [
+        "archetypes",
+        "firms",
+        "rival_pools",
+        "analysts",
+        "league_divisions",
+        "newsroom_authors",
+    ] {
+        require_nonempty_array("firms", key)?;
+    }
+    require_object("firms", "voices")?;
+    require_object("firms", "external_flows")?;
+    Ok(())
 }
 
 fn array_len(doc: Option<&Value>, key: &str) -> usize {
