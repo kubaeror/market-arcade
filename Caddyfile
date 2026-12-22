@@ -1,7 +1,9 @@
 # VAULT730 edge proxy (Caddy).
 #
 # Serves the built SPA with client-side routing fallback and proxies the API,
-# the SSE event stream and catalog images to the `api` service. In production
+# the SSE event stream and catalog images to `API_UPSTREAM` (default
+# `api:8080`, matching both the compose service name and the standalone
+# Coolify API application network alias). In production
 # the frontend calls `/api/*` (including `/api/events`), so the single `/api/*`
 # rule below covers every API request; `/events*` is kept as a convenience
 # alias that rewrites to `/api/events`.
@@ -24,27 +26,27 @@
 
 	# SSE event stream: no proxy buffering (events flush immediately).
 	handle /api/events {
-		reverse_proxy api:8080 {
+		reverse_proxy {$API_UPSTREAM:api:8080} {
 			flush_interval -1
 		}
 	}
 
 	# API and static catalog images live on the same origin, proxied to api.
 	handle /api/* {
-		reverse_proxy api:8080
+		reverse_proxy {$API_UPSTREAM:api:8080}
 	}
 
 	# SSE event stream alias: /events -> api /api/events.
 	# flush_interval -1 streams chunks immediately (no proxy buffering).
 	handle /events* {
 		rewrite * /api/events
-		reverse_proxy api:8080 {
+		reverse_proxy {$API_UPSTREAM:api:8080} {
 			flush_interval -1
 		}
 	}
 
 	handle /images/* {
-		reverse_proxy api:8080
+		reverse_proxy {$API_UPSTREAM:api:8080}
 	}
 
 	# SPA: serve static files, fall back to index.html for client routes.
