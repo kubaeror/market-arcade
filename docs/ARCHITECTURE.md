@@ -51,15 +51,32 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    content, then persists revision 1. Seed comes from `WORLD_SEED` or a random
    time/pid-derived `splitmix64` value.
 4. Existing snapshot: `World::from_snapshot_value` decodes JSON (rejecting a
-   newer `schema_version`), hydrates legacy market/progression/world content,
-   verifies the row revision matches the snapshot revision, and runs
-   `recover_after_restart(now)` — clears any persisted active session, finishes
-   deferred catch-up if present, catches up elapsed real time offline at x1
-   through the full tick pipeline and persists the recovered snapshot.
+   newer `schema_version`), hydrates legacy market/progression/world content
+   and verifies the row revision matches the snapshot revision. If an active
+   session was persisted, `recover_after_restart_with_budget(now, budget)`
+   clears it (recording `session_ended_at_ms`, speed x1 and the profile's
+   `last_played_at_ms`), applies up to the bounded synchronous budget
+   (`STARTUP_CATCHUP_MAX_TICKS` / `ServerConfig.startup_catchup_max_ticks`,
+   default 32 ticks = 160 game minutes) through the exact offline x1 tick
+   pipeline and persists the checkpoint. Finishing a persisted deferred
+   session catch-up builds its profile Offline Report; any remaining deferred
+   ticks and additional offline time are stored as `catchup_progress`
+   (`origin: restart_deferred` then `restart_offline`) and processed by the
+   existing chunked catch-up worker with periodic checkpoints after serving
+   starts. Restart resume from a mid-recovery snapshot continues the same
+   progress exactly once (extending the offline target to the new boot time)
+   and produces the same tick state as the unbounded synchronous path, only
+   differing in intermediate progress snapshots. Public reads and
+   `/api/world/status` (`catching_up: true`, `catchup_progress`, `active_session:
+   null`) remain available while recovery runs; writable routes, profile
+   creation and session select/leave return `409 catching_up`. An idle snapshot
+   with no active session does not run startup catch-up; elapsed idle time is
+   projected read-only and applied lazily on the next select.
 5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
    `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
    image names, operator/session secrets, save lock and last-saved
-   revision/fingerprint, and the chunked catch-up task slot.
+   revision/fingerprint, the shared cooperative `CancelToken` shutdown signal,
+   and the chunked catch-up task slot.
 6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
    [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
    PostgreSQL, runs migrations, initializes a fresh world for the seed (plus
@@ -125,15 +142,17 @@ Snapshot save/load and tick performance are measured in release mode by
 
 - `POST /api/session/select` enforces one active session; `replace: true`
   ends the previous profile session first. Offline elapsed real time since the
-  last clock anchor is mapped to x1 ticks. Zero-tick/sub-tick catch-up is
-  synchronous; ≥1 tick uses deferred chunked catch-up: the response returns
+  last clock anchor is mapped to x1 ticks. Zero-tick, sub-tick and 1–2 tick
+  gaps are applied synchronously so the session is immediately writable; more
+  than 2 ticks uses deferred chunked catch-up: the response returns
   immediately with `catching_up = true`/`offline_report_pending = true` and a
   background Tokio task runs `World::advance_catchup_step(10)` chunks, yields
   between chunks, broadcasts throttled `catchup_progress` (≤4 Hz), persists
   checkpoints every 200 ticks, then finishes with `catchup_completed`,
-  `offline_report` ready and the profile's Offline Report. While catching up,
-  writable mutations and select/leave return `409 catching_up`; reads remain
-  available; the idle watchdog does not end a catching-up session.
+  `offline_report` ready and the profile's Offline Report. While a session or
+  startup/restart recovery is catching up, writable mutations and session
+  select/leave return `409 catching_up`; reads remain available; the idle
+  watchdog does not end a catching-up session.
 - The background clock ticker runs every 250 ms: while a session is active and
   not catching up it advances `world_time_ms` by elapsed real time × speed via
   `World::advance_online_to`, persists when tick boundaries crossed and emits
@@ -141,8 +160,13 @@ Snapshot save/load and tick performance are measured in release mode by
   session after the configured inactivity window (30 s), returning speed to
   x1. Speed presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always
   x1. Catch-up parity with live x1 is covered by server/engine tests.
-- Graceful SIGINT/SIGTERM shutdown aborts background tasks, saves the final
-  snapshot when dirty and drains connections.
+- Graceful SIGINT/SIGTERM shutdown signals the shared cooperative
+  `CancelToken`, stops the ticker/idle watchdog, cancels and awaits the
+  active catch-up worker (session-owned or restart recovery) before taking the
+  final snapshot under the save/world locks, and drains connections. A worker
+  stopped between chunks leaves resumable `catchup_progress` (or completed
+  session state) in the single coherent final snapshot; no background task can
+  mutate or persist concurrently with or after that save.
 
 ## Engine tick pipeline and hook order
 

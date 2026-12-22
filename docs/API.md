@@ -89,9 +89,9 @@ this file with their own route sections.
    session_active` with the active profile summary). Selection sets
    `speed = default_speed` (x1), records `session_ended_at_ms = null`, computes
    offline elapsed real time since the last clock anchor and either performs
-   zero/sub-tick catch-up synchronously or starts deferred chunked x1 catch-up
-   (`session.catching_up = true`, `offline_report_pending = true`). The response
-   sets the signed HttpOnly `vault_session` cookie.
+   zero/sub-tick or 1–2 tick catch-up synchronously or starts deferred chunked
+   x1 catch-up (`session.catching_up = true`, `offline_report_pending = true`).
+   The response sets the signed HttpOnly `vault_session` cookie.
 3. While a session is active, every writable route requires the cookie;
    `POST /api/session/heartbeat` refreshes liveness (every 10 s expected).
    `POST /api/world/speed` changes the allowed speed preset for the active
@@ -108,8 +108,16 @@ this file with their own route sections.
    stable id and frees the display name. `POST /api/operator/world/reset`
    requires `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
 6. Restart recovery: startup loads the persisted snapshot, clears any
-   persisted active session, advances elapsed real time offline at x1 (exact
-   catch-up pipeline) and saves the recovered snapshot.
+   persisted active session, advances at most the bounded startup budget
+   (default 32 ticks = 160 game minutes; `STARTUP_CATCHUP_MAX_TICKS`) offline at
+   x1 through the exact catch-up pipeline and persists the checkpoint. Any
+   remainder is reported by `/api/world/status` with `catching_up: true`,
+   `active_session: null` and `catchup_progress`, and is processed by the
+   background catch-up worker (resumable across another restart, extending the
+   offline target to the new boot time). Public reads stay available; profile
+   creation, session select/leave, heartbeats and writable-session mutations
+   return `409 catching_up` until recovery completes and clears progress. Final
+   ticks/state equal the unbounded synchronous recovery path.
 
 ### Idempotency, atomicity and optimistic concurrency
 
@@ -594,9 +602,11 @@ active, `world_time_ms` is the stored clock; while idle (no active session),
 `world_time_ms` (along with `week_index`, `day_index`, active events and
 `index_summary`) is a read-only projection adding elapsed real time at the
 offline x1 speed since `last_clock_real_ms`, without mutating world state.
-The actual offline catch-up still runs on the next session select or restart.
+The actual offline catch-up still runs on the next session select or restart
+(active-session restart recovery only; an idle snapshot is not caught up).
 `last_catchup` is `null` until an offline catch-up has run. `catching_up` is `true` while
-deferred catch-up is running; `catchup_progress` carries
+session-owned deferred catch-up or bounded startup/restart recovery is running
+(`active_session` is `null` during restart recovery); `catchup_progress` carries
 `{profile_id, total_ticks, processed_ticks, progress_bps, world_time_ms,
 target_world_time_ms, elapsed_real_ms, game_ms, start_real_ms,
 target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
@@ -719,14 +729,17 @@ SameSite=Lax; Max-Age=86400[; Secure]`)
 Task 11 adds `offline_report` (compact summary when catch-up completed
 synchronously) and `offline_report_pending` (`true` when deferred catch-up is
 running and the full report will be available from `GET /api/offline-report`
-after `catching_up` becomes `false`). While `catching_up` is true, session
-mutations, `POST /api/session/leave`/`select`, speed changes, code redemption,
-trading/preview mutations and other writable-session endpoints return
-`409 catching_up`; read-only GET endpoints (for example `GET /api/credit*`,
+after `catching_up` becomes `false`). While `catching_up` is true (including
+startup/restart recovery with no active session), session mutations,
+`POST /api/profiles`, `POST /api/session/leave`/`select`/`heartbeat`, speed
+changes, code redemption, trading/preview mutations and other writable-session
+endpoints return `409 catching_up`; public/read-only GET endpoints (for example
+`/api/world/status`, `/api/profiles`, `GET /api/credit*`,
 `GET /api/predictions/positions`, `GET /api/offline-report`, inventory/wanted/
 Exchange/Lot/Quiet reads) remain available for inspection. A concurrent
-select/leave during catch-up is rejected with `409 catching_up`; progress is
-bound to the owning session token and stale progress is cleared on restart.
+select/leave during catch-up is rejected with `409 catching_up`; session
+progress is bound to the owning session token, startup progress is persisted
+for restart resume, and stale progress is cleared on restart.
 
 **Errors:** `404 profile_not_found`; `409 session_active` (+
 `active_profile`), `409 profile_retired`; `500 internal_error`.
@@ -2944,10 +2957,14 @@ read via `GET /api/offline-report`.
   revision check (`WHERE world_state.revision < EXCLUDED.revision`). Startup
   loads the snapshot, rejects a newer `schema_version`, recovers any persisted
   active session by clearing it and catching up elapsed real time offline at
-  x1, and saves an initialized world when no row exists. Without a reachable
+  x1 within the bounded startup budget (deferring the remainder to the
+  background catch-up worker with persisted `catchup_progress` checkpoints),
+  and saves an initialized world when no row exists. Without a reachable
   database the API boots with an in-memory store and `/api/health` reports
-  `database: "unavailable"`. Graceful shutdown persists the final snapshot
-  when dirty.
+  `database: "unavailable"`. Graceful shutdown cancels background tasks,
+  awaits any catch-up worker before persisting the single final snapshot, and
+  drains connections; interrupted catch-up remains resumable from that
+  snapshot.
 
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 
@@ -4520,7 +4537,8 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
 - `GET /api/world/status` additionally returns `catchup_progress`, `regime`,
   `regime_probabilities_bps`, `index_summary` (see Bootstrap section).
 - `POST /api/session/select` uses deferred chunked catch-up when offline real
-  time maps to ≥1 game tick: response returns immediately with
+  time maps to more than 2 game ticks (1–2 ticks stay synchronous): response
+  returns immediately with
   `session.catching_up = true`, `offline_report_pending = true` and planned
   `offline.{elapsed_real_ms, game_ms, ticks, world_time_ms}`; a background task
   advances chunks (~10 ticks), yields between chunks so APIs stay responsive,
@@ -4531,11 +4549,22 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   session select/leave return `409 catching_up`, read-only GETs remain
   available, and the clock ticker skips online advancement; the idle watchdog
   does not end a catching-up session. Catch-up progress carries the owning
-  session token; restart recovery finishes remaining deferred ticks and clears
-  stale progress. Zero-tick/sub-tick catch-up completes synchronously and
-  embeds `offline_report` summary in the select response. Exact x1 catch-up
-  uses the same `advance_ticks` pipeline and is snapshot-equivalent to live x1
-  (same seed/commands) apart from session/catch-up metadata.
+  session token (or a restart recovery origin); restart recovery clears the
+  active session and processes up to the bounded startup budget (default 32
+  ticks, `STARTUP_CATCHUP_MAX_TICKS`) synchronously, deferring the remainder to
+  the same background worker with persisted checkpoint progress and resuming
+  exactly once on another restart. While startup recovery runs,
+  `/api/world/status` reports `catching_up: true` with `active_session: null`
+  and `catchup_progress`; public/read-only GETs stay available while profile
+  creation, session select/leave and writable routes return `409 catching_up`.
+  Zero-tick/sub-tick/1–2 tick catch-up completes synchronously and embeds
+  `offline_report` summary in the select response. Exact x1 catch-up uses the
+  same `advance_ticks` pipeline and is snapshot-equivalent to live x1 (same
+  seed/commands) apart from session/catch-up metadata; bounded restart
+  recovery with checkpoints/worker drain produces the same tick state as
+  unbounded recovery, and graceful shutdown cancels/awaits the catch-up worker
+  before the single final snapshot so progress is resumable with no stale
+  overwrite.
 - `GET /api/offline-report` — requires session; returns `{revision,
   world_time_ms, report: OfflineReport|null}`. The bounded latest report per
   profile includes elapsed real/game time, ticks, balances/escrow/net worth/
