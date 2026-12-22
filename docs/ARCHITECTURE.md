@@ -25,8 +25,8 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | --- | --- | --- |
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
-| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`. Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
-| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
+| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
+| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `config.rs`, `hardening.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
@@ -40,16 +40,23 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 2. `persistence::db::connect` acquires a SQLx pool when `DATABASE_URL` is set
    (bounded startup retry: up to 5 attempts with 0.5s→4s exponential backoff
    and warning logs, then startup fails non-zero with
-   `DatabaseUnavailable` — never a silent memory fallback);
-   migrations run automatically on `serve` and explicitly via
-   `vault730-server migrate` and abort startup on error. A reachable database
-   uses `PgWorldStore`. Without `DATABASE_URL`, bootstrap refuses to start
+   `DatabaseUnavailable` — never a silent memory fallback). Before running
+   migrations or loading/initializing the world, bootstrap acquires the
+   exclusive store writer guard (`WorldStore::acquire_writer_guard`); for
+   PostgreSQL this is a fixed session-level advisory lock on a dedicated
+   pooled connection held until shutdown. If another API server or reset
+   already holds it, startup fails fast with `StoreError::WriterLockHeld` and
+   an actionable message (stop the other writer; never run overlapping API
+   replicas). Migrations then run automatically on `serve` and explicitly via
+   `vault730-server migrate`, aborting startup on error. A reachable database
+   uses `PgWorldStore`; without `DATABASE_URL`, bootstrap refuses to start
    unless `ALLOW_MEMORY_STORE=1` is set explicitly (local dev/E2E), in which
-   case it uses `MemoryWorldStore` (`/api/health` reports
-   `database: "unavailable"`, `/api/ready` reports `store: "memory"`,
-   `database: "not_configured"`). `/api/health` is liveness (always 200 while
-   serving); `/api/ready` is readiness (503 when the DB probe fails or the
-   last snapshot save failed). Docker/compose healthchecks use `/api/ready`.
+   case it uses `MemoryWorldStore` (single-process memory mode has no writer
+   advisory lock: `/api/ready` reports `store: "memory"`,
+   `database: "not_configured"`, `writer_lock: "not_applicable"`).
+   `/api/health` is liveness (always 200 while serving); `/api/ready` is
+   readiness (503 when the DB probe fails, the last snapshot save failed or
+   `writer_lock: "lost"`). Docker/compose healthchecks use `/api/ready`.
 3. Empty store: `engine::world::initialize_new_world(catalog, content, config,
    seed, now_ms)` validates config, snapshots `WorldRules` from config, builds
    the catalog index and contact catalogue, seeds Vault stock, secondary venue
@@ -62,7 +69,8 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    `recover_after_restart(now)` — clears any persisted active session, finishes
    deferred catch-up if present, catches up elapsed real time offline at x1
    through the full tick pipeline and persists the recovered snapshot.
-5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
+5. `AppState` holds `Arc<WorldStore>`, optional `Arc<dyn WriterGuard>` (held
+   for PostgreSQL, `None` in memory mode), parsed catalog/content/config,
    `Arc<Mutex<World>>`, SSE broadcast channel, optional `PgPool`, allowlisted
    image names, operator/session secrets, commit/save lock, last-saved
    revision/fingerprint, last-persistence-failed flag (readiness), lock-free
@@ -70,10 +78,61 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    default 1500 ms) and the chunked catch-up task slot.
 6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
    [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
-   PostgreSQL, runs migrations, initializes a fresh world for the seed (plus
-   optional demo profile), clears the stored snapshot and saves it. The
-   operator HTTP `POST /api/operator/world/reset` remains the in-process path
-   (requires `{"confirm":"RESET"}` and optional `seed`).
+   PostgreSQL, acquires the same exclusive writer guard first (refusing safely
+   while a live API holds it), runs migrations, initializes a fresh world for
+   the seed (plus optional demo profile), clears and saves the stored
+   snapshot, then releases the guard. `vault730-server migrate` only applies
+   SQLx migrations (using SQLx's own migration lock/transaction) and does not
+   require the API writer lock. The operator HTTP
+   `POST /api/operator/world/reset` remains the in-process path (requires
+   `{"confirm":"RESET"}` and optional `seed`).
+
+### Single-writer lock and maintenance guard
+
+- **Invariant:** at most one API writer process per PostgreSQL database. The
+  advisory lock is session-level and scoped to the current database (not to a
+  schema/search_path), using fixed key `VAULT730` (`0x5641554C54373330`, i64
+  `6215342747066774320`). It is taken from a checked-out pool connection that
+  stays owned by the guard, so the pool cannot return/reap the session while
+  the process serves; the pool keeps its other connections for snapshots.
+- **Bootstrap probes:** startup probes the guard before `WorldStore::load`,
+  before both direct bootstrap snapshot saves (recovery and new-world
+  initialization) and again before returning `AppState`, so lock loss during
+  migrations/load/recovery aborts bootstrap without writing or serving.
+- **Health and loss of lock:** a background keepalive (5 s) and `/api/ready`
+  run a `SELECT ... FROM pg_locks` probe on the held connection to confirm
+  connectivity and ownership. The probe itself and the readiness handler bound
+  mutex wait/query time; `/api/ready` runs the DB and writer-lock probes
+  concurrently (worst case ~one 2 s probe budget, well under the 5 s Compose
+  healthcheck timeout). Loss is sticky/fail-closed: any probe failure latches
+  the guard unhealthy until restart (it never flips back healthy): `/api/ready`
+  returns 503 `reason: "writer_lock_lost"` with `writer_lock: "lost"`,
+  mutating commit helpers (`commit_mutation*`, `persist_world`,
+  `replace_world`) active-probe and reject with HTTP 503 `writer_lock_lost`
+  before any store write, and background tick/idle/catch-up workers stop
+  advancing. Reads may still be served (potentially stale) while
+  `/api/health` liveness stays 200. The server does not auto-reacquire
+  (which could race a replacement writer); restart it after confirming no
+  other API writer is running. If the catch-up worker exits unexpectedly while
+  its session is still `catching_up`, readiness fails with
+  `catchup_worker_failed` instead of leaving a wedged session; restart recovers
+  the catch-up.
+- **Shutdown and errors:** graceful SIGINT/SIGTERM drains HTTP, aborts/awaits
+  background workers (including any catch-up worker), attempts the final
+  `persist_world`, then releases the advisory lock and closes the dedicated
+  connection; bootstrap errors and panics drop the guard, whose `Drop` closes
+  the connection (PostgreSQL releases session locks when the session ends).
+  The lock connection is never returned to the pool holding a session lock.
+- **Maintenance reset / migrations:** CLI `reset` takes the same lock before
+  migrations and atomically replaces the stored snapshot (`WorldStore::replace`,
+  no clear-then-save window), releasing the lock on success and on failure;
+  it fails clearly while an API is live and leaves the stored snapshot
+  untouched. `migrate` remains available using SQLx's migration lock. Routing
+  reset remains safe through the running in-process API.
+- **Split deployment:** separate `vault730-db` → `vault730-api` (exactly one
+  writer replica) → `vault730-web` resources use deploy order database healthy
+  → migrations → API (wait for `/api/ready` `writer_lock: "ok"`) → web, with no
+  horizontal API replicas or overlapping old/new writers.
 
 ## Game state, snapshots and bounded history
 
@@ -85,6 +144,48 @@ reports, catch-up progress, bounded idempotency-response cache and catalog
 index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
 anchors and content-derived definitions.
+
+### Profile retirement and retention
+
+`World::retire_profile` runs one deterministic, idempotent cleanup path before
+marking the profile retired and bumping the revision:
+
+| Subsystem | Retirement policy |
+| --- | --- |
+| Market | Cancel all open orders, icebergs and ladders; refund cash/locked units. |
+| Exchange | Cancel every open offer where the profile is either side; Exchange offers hold no escrow (validated at settlement). |
+| Wanted Board | Cancel open ads posted by the profile and refund remaining Vault escrow. |
+| Quiet Desk | Cancel open deals and release private item/cash escrow; remove exposure and daily depth counters. Counterparty books/indications are platform-managed synthetic liquidity. |
+| Lot House | Cancel live profile-owned bundles/auctions, refund their highest bidder and return consigned items; refund the profile's active bids on other live lots, reset those lots' price state and remove its watches. |
+| Predictions | Remove all position rows; open/closed positions are settled at the current CPMM mark from pool cash then reserved house bankroll without price impact or fee. |
+| Credit | Accrue interest, repay from available Vault Balance, release all collateral back to the profile and close the loan; unpaid secured debt becomes bounded House bad debt. No liquidation/notification path targets a retired profile. |
+| Office / social | Remove office state/guestbook authorship, league membership, rival assignments and expire open rival challenges; clear watchlist alerts. Historical journal/ledger/notifications stay under the stable id. |
+| Escrow safety | Any residual Market/Vault escrow balance is refunded with an audit ledger entry; profile escrow ends at zero. |
+
+Retired profiles are retained by default so history and audit context remain
+available. `World::purge_retired_profiles(before_ms, limit)` (operator
+`POST /api/operator/profiles/purge`) removes quiesced retired profiles in
+deterministic oldest-first batches. Each candidate is re-cleaned and skipped
+if any open reference remains; purge removes the profile row and all
+per-profile state (owned inventory, progression, office/guestbook rows, credit
+account, trade journal, offline report, league/rival/Quiet records, profile
+ledger tail, idempotency cache entries and MIB signals) while active/current
+profiles are never touched. Retiring a profile whose active session is in
+deferred catch-up preserves the unprocessed game interval by rebasing the
+real-clock anchor backward before ending the session, so the next session
+processes exactly the remaining deferred ticks (once) plus later elapsed time;
+`catchup_progress` and active-session state are cleared.
+The default retention window is
+`DEFAULT_RETIRED_PROFILE_RETENTION_MS` = 30 days; operator requests may pass
+an explicit `before_ms`/`limit` (max 500) or explicit retired `profile_ids`
+(smoke cleanup). Bounded world histories (Global Tape, per-SKU recent trades
+and other profiles' ledger tail) remain by design. Active prediction markets
+whose self-referential subject (`profile_upper_half`) belonged to a purged
+profile keep their `params.profile_id` reference and resolve `NO` once the
+profile is absent from league tables, matching its post-retirement behavior;
+resolved/voided markets have the subject reference scrubbed. Operator retire
+uses `commit_mutation` and operator purge uses `commit_mutation_if` so failed
+snapshot saves roll back the trial and true no-ops skip persistence.
 
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention
@@ -168,14 +269,13 @@ Snapshot save/load and tick performance are measured in release mode by
   lock wait & hold last/max ms. Coalesced saves log at `debug` and failures at
   `warn` without per-tick info noise or secrets. Snapshot size bound remains
   `<32 MB` (enforced by the server snapshot tests).
-- **Merge hooks (in-flight branches):** PR #10 `/api/metrics` should read
+- **Integration hooks:** `/api/metrics` reads
   `state.persistence_metrics()` (map `save_succeeded`/`save_failed` to its
   persistence counters and use `last_save_duration_ms`/serialized bytes);
-  PR #11 `save_checkpoint`/`persist_checkpoint` and shutdown drain should route
-  through the same off-lock preparation/save-lock helpers and call
-  `shutdown_persistence()` from `shutdown_background_tasks` alongside the
-  catch-up join; PR #16 config validation/compose env work should include
-  `TICK_PERSIST_INTERVAL_MS` (already passed through local/Coolify compose).
+  checkpoint helpers and shutdown drain route through the same off-lock
+  preparation/save-lock helpers and call `shutdown_persistence()` alongside
+  the catch-up join; `TICK_PERSIST_INTERVAL_MS` is validated by `config.rs`
+  and passed through both local and Coolify compose files.
 
 ## Command flow (HTTP → engine → snapshot)
 
@@ -199,7 +299,11 @@ Snapshot save/load and tick performance are measured in release mode by
    memory and updates the last-saved revision/fingerprint. A failed save
    discards the trial and returns `500 internal_error`, leaving the in-memory
    world identical and flipping `GET /api/ready` to 503 until a later store
-   save succeeds; the returned `revision` is the persisted revision.
+   save succeeds; the returned `revision` is the persisted revision. Every
+   commit/save/replace helper also checks the writer guard before any store
+   write and fails closed with HTTP 503 `writer_lock_lost` (without changing
+   in-memory or stored world) if this process lost the exclusive PostgreSQL
+   writer lock.
    `commit_mutation_if` skips serialization/save/swap when the closure reports
    no change, so no-op requests never flush pending volatile clock changes.
    Read-only/preview/dry-run paths avoid the commit helper entirely: public
@@ -444,10 +548,18 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   (`api_journey_core.rs`, `api_journey_inventory_items.rs`,
   `api_journey_venues.rs`, `api_journey_progression_world.rs`,
   `api_journey_special.rs`) exercise the complete flow from
-  bootstrap/profile/session through every system to operator retire/reset,
+  bootstrap/profile/session through every system to operator retire/purge/reset,
   structured 401/403/409 errors, Quiet privacy and non-negative balances.
   `api_docs_inventory.rs` enforces that every registered route has
   method/path/auth documentation in `docs/API.md`.
+- PostgreSQL integration tests are opt-in via `TEST_DATABASE_URL` and must run
+  sequentially against a given database because they contend on the fixed
+  database-scoped writer advisory key:
+  `cargo test -p persistence --test postgres_store -- --ignored --test-threads=1`
+  then `cargo test -p server --test postgres_single_writer -- --ignored --test-threads=1`.
+  Never run those ignored binaries concurrently against the same database; each
+  binary serializes its own lock tests, and parallel CI jobs should use
+  isolated databases.
 - Frontend verification (Tasks 13–17): `web` typecheck, oxlint, Vitest
   component/unit tests and a production Vite build; Playwright Chromium E2E
   suite (`web/e2e/01-profiles` … `06-a11y-responsive`) runs serially against a
@@ -483,6 +595,10 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   `market.local` via explicit labels on the external `coolify` network; `api`
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
   pinned to `0`, containers have healthchecks/restart/log rotation/resource
-  limits, and `pgdata` persists Postgres data. See [`docs/DEPLOY.md`](DEPLOY.md)
-  for the runbook, backups/restore, reset, upgrades/rollback and
-  `scripts/post-deploy-smoke.sh`.
+  limits, and `pgdata` persists Postgres data. The split Coolify topology
+  (`vault730-db`, `vault730-api` with one API writer replica/private alias
+  `api`, and `vault730-web`) uses separate resources; the single-writer
+  advisory lock is mandatory for both topologies and horizontal API replicas
+  are not supported in v1. See
+  [`docs/DEPLOY.md`](DEPLOY.md) for the runbook, backups/restore, reset,
+  upgrades/rollback and `scripts/post-deploy-smoke.sh`.

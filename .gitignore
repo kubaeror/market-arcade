@@ -15,6 +15,7 @@ test-results/
 !.env.example
 *.log
 .DS_Store
+/backups/
 
 # SDD scratch
 .superpowers/
@@ -22,7 +23,8 @@ test-results/
 worktrees/
 
 # tool caches
-.cargo/
+.cargo/*
+!.cargo/audit.toml
 .vite/
 *.tsbuildinfo
 

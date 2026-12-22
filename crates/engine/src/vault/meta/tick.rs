@@ -1,0 +1,188 @@
+//! Deterministic meta tick: popularity smoothing, demand score updates and
+//! target-stock smoothing.
+
+use std::collections::HashMap;
+
+use crate::catalog_index::{CatalogIndex, SkuMeta};
+use crate::market::state::SkuMarketState;
+use crate::vault::state::{MetaState, SkuVaultState};
+
+use super::composite::{
+    all_popularity_neutral, base_target_units, composite_by_base, composite_popularity_bps,
+    mean_revert_popularity, next_demand_bps, next_target_units_micro, sold_24h,
+};
+use super::state::NEUTRAL_BPS;
+
+struct MetaTickContext<'a, 'b> {
+    meta: &'a MetaState,
+    catalog: &'a CatalogIndex,
+    all_neutral: bool,
+    composites_by_base: &'b HashMap<&'a str, i64>,
+    cutoff: i64,
+    base_high: u64,
+    base_medium: u64,
+    base_low: u64,
+}
+
+fn next_sku_meta(
+    state: &SkuVaultState,
+    meta_sku: &SkuMeta,
+    seed_price: Option<i64>,
+    market_state: Option<&SkuMarketState>,
+    ctx: &MetaTickContext<'_, '_>,
+) -> (i64, i64) {
+    let base_units = base_target_units(
+        meta_sku.liquidity_tier.as_str(),
+        ctx.base_high,
+        ctx.base_medium,
+        ctx.base_low,
+    );
+    let composite = if ctx.all_neutral {
+        NEUTRAL_BPS
+    } else if let Some(composite) = ctx
+        .composites_by_base
+        .get(meta_sku.base_id.as_str())
+        .copied()
+    {
+        composite
+    } else {
+        let weapon = ctx
+            .catalog
+            .base(&meta_sku.base_id)
+            .and_then(|base| base.weapon.as_deref());
+        composite_popularity_bps(
+            ctx.meta,
+            &meta_sku.category,
+            meta_sku.collection.as_deref(),
+            &meta_sku.base_id,
+            weapon,
+        )
+    };
+    let sold_24h = sold_24h(state, ctx.cutoff);
+    let current_demand = state.demand_bps;
+    let target_units = (state.target_units_micro / 1_000_000).max(1);
+    let (fvm, reference) = if let Some(sku_state) = market_state {
+        (
+            sku_state.fvm_cents.max(1),
+            sku_state.reference_price_cents.max(1),
+        )
+    } else {
+        let fvm = seed_price.unwrap_or(1);
+        (fvm, fvm)
+    };
+    let new_demand = next_demand_bps(
+        composite,
+        current_demand,
+        sold_24h,
+        target_units,
+        fvm,
+        reference,
+    );
+    let new_target = next_target_units_micro(state.target_units_micro, base_units, new_demand);
+    (new_demand, new_target)
+}
+
+impl crate::world::World {
+    /// Demand label for UI cards (`heating`, `steady`, `cooling`).
+    #[must_use]
+    pub fn demand_label(demand_bps: i64) -> &'static str {
+        if demand_bps >= 11_000 {
+            "heating"
+        } else if demand_bps <= 9_000 {
+            "cooling"
+        } else {
+            "steady"
+        }
+    }
+
+    /// Deterministic meta tick: mean-reverts popularity, folds event hooks,
+    /// updates every SKU's `demand_score` and smooths `S*`.
+    pub fn update_vault_meta_tick(&mut self, tick_index: u64) {
+        self.ensure_vault_meta_initialized();
+        self.apply_vault_meta_events();
+        // Mean reversion across popularity maps (no allocation per SKU).
+        for map in [
+            &mut self.vault.meta.category_bps,
+            &mut self.vault.meta.collection_bps,
+            &mut self.vault.meta.family_bps,
+            &mut self.vault.meta.weapon_bps,
+        ] {
+            for value in map.values_mut() {
+                *value = mean_revert_popularity(*value);
+            }
+        }
+        let now = self.world_time_ms;
+        let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
+        let all_neutral = all_popularity_neutral(&self.vault.meta);
+        let configured = &self.rules.vault.intake.base_target_units;
+        let base_high = configured.get("high").copied().unwrap_or(6).max(1);
+        let base_medium = configured.get("medium").copied().unwrap_or(6).max(1);
+        let base_low = configured.get("low").copied().unwrap_or(6).max(1);
+        let catalog = &self.catalog;
+        let market = &self.market;
+        let vault = &mut self.vault;
+        let meta = &vault.meta;
+        let skus = &mut vault.skus;
+        // All popularity components (category, collection, family, weapon)
+        // are determined by the base item, so compute one composite per base
+        // (~550) instead of four lookups per SKU (~4k).
+        let composites_by_base: HashMap<&str, i64> = if all_neutral {
+            HashMap::new()
+        } else {
+            composite_by_base(catalog, meta)
+        };
+        let ctx = MetaTickContext {
+            meta,
+            catalog,
+            all_neutral,
+            composites_by_base: &composites_by_base,
+            cutoff,
+            base_high,
+            base_medium,
+            base_low,
+        };
+        let mut seed_iter = market.seeds.iter().peekable();
+        let mut market_iter = market.skus.iter().peekable();
+        let mut catalog_iter = catalog.skus.iter().peekable();
+        for (sku, state) in skus.iter_mut() {
+            while catalog_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                catalog_iter.next();
+            }
+            let Some(meta_sku) = catalog_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, meta)| *meta)
+            else {
+                continue;
+            };
+            while seed_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                seed_iter.next();
+            }
+            let seed_price = seed_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, seed)| seed.seed_price_cents.max(1));
+            while market_iter
+                .peek()
+                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
+            {
+                market_iter.next();
+            }
+            let market_state = market_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku.as_str())
+                .map(|(_, state)| *state);
+            let (new_demand, new_target) =
+                next_sku_meta(state, meta_sku, seed_price, market_state, &ctx);
+            state.demand_bps = new_demand;
+            state.target_units_micro = new_target;
+        }
+        self.vault.meta.last_tick_index = i64::try_from(tick_index).unwrap_or(i64::MAX);
+    }
+}

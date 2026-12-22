@@ -13,9 +13,13 @@ use crate::views::session_info;
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle watchdog cadence.
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
+/// Writer-lock connection keepalive cadence (also catches lock loss even
+/// when no readiness probes arrive).
+const WRITER_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Spawns the virtual-clock ticker, idle-session watchdog and coalesced tick
-/// persistence worker tasks.
+/// Spawns the virtual-clock ticker, idle-session watchdog, coalesced tick
+/// persistence worker and (when a PostgreSQL writer guard is active) the
+/// writer-lock keepalive task.
 #[must_use]
 pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
     let _ = state.start_tick_persist_worker();
@@ -28,6 +32,7 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
             tick_once(&ticker_state).await;
         }
     });
+    let writer_state = state.clone();
     let idle = tokio::spawn(async move {
         let mut interval = tokio::time::interval(IDLE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -36,7 +41,36 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
             idle_check_once(&state).await;
         }
     });
-    vec![ticker, idle]
+    let mut tasks = vec![ticker, idle];
+    if writer_state.writer_guard.is_some() {
+        tasks.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(WRITER_KEEPALIVE_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                writer_keepalive_once(&writer_state).await;
+            }
+        }));
+    }
+    tasks
+}
+
+/// One writer-lock keepalive probe: pings the held advisory-lock connection
+/// and warns once on the healthy -> lost transition. Losing the lock is sticky
+/// (the guard never flips back to healthy; restart is required).
+pub async fn writer_keepalive_once(state: &AppState) {
+    let Some(guard) = &state.writer_guard else {
+        return;
+    };
+    let was_healthy = guard.is_healthy();
+    if let Err(err) = guard.check_health().await
+        && was_healthy
+    {
+        warn!(
+            %err,
+            "PostgreSQL writer advisory lock lost or unhealthy; /api/ready will fail and writes are rejected until restart"
+        );
+    }
 }
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
@@ -45,6 +79,9 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
 /// serializes the in-memory advance with mutations; the coalescing worker
 /// bounds real-time disk/JSONB write cadence.
 pub async fn tick_once(state: &AppState) {
+    if !state.writer_lock_healthy() {
+        return;
+    }
     let now = now_ms();
     let outcome = {
         let _save_guard = state.save_lock.lock().await;
@@ -85,6 +122,9 @@ pub async fn tick_once(state: &AppState) {
 /// One idle-watchdog pass: ends the active session after the configured
 /// inactivity window (x1 from that point on), persists and broadcasts.
 pub async fn idle_check_once(state: &AppState) {
+    if !state.writer_lock_healthy() {
+        return;
+    }
     let now = now_ms();
     let ended = {
         let _save_guard = state.save_lock.lock().await;
@@ -116,104 +156,116 @@ pub async fn idle_check_once(state: &AppState) {
 /// Spawns the chunked offline catch-up worker task for the active deferred
 /// session. Keeps the API responsive by releasing the world lock between
 /// small chunks, broadcasts throttled progress (<= 4 Hz), persists periodic
-/// checkpoints and finishes with the Offline Report.
+/// checkpoints and finishes with the Offline Report. If the worker exits
+/// without completing while the session is still `catching_up`, readiness
+/// fails with `catchup_worker_failed` until restart/recovery.
 #[must_use]
 pub fn spawn_catchup_task(state: AppState, session_id: String) -> JoinHandle<()> {
+    state.clear_catchup_failed();
     tokio::spawn(async move {
-        let mut last_progress_ms = 0i64;
-        loop {
-            let (step, progress, owns_token) = {
-                let _save_guard = state.save_lock.lock().await;
-                let mut world = state.world.lock().await;
-                let owns_token = world
-                    .active_session
-                    .as_ref()
-                    .is_some_and(|session| session.id == session_id && session.catching_up)
-                    && world
-                        .catchup_progress
-                        .as_ref()
-                        .is_some_and(|progress| progress.session_id == session_id);
-                if !owns_token {
-                    break;
-                }
-                let step = world.advance_catchup_step(10);
-                let progress = world.catchup_progress.clone();
-                (step, progress, owns_token)
-            };
-            if !owns_token {
-                break;
-            }
-            let now = now_ms();
-            if step.done {
-                let (report, session, revision, world_time_ms) = {
-                    let _save_guard = state.save_lock.lock().await;
-                    let mut world = state.world.lock().await;
-                    let still_owner = world
-                        .active_session
-                        .as_ref()
-                        .is_some_and(|session| session.id == session_id && session.catching_up);
-                    if !still_owner {
-                        break;
-                    }
-                    let report = world.finish_deferred_catchup(now);
-                    let session = session_info(&world);
-                    (report, session, world.revision, world.world_time_ms)
-                };
-                if let Err(err) = state.persist_world().await {
-                    warn!(?err, "catch-up snapshot persist failed");
-                }
-                let speed = session.as_ref().map_or(1, |info| info.speed);
-                state.broadcast(json!({
-                    "type": "session",
-                    "revision": revision,
-                    "reason": "catchup_completed",
-                    "active": session,
-                    "speed": speed,
-                    "world_time_ms": world_time_ms,
-                    "catching_up": false,
-                    "offline_report_ready": report.is_some(),
-                }));
-                state.broadcast(json!({
-                    "type": "offline_report",
-                    "revision": revision,
-                    "world_time_ms": world_time_ms,
-                    "ready": report.is_some(),
-                    "profile_id": report.as_ref().map(|r| r.profile_id.clone()),
-                }));
-                break;
-            }
-            if now.saturating_sub(last_progress_ms) >= 250 {
-                last_progress_ms = now;
-                let revision = {
-                    let world = state.world.lock().await;
-                    world.revision
-                };
-                state.broadcast(json!({
-                    "type": "catchup_progress",
-                    "revision": revision,
-                    "processed_ticks": step.processed_ticks,
-                    "total_ticks": step.total_ticks,
-                    "progress_bps": step
-                        .processed_ticks
-                        .saturating_mul(10_000)
-                        .checked_div(step.total_ticks)
-                        .and_then(|value| i64::try_from(value).ok())
-                        .unwrap_or(10_000),
-                    "world_time_ms": step.world_time_ms,
-                    "target_world_time_ms": step.target_world_time_ms,
-                }));
-            }
-            if progress.is_some()
-                && step.processed_ticks.is_multiple_of(200)
-                && let Err(err) = state.persist_world().await
-            {
-                warn!(?err, "catch-up checkpoint persist failed");
-            }
-            tokio::task::yield_now().await;
+        let completed = run_catchup_worker(&state, &session_id).await;
+        if !completed {
+            state.mark_catchup_failed_if_stuck(&session_id).await;
         }
     })
 }
 
+async fn run_catchup_worker(state: &AppState, session_id: &str) -> bool {
+    let mut last_progress_ms = 0i64;
+    loop {
+        if !state.writer_lock_healthy() {
+            return false;
+        }
+        let (step, progress, owns_token) = {
+            let _save_guard = state.save_lock.lock().await;
+            let mut world = state.world.lock().await;
+            let owns_token = world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.id == session_id && session.catching_up)
+                && world
+                    .catchup_progress
+                    .as_ref()
+                    .is_some_and(|progress| progress.session_id == session_id);
+            if !owns_token {
+                return false;
+            }
+            let step = world.advance_catchup_step(10);
+            let progress = world.catchup_progress.clone();
+            (step, progress, owns_token)
+        };
+        if !owns_token {
+            return false;
+        }
+        let now = now_ms();
+        if step.done {
+            let (report, session, revision, world_time_ms) = {
+                let _save_guard = state.save_lock.lock().await;
+                let mut world = state.world.lock().await;
+                let still_owner = world
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|session| session.id == session_id && session.catching_up);
+                if !still_owner {
+                    return true;
+                }
+                let report = world.finish_deferred_catchup(now);
+                let session = session_info(&world);
+                (report, session, world.revision, world.world_time_ms)
+            };
+            if let Err(err) = state.persist_world().await {
+                warn!(?err, "catch-up snapshot persist failed");
+            }
+            let speed = session.as_ref().map_or(1, |info| info.speed);
+            state.broadcast(json!({
+                "type": "session",
+                "revision": revision,
+                "reason": "catchup_completed",
+                "active": session,
+                "speed": speed,
+                "world_time_ms": world_time_ms,
+                "catching_up": false,
+                "offline_report_ready": report.is_some(),
+            }));
+            state.broadcast(json!({
+                "type": "offline_report",
+                "revision": revision,
+                "world_time_ms": world_time_ms,
+                "ready": report.is_some(),
+                "profile_id": report.as_ref().map(|r| r.profile_id.clone()),
+            }));
+            return true;
+        }
+        if now.saturating_sub(last_progress_ms) >= 250 {
+            last_progress_ms = now;
+            let revision = {
+                let world = state.world.lock().await;
+                world.revision
+            };
+            state.broadcast(json!({
+                "type": "catchup_progress",
+                "revision": revision,
+                "processed_ticks": step.processed_ticks,
+                "total_ticks": step.total_ticks,
+                "progress_bps": step
+                    .processed_ticks
+                    .saturating_mul(10_000)
+                    .checked_div(step.total_ticks)
+                    .and_then(|value| i64::try_from(value).ok())
+                    .unwrap_or(10_000),
+                "world_time_ms": step.world_time_ms,
+                "target_world_time_ms": step.target_world_time_ms,
+            }));
+        }
+        if progress.is_some()
+            && step.processed_ticks.is_multiple_of(200)
+            && let Err(err) = state.persist_world().await
+        {
+            warn!(?err, "catch-up checkpoint persist failed");
+        }
+        tokio::task::yield_now().await;
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -223,6 +275,7 @@ mod tests {
 
     use super::idle_check_once;
     use crate::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+    use crate::hardening::HardeningConfig;
     use crate::state::now_ms;
 
     async fn test_state() -> crate::state::AppState {
@@ -237,6 +290,7 @@ mod tests {
             allow_memory_store: true,
             database_connect_attempts: Some(1),
             tick_persist_interval_ms: None,
+            hardening: HardeningConfig::permissive_for_tests(),
         };
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

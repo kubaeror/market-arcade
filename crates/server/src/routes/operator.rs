@@ -7,15 +7,18 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use domain::Wallet;
 use engine::codes::NewCode;
-use engine::world::initialize_new_world;
+use engine::world::{
+    DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT,
+    initialize_new_world,
+};
 use serde_json::json;
 use tracing::info;
 
 use crate::bootstrap::random_world_seed;
 use crate::dto::{
     CreateCodeRequest, CreateCodeResponse, OperatorCodesResponse, OperatorProfilesResponse,
-    OperatorWorldResponse, ResetWorldRequest, ResetWorldResponse, RetireProfileResponse,
-    RevokeCodeResponse,
+    OperatorWorldResponse, PurgeRetiredProfilesRequest, PurgeRetiredProfilesResponse,
+    ResetWorldRequest, ResetWorldResponse, RetireProfileResponse, RevokeCodeResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -29,6 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/operator/codes", get(list_codes).post(create_code))
         .route("/operator/codes/{code}/revoke", post(revoke_code))
         .route("/operator/profiles", get(list_profiles))
+        .route("/operator/profiles/purge", post(purge_retired_profiles))
         .route("/operator/profiles/{id}/retire", post(retire_profile))
         .route("/operator/world", get(world_summary))
         .route("/operator/world/reset", post(reset_world))
@@ -158,9 +162,8 @@ pub async fn list_profiles(State(state): State<AppState>) -> Json<OperatorProfil
 }
 
 /// `POST /api/operator/profiles/{id}/retire` — soft delete. Ends the session
-/// if active, marks retired, keeps all history and frees the display name.
-/// Later tasks add cancellation of open orders/offers/escrow; Task 4 has no
-/// such subsystems yet.
+/// if active, cancels/refunds every open venue/escrow/credit/prediction
+/// position, marks retired, keeps bounded history and frees the display name.
 ///
 /// # Errors
 ///
@@ -207,6 +210,77 @@ pub async fn retire_profile(
         revision,
         profile: view,
         session_ended,
+    }))
+}
+
+/// `POST /api/operator/profiles/purge` — bounded retention purge for retired
+/// profiles. Defaults to retired profiles older than 30 days; each profile is
+/// re-quiesced and purged only when no open references remain.
+///
+/// # Errors
+///
+/// Returns structured validation or persistence API errors.
+pub async fn purge_retired_profiles(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<PurgeRetiredProfilesRequest>,
+) -> Result<Json<PurgeRetiredProfilesResponse>, ApiError> {
+    let now = now_ms();
+    let before_ms = request
+        .before_ms
+        .unwrap_or_else(|| now.saturating_sub(DEFAULT_RETIRED_PROFILE_RETENTION_MS));
+    let limit = request
+        .limit
+        .unwrap_or(DEFAULT_PURGE_LIMIT)
+        .min(MAX_PURGE_LIMIT);
+    let ((purged_profile_ids, remaining, changed), revision, _world_time_ms) = state
+        .commit_mutation_if(|world| {
+            let starting_revision = world.revision;
+            let purged_profile_ids = if request.profile_ids.is_empty() {
+                world.purge_retired_profiles(before_ms, limit)
+            } else {
+                let mut ids = request.profile_ids;
+                ids.sort();
+                ids.dedup();
+                let mut purged = Vec::new();
+                for id in ids {
+                    if purged.len() >= limit {
+                        break;
+                    }
+                    if world.purge_retired_profile(&id) {
+                        purged.push(id);
+                    }
+                }
+                purged
+            };
+            let remaining = world.retired_profile_count();
+            let changed = !purged_profile_ids.is_empty() || world.revision != starting_revision;
+            Ok(((purged_profile_ids, remaining, changed), changed))
+        })
+        .await?;
+    let purged_count = purged_profile_ids.len();
+    if changed {
+        if purged_count > 0 {
+            info!(
+                purged_count,
+                ?purged_profile_ids,
+                "operator purged retired profiles"
+            );
+        }
+        state.broadcast(json!({
+            "type": "revision",
+            "revision": revision,
+            "reason": "profiles_purged",
+            "purged_count": purged_count,
+        }));
+    }
+    Ok(Json(PurgeRetiredProfilesResponse {
+        revision,
+        before_ms,
+        limit,
+        purged_profile_ids,
+        purged_count,
+        remaining_retired_profile_count: remaining,
+        server_time_ms: now,
     }))
 }
 

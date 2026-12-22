@@ -35,9 +35,11 @@ mod codes;
 mod init;
 mod portfolio;
 mod profiles;
+mod retire;
 mod session;
 
 pub use init::*;
+pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};
 
 /// Current snapshot schema version.
 pub const WORLD_SCHEMA_VERSION: u32 = 1;

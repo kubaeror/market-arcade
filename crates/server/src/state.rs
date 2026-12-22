@@ -15,7 +15,7 @@ use domain::content::ContentBundle;
 use domain::content::config::GameConfig;
 use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::world::World;
-use persistence::{StoreError, StoredWorld, WorldStore};
+use persistence::{StoreError, StoredWorld, WorldStore, WriterGuard};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::{Mutex, Notify, broadcast};
@@ -38,6 +38,7 @@ pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 
 use crate::error::ApiError;
+use crate::hardening::HardeningState;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
 #[must_use]
@@ -86,6 +87,14 @@ enum ConflictPolicy {
     Strict,
     /// Drop stale coalesced tick saves without degrading readiness.
     CoalescedTick,
+}
+
+fn writer_lock_lost_error() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "writer_lock_lost",
+        "This API instance no longer holds the PostgreSQL writer lock; restart it after confirming no other API writer is running",
+    )
 }
 
 /// A snapshot prepared for persistence along with its bookkeeping markers.
@@ -239,6 +248,10 @@ impl AppState {
 pub struct AppState {
     /// Snapshot store (PostgreSQL or in-memory).
     pub store: Arc<dyn WorldStore>,
+    /// Exclusive writer guard for this process (`Some` for PostgreSQL, `None`
+    /// for the single-process in-memory store). Held until shutdown's final
+    /// snapshot save completes.
+    pub writer_guard: Option<Arc<dyn WriterGuard>>,
     /// Parsed catalog (`data/catalog.json`).
     pub catalog: Arc<Catalog>,
     /// Parsed content bundle (`data/content/*.json`).
@@ -279,14 +292,21 @@ pub struct AppState {
     pub last_persistence_failed: Arc<AtomicBool>,
     /// Lock-free persistence counters (saves/failures/stale/coalesced, byte
     /// counts, durations and lock wait/hold stats) for readiness health,
-    /// logs and the PR #10 `/api/metrics` merge hook.
+    /// logs and the `/api/metrics` hook.
     pub persistence_stats: Arc<PersistenceStats>,
     /// Coalesced tick persistence cadence in milliseconds.
     pub tick_persist_interval_ms: u64,
     /// Single-flight, latest-wins coalesced tick persistence control.
     pub tick_persist: Arc<TickPersistControl>,
+    /// Set when the chunked catch-up worker exits unexpectedly while its
+    /// session is still marked `catching_up`; drives readiness failure until
+    /// restart/new worker.
+    pub catchup_failed: Arc<AtomicBool>,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
+    /// Runtime hardening state: trusted-proxy/session/lifetime config,
+    /// bounded rate limiters and active SSE subscriber counter.
+    pub hardening: Arc<HardeningState>,
 }
 
 impl AppState {
@@ -517,8 +537,7 @@ impl AppState {
     /// state is left dirty for the caller's final `persist_world`. The drain
     /// await has no internal timeout and is bounded by the store/database
     /// timeout and the compose stop grace period; shutdown is terminal, so
-    /// later `start_tick_persist_worker` calls are no-ops. PR #11 merges this
-    /// drain with cooperative catch-up shutdown.
+    /// later `start_tick_persist_worker` calls are no-ops.
     pub async fn shutdown_persistence(&self) {
         self.tick_persist.stop.store(true, Ordering::SeqCst);
         self.tick_persist.stop_notify.notify_one();
@@ -539,6 +558,125 @@ impl AppState {
         }
     }
 
+    /// Whether this process currently owns a healthy writer guard, or whether
+    /// the backend has no cross-process writer guard (memory store).
+    #[must_use]
+    pub fn writer_lock_healthy(&self) -> bool {
+        self.writer_guard
+            .as_ref()
+            .is_none_or(|guard| guard.is_healthy())
+    }
+
+    /// Fails closed when this instance lost the exclusive database writer
+    /// lock so it cannot diverge from or overwrite a replacement writer.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 503 `writer_lock_lost` when the guard exists and is
+    /// unhealthy.
+    pub(crate) fn ensure_writer_lock_healthy(&self) -> Result<(), ApiError> {
+        if self.writer_lock_healthy() {
+            Ok(())
+        } else {
+            Err(writer_lock_lost_error())
+        }
+    }
+
+    /// Actively probes the writer guard immediately before a store write so a
+    /// lost advisory-lock connection cannot slip through the keepalive window.
+    async fn probe_writer_lock_writable(&self) -> Result<(), ApiError> {
+        if let Some(guard) = &self.writer_guard {
+            let was_healthy = guard.is_healthy();
+            if let Err(err) = guard.check_health().await {
+                if was_healthy {
+                    tracing::warn!(
+                        %err,
+                        "PostgreSQL writer advisory lock lost during persistence; rejecting write"
+                    );
+                }
+                return Err(writer_lock_lost_error());
+            }
+        }
+        Ok(())
+    }
+
+    /// Probes the writer guard for readiness and keepalive reporting.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`persistence::StoreError::WriterLockLost`] when the guard
+    /// is lost or its connection probe fails.
+    pub async fn check_writer_lock(&self) -> Result<(), persistence::StoreError> {
+        if let Some(guard) = &self.writer_guard {
+            guard.check_health().await?;
+        }
+        Ok(())
+    }
+
+    /// Aborts and awaits the active chunked catch-up worker, if any.
+    pub async fn abort_catchup_task(&self) {
+        let handle = {
+            let mut slot = self.catchup_task.lock().await;
+            slot.take().map(|(_, handle)| handle)
+        };
+        if let Some(handle) = handle {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+
+    /// Marks catch-up failed when the worker exited while its session is still
+    /// in `catching_up` state, so readiness fails closed instead of leaving a
+    /// wedged session with no worker.
+    pub(crate) async fn mark_catchup_failed_if_stuck(&self, session_id: &str) {
+        let stuck = {
+            let world = self.world.lock().await;
+            world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.id == session_id && session.catching_up)
+        };
+        if stuck && !self.catchup_failed.swap(true, Ordering::SeqCst) {
+            tracing::error!(
+                session_id,
+                "chunked catch-up worker exited while session is still catching up; /api/ready will fail until restart"
+            );
+        }
+    }
+
+    /// Clears the catch-up failure marker when a new worker or world is
+    /// installed.
+    pub(crate) fn clear_catchup_failed(&self) {
+        self.catchup_failed.store(false, Ordering::SeqCst);
+    }
+
+    /// Graceful shutdown ordering: stop background workers, attempt the final
+    /// snapshot save, then release the exclusive writer guard. The guard is
+    /// released even when the final save fails (the task called for stopping
+    /// writers and saving before releasing; the lock connection's close
+    /// releases the session advisory lock in all error paths).
+    ///
+    /// # Errors
+    ///
+    /// Returns the final snapshot persistence error, if any.
+    pub async fn finalize_shutdown(&self, workers: Vec<JoinHandle<()>>) -> Result<u64, ApiError> {
+        self.abort_catchup_task().await;
+        for worker in &workers {
+            worker.abort();
+        }
+        for worker in workers {
+            let _ = worker.await;
+        }
+        self.shutdown_persistence().await;
+        let result = self.persist_world().await;
+        if let Some(guard) = &self.writer_guard
+            && let Err(err) = guard.release().await
+        {
+            tracing::warn!(%err, "failed to release PostgreSQL writer advisory lock");
+        }
+        result
+    }
+
     /// Persists the current world snapshot whenever its state changed since
     /// the last successful save. Saves are serialized through `save_lock`.
     /// The world lock is held only to clone a consistent snapshot; JSON
@@ -557,8 +695,10 @@ impl AppState {
     /// be serialized or written (detail logged server-side).
     pub fn persist_world(&self) -> impl Future<Output = Result<u64, ApiError>> + '_ {
         Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
+            self.ensure_writer_lock_healthy()?;
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
             let outcome = self.persist_world_locked(ConflictPolicy::Strict).await?;
@@ -566,11 +706,13 @@ impl AppState {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn persist_world_locked(
         &self,
         conflict_policy: ConflictPolicy,
     ) -> impl Future<Output = Result<PersistOutcome, ApiError>> + '_ {
         Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
             let last_fingerprint = self.saved_fingerprint();
@@ -610,6 +752,8 @@ impl AppState {
                 }
                 return Ok(PersistOutcome::Unchanged(revision));
             };
+            self.ensure_writer_lock_healthy()?;
+            self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
             self.persistence_stats
@@ -721,9 +865,11 @@ impl AppState {
         F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
     {
         Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
+            self.ensure_writer_lock_healthy()?;
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
@@ -760,6 +906,8 @@ impl AppState {
                 self.persistence_stats.record_skipped_unchanged();
                 return Ok((value, trial.revision, trial.world_time_ms));
             };
+            self.ensure_writer_lock_healthy()?;
+            self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
             self.persistence_stats
@@ -840,9 +988,11 @@ impl AppState {
         B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
     {
         Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
+            self.ensure_writer_lock_healthy()?;
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
@@ -971,6 +1121,8 @@ impl AppState {
                     world_time_ms: trial.world_time_ms,
                 });
             };
+            self.ensure_writer_lock_healthy()?;
+            self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
             self.persistence_stats
@@ -1034,9 +1186,11 @@ impl AppState {
         new_world: World,
     ) -> impl Future<Output = Result<u64, ApiError>> + '_ {
         Box::pin(async move {
+            self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
+            self.ensure_writer_lock_healthy()?;
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
             let (new_world, prepared) =
@@ -1049,6 +1203,8 @@ impl AppState {
                         return Err(persistence_error(message));
                     }
                 };
+            self.ensure_writer_lock_healthy()?;
+            self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
             self.persistence_stats
@@ -1071,6 +1227,7 @@ impl AppState {
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.mark_persistence_ok();
+            self.clear_catchup_failed();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
             let wait = Instant::now();

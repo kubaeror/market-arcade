@@ -869,3 +869,151 @@ async fn expired_exchange_offer_accept_save_failure_rolls_back_expiry() {
     assert_eq!(ready.status, StatusCode::OK);
     assert_eq!(ready.json["persistence"], "ok");
 }
+
+async fn operator_post(app: &Router, uri: &str, body: Value) -> common::TestResponse {
+    let auth = bearer(OPERATOR_KEY);
+    send_json(
+        app,
+        Method::POST,
+        uri,
+        &[("Authorization", auth.as_str())],
+        Some(body),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn injected_save_failure_rolls_back_profile_purge_and_noop_skips_save() {
+    let store = Arc::new(ToggleFailStore::default());
+    let (app, state) = helper_app_with_store(112, store.clone()).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let retired = operator_post(
+        &app,
+        &format!("/api/operator/profiles/{alice}/retire"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(retired.status, StatusCode::OK, "{:?}", retired.json);
+    let before_world = state.world.lock().await.clone();
+    let before_stored = store.peek().await.expect("persisted baseline");
+
+    store.fail_next_save();
+    let failed = operator_post(
+        &app,
+        "/api/operator/profiles/purge",
+        json!({ "profile_ids": [alice] }),
+    )
+    .await;
+    assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(failed.json["error"]["code"], "internal_error");
+    assert_eq!(
+        state.world.lock().await.clone(),
+        before_world,
+        "failed purge save must not leave a phantom removal or cleanup"
+    );
+    let after_stored = store.peek().await.expect("persisted snapshot");
+    assert_eq!(after_stored.revision, before_stored.revision);
+    assert_eq!(after_stored.state, before_stored.state);
+    assert!(state.world.lock().await.profile(&alice).is_some());
+    let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;
+    assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready.json["persistence"], "failed");
+
+    // Retry commits the purge atomically.
+    let purged = operator_post(
+        &app,
+        "/api/operator/profiles/purge",
+        json!({ "profile_ids": [alice] }),
+    )
+    .await;
+    assert_eq!(purged.status, StatusCode::OK, "{:?}", purged.json);
+    assert_eq!(purged.json["purged_count"], 1);
+    assert_eq!(purged.json["purged_profile_ids"], json!([alice]));
+    assert!(state.world.lock().await.profile(&alice).is_none());
+    let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;
+    assert_eq!(ready.status, StatusCode::OK);
+
+    // A true no-op purge does not serialize/save again.
+    let saves_before = store.saves.load(Ordering::SeqCst);
+    let noop = operator_post(
+        &app,
+        "/api/operator/profiles/purge",
+        json!({ "profile_ids": [alice] }),
+    )
+    .await;
+    assert_eq!(noop.status, StatusCode::OK, "{:?}", noop.json);
+    assert_eq!(noop.json["purged_count"], 0);
+    assert_eq!(store.saves.load(Ordering::SeqCst), saves_before);
+}
+
+#[tokio::test]
+async fn skipped_non_quiesced_cleanup_mutation_persists_with_zero_purged() {
+    let store = Arc::new(ToggleFailStore::default());
+    let (app, state) = helper_app_with_store(113, store.clone()).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let instance_id = {
+        let mut world = state.world.lock().await;
+        world
+            .mint_instance(
+                &alice,
+                "skin-24736fc09703_fn_normal",
+                100_000,
+                None,
+                None,
+                100,
+                "test",
+                None,
+                None,
+            )
+            .expect("instance")
+    };
+    let retired = operator_post(
+        &app,
+        &format!("/api/operator/profiles/{alice}/retire"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(retired.status, StatusCode::OK, "{:?}", retired.json);
+    {
+        let mut world = state.world.lock().await;
+        world
+            .inventory
+            .instances
+            .get_mut(&instance_id)
+            .expect("instance")
+            .escrow_order_id = Some("orphan-escrow".to_string());
+        world
+            .profile_mut(&alice)
+            .expect("profile")
+            .watchlist
+            .insert("orphan-watch".to_string());
+    }
+    let before_revision = state.world.lock().await.revision;
+    let saves_before = store.saves.load(Ordering::SeqCst);
+    let skipped = operator_post(
+        &app,
+        "/api/operator/profiles/purge",
+        json!({ "profile_ids": [alice] }),
+    )
+    .await;
+    assert_eq!(skipped.status, StatusCode::OK, "{:?}", skipped.json);
+    assert_eq!(skipped.json["purged_count"], 0);
+    assert_eq!(skipped.json["purged_profile_ids"], json!([]));
+    // Cleanup cleared watchlist (revision changed) and must persist even
+    // though the non-quiesced profile was skipped.
+    assert!(skipped.json["revision"].as_u64().unwrap_or(0) > before_revision);
+    assert_eq!(store.saves.load(Ordering::SeqCst), saves_before + 1);
+    let world = state.world.lock().await;
+    assert!(world.profile(&alice).is_some());
+    assert!(world.profile(&alice).expect("profile").watchlist.is_empty());
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .get(&instance_id)
+            .expect("instance")
+            .escrow_order_id
+            .as_deref(),
+        Some("orphan-escrow")
+    );
+}

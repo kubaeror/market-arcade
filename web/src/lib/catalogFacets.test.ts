@@ -25,12 +25,31 @@ describe('facet vocabulary from /api/market/facets', () => {
     ])
   })
 
-  it('falls back to static launch-catalog labels when the endpoint is unavailable or empty', () => {
+  it('falls back to static expanded-catalog labels when the endpoint is unavailable or empty', () => {
     const fallback = facetVocabularyFromApi(undefined)
     expect(fallback.wears).toEqual(WEAR_OPTIONS)
     expect(fallback.rarities).toEqual(RARITY_OPTIONS)
     expect(fallback.collections).toEqual(COLLECTION_OPTIONS)
     const empty = facetVocabularyFromApi({ wears: [], editions: [], rarities: [], collections: [] })
     expect(empty.wears).toEqual(WEAR_OPTIONS)
+    // Expanded catalog additions remain represented in the offline fallback.
+    expect(RARITY_OPTIONS).toHaveLength(17)
+    expect(COLLECTION_OPTIONS).toHaveLength(42)
+    expect(fallback.rarities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: 'rarity_rare_character', label: 'Distinguished' }),
+        expect.objectContaining({ value: 'rarity_mythical_character', label: 'Exceptional' }),
+        expect.objectContaining({ value: 'rarity_legendary_character', label: 'Superior' }),
+        expect.objectContaining({ value: 'rarity_ancient_character', label: 'Master' }),
+      ]),
+    )
+    expect(fallback.collections).toEqual(
+      expect.arrayContaining([
+        { value: 'collection-set-community-11', label: 'The Wildfire Collection' },
+        { value: 'collection-set-kc-drboom', label: 'Dr Boom Charm Collection' },
+        { value: 'collection-set-op11-characters', label: 'Operation Riptide Agents' },
+        { value: 'collection-set-weapons-ii', label: 'The Arms Deal 2 Collection' },
+      ]),
+    )
   })
 })

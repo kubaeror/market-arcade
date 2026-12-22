@@ -261,7 +261,7 @@ pub struct PersistenceStats {
 }
 
 /// Point-in-time copy of [`PersistenceStats`] for readiness/health/logs and
-/// the `/api/metrics` merge hook (PR #10).
+/// the `/api/metrics` hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PersistenceStatsSnapshot {
     /// Snapshot save attempts that reached serialization (excludes unchanged).
@@ -385,7 +385,7 @@ impl PersistenceStats {
     }
 
     /// Returns a consistent-enough point-in-time snapshot of all counters for
-    /// `/api/ready` extensions, logs and the PR #10 `/api/metrics` hook.
+    /// `/api/ready` extensions, logs and the `/api/metrics` hook.
     #[must_use]
     pub fn snapshot(&self) -> PersistenceStatsSnapshot {
         PersistenceStatsSnapshot {
