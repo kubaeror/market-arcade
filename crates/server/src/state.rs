@@ -13,11 +13,58 @@ use engine::world::World;
 use persistence::{StoredWorld, WorldStore};
 use serde_json::Value;
 use sqlx::PgPool;
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 
 /// Stored chunked catch-up task handle keyed by owning session token.
 pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
+
+/// Cooperative cancellation token shared by background tasks. Cancellation
+/// wakes all clones; tasks check [`CancelToken::is_cancelled`] or await
+/// [`CancelToken::cancelled`] and exit at the next safe boundary.
+#[derive(Clone)]
+pub struct CancelToken {
+    tx: Arc<watch::Sender<bool>>,
+}
+
+impl Default for CancelToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CancelToken {
+    /// Creates a fresh, non-cancelled token.
+    #[must_use]
+    pub fn new() -> Self {
+        let (tx, _) = watch::channel(false);
+        Self { tx: Arc::new(tx) }
+    }
+
+    /// Signals cancellation to every clone.
+    pub fn cancel(&self) {
+        let _ = self.tx.send_replace(true);
+    }
+
+    /// Whether cancellation has been signalled.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+
+    /// Resolves once cancellation has been signalled.
+    pub async fn cancelled(&self) {
+        let mut rx = self.tx.subscribe();
+        if *rx.borrow() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if *rx.borrow() {
+                return;
+            }
+        }
+    }
+}
 
 use crate::error::ApiError;
 
@@ -90,6 +137,9 @@ pub struct AppState {
     pub last_saved_revision: Arc<AtomicU64>,
     /// Fingerprint of the last successfully persisted snapshot payload.
     pub last_saved_fingerprint: Arc<Mutex<Option<u64>>>,
+    /// Cooperative shutdown token for ticker, idle watchdog and catch-up
+    /// workers. Cancelled before the final snapshot save.
+    pub shutdown: CancelToken,
     /// Currently spawned chunked catch-up worker keyed by session token.
     pub catchup_task: CatchupTaskSlot,
 }

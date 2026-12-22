@@ -1,11 +1,16 @@
-//! Background virtual-clock ticker and idle-session watchdog.
+//! Background virtual-clock ticker, idle-session watchdog and chunked
+//! catch-up workers, plus cooperative shutdown draining.
 
 use std::time::Duration;
 
+use engine::sim::catchup::{CatchupOrigin, CatchupProgress, CatchupStep};
+use engine::sim::offline::OfflineReport;
+use engine::world::World;
 use serde_json::json;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use crate::dto::SessionInfo;
 use crate::state::{AppState, now_ms};
 use crate::views::session_info;
 
@@ -13,8 +18,16 @@ use crate::views::session_info;
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle watchdog cadence.
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
+/// Maximum ticks applied per chunked catch-up step before yielding.
+const CATCHUP_CHUNK_TICKS: u64 = 10;
+/// Minimum interval between `catchup_progress` SSE broadcasts (≤4 Hz).
+const CATCHUP_PROGRESS_INTERVAL_MS: i64 = 250;
+/// Persist a catch-up checkpoint each time the processed count crosses a
+/// multiple of this many ticks.
+const CATCHUP_CHECKPOINT_TICKS: u64 = 200;
 
-/// Spawns the virtual-clock ticker and idle-session watchdog tasks.
+/// Spawns the virtual-clock ticker and idle-session watchdog tasks. Both exit
+/// cooperatively when `state.shutdown` is cancelled.
 #[must_use]
 pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
     let ticker_state = state.clone();
@@ -22,19 +35,47 @@ pub fn spawn_background_tasks(state: AppState) -> Vec<JoinHandle<()>> {
         let mut interval = tokio::time::interval(TICK_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            interval.tick().await;
-            tick_once(&ticker_state).await;
+            tokio::select! {
+                biased;
+                () = ticker_state.shutdown.cancelled() => break,
+                _ = interval.tick() => tick_once(&ticker_state).await,
+            }
         }
     });
     let idle = tokio::spawn(async move {
         let mut interval = tokio::time::interval(IDLE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            interval.tick().await;
-            idle_check_once(&state).await;
+            tokio::select! {
+                biased;
+                () = state.shutdown.cancelled() => break,
+                _ = interval.tick() => idle_check_once(&state).await,
+            }
         }
     });
     vec![ticker, idle]
+}
+
+/// Stops background tasks and drains the current catch-up worker before the
+/// caller takes the final snapshot. Cancels the shared token, awaits the
+/// ticker/idle handles, then signals and awaits any registered catch-up task
+/// so no mutation or persistence races the final save.
+pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<()>>) {
+    state.shutdown.cancel();
+    for task in tasks {
+        if let Err(err) = task.await
+            && err.is_panic()
+        {
+            warn!(?err, "background task panicked during shutdown");
+        }
+    }
+    let catchup = { state.catchup_task.lock().await.take() };
+    if let Some((token, handle)) = catchup
+        && let Err(err) = handle.await
+        && err.is_panic()
+    {
+        warn!(%token, ?err, "catch-up worker panicked during shutdown");
+    }
 }
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
@@ -109,101 +150,204 @@ pub async fn idle_check_once(state: &AppState) {
     }));
 }
 
+#[derive(Clone)]
+enum CatchupWorkerKind {
+    Session(String),
+    Recovery,
+}
+
+struct CatchupProgressUpdate {
+    step: CatchupStep,
+    progress: CatchupProgress,
+    previous_processed: u64,
+    revision: u64,
+}
+
+struct CatchupFinished {
+    origin: CatchupOrigin,
+    report: Option<OfflineReport>,
+    session: Option<SessionInfo>,
+    revision: u64,
+    world_time_ms: i64,
+    profile_id: String,
+    has_more: bool,
+}
+
+enum CatchupOutcome {
+    Progress(Box<CatchupProgressUpdate>),
+    Finished(Box<CatchupFinished>),
+}
+
+fn worker_owns(world: &World, kind: &CatchupWorkerKind, progress: &CatchupProgress) -> bool {
+    match kind {
+        CatchupWorkerKind::Session(session_id) => {
+            progress.origin == CatchupOrigin::Session
+                && progress.session_id == *session_id
+                && world.active_session.as_ref().is_some_and(|session| {
+                    session.catching_up
+                        && session.id == *session_id
+                        && session.profile_id == progress.profile_id
+                })
+        }
+        CatchupWorkerKind::Recovery => {
+            world.active_session.is_none() && progress.origin.is_restart()
+        }
+    }
+}
+
 /// Spawns the chunked offline catch-up worker task for the active deferred
 /// session. Keeps the API responsive by releasing the world lock between
 /// small chunks, broadcasts throttled progress (<= 4 Hz), persists periodic
 /// checkpoints and finishes with the Offline Report.
 #[must_use]
 pub fn spawn_catchup_task(state: AppState, session_id: String) -> JoinHandle<()> {
+    spawn_catchup_worker(state, CatchupWorkerKind::Session(session_id))
+}
+
+/// Spawns the chunked worker for deferred startup/restart recovery progress.
+/// The session was already cleared; completion persists a coherent snapshot
+/// and broadcasts a revision event when all recovery phases finish.
+#[must_use]
+pub fn spawn_recovery_catchup_task(state: AppState) -> JoinHandle<()> {
+    spawn_catchup_worker(state, CatchupWorkerKind::Recovery)
+}
+
+#[allow(clippy::too_many_lines)]
+fn spawn_catchup_worker(state: AppState, kind: CatchupWorkerKind) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut last_progress_ms = 0i64;
         loop {
-            let (step, progress, owns_token) = {
+            if state.shutdown.is_cancelled() {
+                break;
+            }
+            let outcome = {
                 let mut world = state.world.lock().await;
-                let owns_token = world
-                    .active_session
-                    .as_ref()
-                    .is_some_and(|session| session.id == session_id && session.catching_up)
-                    && world
-                        .catchup_progress
-                        .as_ref()
-                        .is_some_and(|progress| progress.session_id == session_id);
-                if !owns_token {
+                if state.shutdown.is_cancelled() {
                     break;
                 }
-                let step = world.advance_catchup_step(10);
-                let progress = world.catchup_progress.clone();
-                (step, progress, owns_token)
+                let Some(progress_before) = world.catchup_progress.clone() else {
+                    break;
+                };
+                if !worker_owns(&world, &kind, &progress_before) {
+                    break;
+                }
+                let origin = progress_before.origin;
+                let step = world.advance_catchup_step(CATCHUP_CHUNK_TICKS);
+                if step.done {
+                    let finish_now = match origin {
+                        CatchupOrigin::Session => now_ms(),
+                        CatchupOrigin::RestartDeferred | CatchupOrigin::RestartOffline => {
+                            progress_before.target_real_ms
+                        }
+                    };
+                    let report = world.finish_deferred_catchup(finish_now);
+                    let has_more = world.catchup_progress.is_some();
+                    let session = match origin {
+                        CatchupOrigin::Session => session_info(&world),
+                        CatchupOrigin::RestartDeferred | CatchupOrigin::RestartOffline => None,
+                    };
+                    let profile_id = report.as_ref().map_or_else(
+                        || progress_before.profile_id.clone(),
+                        |report| report.profile_id.clone(),
+                    );
+                    CatchupOutcome::Finished(Box::new(CatchupFinished {
+                        origin,
+                        report,
+                        session,
+                        revision: world.revision,
+                        world_time_ms: world.world_time_ms,
+                        profile_id,
+                        has_more,
+                    }))
+                } else {
+                    let progress = world
+                        .catchup_progress
+                        .clone()
+                        .unwrap_or_else(|| progress_before.clone());
+                    CatchupOutcome::Progress(Box::new(CatchupProgressUpdate {
+                        step,
+                        progress,
+                        previous_processed: progress_before.processed_ticks,
+                        revision: world.revision,
+                    }))
+                }
             };
-            if !owns_token {
+            if state.shutdown.is_cancelled() {
                 break;
             }
-            let now = now_ms();
-            if step.done {
-                let (report, session, revision, world_time_ms) = {
-                    let mut world = state.world.lock().await;
-                    let still_owner = world
-                        .active_session
-                        .as_ref()
-                        .is_some_and(|session| session.id == session_id && session.catching_up);
-                    if !still_owner {
+            match outcome {
+                CatchupOutcome::Progress(update) => {
+                    let update = *update;
+                    let now = now_ms();
+                    if now.saturating_sub(last_progress_ms) >= CATCHUP_PROGRESS_INTERVAL_MS {
+                        last_progress_ms = now;
+                        state.broadcast(json!({
+                            "type": "catchup_progress",
+                            "revision": update.revision,
+                            "processed_ticks": update.step.processed_ticks,
+                            "total_ticks": update.step.total_ticks,
+                            "progress_bps": update.progress.progress_bps(),
+                            "world_time_ms": update.step.world_time_ms,
+                            "target_world_time_ms": update.step.target_world_time_ms,
+                            "profile_id": update.progress.profile_id,
+                        }));
+                    }
+                    let crossed_checkpoint = update.step.processed_ticks / CATCHUP_CHECKPOINT_TICKS
+                        != update.previous_processed / CATCHUP_CHECKPOINT_TICKS;
+                    if crossed_checkpoint && let Err(err) = state.persist_world().await {
+                        warn!(?err, "catch-up checkpoint persist failed");
+                    }
+                    tokio::task::yield_now().await;
+                }
+                CatchupOutcome::Finished(finished) => {
+                    let finished = *finished;
+                    if let Err(err) = state.persist_world().await {
+                        warn!(?err, "catch-up snapshot persist failed");
+                    }
+                    let ready = finished.report.is_some();
+                    if finished.origin == CatchupOrigin::Session {
+                        let speed = finished.session.as_ref().map_or(1, |info| info.speed);
+                        state.broadcast(json!({
+                            "type": "session",
+                            "revision": finished.revision,
+                            "reason": "catchup_completed",
+                            "active": finished.session,
+                            "speed": speed,
+                            "world_time_ms": finished.world_time_ms,
+                            "catching_up": false,
+                            "offline_report_ready": ready,
+                        }));
+                        state.broadcast(json!({
+                            "type": "offline_report",
+                            "revision": finished.revision,
+                            "world_time_ms": finished.world_time_ms,
+                            "ready": ready,
+                            "profile_id": finished.profile_id,
+                        }));
                         break;
                     }
-                    let report = world.finish_deferred_catchup(now);
-                    let session = session_info(&world);
-                    (report, session, world.revision, world.world_time_ms)
-                };
-                if let Err(err) = state.persist_world().await {
-                    warn!(?err, "catch-up snapshot persist failed");
+                    if ready {
+                        state.broadcast(json!({
+                            "type": "offline_report",
+                            "revision": finished.revision,
+                            "world_time_ms": finished.world_time_ms,
+                            "ready": true,
+                            "profile_id": finished.profile_id,
+                        }));
+                    }
+                    if finished.has_more {
+                        tokio::task::yield_now().await;
+                        continue;
+                    }
+                    state.broadcast(json!({
+                        "type": "revision",
+                        "revision": finished.revision,
+                        "world_time_ms": finished.world_time_ms,
+                        "reason": "startup_catchup_completed",
+                    }));
+                    break;
                 }
-                let speed = session.as_ref().map_or(1, |info| info.speed);
-                state.broadcast(json!({
-                    "type": "session",
-                    "revision": revision,
-                    "reason": "catchup_completed",
-                    "active": session,
-                    "speed": speed,
-                    "world_time_ms": world_time_ms,
-                    "catching_up": false,
-                    "offline_report_ready": report.is_some(),
-                }));
-                state.broadcast(json!({
-                    "type": "offline_report",
-                    "revision": revision,
-                    "world_time_ms": world_time_ms,
-                    "ready": report.is_some(),
-                    "profile_id": report.as_ref().map(|r| r.profile_id.clone()),
-                }));
-                break;
             }
-            if now.saturating_sub(last_progress_ms) >= 250 {
-                last_progress_ms = now;
-                let revision = {
-                    let world = state.world.lock().await;
-                    world.revision
-                };
-                state.broadcast(json!({
-                    "type": "catchup_progress",
-                    "revision": revision,
-                    "processed_ticks": step.processed_ticks,
-                    "total_ticks": step.total_ticks,
-                    "progress_bps": step
-                        .processed_ticks
-                        .saturating_mul(10_000)
-                        .checked_div(step.total_ticks)
-                        .and_then(|value| i64::try_from(value).ok())
-                        .unwrap_or(10_000),
-                    "world_time_ms": step.world_time_ms,
-                    "target_world_time_ms": step.target_world_time_ms,
-                }));
-            }
-            if progress.is_some()
-                && step.processed_ticks.is_multiple_of(200)
-                && let Err(err) = state.persist_world().await
-            {
-                warn!(?err, "catch-up checkpoint persist failed");
-            }
-            tokio::task::yield_now().await;
         }
     })
 }
@@ -228,6 +372,7 @@ mod tests {
             world_seed: Some(42),
             version: "0.1.0",
             test_helpers: false,
+            startup_catchup_max_ticks: None,
         };
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

@@ -53,6 +53,9 @@ pub async fn create_profile(
     let now = now_ms();
     let (revision, world_time_ms, profile) = {
         let mut world = state.world.lock().await;
+        if world.restart_catchup_pending() {
+            return Err(crate::routes::market::catching_up_error());
+        }
         if let Some(active) = &world.active_session {
             let profile_name = world
                 .profile(&active.profile_id)

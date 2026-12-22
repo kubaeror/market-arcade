@@ -68,6 +68,10 @@ pub struct ServerConfig {
     pub version: &'static str,
     /// Expose `/api/test/*` helper routes (env `TEST_HELPERS=1`; never in production).
     pub test_helpers: bool,
+    /// Maximum catch-up ticks applied synchronously during restart recovery
+    /// before the remainder is deferred to the background worker. Defaults to
+    /// `engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS`.
+    pub startup_catchup_max_ticks: Option<u64>,
 }
 
 /// Fatal errors during bootstrap.
@@ -236,6 +240,7 @@ pub async fn bootstrap_with_store(
     bootstrap_inner(config, store, None).await
 }
 
+#[allow(clippy::too_many_lines)]
 async fn bootstrap_inner(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
@@ -266,13 +271,40 @@ async fn bootstrap_inner(
                 snapshot: world.revision,
             });
         }
-        if world.recover_after_restart(now).is_some() {
+        let budget = config
+            .startup_catchup_max_ticks
+            .unwrap_or(engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS);
+        let recovered = world.recover_after_restart_with_budget(now, budget);
+        let restart_pending = world.restart_catchup_pending();
+        if recovered.is_some() || restart_pending {
+            if restart_pending {
+                // Partial resume may only have advanced progress/checkpoint
+                // fields without an engine revision bump; the optimistic
+                // store still requires a strictly newer revision to persist.
+                world.bump_revision_for_persistence(row_revision);
+            }
             let snapshot = snapshot_from_world(&world, now)?;
             store.save(snapshot).await?;
-            info!(
-                revision = world.revision,
-                "recovered persisted active session as offline x1"
-            );
+            if restart_pending {
+                info!(
+                    revision = world.revision,
+                    world_time_ms = world.world_time_ms,
+                    processed_ticks = world
+                        .catchup_progress
+                        .as_ref()
+                        .map_or(0, |progress| progress.processed_ticks),
+                    total_ticks = world
+                        .catchup_progress
+                        .as_ref()
+                        .map_or(0, |progress| progress.total_ticks),
+                    "deferred restart catch-up to background worker"
+                );
+            } else {
+                info!(
+                    revision = world.revision,
+                    "recovered persisted active session as offline x1"
+                );
+            }
         } else {
             info!(
                 revision = world.revision,
@@ -304,8 +336,9 @@ async fn bootstrap_inner(
     let fingerprint_value = world.to_snapshot_value()?;
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
+    let restart_pending = world.restart_catchup_pending();
     let (events, _) = broadcast::channel(256);
-    Ok(AppState {
+    let state = AppState {
         store,
         catalog: Arc::new(catalog),
         content: Arc::new(content),
@@ -322,8 +355,14 @@ async fn bootstrap_inner(
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
+        shutdown: crate::state::CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
-    })
+    };
+    if restart_pending {
+        let handle = crate::clock::spawn_recovery_catchup_task(state.clone());
+        *state.catchup_task.lock().await = Some((String::new(), handle));
+    }
+    Ok(state)
 }
 
 /// Helper used by tests: loads the repository `data/` directory path.

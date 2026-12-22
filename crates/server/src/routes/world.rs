@@ -91,10 +91,7 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
             .as_ref()
             .map_or(1, |session| session.speed),
         session_ended_at_ms: world.session_ended_at_ms,
-        catching_up: world
-            .active_session
-            .as_ref()
-            .is_some_and(|session| session.catching_up),
+        catching_up: world.catchup_in_progress(),
         ticks_processed: world.ticks_processed,
         catalog_version: world.catalog_version.clone(),
         content_version: world.content_version.clone(),
@@ -143,17 +140,16 @@ pub async fn set_speed(
     let now = now_ms();
     let (revision, speed, world_time_ms, session) = {
         let mut world = state.world.lock().await;
+        if world.restart_catchup_pending() {
+            return Err(crate::routes::market::catching_up_error());
+        }
         verify_session(&world, &claims)?;
         if world
             .active_session
             .as_ref()
             .is_some_and(|session| session.catching_up)
         {
-            return Err(ApiError::new(
-                axum::http::StatusCode::CONFLICT,
-                "catching_up",
-                "Offline catch-up is still in progress; retry shortly",
-            ));
+            return Err(crate::routes::market::catching_up_error());
         }
         world
             .set_speed(&claims.session_id, request.speed, now)

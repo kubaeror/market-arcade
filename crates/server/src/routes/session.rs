@@ -148,6 +148,9 @@ pub async fn leave_session(
     let now = now_ms();
     let (revision, session_ended_at_ms, world_time_ms) = {
         let mut world = state.world.lock().await;
+        if world.restart_catchup_pending() {
+            return Err(crate::routes::market::catching_up_error());
+        }
         verify_session(&world, &claims)?;
         match world.leave_session(Some(&claims.session_id), now) {
             Ok(_) => (
@@ -200,6 +203,9 @@ pub async fn heartbeat(
     let now = now_ms();
     let (revision, world_time_ms, session) = {
         let mut world = state.world.lock().await;
+        if world.restart_catchup_pending() {
+            return Err(crate::routes::market::catching_up_error());
+        }
         verify_session(&world, &claims)?;
         world
             .heartbeat(&claims.session_id, now)

@@ -14,7 +14,8 @@ use tracing_subscriber::EnvFilter;
 use server::admin::{ResetOptions, ensure_data_dir, migrate_database, reset_database};
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap};
-use server::clock::spawn_background_tasks;
+use server::clock::{shutdown_background_tasks, spawn_background_tasks};
+use server::state::AppState;
 
 /// Default listen port when `PORT` is unset.
 const DEFAULT_PORT: u16 = 8080;
@@ -75,8 +76,9 @@ fn init_tracing() {
         .init();
 }
 
-/// Waits for SIGINT or SIGTERM so in-flight requests can drain.
-async fn shutdown_signal() {
+/// Waits for SIGINT or SIGTERM, signals background tasks to stop cooperating
+/// and lets in-flight requests drain before the final snapshot is saved.
+async fn shutdown_signal(state: AppState) {
     let ctrl_c = async {
         if let Err(err) = tokio::signal::ctrl_c().await {
             warn!(%err, "failed to install Ctrl+C handler");
@@ -102,7 +104,8 @@ async fn shutdown_signal() {
         () = ctrl_c => {},
         () = terminate => {},
     }
-    info!("shutdown signal received, draining connections");
+    info!("shutdown signal received, stopping background tasks and draining connections");
+    state.shutdown.cancel();
 }
 
 fn required_env(name: &str) -> anyhow::Result<String> {
@@ -204,6 +207,15 @@ async fn run_serve() -> anyhow::Result<()> {
     if env_test_helpers() {
         warn!("TEST_HELPERS=1: /api/test/* helper routes are enabled (never use in production)");
     }
+    let startup_catchup_max_ticks = std::env::var("STARTUP_CATCHUP_MAX_TICKS")
+        .ok()
+        .map(|raw| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| {
+            raw.parse::<u64>()
+                .context("STARTUP_CATCHUP_MAX_TICKS must be a u64")
+        })
+        .transpose()?;
     let config = ServerConfig {
         data_dir,
         database_url: std::env::var("DATABASE_URL").ok(),
@@ -212,6 +224,7 @@ async fn run_serve() -> anyhow::Result<()> {
         world_seed,
         version: env!("CARGO_PKG_VERSION"),
         test_helpers: env_test_helpers(),
+        startup_catchup_max_ticks,
     };
 
     let state = bootstrap(config)
@@ -228,13 +241,11 @@ async fn run_serve() -> anyhow::Result<()> {
     info!(%addr, "VAULT730 api listening");
 
     let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(state.clone()))
         .await
         .context("http server failed");
 
-    for task in tasks {
-        task.abort();
-    }
+    shutdown_background_tasks(&state, tasks).await;
     if let Err(err) = state.persist_world().await {
         warn!(?err, "final snapshot save failed");
     } else {

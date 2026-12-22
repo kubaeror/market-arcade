@@ -29,17 +29,16 @@ pub async fn redeem_code(
     let (revision, outcome, balance_cents, net_worth_cents, world_time_ms) = {
         let mut world = state.world.lock().await;
         {
+            if world.restart_catchup_pending() {
+                return Err(crate::routes::market::catching_up_error());
+            }
             let _ = verify_session(&world, &claims)?;
             if world
                 .active_session
                 .as_ref()
                 .is_some_and(|session| session.catching_up)
             {
-                return Err(ApiError::new(
-                    axum::http::StatusCode::CONFLICT,
-                    "catching_up",
-                    "Offline catch-up is still in progress; retry shortly",
-                ));
+                return Err(crate::routes::market::catching_up_error());
             }
         }
         let profile_id = claims.profile_id.clone();
