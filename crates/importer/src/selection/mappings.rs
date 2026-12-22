@@ -6,8 +6,13 @@ pub fn container_kind(source_type: Option<&str>) -> Option<&'static str> {
     match source_type? {
         "Case" => Some("case"),
         "Sticker Capsule" => Some("sticker_capsule"),
+        "Autograph Capsule" => Some("autograph_capsule"),
         "Souvenir" => Some("souvenir_package"),
+        "Souvenir Highlight" => Some("souvenir_highlight"),
         "Pins" => Some("pins_capsule"),
+        "Patch Capsule" => Some("patch_capsule"),
+        "Music Kit Box" => Some("music_kit_box"),
+        "Graffiti" => Some("graffiti_box"),
         _ => None,
     }
 }
@@ -48,6 +53,7 @@ pub fn weapon_category(source_category: &str) -> Option<&'static str> {
         "Pistols" => Some("pistols"),
         "SMGs" => Some("smgs"),
         "Heavy" => Some("heavy"),
+        "Equipment" => Some("equipment"),
         _ => None,
     }
 }

@@ -139,7 +139,9 @@ export function ContainerTileCard({
         <h3 className="line-clamp-2 font-display text-[13px] leading-snug font-semibold text-text" title={tile.name}>
           {tile.name}
         </h3>
-        <p className="num mt-0.5 truncate text-[10px] text-text3">{tile.sku}</p>
+        <p className="mt-0.5 truncate text-[10px] text-text3">
+          Stackable container · {containerTypeLabel(tile.containerType)}
+        </p>
 
         <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-line/70 bg-bg/40 px-2.5 py-2 text-[10px]">
           <div>
@@ -237,6 +239,7 @@ export function ContainerTileCard({
               label={`Open quantity for ${tile.name}`}
               quickMax={false}
               showSlider={maxOpens > 5}
+              presets={[10, 50, 100, 250, 500].filter((preset) => preset <= maxOpens)}
             />
           </div>
         )}

@@ -108,8 +108,14 @@ mod tests {
         }
         assert_eq!(wear_code("Unknown"), None);
         assert_eq!(weapon_category("Rifles"), Some("rifles"));
-        assert_eq!(weapon_category("Equipment"), None);
+        assert_eq!(weapon_category("Equipment"), Some("equipment"));
         assert_eq!(container_kind(Some("Case")), Some("case"));
         assert_eq!(container_kind(Some("Pins")), Some("pins_capsule"));
+        assert_eq!(
+            container_kind(Some("Autograph Capsule")),
+            Some("autograph_capsule")
+        );
+        assert_eq!(container_kind(Some("Music Kit Box")), Some("music_kit_box"));
+        assert_eq!(container_kind(None), None);
     }
 }

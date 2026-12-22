@@ -115,6 +115,16 @@ pub struct SourceNamed {
     pub name: String,
 }
 
+/// Source reference whose `id` may be numeric or string (tournaments/teams).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SourceLooseNamed {
+    /// Source id (number or string), when present.
+    #[serde(default)]
+    pub id: Option<serde_json::Value>,
+    /// English display name.
+    pub name: String,
+}
+
 /// Source rarity object with color.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SourceRarity {
@@ -224,6 +234,21 @@ pub struct SourceSticker {
     /// Sticker type (`Team`, `Autograph`, …).
     #[serde(rename = "type", default)]
     pub sticker_type: Option<String>,
+    /// Finish/effect label (`Holo`, `Foil`, `Gold`, `Other`, …).
+    #[serde(default)]
+    pub effect: Option<String>,
+    /// Tournament this sticker belongs to, when applicable.
+    #[serde(default)]
+    pub tournament: Option<SourceLooseNamed>,
+    /// Team this sticker belongs to, when applicable.
+    #[serde(default)]
+    pub team: Option<SourceLooseNamed>,
+    /// Crates/capsules containing this sticker.
+    #[serde(default)]
+    pub crates: Vec<SourceNamed>,
+    /// Collections containing this sticker.
+    #[serde(default)]
+    pub collections: Vec<SourceNamed>,
     /// Steam market hash name, when available.
     #[serde(default)]
     pub market_hash_name: Option<String>,
@@ -253,9 +278,24 @@ pub struct SourceCrate {
     /// Description (may contain HTML markup).
     #[serde(default)]
     pub description: Option<String>,
+    /// Source definition index, when present.
+    #[serde(default)]
+    pub def_index: Option<String>,
     /// Source type (`Case`, `Sticker Capsule`, `Souvenir`, `Pins`, …).
     #[serde(rename = "type", default)]
     pub crate_type: Option<String>,
+    /// First sale date in source format, when present.
+    #[serde(default)]
+    pub first_sale_date: Option<String>,
+    /// Steam market hash name, when present.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
+    /// Loot list metadata, preserved for auditing.
+    #[serde(default)]
+    pub loot_list: Option<serde_json::Value>,
+    /// Original source object (internal item name, image inventory, …).
+    #[serde(default)]
+    pub original: Option<serde_json::Value>,
     /// Rarity object.
     pub rarity: SourceRarity,
     /// Regular outcomes.
@@ -282,6 +322,9 @@ pub struct SourceKey {
     /// Crates opened by this key.
     #[serde(default)]
     pub crates: Vec<SourceNamed>,
+    /// Source marketable marker, when provided.
+    #[serde(default)]
+    pub marketable: Option<serde_json::Value>,
     /// Steam market hash name, when available.
     #[serde(default)]
     pub market_hash_name: Option<String>,
@@ -447,6 +490,9 @@ pub struct SourceCollection {
     /// Crates associated with this collection.
     #[serde(default)]
     pub crates: Vec<SourceNamed>,
+    /// Items contained in this collection.
+    #[serde(default)]
+    pub contains: Vec<SourceNamed>,
 }
 
 /// All parsed source datasets plus the deterministic snapshot hash.

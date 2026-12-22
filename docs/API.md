@@ -3245,7 +3245,9 @@ provenance (BIG PULL flag) for eligible instances and returns `revision`,
 Requires active session cookie. Body `{ "instance_ids": ["inst_...", ...] }`.
 Standard contracts use 10 same-rarity inputs (Consumer..Classified → next
 rarity); Covert uses 5 inputs → knife/glove pool. All inputs must be owned
-unique skins of one rarity, all StatTrak or all non-StatTrak, no Souvenir or
+unique skins of one rarity, either all StatTrak or all non-StatTrak (Souvenir
+items are accepted alongside normal items since the 2026-05-22 update; their
+Souvenir attributes are stripped and the result is a normal item), no
 Contraband, unlocked and unescrowed; each input collection must have an
 eligible output. Curated catalog ruling: because the curated catalog gives
 knives/gloves `collection: null`, when all blade/glove bases have no
@@ -3286,13 +3288,19 @@ consumed from stacks and never removed/scraped. Preview returns `instance_id`,
 `sku`, `slots_total`, `slots_used`, `slots_free`, `requested_qty`, `planned`
 (`slot`, `sticker_sku`, `cost_basis_cents`), `sticker_cost_basis_cents`,
 `current_basis_cents`, `new_basis_cents`, `current_value_cents`,
-`new_value_cents`, `sticker_uplift_cents`, `sticker_premium_bps`. Apply returns
+`new_value_cents`, `sticker_uplift_cents`, `sticker_premium_bps`. Outcome cards
+include server-resolved `display_name`/`image` fields, and preview odds include
+`target_name`/`target_image`. Apply returns
 `instance_id`, `sku`, `applied` (`slot`, `sticker_sku`, `applied_at_ms`,
 `cost_basis_cents`), `applied_qty`, `sticker_cost_basis_cents`,
 `cost_basis_cents`, `slots_used`, `value_cents`, `sticker_uplift_cents`,
-`message` (plus revision/time). Uplift heuristic:
-`Σ(sticker_reference × apply_rate_bps) + combo_bonus_bps` when all slots hold
-the same sticker, capped at `uplift_cap_bps` of base reference.
+`message` (plus revision/time). Uplift formula: ordered slots use weights 100/85/70/55% multiplied by an
+authored tier rate (elite Holo/Foil/Gold 75–90%, ordinary stickers 25–50%),
+plus a 10% full-set bonus for four identical stickers, capped strictly at 90%
+of the stickers' current reference sum. Display FVM includes this capped
+collector uplift; Vault buyback, credit collateral, liquidation and venue/bot
+valuations use a separate cash-out uplift capped at 90% of the recorded
+sticker cost basis, preventing buy-apply-cash-out loops.
 
 **Errors:** `400 invalid_sticker_craft`, `400 item_locked`,
 `400 insufficient_items` (sticker stack), `404 instance_not_found`,

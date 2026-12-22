@@ -60,11 +60,17 @@ pub(super) const CATEGORY_TYPES: &[(&str, &str)] = &[
     ("patches", "patch"),
     ("graffiti", "graffiti"),
 ];
-pub(super) const CONTAINER_KINDS: [&str; 4] = [
+pub(super) const CONTAINER_KINDS: [&str; 10] = [
     "case",
     "sticker_capsule",
+    "autograph_capsule",
     "souvenir_package",
+    "souvenir_highlight",
     "pins_capsule",
+    "patch_capsule",
+    "music_kit_box",
+    "graffiti_box",
+    "source_pack",
 ];
 
 /// Summary printed by `validate` and embedded in CI logs.

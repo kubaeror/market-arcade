@@ -17,9 +17,10 @@ use crate::source::{
     SourceVariant,
 };
 
-/// English CSGO-API base URL used when no override is supplied.
-pub const DEFAULT_SOURCE_BASE_URL: &str =
-    "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/";
+/// Pinned ByMykel/CSGO-API commit consumed by default (never floating `main`).
+pub const SOURCE_COMMIT_SHA: &str = "8e67bdd5dde05ed70ff3d00b2683685a5ace21a7";
+/// English CSGO-API base URL pinned to [`SOURCE_COMMIT_SHA`].
+pub const DEFAULT_SOURCE_BASE_URL: &str = "https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/";
 
 /// Source files consumed by the importer, in deterministic sorted order.
 pub const SOURCE_FILES: [&str; 12] = [

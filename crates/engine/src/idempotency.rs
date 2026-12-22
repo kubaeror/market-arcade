@@ -14,6 +14,10 @@ use serde_json::Value;
 
 /// Maximum retained idempotency records before oldest entries are evicted.
 pub const MAX_IDEMPOTENCY_ENTRIES: usize = 256;
+/// Approximate maximum total serialized response bytes retained in the
+/// idempotency cache. Large responses (for example a 500-container bulk open)
+/// are bounded so the persisted snapshot cannot grow without limit.
+pub const MAX_IDEMPOTENCY_BYTES: usize = 2_000_000;
 /// Maximum accepted `X-Idempotency-Key` header length in bytes.
 pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
 
@@ -62,7 +66,9 @@ impl IdempotencyState {
     /// Inserts a response, evicting oldest entries to stay within the bound.
     pub fn insert(&mut self, key: String, entry: IdempotencyEntry) {
         self.entries.insert(key, entry);
-        while self.entries.len() > MAX_IDEMPOTENCY_ENTRIES {
+        while self.entries.len() > MAX_IDEMPOTENCY_ENTRIES
+            || (self.entries.len() > 1 && self.response_bytes() > MAX_IDEMPOTENCY_BYTES)
+        {
             let oldest = self
                 .entries
                 .iter()
@@ -76,13 +82,29 @@ impl IdempotencyState {
             self.entries.remove(&oldest);
         }
     }
+
+    /// Approximate serialized response bytes currently retained.
+    #[must_use]
+    pub fn response_bytes(&self) -> usize {
+        self.entries
+            .values()
+            .map(|entry| {
+                serde_json::to_vec(&entry.response)
+                    .map_or(0, |bytes| bytes.len())
+                    .saturating_add(entry.scope.len())
+                    .saturating_add(entry.profile_id.len())
+            })
+            .fold(0usize, usize::saturating_add)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{IdempotencyEntry, IdempotencyState, MAX_IDEMPOTENCY_ENTRIES};
+    use super::{
+        IdempotencyEntry, IdempotencyState, MAX_IDEMPOTENCY_BYTES, MAX_IDEMPOTENCY_ENTRIES,
+    };
 
     fn entry(index: usize) -> IdempotencyEntry {
         IdempotencyEntry {
@@ -125,5 +147,25 @@ mod tests {
                 .lookup("p_0001", "scope", &format!("k{MAX_IDEMPOTENCY_ENTRIES}"))
                 .is_some()
         );
+    }
+
+    #[test]
+    fn large_responses_are_byte_bounded_and_newest_entry_survives() {
+        let mut state = IdempotencyState::default();
+        for index in 0..8 {
+            let mut e = entry(index);
+            e.response = json!({ "blob": "x".repeat(600_000), "index": index });
+            state.insert(
+                IdempotencyState::map_key("p_0001", "bulk_open", &format!("k{index}")),
+                e,
+            );
+        }
+        assert!(state.entries.len() < 8);
+        assert!(state.response_bytes() <= MAX_IDEMPOTENCY_BYTES);
+        assert!(
+            state.lookup("p_0001", "bulk_open", "k7").is_some(),
+            "newest large response is retained"
+        );
+        assert!(state.lookup("p_0001", "bulk_open", "k0").is_none());
     }
 }

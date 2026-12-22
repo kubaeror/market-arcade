@@ -227,14 +227,16 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 
 ### `crafting` / `vault` Task 6 extensions
 
-- `crafting.containers`: `max_bulk_open` 50 (maximum containers per open
+- `crafting.containers`: `max_bulk_open` 500 (maximum containers per open
   request; `all_possible` is capped by it) and `big_pull_threshold_cents`
   50000 ($500 estimated outcome value flags BIG PULL and emits Attention).
 - `crafting.trade_up`: `standard_inputs` 10 (Consumer..Classified) and
   `covert_inputs` 5 (Covert knife/glove contracts).
 - `crafting.stickers`: `max_slots` 4, `apply_rate_bps` 3000 (fraction of
   current sticker reference value added as collector uplift), `combo_bonus_bps`
-  1000 (four identical stickers bonus), `uplift_cap_bps` 5000 (hard cap
+  1000 (four identical stickers bonus), `uplift_cap_bps` 5000 (legacy cap; the
+  current formula caps display uplift at 90% of sticker reference/cost and
+  cash-out uplift at 90% of sticker cost basis
   relative to base skin reference).
 - `crafting.unique_pricing`: `float_premium_max_bps` 1000,
   `pattern_premium_max_bps` 2000, `total_premium_cap_bps` 8000; provenance
