@@ -1,8 +1,8 @@
-import { useMemo, useRef, useState } from 'react'
+import { Suspense, useMemo, useRef, useState } from 'react'
 import { EyeOff, Handshake, History, Inbox, Radio, ShieldCheck } from 'lucide-react'
 
 import { isApiError } from '../../api/client'
-import type { QuietDeal, QuietIndication } from '../../api/types'
+import type { QuietDeal, QuietIndication, QuietLedgerEntry } from '../../api/types'
 import { useContacts } from '../../hooks/queries'
 import {
   useQuietCounterparties,
@@ -13,21 +13,58 @@ import {
 } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatRateBps } from '../../lib/format'
+import { lazyNamed } from '../../lib/lazyNamed'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { ErrorState } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
-import { QuietDealBuilder, type QuietBuilderRequest, type QuietBuilderSpec } from './QuietDealBuilder'
-import { QuietDealsPanel } from './QuietDealsPanel'
+import { SectionSkeleton } from '../layout/RouteSkeleton'
+import type {
+  QuietBuilderRequest,
+  QuietBuilderSpec,
+  QuietDealBuilderProps,
+} from './QuietDealBuilder'
 import { QuietExposureGauge } from './QuietExposureGauge'
-import { QuietHistoryPanel } from './QuietHistoryPanel'
-import { QuietIndicationsPanel } from './QuietIndicationsPanel'
 import { QuietLockedState } from './QuietLockedState'
+
+const QuietIndicationsPanel = lazyNamed<{
+  indications: QuietIndication[]
+  loading: boolean
+  error: unknown
+  onRetry: () => void
+  refreshing?: boolean
+  nowMs: number
+  onOpen: (indication: QuietIndication) => void
+}>(() => import('./QuietIndicationsPanel'), 'QuietIndicationsPanel')
+const QuietDealBuilder = lazyNamed<QuietDealBuilderProps>(
+  () => import('./QuietDealBuilder'),
+  'QuietDealBuilder',
+)
+const QuietDealsPanel = lazyNamed<{
+  profileId: string
+  deals: QuietDeal[]
+  loading: boolean
+  error: unknown
+  onRetry: () => void
+  nowMs: number
+  onCounter: (deal: QuietDeal) => void
+}>(() => import('./QuietDealsPanel'), 'QuietDealsPanel')
+const QuietHistoryPanel = lazyNamed<{
+  entries: QuietLedgerEntry[]
+  loading: boolean
+  error: unknown
+  onRetry: () => void
+  refreshing?: boolean
+}>(() => import('./QuietHistoryPanel'), 'QuietHistoryPanel')
 
 type QuietTab = 'indications' | 'builder' | 'offers' | 'history'
 
-export function QuietDesk({ profileId }: { profileId: string }) {
+export interface QuietDeskProps {
+  profileId: string
+}
+
+export function QuietDesk({ profileId }: QuietDeskProps) {
   const contactsQuery = useContacts()
   const exposureQuery = useQuietExposure(true)
   const worldTimeMs = useWorldNow()
@@ -204,47 +241,49 @@ export function QuietDesk({ profileId }: { profileId: string }) {
         ariaLabel="Quiet Desk sections"
       />
 
-      {tab === 'indications' && (
-        <QuietIndicationsPanel
-          indications={indications}
-          loading={indicationsQuery.isLoading}
-          error={indicationsQuery.error}
-          onRetry={() => void indicationsQuery.refetch()}
-          refreshing={indicationsQuery.isFetching}
-          nowMs={worldTimeMs}
-          onOpen={handleIndication}
-        />
-      )}
-      {tab === 'builder' && (
-        <QuietDealBuilder
-          key={builderRequest.key}
-          request={builderRequest}
-          counterparties={counterparts}
-          counterpartiesLoading={counterpartiesQuery.isLoading}
-          coolingOff={exposure.cooling_off}
-          onDone={handleDone}
-        />
-      )}
-      {tab === 'offers' && (
-        <QuietDealsPanel
-          profileId={profileId}
-          deals={deals}
-          loading={dealsQuery.isLoading}
-          error={dealsQuery.error}
-          onRetry={() => void dealsQuery.refetch()}
-          nowMs={worldTimeMs}
-          onCounter={handleCounterDeal}
-        />
-      )}
-      {tab === 'history' && (
-        <QuietHistoryPanel
-          entries={history}
-          loading={historyQuery.isLoading}
-          error={historyQuery.error}
-          onRetry={() => void historyQuery.refetch()}
-          refreshing={historyQuery.isFetching}
-        />
-      )}
+      <Suspense fallback={<SectionSkeleton label="Loading Quiet Desk section…" />}>
+        {tab === 'indications' && (
+          <QuietIndicationsPanel
+            indications={indications}
+            loading={indicationsQuery.isLoading}
+            error={indicationsQuery.error}
+            onRetry={() => void indicationsQuery.refetch()}
+            refreshing={indicationsQuery.isFetching}
+            nowMs={worldTimeMs}
+            onOpen={handleIndication}
+          />
+        )}
+        {tab === 'builder' && (
+          <QuietDealBuilder
+            key={builderRequest.key}
+            request={builderRequest}
+            counterparties={counterparts}
+            counterpartiesLoading={counterpartiesQuery.isLoading}
+            coolingOff={exposure.cooling_off}
+            onDone={handleDone}
+          />
+        )}
+        {tab === 'offers' && (
+          <QuietDealsPanel
+            profileId={profileId}
+            deals={deals}
+            loading={dealsQuery.isLoading}
+            error={dealsQuery.error}
+            onRetry={() => void dealsQuery.refetch()}
+            nowMs={worldTimeMs}
+            onCounter={handleCounterDeal}
+          />
+        )}
+        {tab === 'history' && (
+          <QuietHistoryPanel
+            entries={history}
+            loading={historyQuery.isLoading}
+            error={historyQuery.error}
+            onRetry={() => void historyQuery.refetch()}
+            refreshing={historyQuery.isFetching}
+          />
+        )}
+      </Suspense>
 
       <div className="flex flex-wrap gap-2 text-[10px] text-text3">
         <span className="inline-flex items-center gap-1">

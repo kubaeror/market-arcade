@@ -177,9 +177,9 @@ export function TradePage() {
   ) => {
     if (response.side === 'give') {
       offer.setGive(selection)
-      return
+    } else {
+      offer.setReceive(selection)
     }
-    offer.setReceive(selection)
     offer.setProfileTopup('')
     offer.setAutoCover(false)
   }

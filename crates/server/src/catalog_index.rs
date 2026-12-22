@@ -127,6 +127,7 @@ mod tests {
     use crate::bootstrap::{
         ServerConfig, bootstrap_with_store, default_data_dir, load_catalog_data,
     };
+    use crate::hardening::HardeningConfig;
     use persistence::MemoryWorldStore;
 
     #[test]
@@ -162,6 +163,10 @@ mod tests {
             world_seed: Some(77),
             version: "0.1.0",
             test_helpers: false,
+            allow_memory_store: true,
+            database_connect_attempts: Some(1),
+            tick_persist_interval_ms: None,
+            hardening: HardeningConfig::permissive_for_tests(),
         };
         let state = bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await

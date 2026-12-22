@@ -160,8 +160,8 @@ async fn preview(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let action = request.action.trim().to_ascii_lowercase();
     let payload = match action.as_str() {
         "borrow" => json!(
@@ -233,15 +233,15 @@ async fn borrow(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .borrow_credit(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .borrow_credit(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     broadcast_revision(&state, "credit_borrow").await;
     Ok(Json(json!({
         "revision": revision,
@@ -257,15 +257,15 @@ async fn repay(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .repay_credit(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .repay_credit(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     broadcast_revision(&state, "credit_repay").await;
     Ok(Json(json!({
         "revision": revision,
@@ -281,15 +281,15 @@ async fn collateral_add(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .add_credit_collateral(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .add_credit_collateral(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     broadcast_revision(&state, "credit_collateral_add").await;
     Ok(Json(json!({
         "revision": revision,
@@ -305,15 +305,15 @@ async fn collateral_remove(
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (result, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let result = world
-            .remove_credit_collateral(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (result, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (result, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let result = world
+                .remove_credit_collateral(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(result)
+        })
+        .await?;
     broadcast_revision(&state, "credit_collateral_remove").await;
     Ok(Json(json!({
         "revision": revision,

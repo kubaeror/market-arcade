@@ -25,8 +25,8 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | --- | --- | --- |
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
-| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations. PostgreSQL is optional at runtime: without a reachable `DATABASE_URL` the server uses an in-memory store. `WorldStore` trait (`load`, optimistic `save`, `clear`, `seed`) with `PgWorldStore` and `MemoryWorldStore`. Single row `world_state(id=1, revision, saved_at, state JSONB)`. | `db.rs`, `postgres.rs`, `store.rs`, `migrations/`, `error.rs` |
-| `crates/server` | Thin Axum transport: bootstrap/wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `app.rs`, `state.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
+| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
+| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), SSE broadcaster, static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `config.rs`, `hardening.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
@@ -39,35 +39,111 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    `GameConfig` is embedded in the content bundle.
 2. `persistence::db::connect` acquires a SQLx pool when `DATABASE_URL` is set
    (bounded startup retry: up to 5 attempts with 0.5s→4s exponential backoff
-   and warning logs before falling back);
-   migrations run automatically on `serve` and explicitly via
-   `vault730-server migrate`. A reachable database uses `PgWorldStore`;
-   otherwise the server logs a warning and boots with `MemoryWorldStore`
-   (`/api/health` reports `database: "unavailable"`).
+   and warning logs, then startup fails non-zero with
+   `DatabaseUnavailable` — never a silent memory fallback). Before running
+   migrations or loading/initializing the world, bootstrap acquires the
+   exclusive store writer guard (`WorldStore::acquire_writer_guard`); for
+   PostgreSQL this is a fixed session-level advisory lock on a dedicated
+   pooled connection held until shutdown. If another API server or reset
+   already holds it, startup fails fast with `StoreError::WriterLockHeld` and
+   an actionable message (stop the other writer; never run overlapping API
+   replicas). Migrations then run automatically on `serve` and explicitly via
+   `vault730-server migrate`, aborting startup on error. A reachable database
+   uses `PgWorldStore`; without `DATABASE_URL`, bootstrap refuses to start
+   unless `ALLOW_MEMORY_STORE=1` is set explicitly (local dev/E2E), in which
+   case it uses `MemoryWorldStore` (single-process memory mode has no writer
+   advisory lock: `/api/ready` reports `store: "memory"`,
+   `database: "not_configured"`, `writer_lock: "not_applicable"`).
+   `/api/health` is liveness (always 200 while serving); `/api/ready` is
+   readiness (503 when the DB probe fails, the last snapshot save failed or
+   `writer_lock: "lost"`). Docker/compose healthchecks use `/api/ready`.
 3. Empty store: `engine::world::initialize_new_world(catalog, content, config,
    seed, now_ms)` validates config, snapshots `WorldRules` from config, builds
    the catalog index and contact catalogue, seeds Vault stock, secondary venue
    partners/books, Quiet Desk counterparties/indications and progression/world
    content, then persists revision 1. Seed comes from `WORLD_SEED` or a random
    time/pid-derived `splitmix64` value.
-4. Existing snapshot: `World::from_snapshot_value` decodes JSON (rejecting a
-   newer `schema_version`), hydrates legacy market/progression/world content,
-   verifies the row revision matches the snapshot revision, and runs
-   `recover_after_restart(now)` — clears any persisted active session, finishes
-   deferred catch-up if present, catches up elapsed real time offline at x1
-   through the full tick pipeline and persists the recovered snapshot.
-5. `AppState` holds `Arc<WorldStore>`, parsed catalog/content/config,
-   `Arc<Mutex<World>>`, the SSE hub (`SseHub`: monotonic ids, bounded replay
-   ring configured by `SSE_REPLAY_EVENTS`, bounded broadcast fan-out and legacy
-   raw test channel), optional `PgPool`, allowlisted image names,
-   operator/session secrets, save lock and last-saved revision/fingerprint,
-   the chunked catch-up task slot and a conditional-GET work counter.
+4. Existing snapshot: `World::from_snapshot_value` runs ordered schema
+   migrations (rejecting newer/missing/invalid `schema_version`), decodes JSON
+   and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
+   market/progression/world content per subsystem
+   (`World::hydrate_loaded_snapshot`), checks snapshot metadata drift
+   (legacy snapshots without metadata are accepted and have metadata attached
+   in memory, persisted on the next snapshot write), validates the hydrated
+   catalog index against loaded data, verifies the row revision
+   matches the snapshot revision, and runs `recover_after_restart(now)` — clears
+   any persisted active session, finishes deferred catch-up if present,
+   catches up elapsed real time offline at x1 through the full tick pipeline
+   and persists the recovered snapshot. Fatal catalog/content/snapshot
+   validation errors fail startup with a clear message.
+5. `AppState` holds `Arc<WorldStore>`, optional `Arc<dyn WriterGuard>` (held
+   for PostgreSQL, `None` in memory mode), parsed catalog/content/config with
+   the shared `catalog_index::CatalogIndex`, `Arc<Mutex<World>>`, the SSE hub
+   (`SseHub`: monotonic epoch-qualified ids, bounded replay ring configured by
+   `SSE_REPLAY_EVENTS`, bounded broadcast fan-out and legacy raw test
+   channel), optional `PgPool`, allowlisted image names, operator/session
+   secrets, commit/save lock, last-saved revision/fingerprint, last-persistence-
+   failed flag (readiness), lock-free persistence stats, the coalesced tick
+   persistence control (`TICK_PERSIST_INTERVAL_MS`, default 1500 ms), the
+   chunked catch-up task slot, the runtime hardening limits state and a
+   conditional-GET read-model build counter.
 6. `vault730-server reset --confirm RESET [--seed N] [--data-dir PATH]
    [--demo-profile NAME --difficulty casual|standard|hardcore]` connects to
-   PostgreSQL, runs migrations, initializes a fresh world for the seed (plus
-   optional demo profile), clears the stored snapshot and saves it. The
-   operator HTTP `POST /api/operator/world/reset` remains the in-process path
-   (requires `{"confirm":"RESET"}` and optional `seed`).
+   PostgreSQL, acquires the same exclusive writer guard first (refusing safely
+   while a live API holds it), runs migrations, initializes a fresh world for
+   the seed (plus optional demo profile), clears and saves the stored
+   snapshot, then releases the guard. `vault730-server migrate` only applies
+   SQLx migrations (using SQLx's own migration lock/transaction) and does not
+   require the API writer lock. The operator HTTP
+   `POST /api/operator/world/reset` remains the in-process path (requires
+   `{"confirm":"RESET"}` and optional `seed`).
+
+### Single-writer lock and maintenance guard
+
+- **Invariant:** at most one API writer process per PostgreSQL database. The
+  advisory lock is session-level and scoped to the current database (not to a
+  schema/search_path), using fixed key `VAULT730` (`0x5641554C54373330`, i64
+  `6215342747066774320`). It is taken from a checked-out pool connection that
+  stays owned by the guard, so the pool cannot return/reap the session while
+  the process serves; the pool keeps its other connections for snapshots.
+- **Bootstrap probes:** startup probes the guard before `WorldStore::load`,
+  before both direct bootstrap snapshot saves (recovery and new-world
+  initialization) and again before returning `AppState`, so lock loss during
+  migrations/load/recovery aborts bootstrap without writing or serving.
+- **Health and loss of lock:** a background keepalive (5 s) and `/api/ready`
+  run a `SELECT ... FROM pg_locks` probe on the held connection to confirm
+  connectivity and ownership. The probe itself and the readiness handler bound
+  mutex wait/query time; `/api/ready` runs the DB and writer-lock probes
+  concurrently (worst case ~one 2 s probe budget, well under the 5 s Compose
+  healthcheck timeout). Loss is sticky/fail-closed: any probe failure latches
+  the guard unhealthy until restart (it never flips back healthy): `/api/ready`
+  returns 503 `reason: "writer_lock_lost"` with `writer_lock: "lost"`,
+  mutating commit helpers (`commit_mutation*`, `persist_world`,
+  `replace_world`) active-probe and reject with HTTP 503 `writer_lock_lost`
+  before any store write, and background tick/idle/catch-up workers stop
+  advancing. Reads may still be served (potentially stale) while
+  `/api/health` liveness stays 200. The server does not auto-reacquire
+  (which could race a replacement writer); restart it after confirming no
+  other API writer is running. If the catch-up worker exits unexpectedly while
+  its session is still `catching_up`, readiness fails with
+  `catchup_worker_failed` instead of leaving a wedged session; restart recovers
+  the catch-up.
+- **Shutdown and errors:** graceful SIGINT/SIGTERM drains HTTP, aborts/awaits
+  background workers (including any catch-up worker), attempts the final
+  `persist_world`, then releases the advisory lock and closes the dedicated
+  connection; bootstrap errors and panics drop the guard, whose `Drop` closes
+  the connection (PostgreSQL releases session locks when the session ends).
+  The lock connection is never returned to the pool holding a session lock.
+- **Maintenance reset / migrations:** CLI `reset` takes the same lock before
+  migrations and atomically replaces the stored snapshot (`WorldStore::replace`,
+  no clear-then-save window), releasing the lock on success and on failure;
+  it fails clearly while an API is live and leaves the stored snapshot
+  untouched. `migrate` remains available using SQLx's migration lock. Routing
+  reset remains safe through the running in-process API.
+- **Split deployment:** separate `vault730-db` → `vault730-api` (exactly one
+  writer replica) → `vault730-web` resources use deploy order database healthy
+  → migrations → API (wait for `/api/ready` `writer_lock: "ok"`) → web, with no
+  horizontal API replicas or overlapping old/new writers.
 
 ## Game state, snapshots and bounded history
 
@@ -75,9 +151,151 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 `WorldRules`, profiles, active session and speed, ledger, operator codes,
 contact definitions, bots, market, Vault, tape, inventory, MIB, venues,
 progression, world events, leagues, predictions, credit, office, offline
-reports, catch-up progress and catalog index. Snapshots use serde defaults so
+reports, catch-up progress, bounded idempotency-response cache and catalog
+index. Snapshots use serde defaults so
 newer fields hydrate older snapshots; server bootstrap hydrates legacy market
 anchors and content-derived definitions.
+
+### Snapshot schema versioning and migrations
+
+- **Ownership and version:** `engine::world::snapshot` owns
+  `WORLD_SCHEMA_VERSION` (currently `1`), `SNAPSHOT_MIGRATIONS` (ordered
+  `SnapshotMigrationStep { from, to, name, migrate }` entries, currently
+  empty), `migrate_snapshot` and the optional `World::snapshot_meta`
+  (`SnapshotMetadata`). The persisted `schema_version` field is checked
+  before deserialization.
+- **Migration behavior:** `migrate_snapshot` is deterministic and pure.
+  Current-version snapshots pass through unchanged; older versions apply
+  contiguous `N -> N+1` steps in order (updating `schema_version` after each
+  step); future versions fail with `DomainError::UnsupportedSchema` mapped to
+  `WorldError::Domain`; snapshots with missing, invalid or zero
+  `schema_version` fail with a clear `WorldError::Snapshot` error (the stored
+  format has always included `schema_version` since v1). Malformed payloads
+  fail at decode with a structured snapshot error. `World::from_snapshot_value`
+  also validates lightweight intrinsic invariants (positive tick/locks,
+  ascending speed presets including 1, offline speed 1, heartbeat bounds,
+  required difficulties, unique profile ids, active-session profile/speed
+  consistency).
+- **Metadata and drift:** new snapshots persist `snapshot_meta` with
+  `catalog_version`/`catalog_fingerprint`, `content_version`/`content_fingerprint`
+  and `config_fingerprint` (stable FNV-1a 64-bit hashes over deterministic
+  serialization and the ordered content document list). The field is optional
+  in serde: legacy snapshots without it are accepted, hydrated and have
+  metadata attached in memory by bootstrap. The metadata is persisted with the
+  next snapshot write (mutation/tick, recovery or catch-up checkpoint, or a
+  dirty shutdown save); an idle clean restart remains revision-neutral, does
+  not write, and logs the legacy warning again until such a write occurs. On
+  load, bootstrap computes `snapshot_drift`; metadata mismatch is logged as a
+  warning (not a fatal error) because hydration and catalog/content version
+  sync explicitly support data upgrades, while the hydrated world is still
+  validated against the loaded catalog (index completeness, market seeds,
+  `catalog_version`, `catalog_schema_version`). A mismatch therefore never
+  blocks a valid existing snapshot but is visible in startup logs.
+- **Hydration isolation:** `hydrate_loaded_snapshot` runs the deterministic
+  legacy load order: `hydrate_legacy_market` splits into
+  `hydrate_rules_from_config` → `hydrate_catalog_state` →
+  `hydrate_seeded_venues`, followed by `hydrate_progression` and
+  `hydrate_world_content` (events, firms, predictions, office, campaigns).
+  `hydrate_catalog_state` syncs `catalog_version` and
+  `catalog_schema_version` with the loaded catalog. Every step is idempotent
+  and preserves existing state/revision.
+- **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
+  `v1_current.json` (canonical current-schema world with metadata),
+  `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
+  serde defaults and hydration), `future_v99.json` (future version rejection),
+  `malformed_missing_version.json` and `malformed_v1_truncated.json`.
+  Tests: `crates/engine/tests/snapshot_migrations.rs`,
+  `crates/server/tests/api_snapshot_migrations.rs` and domain parser tests.
+- **Version bump procedure:** additive optional fields with `#[serde(default)]`
+  plus hydration do **not** require a version bump. Bump
+  `WORLD_SCHEMA_VERSION` and add a contiguous `from -> to` step to
+  `SNAPSHOT_MIGRATIONS` when a persisted field is renamed/removed, semantics
+  change in a way hydration cannot express, or a non-optional field is added.
+  Then: (1) update the step and its unit test; (2) capture a golden fixture
+  from the previous version (before bumping) and assert it migrates
+  deterministically to the new current fixture; (3) add/adjust regression
+  tests for old/new/future/malformed cases; (4) update this section,
+  `docs/API.md`/`docs/DEPLOY.md` where behavior is described; (5) keep the
+  rollout/rollback rule in `docs/DEPLOY.md` (older binaries reject newer
+  snapshots; restore the pre-upgrade dump to roll back). Coordinate snapshot
+  field additions with `feat/immersion-events` (F4) and persistence lifecycle
+  changes with P0 atomicity/catch-up work. Any additive field that is
+  serialized in the canonical snapshot changes `v1_current.json`'s roundtrip
+  shape: regenerate the current golden fixture (and add a legacy fixture
+  missing the field if hydration/default behavior matters) even when no
+  schema-version bump is needed.
+
+### Runtime data validation
+
+- `domain::catalog::parse_catalog`/`parse_catalog_value` run
+  `Catalog::validate_runtime`: schema/version, empty-entity checks, unique ids
+  (including containers) and cross-references (base → category/rarity/collection,
+  SKU → base/category/rarity/price, container → base/SKU/key/drop targets),
+  key requirement consistency (required key base/SKU present, keyless
+  containers without key fields), non-positive drop probabilities / invalid
+  StatTrak chances rejected and drop probability sums = 10 000 bps. Full
+  text/image/curated-count validation remains in the importer validators.
+- `domain::content::parse_content` validates all six content envelopes share
+  `schema_version`/`content_version`, config validates, runtime-consumed raw
+  sections exist with the expected shapes (quests/paths/flags/campaign, events
+  arrays/news channels, office themes/slots/guestbook, firms arrays/voices/
+  flows) and quest ids are unique/non-empty.
+- `engine::world::validate_runtime_data` adds cross-checks (config matches
+  content bundle, all difficulties/contacts present, unique non-empty quest
+  ids) before world initialization and bootstrap load.
+- Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
+  `validate` + `validate-content` over `data/` before the runtime image is
+  created; CI already runs both validators and deterministic `gen-content`.
+- Cross-crate schema compatibility:
+  `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
+  pack through importer and runtime models and checks envelope/version
+  alignment, key config anchors, representative contact/quest fields and
+  counts, events/firms/office section counts and engine hydration parser
+  outputs (a high-signal compatibility check, not a full field-by-field
+  diff). `crates/domain/tests/data_files.rs` covers runtime
+  envelope/reference/container rejection and version alignment.
+
+### Profile retirement and retention
+
+`World::retire_profile` runs one deterministic, idempotent cleanup path before
+marking the profile retired and bumping the revision:
+
+| Subsystem | Retirement policy |
+| --- | --- |
+| Market | Cancel all open orders, icebergs and ladders; refund cash/locked units. |
+| Exchange | Cancel every open offer where the profile is either side; Exchange offers hold no escrow (validated at settlement). |
+| Wanted Board | Cancel open ads posted by the profile and refund remaining Vault escrow. |
+| Quiet Desk | Cancel open deals and release private item/cash escrow; remove exposure and daily depth counters. Counterparty books/indications are platform-managed synthetic liquidity. |
+| Lot House | Cancel live profile-owned bundles/auctions, refund their highest bidder and return consigned items; refund the profile's active bids on other live lots, reset those lots' price state and remove its watches. |
+| Predictions | Remove all position rows; open/closed positions are settled at the current CPMM mark from pool cash then reserved house bankroll without price impact or fee. |
+| Credit | Accrue interest, repay from available Vault Balance, release all collateral back to the profile and close the loan; unpaid secured debt becomes bounded House bad debt. No liquidation/notification path targets a retired profile. |
+| Office / social | Remove office state/guestbook authorship, league membership, rival assignments and expire open rival challenges; clear watchlist alerts. Historical journal/ledger/notifications stay under the stable id. |
+| Escrow safety | Any residual Market/Vault escrow balance is refunded with an audit ledger entry; profile escrow ends at zero. |
+
+Retired profiles are retained by default so history and audit context remain
+available. `World::purge_retired_profiles(before_ms, limit)` (operator
+`POST /api/operator/profiles/purge`) removes quiesced retired profiles in
+deterministic oldest-first batches. Each candidate is re-cleaned and skipped
+if any open reference remains; purge removes the profile row and all
+per-profile state (owned inventory, progression, office/guestbook rows, credit
+account, trade journal, offline report, league/rival/Quiet records, profile
+ledger tail, idempotency cache entries and MIB signals) while active/current
+profiles are never touched. Retiring a profile whose active session is in
+deferred catch-up preserves the unprocessed game interval by rebasing the
+real-clock anchor backward before ending the session, so the next session
+processes exactly the remaining deferred ticks (once) plus later elapsed time;
+`catchup_progress` and active-session state are cleared.
+The default retention window is
+`DEFAULT_RETIRED_PROFILE_RETENTION_MS` = 30 days; operator requests may pass
+an explicit `before_ms`/`limit` (max 500) or explicit retired `profile_ids`
+(smoke cleanup). Bounded world histories (Global Tape, per-SKU recent trades
+and other profiles' ledger tail) remain by design. Active prediction markets
+whose self-referential subject (`profile_upper_half`) belonged to a purged
+profile keep their `params.profile_id` reference and resolve `NO` once the
+profile is absent from league tables, matching its post-retirement behavior;
+resolved/voided markets have the subject reference scrubbed. Operator retire
+uses `commit_mutation` and operator purge uses `commit_mutation_if` so failed
+snapshot saves roll back the trial and true no-ops skip persistence.
 
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention
@@ -96,6 +314,84 @@ fingerprint even when the engine revision did not bump.
 Snapshot save/load and tick performance are measured in release mode by
 `crates/server/tests/perf.rs`; see `docs/BALANCE.md` for numbers and budgets.
 
+### Snapshot persistence pipeline, cadence and stats
+
+- **Capture under lock, serialize/off-lock:** `World` clones are shallow for
+  the immutable `Arc<CatalogIndex>` catalog metadata and cover only mutable
+  state. `AppState` clones the world while holding the world mutex just long
+  enough to capture a consistent point-in-time snapshot, then releases the
+  mutex. `serde_json` value conversion, streaming FNV-1a fingerprinting/byte
+  counting and `StoredWorld` construction run on Tokio's blocking pool
+  (`tokio::task::spawn_blocking`) and the store write is awaited without the
+  world mutex. The save/commit lock (`save_lock`) still serializes mutations,
+  idle/catch-up saves and coalesced tick saves so snapshots cannot overlap or
+  overwrite newer revisions; reads only take the world mutex.
+- **Immediate vs coalesced durability:** HTTP mutations
+  (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
+  idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
+  catch-up completion all persist immediately and fail as before. Only
+  background tick-boundary snapshots are coalesced: `tick_once` marks one
+  latest-wins pending flag and a single worker flushes at most once per
+  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms). The worker holds no
+  queued snapshot copy; each flush captures the latest world under lock, so
+  pending memory is O(1) and no saves overlap. A crash can therefore lose at
+  most the tick-only interval window, while commands/session state remain
+  durable immediately. The production worker reads the wall clock **after**
+  acquiring `save_lock` (so lock contention cannot record a stale cadence
+  timestamp); deterministic tests pass an explicit fake timestamp to
+  `flush_tick_persist_if_due`. `start_tick_persist_worker` is guarded against
+  duplicate starts and is terminal after shutdown; background workers are
+  spawned only after the listener binds so bind failure leaves none detached.
+- **Failures and stale saves:** a failed coalesced tick save marks
+  `persistence: "failed"` (readiness 503) and re-arms the pending flag with
+  bounded exponential backoff (the configured cadence for the first retry,
+  then doubling up to 30 s; the first consecutive failure logs at `warn`, later
+  retries at `debug`). Readiness stays failed until a save succeeds; a later
+  successful save clears it and resets the backoff. A coalesced tick save that
+  hits an optimistic `RevisionConflict` is treated as stale (recorded as
+  `save_skipped_stale`, not a failure): it never surfaces to clients,
+  never degrades readiness, advances the last-saved revision to the store's
+  newer revision and re-arms pending so the next cadence writes the latest
+  world with a fresh revision. Mutation conflicts/failures still return `500`
+  and roll back the trial.
+- **Readiness and cancellation ordering:** every readiness marker update
+  (`mark_persistence_ok`/`mark_persistence_failed`) and last-saved bookkeeping
+  write runs while `save_lock` is held, including `replace_world` (no marker
+  update after the lock drops), so concurrent saves/resets cannot invert the
+  marker. After a store write succeeds, revision/fingerprint bookkeeping and
+  readiness are updated before awaiting the world lock for the trial/reset
+  swap; if a handler future is cancelled while waiting for that lock, the next
+  save sees the persisted revision and bumps past it to heal (the in-memory
+  world can lag the store until that next save, a bounded residual accepted
+  for cooperative shutdown).
+- **Shutdown:** SIGINT/SIGTERM stops the ticker/idle tasks, calls
+  `AppState::shutdown_persistence()` to stop the tick persistence worker and
+  await any in-flight coalesced save, then `persist_world()` writes the latest
+  coherent world once (a no-op when the drained save already persisted it).
+  The drain await has no internal timeout and is bounded by store/database
+  timeouts and the compose stop grace period; pending unsaved tick state is
+  left dirty for the final `persist_world`.
+- **Stats and observability:** `state.persistence_metrics()` returns lock-free
+  `save_attempted`/`save_succeeded`/`save_failed`/
+  `save_skipped_unchanged`/`save_skipped_stale` counters,
+  `tick_persist_requests`/`tick_persist_coalesced`/`tick_persist_flushes`,
+  last duration/serialization/store-write ms, serialized bytes and save/world
+  lock wait & hold last/max ms. Coalesced saves log at `debug` and failures at
+  `warn` without per-tick info noise or secrets. Snapshot size bound remains
+  `<32 MB` (enforced by the server snapshot tests).
+- **Integration hooks:** `/api/metrics` (not yet exposed) reads
+  `state.persistence_metrics()` (map `save_succeeded`/`save_failed` to its
+  persistence counters and use `last_save_duration_ms`/serialized bytes) plus
+  `state.event_hub.subscriber_count()`/`connections_total()`/`resyncs_total()`/
+  `replayed_events_total()` (not the legacy raw `state.events` channel) and
+  `state.read_model_builds` (conditional-GET read-model build counter;
+  observability hooks in `AppState::broadcast` and `events` are documented
+  inline);
+  checkpoint helpers and shutdown drain route through the same off-lock
+  preparation/save-lock helpers and call `shutdown_persistence()` alongside
+  the catch-up join; `TICK_PERSIST_INTERVAL_MS` is validated by `config.rs`
+  and passed through both local and Coolify compose files.
+
 ## Command flow (HTTP → engine → snapshot)
 
 1. Axum extracts path/query/JSON (`ApiJson`, 64 KiB body limit) and DTOs;
@@ -109,11 +405,44 @@ Snapshot save/load and tick performance are measured in release mode by
    `join_league`, `advance_ticks`). Engine operations validate before/trial
    mutation so failures leave state untouched; successes return typed views or
    summaries.
-4. The handler calls `AppState::persist_world()` (serialized by `save_lock` and
-   optimistic revision check), updates the last-saved revision/fingerprint and
-   broadcasts a public SSE event (`revision`/`session`/`notification`/`tick` or
-   catch-up events; quiet/private values never broadcast). Mutations return at
-   least `revision` plus their result; lists return `{ items, total, ... }`.
+4. Mutation handlers call `AppState::commit_mutation` (or
+   `commit_mutation_if` when a command can legitimately be a no-op, or
+   `commit_idempotent_mutation` for the five idempotency-key endpoints): under
+   the `save_lock` and world mutex it clones the world into a trial, runs the
+   command on the trial, serializes and saves the snapshot with the optimistic
+   revision check, and only after a successful store write swaps the trial into
+   memory and updates the last-saved revision/fingerprint. A failed save
+   discards the trial and returns `500 internal_error`, leaving the in-memory
+   world identical and flipping `GET /api/ready` to 503 until a later store
+   save succeeds; the returned `revision` is the persisted revision. Every
+   commit/save/replace helper also checks the writer guard before any store
+   write and fails closed with HTTP 503 `writer_lock_lost` (without changing
+   in-memory or stored world) if this process lost the exclusive PostgreSQL
+   writer lock.
+   `commit_mutation_if` skips serialization/save/swap when the closure reports
+   no change, so no-op requests never flush pending volatile clock changes.
+   Read-only/preview/dry-run paths avoid the commit helper entirely: public
+   pedigree reads check activation eligibility under a plain read lock,
+   `inventory/rules/apply` dry-run uses the read-only engine preview, and
+   trade-journal no-ops, missing contact-message marks, no-op notification
+   marks, no-op lot watches and ack-without-report return without saving.
+   Supported idempotent endpoints check the cache on the live world before
+   cloning (replays do not clone or save; only mutating successes are cached)
+   and store the bounded response cache in `World.idempotency` inside the same
+   snapshot (`409 idempotency_key_reused` on a different body). Trial
+   serialization runs after releasing the world mutex on Tokio's blocking
+   pool; the save lock still prevents concurrent mutations/ticks from
+   interleaving with the trial. Background tick-boundary saves are coalesced
+   through the latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
+   1500 ms); idle-session end, catch-up checkpoints/final save and shutdown
+   use immediate `AppState::persist_world()` with the same lock and
+   fingerprint bump path (see *Snapshot persistence pipeline, cadence and
+   stats*). Operator reset uses `WorldStore::replace`, a single atomic
+   unconditional upsert so failed resets leave the old stored snapshot intact.
+   Handlers then broadcast a public SSE event
+   (`revision`/`session`/`notification`/`tick` or catch-up events; quiet/private
+   values never broadcast). Mutations return at least `revision` plus their
+   result; lists return `{ items, total, ... }`.
 5. Read models (`views.rs`, domain view modules in engine) compute derived
    summaries (net worth, balances, summaries, catalog joins) without mutating
    world state. Cleanup Batch A adds public catalog facets/top movers
@@ -178,12 +507,12 @@ Snapshot save/load and tick performance are measured in release mode by
   `current_event_id` (`client_lagged` renews the receiver at the resync
   boundary first so no gap can follow). Keepalive comments never carry ids.
   Keepalive/state ids are in-memory per process; only one API writer runs.
-  `SseHub` exposes merge/observability stats: `subscriber_count()`,
+  `SseHub` exposes observability stats: `subscriber_count()`,
   `connections_total()`, `resyncs_total()`, `replayed_events_total()` plus
   `record_connection()` (called by the handler); the legacy `state.events` raw
   channel is only for existing white-box tests and must not be used for SSE
-  subscriber metrics. See `docs/API.md` for the protocol and merge notes for
-  subscriber caps/metrics.
+  subscriber metrics. See `docs/API.md` for the protocol, subscriber caps and
+  metrics hooks.
 - **Client invalidation:** `LiveEventsProvider` uses
   `LiveInvalidationScheduler`: tick-driven invalidation is throttled to 4 s and
   skips static facets and low-churn roots (profiles, quests, paths, contacts,
@@ -225,13 +554,20 @@ Snapshot save/load and tick performance are measured in release mode by
   available; the idle watchdog does not end a catching-up session.
 - The background clock ticker runs every 250 ms: while a session is active and
   not catching up it advances `world_time_ms` by elapsed real time × speed via
-  `World::advance_online_to`, persists when tick boundaries crossed and emits
-  a throttled `tick` event. The idle watchdog runs every second and ends a
-  session after the configured inactivity window (30 s), returning speed to
-  x1. Speed presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always
-  x1. Catch-up parity with live x1 is covered by server/engine tests.
-- Graceful SIGINT/SIGTERM shutdown aborts background tasks, saves the final
-  snapshot when dirty and drains connections.
+  `World::advance_online_to`, requests a coalesced snapshot when tick
+  boundaries crossed and emits a throttled `tick` event. Coalesced tick saves
+  flush at most every `TICK_PERSIST_INTERVAL_MS` (default 1500 ms) via a
+  single-flight latest-wins worker, so high-speed ticks do not serialize and
+  write the whole snapshot on every tick. Tick mutations take `save_lock` so
+  they cannot race a committed mutation's trial/swap. The idle watchdog runs
+  every second, ends a session after the configured inactivity window (30 s),
+  returns speed to x1 and persists the session change immediately. Speed
+  presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.
+  Catch-up checkpoints remain every 200 ticks. Catch-up parity with live x1 is
+  covered by server/engine tests.
+- Graceful SIGINT/SIGTERM shutdown aborts the ticker/idle tasks, drains the
+  coalesced tick persistence worker (including any in-flight save), saves the
+  final snapshot when dirty once and drains connections.
 
 ## Engine tick pipeline and hook order
 
@@ -399,9 +735,16 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   private top-ups or balances. Operator legacy endpoints exist for aggregate
   audit/cancel only.
 - Deterministic seeded RNG with stream separation per domain; tick hooks are
-  idempotent per tick index; snapshot schema uses serde defaults/hydration.
+  idempotent per tick index; snapshot schema uses ordered version migrations,
+  serde defaults/hydration and startup validation (see "Snapshot schema
+  versioning and migrations" and "Runtime data validation").
 - Static media served only from an allowlist of catalog image filenames plus
-  `placeholder-item.svg`, with path traversal rejection and long cache headers.
+  `placeholder-item.svg`, with path traversal rejection, bounded streaming
+  bodies (≤32 KiB per read, capped to `Content-Length`), quoted `ETag`
+  (length + mtime)/`If-None-Match` 304 validation and `Cache-Control: public,
+  max-age=86400, stale-while-revalidate=604800` (filenames are not
+  content-hashed, so no `immutable`; symlink containment is an accepted
+  residual for baked read-only data).
 
 ## Testing, tooling and operations
 
@@ -414,10 +757,18 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   (`api_journey_core.rs`, `api_journey_inventory_items.rs`,
   `api_journey_venues.rs`, `api_journey_progression_world.rs`,
   `api_journey_special.rs`) exercise the complete flow from
-  bootstrap/profile/session through every system to operator retire/reset,
+  bootstrap/profile/session through every system to operator retire/purge/reset,
   structured 401/403/409 errors, Quiet privacy and non-negative balances.
   `api_docs_inventory.rs` enforces that every registered route has
   method/path/auth documentation in `docs/API.md`.
+- PostgreSQL integration tests are opt-in via `TEST_DATABASE_URL` and must run
+  sequentially against a given database because they contend on the fixed
+  database-scoped writer advisory key:
+  `cargo test -p persistence --test postgres_store -- --ignored --test-threads=1`
+  then `cargo test -p server --test postgres_single_writer -- --ignored --test-threads=1`.
+  Never run those ignored binaries concurrently against the same database; each
+  binary serializes its own lock tests, and parallel CI jobs should use
+  isolated databases.
 - Frontend verification (Tasks 13–17): `web` typecheck, oxlint, Vitest
   component/unit tests and a production Vite build; Playwright Chromium E2E
   suite (`web/e2e/01-profiles` … `06-a11y-responsive`) runs serially against a
@@ -443,12 +794,15 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   Release commands for perf/harness are documented in `README.md` and
   `docs/BALANCE.md`.
 - Deployment topology: `compose.yaml` is the local-dev stack — `api` (Rust
-  multi-stage, non-root, `/data` read-only mount, healthcheck `/api/health`) +
+  multi-stage, non-root, `/data` read-only mount, healthcheck `/api/ready`) +
   `db` (built from `db/Dockerfile` on `postgres:18-alpine` with rebuilt
   `gosu` and upgraded Alpine packages, persisted `pgdata`, loopback-only host
   port for local dev) + `web` (Caddy serving SPA and proxying `/api/*`,
-  `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and cache
-  headers; web published on localhost:8080). `compose.coolify.yaml` is the
+  `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and
+  cache headers; API media `ETag`/`Cache-Control` are forwarded by
+  `reverse_proxy` (Caddy `encode`/edge-cache alignment is a documented edge
+  policy follow-up; see `docs/DEPLOY.md`);
+  web published on localhost:8080). `compose.coolify.yaml` is the
   production Coolify resource: only `web` is routed by Traefik on
   `market.local` via explicit labels on the external `coolify` network; `api`
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
@@ -457,6 +811,10 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   own the world/ticker/SSE hub (single writer; SSE ids and replay are
   process-local). Caddy proxies `/api/events` with `flush_interval -1` and must
   not buffer SSE or cache `/api/*`; ETag/304 revalidation and `Cache-Control`
-  headers are produced by the API. See [`docs/DEPLOY.md`](DEPLOY.md)
-  for the runbook, backups/restore, reset, upgrades/rollback and
-  `scripts/post-deploy-smoke.sh`.
+  headers are produced by the API. The split Coolify topology
+  (`vault730-db`, `vault730-api` with one API writer replica/private alias
+  `api`, and `vault730-web`) uses separate resources; the single-writer
+  advisory lock is mandatory for both topologies and horizontal API replicas
+  are not supported in v1. See
+  [`docs/DEPLOY.md`](DEPLOY.md) for the runbook, backups/restore, reset,
+  upgrades/rollback and `scripts/post-deploy-smoke.sh`.

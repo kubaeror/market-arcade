@@ -20,8 +20,10 @@ Predictions, Credit, Office, Newsroom/Tape/Gazette,
 Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control
 Room, Offline Report) are in place with Vitest and Playwright end-to-end
 coverage. Production Compose for Coolify/Traefik, deployment/backup/restore
-runbook and a post-deploy smoke script are included (`compose.coolify.yaml`,
-[`docs/DEPLOY.md`](docs/DEPLOY.md), `scripts/post-deploy-smoke.sh`); the
+runbook, backup/restore tooling and a post-deploy smoke script are included
+(`compose.coolify.yaml`, [`docs/DEPLOY.md`](docs/DEPLOY.md),
+[`docs/BACKUP.md`](docs/BACKUP.md), `scripts/post-deploy-smoke.sh`,
+`scripts/backup-db.sh`, `scripts/restore-db.sh`); the
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
@@ -54,8 +56,12 @@ controller performs the external GitHub push and Coolify deployment at
   `vault_session` cookie sessions with single active session and idle watchdog,
   deferred chunked catch-up, operator Bearer endpoints under `/api/operator/*`,
   read-only allowlisted `/images/*` media, structured error envelopes,
-  PostgreSQL JSONB snapshot store (or in-memory store when no DB), CLI admin
-  helpers (`serve`, `migrate`, `reset`), `/api/health` + `/api/bootstrap` data
+  fail-closed PostgreSQL JSONB snapshot store (explicit
+  `ALLOW_MEMORY_STORE=1` dev/E2E in-memory mode only; unreachable configured DB
+  aborts startup; single API writer enforced by a PostgreSQL session advisory
+  lock on a held connection, with guarded CLI `reset`), CLI admin helpers
+  (`serve`, `migrate`, `reset`), `/api/health` liveness + `/api/ready`
+  readiness (including writer-lock health) and `/api/bootstrap` data
   version/count reporting, and non-production `/api/test/*` helpers gated by
   `TEST_HELPERS=1`.
 - Frontend (`web/`): React 19 + TypeScript + Vite + Tailwind v4 storefront and
@@ -66,13 +72,19 @@ controller performs the external GitHub push and Coolify deployment at
   horizontal-overflow checks.
 - Tooling: `importer validate`, `validate-content`, deterministic `gen-content`,
   catalog importer, and the headless balance harness (`harness`, `--long`).
-- Documentation: [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
+- Documentation: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (devcontainer,
+  one-command local stack/seeding, local dev secrets/cookies, test commands,
+  reset/teardown, troubleshooting), [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
   Traefik/domain labels, env secrets, backups/restore, reset, upgrade/rollback,
-  security, smoke usage), [`docs/API.md`](docs/API.md) (every route, auth,
+  security, smoke usage), [`docs/BACKUP.md`](docs/BACKUP.md) (backup/restore
+  scripts, retention, offsite hook, restore drills), [`docs/API.md`](docs/API.md) (every route, auth,
   error index, SSE reference, test helpers, idempotency/atomicity),
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
-  [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md).
+  [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md),
+  [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (dependency/container/action
+  baseline, updates and major-migration plan), [`docs/TESTING.md`](docs/TESTING.md)
+  (CI/nightly gates, web coverage baseline, bundle-size budget).
 - Production assets: `compose.coolify.yaml` (web-only Traefik exposure,
   private api/db, required secrets, `TEST_HELPERS=0`, healthchecks, log
   rotation, resource limits, `pgdata` volume + read-only catalog mount) and
@@ -106,12 +118,42 @@ controller performs the external GitHub push and Coolify deployment at
 
 ## Prerequisites
 
-- Rust stable (1.98+, edition 2024)
+- Rust stable (1.98+, edition 2024); CI and the devcontainer pin 1.98.1
+  (`Dockerfile` uses `rust:1.98-slim`)
 - Node 26 + npm 11 (for `web/`)
 - Docker (Compose v2) for the container stack; optional for pure Rust/web dev
   except `make dev-db`
+- `curl` and `jq` for the local dev lifecycle scripts; optional `gh`,
+  Postgres client and Playwright Chromium (E2E)
+
+Open in the bundled `.devcontainer/` (see
+[`.devcontainer/README.md`](.devcontainer/README.md)) for a ready Ubuntu 24.04
+environment with Rust 1.98.1, Node 26, Docker-in-Docker and the CLI tools.
 
 ## Local development
+
+Full quickstart, URLs, local dev secrets/operator-key/cookie handling,
+test/long-run commands and troubleshooting:
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
+One-command full local stack (compose `db` + `api` + `web`, waits for health,
+seeds a disposable `Demo Trader` profile via the public API):
+
+```sh
+make dev-up     # docker compose up -d --build; bounded readiness wait + seed
+make dev-logs   # follow logs
+make dev-down   # stop, preserving the local pgdata volume
+make dev-reset  # prompt (or require CONFIRM_RESET=1), then delete ONLY local
+                # vault730_pgdata and restart fresh
+make dev-seed   # re-run demo seed (idempotent)
+```
+
+Web is on <http://localhost:8080>. `--no-seed` and `--no-web` are `dev-up`
+flags: pass them via `make dev-up DEV_UP_ARGS="--no-seed"` (or `"--no-web"`)
+or run `scripts/dev-up.sh` directly. See `scripts/dev-up.sh --help` /
+`scripts/dev-down.sh --help` for details.
+
+Alternatively run the pieces on the host:
 
 ```sh
 # 1. Postgres only, published on loopback 127.0.0.1:5432 for step 2
@@ -125,7 +167,9 @@ make dev-api
 make dev-web
 ```
 
-Full container stack (builds images, web published on <http://localhost:8080>):
+(`make dev-api` and compose `web` both use host port 8080; run one at a time.)
+
+Full container stack without the seed:
 
 ```sh
 make up        # docker compose up -d --build
@@ -150,6 +194,7 @@ cargo run -p server -- migrate [--database-url postgres://...]
 
 # Clear the stored snapshot and initialize a fresh world (PostgreSQL target).
 # Requires --confirm RESET; optional deterministic seed and demo profile.
+# Refuses safely while a live API server holds the writer lock.
 cargo run -p server -- reset --confirm RESET --seed 730 --data-dir data \
   [--demo-profile "Demo Trader" --difficulty standard]
 ```
@@ -175,12 +220,13 @@ examples are in `docs/API.md`.
 ## Verification and data tooling
 
 ```sh
-# Fast CI parity (excludes Playwright E2E): lint + test + content determinism +
-# both compose configs
+# Fast CI parity (excludes E2E): lint + test + content determinism +
+# both compose configs (Playwright E2E stays in make e2e)
 make check
 
 # Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
-# (content determinism and E2E are separate: make gen-content-check / make e2e)
+# (excludes fmt/clippy lint, content determinism, E2E, long harness/perf; see
+# DEVELOPMENT.md: make lint / make gen-content-check / make e2e / make harness-long / make perf)
 make test
 
 # Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)
@@ -201,6 +247,10 @@ cargo run -p importer -- harness --data-dir data [--long] [--days N]
 
 # Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
 make perf
+
+# Frontend coverage baseline and bundle-size budget (see docs/TESTING.md)
+npm --prefix web run test:coverage
+npm --prefix web run build && npm --prefix web run bundle:check   # or: make bundle-check
 
 # Frontend E2E (Playwright Chromium against an isolated in-memory API with TEST_HELPERS=1)
 cd web && npx playwright install chromium   # first run only
@@ -223,9 +273,17 @@ Task 12 integration evidence lives in `crates/server/tests`:
 (promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
 prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
 tests, `validate`, `validate-content`, `gen-content` determinism diff, the
-short harness, web typecheck/Vitest/lint/build, Playwright E2E (Chromium, axe
-+ responsive) and `docker compose config -q` for both local and production
-compose files.
+short harness, web typecheck/Vitest/coverage/lint/build/bundle budget,
+Playwright E2E (Chromium, axe + responsive) and `docker compose config -q`
+for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
+and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
+`ghcr.io/<owner>/<repo>-{api,web,db}` on `main`, `v*` tags and
+`workflow_dispatch`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for
+image tags, Coolify consumption notes and the dependency/migration baseline.
+A daily `Nightly` workflow runs the ignored PostgreSQL/release perf/30-day
+catch-up tests and the long balance harness, uploading logs as artifacts; see
+[`docs/TESTING.md`](docs/TESTING.md) for the nightly workflow, web coverage
+thresholds (enforced in PR CI) and the bundle-size budget.
 
 ```sh
 # Validate both compose manifests (production compose requires env vars to be
@@ -248,9 +306,11 @@ production values (secrets) live in Coolify, never in git.
 | `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
 | `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
 | `TEST_HELPERS`   | api     | Non-production: exactly `1` registers `/api/test/*` helpers (default disabled) |
+| `ALLOW_MEMORY_STORE` | api | Explicit local-dev/E2E opt-in (`1`) for the ephemeral in-memory store when `DATABASE_URL` is unset; startup refuses to boot otherwise |
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |
+| `TICK_PERSIST_INTERVAL_MS` | api | Coalesced tick snapshot cadence in ms (default `1500`; positive integer, invalid/0 fails startup). Mutations/session/catch-up checkpoints and shutdown stay immediately durable |
 | `COOLIFY_NETWORK` | prod compose | External Traefik Docker network name (default `coolify`); domain routing is Coolify-managed via `docker_compose_domains` for service `web` (`http://market.local`) |
 
 Production-only keys (`POSTGRES_PASSWORD`, required `DATABASE_URL`,
@@ -269,14 +329,15 @@ crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CL
 crates/importer      Catalog/content CLI: import-catalog, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON
-docs/                API.md, ARCHITECTURE.md, BALANCE.md, CATALOG.md, CONTENT.md, DEPLOY.md
+docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, TESTING.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
-scripts/             post-deploy-smoke.sh (health/bootstrap/catalog/image/profile/code/trade smoke)
+scripts/             post-deploy-smoke.sh, backup-db.sh, restore-db.sh, tests/test-backup-restore.sh, dev-up/dev-down/dev-seed (local lifecycle)
+.devcontainer/       Ubuntu 24.04 devcontainer (Rust 1.98.1, Node 26, Docker-in-Docker)
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
-.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files)
+.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files) + Nightly (Postgres ignored/release perf + long harness) + Container Images (api/web/db builds on PRs, GHCR push on main/tags)
 ```
 
 ## Deployment

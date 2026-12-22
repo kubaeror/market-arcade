@@ -33,7 +33,8 @@ pub fn seed_initial_vault(
         return Ok(());
     }
     if world.catalog.skus.is_empty() {
-        world.catalog = crate::catalog_index::CatalogIndex::from_catalog(catalog);
+        world.catalog =
+            std::sync::Arc::new(crate::catalog_index::CatalogIndex::from_catalog(catalog));
     }
     let house = &world.rules.vault.house;
     let target = house.reserve_target_cents.max(0);

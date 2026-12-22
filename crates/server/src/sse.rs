@@ -11,31 +11,29 @@
 //! revision/status so the client invalidates all cached data instead of
 //! silently missing updates.
 //!
-//! Merge hooks (see also the worktree report):
-//! - Observability (#10): call `state.observability.metrics().record_sse_connection()`
-//!   in [`events`] and keep `record_broadcast()` in `AppState::broadcast`;
-//!   `/api/metrics` must read [`SseHub::subscriber_count`] rather than the
-//!   legacy raw `state.events.receiver_count()`.
-//! - Hardening (#16): acquire the `SsePermit` at the start of [`events`] and
-//!   wrap the returned stream in a guard so the permit drops on disconnect;
-//!   the cap and replay ring are independent knobs.
-//! - Persistence (#17): preserve the `event_hub` and bootstrap wiring when
-//!   touching `AppState`/persistence stats; `connections_total`,
-//!   `resyncs_total` and `replayed_events_total` are available here for metrics.
+//! Observability hooks (metrics endpoint not yet exposed): the hub tracks
+//! `connections_total`, `resyncs_total`, `replayed_events_total` and
+//! `subscriber_count`, and broadcasts will also hook into world metrics once
+//! that endpoint is available. Hardening subscriber permits are held for the
+//! stream lifetime, so the subscriber cap and replay ring are independent knobs.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+use crate::error::ApiError;
+use crate::hardening::SsePermit;
 use crate::state::AppState;
 use crate::views::{session_info, value_or_null};
 
@@ -487,17 +485,41 @@ fn live_stream(
     })
 }
 
+/// Holds the subscriber permit for as long as the response stream lives
+/// (including disconnect/drop).
+struct GuardedStream<S> {
+    inner: Pin<Box<S>>,
+    _permit: SsePermit,
+}
+
+impl<S: Stream> Stream for GuardedStream<S> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.get_mut().inner.as_mut().poll_next(cx)
+    }
+}
+
 /// SSE endpoint: initial `revision` snapshot (or `Last-Event-ID` replay /
 /// `resync_required`) followed by live broadcast events with epoch-qualified
-/// monotonic ids.
+/// monotonic ids. Concurrent subscribers are capped (`SSE_MAX_SUBSCRIBERS`,
+/// default 64); excess connections are rejected with `503 sse_unavailable`
+/// JSON before the stream starts.
 ///
-/// Merge hooks: observability records a connection here; hardening acquires
-/// its `SsePermit` here (and wraps the stream guard); metrics uses
-/// [`SseHub::subscriber_count`] instead of the legacy raw channel.
+/// # Errors
+///
+/// Returns `503 sse_unavailable` when the subscriber cap is reached.
 pub async fn events(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let Some(permit) = state.hardening.try_acquire_sse() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sse_unavailable",
+            "Maximum concurrent event subscribers reached",
+        ));
+    };
     state.event_hub.record_connection();
     let (last_event_id, malformed) = match parse_last_event_id(&headers) {
         ParsedLastEventId::Absent => (None, false),
@@ -549,11 +571,15 @@ pub async fn events(
     };
     let initial = stream::iter(initial_events.into_iter().map(Ok::<Event, Infallible>));
     let live = live_stream(state, receiver, start_after_seq);
-    Sse::new(initial.chain(live)).keep_alive(
+    let guarded = GuardedStream {
+        inner: Box::pin(initial.chain(live)),
+        _permit: permit,
+    };
+    Ok(Sse::new(guarded).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
             .text("keepalive"),
-    )
+    ))
 }
 
 fn parse_replay_events(raw: Option<&str>) -> usize {

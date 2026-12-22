@@ -135,34 +135,26 @@ async fn mark_read(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (channel, rumor, revision, world_time_ms, owner) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let article = world
-            .world_events
-            .articles
-            .iter()
-            .find(|article| article.id == id)
-            .cloned()
-            .ok_or_else(|| {
-                ApiError::new(
-                    axum::http::StatusCode::NOT_FOUND,
-                    "news_not_found",
-                    "News article not found",
-                )
-            })?;
-        world.record_article_read(&owner, &article.channel, article.is_rumor);
-        let revision = world.revision;
-        let world_time_ms = world.world_time_ms;
-        (
-            article.channel,
-            article.is_rumor,
-            revision,
-            world_time_ms,
-            owner,
-        )
-    };
-    state.persist_world().await?;
+    let ((owner, channel, rumor), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let article = world
+                .world_events
+                .articles
+                .iter()
+                .find(|article| article.id == id)
+                .cloned()
+                .ok_or_else(|| {
+                    ApiError::new(
+                        axum::http::StatusCode::NOT_FOUND,
+                        "news_not_found",
+                        "News article not found",
+                    )
+                })?;
+            world.record_article_read(&owner, &article.channel, article.is_rumor);
+            Ok((owner, article.channel, article.is_rumor))
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "article_read");

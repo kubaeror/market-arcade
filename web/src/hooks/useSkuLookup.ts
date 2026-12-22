@@ -3,6 +3,7 @@ import { useQueries } from '@tanstack/react-query'
 
 import { marketApi } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
+import { QUERY_STALE_MS } from '../api/queryConfig'
 import type { MarketItemSummary } from '../api/types'
 
 /** Maximum unique SKUs accepted by one `/api/catalog/lookup` request. */
@@ -28,7 +29,7 @@ export function useSkuLookup(skus: string[]): Map<string, MarketItemSummary> {
     queries: chunks.map((chunk) => ({
       queryKey: queryKeys.market.lookup(chunk),
       queryFn: () => marketApi.lookup(chunk),
-      staleTime: 30_000,
+      staleTime: QUERY_STALE_MS.reference,
     })),
   })
   return useMemo(() => {

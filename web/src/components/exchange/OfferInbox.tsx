@@ -26,15 +26,17 @@ type ConfirmState =
   | { kind: 'cancel'; offer: ExchangeOffer }
   | null
 
+export interface OfferInboxProps {
+  profileId: string
+  onCounter: (offer: ExchangeOffer) => void
+  initialBox?: BoxFilter
+}
+
 export function OfferInbox({
   profileId,
   onCounter,
   initialBox = 'incoming',
-}: {
-  profileId: string
-  onCounter: (offer: ExchangeOffer) => void
-  initialBox?: BoxFilter
-}) {
+}: OfferInboxProps) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const worldTimeMs = useWorldNow()

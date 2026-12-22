@@ -1,8 +1,7 @@
 # VAULT730 API
 
-Conventions shared by every endpoint; Task 4 established the bootstrap,
-session, world, code, operator, SSE and media contracts. Later tasks extend
-this file with their own route sections.
+Conventions shared by every endpoint; the core bootstrap, session, world,
+code, operator, SSE and media contracts anchor the route sections below.
 
 ## Conventions
 
@@ -47,7 +46,25 @@ this file with their own route sections.
   read-only: it never mutates or persists world state, and expired campaigns,
   promos or booms disappear from the projected responses as soon as their
   `ends_at_ms` passes.
-- Mutations return at least `revision` plus their result.
+- Mutations return at least `revision` plus their result. The returned
+  `revision` is the revision actually persisted by the atomic commit/persist
+  step (see **Idempotency, atomicity and optimistic concurrency**).
+- **Idempotency keys (opt-in):** creating mutations on `POST /api/market/orders`,
+  `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem` and
+  `POST /api/vault/checkout` accept an optional `X-Idempotency-Key: <1..=128
+  visible ASCII characters (no spaces)>` header (leading/trailing whitespace is
+  trimmed; internal whitespace is rejected). Retrying the same request body
+  with the same key/profile/route replays the original HTTP status and JSON
+  body (including its original `revision`) without applying the command again;
+  the cache is persisted atomically with the world snapshot and bounded to 256
+  entries. Reusing a key with a different body returns
+  `409 idempotency_key_reused`; an invalid header returns `400 invalid_request`.
+  Request bodies are hashed verbatim after JSON decoding, so cosmetic variants
+  such as voucher-code case/whitespace differences count as a different body
+  (send the same normalized payload on retry). Only mutating successes are
+  cached (all five wired endpoints mutate on success); a hypothetical no-op
+  success is returned without cache insertion. Requests without the header
+  keep the domain-guard retry behavior below.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -104,17 +121,96 @@ that work while `200` bodies remain byte-identical to unconditional GETs.
 - **Session cookie:** `vault_session` is an HMAC-SHA256 signed, HttpOnly,
   `SameSite=Lax`, `Path=/` cookie carrying `{ profile_id, session_id,
   issued_at_ms }` (opaque base64url value). It is set by `POST
-  /api/session/select` and cleared by `POST /api/session/leave`. `Secure` is
-  added when the request arrives through HTTPS (`X-Forwarded-Proto: https`).
-  It only grants access while it matches the single active session; a missing
-  or tampered cookie returns `401 unauthorized`, a stale-but-valid cookie
-  returns `409 session_mismatch` or `409 no_active_session`.
+  /api/session/select` and cleared by `POST /api/session/leave`. `Max-Age` is
+  explicit and configurable via `SESSION_MAX_AGE_HOURS` (default 168h / 7
+  days, so `Max-Age=604800`). The server rejects cookies whose `issued_at_ms`
+  is older than that lifetime or implausibly future-dated (>60s clock skew)
+  with `401 unauthorized`; `POST /api/session/heartbeat` rolls the cookie
+  forward once it is at least half its lifetime old while the session is
+  active. `Secure` is added when the request arrived through HTTPS according
+  to `X-Forwarded-Proto` **only when `TRUST_PROXY_HEADERS=1`** (default,
+  compatible with the Traefik -> Caddy -> API chain when Caddy's
+  `CADDY_TRUSTED_PROXIES` lists the exact Traefik IP/CIDR; the checked-in
+  default is loopback-only so direct private/LAN peers cannot spoof headers).
+  With `TRUST_PROXY_HEADERS=0` the header is ignored and only the actual
+  request URI scheme counts (plain HTTP in the API container => no `Secure`).
+  The cookie only grants access while it matches the single active session; a
+  missing/tampered/expired cookie returns `401 unauthorized`, a stale-but-valid
+  cookie returns `409 session_mismatch` or `409 no_active_session`.
 - **Operator bearer:** `/api/operator/*` requires `Authorization: Bearer
   <OPERATOR_KEY>`, compared in constant time (SHA-256 digests). Missing or
   malformed Authorization returns `401 unauthorized`; a wrong token returns
-  `403 forbidden`. Operator mutations are logged with `tracing::info!` (never
+  `403 forbidden`. Failed operator-auth attempts are throttled per client and
+  globally (`OPERATOR_AUTH_MAX_FAILURES` default 10 per client,
+  `OPERATOR_AUTH_GLOBAL_MAX_FAILURES` default 50, `OPERATOR_AUTH_WINDOW_SECS`
+  default 300); excess attempts return `429 rate_limited` with `Retry-After`.
+  A valid key is never blocked by the failure budget and resets that client's
+  failure count. Failures log an audit warning with client key, reason
+  (`missing_bearer`, `malformed_bearer` or `invalid_key`) and retry metadata
+  only — never the operator key, Authorization header or JWT/bearer value.
+  Repeated denied attempts after a client/global budget is already throttled
+  log at `debug` (only the first transition warns) to avoid log amplification. Operator mutations are logged with `tracing::info!` (never
   logging the key). `OPERATOR_KEY` and `SESSION_SECRET` are required env vars
-  at process startup.
+  at process startup (minimum 16/32 bytes, at least 6 distinct byte values;
+  validated by the server; see `docs/DEPLOY.md`).
+
+### Abuse protection, timeouts and limits
+
+Runtime hardening is configured by environment variables (defaults in
+parentheses; all validated at startup by the server):
+
+- **Request timeout (exact policy):** the API timeout (`REQUEST_TIMEOUT_SECS`,
+  30, returning `504 request_timeout`) applies to read-only `GET`/`HEAD`
+  endpoints **except**:
+  - `/api/events` (SSE long-lived stream), and
+  - `GET /api/items/{instance_id}/pedigree` (public lazy provenance
+    activation performs an atomic commit/persist on first eligible read).
+  All mutating methods (`POST`/`PUT`/`PATCH`/`DELETE`, including operator
+  reset) and those two lazy/long-lived GET exceptions bypass the timeout
+  because dropping a handler mid-commit/save could break the atomic snapshot
+  persistence contract. Mutations and pedigree activation are bounded
+  by database/store/client timeouts; the API timeout does not bound slow
+  request-body reads on mutations when the API is reached directly (Caddy's
+  edge `read_body 30s` and the private internal network bound this in
+  production). The SSE/lazy-GET exemptions match the full nested `/api/...`
+  path via `OriginalUri` even when middleware sees the stripped path.
+- **Request body size:** JSON bodies are capped at 64 KiB (`413
+  payload_too_large`); Caddy adds a coarser 1 MiB edge `request_body` limit.
+- **Request rate limits:** `POST`/`PUT`/`PATCH`/`DELETE` requests are limited
+  per client to `RATE_LIMIT_MUTATIONS_PER_MINUTE` (120) per 60s fixed window;
+  `GET`/`HEAD` requests (including one count per `/api/events` connection) use
+  a separate generous budget `RATE_LIMIT_READS_PER_MINUTE` (1200) per 60s
+  window to bound expensive public read loops. Excess returns `429
+  rate_limited` with `Retry-After`; `OPTIONS` is not counted. Client identity
+  is the rightmost `X-Forwarded-For` value when it parses as an IP and
+  `TRUST_PROXY_HEADERS=1` (the Caddyfile trusts only explicit
+  `CADDY_TRUSTED_PROXIES` — loopback by default — with
+  `trusted_proxies_strict`, and overwrites XFF with the resolved `{client_ip}`;
+  configure the exact Traefik IP/CIDR for the production chain so a
+  client-supplied leftmost spoofed value cannot survive while direct private
+  peers stay untrusted; an invalid/absent header falls back to the real TCP
+  peer). With `TRUST_PROXY_HEADERS=0` the real TCP peer address from
+  `ConnectInfo<SocketAddr>` is always used.
+- **Operator-auth failure budget:** see the Authentication section
+  (`429 rate_limited` + `Retry-After`).
+- **SSE subscriber cap:** `SSE_MAX_SUBSCRIBERS` (64) concurrent
+  `/api/events` streams; excess connections return `503 sse_unavailable` JSON
+  before the stream starts. Permits are RAII and released on disconnect/drop.
+- **Trusted proxy headers:** `TRUST_PROXY_HEADERS=1|0` (default `1`). When 1,
+  the API trusts `X-Forwarded-Proto` and the authoritative rightmost
+  `X-Forwarded-For` value supplied by the edge proxy; the proxy must strip or
+  overwrite client-supplied values. Caddy only trusts explicitly listed
+  `CADDY_TRUSTED_PROXIES` (loopback default; set exact Traefik IP/CIDR(s) for
+  the production chain; never broad private ranges). When 0, forwarded headers
+  are ignored and the real TCP connection peer (`ConnectInfo`) and actual
+  request URI scheme are used.
+- All limiters are bounded in-memory (max 4096 tracked clients per limiter)
+  and per-process, matching the single API writer deployment (horizontal API
+  replicas would need shared/edge limiting); Caddy edge timeouts/size limits
+  and private LAN/VPN restriction remain defense-in-depth (see
+  `docs/DEPLOY.md`). The Control Room frontend keeps the operator key in React
+  memory by default with an explicit per-tab `sessionStorage` remember opt-in
+  (never `localStorage`/URLs).
 
 #### Session lifecycle and auth/session flow
 
@@ -141,31 +237,87 @@ that work while `200` bodies remain byte-identical to unconditional GETs.
    now, sets speed x1 and clears the cookie. A stale cookie then yields `409
    no_active_session` (or `409 session_mismatch` for a different live session).
 5. Operator `POST /api/operator/profiles/{id}/retire` soft-deletes a profile,
-   ends its session if active, cancels escrow/orders, keeps history under the
-   stable id and frees the display name. `POST /api/operator/world/reset`
-   requires `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
+   ends its session if active, cancels/refunds open Market, Exchange, Wanted,
+   Quiet, Lot House, credit and prediction state, keeps bounded history under
+   the stable id and frees the display name. `POST /api/operator/profiles/purge`
+   removes quiesced retired profiles older than the retention cutoff (default
+   30 days) in bounded batches. `POST /api/operator/world/reset` requires
+   `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
 6. Restart recovery: startup loads the persisted snapshot, clears any
    persisted active session, advances elapsed real time offline at x1 (exact
    catch-up pipeline) and saves the recovered snapshot.
 
 ### Idempotency, atomicity and optimistic concurrency
 
-- **Mutation persistence:** engine operations apply to a cloned/trial state or
-  validate before mutating so failed commands leave balances, inventory,
-  escrow, orders and tape unchanged; HTTP handlers persist the snapshot after
-  each successful mutation and return the new `revision`. Tick-boundary
-  persistence and shutdown recovery are serialized by a save lock; the
-  PostgreSQL snapshot store enforces `stored_revision < new_revision`
-  (optimistic concurrency) and rejects stale writes.
-- **No client-supplied idempotency keys:** duplicate HTTP retries of a
-  creating mutation (order, offer, ad, quest reward, code redemption) are
-  distinct commands unless the domain explicitly guards them. Domain guards
-  are: code redemption per-profile/limit/revoked checks, quest claim/choice
-  once per cycle, armory credits/pass slots and redemption limits, challenge
-  claim once, retire once, league join once, certification once per instance,
-  and collection endpoints that require an existing pending/open state
-  (`offer_not_pending`, `quiet_deal_not_pending`, `order_not_open`,
-  `wanted_ad_closed`, `lot_not_open`).
+- **Atomic mutation persistence:** HTTP mutation handlers call
+  `AppState::commit_mutation` / `commit_mutation_if` (or
+  `commit_idempotent_mutation`), which holds the commit/save lock, clones the
+  world into a trial under the world mutex, releases the world mutex, applies
+  the engine operation, serializes the snapshot off the lock and async
+  executor (Tokio blocking pool), writes it to the store, and only then swaps
+  the trial into the in-memory world. Operator profile retire uses
+  `commit_mutation`; operator profile purge uses `commit_mutation_if` so a
+  true no-op (no purge and no cleanup revision change) skips serialization
+  while any cleanup/purge mutation persists atomically, and a failed save
+  rolls the purge back. If snapshot serialization or `WorldStore::save` fails,
+  the trial is discarded: balances, inventory, escrow, orders, profiles,
+  votes/tape, revision and tick state remain identical to the pre-request
+  snapshot, the response is the structured `500 internal_error`, and
+  `GET /api/ready` reports `503` with `persistence: "failed"` until a later
+  store save succeeds. Read-only, preview, dry-run and no-op paths never take
+  the clone/persist/swap path: `GET /api/items/{instance_id}/pedigree` serves
+  already-activated instances under a plain read lock (only the one-time lazy
+  activation commits), `POST /api/inventory/rules/apply` with `dry_run: true`
+  uses the read-only engine preview, and no-op trade-journal updates/deletes,
+  missing-message read marks, already-read notification marks, no-op lot
+  watch toggles and ack-without-offline-report return without saving or
+  flushing pending volatile clock/heartbeat changes. Tick-boundary saves are
+  coalesced: a single-flight latest-wins worker flushes at most once per
+  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms), so the tick save rate is
+  bounded and pending memory is O(1); mutations, idle-session end, catch-up
+  checkpoints (every 200 ticks), catch-up completion, operator reset and
+  shutdown still persist immediately. A failed coalesced tick save marks
+  `persistence: "failed"` in `/api/ready` and retries with bounded exponential
+  backoff (base cadence doubling up to 30 s; repeated failures log at debug
+  after the first warning); readiness stays failed until a save succeeds. A
+  coalesced save that loses an optimistic revision race is dropped as stale
+  and retried with the latest world without surfacing an error to clients.
+  The PostgreSQL snapshot store enforces
+  `stored_revision < new_revision` (optimistic concurrency) and rejects stale
+  writes. Concurrent mutations are totally ordered, and each response returns
+  the revision that was actually persisted for that commit. Persistence
+  counters (`save_attempted`/`save_succeeded`/`save_failed`/`save_skipped_stale`/
+  tick coalescing, last duration, serialized bytes and lock wait/hold stats)
+  are exposed on `AppState::persistence_metrics()` for logs/health and the
+  planned `/api/metrics` endpoint. Operator
+  `POST /api/operator/world/reset` uses `WorldStore::replace` (single atomic
+  row upsert regardless of prior revision), so a failed reset leaves both the
+  old stored snapshot and old in-memory world intact.
+- **Client idempotency keys:** supported on `POST /api/market/orders`,
+  `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem`
+  and `POST /api/vault/checkout` via the optional `X-Idempotency-Key` header
+  (trimmed 1–128 visible non-space ASCII characters). Successful responses are cached in the persisted
+  `World.idempotency` table (bounded to 256 entries, oldest evicted, keyed by
+  profile + route scope + key) inside the same atomic snapshot save. A retry
+  with the same key/profile/route and identical request body returns the
+  original status/body verbatim, even if the underlying domain state would
+  now reject a fresh command (for example an exhausted voucher code), without
+  mutating or broadcasting again. Reusing the key with a different request
+  body returns `409 idempotency_key_reused`; an invalid/empty/overlong key
+  returns `400 invalid_request`. Cache hits are checked before cloning the
+  world, so a replay never pays the trial-clone/serialize cost. Only mutating
+  successes are cached; a failed save never caches a response, so retrying the
+  same key after a persistence failure executes the command once. Other
+  mutating endpoints do not yet accept keys (follow-up rollout).
+- **Retries without a key:** duplicate HTTP retries of other creating
+  mutations (basket legs, quest rewards, armory redemptions, predictions,
+  etc.) are distinct commands unless the domain explicitly guards them.
+  Domain guards are: code redemption per-profile/limit/revoked checks, quest
+  claim/choice once per cycle, armory credits/pass slots and redemption
+  limits, challenge claim once, retire once, league join once, certification
+  once per instance, and collection endpoints that require an existing
+  pending/open state (`offer_not_pending`, `quiet_deal_not_pending`,
+  `order_not_open`, `wanted_ad_closed`, `lot_not_open`).
 - **Atomicity inside a command:** Market order placement matches/fills and
   rests escrow atomically; Vault checkout revalidates all lines and returns
   `409 vault_checkout_conflict` with `changed_lines`/`new_total_cents` without
@@ -295,6 +447,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
 | `GET` | `/api/booms` | public | `routes::booms::booms` |
 | `GET` | `/api/health` | public | `routes::health::health` |
+| `GET` | `/api/ready` | public | `routes::health::ready` |
 | `GET` | `/api/inventory` | session cookie | `list::inventory` |
 | `GET` | `/api/inventory/groups` | session cookie | `list::inventory_groups` |
 | `POST` | `/api/inventory/lockers` | session cookie | `tools::create_locker` |
@@ -361,6 +514,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
+| `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
 | `POST` | `/api/operator/profiles/{id}/retire` | Bearer operator | `retire_profile` |
 | `GET` | `/api/operator/quiet/summary` | Bearer operator | `crate::routes::quiet::operator_quiet_summary` |
 | `GET` | `/api/operator/world` | Bearer operator | `world_summary` |
@@ -473,12 +627,15 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
+| 429 Too Many Requests | `rate_limited` (read/mutation rate limit or operator-auth throttling; includes `Retry-After`) |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
+| 503 Service Unavailable | `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
+| 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
 
 ## Health
 
@@ -502,10 +659,104 @@ Liveness, database reachability and loaded data versions/counts. No auth.
 
 `database` is `"ok"` when the last bounded `SELECT 1` probe succeeded and
 `"unavailable"` when no database is configured or the probe failed. `status`
-is `"ok"` while the process serves requests. `catalog_version`,
-`content_version`, `catalog_counts` and `content_counts` mirror the loaded
-`DATA_DIR` files; `/api/bootstrap` exposes the same versions/counts with the
-public config subset.
+is `"ok"` while the process serves requests; `/api/health` is a liveness
+probe and always returns HTTP 200 while the process is serving.
+`catalog_version`, `content_version`, `catalog_counts` and `content_counts`
+mirror the loaded `DATA_DIR` files; `/api/bootstrap` exposes the same
+versions/counts with the public config subset.
+
+### `GET /api/ready`
+
+Readiness probe for container orchestration and deploy gates. No auth.
+Returns **200 OK** only when the configured snapshot store/database is
+reachable, the most recent snapshot save has not failed, (in PostgreSQL mode)
+this process still holds its exclusive writer advisory lock, and no chunked
+catch-up worker exited while leaving a session stuck `catching_up`; otherwise
+returns **503 Service Unavailable** with the same JSON shape and
+`ready: false`. Database and writer-lock probes run concurrently under bounded
+timeouts (worst case ~2 s, below the 5 s Compose healthcheck timeout).
+
+**200 OK (PostgreSQL)**
+
+```json
+{
+  "status": "ready",
+  "ready": true,
+  "version": "0.1.0",
+  "store": "postgres",
+  "database": "ok",
+  "persistence": "ok",
+  "writer_lock": "ok"
+}
+```
+
+**200 OK (in-memory dev/E2E mode)**
+
+```json
+{
+  "status": "ready",
+  "ready": true,
+  "version": "0.1.0",
+  "store": "memory",
+  "database": "not_configured",
+  "persistence": "ok",
+  "writer_lock": "not_applicable"
+}
+```
+
+**503 Service Unavailable** (for example database probe failed and/or the last
+snapshot save failed)
+
+```json
+{
+  "status": "not_ready",
+  "ready": false,
+  "version": "0.1.0",
+  "store": "postgres",
+  "database": "unavailable",
+  "persistence": "failed",
+  "writer_lock": "lost",
+  "reason": "database_unavailable,persistence_failed,writer_lock_lost"
+}
+```
+
+Fields: `store` is `"postgres"` or `"memory"`; `database` is `"ok"`,
+`"unavailable"` (configured PostgreSQL probe failed) or `"not_configured"`
+(explicit memory mode); `persistence` is `"ok"` or `"failed"` (the most
+recent snapshot save failed); `writer_lock` is `"ok"` (the dedicated
+PostgreSQL advisory-lock connection is healthy and still owns the lock),
+`"lost"` (the lock connection/probe failed or the lock is no longer owned), or
+`"not_applicable"` (in-memory single-process mode, no cross-process guard);
+`reason` is omitted when ready. Possible reasons are `database_unavailable`,
+`persistence_failed`, `writer_lock_lost` and `catchup_worker_failed`
+(comma-separated). After a failed
+save the `persistence: "failed"` marker clears only on the next successful
+store save (a committed mutation, coalesced tick save, catch-up checkpoint,
+shutdown save or operator reset) — probing `/api/ready`, idempotent replays
+and no-op requests do not clear it. A failed coalesced tick save re-arms the
+pending flag and retries with bounded exponential backoff (`TICK_PERSIST_INTERVAL_MS`
+doubling up to 30 s) while readiness remains failed. In a fully quiescent world
+(no active session/ticks and no writes) readiness can stay 503 after database
+recovery until the next retry/write succeeds; this is deliberate fail-closed
+behavior. Losing the writer lock is sticky/fail-closed: `/api/ready` returns
+`503` with `writer_lock: "lost"` (the probe re-checks `pg_locks` on the held
+connection within a 2 s bound and never flips the guard healthy again),
+mutating endpoints fail closed with HTTP `503` `writer_lock_lost` without
+changing the stored or in-memory world, and background tick/idle/catch-up
+workers stop; `/api/health` remains liveness-only (HTTP 200 while serving).
+The server does not auto-reacquire a lost lock — restart it after confirming
+no other API writer is running. If the catch-up worker exits while its
+session is still `catching_up`, `/api/ready` reports
+`reason: "catchup_worker_failed"` until restart recovers catch-up. Production
+startup is fail-closed: when `DATABASE_URL` is set, an unreachable database,
+a writer lock already held by another API/reset process (`WriterLockHeld`) or
+a migration error aborts startup instead of falling back to memory. With
+`DATABASE_URL` set, the API takes the fixed database-scoped advisory lock
+before migrations/world load, probes it before load, before both direct
+bootstrap snapshot saves and before serving, and holds it until shutdown
+after the final snapshot save; operational details are in
+[`docs/DEPLOY.md`](DEPLOY.md). The in-memory store requires no `DATABASE_URL`
+**and** explicit `ALLOW_MEMORY_STORE=1` (local dev/E2E only).
 
 ## Bootstrap & world
 
@@ -727,7 +978,8 @@ browser can switch profiles).
   the same world.
 
 **200 OK** (also sends `Set-Cookie: vault_session=...; Path=/; HttpOnly;
-SameSite=Lax; Max-Age=86400[; Secure]`)
+SameSite=Lax; Max-Age=<SESSION_MAX_AGE_HOURS*3600>[; Secure]`; default
+`Max-Age=604800`)
 
 ```json
 {
@@ -789,7 +1041,11 @@ session_mismatch`, `409 profile_retired`; `500 internal_error`.
 
 Records a heartbeat for the active session; the idle watchdog ends the
 session after `session.inactive_end_seconds` (30 s) without one and returns
-speed to x1. Cookie auth required. Does not change `revision` or persist by
+speed to x1. Cookie auth required; expired beyond the configured session
+lifetime returns `401 unauthorized`. When the presented cookie is at least
+half of `SESSION_MAX_AGE_HOURS` old, the response also sends a refreshed
+`Set-Cookie` with the same profile/session and a new `issued_at_ms` (rolling
+refresh during an active session). Does not change `revision` or persist by
 itself.
 
 **200 OK**
@@ -1136,13 +1392,28 @@ balances, net worth and `is_playing`.
 
 ### `POST /api/operator/profiles/{id}/retire`
 
-Soft-deletes a profile atomically: ends its session if active (speed → x1,
-`session_ended_at_ms` set), marks `retired` with `retired_at_ms`, removes it
-from the public picker/ranking, keeps ledger/journal/history under the stable
-id, and frees the display name for reuse. Later tasks hook cancellation of
-open orders/offers/escrow into this same engine operation; Task 4 has no such
-subsystems yet. Broadcasts a `session` event when the active session ended,
-otherwise a `revision` event.
+Soft-deletes a profile atomically through a single deterministic engine
+cleanup path: ends its session if active (speed → x1, `session_ended_at_ms`
+set), cancels every open order/ladder/iceberg and returns their escrow, cancels
+open Exchange offers involving the profile (Exchange holds no escrow), cancels
+Wanted ads and refunds remaining Vault escrow, cancels open Quiet deals and
+releases private item/cash escrow (synthetic Quiet indications are
+platform-managed), cancels live Lot House lots/refunds their highest bidder/
+returns items, refunds the profile's active bids and drops its lot watches,
+settles open prediction positions at current CPMM mark from pool cash then
+reserved house bankroll and removes all position rows, closes any credit loan
+by repaying from available Vault Balance, booking bounded House bad debt and
+releasing all collateral (no liquidation/notification), removes office state,
+league membership and active rival assignments/challenges, and clears
+watchlist alerts. Residual escrow is refunded, `retired` and `retired_at_ms`
+are set, the profile leaves the public picker/ranking/leaderboard and the
+display name becomes reusable. Bounded history (profile journal, bounded world
+ledger tail, public tape) stays under the stable id until optional purge. A
+second retire returns `409 profile_already_retired` without mutating state.
+If the ended session was in deferred catch-up, the real-clock anchor is rebased
+by the unprocessed interval so the next session processes the remaining ticks
+exactly once; stale catch-up progress is cleared. Broadcasts a `session` event
+when the active session ended, otherwise a `revision` event.
 
 **200 OK**
 
@@ -1163,13 +1434,67 @@ otherwise a `revision` event.
 **Errors:** `404 profile_not_found`; `409 profile_already_retired`; `500
 internal_error`.
 
+### `POST /api/operator/profiles/purge`
+
+Bounded retention/purge for **retired** profiles. Each selected profile is
+re-quiesced with the same retirement cleanup and removed only when it has no
+remaining open references (orders, offers, ads, Quiet deals, live lots/bids,
+credit loan/collateral, prediction positions, league membership or active
+rival challenge); non-quiesced candidates are skipped and remain listed.
+Removes the profile row plus per-profile state (owned inventory, progression,
+office/guestbook authorship, credit account, trade journal, offline report,
+league/rival records, Quiet history/exposure/depth, owned/historical lot/ads,
+profile ledger tail, idempotency cache entries and MIB signals). Active
+profiles are never removed.
+Global bounded market histories (Global Tape, per-SKU recent trades and
+other profiles' ledger tail) remain by design. Active `profile_upper_half`
+subject markets keep their `params.profile_id` reference so a purged profile
+resolves `NO` (missing rank) rather than `VOID` (missing parameter); resolved
+or voided markets have the reference scrubbed.
+
+The handler runs through `AppState::commit_mutation_if`: skipped/no-op calls
+with no cleanup mutation do not serialize or write a snapshot, while any
+cleanup or purge mutation is saved atomically before the in-memory world is
+swapped. A serialization/store failure rolls the trial back and returns
+`500 internal_error` with no in-memory or persisted mutation.
+
+**Request:** `{ "before_ms": 1766210000000, "limit": 100,
+"profile_ids": ["p_0001"] }` — all fields optional. Without `before_ms` the
+cutoff defaults to `server_time_ms - 30 days`
+(`DEFAULT_RETIRED_PROFILE_RETENTION_MS`); `limit` defaults to 100 and is
+capped at 500. When `profile_ids` is non-empty only those explicit ids are
+considered: ids are deduplicated/sorted by id, and `limit` counts only
+successfully purged (retired and quiesced) profiles, so active/missing ids do
+not consume the limit (which is used by smoke cleanup). Batch purges without
+explicit ids sort by `retired_at_ms` then id.
+
+**200 OK**
+
+```json
+{
+  "revision": 14,
+  "before_ms": 1763618000000,
+  "limit": 100,
+  "purged_profile_ids": ["p_0001"],
+  "purged_count": 1,
+  "remaining_retired_profile_count": 0,
+  "server_time_ms": 1766210000000
+}
+```
+
+**Errors:** `500 internal_error` (plus standard `401 unauthorized`/`403
+forbidden`). Idempotent: a second call purges nothing and returns `200`.
+
 ### `POST /api/operator/world/reset`
 
 Dangerous **dev/test only** reset: verifies `confirm == "RESET"`, builds a
 brand-new world (fresh seed unless `seed` is supplied; empty profiles/codes/
-ledger, revision `1`), clears the stored snapshot and saves the new one, and
-broadcasts a `session` event with `reason: "world_reset"`. Any active session
-is discarded.
+ledger, revision `1`), atomically replaces the stored snapshot row
+(`WorldStore::replace`, single upsert regardless of prior revision) and swaps
+the in-memory world, then broadcasts a `session` event with
+`reason: "world_reset"`. Any active session is discarded. A failed store
+replacement leaves both the old stored snapshot and old in-memory world
+intact (no clear-then-save window).
 
 **Request:** `{ "confirm": "RESET", "seed": 999 }` (`seed` optional u64)
 
@@ -2951,18 +3276,48 @@ strings, balances or Offline Report payloads.
 
 ## Static media
 
-### `GET /images/{file}`
+### `GET /images/{file}` (and `HEAD /images/{file}`)
 
 Serves a catalog image from `DATA_DIR/images` (read-only). No auth. Only
 filenames referenced by the loaded catalog plus `placeholder-item.svg` are
 served; any other name, path separator, `..`, leading dot or unsupported
 extension returns `404` with the structured envelope (`code:
-"image_not_found"`). Traversal attempts are rejected.
+"image_not_found"`). Traversal attempts are rejected. Missing allowlisted
+files also return `image_not_found`; other read failures return `500
+image_unavailable`.
 
 **200 OK** headers: `Content-Type` from extension (`image/png`, `image/jpeg`,
-`image/webp`, `image/svg+xml`, `image/gif`), `Cache-Control: public,
-max-age=86400`, `X-Content-Type-Options: nosniff`. Body is the raw image
-bytes.
+`image/webp`, `image/svg+xml`, `image/gif`), `Content-Length`, quoted `ETag`
+derived from file length and modification time (stable across restarts for an
+unchanged file; changes on normal replacement via length or mtime),
+`Cache-Control: public, max-age=86400, stale-while-revalidate=604800`,
+`X-Content-Type-Options: nosniff`. Body is the raw image bytes streamed from disk with each read
+bounded to at most 32 KiB and capped at the declared `Content-Length` (current
+catalog images are all ≤30,406 B, so they finish in one chunk; larger files
+stream in multiple chunks). `HEAD` returns the same headers with an empty
+body.
+
+**Conditional requests:** `If-None-Match` uses weak entity-tag comparison and
+accepts an exact quoted tag, a `W/`-prefixed form, a comma-separated list, or
+`*`. A match returns `304 Not Modified` with an empty body and includes
+`ETag`, `Cache-Control` and `X-Content-Type-Options: nosniff`; the file body
+is not read. `Last-Modified` is not emitted, so `If-Modified-Since` is
+ignored. Catalog filenames (`<base_id>.<ext>`) are stable rather than
+content-hashed, so responses are not marked `immutable`; clients revalidate
+via `ETag` after `max-age`. The validator is metadata-based, not a content
+hash: a same-length replacement that preserves mtime (or a pre-epoch/unknown
+mtime falling back to `0`) can produce the same ETag, so normal replacement
+via length/mtime change is what invalidates it. Caddy's `reverse_proxy`
+forwards API headers, but Caddy's global `encode zstd gzip` can compress
+compressible responses (such as SVG) and may alter representation headers or
+validators; Caddy encode/edge cache policy alignment remains an operational
+follow-up (see `docs/DEPLOY.md`).
+
+**Filesystem note:** allowlisted names are opened inside `DATA_DIR/images`;
+symlink containment is not canonicalized. Production `data/` is baked
+read-only with no upload/write route, so this is an accepted residual; if
+`DATA_DIR` becomes writable or untrusted, canonicalize and reject escaping
+symlinks before opening.
 
 ## Test helpers (non-production, `TEST_HELPERS=1`)
 
@@ -3065,29 +3420,50 @@ reports `offline.ticks`/`offline.elapsed_real_ms`, sets
 `offline_report_pending` when catch-up is deferred, and the Offline Report is
 read via `GET /api/offline-report`.
 
-## Background tasks & persistence (Task 4 notes)
+## Background tasks & persistence
 
-- **Clock ticker** runs every 250 ms and, while a session is active, advances
-  virtual time by real elapsed × speed through the engine clock hook; when
-  tick boundaries cross it persists the snapshot and broadcasts a `tick`
-  event. At x1000 the engine may cross several ticks per real second; the
-  Task 4 simulation hook (`engine::sim::advance_ticks`) only counts processed
-  ticks and is replaced in Task 11.
+- **Clock ticker** runs every 250 ms and, while a session is active and not
+  catching up, advances virtual time by real elapsed × speed through the
+  engine clock hook; when tick boundaries cross it persists the snapshot and
+  broadcasts a `tick` event. At x1000 the engine may cross several ticks per
+  real second (deterministic engine tick pipeline; see the simulation
+  section).
 - **Idle watchdog** runs every second and ends an active session after
   `session.inactive_end_seconds` (30 s by default) without a heartbeat,
   returning speed to x1, persisting and broadcasting an `idle_timeout` session
   event.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
   `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
-  embedded and run at startup. Saves are serialized and use an optimistic
-  revision check (`WHERE world_state.revision < EXCLUDED.revision`). Startup
-  loads the snapshot, rejects a newer `schema_version`, recovers any persisted
-  active session by clearing it and catching up elapsed real time offline at
-  x1, and saves an initialized world when no row exists. Without a reachable
-  database the API boots with an in-memory store and `/api/health` reports
-  `database: "unavailable"`. Graceful shutdown persists the final snapshot
-  when dirty.
-
+  embedded and run at startup. A fixed database-scoped PostgreSQL session
+  advisory lock (`writer_lock` guard) is held on a dedicated pooled connection
+  for the server lifetime; bootstrap probes it before loading, before both
+  direct bootstrap saves (recovery and fresh-world initialization) and before
+  serving. `/api/ready` reports `writer_lock: "ok" | "lost" | "not_applicable"`
+  and per-probe reasons. Saves are serialized, use an optimistic revision check
+  (`WHERE world_state.revision < EXCLUDED.revision`), and actively probe the
+  writer guard before every store write; lost lock fails closed with HTTP
+  `503 writer_lock_lost` and latches until restart. Mutations persist the
+  trial snapshot before swapping in-memory state (see **Idempotency, atomicity
+  and optimistic concurrency**); background tick/idle/catch-up saves use the
+  same lock and fingerprint bump path. Startup validates the loaded
+  catalog/content pack, applies ordered snapshot schema migrations (rejecting
+  a newer, missing or malformed `schema_version`), hydrates legacy fields per
+  subsystem, accepts legacy snapshots without metadata and attaches it in
+  memory (persisted on the next snapshot write), logs catalog/content/config
+  fingerprint drift as a warning, validates the hydrated world against the
+  loaded catalog, recovers any persisted active session by clearing it and
+  catching up elapsed real time offline at x1, and saves an initialized world
+  when no row exists. A configured but unreachable database or held writer lock
+  aborts startup (no silent memory fallback); the in-memory store is used only
+  without `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` (local
+  dev/E2E), where `/api/health` reports `database: "unavailable"` and
+  `/api/ready` reports `store: "memory"`, `database: "not_configured"`,
+  `writer_lock: "not_applicable"`. Graceful shutdown stops/joins background
+  workers (including catch-up), saves the final dirty snapshot, then releases
+  the writer lock/connection. CLI `reset` takes the same lock and atomically
+  replaces the snapshot, releasing the lock on success or failure. Schema
+  versioning, golden fixtures and the version-bump procedure are described in
+  `docs/ARCHITECTURE.md`.
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 
 All secondary-venue money uses integer USD cents and Vault Balance unless an
@@ -3329,7 +3705,10 @@ unit capped 200 bps), where mid is book mid or FVM. Execution accepts a
 negotiated `unit_price_cents` within ±500 bps of the desk quote; on sells the
 upper band edge (`max_unit_price_cents`) is additionally capped at the
 promo-aware bot max buy price so promo stock cannot bypass the floor via
-negotiation. Fee bps is
+negotiation. The normal +5% band edge is computed from the uncapped desk quote
+and passed through the promo-aware cap once, so active promos cap it at the
+promo sale price and post-promo cooling keeps a proportional slice of the
+negotiated headroom within the cooling cap. Fee bps is
 read from the contact perk chain (`commission_bps`, clamped to configured OTC
 range; Mara L3 250 / L4 175 / L5 100, Viktor L4 200 / L5 100, fallback
 midpoint 300 at L3). Min ticket = perk `min_volume_cents` (Mara $200, Viktor

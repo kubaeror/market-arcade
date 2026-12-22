@@ -39,7 +39,7 @@ export interface ExchangeDraft {
   counterId: string
 }
 
-interface TradeBuilderProps {
+export interface TradeBuilderProps {
   profileId: string
   vaultBalanceCents: number
   draft: ExchangeDraft | null

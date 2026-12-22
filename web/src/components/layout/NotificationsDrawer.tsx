@@ -8,9 +8,9 @@ import { formatDateTime } from '../../lib/format'
 import { Drawer } from '../ui/Drawer'
 import { EmptyState } from '../ui/States'
 import { Button } from '../ui/Button'
-import { deepLinkFor } from './notificationLinks'
+import { deepLinkFor, notificationTabFor, type NotificationFilterTab } from './notificationLinks'
 
-type FilterTab = 'all' | 'orders' | 'portfolio' | 'quests' | 'market' | 'other'
+type FilterTab = NotificationFilterTab
 
 const FILTERS: Array<{ id: FilterTab; label: string }> = [
   { id: 'all', label: 'All' },
@@ -20,46 +20,6 @@ const FILTERS: Array<{ id: FilterTab; label: string }> = [
   { id: 'market', label: 'Market' },
   { id: 'other', label: 'Other' },
 ]
-
-function classify(kind: string): Exclude<FilterTab, 'all'> {
-  const value = kind.toLowerCase()
-  if (
-    value.includes('rival') ||
-    value.includes('challenge') ||
-    value.includes('league') ||
-    value.includes('credit') ||
-    value.includes('margin') ||
-    value.includes('loan') ||
-    value.includes('collateral') ||
-    value.includes('liquidation') ||
-    value.includes('prediction') ||
-    value.includes('office') ||
-    value.includes('guestbook')
-  ) {
-    return 'portfolio'
-  }
-  if (value.includes('quest') || value.includes('armory')) {
-    return 'quests'
-  }
-  if (value.includes('offer') || value.includes('wanted') || value.includes('quiet') || value.includes('lot')) {
-    return 'orders'
-  }
-  if (value.includes('market') || value.includes('trade') || value.includes('fill') || value.includes('order')) {
-    return 'orders'
-  }
-  if (
-    value.includes('vault') ||
-    value.includes('promo') ||
-    value.includes('code') ||
-    value.includes('news') ||
-    value.includes('gazette') ||
-    value.includes('wire') ||
-    value.includes('watchlist')
-  ) {
-    return 'market'
-  }
-  return 'other'
-}
 
 export function NotificationsDrawer({
   open,
@@ -82,7 +42,7 @@ export function NotificationsDrawer({
   const isRead = (item: NotificationItem) => item.read || readSet.has(item.id)
   const unread = notifications.filter((item) => !isRead(item))
   const filtered = notifications.filter(
-    (item) => filter === 'all' || classify(item.kind) === filter,
+    (item) => filter === 'all' || notificationTabFor(item.kind) === filter,
   )
 
   const markAll = () => {
