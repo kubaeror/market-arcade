@@ -11,6 +11,7 @@
 pub mod admin;
 pub mod app;
 pub mod bootstrap;
+mod catalog_index;
 pub mod clock;
 pub mod dto;
 pub mod error;

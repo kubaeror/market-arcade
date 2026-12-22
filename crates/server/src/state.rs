@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 /// Stored chunked catch-up task handle keyed by owning session token.
 pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 
+use crate::catalog_index::CatalogIndex;
 use crate::error::ApiError;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
@@ -62,6 +63,8 @@ pub struct AppState {
     pub store: Arc<dyn WorldStore>,
     /// Parsed catalog (`data/catalog.json`).
     pub catalog: Arc<Catalog>,
+    /// Precomputed lookup index over the immutable catalog.
+    pub(crate) catalog_index: Arc<CatalogIndex>,
     /// Parsed content bundle (`data/content/*.json`).
     pub content: Arc<ContentBundle>,
     /// Parsed config anchors.

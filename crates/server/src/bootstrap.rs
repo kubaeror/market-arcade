@@ -241,7 +241,10 @@ async fn bootstrap_inner(
     store: Arc<dyn WorldStore>,
     db: Option<PgPool>,
 ) -> Result<AppState, BootstrapError> {
-    let catalog = load_catalog_data(&config.data_dir)?;
+    let catalog = Arc::new(load_catalog_data(&config.data_dir)?);
+    let catalog_index = Arc::new(crate::catalog_index::CatalogIndex::new(Arc::clone(
+        &catalog,
+    )));
     let content = load_content_data(&config.data_dir.join("content"))?;
     let game_config = content.config.clone();
     let allowed_images: Arc<BTreeSet<String>> = Arc::new(
@@ -307,7 +310,8 @@ async fn bootstrap_inner(
     let (events, _) = broadcast::channel(256);
     Ok(AppState {
         store,
-        catalog: Arc::new(catalog),
+        catalog,
+        catalog_index,
         content: Arc::new(content),
         config: Arc::new(game_config),
         world: Arc::new(Mutex::new(world)),

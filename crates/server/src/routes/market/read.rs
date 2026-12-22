@@ -21,7 +21,7 @@ use crate::error::ApiError;
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
-use super::read_list::{CatalogIndex, summary_for};
+use super::read_list::summary_for;
 
 /// `GET /api/market/items/{sku}` — full item detail with variants, stats and
 /// recent public prints.
@@ -34,14 +34,14 @@ pub async fn item_detail(
     headers: HeaderMap,
     Path(sku_id): Path<String>,
 ) -> Result<Json<MarketItemDetail>, ApiError> {
-    let index = CatalogIndex::new(&state.catalog);
+    let index = state.catalog_lookup();
     let Some(sku) = index.sku(&sku_id) else {
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
-    let item = summary_for(&index, &world, sku, viewer.as_deref(), &books)?;
+    let item = summary_for(index, &world, sku, viewer.as_deref(), &books)?;
     let quote = world
         .quote_with_book(&sku.id, viewer.as_deref(), &books)
         .map_err(ApiError::from)?;
@@ -127,7 +127,7 @@ pub async fn item_book(
     Path(sku_id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<OrderBookResponse>, ApiError> {
-    if state.catalog.sku(&sku_id).is_none() {
+    if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
     let depth =
@@ -154,7 +154,7 @@ pub async fn item_trades(
     Path(sku_id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<TapeResponse>, ApiError> {
-    if state.catalog.sku(&sku_id).is_none() {
+    if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
     let filter = super::tape::parse_tape_filter(&query, Some(sku_id))?;
@@ -177,7 +177,7 @@ pub async fn item_candles(
     Path(sku_id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<CandlesResponse>, ApiError> {
-    if state.catalog.sku(&sku_id).is_none() {
+    if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
     let interval_raw = query

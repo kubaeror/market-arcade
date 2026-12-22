@@ -6,79 +6,18 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
-use domain::catalog::{BaseItem, Catalog, Category, Collection, Rarity, Sku};
+use domain::catalog::Sku;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::world::World;
 
+use crate::catalog_index::CatalogIndex;
 use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
 use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
 use crate::state::AppState;
 
-pub(crate) struct CatalogIndex<'a> {
-    bases: BTreeMap<&'a str, &'a BaseItem>,
-    rarities: BTreeMap<&'a str, &'a Rarity>,
-    collections: BTreeMap<&'a str, &'a Collection>,
-    categories: BTreeMap<&'a str, &'a Category>,
-    skus: BTreeMap<&'a str, &'a Sku>,
-}
-
-impl<'a> CatalogIndex<'a> {
-    pub(crate) fn new(catalog: &'a Catalog) -> Self {
-        Self {
-            bases: catalog
-                .base_items
-                .iter()
-                .map(|b| (b.id.as_str(), b))
-                .collect(),
-            rarities: catalog
-                .rarities
-                .iter()
-                .map(|r| (r.id.as_str(), r))
-                .collect(),
-            collections: catalog
-                .collections
-                .iter()
-                .map(|c| (c.id.as_str(), c))
-                .collect(),
-            categories: catalog
-                .categories
-                .iter()
-                .map(|c| (c.id.as_str(), c))
-                .collect(),
-            skus: catalog
-                .skus
-                .iter()
-                .map(|sku| (sku.id.as_str(), sku))
-                .collect(),
-        }
-    }
-
-    pub(crate) fn sku(&self, id: &str) -> Option<&'a Sku> {
-        self.skus.get(id).copied()
-    }
-
-    pub(crate) fn base(&self, id: &str) -> Option<&'a BaseItem> {
-        self.bases.get(id).copied()
-    }
-
-    pub(crate) fn category(&self, id: &str) -> Option<&'a Category> {
-        self.categories.get(id).copied()
-    }
-
-    pub(crate) fn rarity(&self, id: &str) -> Option<&'a Rarity> {
-        self.rarities.get(id).copied()
-    }
-
-    pub(crate) fn collection_name(&self, id: &str) -> Option<&'a str> {
-        self.collections
-            .get(id)
-            .map(|collection| collection.name.as_str())
-    }
-}
-
 pub(crate) fn summary_for(
-    index: &CatalogIndex<'_>,
+    index: &CatalogIndex,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
@@ -224,7 +163,7 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
     })
 }
 
-fn static_filters_match(index: &CatalogIndex<'_>, sku: &Sku, filters: &MarketListFilters) -> bool {
+fn static_filters_match(index: &CatalogIndex, sku: &Sku, filters: &MarketListFilters) -> bool {
     if filters
         .category
         .as_ref()
@@ -378,13 +317,13 @@ pub(super) async fn list_items(
     let filters = parse_list_filters(&query)?;
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let index = CatalogIndex::new(&state.catalog);
+    let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let newest_listed = newest_listed_by_sku(&world);
     let needs_volume = filters.sort == "top_volume";
     let mut rows: Vec<MarketListRow<'_>> = Vec::new();
     for sku in &state.catalog.skus {
-        if !static_filters_match(&index, sku, &filters) {
+        if !static_filters_match(index, sku, &filters) {
             continue;
         }
         let (bid_side, ask_side) = books.public_book(sku.id.as_str());
@@ -441,7 +380,7 @@ pub(super) async fn list_items(
     let mut items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
     for row in rows.iter().skip(start).take(filters.per_page) {
         items.push(summary_for(
-            &index,
+            index,
             &world,
             row.sku,
             viewer.as_deref(),

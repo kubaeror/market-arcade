@@ -890,16 +890,27 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
         .and_then(|value| value.to_str().ok())
         .expect("facets etag")
         .to_string();
-    let cached = send_json(
-        &app,
-        Method::GET,
-        "/api/market/facets",
-        &[("If-None-Match", etag.as_str())],
-        None,
-    )
-    .await;
-    assert_eq!(cached.status, StatusCode::NOT_MODIFIED);
-    assert_eq!(cached.json, Value::Null);
+    for header in [
+        etag.clone(),
+        "*".to_string(),
+        format!("W/{etag}"),
+        format!("\"stale\", {etag}"),
+    ] {
+        let cached = send_json(
+            &app,
+            Method::GET,
+            "/api/market/facets",
+            &[("If-None-Match", header.as_str())],
+            None,
+        )
+        .await;
+        assert_eq!(
+            cached.status,
+            StatusCode::NOT_MODIFIED,
+            "etag header {header}"
+        );
+        assert_eq!(cached.json, Value::Null);
+    }
     let miss = send_json(
         &app,
         Method::GET,
