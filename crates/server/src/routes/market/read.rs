@@ -22,7 +22,7 @@ use crate::http_cache::{CacheMeta, EtagBuilder, body_etag, not_modified, with_ca
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
-use super::read_list::summary_for;
+use super::read_list::{cheapest_asks_by_sku, summary_for};
 
 /// `GET /api/market/items/{sku}` — full item detail with variants, stats and
 /// recent public prints.
@@ -55,7 +55,9 @@ pub async fn item_detail(
     }
     state.record_read_model_build();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
-    let item = summary_for(index, &world, sku, viewer.as_deref(), &books)?;
+    let cheapest_asks = cheapest_asks_by_sku(&world);
+    let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
+    let item = summary_for(index, &world, sku, viewer.as_deref(), &books, cheapest_ask)?;
     let quote = world
         .quote_with_book(&sku.id, viewer.as_deref(), &books)
         .map_err(ApiError::from)?;

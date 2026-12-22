@@ -8,6 +8,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
+use engine::items::stickers::sticker_previews_for_instance;
+use engine::market::{Order, OrderSide};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::world::World;
 
@@ -18,12 +20,43 @@ use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers
 use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
 use crate::state::AppState;
 
+/// Precomputes the cheapest open ask order per SKU in one pass over the book.
+/// `summary_for` then derives card previews from this map instead of rescanning
+/// all orders for every catalog row.
+pub(crate) fn cheapest_asks_by_sku(world: &World) -> BTreeMap<&str, &Order> {
+    let mut cheapest: BTreeMap<&str, &Order> = BTreeMap::new();
+    for order in world.market.orders.values() {
+        if order.side != OrderSide::Sell
+            || !order.status.is_open()
+            || order.remaining_qty == 0
+            || order.price_cents.is_none()
+        {
+            continue;
+        }
+        cheapest
+            .entry(order.sku.as_str())
+            .and_modify(|current| {
+                let better = order
+                    .price_cents
+                    .cmp(&current.price_cents)
+                    .then_with(|| order.seq.cmp(&current.seq))
+                    .is_lt();
+                if better {
+                    *current = order;
+                }
+            })
+            .or_insert(order);
+    }
+    cheapest
+}
+
 pub(crate) fn summary_for(
     index: &CatalogIndex,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
     books: &TopOfBookSnapshot,
+    cheapest_ask: Option<&Order>,
 ) -> Result<MarketItemSummary, ApiError> {
     let quote = world
         .quote_with_book(&sku.id, viewer, books)
@@ -47,6 +80,19 @@ pub(crate) fn summary_for(
             None
         }
     });
+    let preview_instance = cheapest_ask
+        .and_then(|order| order.escrow.instance_ids.first())
+        .and_then(|instance_id| world.inventory.instances.get(instance_id));
+    let preview_float_micro = preview_instance.map(|instance| instance.float_micro);
+    let preview_wear = preview_instance
+        .and_then(|instance| instance.wear.clone())
+        .or_else(|| sku.wear.clone());
+    let preview_edition = preview_instance
+        .and_then(|instance| instance.edition.clone())
+        .or_else(|| sku.edition.clone());
+    let preview_stickers = preview_instance
+        .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+        .unwrap_or_default();
     Ok(MarketItemSummary {
         sku: sku.id.clone(),
         base_id: sku.base_id.clone(),
@@ -97,6 +143,12 @@ pub(crate) fn summary_for(
                 "label": World::demand_label(demand_bps),
             })
         },
+        preview_float_micro,
+        preview_wear,
+        preview_edition,
+        preview_stickers,
+        delivery_lock_ms: world.purchase_lock_ms(),
+        promo_purchase: false,
     })
 }
 
@@ -113,6 +165,7 @@ struct MarketListFilters {
     float_max: Option<i64>,
     only_discounted: bool,
     only_with_orders: bool,
+    only_listed: bool,
     sort: String,
     page: usize,
     per_page: usize,
@@ -133,6 +186,8 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
             | "biggest_spread"
             | "newly_listed"
             | "top_volume"
+            | "below_steam"
+            | "price_to_steam_asc"
     );
     if !allowed_sort {
         return Err(ApiError::bad_request(
@@ -158,6 +213,7 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
         float_max: query_i64(query, "float_max_micro")?,
         only_discounted: query_bool(query, "only_discounted")?,
         only_with_orders: query_bool(query, "only_with_orders")?,
+        only_listed: query_bool(query, "only_listed")? || query_bool(query, "has_ask")?,
         sort,
         page: usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1),
         per_page: usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100))
@@ -189,6 +245,7 @@ fn etag_for(
         .opt_field("float_max", filters.float_max.map(|v| v.to_string()))
         .bool_field("only_discounted", filters.only_discounted)
         .bool_field("only_with_orders", filters.only_with_orders)
+        .bool_field("only_listed", filters.only_listed)
         .field("sort", filters.sort.as_str())
         .field("page", filters.page.to_string())
         .field("per_page", filters.per_page.to_string())
@@ -267,6 +324,7 @@ struct MarketListRow<'a> {
     sku: &'a Sku,
     listed: i64,
     effective_price: i64,
+    reference_price_cents: i64,
     best_bid_cents: Option<i64>,
     best_ask_cents: Option<i64>,
     discount_bps: Option<i64>,
@@ -295,6 +353,9 @@ impl MarketListRow<'_> {
         {
             return false;
         }
+        if filters.only_listed && self.best_ask_cents.is_none() {
+            return false;
+        }
         true
     }
 }
@@ -317,6 +378,18 @@ fn sort_market_rows(rows: &mut [MarketListRow<'_>], sort: &str) {
                 .volume_24h_gross_cents
                 .cmp(&a.volume_24h_gross_cents)
                 .then_with(|| b.volume_24h_qty.cmp(&a.volume_24h_qty)),
+            "below_steam" => b
+                .discount_bps
+                .unwrap_or(i64::MIN)
+                .cmp(&a.discount_bps.unwrap_or(i64::MIN))
+                .then_with(|| b.best_ask_cents.is_some().cmp(&a.best_ask_cents.is_some())),
+            "price_to_steam_asc" => {
+                let lhs =
+                    i128::from(a.effective_price) * i128::from(b.reference_price_cents.max(1));
+                let rhs =
+                    i128::from(b.effective_price) * i128::from(a.reference_price_cents.max(1));
+                lhs.cmp(&rhs)
+            }
             _ => std::cmp::Ordering::Equal,
         };
         ordering.then_with(|| a.sku.id.cmp(&b.sku.id))
@@ -341,6 +414,7 @@ fn newest_listed_by_sku(world: &World) -> BTreeMap<&str, i64> {
 ///
 /// Returns structured `400 invalid_request` / `invalid_sort` for bad query
 /// parameters.
+#[allow(clippy::too_many_lines)]
 pub(super) async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -399,6 +473,7 @@ pub(super) async fn list_items(
                 .copied()
                 .unwrap_or(i64::MIN),
             effective_price: best_ask_cents.unwrap_or(reference_price_cents),
+            reference_price_cents,
             best_bid_cents,
             best_ask_cents,
             discount_bps,
@@ -417,14 +492,17 @@ pub(super) async fn list_items(
         .page
         .saturating_sub(1)
         .saturating_mul(filters.per_page);
+    let cheapest_asks = cheapest_asks_by_sku(&world);
     let mut items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
     for row in rows.iter().skip(start).take(filters.per_page) {
+        let cheapest_ask = cheapest_asks.get(row.sku.id.as_str()).copied();
         items.push(summary_for(
             index,
             &world,
             row.sku,
             viewer.as_deref(),
             &books,
+            cheapest_ask,
         )?);
     }
     let total_pages = total.div_ceil(filters.per_page).max(1);

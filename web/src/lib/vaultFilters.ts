@@ -21,6 +21,7 @@ export interface VaultFilters {
   priceMaxCents: string
   minDiscountBps: string
   onlySale: boolean
+  belowSteam: boolean
   inStock: boolean
   intakeState: string
   campaign: string
@@ -33,6 +34,9 @@ export interface VaultFilters {
 
 export const VAULT_SORTS: Array<{ value: VaultSort; label: string }> = [
   { value: 'discount', label: 'Biggest discount' },
+  { value: 'promo', label: 'Promo deals first' },
+  { value: 'below_steam', label: 'Below Steam' },
+  { value: 'price_to_steam_asc', label: '% of Steam price' },
   { value: 'name', label: 'Name A–Z' },
   { value: 'price_asc', label: 'Price: low to high' },
   { value: 'price_desc', label: 'Price: high to low' },
@@ -63,6 +67,7 @@ export const DEFAULT_VAULT_FILTERS: VaultFilters = {
   priceMaxCents: '',
   minDiscountBps: '',
   onlySale: false,
+  belowSteam: false,
   inStock: false,
   intakeState: '',
   campaign: '',
@@ -127,7 +132,11 @@ export function parseVaultFilters(input: string | URLSearchParams): VaultFilters
     priceMinCents: parseNonNegativeInt(get('price_min_cents')),
     priceMaxCents: parseNonNegativeInt(get('price_max_cents')),
     minDiscountBps: parseNonNegativeInt(get('min_discount_bps')),
-    onlySale: promoOnly || ['1', 'true'].includes(get('only_sale')),
+    onlySale:
+      promoOnly ||
+      ['1', 'true'].includes(get('only_sale')) ||
+      ['1', 'true'].includes(get('only_promo')),
+    belowSteam: ['1', 'true'].includes(get('below_steam')) || ['1', 'true'].includes(get('only_below_steam')),
     inStock: ['1', 'true'].includes(get('in_stock')),
     intakeState,
     campaign: get('campaign'),
@@ -152,6 +161,7 @@ export function vaultFiltersToSearch(filters: VaultFilters): URLSearchParams {
   if (filters.priceMaxCents) params.set('price_max_cents', filters.priceMaxCents)
   if (filters.minDiscountBps) params.set('min_discount_bps', filters.minDiscountBps)
   if (filters.onlySale) params.set('only_sale', '1')
+  if (filters.belowSteam) params.set('below_steam', '1')
   if (filters.inStock) params.set('in_stock', '1')
   if (filters.intakeState) params.set('intake_state', filters.intakeState)
   if (filters.campaign) {
@@ -193,6 +203,7 @@ export function vaultFiltersToApiParams(filters: VaultFilters): VaultItemsParams
     params.min_discount_bps = discount
   }
   if (filters.onlySale) params.only_sale = true
+  if (filters.belowSteam) params.below_steam = true
   if (filters.inStock) params.in_stock = true
   if (filters.intakeState) params.intake_state = filters.intakeState
   return params
@@ -211,6 +222,7 @@ export function activeVaultFilterCount(filters: VaultFilters): number {
   if (filters.priceMaxCents) count += 1
   if (filters.minDiscountBps) count += 1
   if (filters.onlySale) count += 1
+  if (filters.belowSteam) count += 1
   if (filters.inStock) count += 1
   if (filters.intakeState) count += 1
   if (filters.campaign) count += 1

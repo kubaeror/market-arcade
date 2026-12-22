@@ -290,6 +290,12 @@ export function VaultFiltersPanel({
           hint="SKUs with an active Vault promo right now"
         />
         <ToggleRow
+          checked={filters.belowSteam}
+          onChange={(checked) => onChange({ belowSteam: checked })}
+          label="Below Steam"
+          hint="Only SKUs priced below their simulated Steam reference"
+        />
+        <ToggleRow
           checked={filters.inStock}
           onChange={(checked) => onChange({ inStock: checked })}
           label="In stock"

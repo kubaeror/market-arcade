@@ -5,6 +5,7 @@ import type { CampaignItemView, PromoCampaignView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatDiscountBps, formatQty } from '../../lib/format'
 import { rarityColor } from '../../lib/catalogFacets'
+import { PURPLE_HERO_GRADIENT, heroAccentOverlay } from '../../lib/heroTheme'
 import { Countdown } from '../ui/Countdown'
 import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
@@ -19,7 +20,6 @@ export interface FallbackHeroSlide {
   ctaLabel: string
   ctaLink: string
   accent?: string
-  gradient?: string
   items?: CampaignItemView[]
 }
 
@@ -32,15 +32,12 @@ interface HeroSlide {
   ctaLabel: string
   ctaLink: string
   accent: string
-  gradient: string
   discountBps: number
   endsAtMs: number | null
   stockLeft: number | null
   stockTotal: number | null
   items: CampaignItemView[]
 }
-
-const DEFAULT_GRADIENT = 'linear-gradient(115deg,#4b2ed8 0%,#6c4ff0 46%,#a58dff 100%)'
 
 function campaignItems(campaign: PromoCampaignView): CampaignItemView[] {
   const bySku = new Map(campaign.items.map((item) => [item.sku, item]))
@@ -65,7 +62,6 @@ function fromCampaign(campaign: PromoCampaignView): HeroSlide {
     ctaLabel: campaign.cta.label || 'Shop deals',
     ctaLink: campaign.cta.link || `/vault?campaign=${encodeURIComponent(campaign.id)}&promo_only=true`,
     accent: campaign.accent || '#806cf5',
-    gradient: campaign.gradient || DEFAULT_GRADIENT,
     discountBps: campaign.discount_bps.actual_bps,
     endsAtMs: campaign.ends_at_ms,
     stockLeft: campaign.stock_total > 0 ? campaign.stock_left : null,
@@ -84,7 +80,6 @@ function fromFallback(slide: FallbackHeroSlide): HeroSlide {
     ctaLabel: slide.ctaLabel,
     ctaLink: slide.ctaLink,
     accent: slide.accent ?? '#806cf5',
-    gradient: slide.gradient ?? DEFAULT_GRADIENT,
     discountBps: 0,
     endsAtMs: null,
     stockLeft: null,
@@ -173,7 +168,10 @@ export function CampaignCarousel({
         <div
           key={slide.id}
           className="relative min-h-[300px] animate-fade-in md:min-h-[360px]"
-          style={{ background: slide.gradient }}
+          // Every hero slide keeps the purple storefront base; campaign accents are
+          // restricted to badge/chip/glow overlays so green/orange/red never fills the hero.
+          style={{ background: PURPLE_HERO_GRADIENT }}
+          data-hero-gradient="purple"
           aria-roledescription="slide"
           aria-label={`${safeIndex + 1} of ${count}: ${slide.title}`}
         >
@@ -186,7 +184,12 @@ export function CampaignCarousel({
             aria-hidden
           />
           <div
-            className="pointer-events-none absolute -top-24 right-[18%] size-[420px] rounded-full opacity-40 blur-3xl"
+            className="pointer-events-none absolute inset-0"
+            style={{ background: heroAccentOverlay(slide.accent) }}
+            aria-hidden
+          />
+          <div
+            className="pointer-events-none absolute -top-24 right-[18%] size-[420px] rounded-full opacity-30 blur-3xl"
             style={{ background: slide.accent }}
             aria-hidden
           />

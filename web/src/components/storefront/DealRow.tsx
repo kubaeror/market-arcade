@@ -1,10 +1,11 @@
-import { ChevronRight, Flame } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 
 import type { CampaignItemView, DealSectionView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { editionLabel, rarityColor, wearLabel } from '../../lib/catalogFacets'
-import { formatDiscountBps, formatUsd } from '../../lib/format'
-import { ItemImage } from '../ui/ItemImage'
+import { formatDiscountBps } from '../../lib/format'
+import type { SkinCardData } from '../../lib/skinCard'
+import { SkinCard } from '../skins/SkinCard'
 
 /** Parses the wear/edition tokens encoded in a SKU for display when a row omits them. */
 function variantTokens(item: CampaignItemView): string {
@@ -32,75 +33,60 @@ export interface DealCardProps {
   onViewItem: (item: CampaignItemView) => void
 }
 
-/** Dense CS.MONEY-style item card for horizontal deal rows. */
+/** Dense CS.MONEY-style item card for horizontal deal rows (shared SkinCard). */
 export function DealCard({ item, onViewItem }: DealCardProps) {
   const color = rarityColor(item.rarity)
   const variant = variantTokens(item)
   const promo = item.promo_id != null
+  const data: SkinCardData = {
+    kind: item.stackable ? 'stackable' : 'unique_skin_variant',
+    instance_id: null,
+    sku: item.sku,
+    qty: 1,
+    name: item.name,
+    base_name: item.base_name,
+    image: item.image,
+    rarity: item.rarity,
+    rarity_color: color,
+    category: item.category,
+    collection_name: item.collection,
+    wear: null,
+    edition: null,
+    float_micro: null,
+    stickers: [],
+    sticker_count: 0,
+    price_cents: item.sale_price_cents,
+    fvm_cents: item.fvm_cents,
+    reference_price_cents: item.reference_price_cents,
+    discount_vs_reference_bps: item.discount_bps,
+    below_steam: item.sale_price_cents < item.reference_price_cents,
+    promo_purchase: promo,
+  }
   return (
-    <article
-      className="group w-[168px] shrink-0 overflow-hidden rounded-[12px] border border-line bg-surface transition-all duration-200 hover:-translate-y-0.5 hover:border-purple/45 hover:shadow-pop sm:w-[176px]"
-      data-testid="deal-card"
-      data-sku={item.sku}
-    >
-      <button
-        type="button"
-        onClick={() => onViewItem(item)}
-        className="block w-full cursor-pointer text-left focus-visible:outline-offset-[-2px]"
-      >
-        <span
-          className="relative block aspect-[5/4] overflow-hidden border-b border-line/70"
-          style={{
-            background: `radial-gradient(110% 95% at 50% 0%, ${color}2e 0%, #211f2a 70%)`,
-          }}
-        >
-          <ItemImage
-            image={item.image}
-            alt={item.name}
-            className="absolute inset-0 p-2.5"
-            glowColor={color}
-          />
-          {item.discount_bps > 0 && (
-            <span className="num absolute top-1.5 left-1.5 rounded-md bg-lavender px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#14121b] shadow-sm">
+    <div className="w-[168px] shrink-0 sm:w-[176px]">
+      <SkinCard
+        mode="market"
+        item={data}
+        onOpen={() => onViewItem(item)}
+        openLabel={`View deal: ${item.name}`}
+        variantLineOverride={variant || item.category || 'Item'}
+        showSteamLine
+        testId="deal-card"
+        promoBadge={
+          item.discount_bps > 0 ? (
+            <span className="num rounded-md bg-lavender px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#14121b] shadow-sm">
               {formatDiscountBps(item.discount_bps)}
             </span>
-          )}
-          {promo && (
-            <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-md border border-mint/35 bg-[#100f14]/80 px-1 py-0.5 text-[9px] font-bold text-mint backdrop-blur">
-              <Flame className="size-2.5" aria-hidden /> PROMO
-            </span>
-          )}
-          <span
-            aria-hidden
-            className="absolute inset-x-0 bottom-0 h-[2px]"
-            style={{ background: color }}
-          />
-        </span>
-        <span className="block px-2.5 pt-2 pb-2.5">
-          {variant && (
-            <span className="num mb-1 block truncate text-[10px] text-text3">{variant}</span>
-          )}
-          <span className="line-clamp-2 block min-h-[34px] text-[12.5px] leading-snug font-semibold text-text">
-            {item.name}
+          ) : null
+        }
+      >
+        {item.promo_remaining > 0 && promo && (
+          <span className="num mt-1 block text-[10px] text-mint/90">
+            {item.promo_remaining} left at promo price
           </span>
-          <span className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="num text-[15px] leading-none font-bold text-white">
-              {formatUsd(item.sale_price_cents)}
-            </span>
-            {item.reference_price_cents > item.sale_price_cents && (
-              <span className="num text-[10px] text-text3 line-through decoration-text3/60">
-                {formatUsd(item.reference_price_cents)}
-              </span>
-            )}
-          </span>
-          {item.promo_remaining > 0 && promo && (
-            <span className="num mt-1 block text-[10px] text-mint/90">
-              {item.promo_remaining} left at promo price
-            </span>
-          )}
-        </span>
-      </button>
-    </article>
+        )}
+      </SkinCard>
+    </div>
   )
 }
 

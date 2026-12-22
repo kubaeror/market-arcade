@@ -7,6 +7,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
+use engine::inventory::ItemInstance;
+use engine::items::stickers::sticker_previews_for_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::{IntakeState, SkuVaultState, VaultListKey, sku_quote, vault_list_key};
@@ -56,6 +58,7 @@ fn list_etag(
             filters.min_discount_bps.map(|v| v.to_string()),
         )
         .bool_field("only_sale", filters.only_sale)
+        .bool_field("below_steam", filters.below_steam)
         .bool_field("in_stock", filters.in_stock)
         .opt_field("intake_state", filters.intake_state.clone())
         .field("sort", filters.sort.as_str())
@@ -70,12 +73,34 @@ struct VaultListRow<'a> {
     discount_bps: i64,
 }
 
+fn preview_instances_by_sku(world: &World) -> BTreeMap<&str, &ItemInstance> {
+    let mut previews: BTreeMap<&str, &ItemInstance> = BTreeMap::new();
+    for instance in world.inventory.instances.values() {
+        if instance.owner_id != engine::vault::HOUSE_RETAIL_ACTOR
+            || instance.is_locked(world.world_time_ms)
+            || instance.is_escrowed()
+        {
+            continue;
+        }
+        previews
+            .entry(instance.sku.as_str())
+            .and_modify(|current| {
+                if instance.id < current.id {
+                    *current = instance;
+                }
+            })
+            .or_insert(instance);
+    }
+    previews
+}
+
 fn summary_for(
     index: &CatalogIndex,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
     books: &TopOfBookSnapshot,
+    preview_instance: Option<&ItemInstance>,
 ) -> Result<VaultItemSummary, ApiError> {
     let quote = world
         .quote_with_book(&sku.id, viewer, books)
@@ -134,8 +159,20 @@ fn summary_for(
         category_state: vault_quote.category_state.as_str().to_string(),
         demand_score_bps: vault_quote.demand_score_bps,
         demand_label: World::demand_label(vault_quote.demand_score_bps).to_string(),
+        promo_purchase: vault_quote.promo.is_some(),
         promo: vault_quote.promo.clone(),
         discount_vs_reference_bps,
+        preview_float_micro: preview_instance.map(|instance| instance.float_micro),
+        preview_wear: preview_instance
+            .and_then(|instance| instance.wear.clone())
+            .or_else(|| sku.wear.clone()),
+        preview_edition: preview_instance
+            .and_then(|instance| instance.edition.clone())
+            .or_else(|| sku.edition.clone()),
+        preview_stickers: preview_instance
+            .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+            .unwrap_or_default(),
+        delivery_lock_ms: world.purchase_lock_ms(),
     })
 }
 
@@ -179,10 +216,12 @@ pub async fn list_items(
     state.record_read_model_build();
     let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
+    let previews = preview_instances_by_sku(&world);
     let needs_quote = filters.only_sale
         || filters.min_price.is_some()
         || filters.max_price.is_some()
         || filters.min_discount_bps.is_some()
+        || filters.below_steam
         || filters.sort != "name";
     let mut candidates = Vec::new();
     for sku in &state.catalog.skus {
@@ -252,6 +291,12 @@ pub async fn list_items(
             if filters.only_sale && !key.has_promo {
                 continue;
             }
+            let reference = key.reference_price_cents.max(1);
+            let discount_bps =
+                mul_div_sat(reference.saturating_sub(key.sale_cents), 10_000, reference);
+            if filters.below_steam && discount_bps <= 0 {
+                continue;
+            }
             if let Some(min_price) = filters.min_price
                 && key.sale_cents < min_price
             {
@@ -262,9 +307,6 @@ pub async fn list_items(
             {
                 continue;
             }
-            let reference = key.reference_price_cents.max(1);
-            let discount_bps =
-                mul_div_sat(reference.saturating_sub(key.sale_cents), 10_000, reference);
             if let Some(min_discount) = filters.min_discount_bps
                 && discount_bps < min_discount
             {
@@ -280,10 +322,22 @@ pub async fn list_items(
             let ordering = match filters.sort.as_str() {
                 "price_asc" => a.key.sale_cents.cmp(&b.key.sale_cents),
                 "price_desc" => b.key.sale_cents.cmp(&a.key.sale_cents),
-                "discount" => b.discount_bps.cmp(&a.discount_bps),
+                "discount" | "below_steam" => b.discount_bps.cmp(&a.discount_bps),
                 "demand" => b.key.demand_score_bps.cmp(&a.key.demand_score_bps),
                 "stock" => b.key.stock_units.cmp(&a.key.stock_units),
                 "buyback" => b.key.buyback_cents.cmp(&a.key.buyback_cents),
+                "promo" => b
+                    .key
+                    .has_promo
+                    .cmp(&a.key.has_promo)
+                    .then_with(|| b.discount_bps.cmp(&a.discount_bps)),
+                "price_to_steam_asc" => {
+                    let lhs = i128::from(a.key.sale_cents)
+                        * i128::from(b.key.reference_price_cents.max(1));
+                    let rhs = i128::from(b.key.sale_cents)
+                        * i128::from(a.key.reference_price_cents.max(1));
+                    lhs.cmp(&rhs)
+                }
                 _ => a.sku.display_name.cmp(&b.sku.display_name),
             };
             ordering.then_with(|| a.sku.id.cmp(&b.sku.id))
@@ -298,6 +352,7 @@ pub async fn list_items(
                 row.sku,
                 viewer.as_deref(),
                 &books,
+                previews.get(row.sku.id.as_str()).copied(),
             )?);
         }
         (page_items, total, total_pages)
@@ -311,7 +366,14 @@ pub async fn list_items(
         });
         let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
         for sku in candidates.into_iter().skip(start).take(filters.per_page) {
-            page_items.push(summary_for(index, &world, sku, viewer.as_deref(), &books)?);
+            page_items.push(summary_for(
+                index,
+                &world,
+                sku,
+                viewer.as_deref(),
+                &books,
+                previews.get(sku.id.as_str()).copied(),
+            )?);
         }
         (page_items, total, total_pages)
     };
@@ -361,8 +423,17 @@ pub async fn item_detail(
         return Ok(response);
     }
     state.record_read_model_build();
+    let previews = preview_instances_by_sku(&world);
+    let preview_instance = previews.get(sku.id.as_str()).copied();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
-    let item = summary_for(index, &world, sku, viewer.as_deref(), &books)?;
+    let item = summary_for(
+        index,
+        &world,
+        sku,
+        viewer.as_deref(),
+        &books,
+        preview_instance,
+    )?;
     let quote = sku_quote(&world, &sku.id, viewer.as_deref()).map_err(ApiError::from)?;
     let description = index
         .base(sku.base_id.as_str())

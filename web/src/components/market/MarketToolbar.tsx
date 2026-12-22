@@ -41,9 +41,9 @@ export function MarketToolbar({
     <div className="space-y-3">
       <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
         <div>
-          <h1 className="text-[24px] leading-tight font-bold tracking-tight text-white md:text-[28px]">
-            Best prices. Instant delivery
-          </h1>
+          <h2 className="text-[18px] leading-tight font-bold tracking-tight text-white">
+            Market catalog
+          </h2>
           <p className="mt-1 text-xs text-text2">
             {total > 0 ? (
               <>

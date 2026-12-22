@@ -1798,7 +1798,10 @@ Public paginated SKU catalog + live market summary. Query parameters:
 - `float_min_micro`, `float_max_micro` (range overlap; stackables excluded when set),
 - `only_discounted` (best ask below reference, discount > 0),
 - `only_with_orders` (best bid or ask exists),
+- `only_listed` / `has_ask` (`true/1`; only SKUs with a live resting ask),
 - `sort`: `best_price` (default, alias `price_asc`), `price_desc`,
+  `below_steam` (deepest discount vs Steam first),
+  `price_to_steam_asc` (smallest price/reference ratio first),
   `biggest_discount`, `biggest_spread`, `newly_listed`, `top_volume`
   (tie-break SKU ascending),
 - `page` (1-based, default 1), `per_page` (default 24, max 100).
@@ -1847,7 +1850,13 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "volume_24h_gross_cents": 0,
       "sparkline": [],
       "discount_vs_reference_bps": null,
-      "demand": { "score_bps": 10000, "label": "steady" }
+      "demand": { "score_bps": 10000, "label": "steady" },
+      "preview_float_micro": null,
+      "preview_wear": null,
+      "preview_edition": null,
+      "preview_stickers": [],
+      "delivery_lock_ms": 1800000,
+      "promo_purchase": false
     }
   ],
   "total": 4108,
@@ -1866,8 +1875,15 @@ is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
 when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
 (oldest to newest). The server computes one top-of-book snapshot per request,
 applies static search/filter predicates and lightweight sort keys before
-pagination, and only builds full summary cards for the requested page; the
-response contract is unchanged.
+pagination, and only builds full summary cards for the requested page; preview
+enrichment is resolved from one per-request cheapest-ask pass.
+Card enrichment fields: `preview_float_micro`, `preview_wear`,
+`preview_edition` and `preview_stickers[]` come from the cheapest open ask's
+escrowed instance (falling back to SKU wear/edition when no instance is
+attached); `delivery_lock_ms` is the effective purchase lock applied to fills
+(`purchase_lock_ms × trade-lock multiplier`); `promo_purchase` is always
+`false` on Market cards (capped-buyback promo marker belongs to Vault
+purchases).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a
 strong `ETag` keyed by normalized filters/page/sort/search, world revision/time,
@@ -2556,9 +2572,11 @@ difficulty prices. Query parameters: `search`, `category`, `categories`
 validated against the catalog — empty, blank-token or unknown categories return
 `400 invalid_request`; combines with `category` as an intersection), `rarity`,
 `collection`, `wear`, `edition`, `min_price_cents`, `max_price_cents`,
-`min_discount_bps`, `only_sale` (`true/1`), `in_stock` (`true/1`),
-`intake_state` (`open|limited|full|reopening`), `sort` (`name`, `price_asc`,
-`price_desc`, `discount`, `demand`, `stock`, `buyback`), `page` (default 1),
+`min_discount_bps`, `only_sale` / `only_promo` (`true/1`), `below_steam` /
+`only_below_steam` (`true/1`; sale below simulated Steam reference),
+`in_stock` (`true/1`), `intake_state` (`open|limited|full|reopening`), `sort`
+(`name`, `price_asc`, `price_desc`, `discount`, `promo`, `below_steam`,
+`price_to_steam_asc`, `demand`, `stock`, `buyback`), `page` (default 1),
 `per_page` (default 24, max 100).
 
 **200 OK**
@@ -2603,7 +2621,13 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "demand_score_bps": 10000,
     "demand_label": "steady",
     "promo": null,
-    "discount_vs_reference_bps": -1212
+    "discount_vs_reference_bps": -1212,
+    "preview_float_micro": null,
+    "preview_wear": null,
+    "preview_edition": null,
+    "preview_stickers": [],
+    "delivery_lock_ms": 1800000,
+    "promo_purchase": false
   }],
   "total": 4108,
   "page": 1,
@@ -2617,7 +2641,12 @@ validated against the catalog — empty, blank-token or unknown categories retur
 The default `sort=name` path (without price/discount/promo filters) filters
 and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
-summaries only for the page. Response contract unchanged.
+summaries only for the page. Card enrichment: `preview_float_micro`,
+`preview_wear`, `preview_edition` and `preview_stickers[]` come from a
+deterministic available house retail instance (lowest instance id not
+locked/escrowed) with SKU wear/edition fallback; `delivery_lock_ms` is the
+checkout purchase lock; `promo_purchase` is `true` when the current price comes
+from an active promo (so a purchase carries the R14 capped-buyback marker).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
 `ETag` keyed by normalized filters/search/sort/page/per_page, world
@@ -2860,18 +2889,23 @@ Public CS.MONEY-style deals rows/carousels for the storefront, evaluated at
 effective projected idle time. Query: `limit` per section (default 8, clamp
 1–20). **200 OK**: `sections` (one `DealSectionView` per active hero campaign
 with id `campaign:<id>` plus generic rows `best_deals`, `knives_gloves`,
-`stickers`, `under_5`), top-level `total` (number of sections returned),
-`revision`, `world_time_ms` (effective projected time). Every section carries
-`id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`, `gradient`,
-`campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own `total`
-(number of matching items in that section before `limit` truncation). Only
-real discounted stock is returned (`stock_units > 0` and
+`stickers`, `cases_capsules`, `under_5`), top-level `total` (number of sections
+returned), `revision`, `world_time_ms` (effective projected time). Every
+section carries `id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`,
+`gradient`, `campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own
+`total` (number of matching items in that section before `limit` truncation).
+Only real discounted stock is returned (`stock_units > 0` and
 `sale_price_cents < reference_price_cents`, scanning each SKU with one quote).
 Campaign rows delegate to the active campaign items. Generic rows resolve the
 active promo per SKU: `best_deals` contains only rows with an active promo
-(`promo_id` set), while `knives_gloves`/`stickers`/`under_5` include any real
-discount and carry active promo metadata (`promo_id`, `promo_discount_bps`,
-`promo_remaining`) when the SKU is on promo.
+(`promo_id` set), while `knives_gloves`/`stickers`/`cases_capsules`/`under_5`
+include any real discount and carry active promo metadata (`promo_id`,
+`promo_discount_bps`, `promo_remaining`) when the SKU is on promo. CTA links
+start from `/vault?promo_only=true&sort=<sort>` and append the row's
+`category=<id>` (or `categories=<id,id>` for the knives/gloves row) so “See
+all” preserves the same category scope as `cta.filter`. The `knives_gloves`
+title is `Knives below $X` where `X` is the whole-dollar ceiling strictly above
+the priciest returned knife/glove sale price (fallback `$150` when empty).
 **Errors:** `400 invalid_request` for malformed `limit`.
 
 ### Sticker / category booms (Batch P)
@@ -2938,7 +2972,9 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 `ev`), `sort_dir` (`asc` default, `desc`), `category`, `rarity`, `collection`,
 `locker_id` (locker id or `main`), `status` (`available|locked|listed`),
 `source`, `kind` (`instance|stack`), `search`, `min_value_cents`,
-`max_value_cents`, `has_stickers` (`true/1`).
+`max_value_cents`, `has_stickers` (`true/1`), `wear`, `edition`,
+`float_min_micro`, `float_max_micro` (inclusive instance float range; stackables
+excluded when set).
 
 **200 OK**:
 
@@ -2994,7 +3030,8 @@ parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
     "container_key_sku": null,
     "container_keys_owned": null,
     "container_opens_available": null,
-    "container_ev_per_open_cents": null
+    "container_ev_per_open_cents": null,
+    "promo_purchase": false
   }],
   "groups": [{ "key": "sku:sticker-34_stack", "label": "Sticker | ...", "items": [], "total_units": 3, "total_value_cents": 99, "total_pnl_cents": 39 }],
   "total": 1,

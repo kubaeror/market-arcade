@@ -10,6 +10,7 @@ use serde::Serialize;
 /// Unified inventory entry (unique instance or stack) for server-side
 /// filtering, sorting and grouping.
 #[derive(Debug, Clone, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InventoryEntryDto {
     /// `instance` or `stack`.
     pub kind: String,
@@ -111,6 +112,9 @@ pub struct InventoryEntryDto {
     pub container_opens_available: Option<u64>,
     /// Estimated container opening value in cents.
     pub container_ev_per_open_cents: Option<i64>,
+    /// True when the entry was bought from VAULT730 at a promo price and
+    /// still carries the capped-buyback promo-purchase marker.
+    pub promo_purchase: bool,
 }
 
 /// One grouped bucket of inventory entries.

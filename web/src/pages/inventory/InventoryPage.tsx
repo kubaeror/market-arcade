@@ -152,7 +152,7 @@ export function InventoryPage() {
       <InventorySummaryCards summary={summary} />
 
       <div className="flex items-start gap-5">
-        <div className="hidden w-64 shrink-0 lg:block">
+        <div className="hidden w-[250px] shrink-0 lg:block">
           <div className="sticky top-[120px] max-h-[calc(100vh-136px)] overflow-y-auto pr-0.5">
             <LockerSidebar
               lockers={data?.lockers ?? []}
@@ -192,8 +192,8 @@ export function InventoryPage() {
           </div>
 
           {inventoryQuery.isLoading && !data ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-              {Array.from({ length: 10 }).map((_, index) => (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+              {Array.from({ length: 12 }).map((_, index) => (
                 <SkeletonCard key={index} />
               ))}
             </div>

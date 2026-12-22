@@ -1,6 +1,7 @@
 import type { InventoryResponse } from '../../api/types'
 import type { InventoryViewFilters } from '../../lib/inventoryFilters'
 import { formatUsd } from '../../lib/format'
+import { PURPLE_HERO_GRADIENT, heroAccentOverlay } from '../../lib/heroTheme'
 
 /** Inventory title + live count/value summary line. */
 export function InventoryPageHeader({
@@ -17,16 +18,35 @@ export function InventoryPageHeader({
   fetching: boolean
 }) {
   return (
-    <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
+    <section
+      aria-label="Inventory overview"
+      data-hero-gradient="purple"
+      className="relative overflow-hidden rounded-panel border border-white/10 px-4 py-4 shadow-card md:px-5"
+      style={{ background: PURPLE_HERO_GRADIENT }}
+    >
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(16,15,20,0.78) 0%, rgba(16,15,20,0.56) 52%, rgba(16,15,20,0.2) 100%)',
+        }}
+        aria-hidden
+      />
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{ background: heroAccentOverlay('#ccd2ff') }}
+        aria-hidden
+      />
+      <div className="relative flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-text">Inventory</h1>
-          <span className="rounded-full border border-lavender/30 bg-lavender/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-lavender uppercase">
-            Stacks · instances · lockers
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">Inventory</h1>
+          <span className="rounded-full border border-white/20 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-lavender uppercase backdrop-blur">
+            Stacks · instances · storage
           </span>
-          {fetching && <span className="text-[11px] text-text3">Syncing valuations…</span>}
+          {fetching && <span className="text-[11px] text-white/75">Syncing valuations…</span>}
         </div>
-        <p className="mt-1 text-xs text-text2">
+        <p className="mt-1 text-xs text-white/80">
           {data ? (
             <>
               <span className="num font-semibold text-text">{filteredCount}</span> entr
@@ -49,6 +69,7 @@ export function InventoryPageHeader({
           )}
         </p>
       </div>
-    </div>
+      </div>
+    </section>
   )
 }
