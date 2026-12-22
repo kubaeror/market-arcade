@@ -140,6 +140,13 @@ QUESTS="$(jq -er '.content_counts.quests // 0' "$BODY")"
 [[ "$BASE_ITEMS" -gt 0 && "$SKUS" -gt 0 && "$QUESTS" -gt 0 ]] || fail "health catalog/content counts are empty"
 echo "  ok: database=$DB_STATE base_items=$BASE_ITEMS skus=$SKUS quests=$QUESTS"
 
+step "ready"
+request GET /api/ready
+expect_status 200 "ready"
+jq -e '.ready == true and .status == "ready" and .persistence == "ok"' "$BODY" >/dev/null \
+  || fail "readiness response is not ready"
+echo "  ok: ready store=$(jq -r '.store // "unknown"' "$BODY") persistence=ok"
+
 step "bootstrap"
 request GET /api/bootstrap
 expect_status 200 "bootstrap"

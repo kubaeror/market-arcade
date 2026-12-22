@@ -51,30 +51,17 @@ pub async fn create_profile(
         color: avatar.color,
     });
     let now = now_ms();
-    let (revision, world_time_ms, profile) = {
-        let mut world = state.world.lock().await;
-        if let Some(active) = &world.active_session {
-            let profile_name = world
-                .profile(&active.profile_id)
-                .map_or_else(|| active.profile_id.clone(), |profile| profile.name.clone());
-            let extra = world
-                .profile(&active.profile_id)
-                .map_or(serde_json::Value::Null, |profile| {
-                    value_or_null(&active_profile_summary(profile))
-                });
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "session_active",
-                format!("This world is already being played by {profile_name}"),
-            )
-            .with_extra("active_profile", extra));
-        }
-        let profile = match world.create_profile(&request.name, difficulty, avatar, now) {
-            Ok(profile) => profile,
-            Err(WorldError::SessionActive { profile_name, .. }) => {
-                let extra = world.active_profile().map_or(serde_json::Value::Null, |p| {
-                    value_or_null(&active_profile_summary(p))
-                });
+    let ((profile_id, profile), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            if let Some(active) = &world.active_session {
+                let profile_name = world
+                    .profile(&active.profile_id)
+                    .map_or_else(|| active.profile_id.clone(), |profile| profile.name.clone());
+                let extra = world
+                    .profile(&active.profile_id)
+                    .map_or(serde_json::Value::Null, |profile| {
+                        value_or_null(&active_profile_summary(profile))
+                    });
                 return Err(ApiError::new(
                     StatusCode::CONFLICT,
                     "session_active",
@@ -82,21 +69,30 @@ pub async fn create_profile(
                 )
                 .with_extra("active_profile", extra));
             }
-            Err(err) => return Err(err.into()),
-        };
-        (
-            world.revision,
-            world.world_time_ms,
-            profile_summary(&profile),
-        )
-    };
-    state.persist_world().await?;
+            let profile = match world.create_profile(&request.name, difficulty, avatar, now) {
+                Ok(profile) => profile,
+                Err(WorldError::SessionActive { profile_name, .. }) => {
+                    let extra = world.active_profile().map_or(serde_json::Value::Null, |p| {
+                        value_or_null(&active_profile_summary(p))
+                    });
+                    return Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "session_active",
+                        format!("This world is already being played by {profile_name}"),
+                    )
+                    .with_extra("active_profile", extra));
+                }
+                Err(err) => return Err(err.into()),
+            };
+            Ok((profile.id.clone(), profile_summary(&profile)))
+        })
+        .await?;
     state.broadcast(json!({
         "type": "revision",
         "revision": revision,
         "world_time_ms": world_time_ms,
         "reason": "profile_created",
-        "profile_id": profile.id,
+        "profile_id": profile_id,
     }));
     let body = Json(CreateProfileResponse { revision, profile });
     Ok((StatusCode::CREATED, body).into_response())

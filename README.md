@@ -56,8 +56,10 @@ controller performs the external GitHub push and Coolify deployment at
   `vault_session` cookie sessions with single active session and idle watchdog,
   deferred chunked catch-up, operator Bearer endpoints under `/api/operator/*`,
   read-only allowlisted `/images/*` media, structured error envelopes,
-  PostgreSQL JSONB snapshot store (or in-memory store when no DB), CLI admin
-  helpers (`serve`, `migrate`, `reset`), `/api/health` + `/api/bootstrap` data
+  fail-closed PostgreSQL JSONB snapshot store (explicit
+  `ALLOW_MEMORY_STORE=1` dev/E2E in-memory mode only; unreachable configured DB
+  aborts startup), CLI admin helpers (`serve`, `migrate`, `reset`),
+  `/api/health` liveness + `/api/ready` readiness and `/api/bootstrap` data
   version/count reporting, and non-production `/api/test/*` helpers gated by
   `TEST_HELPERS=1`.
 - Frontend (`web/`): React 19 + TypeScript + Vite + Tailwind v4 storefront and
@@ -259,6 +261,7 @@ production values (secrets) live in Coolify, never in git.
 | `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
 | `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
 | `TEST_HELPERS`   | api     | Non-production: exactly `1` registers `/api/test/*` helpers (default disabled) |
+| `ALLOW_MEMORY_STORE` | api | Explicit local-dev/E2E opt-in (`1`) for the ephemeral in-memory store when `DATABASE_URL` is unset; startup refuses to boot otherwise |
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
 | `RUST_LOG`       | api     | tracing filter (default `info`)                    |

@@ -1,10 +1,13 @@
 //! VAULT730 persistence layer.
 //!
 //! Owns everything that talks to PostgreSQL: the versioned world snapshot
-//! store, migrations and repository tables. The server keeps a single
-//! [`db::Database`] handle and treats the database as optional — without a
-//! `DATABASE_URL` the API still boots and `/api/health` reports the database
-//! as `unavailable`, persisting the world in memory instead.
+//! store, migrations and repository tables. This crate exposes both a
+//! PostgreSQL store (`PgWorldStore`, the production backend) and an explicit
+//! in-memory store (`MemoryWorldStore`, tests/E2E only). Server bootstrap in
+//! `crates/server` is fail-closed: a configured `DATABASE_URL` must connect
+//! and migrate or startup aborts; the in-memory store is used only without
+//! `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` for local
+//! development/E2E.
 
 pub mod db;
 pub mod error;

@@ -84,7 +84,7 @@ pub(crate) fn mutation_claims(
 /// Returns structured `no_active_session`, `session_mismatch`,
 /// `profile_retired` or `unauthorized` errors.
 pub(crate) fn verified_owner(
-    world: &mut World,
+    world: &World,
     claims: &crate::session::SessionClaims,
 ) -> Result<String, ApiError> {
     let profile = verify_session(world, claims)?;

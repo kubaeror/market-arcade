@@ -19,8 +19,8 @@ use tracing::{info, warn};
 
 use crate::state::{AppState, now_ms, snapshot_fingerprint};
 
-/// Attempts made when connecting to PostgreSQL at startup before falling back
-/// to the in-memory store.
+/// Attempts made when connecting to PostgreSQL at startup before aborting
+/// bootstrap (startup is fail-closed; there is no in-memory fallback).
 const DB_CONNECT_ATTEMPTS: u32 = 5;
 /// Initial retry backoff; doubled after every failed attempt.
 const DB_CONNECT_BASE_DELAY_MS: u64 = 500;
@@ -68,6 +68,12 @@ pub struct ServerConfig {
     pub version: &'static str,
     /// Expose `/api/test/*` helper routes (env `TEST_HELPERS=1`; never in production).
     pub test_helpers: bool,
+    /// Explicit local/dev opt-in to run with the in-memory store when no
+    /// `DATABASE_URL` is configured (env `ALLOW_MEMORY_STORE=1`).
+    pub allow_memory_store: bool,
+    /// Optional override for startup PostgreSQL connect attempts (tests use
+    /// `Some(1)` to fail fast); defaults to [`DB_CONNECT_ATTEMPTS`].
+    pub database_connect_attempts: Option<u32>,
 }
 
 /// Fatal errors during bootstrap.
@@ -93,6 +99,14 @@ pub enum BootstrapError {
     /// Snapshot fingerprinting failed.
     #[error("snapshot error: {0}")]
     Snapshot(String),
+    /// A database URL was configured but the database is unreachable.
+    #[error("database unavailable: {0}")]
+    DatabaseUnavailable(String),
+    /// No database URL is configured and the in-memory store was not opted in.
+    #[error(
+        "no DATABASE_URL configured; refusing to boot with an ephemeral in-memory store (set ALLOW_MEMORY_STORE=1 for local development or E2E)"
+    )]
+    MemoryStoreNotAllowed,
 }
 
 /// Generates a fresh seed for a brand-new world (used when `WORLD_SEED` is
@@ -152,13 +166,16 @@ fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, B
 }
 
 /// Connects to PostgreSQL when configured, runs migrations, then boots with
-/// the PostgreSQL store (falling back to the in-memory store with a warning
-/// when the database is unreachable).
+/// the PostgreSQL store. Startup is fail-closed: a configured but unreachable
+/// database, or a migration error, aborts bootstrap. The in-memory store is
+/// used only when no `DATABASE_URL` is configured and the caller explicitly
+/// opted in via `ALLOW_MEMORY_STORE=1` (`allow_memory_store`).
 ///
 /// # Errors
 ///
-/// Returns [`BootstrapError`] when data files are invalid, migrations fail on
-/// a reachable database, or the world cannot be loaded/initialized.
+/// Returns [`BootstrapError`] when data files are invalid, the database is
+/// unreachable or migrations fail, the in-memory store is not explicitly
+/// allowed, or the world cannot be loaded/initialized.
 pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError> {
     let db = if let Some(url) = config
         .database_url
@@ -167,9 +184,13 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         .filter(|url| !url.is_empty())
     {
         let url = url.to_owned();
+        let attempts = config
+            .database_connect_attempts
+            .unwrap_or(DB_CONNECT_ATTEMPTS)
+            .max(1);
         let mut attempt_number = 0_u32;
         let connected = retry_async(
-            DB_CONNECT_ATTEMPTS,
+            attempts,
             Duration::from_millis(DB_CONNECT_BASE_DELAY_MS),
             move || {
                 let url = url.clone();
@@ -179,12 +200,12 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
                     match persistence::db::connect(&url).await {
                         Ok(pool) => Ok(pool),
                         Err(err) => {
-                            if attempt < DB_CONNECT_ATTEMPTS {
+                            if attempt < attempts {
                                 let delay_ms = DB_CONNECT_BASE_DELAY_MS
                                     .saturating_mul(1_u64 << (attempt - 1).min(20));
                                 warn!(
                                     attempt,
-                                    attempts = DB_CONNECT_ATTEMPTS,
+                                    attempts,
                                     delay_ms,
                                     %err,
                                     "database connection failed; retrying"
@@ -204,16 +225,21 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
                 Some(pool)
             }
             Err(err) => {
-                warn!(
+                tracing::error!(
                     %err,
-                    attempts = DB_CONNECT_ATTEMPTS,
-                    "database unavailable at startup; using in-memory world store"
+                    attempts,
+                    "database unavailable at startup; refusing to fall back to in-memory store"
                 );
-                None
+                return Err(BootstrapError::DatabaseUnavailable(err.to_string()));
             }
         }
     } else {
-        info!("DATABASE_URL not set; using in-memory world store");
+        if !config.allow_memory_store {
+            return Err(BootstrapError::MemoryStoreNotAllowed);
+        }
+        warn!(
+            "DATABASE_URL not set and ALLOW_MEMORY_STORE=1; using ephemeral in-memory world store"
+        );
         None
     };
     let store: Arc<dyn WorldStore> = match &db {
@@ -322,6 +348,7 @@ async fn bootstrap_inner(
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         last_saved_fingerprint: Arc::new(Mutex::new(Some(fingerprint))),
+        last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         catchup_task: Arc::new(Mutex::new(None)),
     })
 }
