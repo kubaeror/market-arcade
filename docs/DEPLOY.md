@@ -376,12 +376,17 @@ docker compose -f compose.coolify.yaml up -d api
 
 ## Backups
 
+The canonical verified backup/restore tooling and runbook are
+[`docs/BACKUP.md`](BACKUP.md) and `scripts/backup-db.sh` /
+`scripts/restore-db.sh` (checksums, `pg_restore --list` verification,
+retention, offsite/encrypted hook, restore drills). The manual commands below
+remain a fallback.
+
 Only the PostgreSQL database holds mutable world state (single JSONB snapshot
 row plus SQLx migrations); the catalog/content/images are committed under
 `data/` and mounted read-only, so they are reproducible from git. Secrets
-live in Coolify env and are not in the dump. World snapshots are small
-(~7–10 MB JSON as of the balance harness), so full `pg_dump` backups are
-cheap.
+live in Coolify env and are not in the dump. World snapshots are ~19–24 MB
+JSON, so full `pg_dump` backups are cheap.
 
 1. Find the runtime `db` container name (Coolify resource → db container, or
    `docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}'`):
@@ -417,7 +422,9 @@ cheap.
 
 Use a dump compatible with the release you are running (schema changes are
 forward-only; restore a pre-upgrade dump before rolling back to an older
-image).
+image). Prefer `scripts/restore-db.sh` as documented in
+[`docs/BACKUP.md`](BACKUP.md) for checksum/archive verification and safety
+guards.
 
 1. Stop the API so no writes can race the restore (Coolify stop `api`, or
    `docker stop <api-container>`; `web` may remain up briefly returning 502).

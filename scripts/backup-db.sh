@@ -76,9 +76,9 @@ Environment:
   PGCONNECT_TIMEOUT       libpq connect timeout in seconds (default: 10).
 
 Files are named vault730-db-<UTC YYYYMMDDTHHMMSSZ>.dump / .dump.sha256.
-Retention only considers regular files in BACKUP_DIR whose names match that
-exact pattern; unrelated files are never touched. Requires pg_dump,
-pg_restore, and sha256sum.
+Retention only considers regular, non-symlink files in BACKUP_DIR whose names
+match that exact pattern; symlinks and unrelated files are never touched.
+Requires pg_dump, pg_restore, and sha256sum.
 EOF
 }
 
@@ -451,7 +451,24 @@ if [[ -n "$OFFSITE_CMD" ]]; then
   fi
 fi
 
-# Retention: strictly own vault730-db-<UTC>.dump files directly in BACKUP_DIR.
+# Retention: strictly own regular, non-symlink vault730-db-<UTC>.dump files
+# directly in BACKUP_DIR. Never remove symlinks or non-regular entries.
+remove_own_dump_pair() {
+  local dump_path="$1"
+  local sha_path="${dump_path}.sha256"
+  if [[ -L "$dump_path" || ! -f "$dump_path" ]]; then
+    log "retention: skipping non-regular dump ${dump_path##*/}"
+    return 0
+  fi
+  if [[ -L "$sha_path" || ( -e "$sha_path" && ! -f "$sha_path" ) ]]; then
+    log "retention: skipping non-regular checksum for ${dump_path##*/}"
+    return 0
+  fi
+  log "retention: deleting ${dump_path##*/}"
+  rm -f -- "$dump_path" "$sha_path" || return 1
+  return 0
+}
+
 prune_own_backups() {
   local dumps=() kept=0
   local path name ts cutoff_stamp idx
@@ -459,7 +476,8 @@ prune_own_backups() {
   shopt -s nullglob
   for path in "$BACKUP_DIR/${PREFIX}-"*.dump; do
     name="${path##*/}"
-    if [[ "$name" =~ ^vault730-db-[0-9]{8}T[0-9]{6}Z\.dump$ ]]; then
+    if [[ "$name" =~ ^vault730-db-[0-9]{8}T[0-9]{6}Z\.dump$ ]] &&
+      [[ ! -L "$path" && -f "$path" ]]; then
       dumps+=("$path")
     fi
   done
@@ -469,8 +487,7 @@ prune_own_backups() {
     kept="${#dumps[@]}"
     for ((idx = 0; idx < kept - RETENTION_COUNT; idx++)); do
       old_glob="${dumps[$idx]}"
-      log "retention: deleting ${old_glob##*/}"
-      rm -f -- "$old_glob" "$old_glob.sha256" || return 1
+      remove_own_dump_pair "$old_glob" || return 1
     done
   else
     cutoff_stamp="$(date -u -d "@$((NOW_EPOCH - RETENTION_DAYS * 86400))" +%Y%m%dT%H%M%SZ)"
@@ -479,8 +496,7 @@ prune_own_backups() {
       ts="${name#"${PREFIX}-"}"
       ts="${ts%.dump}"
       if [[ "$ts" < "$cutoff_stamp" ]]; then
-        log "retention: deleting ${name}"
-        rm -f -- "$path" "$path.sha256" || return 1
+        remove_own_dump_pair "$path" || return 1
       fi
     done
   fi

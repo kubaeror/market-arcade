@@ -106,6 +106,85 @@ fi
 STUB
 chmod +x "$STUB_BIN/pg_dump" "$STUB_BIN/pg_restore"
 
+# Minimal stand-in for `age` used to exercise the documented encrypted offsite
+# hook/decrypt drill without requiring age, real keys, or network access.
+cat >"$STUB_BIN/age" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+mode="encrypt"
+recipient=""
+identity=""
+out=""
+input=""
+while (($# > 0)); do
+  case "$1" in
+    -r)
+      (($# >= 2)) || { printf 'stub age: -r needs a value\n' >&2; exit 1; }
+      recipient="$2"
+      shift 2
+      ;;
+    -d)
+      mode="decrypt"
+      shift
+      ;;
+    -i)
+      (($# >= 2)) || { printf 'stub age: -i needs a value\n' >&2; exit 1; }
+      identity="$2"
+      shift 2
+      ;;
+    -o)
+      (($# >= 2)) || { printf 'stub age: -o needs a value\n' >&2; exit 1; }
+      out="$2"
+      shift 2
+      ;;
+    -*)
+      printf 'stub age: unsupported option %s\n' "$1" >&2
+      exit 1
+      ;;
+    *)
+      [[ -z "$input" ]] || { printf 'stub age: multiple inputs\n' >&2; exit 1; }
+      input="$1"
+      shift
+      ;;
+  esac
+done
+[[ -n "$input" && -n "$out" ]] || { printf 'stub age: input and -o required\n' >&2; exit 1; }
+if [[ -n "${STUB_AGE_FAIL_ON:-}" ]]; then
+  case "$(basename "$input")" in
+    $STUB_AGE_FAIL_ON)
+      printf 'stub age: forced failure\n' >&2
+      exit 1
+      ;;
+  esac
+fi
+umask 077
+case "$mode" in
+  encrypt)
+    [[ -n "$recipient" ]] || { printf 'stub age: recipient required\n' >&2; exit 1; }
+    {
+      printf 'age-stub-v1\n'
+      base64 <"$input"
+    } >"$out"
+    ;;
+  decrypt)
+    [[ -n "$identity" && -r "$identity" && -s "$identity" ]] || {
+      printf 'stub age: identity file required\n' >&2
+      exit 1
+    }
+    head -n 1 -- "$input" | grep -qx 'age-stub-v1' || {
+      printf 'stub age: invalid ciphertext\n' >&2
+      exit 1
+    }
+    tail -n +2 -- "$input" | base64 -d >"$out"
+    ;;
+  *)
+    printf 'stub age: unknown mode\n' >&2
+    exit 1
+    ;;
+esac
+STUB
+chmod +x "$STUB_BIN/age"
+
 FAKE_URL="postgres://vault:supersecret@db:5432/vault"
 TESTS_RUN=0
 FAILED=0
@@ -419,6 +498,72 @@ test_backup_retention_count_and_validation() {
   pass "backup count retention + validation"
 }
 
+test_backup_retention_skips_symlinks() {
+  local case_dir="$TMPROOT/backup-retention-symlinks"
+  local log="$TMPROOT/backup-retention-symlinks.log"
+  mkdir -p "$case_dir"
+  local stamp_old stamp_mixed stamp_dangling stamp_prune
+  stamp_old="$(date -u -d '10 days ago' +%Y%m%dT%H%M%SZ)"
+  stamp_mixed="$(date -u -d '9 days ago' +%Y%m%dT%H%M%SZ)"
+  stamp_dangling="$(date -u -d '8 days ago' +%Y%m%dT%H%M%SZ)"
+  stamp_prune="$(date -u -d '15 days ago' +%Y%m%dT%H%M%SZ)"
+  local target="$case_dir/nonmatching-target"
+  local target_sha="$case_dir/nonmatching-target-sha"
+  printf 'target' >"$target"
+  printf 'target-sha' >"$target_sha"
+
+  # Matching old dump name that is a symlink (plus paired symlink checksum).
+  local symlink_dump="$case_dir/vault730-db-${stamp_old}.dump"
+  ln -s "$target" "$symlink_dump"
+  ln -s "$target_sha" "${symlink_dump}.sha256"
+
+  # Regular old dump paired with a symlink checksum: skip the whole pair.
+  local mixed_dump="$case_dir/vault730-db-${stamp_mixed}.dump"
+  printf 'old-dump' >"$mixed_dump"
+  ln -s "$target_sha" "${mixed_dump}.sha256"
+
+  # Dangling symlink with matching dump name.
+  local dangling_dump="$case_dir/vault730-db-${stamp_dangling}.dump"
+  ln -s "$case_dir/does-not-exist" "$dangling_dump"
+
+  # A normal old regular pair must still be pruned.
+  local prune_dump="$case_dir/vault730-db-${stamp_prune}.dump"
+  printf 'prune-me' >"$prune_dump"
+  printf 'prune-me-sha' >"${prune_dump}.sha256"
+
+  run_env "$log" BACKUP_DIR="$case_dir" DATABASE_URL="$FAKE_URL" \
+    BACKUP_RETENTION_DAYS=7 "$BACKUP_SCRIPT"
+  assert_eq 0 "$RC" "backup with symlink retention exit code"
+  assert_contains "$OUT" "backup ok" "backup with symlink retention succeeded"
+  assert_no_file "$prune_dump" "old regular matching dump pruned"
+  assert_no_file "${prune_dump}.sha256" "old regular matching checksum pruned"
+  [[ -L "$symlink_dump" ]] || fail "matching symlink dump preserved"
+  [[ -L "${symlink_dump}.sha256" ]] || fail "matching symlink checksum preserved"
+  assert_file "$target" "symlink dump target preserved"
+  assert_file "$target_sha" "symlink checksum target preserved"
+  assert_file "$mixed_dump" "old regular dump with symlink checksum skipped"
+  [[ -L "${mixed_dump}.sha256" ]] || fail "paired symlink checksum preserved"
+  [[ -L "$dangling_dump" ]] || fail "dangling matching symlink preserved"
+
+  # Count retention must also ignore symlinks and prune only regular dumps.
+  local count_dir="$TMPROOT/backup-retention-symlinks-count"
+  mkdir -p "$count_dir"
+  local count_regular="$count_dir/vault730-db-${stamp_old}.dump"
+  printf 'old-regular' >"$count_regular"
+  printf 'old-regular-sha' >"${count_regular}.sha256"
+  local count_symlink="$count_dir/vault730-db-${stamp_mixed}.dump"
+  ln -s "$target" "$count_symlink"
+
+  run_env "$TMPROOT/backup-retention-symlinks-count.log" BACKUP_DIR="$count_dir" \
+    DATABASE_URL="$FAKE_URL" BACKUP_RETENTION_COUNT=1 "$BACKUP_SCRIPT"
+  assert_eq 0 "$RC" "backup with symlink count retention exit code"
+  assert_no_file "$count_regular" "count retention prunes old regular dump"
+  assert_no_file "${count_regular}.sha256" "count retention prunes old regular checksum"
+  [[ -L "$count_symlink" ]] || fail "count retention preserves matching symlink"
+  assert_file "$target" "count retention preserves symlink target"
+  pass "retention skips symlink/non-regular entries and preserves targets"
+}
+
 test_backup_offsite_hook() {
   local case_dir="$TMPROOT/backup-offsite"
   local log="$TMPROOT/backup-offsite.log"
@@ -450,6 +595,240 @@ test_backup_offsite_hook() {
   assert_no_secrets "$OUT" "offsite hook failure output"
   assert_file "$(only_dump "$fail_dir")" "local backup kept after offsite failure"
   pass "backup offsite hook args + failure keeps local backup"
+}
+
+# Run a backup that copies its verified dump+checksum pair to a separate
+# directory standing in for an offsite remote (no network required).
+run_fake_offsite_backup() {
+  local local_dir="$1"
+  local offsite_dir="$2"
+  local log="$3"
+  mkdir -p "$offsite_dir"
+  # Single quotes are intentional: the hook expands variables in its own sh -c.
+  # shellcheck disable=SC2016
+  run_env "$log" BACKUP_DIR="$local_dir" DATABASE_URL="$FAKE_URL" \
+    OFFSITE_DIR="$offsite_dir" \
+    BACKUP_OFFSITE_CMD='set -eu
+      cp -- "$1" "$2" "$OFFSITE_DIR"/' "$BACKUP_SCRIPT"
+}
+
+test_offsite_roundtrip_restore_drill() {
+  local local_dir="$TMPROOT/offsite-rt-local"
+  local offsite_dir="$TMPROOT/offsite-rt-remote"
+  local drill_dir="$TMPROOT/offsite-rt-drill"
+  local log="$TMPROOT/offsite-rt-backup.log"
+  run_fake_offsite_backup "$local_dir" "$offsite_dir" "$log"
+  assert_eq 0 "$RC" "offsite backup exit code"
+  assert_no_secrets "$OUT" "offsite backup output"
+  local local_dump base
+  local_dump="$(only_dump "$local_dir")"
+  base="$(basename "$local_dump")"
+  assert_file "$offsite_dir/$base" "offsite dump copied"
+  assert_file "$offsite_dir/${base}.sha256" "offsite checksum copied"
+  cmp -s "$local_dump" "$offsite_dir/$base" || fail "offsite dump matches local"
+  cmp -s "${local_dump}.sha256" "$offsite_dir/${base}.sha256" || fail "offsite checksum matches local"
+
+  # Simulate complete loss of the local backup volume.
+  rm -f -- "$local_dump" "${local_dump}.sha256"
+  assert_no_file "$local_dump" "local dump removed to simulate loss"
+  assert_no_file "${local_dump}.sha256" "local checksum removed to simulate loss"
+
+  # Fetch the pair from offsite into a clean drill directory.
+  mkdir -p "$drill_dir"
+  cp -- "$offsite_dir/$base" "$offsite_dir/${base}.sha256" "$drill_dir"/
+  local fetched="$drill_dir/$base"
+
+  local verify_log="$TMPROOT/offsite-rt-verify.log"
+  run_env "$verify_log" env -u DATABASE_URL -u PGDATABASE -u PGHOST -u PGPORT \
+    -u PGUSER -u PGPASSWORD -u PGPASSFILE "$RESTORE_SCRIPT" --verify-only "$fetched"
+  assert_eq 0 "$RC" "offsite verify-only exit code"
+  assert_contains "$OUT" "checksum ok" "offsite verify-only checks checksum"
+  assert_contains "$OUT" "TABLE DATA public world_state" "offsite verify-only lists TOC"
+  assert_no_secrets "$OUT" "offsite verify-only output"
+
+  local dry_log="$TMPROOT/offsite-rt-dry.log"
+  run_env "$dry_log" DATABASE_URL="$FAKE_URL" "$RESTORE_SCRIPT" --dry-run "$fetched"
+  assert_eq 0 "$RC" "offsite dry-run exit code"
+  assert_contains "$OUT" "dry run" "offsite dry-run message"
+  assert_no_secrets "$OUT" "offsite dry-run output"
+  assert_not_contains "$(cat "$dry_log")" "RESTORE_ARGS" "offsite dry-run does not restore"
+
+  local restore_log="$TMPROOT/offsite-rt-restore.log"
+  run_env "$restore_log" DATABASE_URL="$FAKE_URL" "$RESTORE_SCRIPT" --yes "$fetched"
+  assert_eq 0 "$RC" "offsite restore exit code"
+  assert_contains "$OUT" "restore complete" "offsite restore completion"
+  assert_no_secrets "$OUT" "offsite restore output"
+  assert_contains "$(cat "$restore_log")" \
+    "RESTORE_ARGS:--clean --if-exists --no-owner --exit-on-error --no-password" \
+    "offsite restore uses safe flags"
+  assert_contains "$(cat "$restore_log")" \
+    "RESTORE_TARGET:host=db port=5432 user=vault db=vault pw=set" \
+    "offsite restore parses target URL into PG* env"
+  assert_no_secrets "$(cat "$restore_log")" "offsite restore stub log"
+  pass "offsite roundtrip: backup -> offsite copy -> local loss -> fetch -> verify -> restore"
+}
+
+test_offsite_corrupted_copy_refused() {
+  local local_dir="$TMPROOT/offsite-corrupt-local"
+  local offsite_dir="$TMPROOT/offsite-corrupt-remote"
+  local drill_dir="$TMPROOT/offsite-corrupt-drill"
+  local log="$TMPROOT/offsite-corrupt-backup.log"
+  run_fake_offsite_backup "$local_dir" "$offsite_dir" "$log"
+  assert_eq 0 "$RC" "offsite corrupt-case backup exit code"
+  local local_dump base
+  local_dump="$(only_dump "$local_dir")"
+  base="$(basename "$local_dump")"
+
+  mkdir -p "$drill_dir"
+  cp -- "$offsite_dir/$base" "$offsite_dir/${base}.sha256" "$drill_dir"/
+  printf 'tampered-offsite-byte' >>"$drill_dir/$base"
+
+  local verify_log="$TMPROOT/offsite-corrupt-verify.log"
+  run_env "$verify_log" env -u DATABASE_URL -u PGDATABASE -u PGHOST -u PGPORT \
+    -u PGUSER -u PGPASSWORD -u PGPASSFILE "$RESTORE_SCRIPT" --verify-only "$drill_dir/$base"
+  assert_eq 6 "$RC" "offsite corrupted dump verify-only exit code"
+  assert_contains "$OUT" "checksum verification failed" "offsite corrupted dump message"
+  assert_no_secrets "$OUT" "offsite corrupted dump output"
+  if [[ -f "$verify_log" ]]; then
+    assert_not_contains "$(cat "$verify_log")" "LIST_ARGS" "corrupted offsite copy not listed"
+  fi
+
+  local restore_log="$TMPROOT/offsite-corrupt-restore.log"
+  run_env "$restore_log" DATABASE_URL="$FAKE_URL" "$RESTORE_SCRIPT" --yes "$drill_dir/$base"
+  assert_eq 6 "$RC" "offsite corrupted dump restore exit code"
+  assert_no_secrets "$OUT" "offsite corrupted restore output"
+  if [[ -f "$restore_log" ]]; then
+    assert_not_contains "$(cat "$restore_log")" "RESTORE_ARGS" "corrupted offsite copy not restored"
+  fi
+
+  # Fresh copies: corrupt only the checksum fetched from offsite.
+  cp -- "$offsite_dir/$base" "$offsite_dir/${base}.sha256" "$drill_dir"/
+  local zeros
+  zeros="$(printf '%064d' 0)"
+  printf '%s  %s\n' "$zeros" "$base" >"$drill_dir/${base}.sha256"
+  local sha_log="$TMPROOT/offsite-corrupt-sha.log"
+  run_env "$sha_log" env -u DATABASE_URL -u PGDATABASE -u PGHOST -u PGPORT \
+    -u PGUSER -u PGPASSWORD -u PGPASSFILE "$RESTORE_SCRIPT" --verify-only "$drill_dir/$base"
+  assert_eq 6 "$RC" "offsite corrupted checksum exit code"
+  assert_contains "$OUT" "checksum verification failed" "offsite corrupted checksum message"
+  if [[ -f "$sha_log" ]]; then
+    assert_not_contains "$(cat "$sha_log")" "LIST_ARGS" "corrupted checksum copy not listed"
+  fi
+  pass "offsite corrupted dump or checksum refused before pg_restore"
+}
+
+test_offsite_encrypted_pipeline_roundtrip() {
+  local local_dir="$TMPROOT/offsite-enc-local"
+  local offsite_dir="$TMPROOT/offsite-enc-remote"
+  local drill_dir="$TMPROOT/offsite-enc-drill"
+  local log="$TMPROOT/offsite-enc-backup.log"
+  local key_file="$TMPROOT/offsite-age-identity.txt"
+  printf 'AGE-SECRET-KEY-TEST-ONLY-NOT-REAL\n' >"$key_file"
+  chmod 600 "$key_file"
+  local recipient="age1testonlyrecipientnotarealkey"
+  mkdir -p "$offsite_dir"
+
+  # Mirrors the documented encrypted hook: encrypt both artifacts into a
+  # private temp dir, copy ciphertext offsite, clean up temp files on exit.
+  # Single quotes are intentional: the hook expands variables in its own sh -c.
+  # shellcheck disable=SC2016
+  run_env "$log" BACKUP_DIR="$local_dir" DATABASE_URL="$FAKE_URL" \
+    OFFSITE_DIR="$offsite_dir" AGE_RECIPIENT="$recipient" TMPDIR="$TMPROOT" \
+    BACKUP_OFFSITE_CMD='
+      set -eu
+      tmp="$(mktemp -d "${TMPDIR:-/tmp}/vault730-offsite-enc.XXXXXX")"
+      cleanup() {
+        rm -f -- "$tmp"/*.age 2>/dev/null || true
+        rmdir -- "$tmp" 2>/dev/null || true
+      }
+      trap cleanup EXIT
+      age -r "$AGE_RECIPIENT" -o "$tmp/$(basename "$1").age" "$1"
+      age -r "$AGE_RECIPIENT" -o "$tmp/$(basename "$2").age" "$2"
+      cp -- "$tmp"/*.age "$OFFSITE_DIR"/
+    ' "$BACKUP_SCRIPT"
+  assert_eq 0 "$RC" "encrypted offsite backup exit code"
+  assert_no_secrets "$OUT" "encrypted offsite backup output"
+  assert_not_contains "$OUT" "AGE-SECRET-KEY-TEST-ONLY-NOT-REAL" "age identity not printed"
+  assert_not_contains "$OUT" "$recipient" "age recipient not printed"
+
+  local local_dump base
+  local_dump="$(only_dump "$local_dir")"
+  base="$(basename "$local_dump")"
+  assert_file "$offsite_dir/${base}.age" "encrypted offsite dump stored"
+  assert_file "$offsite_dir/${base}.sha256.age" "encrypted offsite checksum stored"
+  assert_no_file "$offsite_dir/$base" "plaintext dump not stored offsite"
+  assert_no_file "$offsite_dir/${base}.sha256" "plaintext checksum not stored offsite"
+  assert_eq "0" "$(find "$TMPROOT" -maxdepth 1 -name 'vault730-offsite-enc.*' | wc -l | tr -d ' ')" \
+    "encrypted hook temp dir/files cleaned up"
+  assert_contains "$(head -n 1 "$offsite_dir/${base}.age")" "age-stub-v1" \
+    "offsite artifact is wrapped ciphertext"
+
+  # Simulate loss of local backups, fetch ciphertext, decrypt into drill dir.
+  rm -f -- "$local_dump" "${local_dump}.sha256"
+  mkdir -p "$drill_dir"
+  cp -- "$offsite_dir/${base}.age" "$offsite_dir/${base}.sha256.age" "$drill_dir"/
+  PATH="$STUB_BIN:$PATH" age -d -i "$key_file" -o "$drill_dir/$base" \
+    "$drill_dir/${base}.age" || fail "decrypt offsite dump"
+  PATH="$STUB_BIN:$PATH" age -d -i "$key_file" -o "$drill_dir/${base}.sha256" \
+    "$drill_dir/${base}.sha256.age" || fail "decrypt offsite checksum"
+  local fetched="$drill_dir/$base"
+  grep -q '^PGDMP-FAKE-DUMP$' "$fetched" || fail "decrypted dump matches original payload"
+  (cd "$drill_dir" && sha256sum -c --status "${base}.sha256") || fail "decrypted checksum verifies"
+
+  local verify_log="$TMPROOT/offsite-enc-verify.log"
+  run_env "$verify_log" env -u DATABASE_URL -u PGDATABASE -u PGHOST -u PGPORT \
+    -u PGUSER -u PGPASSWORD -u PGPASSFILE "$RESTORE_SCRIPT" --verify-only "$fetched"
+  assert_eq 0 "$RC" "encrypted offsite verify-only exit code"
+  assert_contains "$OUT" "checksum ok" "encrypted offsite verify-only checks checksum"
+  assert_contains "$OUT" "TABLE DATA public world_state" "encrypted offsite verify-only lists TOC"
+  assert_no_secrets "$OUT" "encrypted offsite verify-only output"
+
+  local restore_log="$TMPROOT/offsite-enc-restore.log"
+  run_env "$restore_log" DATABASE_URL="$FAKE_URL" "$RESTORE_SCRIPT" --yes "$fetched"
+  assert_eq 0 "$RC" "encrypted offsite restore exit code"
+  assert_contains "$OUT" "restore complete" "encrypted offsite restore completion"
+  assert_no_secrets "$OUT" "encrypted offsite restore output"
+  assert_contains "$(cat "$restore_log")" \
+    "RESTORE_ARGS:--clean --if-exists --no-owner --exit-on-error --no-password" \
+    "encrypted offsite restore uses safe flags"
+
+  # Failure path: second encryption fails after the first temp ciphertext was
+  # written; the hook cleanup trap must still remove the temp dir/files, backup
+  # must exit 7, and the verified local backup must remain.
+  local fail_local="$TMPROOT/offsite-enc-fail-local"
+  local fail_offsite="$TMPROOT/offsite-enc-fail-remote"
+  local fail_log="$TMPROOT/offsite-enc-fail.log"
+  mkdir -p "$fail_offsite"
+  # Single quotes are intentional: the hook expands variables in its own sh -c.
+  # shellcheck disable=SC2016
+  run_env "$fail_log" BACKUP_DIR="$fail_local" DATABASE_URL="$FAKE_URL" \
+    OFFSITE_DIR="$fail_offsite" AGE_RECIPIENT="$recipient" TMPDIR="$TMPROOT" \
+    STUB_AGE_FAIL_ON='*.sha256' \
+    BACKUP_OFFSITE_CMD='
+      set -eu
+      tmp="$(mktemp -d "${TMPDIR:-/tmp}/vault730-offsite-enc.XXXXXX")"
+      cleanup() {
+        rm -f -- "$tmp"/*.age 2>/dev/null || true
+        rmdir -- "$tmp" 2>/dev/null || true
+      }
+      trap cleanup EXIT
+      age -r "$AGE_RECIPIENT" -o "$tmp/$(basename "$1").age" "$1"
+      age -r "$AGE_RECIPIENT" -o "$tmp/$(basename "$2").age" "$2"
+      cp -- "$tmp"/*.age "$OFFSITE_DIR"/
+    ' "$BACKUP_SCRIPT"
+  assert_eq 7 "$RC" "encrypted hook failure exit code"
+  assert_no_secrets "$OUT" "encrypted hook failure output"
+  assert_not_contains "$OUT" "AGE-SECRET-KEY-TEST-ONLY-NOT-REAL" \
+    "age identity not printed on failure"
+  local fail_dump
+  fail_dump="$(only_dump "$fail_local")"
+  assert_file "$fail_dump" "local dump kept after encrypted hook failure"
+  assert_file "${fail_dump}.sha256" "local checksum kept after encrypted hook failure"
+  assert_eq "0" "$(find "$TMPROOT" -maxdepth 1 -name 'vault730-offsite-enc.*' | wc -l | tr -d ' ')" \
+    "encrypted hook temp dir/files cleaned up after failure"
+  assert_eq "0" "$(find "$fail_offsite" -mindepth 1 | wc -l | tr -d ' ')" \
+    "nothing copied offsite after encrypted hook failure"
+  pass "encrypted offsite hook (stub age) roundtrip restores after decrypt + checksum"
 }
 
 test_restore_verify_only() {
@@ -654,7 +1033,11 @@ for test_fn in \
   test_backup_verify_failure_cleanup \
   test_backup_retention_days \
   test_backup_retention_count_and_validation \
+  test_backup_retention_skips_symlinks \
   test_backup_offsite_hook \
+  test_offsite_roundtrip_restore_drill \
+  test_offsite_corrupted_copy_refused \
+  test_offsite_encrypted_pipeline_roundtrip \
   test_restore_verify_only \
   test_restore_verify_only_missing_checksum_warns \
   test_restore_checksum_mismatch_refused \
