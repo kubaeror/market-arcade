@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   STORAGE_KEYS,
   clearOfflineReportPending,
-  clearOperatorKey,
   clearPendingPath,
   markOnboardingDone,
   readBasket,
@@ -12,7 +11,6 @@ import {
   readNotificationReadIds,
   readOfflineReportPending,
   readOnboardingDone,
-  readOperatorKey,
   readPendingPath,
   readQuestTrackerOpen,
   readScreenerAlerts,
@@ -27,7 +25,6 @@ import {
   writeJson,
   writeMarketSavedViews,
   writeNotificationReadIds,
-  writeOperatorKey,
   writePendingPath,
   writeQuestTrackerOpen,
   writeScreenerAlerts,
@@ -58,6 +55,7 @@ describe('storage keys', () => {
     expect(STORAGE_KEYS.offlineReportPending('p_1')).toBe('vault_report_pending_p_1')
     expect(STORAGE_KEYS.pendingPath).toBe('vault_pending_path')
     expect(STORAGE_KEYS.operatorKey).toBe('vault_operator_key')
+    expect(STORAGE_KEYS.operatorKeyRemember).toBe('vault_operator_key_remember')
     expect(STORAGE_KEYS.questTrackerOpen).toBe('vault_quest_tracker_open')
   })
 })
@@ -149,20 +147,13 @@ describe('domain storage helpers', () => {
     expect(readOfflineReportPending('p_1')).toBeNull()
   })
 
-  it('keeps pending path and operator key session-scoped', () => {
+  it('keeps pending path session-scoped', () => {
     writePendingPath('/market?search=knife')
     expect(readPendingPath()).toBe('/market?search=knife')
     expect(window.sessionStorage.getItem('vault_pending_path')).toBe('/market?search=knife')
     expect(window.localStorage.getItem('vault_pending_path')).toBeNull()
     clearPendingPath()
     expect(readPendingPath()).toBeNull()
-
-    writeOperatorKey('secret-token')
-    expect(readOperatorKey()).toBe('secret-token')
-    expect(window.sessionStorage.getItem('vault_operator_key')).toBe('secret-token')
-    expect(window.localStorage.getItem('vault_operator_key')).toBeNull()
-    clearOperatorKey()
-    expect(readOperatorKey()).toBeNull()
   })
 
   it('defaults the quest tracker to open and persists closed state', () => {

@@ -1,5 +1,7 @@
 # VAULT730 Catalog (`data/catalog.json`)
 
+> Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
+
 Real Counter-Strike 2 item names, rarities, images, container odds and deterministic seed prices
 for the curated VAULT730 catalog (skins, stickers, cases, keys, collectibles, charms, agents,
 music kits, pins, patches and sealed graffiti). Everything here is simulated game data for a

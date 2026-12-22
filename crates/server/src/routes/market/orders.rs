@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use engine::market::OrderStatusFilter;
 use engine::market::requests::OrderRequest;
 
@@ -13,6 +14,7 @@ use crate::dto::market::{
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
+use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
 };
@@ -30,8 +32,8 @@ pub async fn preview_order(
     ApiJson(request): ApiJson<OrderRequest>,
 ) -> Result<Json<OrderPreviewResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let owner = verified_owner(&world, &claims)?;
     let preview = world
         .preview_order(&owner, &request)
         .map_err(ApiError::from)?;
@@ -52,27 +54,42 @@ pub async fn place_order(
     State(state): State<AppState>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<OrderRequest>,
-) -> Result<Json<PlaceOrderResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
+    let key = idempotency_key(&headers)?;
+    let request_hash = request_hash(&request)?;
     let now = now_ms();
-    let (outcome, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let outcome = world
-            .place_order(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        (outcome, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
-    {
+    let commit = state
+        .commit_idempotent_mutation(
+            &claims.profile_id,
+            "market.order.create",
+            key.as_deref(),
+            request_hash,
+            StatusCode::OK,
+            |world| {
+                verified_owner(world, &claims)?;
+                Ok(())
+            },
+            |world| {
+                let owner = verified_owner(world, &claims)?;
+                world
+                    .place_order(&owner, &request, now)
+                    .map_err(ApiError::from)
+            },
+            |outcome, revision, world_time_ms| {
+                response_value(&PlaceOrderResponse {
+                    revision,
+                    world_time_ms,
+                    outcome,
+                })
+            },
+        )
+        .await?;
+    if !commit.replayed {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "market_order");
     }
-    Ok(Json(PlaceOrderResponse {
-        revision,
-        world_time_ms,
-        outcome,
-    }))
+    Ok(into_http_response(commit))
 }
 
 /// `DELETE /api/market/orders/{id}` — cancel an open order/iceberg tips.
@@ -87,15 +104,14 @@ pub async fn cancel_order(
 ) -> Result<Json<CancelOrderResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
-    let (outcome, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let outcome = world
-            .cancel_order(&owner, &order_id, now)
-            .map_err(ApiError::from)?;
-        (outcome, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (outcome, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .cancel_order(&owner, &order_id, now)
+                .map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "market_cancel");
