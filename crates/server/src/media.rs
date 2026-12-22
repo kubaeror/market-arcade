@@ -1,4 +1,10 @@
 //! Static catalog images served safely from `DATA_DIR/images`.
+//!
+//! Allowlisted filenames are opened beneath `DATA_DIR/images` after rejecting
+//! path separators, `..`, leading dots and NUL. Symlink containment is not
+//! canonicalized: production data is baked read-only with no upload/write
+//! route; if `DATA_DIR` ever becomes writable/untrusted, canonicalize and
+//! reject escaping symlinks before opening.
 
 use std::fs::Metadata;
 use std::io;
@@ -79,12 +85,13 @@ async fn open_image(path: std::path::PathBuf) -> Result<(File, Metadata), ApiErr
     Ok((File::from_std(file), metadata))
 }
 
-/// Builds a strong validator from file length and modification time.
+/// Builds a quoted validator from file length and modification time.
 ///
 /// Both values are stable across server restarts for an unchanged file and
-/// change when the file is replaced. Length is included so a rewrite with a
-/// different content length invalidates the tag even within the same
-/// modification timestamp.
+/// change on normal replacement (content length or mtime). This is a cheap
+/// metadata validator rather than a content hash: a same-length replacement
+/// preserving mtime can collide, and a missing/pre-epoch mtime falls back to
+/// `0`. Acceptable for baked read-only catalog media.
 fn etag_for(metadata: &Metadata) -> String {
     let modified_nanos = metadata
         .modified()
@@ -156,24 +163,25 @@ fn if_none_match_header_matches(headers: &HeaderMap, current_etag: &str) -> bool
         .any(|value| if_none_match_matches(value, current_etag))
 }
 
-/// Streams `file` in bounded chunks instead of loading the whole image into
-/// memory.
-fn file_body(file: File, chunk_size: usize) -> Body {
+/// Streams `file` in bounded chunks capped at the declared `len` so in-place
+/// growth cannot exceed `Content-Length`.
+fn file_body(file: File, len: u64, chunk_size: usize) -> Body {
     let chunk_size = chunk_size.max(1);
-    let stream = stream::unfold((file, false), move |(mut file, finished)| async move {
+    let reader = file.take(len);
+    let stream = stream::unfold((reader, false), move |(mut reader, finished)| async move {
         if finished {
             return None;
         }
         let mut buffer = vec![0_u8; chunk_size];
-        match file.read(&mut buffer).await {
+        match reader.read(&mut buffer).await {
             Ok(0) => None,
             Ok(read) => {
                 buffer.truncate(read);
-                Some((Ok(Bytes::from(buffer)), (file, false)))
+                Some((Ok(Bytes::from(buffer)), (reader, false)))
             }
             Err(error) => {
                 tracing::warn!(error = %error, "image stream read failed");
-                Some((Err(error), (file, true)))
+                Some((Err(error), (reader, true)))
             }
         }
     });
@@ -181,8 +189,9 @@ fn file_body(file: File, chunk_size: usize) -> Body {
 }
 
 /// `GET`/`HEAD /images/{file}` — serves allowlisted catalog images with
-/// content type, streaming body, strong `ETag` and conditional `304` support.
-/// Traversal and unknown names are rejected with 404.
+/// content type, bounded streaming body, quoted `ETag` (length + mtime) and
+/// conditional `304` support. Traversal and unknown names are rejected with
+/// 404.
 ///
 /// # Errors
 ///
@@ -227,7 +236,7 @@ pub async fn serve_image(
     let body = if method == Method::HEAD || metadata.len() == 0 {
         Body::empty()
     } else {
-        file_body(file_handle, chunk_size)
+        file_body(file_handle, metadata.len(), chunk_size)
     };
     Response::builder()
         .status(StatusCode::OK)

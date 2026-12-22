@@ -2,7 +2,8 @@
 
 mod common;
 
-use std::fs;
+use std::fs::{self, FileTimes};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -197,15 +198,21 @@ async fn images_support_etag_conditional_304_head_and_weak_or_list_forms() {
         header_str(&head_headers, header::CACHE_CONTROL),
         CACHE_CONTROL
     );
+    assert_eq!(
+        header_str(&head_headers, header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
 
     // Strong, weak, list and wildcard conditional forms all return 304.
     let weak = format!("W/{etag}");
     let list = format!("\"other\", {etag}");
+    let ows_list = format!(" \t\"other\" \t, \tW/{etag} \t");
     let malformed_then_match = format!("garbage, {etag}");
     for value in [
         etag.clone(),
         weak,
         list,
+        ows_list,
         malformed_then_match,
         "*".to_string(),
     ] {
@@ -223,6 +230,10 @@ async fn images_support_etag_conditional_304_head_and_weak_or_list_forms() {
             header_str(&cond_headers, header::CACHE_CONTROL),
             CACHE_CONTROL
         );
+        assert_eq!(
+            header_str(&cond_headers, header::X_CONTENT_TYPE_OPTIONS),
+            "nosniff"
+        );
     }
     let (status, cond_headers, body) = request_raw(
         &app,
@@ -238,6 +249,10 @@ async fn images_support_etag_conditional_304_head_and_weak_or_list_forms() {
         header_str(&cond_headers, header::CACHE_CONTROL),
         CACHE_CONTROL
     );
+    assert_eq!(
+        header_str(&cond_headers, header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
 
     // Non-matching validators and ignored If-Modified-Since fall back to 200.
     for (name, value) in [
@@ -252,6 +267,50 @@ async fn images_support_etag_conditional_304_head_and_weak_or_list_forms() {
         assert_eq!(body, bytes);
         assert_eq!(header_str(&resp_headers, header::ETAG), etag);
     }
+}
+
+#[tokio::test]
+async fn images_accept_uppercase_and_duplicate_if_none_match_headers() {
+    let (app, state) = test_app(25).await;
+    let image = state
+        .catalog
+        .base_items
+        .first()
+        .map(|item| item.image.clone())
+        .expect("catalog has images");
+    let uri = format!("/images/{image}");
+    let (status, headers, _) = get_raw(&app, &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let etag = header_str(&headers, header::ETAG).to_string();
+
+    // Header names are case-insensitive and all duplicate fields are checked.
+    let (status, cond_headers, body) =
+        request_raw(&app, Method::GET, &uri, &[("IF-NONE-MATCH", etag.as_str())]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    assert_eq!(header_str(&cond_headers, header::ETAG), etag);
+    assert_eq!(
+        header_str(&cond_headers, header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
+
+    let (status, cond_headers, body) = request_raw(
+        &app,
+        Method::GET,
+        &uri,
+        &[
+            ("If-None-Match", "\"other\""),
+            ("If-None-Match", etag.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    assert_eq!(header_str(&cond_headers, header::ETAG), etag);
+    assert_eq!(
+        header_str(&cond_headers, header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
 }
 
 #[tokio::test]
@@ -276,6 +335,47 @@ async fn image_etag_changes_when_file_changes_and_missing_allowlisted_is_404() {
     .await;
     assert_eq!(status, StatusCode::NOT_MODIFIED);
 
+    // Same-length rewrite with a forced distinct mtime must invalidate ETag.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&image_path)
+        .expect("open image for same-length rewrite");
+    file.write_all(b"other image").expect("same-length rewrite");
+    file.set_times(
+        FileTimes::new()
+            .set_modified(SystemTime::now() + Duration::from_secs(60))
+            .set_accessed(SystemTime::now()),
+    )
+    .expect("force distinct mtime");
+    drop(file);
+    let (status, headers, bytes) = get_raw(&app, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, b"other image");
+    assert_eq!(
+        header_str(&headers, header::CONTENT_LENGTH),
+        "other image".len().to_string()
+    );
+    let same_len_etag = header_str(&headers, header::ETAG).to_string();
+    assert_ne!(same_len_etag, first_etag);
+    let (status, _, body) = request_raw(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", first_etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"other image");
+    let (status, _, _) = request_raw(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", same_len_etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+
     fs::write(&image_path, b"second longer image").expect("replace image");
     let (status, headers, bytes) = get_raw(&app, uri).await;
     assert_eq!(status, StatusCode::OK);
@@ -285,13 +385,13 @@ async fn image_etag_changes_when_file_changes_and_missing_allowlisted_is_404() {
         "second longer image".len().to_string()
     );
     let second_etag = header_str(&headers, header::ETAG).to_string();
-    assert_ne!(second_etag, first_etag);
+    assert_ne!(second_etag, same_len_etag);
 
     let (status, _, body) = request_raw(
         &app,
         Method::GET,
         uri,
-        &[("If-None-Match", first_etag.as_str())],
+        &[("If-None-Match", same_len_etag.as_str())],
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -310,6 +410,89 @@ async fn image_etag_changes_when_file_changes_and_missing_allowlisted_is_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json 404");
     assert_eq!(json["error"]["code"], "image_not_found");
+}
+
+#[tokio::test]
+async fn zero_length_and_multichunk_media_bodies_are_capped_to_declared_length() {
+    let temp = TempDataDir::new();
+    let image_path = temp.path.join("images").join("placeholder-item.svg");
+    let app = temp_app(&temp).await;
+    let uri = "/images/placeholder-item.svg";
+
+    fs::write(&image_path, b"").expect("write empty image");
+    let (status, headers, body) = get_raw(&app, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header_str(&headers, header::CONTENT_LENGTH), "0");
+    assert!(body.is_empty());
+    let empty_etag = header_str(&headers, header::ETAG).to_string();
+    assert!(empty_etag.starts_with("\"0-"));
+    let (status, _, body) = request_raw(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", empty_etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+
+    // 80 KiB forces at least three 32 KiB-max stream chunks.
+    let payload: Vec<u8> = (0..80_000_usize)
+        .map(|index| u8::try_from(index % 251).expect("payload byte"))
+        .collect();
+    fs::write(&image_path, &payload).expect("write large image");
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request builds");
+    let response = app.clone().oneshot(request).await.expect("router responds");
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    assert_eq!(
+        header_str(&headers, header::CONTENT_LENGTH),
+        payload.len().to_string()
+    );
+    let large_etag = header_str(&headers, header::ETAG).to_string();
+    assert!(large_etag.starts_with(&format!("\"{:x}-", payload.len())));
+
+    // Grow the file in place after headers were computed but before body poll:
+    // the stream must stop at the declared length.
+    {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&image_path)
+            .expect("open image for append");
+        file.write_all(b"in-place growth past declared content length")
+            .expect("append growth");
+    }
+    let mut body = response.into_body();
+    let mut bytes = Vec::new();
+    let mut frames = 0_usize;
+    while let Some(frame) = body.frame().await {
+        let frame = frame.expect("body frame");
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        frames += 1;
+        bytes.extend_from_slice(&data);
+    }
+    assert!(
+        frames >= 3,
+        "expected multi-chunk stream, got {frames} frames"
+    );
+    assert_eq!(bytes.len(), payload.len());
+    assert_eq!(bytes, payload);
+
+    // The grown file still reports exactly its declared-body bytes via the
+    // new metadata on the next request.
+    let (status, headers, bytes) = get_raw(&app, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        bytes.len(),
+        payload.len() + b"in-place growth past declared content length".len()
+    );
+    assert_ne!(header_str(&headers, header::ETAG), large_etag);
 }
 
 #[tokio::test]

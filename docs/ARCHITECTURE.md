@@ -313,10 +313,12 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   idempotent per tick index; snapshot schema uses serde defaults/hydration.
 - Static media served only from an allowlist of catalog image filenames plus
   `placeholder-item.svg`, with path traversal rejection, bounded streaming
-  bodies, strong `ETag`/`If-None-Match` 304 validation and `Cache-Control:
-  public, max-age=86400, stale-while-revalidate=604800` (filenames are not
-  content-hashed, so no `immutable`; Caddy edge-cache alignment is a follow-up
-  with PR #16).
+  bodies (≤32 KiB per read, capped to `Content-Length`), quoted `ETag`
+  (length + mtime)/`If-None-Match` 304 validation and `Cache-Control: public,
+  max-age=86400, stale-while-revalidate=604800` (filenames are not
+  content-hashed, so no `immutable`; symlink containment is an accepted
+  residual for baked read-only data; Caddy `encode`/edge-cache alignment is a
+  follow-up with PR #16).
 
 ## Testing, tooling and operations
 
@@ -363,8 +365,9 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   `gosu` and upgraded Alpine packages, persisted `pgdata`, loopback-only host
   port for local dev) + `web` (Caddy serving SPA and proxying `/api/*`,
   `/api/events` SSE without buffering, `/events`, `/images/*`; CSP/security and
-  cache headers; API media `ETag`/`Cache-Control` pass through unchanged; web
-  published on localhost:8080). `compose.coolify.yaml` is the
+  cache headers; API media `ETag`/`Cache-Control` are forwarded by
+  `reverse_proxy`, with Caddy `encode`/edge-cache alignment tracked for PR #16;
+  web published on localhost:8080). `compose.coolify.yaml` is the
   production Coolify resource: only `web` is routed by Traefik on
   `market.local` via explicit labels on the external `coolify` network; `api`
   and `db` have no host ports, secrets are required env, `TEST_HELPERS` is
