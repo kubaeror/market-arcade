@@ -75,7 +75,6 @@ so they are not lost:
 | --- | --- | --- |
 | #4 F2 SkinCard | List-mode checkbox overlays the image while the top row reserves a gap; `FloatField` commits on unchanged blur | Cosmetic; follow-up polish PR or fold into next UI batch |
 | #7 P0 persistence/atomicity | CLI `reset_database` still clear-then-save; repeated already-read contact mark / re-ack existing offline report still saves; small doc wording/test note | Non-blocking; follow-up with P1 persistence/read-model work |
-| #1/#3/#7 docs | `docs/DEPLOY.md` healthcheck wording (`/api/ready`) and memory-fallback note need reconciliation when #1/#3/#7 merge sequentially | Resolve during sequential PR merge conflict resolution |
 | #2 audit H-5/H-7 | Shas/digest pinning, Caddy `@latest` removal, cargo/npm/image audit + SBOM, CI PostgreSQL migration test service, built-image smoke, Dependabot/Renovate | Planned in `docs/AUDIT-2026-12-22-PLAN.md` P0-4 (not in #3) |
 | #2 audit follow-ups | P0-5 observability/metrics/access-log baseline; P1 read-model scan/caching; snapshot write amplification; catch-up/shutdown drain; full retire cleanup; typed contract generation; large-module splits; web 97 lint warnings | Pr-sized roadmap P0–P3 in audit plan; #7 starts P0-1/P0-2, #6 starts P0-3 |
 | #8 F4 | Long 14-day harness/full E2E not run in implementer worktree; review fixed SSE privacy, alerts, rivals, templates, offers, banners and E2E/screenshots | Covered by CI E2E on PR + controller final gate; re-review PASS |

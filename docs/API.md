@@ -3306,18 +3306,25 @@ read via `GET /api/offline-report`.
   `503 writer_lock_lost` and latches until restart. Mutations persist the
   trial snapshot before swapping in-memory state (see **Idempotency, atomicity
   and optimistic concurrency**); background tick/idle/catch-up saves use the
-  same lock and fingerprint bump path. Startup loads the snapshot, rejects a
-  newer `schema_version`, recovers any persisted active session by clearing it
-  and catching up elapsed real time offline at x1, and saves an initialized
-  world when no row exists. A configured but unreachable database or held
-  writer lock aborts startup (no silent memory fallback); the in-memory store
-  is used only without `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1`
-  (local dev/E2E), where `/api/health` reports `database: "unavailable"` and
+  same lock and fingerprint bump path. Startup validates the loaded
+  catalog/content pack, applies ordered snapshot schema migrations (rejecting
+  a newer, missing or malformed `schema_version`), hydrates legacy fields per
+  subsystem, accepts legacy snapshots without metadata and attaches it in
+  memory (persisted on the next snapshot write), logs catalog/content/config
+  fingerprint drift as a warning, validates the hydrated world against the
+  loaded catalog, recovers any persisted active session by clearing it and
+  catching up elapsed real time offline at x1, and saves an initialized world
+  when no row exists. A configured but unreachable database or held writer lock
+  aborts startup (no silent memory fallback); the in-memory store is used only
+  without `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` (local
+  dev/E2E), where `/api/health` reports `database: "unavailable"` and
   `/api/ready` reports `store: "memory"`, `database: "not_configured"`,
   `writer_lock: "not_applicable"`. Graceful shutdown stops/joins background
   workers (including catch-up), saves the final dirty snapshot, then releases
   the writer lock/connection. CLI `reset` takes the same lock and atomically
-  replaces the snapshot, releasing the lock on success or failure.
+  replaces the snapshot, releasing the lock on success or failure. Schema
+  versioning, golden fixtures and the version-bump procedure are described in
+  `docs/ARCHITECTURE.md`.
 ## Secondary venues: Exchange, Wanted Board, OTC, Quiet Desk and Lot House (Task 7)
 
 All secondary-venue money uses integer USD cents and Vault Balance unless an
