@@ -9,16 +9,18 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-22 (build of this commit):
-//   total JS: 1,902,844 raw / 529,089 gzip (85 files)
-//   total CSS: 149,665 raw / 20,212 gzip (1 file)
-//   entry JS (index-*.js): 539,814 raw / 158,976 gzip
-//   largest JS (entry): 539,814 raw / 158,976 gzip
-// Budgets add ~10% headroom over the baseline; update them deliberately when a
-// reviewed change grows the bundle (and record the new numbers here and in
+// Budgets are bytes. Measured baseline on 2026-12-22 after route/overlay
+// code-splitting (build of this commit):
+//   total JS: 1,960,592 raw / 600,008 gzip (166 files)
+//   total CSS: 150,164 raw / 20,254 gzip (1 file)
+//   entry JS (index-*.js): 436,412 raw / 133,972 gzip
+//   largest JS (entry): 436,412 raw / 133,972 gzip
+// Splitting routes reduces the entry payload while aggregate gzip rises slightly
+// because each chunk compresses independently; update budgets deliberately when
+// a reviewed change grows the bundle (and record the new numbers here and in
 // docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_100_000, gzip: 580_000 },
+  totalJs: { raw: 2_100_000, gzip: 650_000 },
   totalCss: { raw: 165_000, gzip: 22_500 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },
