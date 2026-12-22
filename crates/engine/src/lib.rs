@@ -6,11 +6,10 @@
 //! reproducible from `(seed, commands)`.
 //!
 //! Every state change goes through a pure engine operation that returns a
-//! structured result; the server never mutates state directly. Task 4 ships
-//! the world skeleton: profiles, single active session, virtual clock and
-//! offline catch-up, contact catalogue, append-only ledger, operator codes,
-//! and placeholder subsystem structs that later tasks extend with serde
-//! defaults.
+//! structured result; the server never mutates state directly. The snapshot
+//! carries profiles, the single active session, virtual clock and offline
+//! catch-up, contact catalogue, append-only ledger, operator codes and
+//! subsystem states (with serde defaults for older snapshots).
 
 pub mod catalog_index;
 pub mod codes;
