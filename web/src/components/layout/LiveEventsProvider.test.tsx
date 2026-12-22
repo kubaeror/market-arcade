@@ -313,8 +313,12 @@ describe('LiveEventsProvider resync and reconnect handling', () => {
     // pending tick invalidation was cancelled.
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy.mock.calls[0]).toEqual([])
-    // Status was refetched at the resync revision, without a second bridge
-    // revision invalidation.
+    // Status was refetched exactly once at the resync revision, without a
+    // duplicate refetch or a second bridge revision invalidation.
+    const statusFetches = fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith('/api/world/status'),
+    )
+    expect(statusFetches).toHaveLength(1)
     expect(screen.getByTestId('revision').textContent).toBe('5')
     expect(spy).toHaveBeenCalledTimes(1)
     await act(async () => {
@@ -345,7 +349,13 @@ describe('LiveEventsProvider resync and reconnect handling', () => {
       defaultOptions: { queries: { retry: false } },
     })
     client.setQueryData(queryKeys.status, statusFixture)
-    const fetchMock = vi.fn(async () => jsonResponse({ ...statusFixture, revision: 9 }))
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/world/status')) {
+        return jsonResponse({ ...statusFixture, revision: 9 })
+      }
+      return jsonResponse({ error: { code: 'not_found', message: `unmocked ${url}` } })
+    })
     vi.stubGlobal('fetch', fetchMock)
     vi.stubGlobal('EventSource', MockEventSource)
     render(
@@ -356,6 +366,7 @@ describe('LiveEventsProvider resync and reconnect handling', () => {
       </QueryClientProvider>,
     )
     await flushPromises()
+    fetchMock.mockClear()
     const spy = vi.spyOn(client, 'invalidateQueries')
     const source = MockEventSource.instances[0]
     await act(async () => {
@@ -375,6 +386,10 @@ describe('LiveEventsProvider resync and reconnect handling', () => {
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy.mock.calls[0]).toEqual([])
+    const statusFetches = fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith('/api/world/status'),
+    )
+    expect(statusFetches).toHaveLength(1)
     expect(screen.getByTestId('revision').textContent).toBe('9')
   })
 

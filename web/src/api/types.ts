@@ -1458,12 +1458,6 @@ export interface SseOfflineReportEvent extends SseEventBase {
   profile_id: string | null
   world_time_ms: number
 }
-export interface SseOfflineReportEvent extends SseEventBase {
-  type: 'offline_report'
-  ready: boolean
-  profile_id: string | null
-  world_time_ms: number
-}
 
 export interface SseResyncRequiredEvent extends SseEventBase {
   type: 'resync_required'
@@ -1471,7 +1465,7 @@ export interface SseResyncRequiredEvent extends SseEventBase {
   world_time_ms: number
   speed: number
   active_session: SessionInfo | null
-  current_event_id?: number
+  current_event_id?: string
 }
 
 export type SseEvent =

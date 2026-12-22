@@ -2,7 +2,6 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import type { SseEvent, WorldStatusResponse } from '../../api/types'
-import { queryKeys } from '../../api/queryKeys'
 import { useWorldStatus } from '../../hooks/queries'
 import { EventStreamContext, type ConnectionState } from '../../hooks/useEventStream'
 import {
@@ -111,11 +110,9 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
         version: current.version + 1,
         revision,
       }))
+      // Invalidate-all also marks the active world.status query stale and
+      // triggers exactly one status refetch (no separate refetchQueries).
       scheduler.resync()
-      void queryClient.refetchQueries({
-        queryKey: queryKeys.status,
-        exact: true,
-      })
     }
 
     const handleEvent = (event: SseEvent) => {
