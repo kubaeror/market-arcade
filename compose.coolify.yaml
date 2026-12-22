@@ -26,7 +26,8 @@
 #   Domain routing
 #   is configured by Coolify's docker_compose_domains for service `web`
 #   (http://market.local), not by labels in this file; Caddyfile trusts only
-#   private/loopback proxy ranges (Traefik) and overwrites XFF with {client_ip}.
+#   CADDY_TRUSTED_PROXIES (loopback by default; set to the exact Traefik
+#   IP/CIDR(s) in production) and overwrites XFF with {client_ip}.
 # `TEST_HELPERS` is pinned to "0" below; do not enable it in production.
 # See docs/DEPLOY.md for generation, domain/labels, backups and verification.
 
