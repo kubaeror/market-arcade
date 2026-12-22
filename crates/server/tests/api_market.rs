@@ -47,6 +47,7 @@ async fn post_json(app: &Router, uri: &str, cookie: &str, body: Value) -> TestRe
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn public_market_catalog_reads_filters_and_errors() {
     let (app, _state) = test_app(7).await;
     let items = get(&app, "/api/market/items").await;
@@ -65,6 +66,27 @@ async fn public_market_catalog_reads_filters_and_errors() {
     assert!(first["demand"]["label"].is_string());
     assert!(first["provenance_eligible"].is_boolean());
     assert!(first["rarity_color"].is_string());
+    assert!(first["preview_stickers"].is_array());
+    assert!(first["preview_float_micro"].is_null() || first["preview_float_micro"].is_i64());
+    assert!(first["preview_wear"].is_null() || first["preview_wear"].is_string());
+    assert!(first["preview_edition"].is_null() || first["preview_edition"].is_string());
+    assert_eq!(first["delivery_lock_ms"], 1_800_000);
+    assert_eq!(first["promo_purchase"], false);
+
+    let listed = get(&app, "/api/market/items?only_listed=true&per_page=100").await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert!(
+        listed.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["best_ask_cents"].is_i64())
+    );
+    for sort in ["below_steam", "price_to_steam_asc"] {
+        let sorted = get(&app, &format!("/api/market/items?sort={sort}&per_page=5")).await;
+        assert_eq!(sorted.status, StatusCode::OK, "sort {sort}");
+        assert_eq!(sorted.json["items"].as_array().map(Vec::len), Some(5));
+    }
 
     let filtered = get(
         &app,
@@ -244,6 +266,29 @@ async fn order_flow_preview_execute_book_tape_candles() {
     assert_eq!(placed.json["order"]["remaining_qty"], 2);
     assert_eq!(placed.json["trades"], json!([]));
 
+    let listed = get(
+        &app,
+        "/api/market/items?only_listed=true&has_ask=true&search=banana",
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.json["total"], 1);
+    assert_eq!(listed.json["items"][0]["sku"], STACK);
+    assert_eq!(listed.json["items"][0]["best_ask_cents"], 100);
+    assert!(listed.json["items"][0]["preview_stickers"].is_array());
+    let below = get(
+        &app,
+        "/api/market/items?sort=below_steam&search=banana&per_page=5",
+    )
+    .await;
+    assert_eq!(below.status, StatusCode::OK);
+    assert_eq!(below.json["items"][0]["sku"], STACK);
+    let ratio = get(
+        &app,
+        "/api/market/items?sort=price_to_steam_asc&search=banana&per_page=5",
+    )
+    .await;
+    assert_eq!(ratio.status, StatusCode::OK);
     let book = get(&app, &format!("/api/market/items/{STACK}/book")).await;
     assert_eq!(book.json["asks"][0]["price_cents"], 100);
     assert_eq!(book.json["asks"][0]["qty"], 2);
@@ -586,4 +631,139 @@ async fn basket_routes_preview_execute_and_cancel_leg() {
     .await;
     assert_eq!(bad_basket.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad_basket.json["error"]["code"], "invalid_basket");
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn market_only_listed_previews_and_sort_orderings_with_seeded_asks() {
+    let (app, state, alice, _bob) = fixture(23, 10).await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let unique_id = {
+        let mut world = state.world.lock().await;
+        world
+            .mint_instance(
+                &alice,
+                UNIQUE,
+                50_000,
+                Some("fn".into()),
+                Some("normal".into()),
+                500,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint unique")
+    };
+    let (stack_ref, unique_ref) = {
+        let world = state.world.lock().await;
+        let stack_ref = world
+            .quote(STACK, None)
+            .expect("stack quote")
+            .reference_price_cents;
+        let unique_ref = world
+            .quote(UNIQUE, None)
+            .expect("unique quote")
+            .reference_price_cents;
+        (stack_ref, unique_ref)
+    };
+    let stack_ask = (stack_ref * 85 / 100).max(1);
+    let unique_ask = (unique_ref * 80 / 100).max(1);
+    let stack_order = post_json(
+        &app,
+        "/api/market/orders",
+        &cookie,
+        json!({
+            "kind": "limit",
+            "side": "sell",
+            "sku": STACK,
+            "price_cents": stack_ask,
+            "qty": 1
+        }),
+    )
+    .await;
+    assert_eq!(stack_order.status, StatusCode::OK, "{:?}", stack_order.json);
+    let unique_order = post_json(
+        &app,
+        "/api/market/orders",
+        &cookie,
+        json!({
+            "kind": "limit",
+            "side": "sell",
+            "sku": UNIQUE,
+            "price_cents": unique_ask,
+            "qty": 1,
+            "instance_ids": [unique_id]
+        }),
+    )
+    .await;
+    assert_eq!(
+        unique_order.status,
+        StatusCode::OK,
+        "{:?}",
+        unique_order.json
+    );
+
+    let listed = get(&app, "/api/market/items?only_listed=true&per_page=100").await;
+    assert_eq!(listed.status, StatusCode::OK);
+    let items = listed.json["items"].as_array().expect("items");
+    assert!(items.len() >= 2, "seeded asks must yield listed rows");
+    assert!(items.iter().all(|item| item["best_ask_cents"].is_i64()));
+    let stack_row = items
+        .iter()
+        .find(|item| item["sku"] == STACK)
+        .expect("stack listed");
+    assert_eq!(stack_row["best_ask_cents"], stack_ask);
+    assert!(stack_row["preview_float_micro"].is_null());
+    let unique_row = items
+        .iter()
+        .find(|item| item["sku"] == UNIQUE)
+        .expect("unique listed");
+    assert_eq!(unique_row["best_ask_cents"], unique_ask);
+    assert_eq!(unique_row["preview_float_micro"], 50_000);
+    assert_eq!(unique_row["preview_wear"], "fn");
+    assert_eq!(unique_row["preview_edition"], "normal");
+    assert!(unique_row["preview_stickers"].is_array());
+    let below = get(
+        &app,
+        "/api/market/items?only_listed=true&sort=below_steam&per_page=100",
+    )
+    .await;
+    assert_eq!(below.status, StatusCode::OK);
+    let below_rows = below.json["items"].as_array().expect("below rows");
+    assert!(below_rows.len() >= 2);
+    let discounts: Vec<i64> = below_rows
+        .iter()
+        .map(|item| {
+            item["discount_vs_reference_bps"]
+                .as_i64()
+                .expect("discount")
+        })
+        .collect();
+    assert!(discounts.windows(2).all(|pair| pair[0] >= pair[1]));
+    let below_pos = |sku: &str| {
+        below_rows
+            .iter()
+            .position(|item| item["sku"] == sku)
+            .expect("below sku")
+    };
+    assert!(below_pos(UNIQUE) < below_pos(STACK));
+
+    let ratio = get(
+        &app,
+        "/api/market/items?only_listed=true&sort=price_to_steam_asc&per_page=100",
+    )
+    .await;
+    assert_eq!(ratio.status, StatusCode::OK);
+    let ratio_rows = ratio.json["items"].as_array().expect("ratio rows");
+    assert!(ratio_rows.len() >= 2);
+    for pair in ratio_rows.windows(2) {
+        let a_price = pair[0]["best_ask_cents"].as_i64().expect("a ask");
+        let a_ref = pair[0]["reference_price_cents"].as_i64().expect("a ref");
+        let b_price = pair[1]["best_ask_cents"].as_i64().expect("b ask");
+        let b_ref = pair[1]["reference_price_cents"].as_i64().expect("b ref");
+        assert!(
+            i128::from(a_price) * i128::from(b_ref) <= i128::from(b_price) * i128::from(a_ref),
+            "price_to_steam_asc must be non-decreasing"
+        );
+    }
 }

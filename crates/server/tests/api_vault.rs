@@ -51,6 +51,62 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
     assert!(first["demand_label"].is_string());
     assert!(first["demand_score_bps"].is_number());
     assert!(first["discount_vs_reference_bps"].is_number());
+    assert!(first["preview_stickers"].is_array());
+    assert!(first["preview_float_micro"].is_null() || first["preview_float_micro"].is_i64());
+    assert!(first["delivery_lock_ms"].as_i64().unwrap_or(0) > 0);
+    assert!(first["promo_purchase"].is_boolean());
+    let below = get(
+        &app,
+        "/api/vault/items?below_steam=true&sort=below_steam&per_page=100",
+    )
+    .await;
+    assert_eq!(below.status, StatusCode::OK);
+    let below_items = below.json["items"].as_array().expect("items");
+    assert!(!below_items.is_empty(), "fresh shelf has below-Steam deals");
+    let below_discounts: Vec<i64> = below_items
+        .iter()
+        .map(|item| item["discount_vs_reference_bps"].as_i64().unwrap_or(0))
+        .collect();
+    assert!(below_discounts.iter().all(|discount| *discount > 0));
+    assert!(
+        below_discounts.windows(2).all(|pair| pair[0] >= pair[1]),
+        "below_steam sort must be non-increasing by discount"
+    );
+    let promo_only = get(
+        &app,
+        "/api/vault/items?only_promo=true&sort=promo&per_page=100",
+    )
+    .await;
+    assert_eq!(promo_only.status, StatusCode::OK);
+    let promo_items = promo_only.json["items"].as_array().expect("items");
+    assert!(!promo_items.is_empty(), "fresh shelf has active promos");
+    assert!(promo_items.iter().all(|item| item["promo"].is_object()));
+    let promo_discounts: Vec<i64> = promo_items
+        .iter()
+        .map(|item| item["discount_vs_reference_bps"].as_i64().unwrap_or(0))
+        .collect();
+    assert!(
+        promo_discounts.windows(2).all(|pair| pair[0] >= pair[1]),
+        "promo sort must order promos by discount desc"
+    );
+    let ratio = get(
+        &app,
+        "/api/vault/items?sort=price_to_steam_asc&per_page=100",
+    )
+    .await;
+    assert_eq!(ratio.status, StatusCode::OK);
+    let ratio_items = ratio.json["items"].as_array().expect("items");
+    assert!(ratio_items.len() >= 2);
+    for pair in ratio_items.windows(2) {
+        let a_sale = pair[0]["sale_cents"].as_i64().expect("a sale");
+        let a_ref = pair[0]["reference_price_cents"].as_i64().expect("a ref");
+        let b_sale = pair[1]["sale_cents"].as_i64().expect("b sale");
+        let b_ref = pair[1]["reference_price_cents"].as_i64().expect("b ref");
+        assert!(
+            i128::from(a_sale) * i128::from(b_ref) <= i128::from(b_sale) * i128::from(a_ref),
+            "price_to_steam_asc must be non-decreasing"
+        );
+    }
 
     let sorted = get(
         &app,
@@ -384,6 +440,19 @@ async fn inventory_lockers_moves_rules_and_watchlist_http_flow() {
     assert_eq!(inv.json["instance_count"], 1);
     assert_eq!(inv.json["stack_count"], 1);
     assert_eq!(inv.json["group_by"], "locker");
+    assert!(inv.json["items"][0]["promo_purchase"].is_boolean());
+    assert!(inv.json["items"][1]["promo_purchase"].is_boolean());
+    let wear_filtered = send(
+        &app,
+        Method::GET,
+        "/api/inventory?wear=fn&edition=normal&float_min_micro=40000&float_max_micro=60000",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(wear_filtered.status, StatusCode::OK);
+    assert_eq!(wear_filtered.json["total"], 1);
+    assert_eq!(wear_filtered.json["items"][0]["sku"], CHEAP);
     assert_eq!(inv.json["lockers"].as_array().map(Vec::len), Some(4));
     assert!(
         inv.json["items"][0]["value_cents"].as_i64().unwrap_or(0)

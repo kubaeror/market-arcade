@@ -21,7 +21,7 @@ describe('market URL filter state', () => {
     const parsed = parseMarketFilters(
       'search=AK-47&category=rifles&rarity=rarity_rare_weapon&collection=collection-set-dust' +
         '&wear=ft&edition=stattrak&price_min_cents=100&price_max_cents=abc&sort=biggest_discount' +
-        '&page=3&view=list&only_discounted=1&only_with_orders=true&per_page=48',
+        '&page=3&view=list&only_discounted=1&only_with_orders=true&only_listed=1&per_page=48',
     )
     expect(parsed.search).toBe('AK-47')
     expect(parsed.category).toBe('rifles')
@@ -36,6 +36,7 @@ describe('market URL filter state', () => {
     expect(parsed.view).toBe('list')
     expect(parsed.onlyDiscounted).toBe(true)
     expect(parsed.onlyWithOrders).toBe(true)
+    expect(parsed.onlyListed).toBe(true)
     expect(parsed.perPage).toBe(48)
   })
 
@@ -110,6 +111,23 @@ describe('market URL filter state', () => {
     const saved = filtersForSavedView({ ...DEFAULT_MARKET_FILTERS, page: 4, category: 'knives' })
     expect(saved.page).toBe(1)
     expect(saved.category).toBe('knives')
+  })
+})
+
+describe('market below-Steam filters and sorts', () => {
+  it('parses/serializes only_listed/has_ask and maps below-Steam sort keys', () => {
+    const parsed = parseMarketFilters('has_ask=1&sort=below_steam')
+    expect(parsed.onlyListed).toBe(true)
+    expect(parsed.sort).toBe('below_steam')
+    expect(activeMarketFilterCount(parsed)).toBe(1)
+    expect(marketFiltersToApiParams(parsed)).toMatchObject({
+      only_listed: true,
+      sort: 'below_steam',
+    })
+    expect(marketFiltersToSearch(parsed).get('only_listed')).toBe('1')
+    const ratio = parseMarketFilters('sort=price_to_steam_asc')
+    expect(ratio.sort).toBe('price_to_steam_asc')
+    expect(marketFiltersToApiParams(ratio).sort).toBe('price_to_steam_asc')
   })
 })
 

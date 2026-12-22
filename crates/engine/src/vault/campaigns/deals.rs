@@ -1,6 +1,8 @@
 //! CS.MONEY-style deals rows/sections built from real discounted Vault stock.
 //! Scans each SKU with a single market quote (no redundant quote calls).
 
+use std::fmt::Write as _;
+
 use std::collections::BTreeMap;
 
 use crate::error::WorldError;
@@ -144,6 +146,12 @@ impl World {
                    sort: &str,
                    items: Vec<CampaignItemView>| {
             let total = items.len();
+            let mut link = format!("/vault?promo_only=true&sort={sort}");
+            if let Some(category_id) = &category {
+                let _ = write!(link, "&category={category_id}");
+            } else if !categories.is_empty() {
+                let _ = write!(link, "&categories={}", categories.join(","));
+            }
             DealSectionView {
                 id: id.to_string(),
                 title: title.to_string(),
@@ -156,7 +164,7 @@ impl World {
                 campaign_id: None,
                 cta: CampaignCtaView {
                     label: "View all".to_string(),
-                    link: format!("/vault?promo_only=true&sort={sort}"),
+                    link,
                     filter: CampaignFilterView {
                         categories: categories.clone(),
                         category,
@@ -190,15 +198,24 @@ impl World {
             "discount",
             best,
         ));
-        let knives = real_deals
+        let knives: Vec<CampaignItemView> = real_deals
             .iter()
             .filter(|item| matches!(item.category.as_str(), "knives" | "gloves"))
             .cloned()
             .collect();
+        // Strictly above the priciest returned knife/glove so the "below $X"
+        // wording never includes an item priced exactly at the stated ceiling
+        // (and cents never round down into an off-by-one ceiling).
+        let knife_ceiling_dollars = knives
+            .iter()
+            .map(|item| item.sale_price_cents)
+            .max()
+            .map_or(150, |max| max / 100 + 1);
+        let knives_title = format!("Knives below ${knife_ceiling_dollars}");
         sections.push(row(
             "knives_gloves",
-            "Knives & Gloves",
-            "High-tier plays at real markdowns.",
+            &knives_title,
+            "High-tier knives and gloves at real markdowns.",
             "HIGH TIER",
             "knife_glove_deals",
             "knife_edge",
@@ -217,7 +234,7 @@ impl World {
             .collect();
         sections.push(row(
             "stickers",
-            "Sticker Deals",
+            "Sticker Boom",
             "Stickers on real sale for the current boom.",
             "STICKERS",
             "sticker_boom",
@@ -229,6 +246,26 @@ impl World {
             None,
             "discount",
             stickers,
+        ));
+        let cases = real_deals
+            .iter()
+            .filter(|item| item.category == "cases_capsules")
+            .cloned()
+            .collect();
+        sections.push(row(
+            "cases_capsules",
+            "Cases & Capsules",
+            "Discounted containers and capsules from the live shelf.",
+            "CONTAINERS",
+            "cases_capsules",
+            "container_deals",
+            "#38bdf8",
+            "linear-gradient(135deg,#0ea5e9,#6366f1)",
+            vec!["cases_capsules".to_string()],
+            Some("cases_capsules".to_string()),
+            None,
+            "discount",
+            cases,
         ));
         let under_five = real_deals
             .iter()

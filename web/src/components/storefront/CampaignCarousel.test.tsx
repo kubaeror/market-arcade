@@ -95,6 +95,10 @@ describe('CampaignCarousel', () => {
     expect(screen.getByText(/64 \/ 100 units left/i)).toBeInTheDocument()
     expect(screen.getByText(/Up to -51%/i)).toBeInTheDocument()
     expect(screen.getByText(/\d{2}:\d{2}:\d{2}/)).toBeInTheDocument()
+    const slide = document.querySelector('[data-hero-gradient="purple"]') as HTMLElement
+    expect(slide).toBeTruthy()
+    expect(slide.getAttribute('style')).toContain('rgb(75, 46, 216)')
+    expect(slide.getAttribute('style')).not.toContain('rgb(14, 165, 233)')
 
     await user.click(screen.getByRole('button', { name: /Shop stickers/i }))
     expect(onShop).toHaveBeenCalledWith('/vault?campaign=camp_1&promo_only=true')
@@ -141,6 +145,31 @@ describe('CampaignCarousel', () => {
     expect(screen.getByRole('button', { name: /Browse knives/i })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Next campaign' }))
     expect(screen.getByRole('heading', { name: 'Sticker Boom' })).toBeInTheDocument()
+  })
+
+  it('keeps the purple hero base for every slide even when campaign data carries a green/orange gradient', () => {
+    render(
+      <CampaignCarousel
+        campaigns={[
+          campaign({
+            id: 'camp_green',
+            title: 'Green Campaign',
+            accent: '#22c55e',
+            gradient: 'linear-gradient(135deg,#16a34a,#f97316)',
+          }),
+        ]}
+        worldTimeMs={1_000}
+        fallback={[]}
+        onShop={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    const slide = document.querySelector('[data-hero-gradient="purple"]') as HTMLElement
+    expect(slide).toBeTruthy()
+    expect(slide.getAttribute('style')).toContain('rgb(75, 46, 216)')
+    expect(slide.getAttribute('style')).toContain('rgb(183, 167, 255)')
+    expect(slide.getAttribute('style')).not.toContain('rgb(22, 163, 74)')
+    expect(slide.getAttribute('style')).not.toContain('rgb(249, 115, 22)')
   })
 
   it('offers an explicit Pause/Play autoplay control (WCAG 2.2.2)', () => {

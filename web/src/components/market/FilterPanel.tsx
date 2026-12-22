@@ -209,6 +209,12 @@ export function FilterPanel({
               label="Instant delivery (live quotes)"
               hint="Best bid or ask currently resting"
             />
+            <ToggleRow
+              checked={filters.onlyListed}
+              onChange={(checked) => onChange({ onlyListed: checked })}
+              label="Buy now only (listed)"
+              hint="Only SKUs with a live ask you can buy immediately"
+            />
           </div>
         </FilterSection>
       </div>

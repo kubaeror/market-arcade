@@ -4,7 +4,9 @@ import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Category } from '../../api/types'
 import {
   COLLECTION_OPTIONS,
+  EDITION_OPTIONS,
   RARITY_OPTIONS,
+  WEAR_OPTIONS,
 } from '../../lib/catalogFacets'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { SOURCE_LABELS } from '../../lib/inventory'
@@ -71,6 +73,64 @@ function MoneyField({
   )
 }
 
+function formatFloatDraft(micro: string): string {
+  if (!micro) {
+    return ''
+  }
+  const value = Number(micro) / 1_000_000
+  return Number.isFinite(value) ? String(value) : ''
+}
+
+function FloatField({
+  label,
+  micro,
+  onCommit,
+}: {
+  label: string
+  micro: string
+  onCommit: (micro: string) => void
+}) {
+  const [draft, setDraft] = useState(formatFloatDraft(micro))
+  useResetOnChange(micro, () => setDraft(formatFloatDraft(micro)))
+  const commit = () => {
+    const trimmed = draft.trim().replace(/[\s]/g, '')
+    if (trimmed === '') {
+      onCommit('')
+      return
+    }
+    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+      setDraft(formatFloatDraft(micro))
+      return
+    }
+    const value = Number(trimmed)
+    if (!Number.isFinite(value) || value < 0 || value > 1) {
+      setDraft(formatFloatDraft(micro))
+      return
+    }
+    onCommit(String(Math.round(value * 1_000_000)))
+  }
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={draft}
+        placeholder={label.toLowerCase().includes('max') ? '1.0000' : '0.0000'}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.currentTarget.blur()
+          }
+        }}
+        className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-lavender/50"
+      />
+    </label>
+  )
+}
+
 export function InventoryFilterDrawer({
   open,
   onClose,
@@ -92,6 +152,10 @@ export function InventoryFilterDrawer({
       category: DEFAULT_INVENTORY_FILTERS.category,
       rarity: DEFAULT_INVENTORY_FILTERS.rarity,
       collection: DEFAULT_INVENTORY_FILTERS.collection,
+      wear: DEFAULT_INVENTORY_FILTERS.wear,
+      edition: DEFAULT_INVENTORY_FILTERS.edition,
+      floatMinMicro: DEFAULT_INVENTORY_FILTERS.floatMinMicro,
+      floatMaxMicro: DEFAULT_INVENTORY_FILTERS.floatMaxMicro,
       status: DEFAULT_INVENTORY_FILTERS.status,
       source: DEFAULT_INVENTORY_FILTERS.source,
       kind: DEFAULT_INVENTORY_FILTERS.kind,
@@ -183,6 +247,46 @@ export function InventoryFilterDrawer({
               ]}
             />
           </div>
+          <div>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Wear / exterior
+            </span>
+            <Select
+              aria-label="Wear filter"
+              size="sm"
+              value={filters.wear}
+              onChange={(value) => onChange({ wear: value })}
+              options={[
+                { value: '', label: 'Any exterior' },
+                ...WEAR_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+              ]}
+            />
+          </div>
+          <div>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Edition / quality
+            </span>
+            <Select
+              aria-label="Edition filter"
+              size="sm"
+              value={filters.edition}
+              onChange={(value) => onChange({ edition: value })}
+              options={[
+                { value: '', label: 'Any edition' },
+                ...EDITION_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+              ]}
+            />
+          </div>
+          <FloatField
+            label="Float min (0–1)"
+            micro={filters.floatMinMicro}
+            onCommit={(micro) => onChange({ floatMinMicro: micro })}
+          />
+          <FloatField
+            label="Float max (0–1)"
+            micro={filters.floatMaxMicro}
+            onCommit={(micro) => onChange({ floatMaxMicro: micro })}
+          />
           <div>
             <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Status</span>
             <Select

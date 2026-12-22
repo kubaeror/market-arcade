@@ -29,6 +29,15 @@ describe('vault filters URL sync', () => {
     expect(filters.page).toBe(2)
     expect(filters.view).toBe('list')
     expect(activeVaultFilterCount(filters)).toBe(10)
+    const below = parseVaultFilters('below_steam=1&sort=price_to_steam_asc')
+    expect(below.belowSteam).toBe(true)
+    expect(below.sort).toBe('price_to_steam_asc')
+    expect(vaultFiltersToApiParams(below)).toMatchObject({
+      below_steam: true,
+      sort: 'price_to_steam_asc',
+    })
+    expect(vaultFiltersToSearch(below).get('below_steam')).toBe('1')
+    expect(parseVaultFilters('only_promo=true').onlySale).toBe(true)
   })
 
   it('falls back to defaults for unknown sort/intake and round-trips cleanly', () => {

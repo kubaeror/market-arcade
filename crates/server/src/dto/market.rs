@@ -1,5 +1,6 @@
 //! Market, tape, candle and advanced-order response DTOs.
 
+use engine::items::stickers::StickerPreview;
 use engine::market::{
     BasketExecuteResult, BasketPreview, CancelLadderOutcome, CancelOrderOutcome, Candle,
     IcebergView, LadderPreview, LadderView, MarketQuote, OrderBookView, OrderPreview, OrderView,
@@ -91,6 +92,18 @@ pub struct MarketItemSummary {
     pub discount_vs_reference_bps: Option<i64>,
     /// Demand meta placeholder (Task 6 fills this; currently `null`).
     pub demand: Value,
+    /// Representative cheapest-ask instance float in micro-units, if any.
+    pub preview_float_micro: Option<i64>,
+    /// Representative cheapest-ask wear code (falls back to SKU wear).
+    pub preview_wear: Option<String>,
+    /// Representative cheapest-ask edition code (falls back to SKU edition).
+    pub preview_edition: Option<String>,
+    /// Applied sticker previews on the representative cheapest-ask instance.
+    pub preview_stickers: Vec<StickerPreview>,
+    /// Purchase/delivery lock applied to fills at the current world time.
+    pub delivery_lock_ms: i64,
+    /// Whether the current price carries the Vault promo-purchase guard.
+    pub promo_purchase: bool,
 }
 
 /// Response for `GET /api/market/items`.

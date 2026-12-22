@@ -86,6 +86,10 @@ export function hasActiveInventoryFilters(filters: InventoryViewFilters): boolea
         filters.category ||
         filters.rarity ||
         filters.collection ||
+        filters.wear ||
+        filters.edition ||
+        filters.floatMinMicro ||
+        filters.floatMaxMicro ||
         filters.status ||
         filters.source ||
         filters.kind ||

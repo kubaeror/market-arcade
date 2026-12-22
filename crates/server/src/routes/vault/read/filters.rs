@@ -17,6 +17,7 @@ pub(super) struct ListFilters {
     pub(super) max_price: Option<i64>,
     pub(super) min_discount_bps: Option<i64>,
     pub(super) only_sale: bool,
+    pub(super) below_steam: bool,
     pub(super) in_stock: bool,
     pub(super) intake_state: Option<String>,
     pub(super) sort: String,
@@ -36,7 +37,16 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
         .to_ascii_lowercase();
     if !matches!(
         sort.as_str(),
-        "name" | "price_asc" | "price_desc" | "discount" | "demand" | "stock" | "buyback"
+        "name"
+            | "price_asc"
+            | "price_desc"
+            | "discount"
+            | "demand"
+            | "stock"
+            | "buyback"
+            | "promo"
+            | "below_steam"
+            | "price_to_steam_asc"
     ) {
         return Err(ApiError::bad_request(
             "invalid_sort",
@@ -91,7 +101,8 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
         min_price: query_i64(query, "min_price_cents")?,
         max_price: query_i64(query, "max_price_cents")?,
         min_discount_bps: query_i64(query, "min_discount_bps")?,
-        only_sale: query_bool(query, "only_sale")?,
+        only_sale: query_bool(query, "only_sale")? || query_bool(query, "only_promo")?,
+        below_steam: query_bool(query, "below_steam")? || query_bool(query, "only_below_steam")?,
         in_stock: query_bool(query, "in_stock")?,
         intake_state,
         sort,
