@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use domain::Difficulty;
 use engine::world::initialize_new_world;
-use persistence::{PgWorldStore, StoredWorld, WorldStore};
+use persistence::{PgWorldStore, StoredWorld, WorldStore, WriterGuard};
 
 use crate::bootstrap::{load_catalog_data, load_content_data, random_world_seed};
 use crate::state::now_ms;
@@ -62,16 +62,17 @@ pub struct ResetSummary {
     pub demo_profile_id: Option<String>,
 }
 
-/// Clears the stored snapshot and initializes a fresh world for `seed`.
+/// Atomically replaces the stored snapshot with a fresh world for `seed`.
 ///
 /// The operator HTTP endpoint remains the in-process reset path; this helper
-/// is for bootstrapping/resetting a database from scripts.
+/// is for bootstrapping/resetting a database from scripts. It holds the same
+/// exclusive writer lock as the API and releases it even on failure.
 ///
 /// # Errors
 ///
 /// Returns an error when the data files are invalid, the database is
 /// unreachable/migration fails, the world cannot be initialized or the
-/// snapshot cannot be saved.
+/// snapshot cannot be replaced.
 pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSummary> {
     let catalog = load_catalog_data(&options.data_dir)
         .map_err(|err| anyhow::anyhow!("load catalog: {err}"))?;
@@ -91,48 +92,80 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
             "acquire exclusive PostgreSQL writer lock (stop the running API server before reset)",
         )?
         .context("PostgreSQL writer guard unavailable")?;
-    persistence::run_migrations(&pool)
-        .await
-        .context("run migrations")?;
-    let now = now_ms();
-    let seed = options.seed.unwrap_or_else(random_world_seed);
-    let mut world = initialize_new_world(&catalog, &content, &config, seed, now)
-        .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
-    let demo_profile_id = match options.demo_profile.as_deref() {
-        Some(name) => {
-            let profile = world
-                .create_profile(name, options.difficulty, None, now)
-                .map_err(|err| anyhow::anyhow!("create demo profile: {err}"))?;
-            Some(profile.id)
+    let outcome: anyhow::Result<ResetSummary> = async {
+        persistence::run_migrations(&pool)
+            .await
+            .context("run migrations")?;
+        let now = now_ms();
+        let seed = options.seed.unwrap_or_else(random_world_seed);
+        let mut world = initialize_new_world(&catalog, &content, &config, seed, now)
+            .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
+        let demo_profile_id = match options.demo_profile.as_deref() {
+            Some(name) => {
+                let profile = world
+                    .create_profile(name, options.difficulty, None, now)
+                    .map_err(|err| anyhow::anyhow!("create demo profile: {err}"))?;
+                Some(profile.id)
+            }
+            None => None,
+        };
+        let value = world
+            .to_snapshot_value()
+            .map_err(|err| anyhow::anyhow!("serialize world: {err}"))?;
+        let snapshot = StoredWorld::from_world_value(value, now)
+            .map_err(|err| anyhow::anyhow!("snapshot: {err}"))?;
+        let revision = snapshot.revision;
+        write_reset_snapshot(&store, writer_guard.as_ref(), snapshot).await?;
+        Ok(ResetSummary {
+            seed,
+            revision,
+            world_time_ms: world.world_time_ms,
+            demo_profile_id,
+        })
+    }
+    .await;
+    if let Err(err) = outcome {
+        if let Err(release_err) = writer_guard.release().await {
+            tracing::warn!(%release_err, "failed to release PostgreSQL writer lock after reset failure");
         }
-        None => None,
-    };
-    let value = world
-        .to_snapshot_value()
-        .map_err(|err| anyhow::anyhow!("serialize world: {err}"))?;
-    let snapshot = StoredWorld::from_world_value(value, now)
-        .map_err(|err| anyhow::anyhow!("snapshot: {err}"))?;
-    let revision = snapshot.revision;
-    writer_guard
-        .check_health()
-        .await
-        .context("verify exclusive PostgreSQL writer lock before reset")?;
-    store.clear().await.context("clear existing snapshot")?;
-    writer_guard
-        .check_health()
-        .await
-        .context("verify exclusive PostgreSQL writer lock before saving reset snapshot")?;
-    store.save(snapshot).await.context("save fresh snapshot")?;
-    writer_guard
+        return Err(err);
+    }
+    outcome
+}
+
+/// Verifies the exclusive writer lock, atomically replaces the stored
+/// snapshot (no clear-then-save window), then releases the lock even when the
+/// replacement fails.
+async fn write_reset_snapshot(
+    store: &dyn WorldStore,
+    writer_guard: &dyn WriterGuard,
+    snapshot: StoredWorld,
+) -> anyhow::Result<()> {
+    let outcome: anyhow::Result<()> = async {
+        writer_guard
+            .check_health()
+            .await
+            .context("verify exclusive PostgreSQL writer lock before reset")?;
+        store
+            .replace(snapshot)
+            .await
+            .context("atomically replace stored reset snapshot")?;
+        Ok(())
+    }
+    .await;
+    let release_result = writer_guard
         .release()
         .await
-        .context("release PostgreSQL writer lock")?;
-    Ok(ResetSummary {
-        seed,
-        revision,
-        world_time_ms: world.world_time_ms,
-        demo_profile_id,
-    })
+        .context("release PostgreSQL writer lock");
+    match (outcome, release_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(err), Ok(())) => Err(err),
+        (Err(err), Err(release_err)) => {
+            tracing::warn!(%release_err, "also failed to release PostgreSQL writer lock after reset error");
+            Err(err)
+        }
+        (Ok(()), Err(release_err)) => Err(release_err),
+    }
 }
 
 /// Validates that a data directory exists and contains readable files.
@@ -145,4 +178,185 @@ pub fn ensure_data_dir(data_dir: &Path) -> anyhow::Result<()> {
         bail!("data directory not found: {}", data_dir.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    use async_trait::async_trait;
+    use persistence::{MemoryWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard};
+    use serde_json::json;
+
+    use super::write_reset_snapshot;
+
+    fn snapshot(revision: u64) -> StoredWorld {
+        StoredWorld::from_world_value(json!({ "revision": revision }), 1_000)
+            .expect("valid test snapshot")
+    }
+
+    struct FakeGuard {
+        healthy: AtomicBool,
+        released: AtomicBool,
+        release_error: bool,
+    }
+
+    impl FakeGuard {
+        fn new() -> Self {
+            Self {
+                healthy: AtomicBool::new(true),
+                released: AtomicBool::new(false),
+                release_error: false,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl WriterGuard for FakeGuard {
+        fn is_healthy(&self) -> bool {
+            self.healthy.load(Ordering::SeqCst)
+        }
+
+        async fn check_health(&self) -> Result<(), StoreError> {
+            if self.is_healthy() {
+                Ok(())
+            } else {
+                Err(StoreError::WriterLockLost("injected lost guard".into()))
+            }
+        }
+
+        async fn release(&self) -> Result<(), StoreError> {
+            self.healthy.store(false, Ordering::SeqCst);
+            self.released.store(true, Ordering::SeqCst);
+            if self.release_error {
+                Err(StoreError::WriterLockLost(
+                    "injected release failure".into(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct FailingReplaceStore {
+        inner: MemoryWorldStore,
+        fail_replace: bool,
+        replaces: AtomicU32,
+        clears: AtomicU32,
+        saves: AtomicU32,
+    }
+
+    impl FailingReplaceStore {
+        fn new(initial: Option<StoredWorld>, fail_replace: bool) -> Self {
+            Self {
+                inner: initial.map_or_else(MemoryWorldStore::new, MemoryWorldStore::with_snapshot),
+                fail_replace,
+                replaces: AtomicU32::new(0),
+                clears: AtomicU32::new(0),
+                saves: AtomicU32::new(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl WorldStore for FailingReplaceStore {
+        async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
+            self.inner.load().await
+        }
+
+        async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+            self.saves.fetch_add(1, Ordering::SeqCst);
+            self.inner.save(snapshot).await
+        }
+
+        async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+            self.replaces.fetch_add(1, Ordering::SeqCst);
+            if self.fail_replace {
+                return Err(StoreError::InvalidSnapshot(
+                    "injected atomic replace failure".into(),
+                ));
+            }
+            self.inner.replace(snapshot).await
+        }
+
+        async fn clear(&self) -> Result<(), StoreError> {
+            self.clears.fetch_add(1, Ordering::SeqCst);
+            self.inner.clear().await
+        }
+    }
+
+    #[tokio::test]
+    async fn reset_failure_releases_lock_without_clearing_or_losing_snapshot() {
+        let store = FailingReplaceStore::new(Some(snapshot(5)), true);
+        let guard = FakeGuard::new();
+        let err = write_reset_snapshot(&store, &guard, snapshot(1))
+            .await
+            .expect_err("injected replace failure surfaces");
+        assert!(format!("{err:#}").contains("atomically replace stored reset snapshot"));
+        assert!(guard.released.load(Ordering::SeqCst));
+        assert!(!guard.healthy.load(Ordering::SeqCst));
+        assert_eq!(store.clears.load(Ordering::SeqCst), 0);
+        assert_eq!(store.saves.load(Ordering::SeqCst), 0);
+        assert_eq!(store.replaces.load(Ordering::SeqCst), 1);
+        let stored = store
+            .inner
+            .peek()
+            .await
+            .expect("old snapshot must remain intact");
+        assert_eq!(stored.revision, 5);
+        assert_eq!(stored, snapshot(5));
+    }
+
+    #[tokio::test]
+    async fn reset_success_uses_atomic_replace_and_releases_lock() {
+        let store = FailingReplaceStore::new(Some(snapshot(5)), false);
+        let guard = FakeGuard::new();
+        write_reset_snapshot(&store, &guard, snapshot(1))
+            .await
+            .expect("reset writes atomically");
+        assert!(guard.released.load(Ordering::SeqCst));
+        assert_eq!(store.replaces.load(Ordering::SeqCst), 1);
+        assert_eq!(store.clears.load(Ordering::SeqCst), 0);
+        assert_eq!(store.saves.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            store
+                .inner
+                .peek()
+                .await
+                .expect("replaced snapshot")
+                .revision,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_failure_before_replace_still_releases_lock() {
+        let store = FailingReplaceStore::new(Some(snapshot(5)), false);
+        let guard = FakeGuard::new();
+        guard.healthy.store(false, Ordering::SeqCst);
+        let err = write_reset_snapshot(&store, &guard, snapshot(1))
+            .await
+            .expect_err("lost healthy guard aborts before write");
+        assert!(
+            format!("{err:#}").contains("verify exclusive PostgreSQL writer lock before reset")
+        );
+        assert!(guard.released.load(Ordering::SeqCst));
+        assert_eq!(store.replaces.load(Ordering::SeqCst), 0);
+        assert_eq!(store.inner.peek().await.expect("old snapshot").revision, 5);
+    }
+
+    #[tokio::test]
+    async fn reset_reports_release_failure_after_successful_replace() {
+        let store = FailingReplaceStore::new(Some(snapshot(5)), false);
+        let guard = FakeGuard {
+            release_error: true,
+            ..FakeGuard::new()
+        };
+        let err = write_reset_snapshot(&store, &guard, snapshot(1))
+            .await
+            .expect_err("release failure must be surfaced");
+        assert!(format!("{err:#}").contains("release PostgreSQL writer lock"));
+        assert!(guard.released.load(Ordering::SeqCst));
+        assert_eq!(store.inner.peek().await.expect("new snapshot").revision, 1);
+    }
 }
