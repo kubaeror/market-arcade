@@ -41,13 +41,34 @@ async fn ack_offline_report(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (report, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let report = world.ack_offline_report(&owner);
-        (report, world.revision, world.world_time_ms)
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        if world.latest_offline_report(&owner).is_none() {
+            Some((world.revision, world.world_time_ms))
+        } else {
+            None
+        }
     };
-    state.persist_world().await?;
+    if let Some((revision, world_time_ms)) = noop {
+        {
+            let world = state.world.lock().await;
+            broadcast_market_revision(&state, &world, "offline_report_acked");
+        }
+        return Ok(Json(json!({
+            "revision": revision,
+            "world_time_ms": world_time_ms,
+            "report": null,
+        })));
+    }
+    let ((report, _changed), revision, world_time_ms) = state
+        .commit_mutation_if(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let report = world.ack_offline_report(&owner);
+            let changed = report.is_some();
+            Ok(((report, changed), changed))
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "offline_report_acked");

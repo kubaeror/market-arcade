@@ -1,16 +1,69 @@
-import type { Category, InventoryItem, InventoryResponse } from '../../api/types'
+import { Suspense } from 'react'
+
+import type { Category, InventoryItem, InventoryLockerSummary, InventoryResponse } from '../../api/types'
+import { lazyNamed } from '../../lib/lazyNamed'
 import { uniqueEscrowOrderIds } from '../../lib/inventory'
-import { AutoFileRulesPanel } from './AutoFileRulesPanel'
-import { BulkMarketLinksModal, type MarketLinkEntry } from './BulkMarketLinksModal'
-import { CuratorCertifyModal } from './CuratorCertifyModal'
-import { InstanceDetailDrawer } from './InstanceDetailDrawer'
-import { InventoryFilterDrawer } from './InventoryFilterDrawer'
-import { MoveToLockerModal, type MoveSourceItem } from './MoveToLockerModal'
-import { StickerCraftModal } from './StickerCraftModal'
-import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { SellToVaultModal } from '../vault/SellToVaultModal'
 import type { InventoryViewFilters } from '../../lib/inventoryFilters'
 import type { SellCandidate } from '../../lib/sell'
+import type { MarketLinkEntry } from './BulkMarketLinksModal'
+import type { MoveSourceItem } from './MoveToLockerModal'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+
+const InventoryFilterDrawer = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  filters: InventoryViewFilters
+  categories: Category[]
+  onChange: (patch: Partial<InventoryViewFilters>) => void
+}>(() => import('./InventoryFilterDrawer'), 'InventoryFilterDrawer')
+const InstanceDetailDrawer = lazyNamed<{
+  open: boolean
+  entry: InventoryItem | null
+  lockers: Array<{ id: string; name: string }>
+  worldTimeMs: number
+  onClose: () => void
+  onSell: (entry: InventoryItem) => void
+  onMove: (entry: InventoryItem) => void
+  onApplySticker: (entry: InventoryItem) => void
+  onCertify: (entry: InventoryItem) => void
+}>(() => import('./InstanceDetailDrawer'), 'InstanceDetailDrawer')
+const SellToVaultModal = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  candidates: SellCandidate[]
+  initialSelection: Array<{ key: string; qty?: number }>
+  worldTimeMs?: number
+}>(() => import('../vault/SellToVaultModal'), 'SellToVaultModal')
+const MoveToLockerModal = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  sources: MoveSourceItem[]
+  lockers: InventoryLockerSummary[]
+}>(() => import('./MoveToLockerModal'), 'MoveToLockerModal')
+const StickerCraftModal = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  instance: InventoryItem | null
+}>(() => import('./StickerCraftModal'), 'StickerCraftModal')
+const CuratorCertifyModal = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  instance: InventoryItem | null
+}>(() => import('./CuratorCertifyModal'), 'CuratorCertifyModal')
+const AutoFileRulesPanel = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  categories: Category[]
+  lockers: InventoryLockerSummary[]
+  inventoryItems: InventoryItem[]
+}>(() => import('./AutoFileRulesPanel'), 'AutoFileRulesPanel')
+const BulkMarketLinksModal = lazyNamed<{
+  open: boolean
+  onClose: () => void
+  entries: MarketLinkEntry[]
+  title?: string
+  description?: string
+}>(() => import('./BulkMarketLinksModal'), 'BulkMarketLinksModal')
 
 export interface InventoryModalsProps {
   filtersOpen: boolean
@@ -94,68 +147,100 @@ export function InventoryModals({
 }: InventoryModalsProps) {
   return (
     <>
-      <InventoryFilterDrawer
-        open={filtersOpen}
-        onClose={() => onCloseFilters()}
-        filters={filters}
-        categories={categories}
-        onChange={onFiltersChange}
-      />
+      {filtersOpen && (
+        <Suspense fallback={null}>
+          <InventoryFilterDrawer
+            open
+            onClose={() => onCloseFilters()}
+            filters={filters}
+            categories={categories}
+            onChange={onFiltersChange}
+          />
+        </Suspense>
+      )}
 
-      <InstanceDetailDrawer
-        open={detailEntry != null}
-        entry={detailEntry}
-        lockers={lockers.map((locker) => ({ id: locker.id, name: locker.name }))}
-        worldTimeMs={worldTimeMs}
-        onClose={() => onCloseDetail()}
-        onSell={onSellFromDrawer}
-        onMove={onMoveFromDrawer}
-        onApplySticker={onStickerFromDrawer}
-        onCertify={onCertifyFromDrawer}
-      />
+      {detailEntry != null && (
+        <Suspense fallback={null}>
+          <InstanceDetailDrawer
+            open
+            entry={detailEntry}
+            lockers={lockers.map((locker) => ({ id: locker.id, name: locker.name }))}
+            worldTimeMs={worldTimeMs}
+            onClose={() => onCloseDetail()}
+            onSell={onSellFromDrawer}
+            onMove={onMoveFromDrawer}
+            onApplySticker={onStickerFromDrawer}
+            onCertify={onCertifyFromDrawer}
+          />
+        </Suspense>
+      )}
 
-      <SellToVaultModal
-        open={sellOpen}
-        onClose={() => onCloseSell()}
-        candidates={sellCandidates}
-        initialSelection={sellInitial}
-        worldTimeMs={worldTimeMs}
-      />
+      {sellOpen && (
+        <Suspense fallback={null}>
+          <SellToVaultModal
+            open
+            onClose={() => onCloseSell()}
+            candidates={sellCandidates}
+            initialSelection={sellInitial}
+            worldTimeMs={worldTimeMs}
+          />
+        </Suspense>
+      )}
 
-      <MoveToLockerModal
-        open={moveOpen}
-        onClose={() => onCloseMove()}
-        sources={moveSources}
-        lockers={lockers}
-      />
+      {moveOpen && (
+        <Suspense fallback={null}>
+          <MoveToLockerModal
+            open
+            onClose={() => onCloseMove()}
+            sources={moveSources}
+            lockers={lockers}
+          />
+        </Suspense>
+      )}
 
-      <StickerCraftModal
-        open={stickerOpen}
-        onClose={() => onCloseSticker()}
-        instance={stickerEntry}
-      />
+      {stickerOpen && (
+        <Suspense fallback={null}>
+          <StickerCraftModal
+            open
+            onClose={() => onCloseSticker()}
+            instance={stickerEntry}
+          />
+        </Suspense>
+      )}
 
-      <CuratorCertifyModal
-        open={certifyOpen}
-        onClose={() => onCloseCertify()}
-        instance={certifyEntry}
-      />
+      {certifyOpen && (
+        <Suspense fallback={null}>
+          <CuratorCertifyModal
+            open
+            onClose={() => onCloseCertify()}
+            instance={certifyEntry}
+          />
+        </Suspense>
+      )}
 
-      <AutoFileRulesPanel
-        open={rulesOpen}
-        onClose={() => onCloseRules()}
-        categories={categories}
-        lockers={lockers}
-        inventoryItems={items}
-      />
+      {rulesOpen && (
+        <Suspense fallback={null}>
+          <AutoFileRulesPanel
+            open
+            onClose={() => onCloseRules()}
+            categories={categories}
+            lockers={lockers}
+            inventoryItems={items}
+          />
+        </Suspense>
+      )}
 
-      <BulkMarketLinksModal
-        open={bulkLinksOpen}
-        onClose={() => onCloseBulkLinks()}
-        entries={bulkLinks.entries}
-        title={bulkLinks.title}
-        description={bulkLinks.description}
-      />
+      {bulkLinksOpen && (
+        <Suspense fallback={null}>
+          <BulkMarketLinksModal
+            open
+            onClose={() => onCloseBulkLinks()}
+            entries={bulkLinks.entries}
+            title={bulkLinks.title}
+            description={bulkLinks.description}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={cancelOpen}

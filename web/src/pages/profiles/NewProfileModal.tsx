@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Shield, Sparkles, UserPlus } from 'lucide-react'
 
 import type { Avatar, BootstrapResponse, Difficulty, DifficultyInfo } from '../../api/types'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { formatRateBps, formatUsd, initialsFor } from '../../lib/format'
 import { Badge } from '../../components/ui/Badge'
@@ -79,7 +80,7 @@ export function NewProfileModal({
   // `loading` prop has re-rendered; reset on close or when an error surfaces.
   const submitLock = useRef(false)
 
-  useEffect(() => {
+  useResetOnChange(open, () => {
     if (open) {
       setName('')
       setInitials('')
@@ -87,6 +88,10 @@ export function NewProfileModal({
       setColor(AVATAR_COLORS[0])
       setDifficulty('standard')
       setSubmitted(false)
+    }
+  })
+  useEffect(() => {
+    if (open) {
       submitLock.current = false
     }
   }, [open])

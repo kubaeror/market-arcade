@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::invalid_config;
+use crate::error::DomainError;
+
 /// `market` section consumed by the order book, ladders and tape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -171,9 +174,78 @@ impl Default for FvmValuation {
     }
 }
 
+impl MarketConfig {
+    /// Validates order-book, ladder and tape anchors.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.tick_candle_history_ticks == 0
+            || self.recent_trades_limit == 0
+            || self.tape_history_entries == 0
+            || self.big_print_threshold_cents <= 0
+            || self.ladder_min_steps < 2
+            || self.ladder_max_steps < self.ladder_min_steps
+        {
+            return Err(invalid_config("invalid market configuration anchors"));
+        }
+        Ok(())
+    }
+}
+
+impl ValuationConfig {
+    /// Validates reference, tape-impact and FVM minimum prices.
+    pub(crate) fn validate(&self) -> Result<(), DomainError> {
+        if self.reference.min_price_cents <= 0
+            || self.fvm.min_cents <= 0
+            || self.tape_impact.min_impact_cents <= 0
+        {
+            return Err(invalid_config("valuation minimum prices must be positive"));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FvmValuation, MarketConfig, ValuationConfig};
+    use crate::error::DomainError;
+
+    fn assert_invalid_market(mutate: impl FnOnce(&mut MarketConfig)) {
+        let mut market = MarketConfig::default();
+        mutate(&mut market);
+        assert_eq!(
+            market.validate().expect_err("market should be invalid"),
+            DomainError::InvalidConfig("invalid market configuration anchors".to_string())
+        );
+    }
+
+    fn assert_invalid_valuation(mutate: impl FnOnce(&mut ValuationConfig)) {
+        let mut valuation = ValuationConfig::default();
+        mutate(&mut valuation);
+        assert_eq!(
+            valuation
+                .validate()
+                .expect_err("valuation should be invalid"),
+            DomainError::InvalidConfig("valuation minimum prices must be positive".to_string())
+        );
+    }
+
+    #[test]
+    fn market_validation_preserves_rules_and_messages() {
+        assert!(MarketConfig::default().validate().is_ok());
+        assert_invalid_market(|market| market.tick_candle_history_ticks = 0);
+        assert_invalid_market(|market| market.recent_trades_limit = 0);
+        assert_invalid_market(|market| market.tape_history_entries = 0);
+        assert_invalid_market(|market| market.big_print_threshold_cents = 0);
+        assert_invalid_market(|market| market.ladder_min_steps = 1);
+        assert_invalid_market(|market| market.ladder_max_steps = 1);
+    }
+
+    #[test]
+    fn valuation_validation_preserves_rules_and_messages() {
+        assert!(ValuationConfig::default().validate().is_ok());
+        assert_invalid_valuation(|valuation| valuation.reference.min_price_cents = 0);
+        assert_invalid_valuation(|valuation| valuation.fvm.min_cents = -1);
+        assert_invalid_valuation(|valuation| valuation.tape_impact.min_impact_cents = 0);
+    }
 
     #[test]
     fn market_config_decodes_partial_legacy_json_with_defaults() {

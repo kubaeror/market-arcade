@@ -17,11 +17,11 @@ import { NewsRumorsPanel } from './NewsRumorsPanel'
 import { NewsUpcomingPanel } from './NewsUpcomingPanel'
 import { NewsWhaleWatchPanel } from './NewsWhaleWatchPanel'
 
-export function NewsFrontPage({
-  onOpenArticle,
-}: {
+export interface NewsFrontPageProps {
   onOpenArticle: (id: string) => void
-}) {
+}
+
+export function NewsFrontPage({ onOpenArticle }: NewsFrontPageProps) {
   const worldNow = useWorldNow()
   const statusQuery = useWorldStatus()
   const regimeQuery = useRegime()

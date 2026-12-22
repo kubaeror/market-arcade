@@ -13,24 +13,39 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://vault:vault@db:5432/vault}
       OPERATOR_KEY: ${OPERATOR_KEY:-dev-operator-key-change-me}
-      SESSION_SECRET: ${SESSION_SECRET:-dev-session-secret-change-me}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-session-secret-change-me-32bytes-min}
+      VAULT_ENV: ${VAULT_ENV:-development}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-1}
+      SESSION_MAX_AGE_HOURS: ${SESSION_MAX_AGE_HOURS:-168}
+      REQUEST_TIMEOUT_SECS: ${REQUEST_TIMEOUT_SECS:-30}
+      RATE_LIMIT_MUTATIONS_PER_MINUTE: ${RATE_LIMIT_MUTATIONS_PER_MINUTE:-120}
+      RATE_LIMIT_READS_PER_MINUTE: ${RATE_LIMIT_READS_PER_MINUTE:-1200}
+      OPERATOR_AUTH_MAX_FAILURES: ${OPERATOR_AUTH_MAX_FAILURES:-10}
+      OPERATOR_AUTH_GLOBAL_MAX_FAILURES: ${OPERATOR_AUTH_GLOBAL_MAX_FAILURES:-50}
+      OPERATOR_AUTH_WINDOW_SECS: ${OPERATOR_AUTH_WINDOW_SECS:-300}
+      SSE_MAX_SUBSCRIBERS: ${SSE_MAX_SUBSCRIBERS:-64}
       DATA_DIR: /data
       WORLD_SEED: ${WORLD_SEED:-}
       PORT: "8080"
       RUST_LOG: ${RUST_LOG:-info}
       LOG_FORMAT: ${LOG_FORMAT:-human}
+      TICK_PERSIST_INTERVAL_MS: ${TICK_PERSIST_INTERVAL_MS:-1500}
+      STARTUP_CATCHUP_MAX_TICKS: ${STARTUP_CATCHUP_MAX_TICKS:-32}
+      SSE_REPLAY_EVENTS: ${SSE_REPLAY_EVENTS:-256}
     volumes:
       - ./data:/data:ro
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/ready"]
       interval: 15s
       timeout: 5s
       start_period: 10s
       retries: 5
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     networks: [internal]
 
   db:
@@ -57,12 +72,19 @@ services:
       start_period: 10s
       retries: 10
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     networks: [internal]
 
   web:
     build:
       context: .
       dockerfile: web/Dockerfile
+    environment:
+      # Caddy trusted upstream proxy CIDRs (space-separated). Loopback only by
+      # default so direct LAN/private peers cannot spoof X-Forwarded-*; set to
+      # the exact Traefik address/CIDR only in the production split topology.
+      CADDY_TRUSTED_PROXIES: "${CADDY_TRUSTED_PROXIES:-127.0.0.1/32 ::1}"
     ports:
       # Local dev/prod preview: http://localhost:8080 serves the whole stack.
       # On Coolify, only this service is routed by Traefik (container port 80);
@@ -78,6 +100,8 @@ services:
       start_period: 10s
       retries: 3
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     networks: [internal]
 
 volumes:

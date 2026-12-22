@@ -19,7 +19,8 @@ import {
   type JournalRange,
 } from '../../lib/journal'
 import { Badge } from '../../components/ui/Badge'
-import { Button, buttonClasses } from '../../components/ui/Button'
+import { Button } from '../../components/ui/Button'
+import { buttonClasses } from '../../components/ui/buttonClasses'
 import { useToast } from '../../components/ui/ToastContext'
 import { JournalEntriesTable } from '../../components/journal/JournalEntriesTable'
 import { JournalEntryEditor } from '../../components/journal/JournalEntryEditor'

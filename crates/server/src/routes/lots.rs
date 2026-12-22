@@ -120,8 +120,8 @@ async fn preview_bundle(
     ApiJson(request): ApiJson<CreateBundleRequest>,
 ) -> Result<Json<RevisionEnvelope<engine::lots::BundlePreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let mut world = state.world.lock().await;
-    let _owner = verified_owner(&mut world, &claims)?;
+    let world = state.world.lock().await;
+    let _owner = verified_owner(&world, &claims)?;
     let preview = world.preview_bundle_lot(&request).map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
         revision: world.revision,
@@ -137,18 +137,18 @@ async fn create_bundle(
 ) -> Result<Json<RevisionEnvelope<engine::lots::LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let lot = world
-            .create_bundle_lot(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        let view = world
-            .lot_detail(Some(&owner), &lot.id)
-            .map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let lot = world
+                .create_bundle_lot(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            let view = world
+                .lot_detail(Some(&owner), &lot.id)
+                .map_err(ApiError::from)?;
+            Ok(view)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "lot_create");
@@ -167,18 +167,18 @@ async fn create_auction(
 ) -> Result<Json<RevisionEnvelope<LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let lot = world
-            .create_auction_lot(&owner, &request, now)
-            .map_err(ApiError::from)?;
-        let view = world
-            .lot_detail(Some(&owner), &lot.id)
-            .map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let lot = world
+                .create_auction_lot(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            let view = world
+                .lot_detail(Some(&owner), &lot.id)
+                .map_err(ApiError::from)?;
+            Ok(view)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "lot_create");
@@ -215,18 +215,18 @@ async fn place_bid(
 ) -> Result<Json<RevisionEnvelope<LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        world
-            .place_lot_bid(&owner, &id, body.amount_cents, now)
-            .map_err(ApiError::from)?;
-        let view = world
-            .lot_detail(Some(&owner), &id)
-            .map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .place_lot_bid(&owner, &id, body.amount_cents, now)
+                .map_err(ApiError::from)?;
+            let view = world
+                .lot_detail(Some(&owner), &id)
+                .map_err(ApiError::from)?;
+            Ok(view)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "lot_bid");
@@ -245,18 +245,18 @@ async fn buy_now(
 ) -> Result<Json<RevisionEnvelope<LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        world
-            .buy_lot_now(&owner, &id, now)
-            .map_err(ApiError::from)?;
-        let view = world
-            .lot_detail(Some(&owner), &id)
-            .map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .buy_lot_now(&owner, &id, now)
+                .map_err(ApiError::from)?;
+            let view = world
+                .lot_detail(Some(&owner), &id)
+                .map_err(ApiError::from)?;
+            Ok(view)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "lot_buy_now");
@@ -275,16 +275,16 @@ async fn cancel_lot(
 ) -> Result<Json<RevisionEnvelope<LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        world.cancel_lot(&owner, &id, now).map_err(ApiError::from)?;
-        let view = world
-            .lot_detail(Some(&owner), &id)
-            .map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world.cancel_lot(&owner, &id, now).map_err(ApiError::from)?;
+            let view = world
+                .lot_detail(Some(&owner), &id)
+                .map_err(ApiError::from)?;
+            Ok(view)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "lot_cancel");
@@ -303,15 +303,36 @@ async fn watch_lot(
     ApiJson(body): ApiJson<WatchBody>,
 ) -> Result<Json<RevisionEnvelope<LotView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = verified_owner(&mut world, &claims)?;
-        let view = world
-            .set_lot_watch(&owner, &id, body.watching)
-            .map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = verified_owner(&world, &claims)?;
+        if world.lot_watch_value(&owner, &id).map_err(ApiError::from)? == body.watching {
+            let view = world
+                .lot_detail(Some(&owner), &id)
+                .map_err(ApiError::from)?;
+            Some((view, world.revision, world.world_time_ms))
+        } else {
+            None
+        }
     };
-    state.persist_world().await?;
+    if let Some((view, revision, world_time_ms)) = noop {
+        return Ok(Json(RevisionEnvelope {
+            revision,
+            world_time_ms,
+            data: view,
+        }));
+    }
+    let ((view, _changed), revision, world_time_ms) = state
+        .commit_mutation_if(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let before = world.revision;
+            let view = world
+                .set_lot_watch(&owner, &id, body.watching)
+                .map_err(ApiError::from)?;
+            let changed = world.revision != before;
+            Ok(((view, changed), changed))
+        })
+        .await?;
     Ok(Json(RevisionEnvelope {
         revision,
         world_time_ms,
@@ -357,15 +378,14 @@ pub async fn operator_cancel_lot(
         body.reason.trim()
     };
     let now = crate::state::now_ms();
-    let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        world
-            .operator_cancel_lot(&id, reason, now)
-            .map_err(ApiError::from)?;
-        let view = world.lot_detail(None, &id).map_err(ApiError::from)?;
-        (view, world.revision, world.world_time_ms)
-    };
-    state.persist_world().await?;
+    let (view, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            world
+                .operator_cancel_lot(&id, reason, now)
+                .map_err(ApiError::from)?;
+            world.lot_detail(None, &id).map_err(ApiError::from)
+        })
+        .await?;
     {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "operator_lot_cancel");

@@ -1,23 +1,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Layers, ListOrdered, RefreshCw, Snowflake, XCircle } from 'lucide-react'
+import { Layers, ListOrdered, RefreshCw, Snowflake } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
-import type { LadderView, OrderView } from '../../api/types'
 import { useMyOrders } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
-import { Badge } from '../ui/Badge'
+import { formatQty, formatUsd } from '../../lib/format'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { Drawer } from '../ui/Drawer'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
-import { TBody, TD, TH, THead, TR, Table } from '../ui/Table'
+
 import { Tabs } from '../ui/Tabs'
+import { describeOrder } from './myOrdersHelpers'
+import { IcebergCard, LadderCard, OrdersTable } from './myOrdersParts'
 import { useToast } from '../ui/ToastContext'
 
 type OrdersTab = 'open' | 'history' | 'ladders'
@@ -195,38 +195,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                     </h3>
                     <div className="space-y-2">
                       {icebergs.map((iceberg) => (
-                        <div
-                          key={iceberg.id}
-                          className="rounded-card border border-line bg-bg/40 px-3 py-2.5 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="flex items-center gap-2">
-                              <Badge tone={iceberg.side === 'buy' ? 'lavender-dim' : 'loss'}>
-                                {iceberg.side.toUpperCase()}
-                              </Badge>
-                              <Link
-                                to={`/market/${encodeURIComponent(iceberg.sku)}`}
-                                onClick={onClose}
-                                className="font-medium text-text hover:text-lavender-dim"
-                              >
-                                {iceberg.sku}
-                              </Link>
-                              <span className="num text-text2">@ {formatUsd(iceberg.price_cents)}</span>
-                            </span>
-                            <Badge tone={iceberg.status === 'open' ? 'profit' : 'neutral'}>
-                              {humanizeKey(iceberg.status)}
-                            </Badge>
-                          </div>
-                          <div className="num mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-text3">
-                            <span>Tip {formatQty(iceberg.tip_qty)}</span>
-                            <span>Total {formatQty(iceberg.total_qty)}</span>
-                            <span>Filled {formatQty(iceberg.filled_qty)}</span>
-                            <span>Hidden {formatQty(iceberg.hidden_qty)}</span>
-                            {iceberg.current_order_id && (
-                              <span className="text-text3">Tip order {iceberg.current_order_id}</span>
-                            )}
-                          </div>
-                        </div>
+                        <IcebergCard key={iceberg.id} iceberg={iceberg} onClose={onClose} />
                       ))}
                     </div>
                   </div>
@@ -263,186 +232,5 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
         </p>
       </ConfirmDialog>
     </>
-  )
-}
-
-function describeOrder(order: OrderView): string {
-  const price = order.price_cents != null ? ` @ ${formatUsd(order.price_cents)}` : ' (market)'
-  return `${order.side.toUpperCase()} ${order.kind} · ${order.sku} · ${formatQty(order.qty)} units${price}`
-}
-
-function OrdersTable({
-  orders,
-  onCancel,
-  cancellingId,
-}: {
-  orders: OrderView[]
-  onCancel?: (order: OrderView) => void
-  cancellingId?: string
-}) {
-  return (
-    <Table>
-      <THead>
-        <tr>
-          <TH>Order</TH>
-          <TH>Side</TH>
-          <TH>Kind</TH>
-          <TH className="text-right">Price</TH>
-          <TH className="text-right">Filled / Qty</TH>
-          <TH>Status</TH>
-          <TH>Escrow</TH>
-          {onCancel && <TH className="text-right">Action</TH>}
-        </tr>
-      </THead>
-      <TBody>
-        {orders.map((order) => (
-          <TR key={order.id}>
-            <TD>
-              <div className="flex flex-col">
-                <span className="font-display text-[11px] font-semibold text-text">{order.id}</span>
-                <Link
-                  to={`/market/${encodeURIComponent(order.sku)}`}
-                  className="max-w-[170px] truncate text-[10px] text-text3 hover:text-lavender-dim"
-                  title={order.sku}
-                >
-                  {order.sku}
-                </Link>
-              </div>
-            </TD>
-            <TD>
-              <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'loss'}>{order.side.toUpperCase()}</Badge>
-            </TD>
-            <TD className="text-text2 capitalize">{order.kind}</TD>
-            <TD className="num text-right text-text">
-              {order.price_cents != null ? formatUsd(order.price_cents) : 'MKT'}
-            </TD>
-            <TD className="num text-right text-text2">
-              {formatQty(order.filled_qty)} / {formatQty(order.qty)}
-              {order.average_fill_price_cents != null && (
-                <span className="block text-[10px] text-text3">
-                  avg {formatUsd(order.average_fill_price_cents)}
-                </span>
-              )}
-            </TD>
-            <TD>
-              <Badge
-                tone={
-                  order.status === 'open'
-                    ? 'info'
-                    : order.status === 'partially_filled'
-                      ? 'warn'
-                      : order.status === 'filled'
-                        ? 'profit'
-                        : 'neutral'
-                }
-              >
-                {humanizeKey(order.status)}
-              </Badge>
-            </TD>
-            <TD className="num text-[11px] text-text3">
-              {order.escrow_cash_cents > 0 && <span className="block">{formatUsd(order.escrow_cash_cents)}</span>}
-              {order.escrow_units > 0 && <span className="block">{formatQty(order.escrow_units)} units</span>}
-              {order.escrow_cash_cents === 0 && order.escrow_units === 0 && '—'}
-            </TD>
-            {onCancel && (
-              <TD className="text-right">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="text-loss hover:bg-loss/10 hover:text-loss"
-                  loading={cancellingId === order.id}
-                  onClick={() => onCancel(order)}
-                  leftIcon={<XCircle className="size-3.5" />}
-                >
-                  Cancel
-                </Button>
-              </TD>
-            )}
-          </TR>
-        ))}
-      </TBody>
-    </Table>
-  )
-}
-
-function LadderCard({
-  ladder,
-  onCancel,
-  cancelling,
-}: {
-  ladder: LadderView
-  onCancel: () => void
-  cancelling: boolean
-}) {
-  const active = ladder.status === 'open' || ladder.status === 'partial'
-  return (
-    <div className="rounded-card border border-line bg-bg/40 p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={ladder.side === 'buy' ? 'lavender-dim' : 'loss'}>{ladder.side.toUpperCase()}</Badge>
-            <Link
-              to={`/market/${encodeURIComponent(ladder.sku)}`}
-              className="truncate text-xs font-semibold text-text hover:text-lavender-dim"
-            >
-              {ladder.sku}
-            </Link>
-            <Badge
-              tone={
-                ladder.status === 'open'
-                  ? 'info'
-                  : ladder.status === 'partial'
-                    ? 'warn'
-                    : ladder.status === 'filled'
-                      ? 'profit'
-                      : 'neutral'
-              }
-            >
-              {humanizeKey(ladder.status)}
-            </Badge>
-          </div>
-          <p className="num mt-1.5 text-[11px] text-text2">
-            {formatQty(ladder.total_qty)} units · {ladder.steps} steps · {ladder.distribution} ·{' '}
-            {formatUsd(ladder.start_price_cents)} → {formatUsd(ladder.end_price_cents)}
-          </p>
-          <p className="num mt-0.5 text-[10px] text-text3">
-            Filled {formatQty(ladder.filled_qty)} / {formatQty(ladder.total_qty)}
-            {ladder.remaining_escrow_cents > 0 && ` · escrow ${formatUsd(ladder.remaining_escrow_cents)}`}
-            {ladder.remaining_escrow_units > 0 && ` · escrow ${formatQty(ladder.remaining_escrow_units)} units`}
-          </p>
-        </div>
-        {active && (
-          <Button
-            variant="ghost"
-            size="xs"
-            className="text-loss hover:bg-loss/10 hover:text-loss"
-            loading={cancelling}
-            onClick={onCancel}
-            leftIcon={<XCircle className="size-3.5" />}
-          >
-            Cancel ladder
-          </Button>
-        )}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {ladder.children.map((child) => (
-          <span
-            key={child.order_id}
-            className={cn(
-              'num inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px]',
-              child.status === 'open' || child.status === 'partially_filled'
-                ? 'border-purple/25 bg-purple/6 text-text2'
-                : 'border-line bg-white/4 text-text3',
-            )}
-            title={`${child.order_id} · ${child.status}`}
-          >
-            {formatUsd(child.price_cents)} ×{formatQty(child.qty)}
-            <span className="text-text3">
-              ({formatQty(child.filled_qty)} filled)
-            </span>
-          </span>
-        ))}
-      </div>
-    </div>
   )
 }

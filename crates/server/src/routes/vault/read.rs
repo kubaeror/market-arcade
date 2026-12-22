@@ -5,52 +5,92 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use engine::tape::TapeFilter;
-use engine::valuation::mul_div_sat;
-use engine::vault::sku_quote;
+use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
+use engine::vault::{IntakeState, SkuVaultState, VaultListKey, sku_quote, vault_list_key};
 use engine::world::World;
 
+use crate::catalog_index::CatalogIndex;
 use crate::dto::vault::{
     VaultCategorySummary, VaultInstanceSummary, VaultIntakeResponse, VaultIntakeSkuSummary,
     VaultItemDetail, VaultItemSummary, VaultItemsResponse, VaultVariantSummary,
 };
 use crate::error::ApiError;
-use crate::routes::market::{optional_viewer, sku_not_found};
+use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
+use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
 
 mod filters;
 use filters::parse_filters;
 
-fn summary_for(
+fn list_etag(
     state: &AppState,
+    world: &World,
+    viewer: Option<&str>,
+    filters: &filters::ListFilters,
+) -> String {
+    let categories = filters.categories.as_ref().map(|list| {
+        let mut sorted = list.clone();
+        sorted.sort();
+        sorted.join(",")
+    });
+    EtagBuilder::new("vault.items")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .opt_field("viewer", viewer)
+        .opt_field("category", filters.category.clone())
+        .opt_field("categories", categories)
+        .opt_field("rarity", filters.rarity.clone())
+        .opt_field("collection", filters.collection.clone())
+        .opt_field("wear", filters.wear.clone())
+        .opt_field("edition", filters.edition.clone())
+        .opt_field("search", filters.search.clone())
+        .opt_field("min_price", filters.min_price.map(|v| v.to_string()))
+        .opt_field("max_price", filters.max_price.map(|v| v.to_string()))
+        .opt_field(
+            "min_discount_bps",
+            filters.min_discount_bps.map(|v| v.to_string()),
+        )
+        .bool_field("only_sale", filters.only_sale)
+        .bool_field("in_stock", filters.in_stock)
+        .opt_field("intake_state", filters.intake_state.clone())
+        .field("sort", filters.sort.as_str())
+        .field("page", filters.page.to_string())
+        .field("per_page", filters.per_page.to_string())
+        .finish()
+}
+
+struct VaultListRow<'a> {
+    sku: &'a Sku,
+    key: VaultListKey,
+    discount_bps: i64,
+}
+
+fn summary_for(
+    index: &CatalogIndex,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
+    books: &TopOfBookSnapshot,
 ) -> Result<VaultItemSummary, ApiError> {
-    let quote = world.quote(&sku.id, viewer).map_err(ApiError::from)?;
+    let quote = world
+        .quote_with_book(&sku.id, viewer, books)
+        .map_err(ApiError::from)?;
     let vault_quote = sku_quote(world, &sku.id, viewer).map_err(ApiError::from)?;
-    let base = state.catalog.base_item(&sku.base_id);
-    let category_name = state
-        .catalog
-        .categories
-        .iter()
-        .find(|category| category.id == sku.category)
+    let base = index.base(sku.base_id.as_str());
+    let category_name = index
+        .category(sku.category.as_str())
         .map_or_else(|| sku.category.clone(), |category| category.name.clone());
-    let rarity = state
-        .catalog
-        .rarities
-        .iter()
-        .find(|rarity| rarity.id == sku.rarity);
+    let rarity = index.rarity(sku.rarity.as_str());
     let collection_id = base.and_then(|base| base.collection.clone());
-    let collection_name = collection_id.as_deref().and_then(|id| {
-        state
-            .catalog
-            .collections
-            .iter()
-            .find(|collection| collection.id == id)
-            .map(|collection| collection.name.clone())
-    });
+    let collection_name = collection_id
+        .as_deref()
+        .and_then(|id| index.collection_name(id))
+        .map(str::to_string);
     let reference = quote.reference_price_cents.max(1);
     let discount_vs_reference_bps = mul_div_sat(
         reference.saturating_sub(vault_quote.sale_cents),
@@ -110,7 +150,7 @@ pub async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<VaultItemsResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let filters = parse_filters(&query)?;
     if let Some(categories) = &filters.categories {
         for category in categories {
@@ -129,7 +169,22 @@ pub async fn list_items(
     }
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let mut items = Vec::new();
+    let cache = CacheMeta::optional_viewer(
+        list_etag(&state, &world, viewer.as_deref(), &filters),
+        viewer.is_some(),
+    );
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
+    let index = state.catalog_lookup();
+    let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
+    let needs_quote = filters.only_sale
+        || filters.min_price.is_some()
+        || filters.max_price.is_some()
+        || filters.min_discount_bps.is_some()
+        || filters.sort != "name";
+    let mut candidates = Vec::new();
     for sku in &state.catalog.skus {
         if let Some(category) = &filters.category
             && &sku.category != category
@@ -156,7 +211,7 @@ pub async fn list_items(
         {
             continue;
         }
-        let base = state.catalog.base_item(&sku.base_id);
+        let base = index.base(sku.base_id.as_str());
         if let Some(collection) = &filters.collection
             && base.and_then(|b| b.collection.as_deref()) != Some(collection.as_str())
         {
@@ -174,85 +229,105 @@ pub async fn list_items(
                 continue;
             }
         }
-        let summary = summary_for(&state, &world, sku, viewer.as_deref())?;
-        if filters.in_stock && summary.stock_units == 0 {
+        if filters.in_stock && world.vault_stock_units(&sku.id) == 0 {
             continue;
         }
-        if filters.only_sale && summary.promo.is_none() {
-            continue;
+        if let Some(intake_state) = &filters.intake_state {
+            let current = world
+                .vault
+                .skus
+                .get(&sku.id)
+                .map_or(IntakeState::Open, |state| state.intake_state);
+            if current.as_str() != intake_state {
+                continue;
+            }
         }
-        if let Some(min_price) = filters.min_price
-            && summary.sale_cents < min_price
-        {
-            continue;
-        }
-        if let Some(max_price) = filters.max_price
-            && summary.sale_cents > max_price
-        {
-            continue;
-        }
-        if let Some(min_discount) = filters.min_discount_bps
-            && summary.discount_vs_reference_bps < min_discount
-        {
-            continue;
-        }
-        if let Some(intake_state) = &filters.intake_state
-            && &summary.intake_state != intake_state
-        {
-            continue;
-        }
-        items.push(summary);
+        candidates.push(sku);
     }
-    match filters.sort.as_str() {
-        "price_asc" => items.sort_by(|a, b| {
-            a.sale_cents
-                .cmp(&b.sale_cents)
-                .then_with(|| a.sku.cmp(&b.sku))
-        }),
-        "price_desc" => items.sort_by(|a, b| {
-            b.sale_cents
-                .cmp(&a.sale_cents)
-                .then_with(|| a.sku.cmp(&b.sku))
-        }),
-        "discount" => items.sort_by(|a, b| {
-            b.discount_vs_reference_bps
-                .cmp(&a.discount_vs_reference_bps)
-                .then_with(|| a.sku.cmp(&b.sku))
-        }),
-        "demand" => items.sort_by(|a, b| {
-            b.demand_score_bps
-                .cmp(&a.demand_score_bps)
-                .then_with(|| a.sku.cmp(&b.sku))
-        }),
-        "stock" => items.sort_by(|a, b| {
-            b.stock_units
-                .cmp(&a.stock_units)
-                .then_with(|| a.sku.cmp(&b.sku))
-        }),
-        "buyback" => items.sort_by(|a, b| {
-            b.buyback_cents
-                .cmp(&a.buyback_cents)
-                .then_with(|| a.sku.cmp(&b.sku))
-        }),
-        _ => items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.sku.cmp(&b.sku))),
-    }
-    let total = items.len();
-    let total_pages = total.div_ceil(filters.per_page).max(1);
     let start = (filters.page - 1).saturating_mul(filters.per_page);
-    let page_items = items
-        .into_iter()
-        .skip(start)
-        .take(filters.per_page)
-        .collect::<Vec<_>>();
-    Ok(Json(VaultItemsResponse {
-        items: page_items,
-        total,
-        page: filters.page,
-        per_page: filters.per_page,
-        total_pages,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    let (page_items, total, total_pages) = if needs_quote {
+        let mut rows: Vec<VaultListRow<'_>> = Vec::with_capacity(candidates.len());
+        for sku in candidates {
+            let key = vault_list_key(&world, &sku.id, viewer.as_deref()).map_err(ApiError::from)?;
+            if filters.only_sale && !key.has_promo {
+                continue;
+            }
+            if let Some(min_price) = filters.min_price
+                && key.sale_cents < min_price
+            {
+                continue;
+            }
+            if let Some(max_price) = filters.max_price
+                && key.sale_cents > max_price
+            {
+                continue;
+            }
+            let reference = key.reference_price_cents.max(1);
+            let discount_bps =
+                mul_div_sat(reference.saturating_sub(key.sale_cents), 10_000, reference);
+            if let Some(min_discount) = filters.min_discount_bps
+                && discount_bps < min_discount
+            {
+                continue;
+            }
+            rows.push(VaultListRow {
+                sku,
+                key,
+                discount_bps,
+            });
+        }
+        rows.sort_by(|a, b| {
+            let ordering = match filters.sort.as_str() {
+                "price_asc" => a.key.sale_cents.cmp(&b.key.sale_cents),
+                "price_desc" => b.key.sale_cents.cmp(&a.key.sale_cents),
+                "discount" => b.discount_bps.cmp(&a.discount_bps),
+                "demand" => b.key.demand_score_bps.cmp(&a.key.demand_score_bps),
+                "stock" => b.key.stock_units.cmp(&a.key.stock_units),
+                "buyback" => b.key.buyback_cents.cmp(&a.key.buyback_cents),
+                _ => a.sku.display_name.cmp(&b.sku.display_name),
+            };
+            ordering.then_with(|| a.sku.id.cmp(&b.sku.id))
+        });
+        let total = rows.len();
+        let total_pages = total.div_ceil(filters.per_page).max(1);
+        let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
+        for row in rows.iter().skip(start).take(filters.per_page) {
+            page_items.push(summary_for(
+                index,
+                &world,
+                row.sku,
+                viewer.as_deref(),
+                &books,
+            )?);
+        }
+        (page_items, total, total_pages)
+    } else {
+        let total = candidates.len();
+        let total_pages = total.div_ceil(filters.per_page).max(1);
+        candidates.sort_by(|a, b| {
+            a.display_name
+                .cmp(&b.display_name)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
+        for sku in candidates.into_iter().skip(start).take(filters.per_page) {
+            page_items.push(summary_for(index, &world, sku, viewer.as_deref(), &books)?);
+        }
+        (page_items, total, total_pages)
+    };
+    Ok(with_cache_headers(
+        Json(VaultItemsResponse {
+            items: page_items,
+            total,
+            page: filters.page,
+            per_page: filters.per_page,
+            total_pages,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 /// `GET /api/vault/items/{sku}` — public detail with variants, available
@@ -261,21 +336,36 @@ pub async fn list_items(
 /// # Errors
 ///
 /// Returns `404 sku_not_found` for unknown SKUs.
+#[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sku_id): Path<String>,
-) -> Result<Json<VaultItemDetail>, ApiError> {
-    let Some(sku) = state.catalog.sku(&sku_id) else {
+) -> Result<Response, ApiError> {
+    let index = state.catalog_lookup();
+    let Some(sku) = index.sku(&sku_id) else {
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let item = summary_for(&state, &world, sku, viewer.as_deref())?;
+    let etag = EtagBuilder::new("vault.item_detail")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("sku", sku.id.as_str())
+        .opt_field("viewer", viewer.clone())
+        .finish();
+    let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
+    let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
+    let item = summary_for(index, &world, sku, viewer.as_deref(), &books)?;
     let quote = sku_quote(&world, &sku.id, viewer.as_deref()).map_err(ApiError::from)?;
-    let description = state
-        .catalog
-        .base_item(&sku.base_id)
+    let description = index
+        .base(sku.base_id.as_str())
         .and_then(|base| base.description.clone());
     let mut variants = Vec::new();
     for variant in state
@@ -338,26 +428,54 @@ pub async fn item_detail(
             ..TapeFilter::default()
         })
         .items;
-    Ok(Json(VaultItemDetail {
-        item,
-        description,
-        variants,
-        instances,
-        quote,
-        quota: viewer_quota,
-        history,
-        recent_trades,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(VaultItemDetail {
+            item,
+            description,
+            variants,
+            instances,
+            quote,
+            quota: viewer_quota,
+            history,
+            recent_trades,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }
 
 /// `GET /api/vault/intake` — public category/SKU intake summaries plus the
-/// viewer's rolling quota reset time when authenticated.
+/// viewer's rolling quota reset time when authenticated. SKU rows are
+/// paginated (`page`, `per_page` default 100, max 500) and can be filtered by
+/// `category` or a bounded comma-separated `skus` list (max 100).
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` for malformed query parameters or an invalid
+/// `skus` list.
+#[allow(clippy::too_many_lines)]
 pub async fn intake(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Json<VaultIntakeResponse> {
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<VaultIntakeResponse>, ApiError> {
+    let page = usize::try_from(query_u64(&query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
+    let per_page =
+        usize::try_from(query_u64(&query, "per_page")?.unwrap_or(100).clamp(1, 500)).unwrap_or(100);
+    let category = query
+        .get("category")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let sku_filter = match query.get("skus") {
+        Some(raw) => Some(
+            crate::routes::catalog::parse_sku_list(raw)?
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+        ),
+        None => None,
+    };
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let status_map = world.vault_all_category_statuses();
@@ -374,14 +492,32 @@ pub async fn intake(
             VaultCategorySummary { name, status }
         })
         .collect::<Vec<_>>();
-    let mut items = Vec::new();
-    for sku in &state.catalog.skus {
+    let mut matching: Vec<&Sku> = state
+        .catalog
+        .skus
+        .iter()
+        .filter(|sku| {
+            category
+                .as_ref()
+                .is_none_or(|category| &sku.category == category)
+                && sku_filter
+                    .as_ref()
+                    .is_none_or(|filter| filter.contains(sku.id.as_str()))
+        })
+        .collect();
+    matching.sort_by(|a, b| a.id.cmp(&b.id));
+    let total = matching.len();
+    let total_pages = total.div_ceil(per_page).max(1);
+    let start = page.saturating_sub(1).saturating_mul(per_page);
+    let default_state = SkuVaultState::default();
+    let mut items = Vec::with_capacity(total.saturating_sub(start).min(per_page));
+    for sku in matching.into_iter().skip(start).take(per_page) {
         let stock = world.vault_stock_units(&sku.id);
-        let mut sku_state = world.vault.skus.get(&sku.id).cloned().unwrap_or_default();
-        let days = world.vault_days_of_supply(&sku.id, &mut sku_state);
+        let sku_state = world.vault.skus.get(&sku.id).unwrap_or(&default_state);
+        let days = world.vault_days_of_supply_ref(&sku.id, sku_state);
         let category_state = status_map
             .get(&sku.category)
-            .map_or(engine::vault::IntakeState::Open, |status| status.state);
+            .map_or(IntakeState::Open, |status| status.state);
         items.push(VaultIntakeSkuSummary {
             sku: sku.id.clone(),
             category: sku.category.clone(),
@@ -396,7 +532,6 @@ pub async fn intake(
             days_of_supply: days,
         });
     }
-    items.sort_by(|a, b| a.sku.cmp(&b.sku));
     let user_quota = viewer
         .as_ref()
         .map(|profile| world.vault_quota_limits(profile));
@@ -404,15 +539,17 @@ pub async fn intake(
     let window_ms = i64::try_from(world.rules.vault.intake.quota.window_ms)
         .unwrap_or(86_400_000)
         .max(1);
-    let total = items.len();
-    Json(VaultIntakeResponse {
+    Ok(Json(VaultIntakeResponse {
         categories,
         items,
         total,
+        page,
+        per_page,
+        total_pages,
         user_quota,
         quota_reset_at_ms,
         window_ms,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
-    })
+    }))
 }

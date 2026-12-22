@@ -13,15 +13,20 @@ interface State {
   message: string
 }
 
+const CHUNK_LOAD_ERROR_PATTERN =
+  /dynamically imported module|importing a module script failed|error loading dynamically imported module|chunkloaderror|loading chunk \d+ failed/i
+
 /** Top-level error boundary: renders a branded recovery card instead of a blank screen. */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, message: '' }
 
   static getDerivedStateFromError(error: unknown): State {
-    return {
-      hasError: true,
-      message: error instanceof Error ? error.message : 'An unexpected client error occurred.',
-    }
+    const raw = error instanceof Error ? error.message : ''
+    const message =
+      raw && CHUNK_LOAD_ERROR_PATTERN.test(raw)
+        ? 'A page failed to load. Check your connection and reload.'
+        : raw || 'An unexpected client error occurred.'
+    return { hasError: true, message }
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {

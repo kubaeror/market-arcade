@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use domain::Wallet;
 
 /// Request body for `POST /api/codes/redeem`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RedeemCodeRequest {
     /// Code string (trimmed and uppercased server-side).
     pub code: String,

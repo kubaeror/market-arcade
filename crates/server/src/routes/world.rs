@@ -91,10 +91,7 @@ pub async fn world_status(State(state): State<AppState>) -> Json<WorldStatusResp
             .as_ref()
             .map_or(1, |session| session.speed),
         session_ended_at_ms: world.session_ended_at_ms,
-        catching_up: world
-            .active_session
-            .as_ref()
-            .is_some_and(|session| session.catching_up),
+        catching_up: world.catchup_in_progress(),
         ticks_processed: world.ticks_processed,
         catalog_version: world.catalog_version.clone(),
         content_version: world.content_version.clone(),
@@ -141,33 +138,32 @@ pub async fn set_speed(
 ) -> Result<Json<SpeedResponse>, ApiError> {
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
-    let (revision, speed, world_time_ms, session) = {
-        let mut world = state.world.lock().await;
-        verify_session(&world, &claims)?;
-        if world
-            .active_session
-            .as_ref()
-            .is_some_and(|session| session.catching_up)
-        {
-            return Err(ApiError::new(
-                axum::http::StatusCode::CONFLICT,
-                "catching_up",
-                "Offline catch-up is still in progress; retry shortly",
-            ));
-        }
-        world
-            .set_speed(&claims.session_id, request.speed, now)
-            .map_err(ApiError::from)?;
-        let session = session_info(&world).ok_or_else(|| {
-            ApiError::new(
-                axum::http::StatusCode::CONFLICT,
-                "no_active_session",
-                "No active session",
-            )
-        })?;
-        (world.revision, request.speed, world.world_time_ms, session)
-    };
-    state.persist_world().await?;
+    let (session, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            if world.restart_catchup_pending() {
+                return Err(crate::routes::market::catching_up_error());
+            }
+            verify_session(world, &claims)?;
+            if world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.catching_up)
+            {
+                return Err(crate::routes::market::catching_up_error());
+            }
+            world
+                .set_speed(&claims.session_id, request.speed, now)
+                .map_err(ApiError::from)?;
+            session_info(world).ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::CONFLICT,
+                    "no_active_session",
+                    "No active session",
+                )
+            })
+        })
+        .await?;
+    let speed = request.speed;
     state.broadcast(json!({
         "type": "session",
         "revision": revision,
@@ -256,23 +252,46 @@ async fn mark_read_inner(
     }
     let claims = crate::routes::market::mutation_claims(state, headers)?;
     let now = now_ms();
-    let (marked_read, unread_count, mutated, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
-        let owner = crate::routes::market::verified_owner(&mut world, &claims)?;
-        let before = world.revision;
-        let (marked, unread) = world
-            .mark_notifications_read(&owner, all, ids, now)
-            .map_err(ApiError::from)?;
-        (
-            marked,
-            unread,
-            world.revision != before,
-            world.revision,
-            world.world_time_ms,
-        )
+    let noop = {
+        let world = state.world.lock().await;
+        let owner = crate::routes::market::verified_owner(&world, &claims)?;
+        let profile = world
+            .profile(&owner)
+            .ok_or(engine::WorldError::ProfileNotFound)?;
+        let has_unread = profile
+            .notifications
+            .iter()
+            .any(|notification| !notification.read && (all || ids.contains(&notification.id)));
+        if has_unread {
+            None
+        } else {
+            Some((
+                profile.unread_notification_count(),
+                world.revision,
+                world.world_time_ms,
+            ))
+        }
     };
+    if let Some((unread_count, revision, world_time_ms)) = noop {
+        return Ok(Json(MarkNotificationsReadResponse {
+            revision,
+            world_time_ms,
+            marked_read: 0,
+            unread_count,
+        }));
+    }
+    let ((marked_read, unread_count, mutated), revision, world_time_ms) = state
+        .commit_mutation_if(|world| {
+            let owner = crate::routes::market::verified_owner(world, &claims)?;
+            let before = world.revision;
+            let (marked, unread) = world
+                .mark_notifications_read(&owner, all, ids, now)
+                .map_err(ApiError::from)?;
+            let mutated = world.revision != before;
+            Ok(((marked, unread, mutated), mutated))
+        })
+        .await?;
     if mutated {
-        state.persist_world().await?;
         let world = state.world.lock().await;
         crate::routes::market::broadcast_market_revision(state, &world, "notifications_read");
     }

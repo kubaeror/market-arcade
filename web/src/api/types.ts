@@ -591,6 +591,13 @@ export interface MarketItemsResponse {
   world_time_ms: number
 }
 
+export interface CatalogLookupResponse {
+  items: MarketItemSummary[]
+  missing: string[]
+  revision: number
+  world_time_ms: number
+}
+
 export interface MarketVariantSummary {
   sku: string
   name: string
@@ -1452,6 +1459,15 @@ export interface SseOfflineReportEvent extends SseEventBase {
   world_time_ms: number
 }
 
+export interface SseResyncRequiredEvent extends SseEventBase {
+  type: 'resync_required'
+  reason?: string
+  world_time_ms: number
+  speed: number
+  active_session: SessionInfo | null
+  current_event_id?: string
+}
+
 export type SseEvent =
   | SseRevisionEvent
   | SseSessionEvent
@@ -1459,6 +1475,7 @@ export type SseEvent =
   | SseNotificationEvent
   | SseCatchupEvent
   | SseOfflineReportEvent
+  | SseResyncRequiredEvent
   | SseEventBase
 
 // ---------------------------------------------------------------------------
@@ -1760,6 +1777,9 @@ export interface VaultIntakeResponse {
   categories: VaultCategorySummary[]
   items: VaultIntakeSkuSummary[]
   total: number
+  page: number
+  per_page: number
+  total_pages: number
   user_quota: QuotaSummary | null
   quota_reset_at_ms: number | null
   window_ms: number

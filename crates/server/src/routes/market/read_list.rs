@@ -6,64 +6,36 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
-use domain::catalog::{BaseItem, Catalog, Category, Collection, Rarity, Sku};
-use engine::valuation::mul_div_sat;
+use axum::response::{IntoResponse, Response};
+use domain::catalog::Sku;
+use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::world::World;
 
+use crate::catalog_index::CatalogIndex;
 use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
+use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
 use crate::state::AppState;
 
-pub(super) struct CatalogIndex<'a> {
-    pub(super) bases: BTreeMap<&'a str, &'a BaseItem>,
-    rarities: BTreeMap<&'a str, &'a Rarity>,
-    collections: BTreeMap<&'a str, &'a Collection>,
-    categories: BTreeMap<&'a str, &'a Category>,
-}
-
-impl<'a> CatalogIndex<'a> {
-    pub(super) fn new(catalog: &'a Catalog) -> Self {
-        Self {
-            bases: catalog
-                .base_items
-                .iter()
-                .map(|b| (b.id.as_str(), b))
-                .collect(),
-            rarities: catalog
-                .rarities
-                .iter()
-                .map(|r| (r.id.as_str(), r))
-                .collect(),
-            collections: catalog
-                .collections
-                .iter()
-                .map(|c| (c.id.as_str(), c))
-                .collect(),
-            categories: catalog
-                .categories
-                .iter()
-                .map(|c| (c.id.as_str(), c))
-                .collect(),
-        }
-    }
-}
-
-pub(super) fn summary_for(
-    index: &CatalogIndex<'_>,
+pub(crate) fn summary_for(
+    index: &CatalogIndex,
     world: &World,
     sku: &Sku,
     viewer: Option<&str>,
+    books: &TopOfBookSnapshot,
 ) -> Result<MarketItemSummary, ApiError> {
-    let quote = world.quote(&sku.id, viewer).map_err(ApiError::from)?;
-    let base = index.bases.get(sku.base_id.as_str());
-    let rarity = index.rarities.get(sku.rarity.as_str());
-    let category = index.categories.get(sku.category.as_str());
+    let quote = world
+        .quote_with_book(&sku.id, viewer, books)
+        .map_err(ApiError::from)?;
+    let base = index.base(sku.base_id.as_str());
+    let rarity = index.rarity(sku.rarity.as_str());
+    let category = index.category(sku.category.as_str());
     let collection_id = base.and_then(|item| item.collection.clone());
     let collection_name = collection_id
         .as_deref()
-        .and_then(|id| index.collections.get(id))
-        .map(|collection| collection.name.clone());
+        .and_then(|id| index.collection_name(id))
+        .map(str::to_string);
     let discount_vs_reference_bps = quote.best_ask_cents.and_then(|ask| {
         if quote.reference_price_cents > 0 {
             Some(mul_div_sat(
@@ -193,7 +165,37 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
     })
 }
 
-fn static_filters_match(index: &CatalogIndex<'_>, sku: &Sku, filters: &MarketListFilters) -> bool {
+fn etag_for(
+    state: &AppState,
+    world: &World,
+    viewer: Option<&str>,
+    filters: &MarketListFilters,
+) -> String {
+    EtagBuilder::new("market.items")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .opt_field("viewer", viewer)
+        .opt_field("search", filters.search.clone())
+        .opt_field("category", filters.category.clone())
+        .opt_field("rarity", filters.rarity.clone())
+        .opt_field("collection", filters.collection.clone())
+        .opt_field("wear", filters.wear.clone())
+        .opt_field("edition", filters.edition.clone())
+        .opt_field("min_price", filters.min_price.map(|v| v.to_string()))
+        .opt_field("max_price", filters.max_price.map(|v| v.to_string()))
+        .opt_field("float_min", filters.float_min.map(|v| v.to_string()))
+        .opt_field("float_max", filters.float_max.map(|v| v.to_string()))
+        .bool_field("only_discounted", filters.only_discounted)
+        .bool_field("only_with_orders", filters.only_with_orders)
+        .field("sort", filters.sort.as_str())
+        .field("page", filters.page.to_string())
+        .field("per_page", filters.per_page.to_string())
+        .finish()
+}
+
+fn static_filters_match(index: &CatalogIndex, sku: &Sku, filters: &MarketListFilters) -> bool {
     if filters
         .category
         .as_ref()
@@ -224,8 +226,7 @@ fn static_filters_match(index: &CatalogIndex<'_>, sku: &Sku, filters: &MarketLis
     }
     if let Some(collection) = &filters.collection {
         let sku_collection = index
-            .bases
-            .get(sku.base_id.as_str())
+            .base(sku.base_id.as_str())
             .and_then(|base| base.collection.as_deref());
         if sku_collection != Some(collection.as_str()) {
             return false;
@@ -233,8 +234,7 @@ fn static_filters_match(index: &CatalogIndex<'_>, sku: &Sku, filters: &MarketLis
     }
     if let Some(search_term) = &filters.search {
         let base_name = index
-            .bases
-            .get(sku.base_id.as_str())
+            .base(sku.base_id.as_str())
             .map(|base| base.name.to_lowercase())
             .unwrap_or_default();
         let haystack = format!(
@@ -263,58 +263,63 @@ fn static_filters_match(index: &CatalogIndex<'_>, sku: &Sku, filters: &MarketLis
     true
 }
 
-fn summary_filters_match(summary: &MarketItemSummary, filters: &MarketListFilters) -> bool {
-    let effective_price = summary
-        .best_ask_cents
-        .unwrap_or(summary.reference_price_cents);
-    if filters.min_price.is_some_and(|min| effective_price < min)
-        || filters.max_price.is_some_and(|max| effective_price > max)
-    {
-        return false;
-    }
-    if filters.only_discounted
-        && summary
-            .discount_vs_reference_bps
-            .is_none_or(|discount| discount <= 0)
-    {
-        return false;
-    }
-    if filters.only_with_orders
-        && summary.best_bid_cents.is_none()
-        && summary.best_ask_cents.is_none()
-    {
-        return false;
-    }
-    true
+struct MarketListRow<'a> {
+    sku: &'a Sku,
+    listed: i64,
+    effective_price: i64,
+    best_bid_cents: Option<i64>,
+    best_ask_cents: Option<i64>,
+    discount_bps: Option<i64>,
+    spread_bps: Option<i64>,
+    volume_24h_qty: u64,
+    volume_24h_gross_cents: i64,
 }
 
-fn sort_market_rows(rows: &mut [(MarketItemSummary, i64)], sort: &str) {
-    rows.sort_by(|(a, a_listed), (b, b_listed)| {
+impl MarketListRow<'_> {
+    fn matches_summary_filters(&self, filters: &MarketListFilters) -> bool {
+        if filters
+            .min_price
+            .is_some_and(|min| self.effective_price < min)
+            || filters
+                .max_price
+                .is_some_and(|max| self.effective_price > max)
+        {
+            return false;
+        }
+        if filters.only_discounted && self.discount_bps.is_none_or(|discount| discount <= 0) {
+            return false;
+        }
+        if filters.only_with_orders
+            && self.best_bid_cents.is_none()
+            && self.best_ask_cents.is_none()
+        {
+            return false;
+        }
+        true
+    }
+}
+
+fn sort_market_rows(rows: &mut [MarketListRow<'_>], sort: &str) {
+    rows.sort_by(|a, b| {
         let ordering = match sort {
-            "best_price" | "price_asc" => a
-                .best_ask_cents
-                .unwrap_or(a.reference_price_cents)
-                .cmp(&b.best_ask_cents.unwrap_or(b.reference_price_cents)),
-            "price_desc" => b
-                .best_ask_cents
-                .unwrap_or(b.reference_price_cents)
-                .cmp(&a.best_ask_cents.unwrap_or(a.reference_price_cents)),
+            "best_price" | "price_asc" => a.effective_price.cmp(&b.effective_price),
+            "price_desc" => b.effective_price.cmp(&a.effective_price),
             "biggest_discount" => b
-                .discount_vs_reference_bps
+                .discount_bps
                 .unwrap_or(i64::MIN)
-                .cmp(&a.discount_vs_reference_bps.unwrap_or(i64::MIN)),
+                .cmp(&a.discount_bps.unwrap_or(i64::MIN)),
             "biggest_spread" => b
                 .spread_bps
                 .unwrap_or(i64::MIN)
                 .cmp(&a.spread_bps.unwrap_or(i64::MIN)),
-            "newly_listed" => b_listed.cmp(a_listed),
+            "newly_listed" => b.listed.cmp(&a.listed),
             "top_volume" => b
                 .volume_24h_gross_cents
                 .cmp(&a.volume_24h_gross_cents)
                 .then_with(|| b.volume_24h_qty.cmp(&a.volume_24h_qty)),
             _ => std::cmp::Ordering::Equal,
         };
-        ordering.then_with(|| a.sku.cmp(&b.sku))
+        ordering.then_with(|| a.sku.id.cmp(&b.sku.id))
     });
 }
 
@@ -340,26 +345,71 @@ pub(super) async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<MarketItemsResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let filters = parse_list_filters(&query)?;
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let index = CatalogIndex::new(&state.catalog);
+    let cache = CacheMeta::optional_viewer(
+        etag_for(&state, &world, viewer.as_deref(), &filters),
+        viewer.is_some(),
+    );
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
+    let index = state.catalog_lookup();
+    let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let newest_listed = newest_listed_by_sku(&world);
-    let mut rows: Vec<(MarketItemSummary, i64)> = Vec::new();
+    let needs_volume = filters.sort == "top_volume";
+    let mut rows: Vec<MarketListRow<'_>> = Vec::new();
     for sku in &state.catalog.skus {
-        if !static_filters_match(&index, sku, &filters) {
+        if !static_filters_match(index, sku, &filters) {
             continue;
         }
-        let summary = summary_for(&index, &world, sku, viewer.as_deref())?;
-        if !summary_filters_match(&summary, &filters) {
+        let (bid_side, ask_side) = books.public_book(sku.id.as_str());
+        let best_bid_cents = bid_side.map(|(price, _)| price);
+        let best_ask_cents = ask_side.map(|(price, _)| price);
+        let reference_price_cents = world
+            .market_reference_price(&sku.id)
+            .map_err(ApiError::from)?;
+        let discount_bps = best_ask_cents.and_then(|ask| {
+            if reference_price_cents > 0 {
+                Some(mul_div_sat(
+                    reference_price_cents.saturating_sub(ask),
+                    10_000,
+                    reference_price_cents,
+                ))
+            } else {
+                None
+            }
+        });
+        let (_, spread_bps) = engine::market::mid_and_spread(best_bid_cents, best_ask_cents);
+        let (volume_24h_qty, volume_24h_gross_cents) = if needs_volume {
+            let lite = world
+                .quote_lite_with_book(&sku.id, viewer.as_deref(), &books)
+                .map_err(ApiError::from)?;
+            (lite.volume_24h_qty, lite.volume_24h_gross_cents)
+        } else {
+            (0, 0)
+        };
+        let row = MarketListRow {
+            sku,
+            listed: newest_listed
+                .get(sku.id.as_str())
+                .copied()
+                .unwrap_or(i64::MIN),
+            effective_price: best_ask_cents.unwrap_or(reference_price_cents),
+            best_bid_cents,
+            best_ask_cents,
+            discount_bps,
+            spread_bps,
+            volume_24h_qty,
+            volume_24h_gross_cents,
+        };
+        if !row.matches_summary_filters(&filters) {
             continue;
         }
-        let listed = newest_listed
-            .get(sku.id.as_str())
-            .copied()
-            .unwrap_or(i64::MIN);
-        rows.push((summary, listed));
+        rows.push(row);
     }
     sort_market_rows(&mut rows, &filters.sort);
     let total = rows.len();
@@ -367,20 +417,28 @@ pub(super) async fn list_items(
         .page
         .saturating_sub(1)
         .saturating_mul(filters.per_page);
-    let items: Vec<MarketItemSummary> = rows
-        .into_iter()
-        .skip(start)
-        .take(filters.per_page)
-        .map(|(summary, _)| summary)
-        .collect();
+    let mut items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
+    for row in rows.iter().skip(start).take(filters.per_page) {
+        items.push(summary_for(
+            index,
+            &world,
+            row.sku,
+            viewer.as_deref(),
+            &books,
+        )?);
+    }
     let total_pages = total.div_ceil(filters.per_page).max(1);
-    Ok(Json(MarketItemsResponse {
-        items,
-        total,
-        page: filters.page,
-        per_page: filters.per_page,
-        total_pages,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    Ok(with_cache_headers(
+        Json(MarketItemsResponse {
+            items,
+            total,
+            page: filters.page,
+            per_page: filters.per_page,
+            total_pages,
+            revision: world.revision,
+            world_time_ms: world.world_time_ms,
+        })
+        .into_response(),
+        &cache,
+    ))
 }

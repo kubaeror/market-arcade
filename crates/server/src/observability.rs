@@ -1,9 +1,9 @@
 //! Structured request observability: access logging with request IDs,
-//! bounded in-process metrics, persistence timing hooks and client error
-//! report rate limiting/sanitization.
+//! bounded in-process HTTP/SSE/client-error metrics and client error report
+//! rate limiting/sanitization.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::{MatchedPath, Request, State};
@@ -12,9 +12,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use tracing::Instrument;
 
-use crate::dto::{
-    ClientErrorMetrics, ClientErrorReport, HttpMetrics, PersistenceMetrics, SseMetrics,
-};
+use crate::dto::{ClientErrorMetrics, ClientErrorReport, HttpMetrics, SseMetrics};
 use crate::state::AppState;
 use crate::trace::{
     REQUEST_ID_HEADER, access_path_template, generate_request_id, request_id_from_headers,
@@ -39,14 +37,6 @@ pub struct Metrics {
     http_in_flight: AtomicU64,
     http_latency_ms_sum: AtomicU64,
     http_latency_ms_max: AtomicU64,
-    persist_success_total: AtomicU64,
-    persist_failure_total: AtomicU64,
-    last_persist_duration_ms: AtomicU64,
-    last_persist_success_ms: AtomicI64,
-    last_persist_failure_ms: AtomicI64,
-    world_lock_wait_ms_last: AtomicU64,
-    world_lock_wait_ms_max: AtomicU64,
-    sse_connections_total: AtomicU64,
     sse_events_broadcast_total: AtomicU64,
     client_error_accepted_total: AtomicU64,
     client_error_rate_limited_total: AtomicU64,
@@ -81,38 +71,6 @@ impl Metrics {
         }
     }
 
-    /// Records a successful world snapshot save.
-    pub fn record_persist_success(&self, elapsed: Duration, now_ms: i64) {
-        self.persist_success_total.fetch_add(1, Ordering::Relaxed);
-        self.last_persist_duration_ms
-            .store(duration_ms(elapsed), Ordering::Relaxed);
-        self.last_persist_success_ms
-            .store(now_ms.max(1), Ordering::Relaxed);
-    }
-
-    /// Records a failed world snapshot save.
-    pub fn record_persist_failure(&self, elapsed: Duration, now_ms: i64) {
-        self.persist_failure_total.fetch_add(1, Ordering::Relaxed);
-        self.last_persist_duration_ms
-            .store(duration_ms(elapsed), Ordering::Relaxed);
-        self.last_persist_failure_ms
-            .store(now_ms.max(1), Ordering::Relaxed);
-    }
-
-    /// Records how long snapshot persistence waited for the world lock.
-    pub fn record_world_lock_wait(&self, elapsed: Duration) {
-        let wait_ms = duration_ms(elapsed);
-        self.world_lock_wait_ms_last
-            .store(wait_ms, Ordering::Relaxed);
-        self.world_lock_wait_ms_max
-            .fetch_max(wait_ms, Ordering::Relaxed);
-    }
-
-    /// Records one accepted SSE connection.
-    pub fn record_sse_connection(&self) {
-        self.sse_connections_total.fetch_add(1, Ordering::Relaxed);
-    }
-
     /// Records one broadcast event emitted to SSE subscribers.
     pub fn record_broadcast(&self) {
         self.sse_events_broadcast_total
@@ -144,34 +102,20 @@ impl Metrics {
         }
     }
 
-    /// Snapshot of snapshot-persistence counters.
+    /// Snapshot of SSE subscriber/hub counters and broadcast total.
     #[must_use]
-    pub fn persistence_metrics(
+    pub fn sse_metrics(
         &self,
-        last_saved_revision: u64,
-        store: &'static str,
-    ) -> PersistenceMetrics {
-        let success_ms = self.last_persist_success_ms.load(Ordering::Relaxed);
-        let failure_ms = self.last_persist_failure_ms.load(Ordering::Relaxed);
-        PersistenceMetrics {
-            store,
-            last_saved_revision,
-            save_success_total: self.persist_success_total.load(Ordering::Relaxed),
-            save_failure_total: self.persist_failure_total.load(Ordering::Relaxed),
-            last_save_duration_ms: self.last_persist_duration_ms.load(Ordering::Relaxed),
-            last_save_success_ms: (success_ms > 0).then_some(success_ms),
-            last_save_failure_ms: (failure_ms > 0).then_some(failure_ms),
-            world_lock_wait_ms_last: self.world_lock_wait_ms_last.load(Ordering::Relaxed),
-            world_lock_wait_ms_max: self.world_lock_wait_ms_max.load(Ordering::Relaxed),
-        }
-    }
-
-    /// Snapshot of SSE connection/broadcast counters.
-    #[must_use]
-    pub fn sse_metrics(&self, subscribers: usize) -> SseMetrics {
+        subscribers: usize,
+        connections_total: u64,
+        resyncs_total: u64,
+        replayed_events_total: u64,
+    ) -> SseMetrics {
         SseMetrics {
             subscribers,
-            connections_total: self.sse_connections_total.load(Ordering::Relaxed),
+            connections_total,
+            resyncs_total,
+            replayed_events_total,
             events_broadcast_total: self.sse_events_broadcast_total.load(Ordering::Relaxed),
         }
     }
@@ -383,29 +327,16 @@ mod tests {
     }
 
     #[test]
-    fn metrics_track_persistence_lock_and_sse_counters() {
+    fn metrics_track_sse_broadcast_and_client_error_counters() {
         let metrics = Metrics::default();
-        metrics.record_persist_success(Duration::from_millis(12), 1_700_000_000_000);
-        metrics.record_persist_failure(Duration::from_millis(7), 1_700_000_001_000);
-        metrics.record_world_lock_wait(Duration::from_millis(4));
-        metrics.record_world_lock_wait(Duration::from_millis(9));
-        metrics.record_sse_connection();
         metrics.record_broadcast();
         metrics.record_client_error();
         metrics.record_client_error_rate_limited();
-        let persist = metrics.persistence_metrics(42, "postgres");
-        assert_eq!(persist.store, "postgres");
-        assert_eq!(persist.last_saved_revision, 42);
-        assert_eq!(persist.save_success_total, 1);
-        assert_eq!(persist.save_failure_total, 1);
-        assert_eq!(persist.last_save_duration_ms, 7);
-        assert_eq!(persist.last_save_success_ms, Some(1_700_000_000_000));
-        assert_eq!(persist.last_save_failure_ms, Some(1_700_000_001_000));
-        assert_eq!(persist.world_lock_wait_ms_last, 9);
-        assert_eq!(persist.world_lock_wait_ms_max, 9);
-        let sse = metrics.sse_metrics(2);
+        let sse = metrics.sse_metrics(2, 7, 1, 4);
         assert_eq!(sse.subscribers, 2);
-        assert_eq!(sse.connections_total, 1);
+        assert_eq!(sse.connections_total, 7);
+        assert_eq!(sse.resyncs_total, 1);
+        assert_eq!(sse.replayed_events_total, 4);
         assert_eq!(sse.events_broadcast_total, 1);
         let client_errors = metrics.client_error_metrics();
         assert_eq!(client_errors.accepted_total, 1);

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { BookOpen, Check, Lock, Route, Sparkles } from 'lucide-react'
 
 import type { CampaignProgress, QuestView } from '../../api/types'
 import type { QuestActions } from '../../hooks/useQuestActions'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { progressLabel } from './questUtils'
 import { humanizeKey } from '../../lib/format'
@@ -42,7 +43,7 @@ export function CampaignView({
 }) {
   const [selectedChapter, setSelectedChapter] = useState<number>(campaign.current_chapter)
 
-  useEffect(() => {
+  useResetOnChange(campaign.current_chapter, () => {
     setSelectedChapter((current) => {
       if (current === campaign.current_chapter) {
         return current
@@ -50,7 +51,7 @@ export function CampaignView({
       // Follow the campaign when the player has not manually picked a chapter.
       return current < campaign.current_chapter ? campaign.current_chapter : current
     })
-  }, [campaign.current_chapter])
+  })
 
   const byChapter = useMemo(() => {
     const map = new Map<number, QuestView[]>()

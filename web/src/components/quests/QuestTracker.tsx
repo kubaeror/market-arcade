@@ -9,7 +9,7 @@ import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { formatCountdown } from '../../lib/format'
 import { questCategoryLabel, questStatusMeta } from '../../lib/quests'
-import { readString, writeString } from '../../lib/storage'
+import { readQuestTrackerOpen, writeQuestTrackerOpen } from '../../lib/storage'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -18,20 +18,18 @@ import { QuestObjectives } from './QuestObjectives'
 import { RewardChips } from './QuestRewards'
 import { InlineError } from '../ui/States'
 
-const TRACKER_KEY = 'vault_quest_tracker_open'
-
 /** Sticky shell tracker for pinned quests (max 5 tracked server-side). */
 export function QuestTracker() {
   const questsQuery = useQuests({ tracked: true })
   const worldNow = useWorldNow()
   const actions = useQuestActions()
-  const [open, setOpen] = useState(() => readString(TRACKER_KEY, 'local') !== '0')
+  const [open, setOpen] = useState(readQuestTrackerOpen)
   const [claimQuest, setClaimQuest] = useState<QuestView | null>(null)
   const [choiceQuest, setChoiceQuest] = useState<QuestView | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
 
   useEffect(() => {
-    writeString(TRACKER_KEY, open ? '1' : '0', 'local')
+    writeQuestTrackerOpen(open)
   }, [open])
 
   const tracked = useMemo(() => {

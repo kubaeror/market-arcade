@@ -12,7 +12,7 @@ import {
 } from '../../lib/network'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
-import { buttonClasses } from '../ui/Button'
+import { buttonClasses } from '../ui/buttonClasses'
 import { Card } from '../ui/Card'
 
 export function ContactCard({

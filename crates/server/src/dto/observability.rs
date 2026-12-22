@@ -40,15 +40,53 @@ pub struct PersistenceMetrics {
     pub world_lock_wait_ms_last: u64,
     /// Maximum wait to acquire the world lock for persistence.
     pub world_lock_wait_ms_max: u64,
+    /// Snapshot save attempts that reached serialization.
+    pub save_attempted: u64,
+    /// Successful snapshot store writes (same count as `save_success_total`).
+    pub save_succeeded: u64,
+    /// Failed persistence attempts (serialization or store errors).
+    pub save_failed: u64,
+    /// Attempts skipped because the world matched the last saved fingerprint.
+    pub save_skipped_unchanged: u64,
+    /// Coalesced tick saves dropped because a newer revision is already stored.
+    pub save_skipped_stale: u64,
+    /// Tick-boundary coalesced persistence requests.
+    pub tick_persist_requests: u64,
+    /// Tick requests folded into an already-pending coalesced save.
+    pub tick_persist_coalesced: u64,
+    /// Coalesced tick save flushes actually attempted.
+    pub tick_persist_flushes: u64,
+    /// Snapshot serialization duration of the last attempt in milliseconds.
+    pub last_serialize_ms: u64,
+    /// Store save call duration of the last attempt in milliseconds.
+    pub last_store_save_ms: u64,
+    /// Serialized JSON payload bytes of the last prepared snapshot.
+    pub last_serialized_bytes: u64,
+    /// Last wait for the save/commit lock in milliseconds.
+    pub last_save_lock_wait_ms: u64,
+    /// Maximum observed wait for the save/commit lock in milliseconds.
+    pub max_save_lock_wait_ms: u64,
+    /// Last wait for the world mutex in persistence paths in milliseconds.
+    pub last_world_lock_wait_ms: u64,
+    /// Maximum observed wait for the world mutex in persistence paths.
+    pub max_world_lock_wait_ms: u64,
+    /// Last world mutex hold duration for clone/swap in milliseconds.
+    pub last_world_lock_hold_ms: u64,
+    /// Maximum observed world mutex hold duration for clone/swap.
+    pub max_world_lock_hold_ms: u64,
 }
 
 /// SSE connection/broadcast counters.
 #[derive(Debug, Clone, Serialize)]
 pub struct SseMetrics {
-    /// Currently connected `/api/events` receivers.
+    /// Currently connected `/api/events` receivers (from the SSE hub).
     pub subscribers: usize,
-    /// Total `/api/events` connections accepted since process start.
+    /// Total `/api/events` connections accepted since process start (from the SSE hub).
     pub connections_total: u64,
+    /// Total `resync_required` events emitted (eviction/lag/epoch mismatch).
+    pub resyncs_total: u64,
+    /// Total replayed events sent to reconnecting clients.
+    pub replayed_events_total: u64,
     /// Broadcast events emitted since process start.
     pub events_broadcast_total: u64,
 }
@@ -110,6 +148,8 @@ pub struct MetricsResponse {
     pub sse: SseMetrics,
     /// Client error endpoint counters.
     pub client_errors: ClientErrorMetrics,
+    /// Count of expensive read-model builds after conditional-GET misses.
+    pub read_model_builds: u64,
 }
 
 /// Sanitized request body for `POST /api/client-errors`.

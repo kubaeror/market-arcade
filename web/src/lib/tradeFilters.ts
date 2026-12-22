@@ -7,7 +7,13 @@
 
 import type { TradeItemsParams } from '../api/endpoints'
 import type { TradeSort } from '../api/types'
-import { readJson, writeJson } from './storage'
+import {
+  STORAGE_KEYS,
+  readStoredRecentTradeSearches,
+  readStoredTradeSavedFilters,
+  writeStoredRecentTradeSearches,
+  writeStoredTradeSavedFilters,
+} from './storage'
 
 export interface TradeFilters {
   search: string
@@ -334,14 +340,14 @@ export const DEFAULT_SAVED_TRADE_FILTERS: SavedTradeFilter[] = [
 ]
 
 export function savedTradeFiltersKey(profileId: string): string {
-  return `vault_trade_saved_filters_${profileId}`
+  return STORAGE_KEYS.tradeSavedFilters(profileId)
 }
 
 export function readSavedTradeFilters(profileId: string): SavedTradeFilter[] {
   if (!profileId) {
     return []
   }
-  const stored = readJson<SavedTradeFilter[]>(savedTradeFiltersKey(profileId), [])
+  const stored = readStoredTradeSavedFilters<SavedTradeFilter>(profileId)
   if (!Array.isArray(stored)) {
     return []
   }
@@ -361,7 +367,7 @@ export function writeSavedTradeFilters(profileId: string, items: SavedTradeFilte
   if (!profileId) {
     return
   }
-  writeJson(savedTradeFiltersKey(profileId), items)
+  writeStoredTradeSavedFilters(profileId, items)
 }
 
 /** Formats a micro float value as a 0.00–1.00 input string. */
@@ -391,7 +397,7 @@ export function floatInputToMicro(input: string): number | null {
 
 
 export function recentTradeSearchesKey(profileId: string): string {
-  return `vault_trade_recent_searches_${profileId}`
+  return STORAGE_KEYS.tradeRecentSearches(profileId)
 }
 
 /** Reads recent Trade searches for one profile (localStorage, max 8, newest first). */
@@ -399,7 +405,7 @@ export function readRecentTradeSearches(profileId: string): string[] {
   if (!profileId) {
     return []
   }
-  const stored = readJson<string[]>(recentTradeSearchesKey(profileId), [])
+  const stored = readStoredRecentTradeSearches<string>(profileId)
   if (!Array.isArray(stored)) {
     return []
   }
@@ -432,6 +438,20 @@ export function addRecentTradeSearch(profileId: string, query: string): string[]
     (entry) => entry.toLowerCase() !== value.toLowerCase(),
   )
   const next = [value, ...existing].slice(0, 8)
-  writeJson(recentTradeSearchesKey(profileId), next)
+  writeStoredRecentTradeSearches(profileId, next)
   return next
+}
+
+export function toggleCsv(raw: string, id: string, checked: boolean): string {
+  const current = raw ? raw.split(',').filter(Boolean) : []
+  const next = checked
+    ? current.includes(id)
+      ? current
+      : [...current, id]
+    : current.filter((value) => value !== id)
+  return next.join(',')
+}
+
+export function csvHas(raw: string, id: string): boolean {
+  return raw.split(',').includes(id)
 }

@@ -28,6 +28,7 @@ impl World {
             .active_session
             .as_ref()
             .is_some_and(|session| session.catching_up)
+            || self.restart_catchup_pending()
         {
             return Err(WorldError::CatchingUp);
         }
@@ -322,45 +323,5 @@ impl World {
         let from_tick = from_ms.div_euclid(tick_ms);
         let to_tick = to_ms.div_euclid(tick_ms);
         u64::try_from(to_tick.saturating_sub(from_tick)).unwrap_or(0)
-    }
-
-    /// Recovers after a process restart: any active session persisted in the
-    /// snapshot is cleared, speed returns to x1, and real time elapsed since
-    /// the last clock anchor is caught up offline at x1.
-    ///
-    /// Returns the ended session when the snapshot had an active one.
-    pub fn recover_after_restart(&mut self, now_ms: i64) -> Option<SessionEnded> {
-        let Some(active) = self.active_session.clone() else {
-            self.catchup_progress = None;
-            return None;
-        };
-        if active.catching_up {
-            // Finish any persisted deferred catch-up exactly to its target
-            // before clearing the session; never leave stale progress behind.
-            if let Some(progress) = self.catchup_progress.clone() {
-                let mut guard = 0u64;
-                loop {
-                    let step = self.advance_catchup_step(1_000);
-                    guard = guard.saturating_add(1);
-                    if step.done || guard >= 100_000 {
-                        break;
-                    }
-                }
-                let _ = self.finish_deferred_catchup(progress.target_real_ms);
-            }
-        }
-        self.catchup_progress = None;
-        let active = self.active_session.take()?;
-        self.speed = 1;
-        let _ = self.catch_up_offline(now_ms);
-        self.session_ended_at_ms = Some(now_ms);
-        if let Some(profile) = self.profile_mut(&active.profile_id) {
-            profile.last_played_at_ms = Some(now_ms);
-        }
-        self.revision = self.revision.saturating_add(1);
-        Some(SessionEnded {
-            session_id: active.id,
-            profile_id: active.profile_id,
-        })
     }
 }

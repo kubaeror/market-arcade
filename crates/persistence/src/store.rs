@@ -7,6 +7,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::StoreError;
+use crate::writer_lock::WriterGuard;
 
 /// One persisted world snapshot row.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,8 +54,22 @@ pub trait WorldStore: Send + Sync {
     /// revision must be lower than `snapshot.revision`.
     async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError>;
 
-    /// Deletes the stored snapshot (used by the operator world reset and
-    /// tests). Missing rows are not an error.
+    /// Saves a revision-neutral progress checkpoint. Stores that support
+    /// checkpoints may overwrite a row with the same revision (strictly older
+    /// rows are still rejected) while normal [`WorldStore::save`] keeps its
+    /// strictly-increasing optimistic revision contract. Implementations used
+    /// by the server serialize calls under the single-writer save lock.
+    async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.save(snapshot).await
+    }
+
+    /// Atomically replaces the stored snapshot regardless of its current
+    /// revision (used by the operator world reset). On failure the previous
+    /// snapshot must remain intact (no clear-then-save window).
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError>;
+
+    /// Deletes the stored snapshot (used by tests and maintenance). Missing
+    /// rows are not an error.
     async fn clear(&self) -> Result<(), StoreError>;
 
     /// Seeds the store with `snapshot` only when no world snapshot exists yet.
@@ -66,6 +81,15 @@ pub trait WorldStore: Send + Sync {
         }
         self.save(snapshot).await?;
         Ok(true)
+    }
+
+    /// Acquires this store backend's exclusive writer guard.
+    ///
+    /// PostgreSQL returns a held session-level advisory lock guard; the
+    /// default implementation returns `Ok(None)` for single-process backends
+    /// such as [`MemoryWorldStore`].
+    async fn acquire_writer_guard(&self) -> Result<Option<Box<dyn WriterGuard>>, StoreError> {
+        Ok(None)
     }
 }
 
@@ -116,6 +140,25 @@ impl WorldStore for MemoryWorldStore {
         Ok(())
     }
 
+    async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        let mut guard = self.inner.lock().await;
+        if let Some(existing) = guard.as_ref()
+            && existing.revision > snapshot.revision
+        {
+            return Err(StoreError::RevisionConflict {
+                stored: Some(existing.revision),
+                attempted: snapshot.revision,
+            });
+        }
+        *guard = Some(snapshot);
+        Ok(())
+    }
+
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        *self.inner.lock().await = Some(snapshot);
+        Ok(())
+    }
+
     async fn clear(&self) -> Result<(), StoreError> {
         *self.inner.lock().await = None;
         Ok(())
@@ -155,6 +198,34 @@ mod tests {
         }
         store.save(snapshot(6)).await.unwrap();
         assert_eq!(store.load().await.unwrap().unwrap().revision, 6);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_save_allows_equal_revision_without_weakening_save() {
+        let store = MemoryWorldStore::new();
+        let mut first = snapshot(5);
+        first.state = serde_json::json!({"revision": 5, "progress": 1});
+        store.save(first).await.unwrap();
+        let mut checkpoint = snapshot(5);
+        checkpoint.state = serde_json::json!({"revision": 5, "progress": 2});
+        store.save_checkpoint(checkpoint.clone()).await.unwrap();
+        let loaded = store.load().await.unwrap().unwrap();
+        assert_eq!(loaded.revision, 5);
+        assert_eq!(loaded.state, checkpoint.state);
+        let err = store.save_checkpoint(snapshot(4)).await.unwrap_err();
+        assert!(matches!(err, StoreError::RevisionConflict { .. }));
+        let err = store.save(snapshot(5)).await.unwrap_err();
+        assert!(matches!(err, StoreError::RevisionConflict { .. }));
+        store.save(snapshot(6)).await.unwrap();
+        assert_eq!(store.load().await.unwrap().unwrap().revision, 6);
+    }
+
+    #[tokio::test]
+    async fn replace_overwrites_any_revision_atomically() {
+        let store = MemoryWorldStore::new();
+        store.save(snapshot(5)).await.unwrap();
+        store.replace(snapshot(1)).await.unwrap();
+        assert_eq!(store.load().await.unwrap().unwrap().revision, 1);
     }
 
     #[tokio::test]

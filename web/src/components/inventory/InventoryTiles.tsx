@@ -8,14 +8,8 @@ import { RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
 import { InventoryBundleCard } from './InventoryBundleCard'
-import {
-  EntryBadges,
-  SelectCheckbox,
-  SourceIcon,
-  StickerDots,
-  lockLabel,
-  variantLine,
-} from './InventoryTileParts'
+import { EntryBadges, SelectCheckbox, SourceIcon, StickerDots } from './InventoryTileParts'
+import { lockLabel, variantLine } from './inventoryTileHelpers'
 
 export function InventoryTileCard({
   tile,

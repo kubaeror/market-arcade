@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { fetchAllConsensus, fetchAllMarketItems } from '../api/domainApi'
-import { vaultApi } from '../api/endpoints'
+import { fetchAllVaultIntake } from '../api/vaultIntake'
 import { queryKeys } from '../api/queryKeys'
 
 /**
@@ -17,7 +17,7 @@ export function useScreenerData(enabled = true) {
       const [marketItems, consensus, intake] = await Promise.all([
         fetchAllMarketItems(),
         fetchAllConsensus(),
-        vaultApi.intake(),
+        fetchAllVaultIntake(),
       ])
       return { marketItems, consensus, intake }
     },

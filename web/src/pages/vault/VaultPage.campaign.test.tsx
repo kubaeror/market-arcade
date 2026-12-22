@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -184,6 +184,9 @@ function stubApi() {
           categories: [],
           items: [],
           total: 0,
+          page: 1,
+          per_page: 1,
+          total_pages: 1,
           user_quota: null,
           quota_reset_at_ms: null,
           window_ms: 86_400_000,
@@ -267,12 +270,20 @@ describe('VaultPage campaign filter lifecycle', () => {
       expect(params.get('price_max_cents')).toBe('500')
     })
 
+    const banner = () => screen.getByLabelText('Active campaign filter')
+    expect(within(banner()).getByText('stickers')).toBeInTheDocument()
+    expect(within(banner()).getByText('On sale')).toBeInTheDocument()
+    expect(within(banner()).getByText('Under $5.00')).toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: 'Clear filter Stickers' }))
     await waitFor(() => {
       const params = currentSearch()
       expect(params.has('category')).toBe(false)
       expect(params.get('campaign_applied')).toBe('1')
     })
+    await waitFor(() =>
+      expect(within(banner()).queryByText('stickers')).not.toBeInTheDocument(),
+    )
     // The cleared category must not be re-seeded from the campaign filter.
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(currentSearch().has('category')).toBe(false)
@@ -281,6 +292,9 @@ describe('VaultPage campaign filter lifecycle', () => {
     await waitFor(() => {
       expect(currentSearch().has('price_max_cents')).toBe(false)
     })
+    await waitFor(() =>
+      expect(within(banner()).queryByText('Under $5.00')).not.toBeInTheDocument(),
+    )
 
     const onSale = screen.getByRole('checkbox', { name: /On sale/i })
     expect(onSale).toBeChecked()
@@ -289,6 +303,9 @@ describe('VaultPage campaign filter lifecycle', () => {
       expect(currentSearch().has('only_sale')).toBe(false)
     })
     expect(onSale).not.toBeChecked()
+    await waitFor(() =>
+      expect(within(banner()).queryByText('On sale')).not.toBeInTheDocument(),
+    )
   })
 
   it('clears only campaign-derived fields while preserving unrelated search and rarity filters', async () => {

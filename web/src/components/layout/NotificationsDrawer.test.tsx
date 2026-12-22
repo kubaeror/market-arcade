@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { deepLinkFor } from './NotificationsDrawer'
+import { deepLinkFor, notificationTabFor } from './notificationLinks'
 
 describe('notification deep links', () => {
+  it('classifies trade lock expiries explicitly under Orders', () => {
+    expect(notificationTabFor('trade_lock_expired')).toBe('orders')
+    expect(notificationTabFor('offer_received')).toBe('orders')
+    expect(notificationTabFor('market_fill')).toBe('orders')
+    expect(notificationTabFor('promo_started')).toBe('market')
+    expect(notificationTabFor('unknown_kind')).toBe('other')
+  })
+
   it('maps notification kinds to their owning destinations consistently', () => {
     expect(deepLinkFor('credit_margin_call')).toEqual({ to: '/credit', label: 'Open Credit' })
     expect(deepLinkFor('prediction_resolved')).toEqual({ to: '/predictions', label: 'Open Predictions' })

@@ -1,6 +1,7 @@
 import { Minus, Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 
 export interface QuantityStepperProps {
@@ -39,9 +40,9 @@ export function QuantityStepper({
   presets = [],
 }: QuantityStepperProps) {
   const [draft, setDraft] = useState(String(value))
-  useEffect(() => {
+  useResetOnChange(value, () => {
     setDraft(String(value))
-  }, [value])
+  })
 
   const commit = (next: number) => onChange(clamp(next, min, Math.max(min, max)))
 

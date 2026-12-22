@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Sparkles } from 'lucide-react'
@@ -11,6 +11,7 @@ import type {
   TradeUpResultResponse,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
 import {
   TRADE_UP_COVERT_INPUTS,
@@ -52,9 +53,6 @@ export function TradeUpPage() {
   const [mode, setMode] = useState<TradeUpMode>('standard')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
 
-  const [preview, setPreview] = useState<TradeUpPreviewResponse | null>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const [previewError, setPreviewError] = useState<unknown>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
@@ -64,7 +62,7 @@ export function TradeUpPage() {
 
   const requiredSlots = tradeUpSlotCount(mode)
   const pickParam = searchParams.get('pick') ?? ''
-  const pickAppliedRef = useRef(false)
+  const [pickApplied, setPickApplied] = useState(false)
 
   const selectedItems = useMemo(() => {
     const byKey = new Map(allItems.map((item) => [itemKeyOf(item), item]))
@@ -75,41 +73,36 @@ export function TradeUpPage() {
   const selectedStatTrak = selectedItems.length > 0 ? statTrakOf(selectedItems[0]) : null
 
   // Preload a selection handed over from Inventory ("Use in Trade-Up").
-  useEffect(() => {
-    if (pickAppliedRef.current || !inventoryQuery.data) {
-      return
+  if (!pickApplied && inventoryQuery.data) {
+    setPickApplied(true)
+    if (pickParam) {
+      const requested = pickParam
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+      const byKey = new Map(allItems.map((item) => [itemKeyOf(item), item]))
+      const matched = requested
+        .map((id) => byKey.get(id))
+        .filter((item): item is InventoryItem => item != null && isTradeUpEligible(item))
+        .filter((item) => tradeUpModeForRarity(item.rarity) != null)
+      if (matched.length > 0) {
+        const first = matched[0]
+        const pickedMode = tradeUpModeForRarity(first.rarity) ?? 'standard'
+        const slots = tradeUpSlotCount(pickedMode)
+        const firstStattrak = statTrakOf(first)
+        const compatible = matched
+          .filter(
+            (item) =>
+              candidateMatchesMode(item, pickedMode) &&
+              item.rarity === first.rarity &&
+              statTrakOf(item) === firstStattrak,
+          )
+          .slice(0, slots)
+        setMode(pickedMode)
+        setSelectedIds(compatible.map(itemKeyOf))
+      }
     }
-    pickAppliedRef.current = true
-    if (!pickParam) {
-      return
-    }
-    const requested = pickParam
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-    const byKey = new Map(allItems.map((item) => [itemKeyOf(item), item]))
-    const matched = requested
-      .map((id) => byKey.get(id))
-      .filter((item): item is InventoryItem => item != null && isTradeUpEligible(item))
-      .filter((item) => tradeUpModeForRarity(item.rarity) != null)
-    if (matched.length === 0) {
-      return
-    }
-    const first = matched[0]
-    const pickedMode = tradeUpModeForRarity(first.rarity) ?? 'standard'
-    const slots = tradeUpSlotCount(pickedMode)
-    const firstStattrak = statTrakOf(first)
-    const compatible = matched
-      .filter(
-        (item) =>
-          candidateMatchesMode(item, pickedMode) &&
-          item.rarity === first.rarity &&
-          statTrakOf(item) === firstStattrak,
-      )
-      .slice(0, slots)
-    setMode(pickedMode)
-    setSelectedIds(compatible.map(itemKeyOf))
-  }, [allItems, inventoryQuery.data, pickParam])
+  }
 
   const eligibleCandidates = useMemo(
     () => allItems.filter((item) => candidateMatchesMode(item, mode)),
@@ -119,38 +112,17 @@ export function TradeUpPage() {
   const selectionSignature = useMemo(() => selectedIds.join(','), [selectedIds])
   const selectionComplete = selectedItems.length === requiredSlots
 
-  useEffect(() => {
-    if (!selectionComplete || selectedItems.length === 0) {
-      setPreview(null)
-      setPreviewError(null)
-      setPreviewLoading(false)
-      return
-    }
-    let cancelled = false
-    setPreviewLoading(true)
-    setPreviewError(null)
-    setPreview(null)
-    tradeupsApi
-      .preview({ instance_ids: selectedIds })
-      .then((data) => {
-        if (!cancelled) {
-          setPreview(data)
-          setPreviewLoading(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setPreview(null)
-          setPreviewError(error)
-          setPreviewLoading(false)
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-    // selectionSignature captures id order/content; requiredSlots captures mode.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionSignature, selectionComplete, requiredSlots, previewNonce])
+  const previewKey =
+    selectionComplete && selectedIds.length > 0
+      ? `${selectionSignature}:${requiredSlots}:${previewNonce}`
+      : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+  } = useKeyedAsync<TradeUpPreviewResponse>(previewKey, () =>
+    tradeupsApi.preview({ instance_ids: selectedIds }),
+  )
 
   const previewFresh =
     preview != null && preview.instance_ids.join(',') === selectionSignature
@@ -174,8 +146,6 @@ export function TradeUpPage() {
     }
     setMode(next)
     setSelectedIds([])
-    setPreview(null)
-    setPreviewError(null)
     setExecuteError(null)
   }
 
@@ -198,8 +168,6 @@ export function TradeUpPage() {
 
   const clearSelection = () => {
     setSelectedIds([])
-    setPreview(null)
-    setPreviewError(null)
     setExecuteError(null)
   }
 
@@ -215,7 +183,6 @@ export function TradeUpPage() {
       setResultOpen(true)
       setConfirmOpen(false)
       setSelectedIds([])
-      setPreview(null)
       toast.success(
         executed.message || `Trade-Up forged ${executed.output_sku}.`,
         'Contract signed',
@@ -315,7 +282,6 @@ export function TradeUpPage() {
             onClearSelection={clearSelection}
             onRemoveCandidate={removeCandidate}
             onRetryPreview={() => {
-              setPreview(null)
               setPreviewNonce((value) => value + 1)
             }}
           />
@@ -336,7 +302,6 @@ export function TradeUpPage() {
           requiredSlots={requiredSlots}
           submitting={submitting}
           onRecomputePreview={() => {
-            setPreview(null)
             setPreviewNonce((value) => value + 1)
           }}
           onSign={() => setConfirmOpen(true)}

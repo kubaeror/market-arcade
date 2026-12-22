@@ -293,6 +293,9 @@ async fn metrics_is_public_bounded_and_counts_requests_world_and_sse() {
     assert!(first.json["http"]["latency_ms_max"].as_u64().is_some());
     assert_eq!(first.json["sse"]["subscribers"], 0);
     assert_eq!(first.json["sse"]["connections_total"], 0);
+    assert_eq!(first.json["sse"]["resyncs_total"], 0);
+    assert_eq!(first.json["sse"]["replayed_events_total"], 0);
+    assert_eq!(first.json["read_model_builds"], 0);
     let events_before = first.json["sse"]["events_broadcast_total"]
         .as_u64()
         .expect("events broadcast counter");
@@ -305,7 +308,7 @@ async fn metrics_is_public_bounded_and_counts_requests_world_and_sse() {
 
     let missing = send_json(&app, Method::GET, "/api/does-not-exist", &[], None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
-    let _receiver = state.events.subscribe();
+    let (_receiver, _) = state.event_hub.subscribe_live();
     state.broadcast(json!({ "type": "test_event" }));
 
     let second = send_json(&app, Method::GET, "/api/metrics", &[], None).await;
@@ -343,6 +346,10 @@ impl WorldStore for ToggleFailStore {
             return Err(StoreError::InvalidSnapshot("injected failure".into()));
         }
         self.inner.save(snapshot).await
+    }
+
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.inner.replace(snapshot).await
     }
 
     async fn clear(&self) -> Result<(), StoreError> {

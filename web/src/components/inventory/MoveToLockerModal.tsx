@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, FolderInput } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
 import { inventoryApi } from '../../api/endpoints'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type { InventoryLockerSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty } from '../../lib/format'
@@ -47,10 +48,9 @@ export function MoveToLockerModal({
   const [stackQtys, setStackQtys] = useState<Record<string, number>>({})
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const [initialized, setInitialized] = useState(false)
 
-  useEffect(() => {
-    if (open && !initialized) {
+  useResetOnChange(open, () => {
+    if (open) {
       const defaultTarget =
         initialLockerId && lockers.some((locker) => locker.id === initialLockerId)
           ? initialLockerId
@@ -64,15 +64,12 @@ export function MoveToLockerModal({
       }
       setStackQtys(nextQtys)
       setError(null)
-      setInitialized(true)
-    }
-    if (!open && initialized) {
-      setInitialized(false)
+    } else {
       setLockerId('')
       setStackQtys({})
       setError(null)
     }
-  }, [open, initialized, initialLockerId, lockers, mainLockerId, sources])
+  })
 
   const targetLocker = lockers.find((locker) => locker.id === lockerId)
   const payload = useMemo(
