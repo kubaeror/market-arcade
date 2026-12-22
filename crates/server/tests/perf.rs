@@ -27,6 +27,7 @@ fn load_world() -> World {
 
 #[test]
 #[ignore = "release performance benchmark; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines)]
 fn perf_snapshot_catchup_and_x1000_ticks() {
     // Snapshot save/load timing + size after a 7-day simulation.
     let mut catchup_world = load_world();
