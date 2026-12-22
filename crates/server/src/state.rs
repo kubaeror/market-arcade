@@ -86,6 +86,7 @@ pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 use crate::error::ApiError;
 use crate::hardening::HardeningState;
+use crate::sse::SseHub;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
 #[must_use]
@@ -309,8 +310,15 @@ pub struct AppState {
     pub config: Arc<GameConfig>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
-    /// SSE broadcast channel of JSON event payloads.
+    /// Legacy raw SSE broadcast channel of JSON event payloads.
+    ///
+    /// Kept for existing white-box tests/back-compat; production `/api/events`
+    /// and replay/resync use [`Self::event_hub`]. Metrics/observability (#10)
+    /// must report `event_hub.subscriber_count()` rather than
+    /// `events.receiver_count()` (the legacy channel is not subscribed by SSE).
     pub events: broadcast::Sender<Value>,
+    /// SSE hub with monotonic ids, bounded replay ring and lag resync.
+    pub event_hub: Arc<SseHub>,
     /// Optional PostgreSQL pool for `/api/health` and `/api/ready`.
     pub db: Option<PgPool>,
     /// Root data directory (`DATA_DIR`).
@@ -358,6 +366,9 @@ pub struct AppState {
     /// Currently spawned chunked catch-up worker keyed by session token (empty
     /// token for startup/restart recovery).
     pub catchup_task: CatchupTaskSlot,
+    /// Count of expensive read-model builds executed after conditional-GET
+    /// misses (observability and tests proving 304 responses avoid work).
+    pub read_model_builds: Arc<AtomicU64>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -365,8 +376,20 @@ pub struct AppState {
 
 impl AppState {
     /// Broadcasts an SSE event payload; ignored when no clients are connected.
+    /// The hub assigns the epoch-qualified monotonic event id and retains the
+    /// event for replay; the legacy raw channel is also fed for existing tests.
+    ///
+    /// Observability hook (metrics endpoint not yet merged): once available,
+    /// call `self.observability.metrics().record_broadcast();` at the top of
+    /// this method alongside `event_hub.publish(...)`.
     pub fn broadcast(&self, event: Value) {
+        self.event_hub.publish(event.clone());
         let _ = self.events.send(event);
+    }
+
+    /// Records one expensive read-model build (conditional-GET miss).
+    pub fn record_read_model_build(&self) {
+        self.read_model_builds.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Snapshot of the shared persistence counters.

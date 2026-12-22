@@ -100,18 +100,26 @@ Production hardening in `compose.coolify.yaml`:
 - `Caddyfile` sets CSP (`default-src 'self'`, inline styles allowed for React
   style props, images `self`/`data:`/`blob:`), `X-Content-Type-Options`,
   `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, disables proxy
-  buffering on `/api/events` and `/events*` for SSE, caches `/assets/*`
-  immutably while serving `index.html` with `no-cache`, and applies edge
-  timeouts (`read_header 10s`, `read_body 30s`, `idle 120s`; `write` is left
-  disabled at `0s` so long-lived SSE streams are not cut off) plus a 1 MiB
-  `request_body` ceiling. The Caddyfile trusts only the explicit
+  buffering on `/api/events` and `/events*` for SSE (`flush_interval -1`),
+  caches `/assets/*` immutably while serving `index.html` with `no-cache`,
+  and applies edge timeouts (`read_header 10s`, `read_body 30s`, `idle 120s`;
+  `write` is left disabled at `0s` so long-lived SSE streams are not cut off)
+  plus a 1 MiB `request_body` ceiling. The Caddyfile trusts only the explicit
   `CADDY_TRUSTED_PROXIES` list (loopback-only default; set exact Traefik
   container IP/CIDR(s) in Coolify for the production chain) with
   `trusted_proxies_strict`, and overwrites `X-Forwarded-For` with the resolved
-  `{client_ip}` while honoring trusted Traefik `X-Forwarded-Proto`. The API applies
-  its own structured 64 KiB JSON limit, read/mutation rate limits, 30s safe
-  GET/HEAD timeout, operator-auth throttling and SSE subscriber cap as
-  defense-in-depth.
+  `{client_ip}` while honoring trusted Traefik `X-Forwarded-Proto`. The API
+  applies its own structured 64 KiB JSON limit, read/mutation rate limits,
+  30s safe GET/HEAD timeout, operator-auth throttling and SSE subscriber cap
+  as defense-in-depth. Caddy/Traefik must not cache `/api/*`: read endpoints
+  emit their own revalidation headers (`ETag`, `Cache-Control:
+  public/private, no-cache`, `Vary: Cookie`) and 304 handling; SSE streams
+  emit `Cache-Control: no-cache` and `id:`/`Last-Event-ID` replay/resync
+  frames, so buffering or response caching at the edge would break live
+  updates. Keep exactly one `api` replica/writer so world state, ticker, SSE
+  sequence ids and replay ring have a single authoritative producer (enforced
+  by the PostgreSQL writer advisory lock; see `docs/ARCHITECTURE.md` and
+  below).
 - `/images/*` is proxied to the API, which streams bounded chunks (≤32 KiB
   per read, capped to `Content-Length`) and sets a quoted `ETag` (length +
   mtime) plus `Cache-Control: public, max-age=86400,
@@ -200,6 +208,7 @@ values; only `.env.example` is tracked).
 | `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only JSONB write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
 | `STARTUP_CATCHUP_MAX_TICKS` | no | `32` | Maximum restart-recovery catch-up ticks applied synchronously during bootstrap before remaining progress is deferred to the background catch-up worker (unsigned 64-bit integer; empty/unset uses the engine default 32 ticks = 160 game minutes). Deferred progress persists revision-neutrally and resumes across restarts; `0` defers all recovery ticks |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
+| `SSE_REPLAY_EVENTS` | no | `256` | Bound of the in-memory SSE replay ring for `Last-Event-ID` reconnects (max 4096; `0` disables replay). Bounded memory; a larger ring widens replay catch-up, not durable event storage. Event ids are `<boot-epoch>-<seq>` so stale ids from a prior process always resync |
 | `TEST_HELPERS` | **must stay disabled** | `"0"` pinned in compose | Non-production `/api/test/*` helpers; do not override |
 | `DATA_DIR` | fixed in compose | `/data` | Catalog/content/images root; in production this is the read-only copy baked into the `api` image by `Dockerfile` (local dev compose bind-mounts `./data:/data:ro`) |
 | `PORT` | fixed in compose | `8080` | Internal API listen port; not published. Must be an integer `1..=65535` when set (invalid values abort startup; unset defaults to 8080) |
@@ -802,7 +811,7 @@ For day-to-day local development use `compose.yaml` (`make up`, web on
 | Startup aborts with config error | Check the named env var: `PORT` must be 1–65535; `SESSION_SECRET` ≥32 bytes / `OPERATOR_KEY` ≥16 bytes with ≥6 distinct values; `DATABASE_URL` must be a valid `postgres://` URL with allowlisted query keys; `VAULT_ENV=production` requires absolute `DATA_DIR`, `DATABASE_URL`, `TEST_HELPERS=0`; `RUST_LOG` must be a valid filter. Secret values are never printed. |
 | CLI `reset` fails with the held writer advisory lock error | A live `api` still owns the world. Use the in-process operator reset endpoint while it runs, or stop `api` first and rerun CLI `reset`; the refused reset did not modify the stored snapshot. |
 | Browser can't resolve `market.local` | Add `/etc/hosts` entry as above; `.local` can collide with mDNS — use `curl --resolve`/Host header for tests or a real DNS name with TLS if exposed beyond LAN. |
-| SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. |
+| SSE stream buffered/disconnects | Caddyfile has explicit `/api/events` and `/events*` routes with `flush_interval -1`; verify Traefik not buffering (Coolify Traefik default streaming works) and check `web` logs. Ensure the API emits `Content-Type: text/event-stream` / `Cache-Control: no-cache` and no edge cache; reconnect uses `Last-Event-ID` `<boot-epoch>-<seq>` (bounded by `SSE_REPLAY_EVENTS`) and emits `resync_required` on eviction/lag/epoch mismatch (`RUST_LOG=debug` logs emitted resyncs). Keep one `api` process; a restart gets a new boot epoch, so stale ids from the previous process receive `resync_required`. |
 | Smoke fails `test helpers disabled` | `TEST_HELPERS` was enabled or a dev build with helpers is deployed; production compose pins `TEST_HELPERS: "0"` — redeploy with the production compose file. |
 | Smoke fails `active session` | A profile is currently playing; wait for session leave/timeout or run `SMOKE_READ_ONLY=1`. |
 | Build fails/OOM on Rust API | Coolify builder needs several GB RAM for release compile; retry or configure build resources/swap on the host; runtime limits in compose do not apply to builds. |

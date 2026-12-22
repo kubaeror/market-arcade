@@ -371,7 +371,7 @@ in the table above) without unbounded growth during long catch-ups.
   attempted/succeeded/failed/skipped-unchanged/skipped-stale, tick
   requests/coalesced/flushes, last total/serialize/store-save ms, serialized
   bytes, and save/world lock wait & hold last/max ms for `/api/ready` health,
-  logs and the PR #10 `/api/metrics` merge hook. The new server integration
+  logs and the planned `/api/metrics` endpoint (not yet exposed). The new server integration
   suite `crates/server/tests/api_persistence_efficiency.rs` validates
   coalescing with a fake clock and live worker, stale-save safety, bounded
   retry backoff/readiness, shutdown drain, snapshot round-trip parity,

@@ -125,6 +125,22 @@ export class LiveInvalidationScheduler {
     }, delay)
   }
 
+  /**
+   * Cancels any pending throttled invalidation and immediately invalidates all
+   * active queries (used for `resync_required` after an SSE gap/overflow).
+   */
+  resync(): void {
+    if (this.disposed) {
+      return
+    }
+    if (this.timer != null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.pending = null
+    invalidateForScope(this.queryClient, 'all')
+  }
+
   dispose(): void {
     this.disposed = true
     if (this.timer != null) {

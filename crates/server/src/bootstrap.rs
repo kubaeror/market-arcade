@@ -21,6 +21,7 @@ use tracing::{info, warn};
 
 use crate::hardening::{HardeningConfig, HardeningState};
 use crate::snapshot::PersistenceStats;
+use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{
     AppState, CancelToken, DEFAULT_TICK_PERSIST_INTERVAL_MS, TickPersistControl, now_ms,
     snapshot_fingerprint,
@@ -419,6 +420,9 @@ async fn bootstrap_inner(
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
     probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
+    let sse_replay_events = replay_events_from_env();
+    info!(sse_replay_events, "configured SSE replay buffer");
+    let event_hub = Arc::new(SseHub::new(sse_replay_events));
     let state = AppState {
         store,
         writer_guard,
@@ -428,6 +432,7 @@ async fn bootstrap_inner(
         config: Arc::new(game_config),
         world: Arc::new(Mutex::new(world)),
         events,
+        event_hub,
         db,
         data_dir: config.data_dir,
         allowed_images,
@@ -448,6 +453,7 @@ async fn bootstrap_inner(
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
+        read_model_builds: Arc::new(AtomicU64::new(0)),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),
     };
     if restart_pending {

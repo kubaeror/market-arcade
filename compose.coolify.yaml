@@ -16,6 +16,7 @@
 #   POSTGRES_PASSWORD, DATABASE_URL, OPERATOR_KEY, SESSION_SECRET
 # Optional: POSTGRES_USER (vault), POSTGRES_DB (vault), RUST_LOG (info),
 #   TICK_PERSIST_INTERVAL_MS (1500), STARTUP_CATCHUP_MAX_TICKS (32),
+#   SSE_REPLAY_EVENTS (256),
 #   WORLD_SEED (random when unset), COOLIFY_NETWORK (coolify; must match the
 #   external Traefik network on the host), TRUST_PROXY_HEADERS (1),
 #   SESSION_MAX_AGE_HOURS (168), REQUEST_TIMEOUT_SECS (30),
@@ -24,11 +25,10 @@
 #   OPERATOR_AUTH_WINDOW_SECS (300), SSE_MAX_SUBSCRIBERS (64),
 #   CADDY_TRUSTED_PROXIES (127.0.0.1/32 ::1; set to exact Traefik container
 #   IP/CIDR(s) to honor Traefik X-Forwarded-* / real client IP / Secure TLS).
-#   Domain routing
-#   is configured by Coolify's docker_compose_domains for service `web`
-#   (http://market.local), not by labels in this file; Caddyfile trusts only
-#   CADDY_TRUSTED_PROXIES (loopback by default; set to the exact Traefik
-#   IP/CIDR(s) in production) and overwrites XFF with {client_ip}.
+#   Domain routing is configured by Coolify's docker_compose_domains for
+#   service `web` (http://market.local), not by labels in this file; Caddyfile
+#   trusts only CADDY_TRUSTED_PROXIES (loopback by default; set to the exact
+#   Traefik IP/CIDR(s) in production) and overwrites XFF with {client_ip}.
 # `TEST_HELPERS` is pinned to "0" below; do not enable it in production.
 # See docs/DEPLOY.md for generation, domain/labels, backups and verification.
 
@@ -56,6 +56,7 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       TICK_PERSIST_INTERVAL_MS: ${TICK_PERSIST_INTERVAL_MS:-1500}
       STARTUP_CATCHUP_MAX_TICKS: ${STARTUP_CATCHUP_MAX_TICKS:-32}
+      SSE_REPLAY_EVENTS: ${SSE_REPLAY_EVENTS:-256}
       TEST_HELPERS: "0"
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-1}
       SESSION_MAX_AGE_HOURS: ${SESSION_MAX_AGE_HOURS:-168}
