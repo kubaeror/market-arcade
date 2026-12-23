@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
+use crate::vault::virtual_stock::{derived_intake_state, virtual_base_stock};
 
 /// Computes category cap statuses and returns per-SKU `(sku, category, stock)`
 /// rows from the same catalog pass for tick callers.
@@ -14,8 +15,7 @@ pub(super) fn compute_category_statuses<'a>(
     vault: &crate::vault::state::VaultState,
     market: &crate::market::MarketState,
     rules: &crate::world::WorldRules,
-    concrete: Option<&BTreeMap<String, u64>>,
-    seed: u64,
+    virtual_seed: Option<u64>,
 ) -> (
     BTreeMap<String, CategoryCapStatus>,
     Vec<(&'a str, &'a str, u64)>,
@@ -30,8 +30,8 @@ pub(super) fn compute_category_statuses<'a>(
         any_limited: bool,
         any_reopening: bool,
     }
-    if let Some(concrete) = concrete {
-        return compute_category_statuses_virtual(catalog, vault, market, rules, concrete, seed);
+    if let Some(seed) = virtual_seed {
+        return compute_category_statuses_virtual(catalog, vault, market, rules, seed);
     }
     let mut acc: BTreeMap<&str, Acc> = BTreeMap::new();
     let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(catalog.skus.len());
@@ -159,16 +159,15 @@ pub(super) fn compute_category_statuses<'a>(
     (out, rows)
 }
 
-/// Virtual-catalog category pass: caps apply to concrete house-owned inventory
-/// (the virtual baseline is floor supply, not balance-sheet stock), and only
-/// touched SKUs in `vault.skus` produce per-SKU rows/states.
+/// Virtual-catalog category pass: includes deterministic virtual baseline
+/// tracked supply (overridden by sparse `stock_units` when touched) in category
+/// units/FVM and house-capital share, matching curated guard semantics.
 #[allow(clippy::too_many_lines, clippy::type_complexity)]
 fn compute_category_statuses_virtual<'a>(
     catalog: &'a crate::catalog_index::CatalogIndex,
     vault: &crate::vault::state::VaultState,
     market: &crate::market::MarketState,
     rules: &crate::world::WorldRules,
-    concrete: &BTreeMap<String, u64>,
     seed: u64,
 ) -> (
     BTreeMap<String, CategoryCapStatus>,
@@ -184,48 +183,68 @@ fn compute_category_statuses_virtual<'a>(
         any_limited: bool,
         any_reopening: bool,
     }
-    let mut acc: BTreeMap<&'a str, Acc> = catalog
-        .category_names
-        .keys()
-        .map(|category| (category.as_str(), Acc::default()))
-        .collect();
+    let mut acc: BTreeMap<&'a str, Acc> = BTreeMap::new();
+    let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(vault.skus.len());
     let mut stock_fvm_total = 0i64;
-    for (sku, qty) in concrete {
-        let Some(meta) = catalog.sku(sku) else {
-            continue;
-        };
-        let unit_fvm = market
-            .skus
-            .get(sku)
-            .map(|state| state.fvm_cents.max(1))
-            .or_else(|| {
-                market
-                    .seeds
-                    .get(sku)
-                    .map(|seed| seed.seed_price_cents.max(1))
+    let mut stock_iter = vault.stock_units.iter().peekable();
+    let mut seed_iter = market.seeds.iter().peekable();
+    let mut market_iter = market.skus.iter().peekable();
+    let mut state_iter = vault.skus.iter().peekable();
+    for (sku, meta) in &catalog.skus {
+        let sku_str = sku.as_str();
+        while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+            stock_iter.next();
+        }
+        let stock = stock_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map_or_else(
+                || virtual_base_stock(seed, &rules.vault, sku_str, meta.stackable),
+                |(_, qty)| **qty,
+            );
+        while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+            seed_iter.next();
+        }
+        let seed_price = seed_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map(|(_, seed)| seed.seed_price_cents.max(1));
+        while market_iter
+            .peek()
+            .is_some_and(|(k, _)| k.as_str() < sku_str)
+        {
+            market_iter.next();
+        }
+        let market_fvm = market_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map(|(_, state)| state.fvm_cents.max(1));
+        while state_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+            state_iter.next();
+        }
+        let stored_intake = state_iter
+            .peek()
+            .filter(|(k, _)| k.as_str() == sku_str)
+            .map(|(_, state)| state.intake_state);
+        let intake_state = stored_intake
+            .unwrap_or_else(|| derived_intake_state(&rules.vault, &meta.liquidity_tier, stock));
+        let entry = if let Some(entry) = acc.get_mut(meta.category.as_str()) {
+            entry
+        } else {
+            acc.entry(meta.category.as_str()).or_insert_with(|| Acc {
+                all_full: true,
+                ..Acc::default()
             })
-            .unwrap_or(1);
-        let fvm = i64::try_from(*qty)
+        };
+        entry.any_identified = true;
+        entry.units = entry.units.saturating_add(stock);
+        let unit_fvm = market_fvm.or(seed_price).unwrap_or(1);
+        let fvm = i64::try_from(stock)
             .unwrap_or(i64::MAX)
             .saturating_mul(unit_fvm);
-        let entry = acc.entry(meta.category.as_str()).or_default();
-        entry.any_identified = true;
-        entry.units = entry.units.saturating_add(*qty);
         entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
         stock_fvm_total = stock_fvm_total.saturating_add(fvm);
-    }
-    let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(vault.skus.len());
-    for (sku, state) in &vault.skus {
-        let Some((catalog_sku, meta)) = catalog.skus.get_key_value(sku) else {
-            continue;
-        };
-        let stock = vault.stock_units.get(sku).copied().unwrap_or_else(|| {
-            crate::vault::virtual_stock::virtual_base_stock(seed, &rules.vault, sku, meta.stackable)
-        });
-        rows.push((catalog_sku.as_str(), meta.category.as_str(), stock));
-        let entry = acc.entry(meta.category.as_str()).or_default();
-        entry.any_identified = true;
-        match state.intake_state {
+        match intake_state {
             IntakeState::Limited => {
                 entry.any_limited = true;
                 entry.all_full = false;
@@ -237,6 +256,17 @@ fn compute_category_statuses_virtual<'a>(
             IntakeState::Full => {}
             IntakeState::Open => entry.all_full = false,
         }
+    }
+    for sku in vault.skus.keys() {
+        let Some((catalog_sku, meta)) = catalog.skus.get_key_value(sku) else {
+            continue;
+        };
+        let stock = vault
+            .stock_units
+            .get(sku)
+            .copied()
+            .unwrap_or_else(|| virtual_base_stock(seed, &rules.vault, sku, meta.stackable));
+        rows.push((catalog_sku.as_str(), meta.category.as_str(), stock));
     }
     let house_capital = vault
         .house
@@ -461,8 +491,46 @@ impl crate::world::World {
     fn vault_total_stock_fvm_cents(&self) -> i64 {
         if self.vault_virtual_stock_enabled() {
             let mut total = 0i64;
-            for (sku, qty) in self.vault_concrete_house_stock() {
-                let unit = self.sku_fvm_cents(&sku).max(1);
+            let mut stock_iter = self.vault.stock_units.iter().peekable();
+            let mut market_iter = self.market.skus.iter().peekable();
+            let mut seed_iter = self.market.seeds.iter().peekable();
+            for (sku, meta) in &self.catalog.skus {
+                let sku_str = sku.as_str();
+                while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+                    stock_iter.next();
+                }
+                let qty = stock_iter
+                    .peek()
+                    .filter(|(k, _)| k.as_str() == sku_str)
+                    .map_or_else(
+                        || {
+                            virtual_base_stock(
+                                self.seed,
+                                &self.rules.vault,
+                                sku_str,
+                                meta.stackable,
+                            )
+                        },
+                        |(_, value)| **value,
+                    );
+                while market_iter
+                    .peek()
+                    .is_some_and(|(k, _)| k.as_str() < sku_str)
+                {
+                    market_iter.next();
+                }
+                let market_fvm = market_iter
+                    .peek()
+                    .filter(|(k, _)| k.as_str() == sku_str)
+                    .map(|(_, state)| state.fvm_cents.max(1));
+                while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
+                    seed_iter.next();
+                }
+                let seed_price = seed_iter
+                    .peek()
+                    .filter(|(k, _)| k.as_str() == sku_str)
+                    .map(|(_, seed)| seed.seed_price_cents.max(1));
+                let unit = market_fvm.or(seed_price).unwrap_or(1);
                 total = total
                     .saturating_add(i64::try_from(qty).unwrap_or(i64::MAX).saturating_mul(unit));
             }
@@ -681,16 +749,13 @@ impl crate::world::World {
     /// Computes all category cap statuses in a single pass over catalog SKUs.
     #[must_use]
     pub fn vault_all_category_statuses(&self) -> BTreeMap<String, CategoryCapStatus> {
-        let concrete = self
-            .vault_virtual_stock_enabled()
-            .then(|| self.vault_concrete_house_stock());
+        let virtual_seed = self.vault_virtual_stock_enabled().then_some(self.seed);
         let (out, _rows) = compute_category_statuses(
             &self.catalog,
             &self.vault,
             &self.market,
             &self.rules,
-            concrete.as_ref(),
-            self.seed,
+            virtual_seed,
         );
         out
     }

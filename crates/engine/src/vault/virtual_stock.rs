@@ -69,6 +69,44 @@ pub fn virtual_base_stock(seed: u64, rules: &VaultConfig, sku: &str, stackable: 
     }
 }
 
+/// Deterministic target stock `S*` in micro-units for a catalog tier.
+#[must_use]
+pub(crate) fn target_units_micro_for_tier(rules: &VaultConfig, tier: &str) -> i64 {
+    let base_units = rules
+        .intake
+        .base_target_units
+        .get(tier)
+        .copied()
+        .unwrap_or(6)
+        .max(1);
+    i64::try_from(base_units)
+        .unwrap_or(6)
+        .saturating_mul(1_000_000)
+}
+
+/// Deterministic derived intake state for an untouched virtual SKU.
+#[must_use]
+pub(crate) fn derived_intake_state(rules: &VaultConfig, tier: &str, stock: u64) -> IntakeState {
+    let target_micro = target_units_micro_for_tier(rules, tier);
+    let k_soft = i64::try_from(rules.intake.k_soft_bps).unwrap_or(13_000);
+    let k_hard = i64::try_from(rules.intake.k_hard_bps).unwrap_or(20_000);
+    let soft = u64::try_from(
+        (crate::valuation::mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1),
+    )
+    .unwrap_or(1);
+    let hard = u64::try_from(
+        (crate::valuation::mul_div_sat(target_micro, k_hard, 10_000) / 1_000_000).max(1),
+    )
+    .unwrap_or(1);
+    if stock >= hard {
+        IntakeState::Full
+    } else if stock >= soft {
+        IntakeState::Limited
+    } else {
+        IntakeState::Open
+    }
+}
+
 /// Deterministic stable id for virtual unique offer `slot` of `sku`.
 #[must_use]
 pub fn virtual_instance_id(sku: &str, slot: u8) -> String {
@@ -175,40 +213,13 @@ impl World {
     }
 
     fn vault_derived_sku_state(&self, sku: &str) -> SkuVaultState {
-        let base_units = self
+        let tier = self
             .catalog
             .sku(sku)
-            .and_then(|meta| {
-                self.rules
-                    .vault
-                    .intake
-                    .base_target_units
-                    .get(&meta.liquidity_tier)
-                    .copied()
-            })
-            .unwrap_or(6)
-            .max(1);
-        let target_micro = i64::try_from(base_units)
-            .unwrap_or(6)
-            .saturating_mul(1_000_000);
-        let k_soft = i64::try_from(self.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
-        let k_hard = i64::try_from(self.rules.vault.intake.k_hard_bps).unwrap_or(20_000);
-        let soft = u64::try_from(
-            (crate::valuation::mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1),
-        )
-        .unwrap_or(1);
-        let hard = u64::try_from(
-            (crate::valuation::mul_div_sat(target_micro, k_hard, 10_000) / 1_000_000).max(1),
-        )
-        .unwrap_or(1);
+            .map_or("low", |meta| meta.liquidity_tier.as_str());
+        let target_micro = target_units_micro_for_tier(&self.rules.vault, tier);
         let stock = self.vault_stock_units(sku);
-        let intake_state = if stock >= hard {
-            IntakeState::Full
-        } else if stock >= soft {
-            IntakeState::Limited
-        } else {
-            IntakeState::Open
-        };
+        let intake_state = derived_intake_state(&self.rules.vault, tier, stock);
         SkuVaultState {
             target_units_micro: target_micro,
             demand_bps: 10_000,
@@ -230,6 +241,25 @@ impl World {
         } else {
             SkuVaultState::default()
         }
+    }
+
+    /// Effective per-SKU intake state without cloning full state.
+    #[must_use]
+    pub fn vault_effective_intake_state(&self, sku: &str) -> IntakeState {
+        if let Some(state) = self.vault.skus.get(sku) {
+            return state.intake_state;
+        }
+        if self.vault_virtual_stock_enabled() {
+            let Some(meta) = self.catalog.sku(sku) else {
+                return IntakeState::Open;
+            };
+            return derived_intake_state(
+                &self.rules.vault,
+                &meta.liquidity_tier,
+                self.vault_stock_units(sku),
+            );
+        }
+        IntakeState::Open
     }
 
     /// Ensures a stored per-SKU state entry exists and returns it. In virtual
@@ -285,7 +315,7 @@ impl World {
             return Some(instance.clone());
         }
         let (sku, slot) = parse_virtual_instance_id(instance_id)?;
-        if !self.vault_virtual_stock_enabled() {
+        if !self.vault_virtual_stock_enabled() || instance_id != virtual_instance_id(sku, slot) {
             return None;
         }
         self.vault_offer_instance(sku, slot)

@@ -234,16 +234,13 @@ impl crate::world::World {
     #[allow(clippy::too_many_lines)]
     pub fn refresh_vault_intake_states(&mut self, now_ms: i64) -> Vec<IntakeTransition> {
         use std::collections::HashMap;
-        let concrete = self
-            .vault_virtual_stock_enabled()
-            .then(|| self.vault_concrete_house_stock());
+        let virtual_seed = self.vault_virtual_stock_enabled().then_some(self.seed);
         let (statuses, rows) = super::caps::compute_category_statuses(
             &self.catalog,
             &self.vault,
             &self.market,
             &self.rules,
-            concrete.as_ref(),
-            self.seed,
+            virtual_seed,
         );
         let min_duration = i64::try_from(self.rules.vault.intake.states.state_min_duration_ms)
             .unwrap_or(3_600_000)

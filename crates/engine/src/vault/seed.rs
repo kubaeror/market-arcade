@@ -59,18 +59,11 @@ pub fn seed_initial_vault(
         world.vault.stock_units.clear();
         world.ensure_vault_meta_initialized();
         crate::exchange::seed::ensure_trade_desk_assortment(world)?;
-        let categories: std::collections::BTreeSet<String> = world
-            .catalog
-            .skus
-            .values()
-            .map(|meta| meta.category.clone())
+        world.vault.category_states = world
+            .vault_all_category_statuses()
+            .into_iter()
+            .map(|(category, status)| (category, status.state))
             .collect();
-        let mut category_states = std::collections::BTreeMap::new();
-        for category in categories {
-            let state = world.vault_category_state(&category);
-            category_states.insert(category, state);
-        }
-        world.vault.category_states = category_states;
         world.vault.seeded = true;
         return Ok(());
     }

@@ -32,7 +32,22 @@ fn repository_data_dir() -> std::path::PathBuf {
 }
 
 fn synthetic_virtual_fixture(seed: u64) -> VirtualFixture {
-    let (base_catalog, content) = common::load_catalog_and_content(&repository_data_dir());
+    synthetic_virtual_fixture_with_caps(seed, false)
+}
+
+fn synthetic_virtual_fixture_relaxed_caps(seed: u64) -> VirtualFixture {
+    synthetic_virtual_fixture_with_caps(seed, true)
+}
+
+fn synthetic_virtual_fixture_with_caps(seed: u64, relax_category_caps: bool) -> VirtualFixture {
+    let (base_catalog, mut content) = common::load_catalog_and_content(&repository_data_dir());
+    if relax_category_caps {
+        for cap in content.config.vault.intake.category_caps.values_mut() {
+            cap.max_units = u64::MAX / 4;
+            cap.max_fvm_cents = i64::MAX / 4;
+            cap.max_share_house_bps = 20_000;
+        }
+    }
     let mut catalog = base_catalog;
     let stack_template = catalog
         .skus
@@ -103,17 +118,28 @@ fn funded_profile(world: &mut World, name: &str) -> String {
 }
 
 fn ready_stackable_sku(world: &World, catalog: &Catalog) -> String {
-    catalog
+    let is_open = |sku: &&domain::catalog::Sku| {
+        world.vault_effective_intake_state(&sku.id) == IntakeState::Open
+            && world.vault_stock_units(&sku.id) >= 6
+    };
+    let with_buyback = catalog
         .skus
         .iter()
         .filter(|sku| sku.stackable)
+        .filter(is_open)
         .find(|sku| {
-            world.vault_effective_sku_state(&sku.id).intake_state == IntakeState::Open
-                && world.vault_stock_units(&sku.id) >= 6
-                && sku_quote(world, &sku.id, None).is_ok_and(|quote| quote.buyback_cents.is_some())
+            sku_quote(world, &sku.id, None).is_ok_and(|quote| quote.buyback_cents.is_some())
+        });
+    with_buyback
+        .or_else(|| {
+            catalog
+                .skus
+                .iter()
+                .filter(|sku| sku.stackable)
+                .find(is_open)
         })
         .map(|sku| sku.id.clone())
-        .expect("open stackable with buyback")
+        .expect("open stackable SKU")
 }
 
 fn checkout_stack(
@@ -309,8 +335,276 @@ fn virtual_unique_offer_checkout_mints_one_deterministic_concrete_instance() {
 }
 
 #[test]
+fn virtual_noncanonical_offer_ids_are_rejected_atomically() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(734);
+    let profile = funded_profile(&mut fixture.world, "Virtual Canonical");
+    let world = &mut fixture.world;
+    let unique_sku = fixture.unique_sku.clone();
+    let offer = world.vault_available_offer_instances(&unique_sku)[0].clone();
+    let (parsed_sku, parsed_slot) =
+        parse_virtual_instance_id(&offer.id).expect("canonical id parses");
+    assert_eq!(offer.id, virtual_instance_id(parsed_sku, parsed_slot));
+    let alias = offer.id.replacen("vinst_", "vinst_0", 1);
+    assert_ne!(alias, offer.id);
+    assert_eq!(
+        parse_virtual_instance_id(&alias),
+        Some((parsed_sku, parsed_slot)),
+        "non-canonical alias parses to the same offer slot"
+    );
+    assert!(
+        world.vault_lookup_offer_instance(&offer.id).is_some(),
+        "canonical offer resolves"
+    );
+    assert!(
+        world.vault_lookup_offer_instance(&alias).is_none(),
+        "non-canonical alias is not accepted by checkout lookup"
+    );
+    let quote = instance_quote(world, &offer, Some(&profile)).expect("instance quote");
+    let duplicate_request = CheckoutRequest {
+        items: vec![
+            CheckoutLineRequest {
+                instance_id: Some(offer.id.clone()),
+                sku: None,
+                qty: Some(1),
+                expected_unit_price_cents: Some(quote.sale_cents),
+            },
+            CheckoutLineRequest {
+                instance_id: Some(alias.clone()),
+                sku: None,
+                qty: Some(1),
+                expected_unit_price_cents: Some(quote.sale_cents),
+            },
+        ],
+        expected_total_cents: Some(quote.sale_cents.saturating_mul(2)),
+        accept_changed: false,
+    };
+    let before = world.clone();
+    let err = world
+        .preview_checkout(&profile, &duplicate_request)
+        .expect_err("canonical + alias should be a duplicate line");
+    assert!(
+        matches!(err, engine::WorldError::InvalidQty(ref msg) if msg.contains("duplicate")),
+        "{err:?}"
+    );
+    let err = world
+        .execute_checkout(&profile, &duplicate_request, world.world_time_ms)
+        .expect_err("duplicate canonical alias checkout rejected");
+    assert!(matches!(err, engine::WorldError::InvalidQty(_)));
+    assert_eq!(*world, before, "duplicate rejection leaves world unchanged");
+
+    let alias_request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: Some(alias),
+            sku: None,
+            qty: Some(1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: Some(quote.sale_cents),
+        accept_changed: true,
+    };
+    let preview = world
+        .preview_checkout(&profile, &alias_request)
+        .expect("alias preview reports unavailable line");
+    assert!(!preview.all_available);
+    assert_eq!(preview.lines[0].available, 0);
+    let err = world
+        .execute_checkout(&profile, &alias_request, world.world_time_ms)
+        .expect_err("alias checkout rejected before mutation");
+    assert!(
+        matches!(err, engine::WorldError::VaultOutOfStock { .. }),
+        "{err:?}"
+    );
+    assert_eq!(
+        *world, before,
+        "failed alias checkout leaves world unchanged"
+    );
+}
+
+#[test]
+fn virtual_category_caps_and_buyback_guards_match_tracked_supply() {
+    let mut fixture = synthetic_virtual_fixture(735);
+    let world = &mut fixture.world;
+    let stickers = "stickers";
+    let expected_units: u64 = fixture
+        .catalog
+        .skus
+        .iter()
+        .filter(|sku| sku.category == stickers)
+        .map(|sku| world.vault_stock_units(&sku.id))
+        .sum();
+    let expected_fvm: i64 = fixture
+        .catalog
+        .skus
+        .iter()
+        .filter(|sku| sku.category == stickers)
+        .map(|sku| {
+            i64::try_from(world.vault_stock_units(&sku.id))
+                .unwrap_or(i64::MAX)
+                .saturating_mul(world.sku_fvm_cents(&sku.id).max(1))
+        })
+        .fold(0i64, i64::saturating_add);
+    let total_tracked_fvm: i64 = fixture
+        .catalog
+        .skus
+        .iter()
+        .map(|sku| {
+            i64::try_from(world.vault_stock_units(&sku.id))
+                .unwrap_or(i64::MAX)
+                .saturating_mul(world.sku_fvm_cents(&sku.id).max(1))
+        })
+        .fold(0i64, i64::saturating_add);
+    let status = world.vault_category_cap_status(stickers);
+    assert_eq!(status.units, expected_units);
+    assert_eq!(status.fvm_cents, expected_fvm);
+    let house_capital = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .max(0)
+        .saturating_add(total_tracked_fvm)
+        .max(1);
+    assert_eq!(
+        status.capital_share_bps,
+        engine::valuation::mul_div_sat(expected_fvm.max(0), 10_000, house_capital)
+    );
+    assert!(
+        status.at_cap,
+        "virtual baseline stock must count toward caps"
+    );
+    assert_eq!(status.state, IntakeState::Full);
+    assert_eq!(
+        world.vault_category_supply_headroom_units(stickers, 100),
+        0,
+        "at-cap virtual category has no supply headroom"
+    );
+    // Buyback guard parity: an Open SKU in a Full category is still blocked.
+    let profile = funded_profile(world, "Virtual Guard");
+    let all_statuses = world.vault_all_category_statuses();
+    let cap_sku = fixture
+        .catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            !sku.stackable
+                && all_statuses
+                    .get(&sku.category)
+                    .is_some_and(|status| status.at_cap)
+                && world.vault_effective_intake_state(&sku.id) == IntakeState::Open
+        })
+        .cloned()
+        .expect("open unique in at-cap category");
+    let instance_id = world
+        .mint_instance(
+            &profile,
+            &cap_sku.id,
+            100_000,
+            cap_sku.wear.clone(),
+            cap_sku.edition.clone(),
+            1_000,
+            "test_owned",
+            None,
+            None,
+        )
+        .expect("mint player instance");
+    let request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: Some(instance_id),
+            sku: None,
+            qty: Some(1),
+        }],
+    };
+    let err = world
+        .preview_buyback(&profile, &request)
+        .expect_err("at-cap virtual category rejects buyback");
+    assert!(
+        matches!(err, engine::WorldError::VaultIntakeFull { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn virtual_all_full_category_becomes_full_without_cap_hit() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(736);
+    let world = &mut fixture.world;
+    let category = "stickers";
+    let skus: Vec<String> = fixture
+        .catalog
+        .skus
+        .iter()
+        .filter(|sku| sku.category == category)
+        .map(|sku| sku.id.clone())
+        .collect();
+    assert!(!skus.is_empty());
+    for sku in &skus {
+        let hard = world.vault_hard_cap_units(sku).max(1);
+        world.vault.stock_units.insert(sku.clone(), hard);
+        world.vault_ensure_sku_state(sku).intake_state = IntakeState::Full;
+    }
+    let status = world.vault_category_cap_status(category);
+    assert!(!status.at_cap, "relaxed caps should not be hit");
+    assert_eq!(
+        status.state,
+        IntakeState::Full,
+        "all-Full SKUs aggregate category Full"
+    );
+}
+
+#[test]
+fn virtual_clearance_candidates_are_bounded_and_virtual_aware() {
+    let mut fixture = synthetic_virtual_fixture(737);
+    let world = &mut fixture.world;
+    world.vault.promos.clear();
+    world.vault.promo_campaigns.clear();
+    let candidates = world.vault_clearance_candidates();
+    assert!(!candidates.is_empty());
+    assert!(
+        candidates.len() <= 512,
+        "virtual clearance candidates are bounded: {}",
+        candidates.len()
+    );
+    for candidate in &candidates {
+        assert!(
+            candidate.stock_units > 0,
+            "no zero-stock virtual candidates"
+        );
+        assert_eq!(
+            candidate.stock_units,
+            world.vault_stock_units(&candidate.sku)
+        );
+    }
+    let untouched_open_unique = {
+        let mut list: Vec<&str> = fixture
+            .catalog
+            .skus
+            .iter()
+            .filter(|sku| {
+                !sku.stackable
+                    && world.vault_effective_intake_state(&sku.id) == IntakeState::Open
+                    && world.vault_stock_units(&sku.id) > 0
+            })
+            .map(|sku| sku.id.as_str())
+            .collect();
+        list.sort_unstable();
+        list.remove(0)
+    };
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate.sku != untouched_open_unique),
+        "untouched open unique is not flooded as a no-sales clearance candidate"
+    );
+    let promo = world
+        .refresh_vault_promos_tick()
+        .expect("virtual clearance promo created from candidate");
+    assert_eq!(promo.kind, "clearance");
+    assert!(promo.qty_limit > 0);
+    assert!(world.vault_stock_units(&promo.sku) > 0);
+}
+
+#[test]
 fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
-    let mut fixture = synthetic_virtual_fixture(732);
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(732);
     let profile = funded_profile(&mut fixture.world, "Virtual Supply Trader");
     let stack_sku = ready_stackable_sku(&fixture.world, &fixture.catalog);
     let unique_sku = fixture.unique_sku.clone();
@@ -320,6 +614,12 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
         .expect("profile")
         .balances
         .vault_cents;
+    let stack_category = fixture
+        .catalog
+        .sku(&stack_sku)
+        .expect("stack meta")
+        .category
+        .clone();
     let stack_stock_before = world.vault_stock_units(&stack_sku);
     let bought_stack = checkout_stack(world, &profile, &stack_sku, 3);
     assert_eq!(bought_stack.purchased_stacks.len(), 1);
@@ -350,6 +650,7 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
     };
     assert!(world.preview_buyback(&profile, &stack_buyback).is_err());
     world.world_time_ms = T0 + i64::try_from(world.rules.purchase_lock_ms).unwrap_or(0) + 1;
+    let category_units_before_buyback = world.vault_category_cap_status(&stack_category).units;
     let preview = world
         .preview_buyback(&profile, &stack_buyback)
         .expect("stack buyback preview");
@@ -361,6 +662,12 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
     assert_eq!(sold.sold_stacks[0].qty, 2);
     assert_eq!(world.vault_stock_units(&stack_sku), stack_stock_before - 1);
     assert_eq!(world.vault_concrete_house_qty(&stack_sku), 2);
+    let category_units_after_buyback = world.vault_category_cap_status(&stack_category).units;
+    assert_eq!(
+        category_units_after_buyback,
+        category_units_before_buyback.saturating_add(2),
+        "buyback adds tracked stock once (no virtual baseline double count)"
+    );
     let concrete_house: u64 = world
         .inventory
         .stacks
@@ -435,7 +742,7 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
 
 #[test]
 fn virtual_tick_catchup_and_snapshot_restart_roundtrip_preserve_state() {
-    let mut fixture = synthetic_virtual_fixture(733);
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(733);
     let profile = funded_profile(&mut fixture.world, "Virtual Restart");
     let stack_sku = ready_stackable_sku(&fixture.world, &fixture.catalog);
     let unique_sku = fixture.unique_sku.clone();

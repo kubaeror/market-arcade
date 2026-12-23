@@ -129,9 +129,7 @@ impl World {
                     .promos
                     .iter()
                     .any(|promo| promo.sku == *sku && promo.is_active(now_ms))
-                || self.vault.skus.get(sku).is_some_and(|state| {
-                    state.intake_state == crate::vault::state::IntakeState::Full
-                })
+                || self.vault_effective_intake_state(sku) == crate::vault::state::IntakeState::Full
             {
                 continue;
             }
@@ -416,5 +414,100 @@ impl World {
         for promo in updated {
             self.record_promo_overhang(&promo);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+
+    use super::PromoCampaignTemplate;
+    use crate::vault::IntakeState;
+    use crate::vault::virtual_stock::VIRTUAL_STOCK_SKU_THRESHOLD;
+    use crate::world::initialize_new_world;
+
+    fn load_virtual_world() -> crate::world::World {
+        let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let catalog_text = std::fs::read_to_string(data_dir.join("catalog.json"))
+            .expect("read repository catalog");
+        let mut catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let content = parse_content(&documents).expect("content parses");
+        let template = catalog
+            .skus
+            .iter()
+            .find(|sku| sku.stackable)
+            .cloned()
+            .expect("stackable template");
+        let mut index = 0usize;
+        while catalog.skus.len() < VIRTUAL_STOCK_SKU_THRESHOLD + 3 {
+            let mut sku = template.clone();
+            sku.id = format!("{}_virt_template_{index}", sku.id);
+            catalog.skus.push(sku);
+            index += 1;
+        }
+        initialize_new_world(&catalog, &content, &content.config, 730, 1_700_006_400_000)
+            .expect("virtual world initializes")
+    }
+
+    #[test]
+    fn template_candidates_excludes_virtual_effective_full_state() {
+        let mut world = load_virtual_world();
+        assert!(world.vault_virtual_stock_enabled());
+        let category = "stickers".to_string();
+        let active: BTreeSet<String> = world
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(world.world_time_ms))
+            .map(|promo| promo.sku.clone())
+            .collect();
+        let mut open_skus: VecDeque<String> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| {
+                meta.category == category
+                    && !active.contains(*sku)
+                    && world.vault_effective_intake_state(sku) != IntakeState::Full
+            })
+            .map(|(sku, _)| sku.clone())
+            .collect();
+        let full_sku = open_skus.pop_front().expect("open virtual sticker SKU");
+        let keep_open = open_skus
+            .pop_front()
+            .expect("second open virtual sticker SKU");
+        let hard = world.vault_hard_cap_units(&full_sku).max(1);
+        world.vault.stock_units.insert(full_sku.clone(), hard);
+        world.vault_ensure_sku_state(&full_sku).intake_state = IntakeState::Full;
+        assert_eq!(
+            world.vault_effective_intake_state(&full_sku),
+            IntakeState::Full
+        );
+        let template = PromoCampaignTemplate {
+            categories: vec![category],
+            ..PromoCampaignTemplate::default()
+        };
+        let candidates =
+            world.template_candidates(&template, None, &BTreeSet::new(), world.world_time_ms);
+        assert!(
+            !candidates.contains(&full_sku),
+            "effective Full virtual SKU must be excluded from campaign candidates"
+        );
+        assert!(
+            candidates.contains(&keep_open),
+            "open virtual SKU should remain a candidate"
+        );
     }
 }

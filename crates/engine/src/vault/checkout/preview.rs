@@ -25,7 +25,12 @@ fn price_lines(
             ));
         }
         if let Some(instance_id) = &item.instance_id {
-            if !seen_instances.insert(instance_id.clone()) {
+            let dedup_key = crate::vault::virtual_stock::parse_virtual_instance_id(instance_id)
+                .map_or_else(
+                    || instance_id.clone(),
+                    |(sku, slot)| crate::vault::virtual_stock::virtual_instance_id(sku, slot),
+                );
+            if !seen_instances.insert(dedup_key) {
                 return Err(WorldError::InvalidQty(format!(
                     "duplicate instance id `{instance_id}`"
                 )));
