@@ -484,13 +484,17 @@ mod tests {
     use serde_json::json;
 
     use super::idle_check_once;
-    use crate::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+    use crate::bootstrap::{ServerConfig, bootstrap_with_store};
     use crate::hardening::HardeningConfig;
     use crate::state::now_ms;
 
+    fn test_data_dir() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
+    }
+
     async fn test_state() -> crate::state::AppState {
         let config = ServerConfig {
-            data_dir: default_data_dir(),
+            data_dir: test_data_dir(),
             database_url: None,
             operator_key: "test-key".to_string(),
             session_secret: "test-secret".to_string(),

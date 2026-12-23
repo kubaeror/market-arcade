@@ -7,7 +7,7 @@ use common::send_json;
 use persistence::{PgWorldStore, StoreError, WRITER_ADVISORY_LOCK_KEY, WorldStore, run_migrations};
 use server::admin::{ResetOptions, reset_database};
 use server::app::build_router;
-use server::bootstrap::{BootstrapError, ServerConfig, bootstrap, default_data_dir};
+use server::bootstrap::{BootstrapError, ServerConfig, bootstrap};
 
 mod common;
 
@@ -21,7 +21,7 @@ fn test_database_url() -> String {
 
 fn server_config(url: &str, seed: u64) -> ServerConfig {
     ServerConfig {
-        data_dir: default_data_dir(),
+        data_dir: common::curated_data_dir(),
         database_url: Some(url.to_string()),
         operator_key: "operator-key".to_string(),
         session_secret: "session-secret".to_string(),
@@ -99,7 +99,7 @@ async fn cli_reset_refuses_while_writer_lock_held_and_succeeds_after_release() {
         .expect("migrations still run while the API holds the writer lock");
 
     let options = ResetOptions {
-        data_dir: default_data_dir(),
+        data_dir: common::curated_data_dir(),
         database_url: url.clone(),
         seed: Some(888),
         demo_profile: None,

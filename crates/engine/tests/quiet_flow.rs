@@ -967,7 +967,7 @@ fn quiet_legacy_snapshot_hydration_seeds_books_and_indications() {
     snapshot.as_object_mut().expect("object").remove("quiet");
     let mut legacy = World::from_snapshot_value(snapshot).expect("legacy decode");
     assert!(!legacy.quiet.books_seeded);
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     legacy
         .hydrate_legacy_market(&catalog, &content.config)

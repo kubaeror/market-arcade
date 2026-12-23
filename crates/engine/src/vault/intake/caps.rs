@@ -68,13 +68,19 @@ fn scale_i64_ratio(value: i64, numerator: u64, denominator: u64) -> i64 {
     i64::try_from(scaled).unwrap_or(i64::MAX)
 }
 
-/// Scales a configured category cap proportionally to catalog SKU count in
-/// virtual/large-catalog mode.
+/// Scales a configured category cap proportionally to catalog SKU count and
+/// reference price level in virtual/large-catalog mode.
 ///
-/// The curated catalog's configured caps (sized for 4,108 SKUs) are kept
-/// unchanged outside virtual mode. In virtual mode:
-/// - unit and FVM caps multiply by `category_skus / baseline_category_skus`;
-/// - house-capital share caps multiply by the same ratio, clamped to
+/// The curated catalog's configured caps (sized for 4,108 SKUs and curated
+/// heuristic seed prices) are kept unchanged outside virtual mode. In virtual
+/// mode:
+/// - unit caps multiply by `category_skus / baseline_category_skus`;
+/// - FVM caps multiply by the same SKU ratio and by the category reference
+///   price scale `reference_scale_bps / 10,000` (at least 10,000 bps, so a
+///   lower live reference never tightens the configured cap). This keeps the
+///   configured headroom when an offline `PriceBook` replaces heuristic seed
+///   prices with higher live medians;
+/// - house-capital share caps multiply by the SKU ratio, clamped to
 ///   [`VIRTUAL_SHARE_HOUSE_BPS_CEILING`] (80%) so the guard stays active;
 ///   explicitly relaxed caps above 10,000 bps stay relaxed;
 /// - unknown categories scale by `total_skus / 4,108`.
@@ -85,6 +91,7 @@ fn effective_virtual_category_cap(
     category: &str,
     category_skus: u64,
     total_skus: u64,
+    reference_scale_bps: u64,
 ) -> CategoryCapConfig {
     let (numerator, denominator) = CURATED_CATEGORY_BASELINE_SKUS
         .iter()
@@ -98,11 +105,24 @@ fn effective_virtual_category_cap(
         scale_u64_ratio(configured.max_share_house_bps, numerator, denominator)
             .min(VIRTUAL_SHARE_HOUSE_BPS_CEILING)
     };
+    let price_scaled_fvm = scale_i64_ratio(configured.max_fvm_cents, numerator, denominator);
     CategoryCapConfig {
         max_units: scale_u64_ratio(configured.max_units, numerator, denominator),
-        max_fvm_cents: scale_i64_ratio(configured.max_fvm_cents, numerator, denominator),
+        max_fvm_cents: scale_i64_ratio(price_scaled_fvm, reference_scale_bps.max(10_000), 10_000),
         max_share_house_bps,
     }
+}
+
+/// Ratio (bps) between the current reference stock FVM and the catalog
+/// heuristic stock FVM for one category. Clamped below at 10,000 bps so
+/// price scaling only preserves or increases virtual FVM headroom.
+fn reference_price_scale_bps(reference_fvm_cents: i64, heuristic_fvm_cents: i64) -> u64 {
+    if reference_fvm_cents <= 0 || heuristic_fvm_cents <= 0 {
+        return 10_000;
+    }
+    let ratio =
+        i128::from(reference_fvm_cents).saturating_mul(10_000) / i128::from(heuristic_fvm_cents);
+    u64::try_from(ratio.max(10_000)).unwrap_or(u64::MAX)
 }
 
 /// Computes category cap statuses and returns per-SKU `(sku, category, stock)`
@@ -277,6 +297,8 @@ fn compute_category_statuses_virtual<'a>(
         skus: u64,
         units: u64,
         fvm_cents: i64,
+        reference_fvm_cents: i64,
+        heuristic_fvm_cents: i64,
         any_identified: bool,
         all_full: bool,
         any_limited: bool,
@@ -339,11 +361,18 @@ fn compute_category_statuses_virtual<'a>(
         entry.skus = entry.skus.saturating_add(1);
         entry.any_identified = true;
         entry.units = entry.units.saturating_add(stock);
+        let stock_i64 = i64::try_from(stock).unwrap_or(i64::MAX);
         let unit_fvm = market_fvm.or(seed_price).unwrap_or(1);
-        let fvm = i64::try_from(stock)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(unit_fvm);
+        let fvm = stock_i64.saturating_mul(unit_fvm);
         entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
+        let heuristic_unit = meta.seed_price_cents.max(1);
+        let reference_unit = seed_price.unwrap_or(heuristic_unit);
+        entry.heuristic_fvm_cents = entry
+            .heuristic_fvm_cents
+            .saturating_add(stock_i64.saturating_mul(heuristic_unit));
+        entry.reference_fvm_cents = entry
+            .reference_fvm_cents
+            .saturating_add(stock_i64.saturating_mul(reference_unit));
         stock_fvm_total = stock_fvm_total.saturating_add(fvm);
         match intake_state {
             IntakeState::Limited => {
@@ -386,7 +415,15 @@ fn compute_category_statuses_virtual<'a>(
             .get(&category)
             .cloned()
             .unwrap_or_default();
-        let cap = effective_virtual_category_cap(&configured_cap, &category, data.skus, total_skus);
+        let reference_scale_bps =
+            reference_price_scale_bps(data.reference_fvm_cents, data.heuristic_fvm_cents);
+        let cap = effective_virtual_category_cap(
+            &configured_cap,
+            &category,
+            data.skus,
+            total_skus,
+            reference_scale_bps,
+        );
         let max_units = cap.max_units.max(1);
         let max_fvm = cap.max_fvm_cents.max(1);
         let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
@@ -690,8 +727,13 @@ impl crate::world::World {
                 .count(),
         )
         .unwrap_or(u64::MAX);
-        let cap =
-            effective_virtual_category_cap(&configured_cap, category, category_skus, total_skus);
+        let cap = effective_virtual_category_cap(
+            &configured_cap,
+            category,
+            category_skus,
+            total_skus,
+            10_000,
+        );
         let max_units = cap.max_units.max(1);
         let max_fvm = cap.max_fvm_cents.max(1);
         let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
@@ -890,8 +932,8 @@ mod tests {
 
     use super::{
         CURATED_CATALOG_BASELINE_SKUS, CURATED_CATEGORY_BASELINE_SKUS,
-        VIRTUAL_SHARE_HOUSE_BPS_CEILING, effective_virtual_category_cap, scale_i64_ratio,
-        scale_u64_ratio,
+        VIRTUAL_SHARE_HOUSE_BPS_CEILING, effective_virtual_category_cap, reference_price_scale_bps,
+        scale_i64_ratio, scale_u64_ratio,
     };
     use domain::content::CategoryCapConfig;
 
@@ -902,8 +944,8 @@ mod tests {
             .map(|(_, count)| *count)
             .sum();
         assert_eq!(sum, CURATED_CATALOG_BASELINE_SKUS);
-        let path =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/catalog.json");
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/curated/catalog.json");
         let text = std::fs::read_to_string(&path).expect("read curated catalog fixture");
         let catalog = domain::catalog::parse_catalog(&text).expect("curated catalog parses");
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -932,24 +974,38 @@ mod tests {
             max_share_house_bps: 600,
         };
         // At curated size (82 sticker SKUs) caps are unchanged.
-        let baseline = effective_virtual_category_cap(&configured, "stickers", 82, 4_108);
+        let baseline = effective_virtual_category_cap(&configured, "stickers", 82, 4_108, 10_000);
         assert_eq!(baseline, configured);
         // Large catalog (11,927 sticker SKUs) scales by 11927/82 and clamps
         // share to the active virtual ceiling (below 100%); FVM scales with
         // the same ratio.
-        let large = effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346);
+        let large = effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 10_000);
         assert_eq!(large.max_units, 4_000 * 11_927 / 82);
         assert_eq!(large.max_fvm_cents, 3_000_000 * 11_927 / 82);
         assert_eq!(large.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING);
         // Small catalog scales down proportionally.
-        let small = effective_virtual_category_cap(&configured, "stickers", 41, 2_054);
+        let small = effective_virtual_category_cap(&configured, "stickers", 41, 2_054, 10_000);
         assert_eq!(small.max_units, 2_000);
         assert_eq!(small.max_fvm_cents, 1_500_000);
         assert_eq!(small.max_share_house_bps, 300);
         // Unknown categories use the whole-catalog ratio.
-        let unknown = effective_virtual_category_cap(&configured, "equipment", 80, 38_346);
+        let unknown = effective_virtual_category_cap(&configured, "equipment", 80, 38_346, 10_000);
         assert_eq!(unknown.max_units, 4_000 * 38_346 / 4_108);
         assert_eq!(unknown.max_share_house_bps, 600 * 38_346 / 4_108);
+        // Higher reference price level (e.g. live PriceBook medians) scales
+        // the FVM cap without loosening unit/share guards; lower references
+        // never tighten below the count-scaled cap.
+        let priced =
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 63_700);
+        assert_eq!(priced.max_units, large.max_units);
+        assert_eq!(priced.max_fvm_cents, large.max_fvm_cents * 63_700 / 10_000);
+        assert_eq!(priced.max_share_house_bps, large.max_share_house_bps);
+        let lowered =
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 5_000);
+        assert_eq!(lowered.max_fvm_cents, large.max_fvm_cents);
+        assert_eq!(reference_price_scale_bps(63_700, 10_000), 63_700);
+        assert_eq!(reference_price_scale_bps(5_000, 10_000), 10_000);
+        assert_eq!(reference_price_scale_bps(0, 10_000), 10_000);
         // Explicitly relaxed share caps stay relaxed.
         let relaxed = effective_virtual_category_cap(
             &CategoryCapConfig {
@@ -960,6 +1016,7 @@ mod tests {
             "stickers",
             11_927,
             38_346,
+            10_000,
         );
         assert_eq!(relaxed.max_share_house_bps, 20_000);
     }
@@ -971,7 +1028,8 @@ mod tests {
             max_fvm_cents: i64::MAX,
             max_share_house_bps: 10_000,
         };
-        let scaled = effective_virtual_category_cap(&configured, "stickers", u64::MAX, u64::MAX);
+        let scaled =
+            effective_virtual_category_cap(&configured, "stickers", u64::MAX, u64::MAX, 10_000);
         assert_eq!(scaled.max_units, u64::MAX);
         assert_eq!(scaled.max_fvm_cents, i64::MAX);
         assert_eq!(scaled.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING);
@@ -985,6 +1043,7 @@ mod tests {
             "stickers",
             123,
             6_000,
+            10_000,
         );
         assert_eq!(zero.max_units, 0);
         assert_eq!(zero.max_fvm_cents, -5);
@@ -995,7 +1054,7 @@ mod tests {
             max_fvm_cents: 3_000_000,
             max_share_house_bps: 600,
         };
-        let empty = effective_virtual_category_cap(&positive, "stickers", 0, 4_108);
+        let empty = effective_virtual_category_cap(&positive, "stickers", 0, 4_108, 10_000);
         assert_eq!(empty.max_units, 0);
         assert_eq!(empty.max_fvm_cents, 0);
         assert_eq!(empty.max_share_house_bps, 0);

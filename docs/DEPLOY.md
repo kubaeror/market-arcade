@@ -390,7 +390,7 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    ```
 
    Expect `"status": "ok"`, `"database": "ok"`, `catalog_counts.base_items`
-   550, `skus` 4108, and `content_counts.quests` 271. On `/api/ready` expect
+   17985, `skus` 38346, and `content_counts.quests` 271. On `/api/ready` expect
    `"ready": true`, `"persistence": "ok"` and `"writer_lock": "ok"` for
    PostgreSQL (`"not_applicable"` in explicit memory mode). If `database` is
    `"unavailable"`, check `db` health/logs and `DATABASE_URL` /

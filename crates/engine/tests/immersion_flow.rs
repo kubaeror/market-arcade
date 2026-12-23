@@ -20,7 +20,7 @@ const T0: i64 = 7 * DAY_MS * 1000;
 const TICK: i64 = 300_000;
 
 fn new_world_at(now_ms: i64, seed: u64) -> World {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let config = content.config.clone();
     initialize_new_world(&catalog, &content, &config, seed, now_ms).expect("world")
@@ -179,7 +179,7 @@ fn scheduler_catchup_after_restart_matches_continuous_run() {
     let (world, _) = simulate_days(9001, 8);
     let snapshot = world.to_snapshot_value().expect("snapshot");
     let mut resumed = World::from_snapshot_value(snapshot).expect("decode");
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     resumed
         .hydrate_loaded_snapshot(&catalog, &content)
@@ -579,7 +579,7 @@ fn auction_ending_soon_and_incoming_exchange_offer_notifications() {
 
 #[test]
 fn legacy_hydration_backfills_new_templates_campaigns_and_fields_without_reset() {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let config = content.config.clone();
     let mut old = new_world_at(T0, 731);

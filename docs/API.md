@@ -673,7 +673,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "database": "ok",
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
-  "catalog_counts": { "categories": 16, "rarities": 17, "collections": 42, "base_items": 550, "skus": 4108, "containers": 29 },
+  "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17985, "skus": 38346, "containers": 482 },
   "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 9, "rival_challenges": 8, "firms": 28, "office_items": 28 }
 }
 ```
@@ -948,9 +948,9 @@ Public config subset for the app shell and profile picker. No auth.
     "categories": 16,
     "rarities": 17,
     "collections": 42,
-    "base_items": 550,
-    "skus": 4108,
-    "containers": 29
+    "base_items": 17985,
+    "skus": 38346,
+    "containers": 482
   },
   "content_counts": {
     "contacts": 12,
@@ -1808,7 +1808,7 @@ returned.
     "unavailable": 1,
     "illiquid": 2,
     "with_history": 0,
-    "catalog_skus": 4108,
+    "catalog_skus": 38346,
     "mapped_skus": 4064,
     "resolved_entries": 4,
     "applied_live": 2
@@ -1852,7 +1852,7 @@ snapshot, broadcast a public `revision` SSE event, and include `revision` and
 `world_time_ms` alongside their result. Preview routes do not mutate or persist.
 
 Amounts are integer USD cents; prices/quantities are validated server-side
-(no floats). After the catalog loads, all 4,108 SKUs already report seed,
+(no floats). After the catalog loads, all 38,346 SKUs already report seed,
 reference and FVM prices even with an empty book.
 
 ### Market error codes
@@ -1984,7 +1984,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "promo_purchase": false
     }
   ],
-  "total": 4108,
+  "total": 38346,
   "page": 1,
   "per_page": 24,
   "total_pages": 172,
@@ -2586,7 +2586,10 @@ include viewer-scoped fields.
   positions: 251 stackables + 56 unique variants; 303 immediately available and
   4 trade-locked showcase instances; legacy worlds backfilled idempotently).
   The initial category caps in `config.json` are calibrated to the curated catalog
-  variant counts so the storefront starts open rather than immediately FULL.
+  variant counts so the storefront starts open rather than immediately FULL. In
+  virtual/large-catalog mode unit caps scale with category SKU growth, FVM caps
+  additionally scale with the category reference-price level (including live
+  `PriceBook` medians), and share caps scale with SKU growth under an 80% ceiling.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
@@ -2754,7 +2757,7 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "delivery_lock_ms": 1800000,
     "promo_purchase": false
   }],
-  "total": 4108,
+  "total": 38346,
   "page": 1,
   "per_page": 24,
   "total_pages": 172,
@@ -2939,7 +2942,7 @@ summaries: `sku`, `category`, `stock_units`, `target_units_micro`,
 `demand_score_bps`, `demand_label`, `days_of_supply`), `total` (matching SKU
 count before pagination), `page`, `per_page`, `total_pages`, `user_quota`,
 `quota_reset_at_ms`, `window_ms`, `revision`, `world_time_ms`. The default
-page cap keeps the response bounded (~100 rows instead of all 4,108); clients
+page cap keeps the response bounded (~100 rows instead of all 38,346); clients
 that need every row (Screener) fetch pages of 500. **Errors:** `400
 invalid_request` for malformed pagination or an invalid `skus` list.
 

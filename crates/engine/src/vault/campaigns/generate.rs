@@ -430,7 +430,8 @@ mod tests {
     use crate::world::initialize_new_world;
 
     fn load_virtual_world() -> crate::world::World {
-        let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
         let catalog_text = std::fs::read_to_string(data_dir.join("catalog.json"))
             .expect("read repository catalog");
         let mut catalog = parse_catalog(&catalog_text).expect("catalog parses");

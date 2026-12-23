@@ -20,7 +20,7 @@ use http_body_util::BodyExt;
 use persistence::MemoryWorldStore;
 use serde_json::json;
 use server::app::build_router;
-use server::bootstrap::{bootstrap_with_store, default_data_dir};
+use server::bootstrap::bootstrap_with_store;
 use tower::ServiceExt;
 
 const CACHE_CONTROL: &str = "public, max-age=86400, stale-while-revalidate=604800";
@@ -41,7 +41,7 @@ impl TempDataDir {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let repo = default_data_dir();
+        let repo = common::curated_data_dir();
         fs::create_dir_all(path.join("images")).expect("create temp images dir");
         fs::copy(repo.join("catalog.json"), path.join("catalog.json")).expect("copy catalog");
         let content_dest = path.join("content");

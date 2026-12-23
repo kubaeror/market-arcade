@@ -20,7 +20,7 @@ use engine::world_events::BoomView;
 const T0: i64 = 7 * 86_400_000 * 1000;
 
 fn load() -> (domain::catalog::Catalog, domain::content::ContentBundle) {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     common::load_catalog_and_content(&data_dir)
 }
 

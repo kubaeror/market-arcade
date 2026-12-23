@@ -20,7 +20,7 @@ const BANANA: &str = "sticker-34_stack";
 const ACES_HIGH: &str = "sticker-14_stack";
 
 fn data_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+    common::curated_data_dir()
 }
 
 fn new_world() -> (World, domain::catalog::Catalog) {

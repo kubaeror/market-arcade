@@ -29,9 +29,20 @@ pub fn load_catalog_and_content(data_dir: &Path) -> (Catalog, ContentBundle) {
     (catalog, content)
 }
 
-/// Builds a fresh world from the repository data files at `now_ms`.
+/// Repository production `data/` directory (full committed catalog).
+pub fn repository_data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+/// Small committed curated catalog fixture used by legacy behavioral tests
+/// that depend on curated SKU IDs, prices and fast world initialization.
+pub fn curated_data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
+}
+
+/// Builds a fresh world from the curated test fixture at `now_ms`.
 pub fn market_world(now_ms: i64) -> (engine::world::World, Catalog) {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = curated_data_dir();
     let (catalog, content) = load_catalog_and_content(&data_dir);
     let config = content.config.clone();
     let world = engine::world::initialize_new_world(&catalog, &content, &config, 730, now_ms)

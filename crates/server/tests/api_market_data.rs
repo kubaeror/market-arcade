@@ -27,7 +27,7 @@ fn fixture_path() -> PathBuf {
 
 fn temp_data_dir(pricebook: Option<&[u8]>) -> tempfile::TempDir {
     let temp = tempfile::tempdir().expect("tempdir");
-    let repo_data = default_data_dir();
+    let repo_data = common::curated_data_dir();
     std::os::unix::fs::symlink(
         repo_data.join("catalog.json"),
         temp.path().join("catalog.json"),
@@ -351,4 +351,199 @@ async fn removing_pricebook_file_keeps_persisted_applied_metadata() {
     assert_eq!(response.json["up_to_date"], false);
     assert_eq!(response.json["coverage"]["total_entries"], 4);
     assert_eq!(response.json["fallback_counts"]["total"], 4_106);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
+    let mut config = test_config(41);
+    config.data_dir = default_data_dir();
+    let store = Arc::new(MemoryWorldStore::new());
+    let store_dyn: Arc<dyn WorldStore> = Arc::clone(&store) as Arc<dyn WorldStore>;
+    let state = bootstrap_with_store(config, store_dyn)
+        .await
+        .expect("full production data and pricebook bootstrap");
+    let app = build_router(state.clone());
+
+    let health = send_json(&app, Method::GET, "/api/health", &[], None).await;
+    assert_eq!(health.status, StatusCode::OK);
+    assert_eq!(health.json["catalog_counts"]["categories"], 17);
+    assert_eq!(health.json["catalog_counts"]["rarities"], 19);
+    assert_eq!(health.json["catalog_counts"]["collections"], 110);
+    assert_eq!(health.json["catalog_counts"]["base_items"], 17_985);
+    assert_eq!(health.json["catalog_counts"]["skus"], 38_346);
+    assert_eq!(health.json["catalog_counts"]["containers"], 482);
+
+    let bootstrap = send_json(&app, Method::GET, "/api/bootstrap", &[], None).await;
+    assert_eq!(bootstrap.status, StatusCode::OK);
+    assert_eq!(bootstrap.json["catalog_counts"]["base_items"], 17_985);
+    assert_eq!(bootstrap.json["catalog_counts"]["skus"], 38_346);
+    assert_eq!(
+        bootstrap.json["categories"].as_array().map(Vec::len),
+        Some(17)
+    );
+
+    let facets = send_json(&app, Method::GET, "/api/market/facets", &[], None).await;
+    assert_eq!(facets.status, StatusCode::OK);
+    assert_eq!(facets.json["total_skus"], 38_346);
+    assert_eq!(facets.json["categories"].as_array().map(Vec::len), Some(17));
+    assert_eq!(facets.json["rarities"].as_array().map(Vec::len), Some(19));
+    assert_eq!(
+        facets.json["collections"].as_array().map(Vec::len),
+        Some(110)
+    );
+
+    let market_items = send_json(
+        &app,
+        Method::GET,
+        "/api/market/items?per_page=2&sort=price_to_steam_asc",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(market_items.status, StatusCode::OK);
+    assert_eq!(market_items.json["total"], 38_346);
+    assert_eq!(market_items.json["total_pages"], 19_173);
+    assert_eq!(market_items.json["items"].as_array().map(Vec::len), Some(2));
+
+    let vault_items = send_json(
+        &app,
+        Method::GET,
+        "/api/vault/items?per_page=2&sort=price_to_steam_asc",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(vault_items.status, StatusCode::OK);
+    assert_eq!(vault_items.json["total"], 38_346);
+    assert_eq!(vault_items.json["total_pages"], 19_173);
+    assert_eq!(vault_items.json["items"].as_array().map(Vec::len), Some(2));
+
+    let response = send_json(&app, Method::GET, "/api/market-data/status", &[], None).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json["available"], true);
+    assert_eq!(response.json["loaded_version"], "1.0.0");
+    assert_eq!(response.json["applied_version"], "1.0.0");
+    assert_eq!(response.json["up_to_date"], true);
+    assert_eq!(
+        response.json["loaded_sha256"],
+        response.json["applied_sha256"]
+    );
+    assert_eq!(
+        response.json["loaded_sha256"].as_str().map(str::len),
+        Some(64)
+    );
+    assert_eq!(response.json["coverage"]["total_entries"], 38_021);
+    assert_eq!(response.json["coverage"]["live_listing"], 24_989);
+    assert_eq!(response.json["coverage"]["suggested_only"], 12_870);
+    assert_eq!(response.json["coverage"]["unavailable"], 162);
+    assert_eq!(response.json["entry_counts"]["total"], 38_021);
+    assert_eq!(response.json["entry_counts"]["catalog_skus"], 38_346);
+    assert_eq!(response.json["entry_counts"]["mapped_skus"], 36_204);
+    assert_eq!(response.json["entry_counts"]["resolved_entries"], 31_593);
+    assert_eq!(response.json["entry_counts"]["applied_live"], 23_953);
+    assert_eq!(
+        response.json["fallback_counts"]["missing_market_hash_name"],
+        2_142
+    );
+    assert_eq!(response.json["fallback_counts"]["missing_entry"], 4_611);
+    assert_eq!(response.json["fallback_counts"]["suggested_only"], 7_479);
+    assert_eq!(response.json["fallback_counts"]["unavailable"], 161);
+    assert_eq!(response.json["fallback_counts"]["invalid_reference"], 0);
+    assert_eq!(response.json["fallback_counts"]["total"], 14_393);
+    assert_eq!(
+        response.json["confidence_counts"]["pricebook_live_median"],
+        23_953
+    );
+    assert_eq!(
+        response.json["confidence_counts"]["catalog_heuristic_fallback"],
+        14_393
+    );
+
+    {
+        let world = state.world.lock().await;
+        assert!(world.vault_virtual_stock_enabled());
+        assert!(world.vault.skus.len() < 128);
+        assert!(world.vault.stock_units.len() < 128);
+        let statuses = world.vault_all_category_statuses();
+        assert!(
+            statuses.values().all(|s| !s.at_cap),
+            "full-catalog categories at cap at init: {:?}",
+            statuses
+                .iter()
+                .filter(|(_, s)| s.at_cap)
+                .map(|(k, s)| (
+                    k.clone(),
+                    s.units,
+                    s.max_units,
+                    s.fvm_cents,
+                    s.max_fvm_cents
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            world.market.seeds["skin-91a429af4a60_ft_normal"].seed_price_cents,
+            5_030
+        );
+        assert_eq!(
+            world.market.seeds["skin-e9fb2b0e49e8_fn_normal"].seed_price_cents,
+            749_722
+        );
+        assert_eq!(world.market.seeds["sticker-34_stack"].seed_price_cents, 85);
+        assert_eq!(
+            world
+                .quote("skin-91a429af4a60_ft_normal", None)
+                .expect("quote")
+                .reference_price_cents,
+            5_030
+        );
+    }
+
+    let stored = store
+        .load()
+        .await
+        .expect("load")
+        .expect("stored full snapshot");
+    let encoded = serde_json::to_vec(&stored.state).expect("encode stored snapshot");
+    assert!(
+        encoded.len() < 32 * 1024 * 1024,
+        "full snapshot must stay below 32 MB, got {}",
+        encoded.len()
+    );
+
+    // Restart hydrates the full snapshot with the unchanged PriceBook artifact.
+    let revision = stored.revision;
+    let applied_sha = stored.state["applied_pricebook"]["sha256"]
+        .as_str()
+        .expect("applied sha")
+        .to_string();
+    let mut restart_config = test_config(41);
+    restart_config.data_dir = default_data_dir();
+    let restart_store: Arc<dyn WorldStore> = Arc::clone(&store) as Arc<dyn WorldStore>;
+    let restarted = bootstrap_with_store(restart_config, restart_store)
+        .await
+        .expect("full production snapshot hydration");
+    {
+        let world = restarted.world.lock().await;
+        assert_eq!(world.revision, revision);
+        assert_eq!(
+            world.applied_pricebook.as_ref().expect("applied").sha256,
+            applied_sha
+        );
+        assert!(world.vault_virtual_stock_enabled());
+        assert!(world.vault.skus.len() < 128);
+        assert!(
+            world
+                .vault_all_category_statuses()
+                .values()
+                .all(|s| !s.at_cap)
+        );
+        assert_eq!(
+            world
+                .quote("skin-91a429af4a60_ft_normal", None)
+                .expect("quote")
+                .reference_price_cents,
+            5_030
+        );
+    }
 }

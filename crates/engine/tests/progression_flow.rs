@@ -25,7 +25,7 @@ use engine::progression::time::{day_index, rotation_index, week_index};
 use engine::world::{World, initialize_new_world};
 
 fn new_world_at(now_ms: i64) -> World {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let config = content.config.clone();
     initialize_new_world(&catalog, &content, &config, 730, now_ms).expect("world")
@@ -50,7 +50,7 @@ fn jump_to_boundary_and_tick(world: &mut World, boundary_ms: i64) {
 
 #[test]
 fn every_content_quest_objective_has_an_evaluator() {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (_catalog, content) = common::load_catalog_and_content(&data_dir);
     let mut world = new_world();
     let alice = profile(&mut world, "Alice");

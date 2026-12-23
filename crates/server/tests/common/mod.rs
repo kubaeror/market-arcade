@@ -10,7 +10,7 @@ use http_body_util::BodyExt;
 use persistence::MemoryWorldStore;
 use serde_json::{Value, json};
 use server::app::build_router;
-use server::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+use server::bootstrap::{ServerConfig, bootstrap_with_store};
 use server::hardening::HardeningConfig;
 use server::state::AppState;
 use tower::ServiceExt;
@@ -20,7 +20,13 @@ pub const OPERATOR_KEY: &str = "test-operator-key";
 /// Test cookie signing secret.
 pub const SESSION_SECRET: &str = "test-session-secret";
 
-/// Builds a test server config pointed at the repository `data/` directory.
+/// Small committed curated catalog fixture for fast legacy server tests.
+#[must_use]
+pub fn curated_data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
+}
+
+/// Builds a test server config pointed at the curated test fixture.
 #[must_use]
 pub fn test_config(seed: u64) -> ServerConfig {
     test_config_with_helpers(seed, false)
@@ -30,7 +36,7 @@ pub fn test_config(seed: u64) -> ServerConfig {
 #[must_use]
 pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
     ServerConfig {
-        data_dir: default_data_dir(),
+        data_dir: curated_data_dir(),
         database_url: None,
         operator_key: OPERATOR_KEY.to_string(),
         session_secret: SESSION_SECRET.to_string(),
@@ -45,31 +51,35 @@ pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
     }
 }
 
+/// On fresh test worlds, keep the world clock at least half a tick away from
+/// a boundary so wall time passing between `/api/profiles` and
+/// `/api/session/select` cannot trigger an unintended synchronous catch-up
+/// tick in fast tests. Restarts preserve the persisted clock for monotonic
+/// recovery assertions.
+async fn align_fresh_world_clock(state: &AppState) {
+    let mut world = state.world.lock().await;
+    let tick_ms = world.rules.tick_ms.max(1);
+    let now = server::state::now_ms();
+    let half = tick_ms / 2;
+    let mut aligned = now - now.rem_euclid(tick_ms) + half;
+    // Bias slightly forward so bootstrap-seeded campaigns/booms (whose start
+    // timestamps are `now_ms`) remain active, while keeping the next tick
+    // boundary at least half a tick away.
+    if aligned < now {
+        aligned = aligned.saturating_add(tick_ms);
+    }
+    world.world_time_ms = aligned;
+    world.last_clock_real_ms = now;
+}
+
 /// Boots a router and state sharing `store`.
 pub async fn test_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Router, AppState) {
     let fresh = store.peek().await.is_none();
     let state = bootstrap_with_store(test_config(seed), store)
         .await
         .expect("bootstrap test app");
-    // On fresh test worlds, keep the world clock at least half a tick away
-    // from a boundary so wall time passing between /api/profiles and
-    // /api/session/select cannot trigger an unintended synchronous catch-up
-    // tick in fast tests. Restarts preserve the persisted clock for monotonic
-    // recovery assertions.
     if fresh {
-        let mut world = state.world.lock().await;
-        let tick_ms = world.rules.tick_ms.max(1);
-        let now = server::state::now_ms();
-        let half = tick_ms / 2;
-        let mut aligned = now - now.rem_euclid(tick_ms) + half;
-        // Bias slightly forward so bootstrap-seeded campaigns/booms (whose
-        // start timestamps are `now_ms`) remain active, while keeping the next
-        // tick boundary at least half a tick away.
-        if aligned < now {
-            aligned = aligned.saturating_add(tick_ms);
-        }
-        world.world_time_ms = aligned;
-        world.last_clock_real_ms = now;
+        align_fresh_world_clock(&state).await;
     }
     let router = build_router(state.clone());
     (router, state)
@@ -88,6 +98,7 @@ pub async fn test_app_with_helpers(seed: u64) -> (Router, AppState) {
     )
     .await
     .expect("bootstrap helper test app");
+    align_fresh_world_clock(&state).await;
     let router = build_router(state.clone());
     (router, state)
 }
