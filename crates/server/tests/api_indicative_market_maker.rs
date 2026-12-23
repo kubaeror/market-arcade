@@ -95,6 +95,15 @@ async fn detail_book_and_status_expose_display_only_indicative_depth() {
         status.json["market_maker"]["source"],
         "indicative_market_maker"
     );
+    assert_eq!(status.json["market_maker"]["backed"]["enabled"], false);
+    assert_eq!(status.json["market_maker"]["backed"]["seeded"], false);
+    assert_eq!(status.json["market_maker"]["backed"]["status"], "disabled");
+    assert_eq!(
+        status.json["market_maker"]["backed"]["source"],
+        "backed_market_maker"
+    );
+    assert_eq!(status.json["market_maker"]["backed"]["active_skus"], 0);
+    assert_eq!(status.json["market_maker"]["backed"]["open_orders"], 0);
 
     // Disabling the section omits the additive field from both surfaces and
     // reports disabled in status without affecting existing book fields.

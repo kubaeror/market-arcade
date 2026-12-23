@@ -45,6 +45,32 @@ pub struct OrderView {
     pub filled_notional_cents: i64,
     /// Average fill price in cents.
     pub average_fill_price_cents: Option<i64>,
+    /// Broad owner category (`profile`, `bot`, `market_maker`, `venue`, …).
+    #[serde(default)]
+    pub owner_kind: String,
+    /// Whether the order belongs to the backed Market Maker venue.
+    #[serde(default)]
+    pub is_market_maker: bool,
+}
+
+/// Broad owner category classification used by order read models.
+#[must_use]
+pub fn owner_kind_for(owner_id: &str) -> &'static str {
+    if owner_id == crate::market::MARKET_MAKER_ACTOR_ID {
+        "market_maker"
+    } else if owner_id.starts_with("p_") {
+        "profile"
+    } else if owner_id.starts_with("bot_") {
+        "bot"
+    } else if owner_id.starts_with("contact_") {
+        "contact"
+    } else if owner_id.starts_with("quiet_") {
+        "quiet"
+    } else if owner_id.starts_with("vault_") {
+        "venue"
+    } else {
+        "actor"
+    }
 }
 
 impl From<&Order> for OrderView {
@@ -68,6 +94,8 @@ impl From<&Order> for OrderView {
             escrow_units: order.escrow_units(),
             filled_notional_cents: order.filled_notional_cents,
             average_fill_price_cents: order.average_fill_price_cents(),
+            owner_kind: owner_kind_for(&order.owner_id).to_string(),
+            is_market_maker: order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID,
         }
     }
 }

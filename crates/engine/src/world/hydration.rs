@@ -250,6 +250,7 @@ impl World {
         self.seed_expired_trade_lock_notifications();
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
+        self.hydrate_market_maker()?;
         Ok(())
     }
 }

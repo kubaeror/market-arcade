@@ -181,6 +181,54 @@ fn committed_content_matches_runtime_schema_and_counts() {
         imp_config.market_maker.max_spread_bps,
         rt_config.market_maker.max_spread_bps
     );
+    assert_eq!(
+        imp_config.market_maker.backed_enabled,
+        rt_config.market_maker.backed_enabled
+    );
+    assert_eq!(
+        imp_config.market_maker.capital_cents,
+        rt_config.market_maker.capital_cents
+    );
+    assert_eq!(
+        imp_config.market_maker.max_active_skus,
+        rt_config.market_maker.max_active_skus
+    );
+    assert_eq!(
+        imp_config.market_maker.levels_per_side,
+        rt_config.market_maker.levels_per_side
+    );
+    assert_eq!(
+        imp_config.market_maker.unique_units_per_side,
+        rt_config.market_maker.unique_units_per_side
+    );
+    assert_eq!(
+        imp_config.market_maker.stack_units,
+        rt_config.market_maker.stack_units
+    );
+    assert_eq!(
+        imp_config.market_maker.requote_interval_ticks,
+        rt_config.market_maker.requote_interval_ticks
+    );
+    assert_eq!(
+        imp_config.market_maker.quote_ttl_ticks,
+        rt_config.market_maker.quote_ttl_ticks
+    );
+    assert_eq!(
+        imp_config.market_maker.max_inventory_value_cents,
+        rt_config.market_maker.max_inventory_value_cents
+    );
+    assert_eq!(
+        imp_config.market_maker.category_exposure_cents,
+        rt_config.market_maker.category_exposure_cents
+    );
+    assert_eq!(
+        imp_config.market_maker.max_drawdown_bps,
+        rt_config.market_maker.max_drawdown_bps
+    );
+    assert_eq!(
+        imp_config.market_maker.min_reserve_cents,
+        rt_config.market_maker.min_reserve_cents
+    );
 
     // Contacts: ids/avatars/trust ladders plus raw perks consumed by engine.
     assert_eq!(

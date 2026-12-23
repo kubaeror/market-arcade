@@ -236,6 +236,55 @@ fn market_maker_config_anchors_are_validated() {
         &bundle,
         "market_maker spread bounds must satisfy 1 <= min <= max <= 10000",
     );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.max_active_skus = 129;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.max_active_skus must be between 1 and 128",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.levels_per_side = 6;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.levels_per_side must be between 1 and 5",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.min_reserve_cents =
+        bundle.config.payload.market_maker.capital_cents;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker capital/reserve must satisfy 0 <= min_reserve < capital",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.quote_ttl_ticks = 0;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.quote_ttl_ticks must be between 1 and 10000",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.max_inventory_value_cents = 0;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker inventory/category exposure caps must be positive",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.max_drawdown_bps = 0;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.max_drawdown_bps must be within 1..=10000",
+    );
 }
 
 #[test]

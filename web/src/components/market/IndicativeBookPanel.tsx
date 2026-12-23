@@ -80,9 +80,11 @@ function IndicativeBookSide({
 export function IndicativeBookPanel({
   book,
   className,
+  hasBackedQuotes = false,
 }: {
   book?: IndicativeBook | null
   className?: string
+  hasBackedQuotes?: boolean
 }) {
   if (!book) {
     return null
@@ -166,6 +168,16 @@ export function IndicativeBookPanel({
         <IndicativeBookSide side="bid" levels={bids} />
         <IndicativeBookSide side="ask" levels={asks} />
       </div>
+
+      {hasBackedQuotes && (
+        <p
+          data-testid="indicative-backed-note"
+          className="mt-2 rounded-lg border border-lavender-dim/25 bg-lavender-dim/[0.05] px-2.5 py-1.5 text-[10px] leading-relaxed text-text2"
+        >
+          Backed executable MM orders are resting in the real order book and can be traded through
+          normal matching; the indicative ladder above remains display-only.
+        </p>
+      )}
 
       <p className="mt-2 border-t border-line/70 pt-2 text-[10px] leading-relaxed text-text3">
         Display only — not executable. These synthetic levels are not resting orders and cannot be

@@ -575,6 +575,29 @@ export interface MarketDataStatusResponse {
     indicative_levels: number
     executable: false
     source: 'indicative_market_maker'
+    backed?: {
+      enabled: boolean
+      source: 'backed_market_maker'
+      seeded: boolean
+      actor_id: string | null
+      status: string
+      active_skus: number
+      open_orders: number
+      cash_cents: number
+      escrow_cash_cents: number
+      reserve_cents: number
+      inventory_value_cents: number
+      inventory_basis_cents: number
+      exposure_cents: number
+      category_max_exposure_cents: number
+      drawdown_bps: number
+      high_water_equity_cents: number
+      equity_cents: number
+      initial_capital_cents: number
+      requote_interval_ticks: number
+      quote_ttl_ticks: number
+      last_requote_tick: number
+    }
   }
 }
 
@@ -1108,6 +1131,8 @@ export interface BookLevel {
   order_count: number
   cumulative_qty: number
   own_qty: number
+  market_maker_qty?: number
+  market_maker_order_count?: number
 }
 
 export interface OrderView {
@@ -1129,6 +1154,8 @@ export interface OrderView {
   escrow_units: number
   filled_notional_cents: number
   average_fill_price_cents: number | null
+  owner_kind?: string
+  is_market_maker?: boolean
 }
 
 export interface OrderBookResponse {

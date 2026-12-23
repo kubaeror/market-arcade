@@ -412,6 +412,7 @@ pub fn initialize_new_world(
         ticks_processed: 0,
         bots: BotsState::default(),
         market: MarketState::from_catalog(catalog),
+        market_maker: crate::market::MarketMakerVenueState::default(),
         applied_pricebook: None,
         vault: VaultState::default(),
         tape: TapeState::default(),
@@ -440,6 +441,7 @@ pub fn initialize_new_world(
         suppress_progression_mib: false,
         seed_only: false,
         tick_in_progress: false,
+        market_maker_requoting: false,
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
@@ -448,6 +450,7 @@ pub fn initialize_new_world(
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
     world.hydrate_world_content(content);
+    world.hydrate_market_maker()?;
     world.validate_invariants()?;
     Ok(world)
 }

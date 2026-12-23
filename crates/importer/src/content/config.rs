@@ -507,11 +507,23 @@ pub struct RiskCaps {
     pub liquidation_net_worth_hysteresis_bps: u64,
 }
 
-/// Deterministic indicative Market Maker anchors (display-only).
+/// Deterministic indicative and backed Market Maker anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketMakerRules {
     pub enabled: bool,
+    pub backed_enabled: bool,
+    pub capital_cents: i64,
+    pub max_active_skus: u8,
+    pub levels_per_side: u8,
+    pub unique_units_per_side: u64,
+    pub stack_units: u64,
+    pub requote_interval_ticks: u64,
+    pub quote_ttl_ticks: u64,
+    pub max_inventory_value_cents: i64,
+    pub category_exposure_cents: i64,
+    pub max_drawdown_bps: u64,
+    pub min_reserve_cents: i64,
     pub indicative_levels: u8,
     pub base_spread_bps: BTreeMap<String, u64>,
     pub supply_tier_spread_bps: Vec<u64>,

@@ -21,6 +21,7 @@ function DepthRow({
 }) {
   const pct = maxCumulative > 0 ? Math.min(100, (level.cumulative_qty / maxCumulative) * 100) : 0
   const own = level.own_qty > 0
+  const marketMakerQty = level.market_maker_qty ?? 0
   return (
     <div className="relative flex items-center justify-between gap-2 overflow-hidden rounded px-2 py-[5px] text-[11px]">
       <div
@@ -46,6 +47,14 @@ function DepthRow({
             title={`Your quantity on this level: ${formatQty(level.own_qty)}`}
           />
         )}
+        {marketMakerQty > 0 && (
+          <span
+            className="rounded border border-lavender-dim/40 bg-lavender-dim/10 px-1 text-[9px] font-semibold tracking-wide text-lavender-dim"
+            title={`Backed Market Maker venue liquidity on this level: ${formatQty(marketMakerQty)} units (real escrowed orders)`}
+          >
+            MM
+          </span>
+        )}
         {formatQty(level.qty)}
       </span>
       <span className="num relative z-10 w-12 text-right text-text3">
@@ -65,6 +74,9 @@ export function OrderBookPanel({ sku }: { sku: string }) {
     ...bids.map((level) => level.cumulative_qty),
     ...asks.map((level) => level.cumulative_qty),
   )
+  const hasMarketMakerQuotes = [...bids, ...asks].some(
+    (level) => (level.market_maker_qty ?? 0) > 0,
+  )
 
   return (
     <Panel
@@ -74,13 +86,25 @@ export function OrderBookPanel({ sku }: { sku: string }) {
       tone="lavender-dim"
       bodyClassName="p-3"
       action={
-        book && book.own_orders.length > 0 ? (
-          <Badge tone="lavender">{book.own_orders.length} own order(s)</Badge>
-        ) : (
-          <span className="hidden items-center gap-1 text-[10px] text-text3 sm:inline-flex">
-            <EyeOff className="size-3" aria-hidden /> hidden reserves excluded
-          </span>
-        )
+        book ? (
+          <div className="flex items-center gap-1.5">
+            {hasMarketMakerQuotes && (
+              <Badge
+                tone="lavender-dim"
+                title="Backed Market Maker orders are real escrowed limit orders executable through normal matching"
+              >
+                MM quotes
+              </Badge>
+            )}
+            {book.own_orders.length > 0 ? (
+              <Badge tone="lavender">{book.own_orders.length} own order(s)</Badge>
+            ) : (
+              <span className="hidden items-center gap-1 text-[10px] text-text3 sm:inline-flex">
+                <EyeOff className="size-3" aria-hidden /> hidden reserves excluded
+              </span>
+            )}
+          </div>
+        ) : undefined
       }
     >
       {query.isLoading ? (
@@ -90,7 +114,10 @@ export function OrderBookPanel({ sku }: { sku: string }) {
       ) : !book ? null : (
         <div className="space-y-3">
           {book.indicative_book && (
-            <IndicativeBookPanel book={book.indicative_book} />
+            <IndicativeBookPanel
+              book={book.indicative_book}
+              hasBackedQuotes={hasMarketMakerQuotes}
+            />
           )}
           <div className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-bg/50 px-3 py-2 text-center text-[11px]">
             <div>

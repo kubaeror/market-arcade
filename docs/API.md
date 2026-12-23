@@ -1856,10 +1856,45 @@ current world). No secrets are returned.
     "enabled": true,
     "indicative_levels": 3,
     "executable": false,
-    "source": "indicative_market_maker"
+    "source": "indicative_market_maker",
+    "backed": {
+      "enabled": false,
+      "source": "backed_market_maker",
+      "seeded": false,
+      "actor_id": null,
+      "status": "disabled",
+      "active_skus": 0,
+      "open_orders": 0,
+      "cash_cents": 0,
+      "escrow_cash_cents": 0,
+      "reserve_cents": 5000000,
+      "inventory_value_cents": 0,
+      "inventory_basis_cents": 0,
+      "exposure_cents": 0,
+      "category_max_exposure_cents": 0,
+      "drawdown_bps": 0,
+      "high_water_equity_cents": 0,
+      "equity_cents": 0,
+      "initial_capital_cents": 0,
+      "requote_interval_ticks": 1,
+      "quote_ttl_ticks": 5,
+      "last_requote_tick": 0
+    }
   }
 }
 ```
+
+`market_maker.executable` always refers to the display-only indicative ladder
+and stays `false`. `market_maker.backed` summarizes the Phase MM-2 backed
+executable venue: `enabled` is true only in full/large virtual-stock worlds
+(>= 6,000 SKUs) with `backed_enabled`; in curated worlds it reports
+`enabled:false`, `status:"disabled"` and zeroed counters. When seeded it
+exposes the fixed actor id `market_maker_core`, bounded `active_skus`,
+`open_orders`, available and escrowed Market cash, configured reserve, marked
+inventory/basis, total and max per-category exposure, drawdown/high-water/
+equity, one-time initial capital, requote/TTL settings and lifecycle status
+(`active`, `halted_drawdown`, `reserve_breach`, `insolvent`, `disabled`).
+The summary contains no secrets or per-SKU quote maps.
 
 When no artifact exists, `available` is `false`, `source`/`fetched_at`/
 `coverage`/`applied_*` are `null` unless a snapshot previously persisted an
@@ -2128,6 +2163,15 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
 }
 ```
 
+In full/large virtual-stock worlds (`>= 6,000` SKUs) the resting MM orders
+from Phase MM-2 appear naturally in the aggregated book and are real,
+escrowed and matchable; the `indicative_book` field remains display-only.
+In that mode `market_maker_qty`/`market_maker_order_count` on each level
+report how much of that level belongs to the backed venue, and order views
+carry additive `owner_kind` (`market_maker`, `profile`, `bot`, …) and
+`is_market_maker` flags for badges. Curated worlds expose no backed MM actor,
+orders or inventory and remain unchanged.
+
 `indicative_book` is display-only deterministic Market Maker depth (Phase
 MM-0/1): bids then asks best-first, derived on demand with no order-book scan
 from the effective FVM anchor (persisted `SkuMarketState::fvm_cents` when
@@ -2161,10 +2205,12 @@ cookie marks own quantity per level and adds `own_orders`.
 {
   "sku": "sticker-34_stack",
   "bids": [
-    { "price_cents": 50, "qty": 2, "order_count": 1, "cumulative_qty": 2, "own_qty": 0 }
+    { "price_cents": 50, "qty": 2, "order_count": 1, "cumulative_qty": 2, "own_qty": 0,
+      "market_maker_qty": 0, "market_maker_order_count": 0 }
   ],
   "asks": [
-    { "price_cents": 100, "qty": 2, "order_count": 1, "cumulative_qty": 2, "own_qty": 2 }
+    { "price_cents": 100, "qty": 2, "order_count": 1, "cumulative_qty": 2, "own_qty": 2,
+      "market_maker_qty": 0, "market_maker_order_count": 0 }
   ],
   "best_bid_cents": 50,
   "best_ask_cents": 100,
@@ -2180,10 +2226,15 @@ cookie marks own quantity per level and adds `own_orders`.
 }
 ```
 
-The aggregated resting-order book (`bids`/`asks`, own markers, FVM) is
-unchanged. `indicative_book` is the same pure display-only ladder returned on
-the detail endpoint and is omitted when `market_maker.enabled` is false; it
-never adds orders, matches or escrow.
+The aggregated resting-order book (`bids`/`asks`, own markers, FVM) keeps
+existing price-time ordering and fills; additive `market_maker_qty` /
+`market_maker_order_count` fields identify backed MM liquidity per level (zero
+unless MM orders rest there) and `OrderView` adds `owner_kind` +
+`is_market_maker`. `indicative_book` is the same pure display-only ladder
+returned on the detail endpoint and is omitted when `market_maker.enabled` is
+false; it never adds orders, matches or escrow. Backed executable quotes are
+ordinary Market orders and remain visible/executable through the normal
+preview/place endpoints.
 
 **Errors:** `400 invalid_request`; `404 sku_not_found`.
 
@@ -5769,7 +5820,8 @@ boundary `tick_end_ms`, restored to the batch end after the loop):
 Bots start lazily on the first tick when a non-retired profile exists, seeded
 from `firms.json` + config counts/capital tiers for that difficulty (analyst
 personas added; 20–40 bots): finite Market/Vault balances in
-`venue_accounts` (single source of truth synced with `market.actor_cash`, so
+`venue_accounts` (single source of truth synced with `market.actor_cash`,
+including the full-mode backed Market Maker actor `market_maker_core`, so
 passive market fills credit proceeds exactly once into the venue account and
 bot net worth), seeded inventory with basis, strict weekly budgets
 (`weekly_spent_cents <= weekly_budget_cents` invariant; buy orders pre-check

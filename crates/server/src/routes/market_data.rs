@@ -7,9 +7,9 @@ use axum::extract::State;
 use axum::routing::get;
 
 use crate::dto::{
-    MarketDataStatusResponse, MarketMakerStatusDto, PriceBookConfidenceCountsDto,
-    PriceBookEntryCountsDto, PriceBookFallbackCountsDto, PriceBookSourceDto,
-    PriceBookSupplyTierCountsDto,
+    MarketDataStatusResponse, MarketMakerBackedStatusDto, MarketMakerStatusDto,
+    PriceBookConfidenceCountsDto, PriceBookEntryCountsDto, PriceBookFallbackCountsDto,
+    PriceBookSourceDto, PriceBookSupplyTierCountsDto,
 };
 use crate::state::{AppState, now_ms};
 
@@ -26,13 +26,14 @@ pub fn router() -> Router<AppState> {
 #[allow(clippy::too_many_lines)]
 pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusResponse> {
     let now = now_ms();
-    let (world_time_ms, revision, applied, market_maker) = {
+    let (world_time_ms, revision, applied, market_maker, backed) = {
         let world = state.world.lock().await;
         (
             world.world_time_ms,
             world.revision,
             world.applied_pricebook.clone(),
             world.rules.market_maker.clone(),
+            world.market_maker_summary(),
         )
     };
     let loaded = state.pricebook.as_deref();
@@ -138,6 +139,29 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
             indicative_levels: market_maker.indicative_levels,
             executable: false,
             source: engine::market::INDICATIVE_SOURCE.to_string(),
+            backed: MarketMakerBackedStatusDto {
+                enabled: backed.enabled,
+                source: engine::market::BACKED_MARKET_MAKER_SOURCE.to_string(),
+                seeded: backed.seeded,
+                actor_id: backed.actor_id,
+                status: backed.status.as_str().to_string(),
+                active_skus: backed.active_skus,
+                open_orders: backed.open_orders,
+                cash_cents: backed.cash_cents,
+                escrow_cash_cents: backed.escrow_cash_cents,
+                reserve_cents: backed.reserve_cents,
+                inventory_value_cents: backed.inventory_value_cents,
+                inventory_basis_cents: backed.inventory_basis_cents,
+                exposure_cents: backed.exposure_cents,
+                category_max_exposure_cents: backed.category_max_exposure_cents,
+                drawdown_bps: backed.drawdown_bps,
+                high_water_equity_cents: backed.high_water_equity_cents,
+                equity_cents: backed.equity_cents,
+                initial_capital_cents: backed.initial_capital_cents,
+                requote_interval_ticks: backed.requote_interval_ticks,
+                quote_ttl_ticks: backed.quote_ttl_ticks,
+                last_requote_tick: backed.last_requote_tick,
+            },
         },
     })
 }

@@ -132,6 +132,20 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   on-demand `IndicativeBook` depth (`executable: false`, source
   `indicative_market_maker`) without persisting quotes, touching orders,
   matching, escrow or cash; see `docs/API.md` Market detail/book.
+  Phase MM-2 extends the same validated section with the bounded backed venue:
+  `backed_enabled` true (activates only in large virtual-stock worlds with at
+  least 6,000 SKUs; curated worlds stay unchanged), `capital_cents` 50000000
+  one-time Market cash funding, `max_active_skus` 32 (validated 1–128),
+  `levels_per_side` 2 (1–5), `unique_units_per_side` 2 (1–100), `stack_units`
+  12 (1–1000), `requote_interval_ticks` 1, `quote_ttl_ticks` 5 (must be >=
+  requote interval and <= 10000), `max_inventory_value_cents` 25000000,
+  `category_exposure_cents` 10000000 (both positive),
+  `max_drawdown_bps` 2500 (1–10000) and `min_reserve_cents` 5000000 (0 <=
+  reserve < capital). The backed engine actor `market_maker_core` holds real
+  cash in `venue_accounts` and real `ItemInstance`/`ItemStack` inventory seeded
+  within the configured caps, and posts ordinary escrowed limit bids/asks
+  through existing Market placement/matching/settlement; no unbacked offers
+  or full-catalog quote maps are persisted.
 - `risk_caps` also bounds market engine inputs: `max_order_units` (1000 per
   order/ladder step), `max_basket_legs` (10), `max_pending_orders` (200 per
   owner); `locks.purchase_lock_ms` (1800000) is multiplied by the active macro
@@ -847,7 +861,7 @@ schema, catalog references, ordered ranges and config intersections,
 references and minimum counts; `gen-content` remains byte-for-byte
 deterministic.
 
-### Phase MM-0/1 consumption note (indicative Market Maker)
+### Phase MM-0/1 and MM-2 consumption notes (indicative + backed Market Maker)
 
 Phase MM-0/1 adds the `market_maker` config section above and regenerates
 `data/content/config.json` (changing the content/config fingerprints in the
@@ -864,3 +878,25 @@ quote state and no execution path. The Market detail and `/book` APIs add
 optional `indicative_book` (omitted when disabled) and
 `/api/market-data/status` adds a display-only `market_maker` summary plus the
 same deterministic game-time age/staleness clock.
+
+Phase MM-2 adds the backed venue (`engine::market::backed`): only in full
+virtual-stock worlds (at least 6,000 SKUs) and when `backed_enabled` is true,
+world initialization/hydration seeds the dedicated `market_maker_core` actor
+once with configured capital and bounded concrete stack/unique inventory
+(deterministic active SKUs split between stackables and normal-edition unique
+variants) and posts real two-sided limit orders using the shared indicative
+spread/tier/confidence/volatility anchor and ladder math. Requotes cancel and
+replace only MM-owned resting orders on the configured tick interval (plus
+PriceBook apply/rotation, trade-driven inventory/cash changes and expired
+quotes), respect cash reserve, inventory/category exposure, pending-order and
+unit caps, and never self-trade; a drawdown/reserve/insolvency breaker pulls
+quotes and exposes status. State is stored sparsely in additive
+`World.market_maker` (`MarketMakerVenueState`: seeded flag, actor id, bounded
+active SKU list, current quote order ids, tick/high-water/drawdown/status
+bookkeeping; omitted when unseeded so curated snapshots stay unchanged).
+Backed orders are ordinary Market orders: fills update the venue wallet and
+inventory, pay/earn fees, print tape/candles/MIB volume, apply purchase locks
+and provenance, and honor existing price-time matching. Market book levels
+and order views expose additive `market_maker_qty`/`market_maker_order_count`
+and `owner_kind`/`is_market_maker` markers for UI badges without altering
+normal player/bot order sorting or fills.

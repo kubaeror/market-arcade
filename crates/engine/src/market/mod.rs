@@ -1,6 +1,7 @@
 //! Deterministic Market subsystem: order books, matching, advanced orders
 //! (ladder, iceberg, basket), valuation hooks, candles and public queries.
 
+pub mod backed;
 pub mod basket;
 pub mod book;
 pub mod candles;
@@ -22,6 +23,11 @@ pub mod state;
 pub mod tick;
 pub mod views;
 
+pub use backed::{
+    BACKED_MARKET_MAKER_SOURCE, MARKET_MAKER_ACTOR_ID, MARKET_MAKER_SEED_SOURCE,
+    MAX_BACKED_MARKET_MAKER_ACTIVE_SKUS, MarketMakerVenueState, MarketMakerVenueStatus,
+    MarketMakerVenueSummary,
+};
 pub use book::{
     aggregate_levels, best_bid_ask, iceberg_view, ladder_view, mid_and_spread, order_view,
 };

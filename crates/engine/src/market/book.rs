@@ -14,6 +14,8 @@ struct Bucket {
     qty: u64,
     order_count: usize,
     own_qty: u64,
+    market_maker_qty: u64,
+    market_maker_order_count: usize,
 }
 
 /// Aggregates open limit orders for `side` on `sku`, best price first.
@@ -47,6 +49,10 @@ pub fn aggregate_levels(
         if viewer.is_some_and(|owner| order.owner_id == owner) {
             bucket.own_qty = bucket.own_qty.saturating_add(order.remaining_qty);
         }
+        if order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID {
+            bucket.market_maker_qty = bucket.market_maker_qty.saturating_add(order.remaining_qty);
+            bucket.market_maker_order_count = bucket.market_maker_order_count.saturating_add(1);
+        }
     }
     let mut levels: Vec<(i64, Bucket)> = match side {
         OrderSide::Buy => buckets.into_iter().rev().collect(),
@@ -66,6 +72,8 @@ pub fn aggregate_levels(
                 order_count: bucket.order_count,
                 cumulative_qty: cumulative,
                 own_qty: bucket.own_qty,
+                market_maker_qty: bucket.market_maker_qty,
+                market_maker_order_count: bucket.market_maker_order_count,
             }
         })
         .collect()

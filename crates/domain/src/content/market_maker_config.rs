@@ -1,6 +1,6 @@
 //! `market_maker` configuration section: deterministic indicative Market
-//! Maker quote/spread anchors. Display-only in Phase MM-0/1; no orders are
-//! placed, matched or escrowed from these quotes.
+//! Maker quote/spread anchors (display-only) plus the bounded backed venue
+//! configuration (real ledger-backed quotes in large-catalog worlds only).
 
 use std::collections::BTreeMap;
 
@@ -32,12 +32,38 @@ impl Default for MarketMakerConfidencePenalty {
     }
 }
 
-/// `market_maker` section consumed by the indicative quote engine.
+/// `market_maker` section consumed by the indicative and backed Market Maker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarketMakerConfig {
     /// Whether the indicative depth is exposed (display-only).
     pub enabled: bool,
+    /// Whether the backed venue may activate in full/large virtual-stock
+    /// worlds (`>= 6_000` catalog SKUs). Curated worlds stay unchanged.
+    pub backed_enabled: bool,
+    /// One-time Market cash funding for the backed venue actor.
+    pub capital_cents: i64,
+    /// Maximum active quote SKUs (1..=128, default 32).
+    pub max_active_skus: u8,
+    /// Backed quote levels per side (1..=5, default 2).
+    pub levels_per_side: u8,
+    /// Maximum unique units quoted per side per active unique SKU.
+    pub unique_units_per_side: u64,
+    /// Maximum stackable units quoted per side per active stackable SKU
+    /// (also bounds seeded stack inventory).
+    pub stack_units: u64,
+    /// Tick interval between quote refreshes (>= 1).
+    pub requote_interval_ticks: u64,
+    /// Maximum quote lifetime in ticks before stale quotes are pulled.
+    pub quote_ttl_ticks: u64,
+    /// Maximum marked value of backed MM inventory.
+    pub max_inventory_value_cents: i64,
+    /// Maximum marked value of backed MM inventory per catalog category.
+    pub category_exposure_cents: i64,
+    /// Drawdown circuit breaker in bps of high-water equity.
+    pub max_drawdown_bps: u64,
+    /// Minimum available Market cash reserve kept outside resting bids.
+    pub min_reserve_cents: i64,
     /// Number of bid and ask levels to synthesize (1..=5, default 3).
     pub indicative_levels: u8,
     /// Base half-spread anchors (bps) by catalog liquidity tier.
@@ -66,6 +92,18 @@ impl Default for MarketMakerConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            backed_enabled: true,
+            capital_cents: 50_000_000,
+            max_active_skus: 32,
+            levels_per_side: 2,
+            unique_units_per_side: 2,
+            stack_units: 12,
+            requote_interval_ticks: 1,
+            quote_ttl_ticks: 5,
+            max_inventory_value_cents: 25_000_000,
+            category_exposure_cents: 10_000_000,
+            max_drawdown_bps: 2_500,
+            min_reserve_cents: 5_000_000,
             indicative_levels: 3,
             base_spread_bps: BTreeMap::from([
                 ("high".to_string(), 80),
@@ -85,7 +123,8 @@ impl Default for MarketMakerConfig {
 }
 
 impl MarketMakerConfig {
-    /// Validates the indicative Market Maker anchors.
+    /// Validates the indicative and backed Market Maker anchors.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn validate(&self) -> Result<(), DomainError> {
         if !(1..=5).contains(&self.indicative_levels) {
             return Err(invalid_config(
@@ -155,6 +194,54 @@ impl MarketMakerConfig {
                 "market_maker spread bounds must satisfy 1 <= min <= max <= 10000",
             ));
         }
+        if !(1..=128).contains(&self.max_active_skus) {
+            return Err(invalid_config(
+                "market_maker.max_active_skus must be between 1 and 128",
+            ));
+        }
+        if !(1..=5).contains(&self.levels_per_side) {
+            return Err(invalid_config(
+                "market_maker.levels_per_side must be between 1 and 5",
+            ));
+        }
+        if !(1..=100).contains(&self.unique_units_per_side) {
+            return Err(invalid_config(
+                "market_maker.unique_units_per_side must be between 1 and 100",
+            ));
+        }
+        if !(1..=1_000).contains(&self.stack_units) {
+            return Err(invalid_config(
+                "market_maker.stack_units must be between 1 and 1000",
+            ));
+        }
+        if self.requote_interval_ticks == 0 || self.requote_interval_ticks > 1_000 {
+            return Err(invalid_config(
+                "market_maker.requote_interval_ticks must be between 1 and 1000",
+            ));
+        }
+        if self.quote_ttl_ticks == 0 || self.quote_ttl_ticks > 10_000 {
+            return Err(invalid_config(
+                "market_maker.quote_ttl_ticks must be between 1 and 10000",
+            ));
+        }
+        if self.capital_cents <= 0
+            || self.min_reserve_cents < 0
+            || self.min_reserve_cents >= self.capital_cents
+        {
+            return Err(invalid_config(
+                "market_maker capital/reserve must satisfy 0 <= min_reserve < capital",
+            ));
+        }
+        if self.max_inventory_value_cents <= 0 || self.category_exposure_cents <= 0 {
+            return Err(invalid_config(
+                "market_maker inventory/category exposure caps must be positive",
+            ));
+        }
+        if self.max_drawdown_bps == 0 || self.max_drawdown_bps > 10_000 {
+            return Err(invalid_config(
+                "market_maker.max_drawdown_bps must be within 1..=10000",
+            ));
+        }
         Ok(())
     }
 }
@@ -180,11 +267,26 @@ mod tests {
         assert_eq!(config.indicative_levels, 3);
         assert_eq!(config.level_qty_weights_bps, vec![10_000, 6_000, 3_500]);
 
+        assert!(config.backed_enabled);
+        assert_eq!(config.capital_cents, 50_000_000);
+        assert_eq!(config.max_active_skus, 32);
+        assert_eq!(config.levels_per_side, 2);
+        assert_eq!(config.unique_units_per_side, 2);
+        assert_eq!(config.stack_units, 12);
+        assert_eq!(config.requote_interval_ticks, 1);
+        assert_eq!(config.quote_ttl_ticks, 5);
+        assert_eq!(config.max_inventory_value_cents, 25_000_000);
+        assert_eq!(config.category_exposure_cents, 10_000_000);
+        assert_eq!(config.max_drawdown_bps, 2_500);
+        assert_eq!(config.min_reserve_cents, 5_000_000);
+
         let partial: MarketMakerConfig =
             serde_json::from_str(r#"{"enabled": false, "indicative_levels": 2}"#)
                 .expect("partial config");
         assert!(!partial.enabled);
         assert_eq!(partial.indicative_levels, 2);
+        assert!(partial.backed_enabled);
+        assert_eq!(partial.capital_cents, 50_000_000);
         assert_eq!(
             partial.confidence_penalty_bps,
             MarketMakerConfidencePenalty::default()
@@ -197,6 +299,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn validation_checks_bounds_and_ranges() {
         let mut config = MarketMakerConfig {
             indicative_levels: 0,
@@ -248,6 +351,71 @@ mod tests {
         assert_invalid(
             &config,
             "market_maker spread bounds must satisfy 1 <= min <= max <= 10000",
+        );
+        config.max_spread_bps = 1_200;
+        config.max_active_skus = 0;
+        assert_invalid(
+            &config,
+            "market_maker.max_active_skus must be between 1 and 128",
+        );
+        config.max_active_skus = 129;
+        assert_invalid(
+            &config,
+            "market_maker.max_active_skus must be between 1 and 128",
+        );
+        config.max_active_skus = 32;
+        config.levels_per_side = 6;
+        assert_invalid(
+            &config,
+            "market_maker.levels_per_side must be between 1 and 5",
+        );
+        config.levels_per_side = 2;
+        config.unique_units_per_side = 0;
+        assert_invalid(
+            &config,
+            "market_maker.unique_units_per_side must be between 1 and 100",
+        );
+        config.unique_units_per_side = 2;
+        config.stack_units = 0;
+        assert_invalid(
+            &config,
+            "market_maker.stack_units must be between 1 and 1000",
+        );
+        config.stack_units = 12;
+        config.requote_interval_ticks = 0;
+        assert_invalid(
+            &config,
+            "market_maker.requote_interval_ticks must be between 1 and 1000",
+        );
+        config.requote_interval_ticks = 1;
+        config.quote_ttl_ticks = 0;
+        assert_invalid(
+            &config,
+            "market_maker.quote_ttl_ticks must be between 1 and 10000",
+        );
+        config.quote_ttl_ticks = 5;
+        config.capital_cents = 0;
+        assert_invalid(
+            &config,
+            "market_maker capital/reserve must satisfy 0 <= min_reserve < capital",
+        );
+        config.capital_cents = 50_000_000;
+        config.min_reserve_cents = 50_000_000;
+        assert_invalid(
+            &config,
+            "market_maker capital/reserve must satisfy 0 <= min_reserve < capital",
+        );
+        config.min_reserve_cents = 5_000_000;
+        config.max_inventory_value_cents = 0;
+        assert_invalid(
+            &config,
+            "market_maker inventory/category exposure caps must be positive",
+        );
+        config.max_inventory_value_cents = 25_000_000;
+        config.max_drawdown_bps = 0;
+        assert_invalid(
+            &config,
+            "market_maker.max_drawdown_bps must be within 1..=10000",
         );
     }
 }

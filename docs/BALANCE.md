@@ -39,6 +39,36 @@ values are integer cents/bps/micros.
   Final Trade+Catalog+perf integration harness metrics are refreshed in the
   tables below (short + long, seed 730).
 
+## Backed Market Maker venue (MM-2)
+
+- **Activation and funding:** only full/large virtual-stock worlds (`>= 6,000`
+  catalog SKUs) with `market_maker.backed_enabled`; curated worlds seed no MM
+  actor, inventory, orders or snapshot field. The dedicated
+  `market_maker_core` account is funded exactly once with configured
+  `capital_cents` (default $500,000) and receives bounded concrete inventory
+  (stackables up to `stack_units`, normal-edition uniques up to
+  `unique_units_per_side`) inside total and per-category exposure caps.
+  Inventory/cash persist across restart; hydration/PriceBook rotation never
+  re-mint or re-faucet.
+- **Quotes:** bounded deterministic active SKU list (default 32, hard cap 128,
+  interleaved liquid stackables + normal unique variants) is quoted via
+  ordinary Market limit orders with real escrow on both sides using the shared
+  indicative spread/tier/confidence/volatility anchor (no duplicate formula),
+  clamped to avoid crossing the external book. Requotes cancel/replace only
+  MM-owned quotes on `requote_interval_ticks`, after PriceBook apply/rotation,
+  after MM-touched trades and on quote TTL; cash above `min_reserve_cents` and
+  inventory/category headroom bound bid size; available units bound asks;
+  insufficient side reduces or pulls. No self-trade; normal matching allows
+  players/bots to hit MM bids/asks with standard fees, tape, candles, MIB,
+  locks, provenance and wallet/inventory accounting.
+- **Circuit breakers:** drawdown from high-water equity (`max_drawdown_bps`),
+  minimum reserve breach or insolvency latches a non-active status, cancels
+  all MM quotes and stops quoting; `/api/market-data/status` exposes status,
+  cash/reserve, inventory/exposure/drawdown and open order counts.
+- **Boundedness:** active SKU/order/inventory caps keep full-production
+  snapshots well under 32 MB; per-tick work scans only MM-materialized SKU
+  state and bounded order/inventory maps, not the 38k catalog.
+
 ## Deeper finite-capital bot behavior (MM-3)
 
 - Bot decisions stay bounded per firm/tick over hot + focus + indexed owned +

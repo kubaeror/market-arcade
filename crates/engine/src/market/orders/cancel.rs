@@ -46,7 +46,7 @@ impl crate::world::World {
         self.cancel_order_internal(owner_id, order_id, now_ms, true)
     }
 
-    fn cancel_order_internal(
+    pub(crate) fn cancel_order_internal(
         &mut self,
         owner_id: &str,
         order_id: &str,

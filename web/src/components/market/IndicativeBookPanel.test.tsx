@@ -74,6 +74,16 @@ describe('IndicativeBookPanel', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  it('clarifies backed executable orders when the book contains MM quotes', () => {
+    const { rerender } = render(<IndicativeBookPanel book={book} />)
+    expect(screen.queryByTestId('indicative-backed-note')).not.toBeInTheDocument()
+    rerender(<IndicativeBookPanel book={book} hasBackedQuotes />)
+    expect(screen.getByTestId('indicative-backed-note')).toHaveTextContent(
+      /Backed executable MM orders are resting in the real order book/,
+    )
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('labels stale references without adding trading controls', () => {
     render(
       <IndicativeBookPanel

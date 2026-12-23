@@ -91,6 +91,16 @@ impl crate::world::World {
         request: &OrderRequest,
         now_ms: i64,
     ) -> Result<PlaceOrderOutcome, WorldError> {
+        self.place_order_internal(owner_id, request, now_ms, true)
+    }
+
+    pub(crate) fn place_order_internal(
+        &mut self,
+        owner_id: &str,
+        request: &OrderRequest,
+        now_ms: i64,
+        bump_revision: bool,
+    ) -> Result<PlaceOrderOutcome, WorldError> {
         validate_owner_actor(self, owner_id)?;
         let parsed = self.parse_order_request(request)?;
         let max_pending = self.rules.max_pending_orders.max(1);
@@ -173,7 +183,16 @@ impl crate::world::World {
             self.record_progress_event(owner_id, event);
         }
         self.prune_terminal_orders();
-        self.revision = self.revision.saturating_add(1);
+        let touched_market_maker = trades.iter().any(|trade| {
+            trade.buyer_id == crate::market::MARKET_MAKER_ACTOR_ID
+                || trade.seller_id == crate::market::MARKET_MAKER_ACTOR_ID
+        });
+        if bump_revision {
+            self.revision = self.revision.saturating_add(1);
+        }
+        if touched_market_maker {
+            self.market_maker_after_trade(now_ms);
+        }
         Ok(PlaceOrderOutcome {
             order: crate::market::book::order_view(&order),
             iceberg,

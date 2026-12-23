@@ -55,6 +55,7 @@ pub const DEFAULT_MAX_PROFILES: usize = 12;
 
 /// The single persistent game world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct World {
     /// Snapshot schema version.
     pub schema_version: u32,
@@ -120,6 +121,13 @@ pub struct World {
     /// Market subsystem placeholder.
     #[serde(default)]
     pub market: MarketState,
+    /// Sparse backed Market Maker venue state (large virtual-stock worlds
+    /// only; omitted from snapshots when never seeded).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::market::MarketMakerVenueState::is_default"
+    )]
+    pub market_maker: crate::market::MarketMakerVenueState,
     /// Last applied offline `PriceBook` artifact metadata; `None` when no
     /// pricebook reference has ever been applied (absent files keep the
     /// existing heuristic pricing and snapshot shape unchanged).
@@ -218,6 +226,10 @@ pub struct World {
     /// (never serialized).
     #[serde(skip, default)]
     pub(crate) tick_in_progress: bool,
+    /// Transient guard preventing recursive backed MM requotes triggered by
+    /// order placement (never serialized).
+    #[serde(skip, default)]
+    pub(crate) market_maker_requoting: bool,
 }
 
 const fn speed_one() -> u64 {

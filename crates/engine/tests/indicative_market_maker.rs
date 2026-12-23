@@ -421,6 +421,7 @@ fn spread_clamps_and_level_configuration_are_respected() {
         level_qty_weights_bps: vec![10_000, 5_000, 2_500, 1_000, 1],
         min_spread_bps: 100,
         max_spread_bps: 200,
+        ..MarketMakerConfig::default()
     };
     world
         .market

@@ -260,7 +260,10 @@ derived catalog/seeds and legacy market anchors/content definitions.
   run a safe Trade Desk stackable-only backfill, preserving existing/sold
   showcase uniques. Decoded snapshots start with empty derived catalog/seeds
   maps, hydrate idempotently, and preserve existing actor/market
-  state/revision. Bootstrap
+  state/revision. Hydration also seeds the sparse backed Market Maker venue
+  once in large virtual-stock worlds (`World.market_maker`, omitted for
+  unseeded curated worlds) and reconciles persisted quote ids idempotently
+  without resetting venue cash or inventory. Bootstrap
   then validates the hydrated catalog index and seeds against the loaded
   catalog. Legacy snapshots that still contain the old serialized `catalog` or
   market `seeds` fields decode with those fields ignored and hydrate the same
@@ -747,7 +750,10 @@ For each history index `h` from 1 (oldest crossed tick) to `ticks`:
    forced liquidation, bad debt and collateral marks.
 6. **Market** — `on_market_tick(tick_end_ms)`: reference/FVM drift and mean
    reversion, event shock hooks, MIB collection/drain and attention/capital
-   flow effects.
+   flow effects, plus the bounded backed Market Maker tick hook (Phase MM-2,
+   large virtual-stock worlds only): health/drawdown/reserve checks and
+   interval/TTL-gated cancel/replace of `market_maker_core`'s own real
+   escrowed limit quotes.
 7. **World events** — `on_world_events_tick(tick_end_ms)`: event director
    scheduling/selection/macro state, active-event-kind synchronization (R10),
    newsroom/Gazette/wires/rumors, rivals, analyst desk and league tick/settle

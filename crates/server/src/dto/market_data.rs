@@ -159,7 +159,55 @@ impl PriceBookSupplyTierCountsDto {
     }
 }
 
-/// Display-only indicative Market Maker configuration summary.
+/// Backed executable Market Maker venue summary (large virtual-stock worlds).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MarketMakerBackedStatusDto {
+    /// Whether the backed venue is enabled in this world (large mode + flag).
+    pub enabled: bool,
+    /// Stable source tag (`backed_market_maker`).
+    pub source: String,
+    /// Whether the venue was seeded once.
+    pub seeded: bool,
+    /// Venue actor id when seeded.
+    pub actor_id: Option<String>,
+    /// Operational status (`unseeded`, `active`, `halted_drawdown`, …).
+    pub status: String,
+    /// Number of active quote SKUs.
+    pub active_skus: usize,
+    /// Number of open MM-owned resting orders.
+    pub open_orders: usize,
+    /// Available Market cash in cents.
+    pub cash_cents: i64,
+    /// Escrowed cash on open MM buy orders in cents.
+    pub escrow_cash_cents: i64,
+    /// Configured minimum cash reserve in cents.
+    pub reserve_cents: i64,
+    /// Marked inventory value in cents.
+    pub inventory_value_cents: i64,
+    /// Current inventory cost basis in cents.
+    pub inventory_basis_cents: i64,
+    /// Marked inventory plus open buy escrow in cents.
+    pub exposure_cents: i64,
+    /// Largest per-category inventory exposure in cents.
+    pub category_max_exposure_cents: i64,
+    /// Current drawdown from high-water equity in bps.
+    pub drawdown_bps: i64,
+    /// High-water equity in cents.
+    pub high_water_equity_cents: i64,
+    /// Current equity in cents.
+    pub equity_cents: i64,
+    /// Initial configured capital seeded once.
+    pub initial_capital_cents: i64,
+    /// Configured requote interval in ticks.
+    pub requote_interval_ticks: u64,
+    /// Configured quote TTL in ticks.
+    pub quote_ttl_ticks: u64,
+    /// Tick index of the last requote.
+    pub last_requote_tick: u64,
+}
+
+/// Display-only indicative Market Maker configuration summary plus backed
+/// executable venue status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MarketMakerStatusDto {
     /// Whether indicative depth is exposed on Market detail/book reads.
@@ -170,6 +218,8 @@ pub struct MarketMakerStatusDto {
     pub executable: bool,
     /// Stable source tag (`indicative_market_maker`).
     pub source: String,
+    /// Backed executable venue summary (large virtual-stock worlds only).
+    pub backed: MarketMakerBackedStatusDto,
 }
 
 /// Response body for `GET /api/market-data/status`.

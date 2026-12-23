@@ -201,13 +201,26 @@ fn inventory_skew_bps(persisted_tier: Option<SupplyTier>, config: &MarketMakerCo
     mul_div_sat(max_skew, span, 5)
 }
 
-#[allow(clippy::too_many_lines)]
-fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBook>, WorldError> {
+/// Shared effective quote anchor used by both the display-only indicative
+/// ladder and the backed executable venue. Computed purely on demand from the
+/// effective FVM anchor, catalog liquidity, persisted supply tier, reference
+/// confidence/staleness and bounded volatility.
+#[derive(Debug, Clone)]
+pub(crate) struct QuoteAnchor {
+    pub(crate) mid_cents: i64,
+    pub(crate) spread_bps: i64,
+    pub(crate) confidence: IndicativeConfidence,
+    pub(crate) liquidity_tier: String,
+    pub(crate) supply_tier: Option<String>,
+    pub(crate) persisted_tier: Option<SupplyTier>,
+}
+
+pub(crate) fn compute_quote_anchor(
+    world: &World,
+    sku: &str,
+) -> Result<Option<QuoteAnchor>, WorldError> {
     let seed = world.market.require_seed(sku)?;
     let config = &world.rules.market_maker;
-    if !config.enabled {
-        return Ok(None);
-    }
     let state = world.market.skus.get(sku);
     // Anchor the synthetic ladder on the effective stored FVM (no order-book
     // rescan): persisted SkuMarketState::fvm_cents when materialized, else
@@ -248,36 +261,35 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
 
     let skew_bps = inventory_skew_bps(persisted_tier, config);
     let mid_cents = scale_bps(fvm_anchor_cents, 10_000_i64.saturating_add(skew_bps)).max(1);
+    Ok(Some(QuoteAnchor {
+        mid_cents,
+        spread_bps,
+        confidence,
+        liquidity_tier: seed.liquidity_tier.clone(),
+        supply_tier: persisted_tier.map(|tier| tier.label().to_string()),
+        persisted_tier,
+    }))
+}
 
-    let levels_count = usize::from(
-        config
-            .indicative_levels
-            .clamp(1, u8::try_from(MAX_INDICATIVE_LEVELS).unwrap_or(5)),
-    );
-    let weights = &config.level_qty_weights_bps;
-    let fallback_units = world
-        .rules
-        .vault
-        .intake
-        .base_target_units
-        .get(seed.liquidity_tier.as_str())
-        .copied()
-        .unwrap_or(6)
-        .max(1);
-    let base_units = persisted_tier.map_or(fallback_units, |tier| {
-        tier.base_units(seed.stackable).max(1)
-    });
-    let step_bps = i64::try_from(config.level_step_bps)
-        .unwrap_or(i64::MAX)
-        .max(0);
+/// Builds monotonic best-first bid/ask ladder prices around `mid_cents` and
+/// `spread_bps` for `levels` levels per side (`step_bps` outward per level).
+/// Bids strictly descend, asks strictly ascend and the best bid is always
+/// below the best ask.
+pub(crate) fn ladder_prices(
+    mid_cents: i64,
+    spread_bps: i64,
+    levels: usize,
+    step_bps: i64,
+) -> (Vec<i64>, Vec<i64>) {
+    let levels = levels.max(1);
+    let step_bps = step_bps.max(0);
     let half = spread_bps / 2;
     let other_half = spread_bps.saturating_sub(half);
-
-    let mut bids = Vec::with_capacity(levels_count);
-    let mut asks = Vec::with_capacity(levels_count);
+    let mut bids = Vec::with_capacity(levels);
+    let mut asks = Vec::with_capacity(levels);
     let mut previous_bid: Option<i64> = None;
     let mut previous_ask: Option<i64> = None;
-    for index in 0..levels_count {
+    for index in 0..levels {
         let offset = i64::try_from(index)
             .unwrap_or(i64::MAX)
             .saturating_mul(step_bps);
@@ -301,6 +313,52 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
                 .max(previous.saturating_add(1))
                 .max(bid.saturating_add(1))
         });
+        bids.push(bid);
+        asks.push(ask);
+        previous_bid = Some(bid);
+        previous_ask = Some(ask);
+    }
+    (bids, asks)
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBook>, WorldError> {
+    let config = &world.rules.market_maker;
+    if !config.enabled {
+        // Validate the SKU even when disabled so unknown SKUs still error.
+        world.market.require_seed(sku)?;
+        return Ok(None);
+    }
+    let Some(anchor) = compute_quote_anchor(world, sku)? else {
+        return Ok(None);
+    };
+    let seed = world.market.require_seed(sku)?;
+    let levels_count = usize::from(
+        config
+            .indicative_levels
+            .clamp(1, u8::try_from(MAX_INDICATIVE_LEVELS).unwrap_or(5)),
+    );
+    let weights = &config.level_qty_weights_bps;
+    let fallback_units = world
+        .rules
+        .vault
+        .intake
+        .base_target_units
+        .get(seed.liquidity_tier.as_str())
+        .copied()
+        .unwrap_or(6)
+        .max(1);
+    let base_units = anchor.persisted_tier.map_or(fallback_units, |tier| {
+        tier.base_units(seed.stackable).max(1)
+    });
+    let step_bps = i64::try_from(config.level_step_bps)
+        .unwrap_or(i64::MAX)
+        .max(0);
+    let (bid_prices, ask_prices) =
+        ladder_prices(anchor.mid_cents, anchor.spread_bps, levels_count, step_bps);
+
+    let mut levels = Vec::with_capacity(levels_count * 2);
+    for (index, price_cents) in bid_prices.into_iter().enumerate() {
         let weight = weights
             .get(index)
             .or_else(|| weights.last())
@@ -311,35 +369,41 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
             i64::try_from(weight).unwrap_or(10_000),
             10_000,
         );
-        let qty = u64::try_from(qty_i.max(1)).unwrap_or(1);
-        let level = u8::try_from(index + 1).unwrap_or(u8::MAX);
-        bids.push(IndicativeLevel {
+        levels.push(IndicativeLevel {
             side: IndicativeSide::Bid,
-            level,
-            price_cents: bid,
-            qty,
+            level: u8::try_from(index + 1).unwrap_or(u8::MAX),
+            price_cents,
+            qty: u64::try_from(qty_i.max(1)).unwrap_or(1),
         });
-        asks.push(IndicativeLevel {
-            side: IndicativeSide::Ask,
-            level,
-            price_cents: ask,
-            qty,
-        });
-        previous_bid = Some(bid);
-        previous_ask = Some(ask);
     }
-    let mut levels = bids;
-    levels.extend(asks);
+    for (index, price_cents) in ask_prices.into_iter().enumerate() {
+        let weight = weights
+            .get(index)
+            .or_else(|| weights.last())
+            .copied()
+            .unwrap_or(10_000);
+        let qty_i = mul_div_sat(
+            i64::try_from(base_units).unwrap_or(i64::MAX),
+            i64::try_from(weight).unwrap_or(10_000),
+            10_000,
+        );
+        levels.push(IndicativeLevel {
+            side: IndicativeSide::Ask,
+            level: u8::try_from(index + 1).unwrap_or(u8::MAX),
+            price_cents,
+            qty: u64::try_from(qty_i.max(1)).unwrap_or(1),
+        });
+    }
 
     Ok(Some(IndicativeBook {
         sku: sku.to_string(),
         executable: false,
         source: INDICATIVE_SOURCE.to_string(),
-        mid_cents,
-        spread_bps,
-        confidence,
-        liquidity_tier: seed.liquidity_tier.clone(),
-        supply_tier: persisted_tier.map(|tier| tier.label().to_string()),
+        mid_cents: anchor.mid_cents,
+        spread_bps: anchor.spread_bps,
+        confidence: anchor.confidence,
+        liquidity_tier: anchor.liquidity_tier,
+        supply_tier: anchor.supply_tier,
         levels,
     }))
 }

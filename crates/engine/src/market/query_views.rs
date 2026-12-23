@@ -17,6 +17,12 @@ pub struct OrderBookLevel {
     pub cumulative_qty: u64,
     /// Quantity belonging to the viewer profile (0 when anonymous).
     pub own_qty: u64,
+    /// Quantity belonging to the backed Market Maker venue on this level.
+    #[serde(default)]
+    pub market_maker_qty: u64,
+    /// Number of backed Market Maker orders on this level.
+    #[serde(default)]
+    pub market_maker_order_count: usize,
 }
 
 /// Public order book view (top levels, tips only, optional own marker).

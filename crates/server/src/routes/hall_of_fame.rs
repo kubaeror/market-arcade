@@ -132,6 +132,17 @@ fn public_actors(world: &World) -> BTreeMap<String, PublicActor> {
             avatar_color: None,
             archetype: Some("trade_desk".to_string()),
         });
+    if world.market_maker.seeded {
+        let actor_id = world.market_maker.actor_id.clone();
+        actors.entry(actor_id).or_insert_with(|| PublicActor {
+            kind: "venue",
+            handle: "Backed Market Maker".to_string(),
+            profile_id: None,
+            avatar_initials: None,
+            avatar_color: None,
+            archetype: Some("market_maker".to_string()),
+        });
+    }
     for contact in world.contacts.values() {
         actors.insert(
             contact_actor(contact.id),

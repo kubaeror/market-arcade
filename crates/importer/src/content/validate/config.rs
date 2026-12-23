@@ -517,6 +517,34 @@ fn check_market_maker(config: &Config) -> Result<()> {
     {
         bail!("market_maker spread bounds must satisfy 1 <= min <= max <= 10000");
     }
+    if !(1..=128).contains(&mm.max_active_skus) {
+        bail!("market_maker.max_active_skus must be between 1 and 128");
+    }
+    if !(1..=5).contains(&mm.levels_per_side) {
+        bail!("market_maker.levels_per_side must be between 1 and 5");
+    }
+    if !(1..=100).contains(&mm.unique_units_per_side) {
+        bail!("market_maker.unique_units_per_side must be between 1 and 100");
+    }
+    if !(1..=1_000).contains(&mm.stack_units) {
+        bail!("market_maker.stack_units must be between 1 and 1000");
+    }
+    if mm.requote_interval_ticks == 0 || mm.requote_interval_ticks > 1_000 {
+        bail!("market_maker.requote_interval_ticks must be between 1 and 1000");
+    }
+    if mm.quote_ttl_ticks == 0 || mm.quote_ttl_ticks > 10_000 {
+        bail!("market_maker.quote_ttl_ticks must be between 1 and 10000");
+    }
+    if mm.capital_cents <= 0 || mm.min_reserve_cents < 0 || mm.min_reserve_cents >= mm.capital_cents
+    {
+        bail!("market_maker capital/reserve must satisfy 0 <= min_reserve < capital");
+    }
+    if mm.max_inventory_value_cents <= 0 || mm.category_exposure_cents <= 0 {
+        bail!("market_maker inventory/category exposure caps must be positive");
+    }
+    if mm.max_drawdown_bps == 0 || mm.max_drawdown_bps > 10_000 {
+        bail!("market_maker.max_drawdown_bps must be within 1..=10000");
+    }
     Ok(())
 }
 

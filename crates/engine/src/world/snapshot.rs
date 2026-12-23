@@ -521,7 +521,8 @@ impl World {
                 )));
             }
         }
-        self.validate_profiles_and_session()
+        self.validate_profiles_and_session()?;
+        self.validate_market_maker_invariants()
     }
 
     fn validate_profiles_and_session(&self) -> Result<(), WorldError> {

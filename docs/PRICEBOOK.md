@@ -334,6 +334,15 @@ When a `PriceBook` is applied, each resolved catalog SKU gets a compact
   level quantities to the display-only `indicative_book` on Market detail and
   `/book` (unmapped SKUs fall back to catalog liquidity); no tier metadata is
   mutated by indicative reads.
+- **Backed MM venue (MM-2):** in large virtual-stock worlds the backed
+  `market_maker_core` venue uses the same indicative spread/tier/confidence/
+  volatility anchor for its real resting limit quotes. Applying or rotating a
+  PriceBook cancels stale MM-owned quotes and requotes around the new
+  references/tiers while preserving the persisted venue cash and real
+  inventory (no re-mint, no duplicate escrow); re-applying the identical
+  artifact remains a no-op. `/api/market-data/status` exposes the backed venue
+  summary under `market_maker.backed` (active SKUs, open orders, cash/reserve,
+  inventory/exposure/drawdown/status).
 
 ### Status endpoint
 

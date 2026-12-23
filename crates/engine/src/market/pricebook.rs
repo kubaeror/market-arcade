@@ -392,6 +392,7 @@ impl crate::world::World {
             supply_tier_counts,
         };
         self.applied_pricebook = Some(summary.clone());
+        self.on_market_maker_pricebook_applied();
         self.revision = self.revision.saturating_add(1);
         Ok(PriceBookApplyOutcome::Applied {
             revision: self.revision,
