@@ -3,8 +3,8 @@
 use engine::items::stickers::StickerPreview;
 use engine::market::{
     BasketExecuteResult, BasketPreview, CancelLadderOutcome, CancelOrderOutcome, Candle,
-    IcebergView, LadderPreview, LadderView, MarketQuote, OrderBookView, OrderPreview, OrderView,
-    PlaceLadderOutcome, PlaceOrderOutcome,
+    IcebergView, IndicativeBook, LadderPreview, LadderView, MarketQuote, OrderBookView,
+    OrderPreview, OrderView, PlaceLadderOutcome, PlaceOrderOutcome,
 };
 use engine::tape::TapeEntry;
 use engine::tape::TapePage;
@@ -170,6 +170,10 @@ pub struct MarketItemDetail {
     pub stats: MarketQuote,
     /// Analyst 7-day consensus snapshot (Task 9), if available.
     pub consensus: Option<engine::world_events::ConsensusSnapshot>,
+    /// Display-only deterministic indicative Market Maker depth (omitted when
+    /// `market_maker.enabled` is false).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indicative_book: Option<IndicativeBook>,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -182,6 +186,10 @@ pub struct OrderBookResponse {
     /// Book view fields.
     #[serde(flatten)]
     pub book: OrderBookView,
+    /// Display-only deterministic indicative Market Maker depth (omitted when
+    /// `market_maker.enabled` is false).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indicative_book: Option<IndicativeBook>,
     /// World revision.
     pub revision: u64,
     /// World game time.

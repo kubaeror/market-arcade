@@ -160,7 +160,7 @@
       "color": "#2f6e63",
       "id": "cipher_nowak",
       "initials": "CN",
-      "name": "Tomasz “Cipher” Nowak",
+      "name": "Tomasz \u201cCipher\u201d Nowak",
       "nickname": "The Broker",
       "perk_levels": {
         "Ghost Protocol": 5,
@@ -1182,7 +1182,7 @@
       "color": "#4b4b52",
       "id": "theo_ghost",
       "initials": "TG",
-      "name": "Theo “Ghost”",
+      "name": "Theo \u201cGhost\u201d",
       "nickname": "The Wire",
       "perk_levels": {
         "Calendar Leaks": 2,
@@ -1911,6 +1911,38 @@
       "tape_history_entries": 5000,
       "tick_candle_history_ticks": 500
     },
+    "market_maker": {
+      "base_spread_bps": {
+        "high": 80,
+        "low": 300,
+        "medium": 150
+      },
+      "confidence_penalty_bps": {
+        "heuristic": 40,
+        "live": 0,
+        "stale": 80
+      },
+      "enabled": true,
+      "indicative_levels": 3,
+      "inventory_skew_max_bps": 30,
+      "level_qty_weights_bps": [
+        10000,
+        6000,
+        3500
+      ],
+      "level_step_bps": 60,
+      "max_spread_bps": 1200,
+      "min_spread_bps": 20,
+      "supply_tier_spread_bps": [
+        600,
+        350,
+        200,
+        100,
+        40,
+        0
+      ],
+      "volatility_spread_bps": 250
+    },
     "max_basket_legs": 10,
     "max_order_units": 1000,
     "max_pending_orders": 200,
@@ -2300,8 +2332,8 @@
     "catalog_fingerprint": "f203ced779be59ca",
     "catalog_structure_fingerprint": "366edcc2a5ffd537",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "fa6ebd20331b9349",
-    "content_fingerprint": "edb5d8df31459ae6",
+    "config_fingerprint": "773877a2779bf6d4",
+    "content_fingerprint": "d22864e75d7d33a9",
     "content_version": "1.0.0"
   },
   "speed": 1,

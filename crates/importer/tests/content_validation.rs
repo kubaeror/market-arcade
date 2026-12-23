@@ -193,6 +193,52 @@ fn missing_flash_event_kind_is_rejected() {
 }
 
 #[test]
+fn market_maker_config_anchors_are_validated() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.indicative_levels = 6;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.indicative_levels must be between 1 and 5",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle
+        .config
+        .payload
+        .market_maker
+        .level_qty_weights_bps
+        .pop();
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.level_qty_weights_bps length must equal indicative_levels",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle
+        .config
+        .payload
+        .market_maker
+        .supply_tier_spread_bps
+        .truncate(5);
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker.supply_tier_spread_bps must have 6 entries",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.market_maker.min_spread_bps = 2_000;
+    bundle.config.payload.market_maker.max_spread_bps = 1_000;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "market_maker spread bounds must satisfy 1 <= min <= max <= 10000",
+    );
+}
+
+#[test]
 fn config_tick_anchor_is_rejected() {
     let (catalog, mut bundle) = committed();
     bundle.config.payload.clock.tick_ms = 123_456;

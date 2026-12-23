@@ -3,9 +3,10 @@ use super::{
     CONTENT_SCHEMA_VERSION, CONTENT_VERSION, CategoryCap, Clock, Config, ContainerCraftRules,
     ContentEnvelope, CraftingRules, CreditRules, ExposureRules, FeeRules, FvmRules, HouseTreasury,
     InitialStock, IntakeQuota, IntakeStates, LeagueRules, LeakRules, LockerDef, LockerRules, Locks,
-    LotHouseRules, MarketRules, PredictionRules, PromoDefaults, ProvenanceRules, QuietDepth,
-    QuietDeskRules, ReferenceValuationRules, RiskCaps, Session, StickerCraftRules, TapeImpactRules,
-    TradeUpRules, UniquePricingRules, Units, ValuationRules, VaultIntake, VaultPricing, VaultRules,
+    LotHouseRules, MarketMakerConfidencePenaltyRules, MarketMakerRules, MarketRules,
+    PredictionRules, PromoDefaults, ProvenanceRules, QuietDepth, QuietDeskRules,
+    ReferenceValuationRules, RiskCaps, Session, StickerCraftRules, TapeImpactRules, TradeUpRules,
+    UniquePricingRules, Units, ValuationRules, VaultIntake, VaultPricing, VaultRules,
 };
 
 #[path = "config_helpers.rs"]
@@ -414,6 +415,27 @@ pub fn build() -> ContentEnvelope<Config> {
                 max_pending_orders: 200,
                 liquidation_net_worth_hysteresis_bps: 8_000,
             },
+            market_maker: MarketMakerRules {
+                enabled: true,
+                indicative_levels: 3,
+                base_spread_bps: BTreeMap::from([
+                    ("high".to_owned(), 80),
+                    ("medium".to_owned(), 150),
+                    ("low".to_owned(), 300),
+                ]),
+                supply_tier_spread_bps: vec![600, 350, 200, 100, 40, 0],
+                confidence_penalty_bps: MarketMakerConfidencePenaltyRules {
+                    live: 0,
+                    heuristic: 40,
+                    stale: 80,
+                },
+                volatility_spread_bps: 250,
+                inventory_skew_max_bps: 30,
+                level_step_bps: 60,
+                level_qty_weights_bps: vec![10_000, 6_000, 3_500],
+                min_spread_bps: 20,
+                max_spread_bps: 1_200,
+            },
             crafting: CraftingRules {
                 containers: ContainerCraftRules {
                     max_bulk_open: 500,
@@ -455,6 +477,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("bots".to_owned(), "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).".to_owned()),
                 ("market".to_owned(), "Order-book anchors: big-print threshold, bounded candle/trade/tape history, ladder step bounds and iceberg tip defaults.".to_owned()),
                 ("valuation".to_owned(), "Simulated Steam reference drift/mean reversion, per-print tape impact weights/caps by venue and liquidity proxy, and FVM blend weights/bounds.".to_owned()),
+                ("market_maker".to_owned(), "Display-only deterministic indicative Market Maker depth: spread by liquidity/supply tier/confidence/volatility, inventory skew, level step/weights and spread bounds; never executable or persisted.".to_owned()),
                 ("promos".to_owned(), "CS.MONEY-style VAULT730 promotions: hero campaign cadence, featured stock top-ups, deep discounts up to 65% and clearance limits; R14 promo buyback guard still applies.".to_owned()),
                 ("booms".to_owned(), "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.".to_owned()),
             ]),

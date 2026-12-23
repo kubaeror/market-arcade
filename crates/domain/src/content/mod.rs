@@ -25,8 +25,8 @@ use crate::error::DomainError;
 pub use config::{
     ArmoryConfig, BotsConfig, CapitalTierConfig, ClockConfig, DifficultyProfile, FeeRules, FeeTier,
     FvmValuation, GameConfig, LeagueDivisionConfig, LeaguesConfig, LockerRules, LockerTemplate,
-    LocksConfig, MarketConfig, ReferenceValuation, RiskCapsConfig, SessionConfig,
-    TapeImpactValuation, ValuationConfig,
+    LocksConfig, MarketConfig, MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation,
+    RiskCapsConfig, SessionConfig, TapeImpactValuation, ValuationConfig,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 pub use crafting_config::{

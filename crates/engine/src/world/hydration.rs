@@ -25,8 +25,8 @@ use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::{
     ArmoryConfig, BoomsConfig, BotsConfig, CraftingConfig, CreditConfig, GameConfig, LeaguesConfig,
-    LotHouseConfig, PredictionsConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig,
-    ValuationConfig, VaultConfig, VenueFeesConfig,
+    LotHouseConfig, MarketMakerConfig, PredictionsConfig, PromoConfig, ProvenanceConfig,
+    QuietDeskConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 
@@ -114,6 +114,9 @@ impl World {
         }
         if self.rules.valuation == ValuationConfig::default() {
             self.rules.valuation = config.valuation.clone();
+        }
+        if self.rules.market_maker == MarketMakerConfig::default() {
+            self.rules.market_maker = config.market_maker.clone();
         }
         if self.rules.vault == VaultConfig::default() {
             self.rules.vault = config.vault.clone();

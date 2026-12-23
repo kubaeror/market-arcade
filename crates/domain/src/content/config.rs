@@ -33,6 +33,10 @@ pub use valuation_config::{
     FvmValuation, MarketConfig, ReferenceValuation, TapeImpactValuation, ValuationConfig,
 };
 
+#[path = "market_maker_config.rs"]
+mod market_maker_config;
+pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
+
 #[path = "world_config.rs"]
 mod world_config;
 pub use world_config::{
@@ -107,6 +111,9 @@ pub struct GameConfig {
     /// Reference price / FVM valuation parameters (Task 5).
     #[serde(default)]
     pub valuation: ValuationConfig,
+    /// Deterministic indicative Market Maker anchors (display-only).
+    #[serde(default)]
+    pub market_maker: MarketMakerConfig,
     /// Risk/limit caps.
     #[serde(default)]
     pub risk_caps: RiskCapsConfig,
@@ -167,6 +174,7 @@ impl GameConfig {
         self.session.validate()?;
         self.market.validate()?;
         self.valuation.validate()?;
+        self.market_maker.validate()?;
         difficulty_config::validate_profiles(&self.difficulty)?;
         self.vault.validate()?;
         self.provenance.validate()?;
@@ -293,6 +301,10 @@ mod tests {
         );
         assert_eq!(config.market, MarketConfig::default());
         assert_eq!(config.valuation, ValuationConfig::default());
+        assert_eq!(
+            config.market_maker,
+            crate::content::config::MarketMakerConfig::default()
+        );
         assert_eq!(config.risk_caps, RiskCapsConfig::default());
         assert_eq!(config.vault.min_buyback_margin_bps, 300);
         assert_eq!(config.vault.intake.k_soft_bps, 13_000);
@@ -322,6 +334,7 @@ mod tests {
         config.session.heartbeat_seconds = 0;
         config.market.tick_candle_history_ticks = 0;
         config.valuation.reference.min_price_cents = 0;
+        config.market_maker.indicative_levels = 0;
         config
             .difficulty
             .get_mut("casual")
@@ -344,6 +357,11 @@ mod tests {
         config.market.tick_candle_history_ticks = 500;
         assert_invalid(&config, "valuation minimum prices must be positive");
         config.valuation.reference.min_price_cents = 1;
+        assert_invalid(
+            &config,
+            "market_maker.indicative_levels must be between 1 and 5",
+        );
+        config.market_maker.indicative_levels = 3;
         assert_invalid(
             &config,
             "difficulty `casual` has negative starting balances",

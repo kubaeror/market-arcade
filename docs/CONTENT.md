@@ -63,7 +63,7 @@ field-by-field diff). See `docs/ARCHITECTURE.md` ("Runtime data validation").
 Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
 `market`, `difficulty`, `vault`, `promos`, `booms`, `quiet_desk`, `lot_house`,
 `armory`, `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`,
-`fees`, `risk_caps`, `valuation`, `crafting`, `comments`.
+`fees`, `risk_caps`, `valuation`, `market_maker`, `crafting`, `comments`.
 
 ### `market` / `valuation` (Task 5)
 
@@ -114,6 +114,24 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   (used only when a Vault quote hook is set; absent by default),
   `attribute_premium_cap_bps` 1500 (hard cap for provenance/attribute premium
   hooks).
+- `market_maker` (Phase MM-0/1, display-only indicative depth): `enabled`
+  true, `indicative_levels` 3 (validated 1–5), `base_spread_bps` by catalog
+  liquidity tier (`high` 80, `medium` 150, `low` 300),
+  `supply_tier_spread_bps` `[600, 350, 200, 100, 40, 0]` for PriceBook tiers
+  0..5 (unmapped fallback maps high/medium/low to tier index 4/3/2),
+  `confidence_penalty_bps` `{live: 0, heuristic: 40, stale: 80}`,
+  `volatility_spread_bps` 250 (cap on bounded candle-window or regime
+  volatility), `inventory_skew_max_bps` 30 (tier-0 positive through tier-5
+  negative), `level_step_bps` 60, `level_qty_weights_bps` `[10000, 6000, 3500]`
+  (bps of the tier/liquidity baseline; length must equal `indicative_levels`),
+  `min_spread_bps` 20 and `max_spread_bps` 1200. Validated rules: levels
+  1–5, all three liquidity base spreads present in 1–5000, exactly six supply
+  tier penalties each <= 5000, confidence penalties <= 5000,
+  `level_step_bps` 1–5000, weights 1–10000 matching the level count, and
+  `1 <= min_spread_bps <= max_spread_bps <= 10000`. The engine derives pure
+  on-demand `IndicativeBook` depth (`executable: false`, source
+  `indicative_market_maker`) without persisting quotes, touching orders,
+  matching, escrow or cash; see `docs/API.md` Market detail/book.
 - `risk_caps` also bounds market engine inputs: `max_order_units` (1000 per
   order/ladder step), `max_basket_legs` (10), `max_pending_orders` (200 per
   owner); `locks.purchase_lock_ms` (1800000) is multiplied by the active macro
@@ -828,3 +846,17 @@ schema, catalog references, ordered ranges and config intersections,
 `min <= max` prices, collection-mode catalog collections, boom/promo cross
 references and minimum counts; `gen-content` remains byte-for-byte
 deterministic.
+
+### Phase MM-0/1 consumption note (indicative Market Maker)
+
+Phase MM-0/1 adds the `market_maker` config section above and regenerates
+`data/content/config.json` (changing the content/config fingerprints in the
+golden snapshot metadata). `GameConfig.market_maker` is stored in the world
+rules with serde defaults for legacy snapshots; `domain` and the importer
+validator enforce identical bounds. `engine::market::indicative` computes
+`World::indicative_book(sku)` on demand for any catalog SKU from the effective
+reference, persisted supply tier (or liquidity fallback), PriceBook
+confidence/staleness, bounded candles/regime volatility and inventory skew;
+there is no persisted per-SKU quote state and no execution path. The Market
+detail and `/book` APIs add optional `indicative_book` (omitted when disabled)
+and `/api/market-data/status` adds a display-only `market_maker` summary.

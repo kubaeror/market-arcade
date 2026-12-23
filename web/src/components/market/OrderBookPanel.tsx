@@ -8,6 +8,7 @@ import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
+import { IndicativeBookPanel } from './IndicativeBookPanel'
 
 function DepthRow({
   level,
@@ -88,6 +89,9 @@ export function OrderBookPanel({ sku }: { sku: string }) {
         <ErrorState error={query.error} onRetry={() => void query.refetch()} compact />
       ) : !book ? null : (
         <div className="space-y-3">
+          {book.indicative_book && (
+            <IndicativeBookPanel book={book.indicative_book} />
+          )}
           <div className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-bg/50 px-3 py-2 text-center text-[11px]">
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Mid</p>

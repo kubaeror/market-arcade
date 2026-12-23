@@ -159,6 +159,19 @@ impl PriceBookSupplyTierCountsDto {
     }
 }
 
+/// Display-only indicative Market Maker configuration summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MarketMakerStatusDto {
+    /// Whether indicative depth is exposed on Market detail/book reads.
+    pub enabled: bool,
+    /// Number of bid and ask levels per side.
+    pub indicative_levels: u8,
+    /// Always `false`: indicative depth is not executable.
+    pub executable: bool,
+    /// Stable source tag (`indicative_market_maker`).
+    pub source: String,
+}
+
 /// Response body for `GET /api/market-data/status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MarketDataStatusResponse {
@@ -206,4 +219,6 @@ pub struct MarketDataStatusResponse {
     pub stale: bool,
     /// Staleness threshold in seconds.
     pub stale_after_seconds: u64,
+    /// Display-only indicative Market Maker summary (no per-SKU counts).
+    pub market_maker: MarketMakerStatusDto,
 }

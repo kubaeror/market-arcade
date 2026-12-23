@@ -7,8 +7,9 @@ use axum::extract::State;
 use axum::routing::get;
 
 use crate::dto::{
-    MarketDataStatusResponse, PriceBookConfidenceCountsDto, PriceBookEntryCountsDto,
-    PriceBookFallbackCountsDto, PriceBookSourceDto, PriceBookSupplyTierCountsDto,
+    MarketDataStatusResponse, MarketMakerStatusDto, PriceBookConfidenceCountsDto,
+    PriceBookEntryCountsDto, PriceBookFallbackCountsDto, PriceBookSourceDto,
+    PriceBookSupplyTierCountsDto,
 };
 use crate::pricebook::PRICEBOOK_STALE_AFTER_SECS;
 use crate::state::{AppState, now_ms};
@@ -26,12 +27,13 @@ pub fn router() -> Router<AppState> {
 #[allow(clippy::too_many_lines)]
 pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusResponse> {
     let now = now_ms();
-    let (world_time_ms, revision, applied) = {
+    let (world_time_ms, revision, applied, market_maker) = {
         let world = state.world.lock().await;
         (
             world.projected_world_time_ms(now),
             world.revision,
             world.applied_pricebook.clone(),
+            world.rules.market_maker.clone(),
         )
     };
     let loaded = state.pricebook.as_deref();
@@ -126,5 +128,11 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
         age_seconds,
         stale: is_stale,
         stale_after_seconds: PRICEBOOK_STALE_AFTER_SECS,
+        market_maker: MarketMakerStatusDto {
+            enabled: market_maker.enabled,
+            indicative_levels: market_maker.indicative_levels,
+            executable: false,
+            source: engine::market::INDICATIVE_SOURCE.to_string(),
+        },
     })
 }

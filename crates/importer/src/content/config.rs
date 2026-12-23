@@ -42,6 +42,7 @@ pub struct Config {
     pub fees: FeeRules,
     pub risk_caps: RiskCaps,
     pub valuation: ValuationRules,
+    pub market_maker: MarketMakerRules,
     pub crafting: CraftingRules,
     pub comments: BTreeMap<String, String>,
 }
@@ -504,6 +505,31 @@ pub struct RiskCaps {
     pub max_basket_legs: u8,
     pub max_pending_orders: u64,
     pub liquidation_net_worth_hysteresis_bps: u64,
+}
+
+/// Deterministic indicative Market Maker anchors (display-only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketMakerRules {
+    pub enabled: bool,
+    pub indicative_levels: u8,
+    pub base_spread_bps: BTreeMap<String, u64>,
+    pub supply_tier_spread_bps: Vec<u64>,
+    pub confidence_penalty_bps: MarketMakerConfidencePenaltyRules,
+    pub volatility_spread_bps: u64,
+    pub inventory_skew_max_bps: u64,
+    pub level_step_bps: u64,
+    pub level_qty_weights_bps: Vec<u64>,
+    pub min_spread_bps: u64,
+    pub max_spread_bps: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketMakerConfidencePenaltyRules {
+    pub live: u64,
+    pub heuristic: u64,
+    pub stale: u64,
 }
 
 /// Crafting and unique pricing anchors (Task 6).

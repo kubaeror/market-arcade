@@ -1846,7 +1846,13 @@ current world). No secrets are returned.
   },
   "age_seconds": 3600,
   "stale": false,
-  "stale_after_seconds": 604800
+  "stale_after_seconds": 604800,
+  "market_maker": {
+    "enabled": true,
+    "indicative_levels": 3,
+    "executable": false,
+    "source": "indicative_market_maker"
+  }
 }
 ```
 
@@ -2093,15 +2099,44 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
   ],
   "recent_trades": [/* TapeEntry[] newest first, up to 10 */],
   "stats": {/* full MarketQuote: quote fields, 24h high/low, confidence, etc. */},
+  "indicative_book": {
+    "sku": "skin-91a429af4a60_ft_normal",
+    "executable": false,
+    "source": "indicative_market_maker",
+    "mid_cents": 1287,
+    "spread_bps": 290,
+    "confidence": "heuristic",
+    "liquidity_tier": "medium",
+    "supply_tier": null,
+    "levels": [
+      { "side": "bid", "level": 1, "price_cents": 1268, "qty": 14 },
+      { "side": "bid", "level": 2, "price_cents": 1261, "qty": 8 },
+      { "side": "bid", "level": 3, "price_cents": 1253, "qty": 5 },
+      { "side": "ask", "level": 1, "price_cents": 1306, "qty": 14 },
+      { "side": "ask", "level": 2, "price_cents": 1313, "qty": 8 },
+      { "side": "ask", "level": 3, "price_cents": 1321, "qty": 5 }
+    ]
+  },
   "revision": 12,
   "world_time_ms": 1766210000000
 }
 ```
 
+`indicative_book` is display-only deterministic Market Maker depth (Phase
+MM-0/1): bids then asks best-first, derived on demand from the effective
+reference/FVM anchor, liquidity/persisted supply tier, PriceBook confidence
+(`live`/`heuristic`/`stale`), bounded volatility and inventory skew, with the
+final spread clamped by config. `executable` is always `false`; these levels
+are never resting orders and cannot be matched, escrowed or traded. The field
+is omitted when `market_maker.enabled` is false. The detail ETag still keys on
+SKU, world revision/time, catalog/content versions and optional viewer; since
+the indicative payload is a pure function of that world state and content
+config, 304 behavior is unchanged.
+
 **Errors:** `404 sku_not_found` (never 304 even with `If-None-Match: *`).
 Responses carry a strong `ETag` keyed by SKU, world revision/time, catalog/
 content versions and optional viewer; `If-None-Match` 304 skips snapshot,
-variants, trades and consensus work.
+variants, trades, consensus and indicative-book work.
 
 ### `GET /api/market/items/{sku}/book`
 
@@ -2128,10 +2163,16 @@ cookie marks own quantity per level and adds `own_orders`.
   "reference_price_cents": 33,
   "fvm_cents": 33,
   "own_orders": [/* OrderView[] when authenticated, else [] */],
+  "indicative_book": {/* IndicativeBook (display-only, executable:false) or omitted when disabled */},
   "revision": 12,
   "world_time_ms": 1766210000000
 }
 ```
+
+The aggregated resting-order book (`bids`/`asks`, own markers, FVM) is
+unchanged. `indicative_book` is the same pure display-only ladder returned on
+the detail endpoint and is omitted when `market_maker.enabled` is false; it
+never adds orders, matches or escrow.
 
 **Errors:** `400 invalid_request`; `404 sku_not_found`.
 

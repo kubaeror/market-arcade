@@ -6,6 +6,7 @@ pub mod book;
 pub mod candles;
 pub mod escrow;
 pub mod iceberg;
+pub mod indicative;
 pub mod ladder;
 mod ladder_parse;
 pub mod matching;
@@ -23,6 +24,10 @@ pub mod views;
 
 pub use book::{
     aggregate_levels, best_bid_ask, iceberg_view, ladder_view, mid_and_spread, order_view,
+};
+pub use indicative::{
+    INDICATIVE_SOURCE, IndicativeBook, IndicativeConfidence, IndicativeLevel, IndicativeSide,
+    MAX_INDICATIVE_LEVELS, PRICEBOOK_STALE_AFTER_MS,
 };
 pub use pricebook::{AppliedPriceBook, PriceBookApplyOutcome, PriceBookFallbackCounts};
 pub use query_views::*;

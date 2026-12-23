@@ -570,6 +570,12 @@ export interface MarketDataStatusResponse {
   age_seconds: number | null
   stale: boolean
   stale_after_seconds: number
+  market_maker?: {
+    enabled: boolean
+    indicative_levels: number
+    executable: false
+    source: 'indicative_market_maker'
+  }
 }
 
 export interface MarketMover {
@@ -1063,12 +1069,35 @@ export interface ConsensusSnapshot {
   updated_at_ms: number
 }
 
+export type IndicativeSide = 'bid' | 'ask'
+export type IndicativeConfidence = 'live' | 'heuristic' | 'stale'
+
+export interface IndicativeLevel {
+  side: IndicativeSide
+  level: number
+  price_cents: number
+  qty: number
+}
+
+export interface IndicativeBook {
+  sku: string
+  executable: false
+  source: 'indicative_market_maker'
+  mid_cents: number
+  spread_bps: number
+  confidence: IndicativeConfidence
+  liquidity_tier: string
+  supply_tier: string | null
+  levels: IndicativeLevel[]
+}
+
 export interface MarketItemDetail extends MarketItemSummary {
   description: string | null
   variants: MarketVariantSummary[]
   recent_trades: TapeEntry[]
   stats: MarketQuote
   consensus: ConsensusSnapshot | null
+  indicative_book?: IndicativeBook | null
   revision: number
   world_time_ms: number
 }
@@ -1114,6 +1143,7 @@ export interface OrderBookResponse {
   reference_price_cents: number
   fvm_cents: number
   own_orders: OrderView[]
+  indicative_book?: IndicativeBook | null
   revision: number
   world_time_ms: number
 }

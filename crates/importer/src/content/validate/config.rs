@@ -36,6 +36,7 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_provenance_lockers(config, catalog)?;
     check_bots_and_risk(config)?;
     check_valuation(config)?;
+    check_market_maker(config)?;
     check_crafting(config)?;
     for (key, value) in &config.comments {
         if !is_safe_id(key) {
@@ -466,6 +467,55 @@ fn validate_fee_tiers(difficulty: &str, tiers: &[FeeTier]) -> Result<()> {
 fn check_catalog_category(catalog: &Catalog, category: &str) -> Result<()> {
     if !catalog.categories.iter().any(|c| c.id == *category) {
         bail!("config references missing catalog category `{category}`");
+    }
+    Ok(())
+}
+
+fn check_market_maker(config: &Config) -> Result<()> {
+    let mm = &config.market_maker;
+    if !(1..=5).contains(&mm.indicative_levels) {
+        bail!("market_maker.indicative_levels must be between 1 and 5");
+    }
+    for tier in ["high", "medium", "low"] {
+        match mm.base_spread_bps.get(tier).copied() {
+            Some(spread) if (1..=5_000).contains(&spread) => {}
+            _ => bail!("market_maker.base_spread_bps.{tier} must be within 1..=5000"),
+        }
+    }
+    if mm.supply_tier_spread_bps.len() != 6 {
+        bail!("market_maker.supply_tier_spread_bps must have 6 entries (tiers 0..=5)");
+    }
+    if mm
+        .supply_tier_spread_bps
+        .iter()
+        .any(|penalty| *penalty > 5_000)
+    {
+        bail!("market_maker.supply_tier_spread_bps entries must be <= 5000");
+    }
+    let penalty = &mm.confidence_penalty_bps;
+    if penalty.live > 5_000 || penalty.heuristic > 5_000 || penalty.stale > 5_000 {
+        bail!("market_maker.confidence_penalty_bps entries must be <= 5000");
+    }
+    if mm.volatility_spread_bps > 5_000
+        || mm.inventory_skew_max_bps > 5_000
+        || mm.level_step_bps == 0
+        || mm.level_step_bps > 5_000
+    {
+        bail!("market_maker volatility/skew/step anchors are invalid");
+    }
+    if mm.level_qty_weights_bps.len() != usize::from(mm.indicative_levels) {
+        bail!("market_maker.level_qty_weights_bps length must equal indicative_levels");
+    }
+    if mm
+        .level_qty_weights_bps
+        .iter()
+        .any(|weight| *weight == 0 || *weight > 10_000)
+    {
+        bail!("market_maker.level_qty_weights_bps entries must be within 1..=10000");
+    }
+    if mm.min_spread_bps == 0 || mm.max_spread_bps < mm.min_spread_bps || mm.max_spread_bps > 10_000
+    {
+        bail!("market_maker spread bounds must satisfy 1 <= min <= max <= 10000");
     }
     Ok(())
 }

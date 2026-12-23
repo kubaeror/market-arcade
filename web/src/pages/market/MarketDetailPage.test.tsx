@@ -61,6 +61,25 @@ const summary: MarketItemSummary = {
   promo_purchase: false,
 }
 
+const indicativeBook = {
+  sku: SKU,
+  executable: false as const,
+  source: 'indicative_market_maker' as const,
+  mid_cents: 9_500,
+  spread_bps: 220,
+  confidence: 'heuristic' as const,
+  liquidity_tier: 'high',
+  supply_tier: null,
+  levels: [
+    { side: 'bid' as const, level: 1, price_cents: 9_395, qty: 8 },
+    { side: 'bid' as const, level: 2, price_cents: 9_335, qty: 5 },
+    { side: 'bid' as const, level: 3, price_cents: 9_275, qty: 3 },
+    { side: 'ask' as const, level: 1, price_cents: 9_605, qty: 8 },
+    { side: 'ask' as const, level: 2, price_cents: 9_665, qty: 5 },
+    { side: 'ask' as const, level: 3, price_cents: 9_725, qty: 3 },
+  ],
+}
+
 const detail: MarketItemDetail = {
   ...summary,
   description: 'A test skin description.',
@@ -116,6 +135,7 @@ const detail: MarketItemDetail = {
     liquidity_tier: 'high',
   },
   consensus: null,
+  indicative_book: indicativeBook,
   revision: 3,
   world_time_ms: 1_766_210_000_000,
 }
@@ -160,6 +180,7 @@ function stubApi() {
         reference_price_cents: 10_000,
         fvm_cents: 9_900,
         own_orders: [],
+        indicative_book: indicativeBook,
         revision: 3,
         world_time_ms: 1_766_210_000_000,
       })
@@ -250,6 +271,11 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     stubApi()
     renderPage()
     expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('heading', {
+        name: 'Indicative Market Maker depth (display only — not executable)',
+      }),
+    ).toHaveLength(1)
     expect(screen.getByText(/Below Steam/)).toBeInTheDocument()
     expect(screen.getByText(/\+5\.00%/)).toBeInTheDocument()
     expect(screen.getAllByText('$95.00').length).toBeGreaterThanOrEqual(1)
@@ -284,6 +310,11 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(
       await screen.findByText('Aggregated top levels · public iceberg tips only'),
     ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('heading', {
+        name: 'Indicative Market Maker depth (display only — not executable)',
+      }),
+    ).toHaveLength(2)
 
     await user.click(screen.getByRole('tab', { name: 'Recent trades' }))
     expect(

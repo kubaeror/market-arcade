@@ -30,6 +30,7 @@ use super::read_list::{cheapest_asks_by_sku, summary_for};
 /// # Errors
 ///
 /// Returns `404 sku_not_found` for unknown SKUs.
+#[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -118,6 +119,7 @@ pub async fn item_detail(
         })
         .items;
     let consensus = world.analyst_consensus_for_sku(&sku.id, world.world_time_ms);
+    let indicative_book = world.indicative_book(&sku.id).map_err(ApiError::from)?;
     Ok(with_cache_headers(
         Json(MarketItemDetail {
             item,
@@ -126,6 +128,7 @@ pub async fn item_detail(
             recent_trades,
             stats: quote,
             consensus,
+            indicative_book,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -157,8 +160,10 @@ pub async fn item_book(
     let book = world
         .order_book(&sku_id, viewer.as_deref(), depth)
         .map_err(ApiError::from)?;
+    let indicative_book = world.indicative_book(&sku_id).map_err(ApiError::from)?;
     Ok(Json(OrderBookResponse {
         book,
+        indicative_book,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))

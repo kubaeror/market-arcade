@@ -145,6 +145,42 @@ fn committed_content_matches_runtime_schema_and_counts() {
         imp_config.leagues.season_weeks,
         rt_config.leagues.season_weeks
     );
+    assert_eq!(
+        imp_config.market_maker.enabled,
+        rt_config.market_maker.enabled
+    );
+    assert_eq!(
+        imp_config.market_maker.indicative_levels,
+        rt_config.market_maker.indicative_levels
+    );
+    assert_eq!(
+        imp_config.market_maker.base_spread_bps,
+        rt_config.market_maker.base_spread_bps
+    );
+    assert_eq!(
+        imp_config.market_maker.supply_tier_spread_bps,
+        rt_config.market_maker.supply_tier_spread_bps
+    );
+    assert_eq!(
+        imp_config.market_maker.confidence_penalty_bps.live,
+        rt_config.market_maker.confidence_penalty_bps.live
+    );
+    assert_eq!(
+        imp_config.market_maker.confidence_penalty_bps.heuristic,
+        rt_config.market_maker.confidence_penalty_bps.heuristic
+    );
+    assert_eq!(
+        imp_config.market_maker.confidence_penalty_bps.stale,
+        rt_config.market_maker.confidence_penalty_bps.stale
+    );
+    assert_eq!(
+        imp_config.market_maker.level_qty_weights_bps,
+        rt_config.market_maker.level_qty_weights_bps
+    );
+    assert_eq!(
+        imp_config.market_maker.max_spread_bps,
+        rt_config.market_maker.max_spread_bps
+    );
 
     // Contacts: ids/avatars/trust ladders plus raw perks consumed by engine.
     assert_eq!(

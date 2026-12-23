@@ -47,6 +47,7 @@ import {
   PriceStatsPanel,
 } from '../../components/market/MarketWidgets'
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
+import { IndicativeBookPanel } from '../../components/market/IndicativeBookPanel'
 import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { PriceAlertControl } from '../../components/market/PriceAlertControl'
@@ -517,6 +518,9 @@ export function MarketDetailPage() {
                 Order ticket
               </Button>
             </div>
+            {detail.indicative_book && (
+              <IndicativeBookPanel book={detail.indicative_book} />
+            )}
           </Panel>
         </div>
       </div>

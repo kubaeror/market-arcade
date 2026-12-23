@@ -329,6 +329,11 @@ When a `PriceBook` is applied, each resolved catalog SKU gets a compact
 - **Status:** `GET /api/market-data/status` reports `supply_tier_counts`
   (`tier_0`..`tier_5` plus `total` mapped SKUs), zeroed when no PriceBook was
   applied in the current world.
+- **Indicative depth:** persisted supply tiers also contribute the
+  `market_maker.supply_tier_spread_bps[tier]` spread penalty and tier baseline
+  level quantities to the display-only `indicative_book` on Market detail and
+  `/book` (unmapped SKUs fall back to catalog liquidity); no tier metadata is
+  mutated by indicative reads.
 
 ### Status endpoint
 

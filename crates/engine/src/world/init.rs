@@ -11,8 +11,8 @@ use domain::content::ContentBundle;
 use domain::content::config::{
     ArmoryConfig, BoomsConfig, BotsConfig, CraftingConfig, CreditConfig, DifficultyProfile,
     FeeTier, GameConfig, LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig,
-    PredictionsConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig, ValuationConfig,
-    VaultConfig, VenueFeesConfig,
+    MarketMakerConfig, PredictionsConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig,
+    ValuationConfig, VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -75,6 +75,9 @@ pub struct WorldRules {
     /// Valuation (reference/FVM/tape impact) parameters.
     #[serde(default)]
     pub valuation: ValuationConfig,
+    /// Display-only deterministic indicative Market Maker anchors.
+    #[serde(default)]
+    pub market_maker: MarketMakerConfig,
     /// Maximum units per single order.
     #[serde(default = "default_max_order_units")]
     pub max_order_units: u64,
@@ -362,6 +365,7 @@ pub fn initialize_new_world(
         seller_fee_tiers,
         market: config.market.clone(),
         valuation: config.valuation.clone(),
+        market_maker: config.market_maker.clone(),
         max_order_units: config.risk_caps.max_order_units.max(1),
         max_basket_legs: config.risk_caps.max_basket_legs.max(1),
         max_pending_orders: config.risk_caps.max_pending_orders.max(1),
