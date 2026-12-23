@@ -36,7 +36,7 @@ fn price_lines(
                     "unique instance line quantity must be 1".to_string(),
                 ));
             }
-            let Some(instance) = world.inventory.instances.get(instance_id) else {
+            let Some(instance) = world.vault_lookup_offer_instance(instance_id) else {
                 lines.push(CheckoutLineView {
                     index,
                     kind: "instance".to_string(),
@@ -63,7 +63,7 @@ fn price_lines(
                     instance.sku
                 )));
             }
-            let quote = instance_quote(world, instance, Some(profile_id))?;
+            let quote = instance_quote(world, &instance, Some(profile_id))?;
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
                 && !instance.is_locked(world.world_time_ms);

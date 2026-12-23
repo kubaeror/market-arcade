@@ -115,11 +115,7 @@ impl crate::world::World {
     #[must_use]
     pub fn vault_sku_quota_limit(&self, summary: &QuotaSummary, sku: &str) -> u64 {
         let base = summary.per_sku_limit_units;
-        let reopening = self
-            .vault
-            .skus
-            .get(sku)
-            .is_some_and(|state| state.intake_state == IntakeState::Reopening);
+        let reopening = self.vault_effective_sku_state(sku).intake_state == IntakeState::Reopening;
         if reopening {
             let factor =
                 i64::try_from(self.rules.vault.intake.states.reopen_quota_bps).unwrap_or(3_500);
@@ -218,11 +214,7 @@ impl crate::world::World {
     /// Buyback availability snapshot (without computing prices).
     #[must_use]
     pub fn vault_buyback_availability(&self, profile_id: &str, sku: &str) -> BuybackAvailability {
-        let state = self
-            .vault
-            .skus
-            .get(sku)
-            .map_or(IntakeState::Open, |state| state.intake_state);
+        let state = self.vault_effective_sku_state(sku).intake_state;
         let category = self
             .catalog
             .sku(sku)

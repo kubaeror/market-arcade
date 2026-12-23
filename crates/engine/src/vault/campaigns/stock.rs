@@ -16,6 +16,11 @@ impl World {
         let Some(meta) = self.catalog.sku(sku).cloned() else {
             return 0;
         };
+        if self.vault_virtual_stock_enabled() {
+            // Virtual supply already exposes deterministic baseline stock for
+            // every SKU; do not materialize per-campaign concrete restock.
+            return 0;
+        }
         let current = self.vault_stock_units(sku);
         let configured_target = if meta.stackable {
             self.rules.promos.campaign_restock_stackable_target.max(1)

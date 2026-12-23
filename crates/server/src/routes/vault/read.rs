@@ -11,7 +11,7 @@ use engine::inventory::ItemInstance;
 use engine::items::stickers::sticker_previews_for_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
-use engine::vault::{IntakeState, SkuVaultState, VaultListKey, sku_quote, vault_list_key};
+use engine::vault::{IntakeState, VaultListKey, sku_quote, vault_list_key};
 use engine::world::World;
 
 use crate::catalog_index::CatalogIndex;
@@ -272,11 +272,7 @@ pub async fn list_items(
             continue;
         }
         if let Some(intake_state) = &filters.intake_state {
-            let current = world
-                .vault
-                .skus
-                .get(&sku.id)
-                .map_or(IntakeState::Open, |state| state.intake_state);
+            let current = world.vault_effective_sku_state(&sku.id).intake_state;
             if current.as_str() != intake_state {
                 continue;
             }
@@ -346,13 +342,25 @@ pub async fn list_items(
         let total_pages = total.div_ceil(filters.per_page).max(1);
         let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
         for row in rows.iter().skip(start).take(filters.per_page) {
+            let virtual_preview;
+            let preview = if let Some(preview) = previews.get(row.sku.id.as_str()) {
+                Some(*preview)
+            } else if world.vault_virtual_stock_enabled() {
+                virtual_preview = world
+                    .vault_available_offer_instances(&row.sku.id)
+                    .into_iter()
+                    .next();
+                virtual_preview.as_ref()
+            } else {
+                None
+            };
             page_items.push(summary_for(
                 index,
                 &world,
                 row.sku,
                 viewer.as_deref(),
                 &books,
-                previews.get(row.sku.id.as_str()).copied(),
+                preview,
             )?);
         }
         (page_items, total, total_pages)
@@ -366,13 +374,25 @@ pub async fn list_items(
         });
         let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
         for sku in candidates.into_iter().skip(start).take(filters.per_page) {
+            let virtual_preview;
+            let preview = if let Some(preview) = previews.get(sku.id.as_str()) {
+                Some(*preview)
+            } else if world.vault_virtual_stock_enabled() {
+                virtual_preview = world
+                    .vault_available_offer_instances(&sku.id)
+                    .into_iter()
+                    .next();
+                virtual_preview.as_ref()
+            } else {
+                None
+            };
             page_items.push(summary_for(
                 index,
                 &world,
                 sku,
                 viewer.as_deref(),
                 &books,
-                previews.get(sku.id.as_str()).copied(),
+                preview,
             )?);
         }
         (page_items, total, total_pages)
@@ -423,8 +443,8 @@ pub async fn item_detail(
         return Ok(response);
     }
     state.record_read_model_build();
-    let previews = preview_instances_by_sku(&world);
-    let preview_instance = previews.get(sku.id.as_str()).copied();
+    let available_instances = world.vault_available_offer_instances(&sku.id);
+    let preview_instance = available_instances.first();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let item = summary_for(
         index,
@@ -460,13 +480,7 @@ pub async fn item_detail(
     }
     variants.sort_by(|a, b| a.sku.cmp(&b.sku));
     let mut instances = Vec::new();
-    for instance in world.inventory.instances.values() {
-        if instance.sku != sku.id || instance.owner_id != engine::vault::HOUSE_RETAIL_ACTOR {
-            continue;
-        }
-        if instance.is_locked(world.world_time_ms) || instance.is_escrowed() {
-            continue;
-        }
+    for instance in &available_instances {
         let iq = engine::vault::instance_quote(&world, instance, viewer.as_deref())
             .map_err(ApiError::from)?;
         instances.push(VaultInstanceSummary {
@@ -580,12 +594,11 @@ pub async fn intake(
     let total = matching.len();
     let total_pages = total.div_ceil(per_page).max(1);
     let start = page.saturating_sub(1).saturating_mul(per_page);
-    let default_state = SkuVaultState::default();
     let mut items = Vec::with_capacity(total.saturating_sub(start).min(per_page));
     for sku in matching.into_iter().skip(start).take(per_page) {
         let stock = world.vault_stock_units(&sku.id);
-        let sku_state = world.vault.skus.get(&sku.id).unwrap_or(&default_state);
-        let days = world.vault_days_of_supply_ref(&sku.id, sku_state);
+        let sku_state = world.vault_effective_sku_state(&sku.id);
+        let days = world.vault_days_of_supply_ref(&sku.id, &sku_state);
         let category_state = status_map
             .get(&sku.category)
             .map_or(IntakeState::Open, |status| status.state);

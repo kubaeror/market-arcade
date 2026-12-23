@@ -51,6 +51,29 @@ pub fn seed_initial_vault(
     if world.vault.house.retail.cash_cents == 0 {
         world.vault.house.retail.cash_cents = target / 10;
     }
+    if world.vault_virtual_stock_enabled() {
+        // Large/full catalog mode: derive deterministic supply lazily on
+        // demand instead of materializing per-SKU concrete house stock and
+        // huge `vault.skus` / `vault.stock_units` maps.
+        world.vault.skus.clear();
+        world.vault.stock_units.clear();
+        world.ensure_vault_meta_initialized();
+        crate::exchange::seed::ensure_trade_desk_assortment(world)?;
+        let categories: std::collections::BTreeSet<String> = world
+            .catalog
+            .skus
+            .values()
+            .map(|meta| meta.category.clone())
+            .collect();
+        let mut category_states = std::collections::BTreeMap::new();
+        for category in categories {
+            let state = world.vault_category_state(&category);
+            category_states.insert(category, state);
+        }
+        world.vault.category_states = category_states;
+        world.vault.seeded = true;
+        return Ok(());
+    }
     let initial = world.rules.vault.intake.initial.clone();
     let unique_range = (
         initial

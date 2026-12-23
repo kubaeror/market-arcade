@@ -10,6 +10,11 @@ use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use domain::enums::{LockKind, Venue, Wallet};
 
+struct StackPlan {
+    takes: Vec<crate::inventory::StackTake>,
+    virtual_qty: u64,
+}
+
 impl crate::world::World {
     /// Executes a checkout atomically: validates current stock/prices/promos/
     /// balance, rejects structured conflicts unless `accept_changed` is true,
@@ -58,7 +63,25 @@ impl crate::world::World {
         let mut stack_plans = std::collections::BTreeMap::new();
         for line in &preview.lines {
             if line.kind == "stack" {
-                let plan = self.plan_sell(HOUSE_RETAIL_ACTOR, &line.sku, true, line.qty, None)?;
+                let plan = if self.vault_virtual_stock_enabled() {
+                    let (takes, virtual_qty) = self.vault_stack_supply_plan(&line.sku, line.qty)?;
+                    StackPlan { takes, virtual_qty }
+                } else {
+                    let takes = match self.plan_sell(
+                        HOUSE_RETAIL_ACTOR,
+                        &line.sku,
+                        true,
+                        line.qty,
+                        None,
+                    )? {
+                        crate::inventory::SellPlan::Stacks(takes) => takes,
+                        crate::inventory::SellPlan::Instances(_) => Vec::new(),
+                    };
+                    StackPlan {
+                        takes,
+                        virtual_qty: 0,
+                    }
+                };
                 stack_plans.insert(line.index, plan);
             }
         }
@@ -92,51 +115,80 @@ impl crate::world::World {
                     .instance_id
                     .clone()
                     .ok_or_else(|| WorldError::InvalidQty("missing instance id".to_string()))?;
-                let house_basis = {
-                    let instance = self.inventory.instances.get(&instance_id).ok_or_else(|| {
-                        WorldError::InstanceNotFound {
-                            instance_id: instance_id.clone(),
-                        }
-                    })?;
-                    if instance.owner_id != HOUSE_RETAIL_ACTOR {
-                        return Err(WorldError::VaultOutOfStock {
-                            sku: sku.clone(),
-                            requested: 1,
-                            available: 0,
-                        });
-                    }
-                    instance.cost_basis_cents
+                let virtual_offer = if self.inventory.instances.contains_key(&instance_id) {
+                    None
+                } else {
+                    Some(
+                        self.vault_lookup_offer_instance(&instance_id)
+                            .ok_or_else(|| WorldError::InstanceNotFound {
+                                instance_id: instance_id.clone(),
+                            })?,
+                    )
                 };
-                let old_owner = self
-                    .inventory
-                    .instances
-                    .get(&instance_id)
-                    .map(|instance| instance.owner_id.clone());
-                if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-                    instance.owner_id = profile_id.to_string();
-                    instance.escrow_order_id = None;
-                    instance.acquired_at_ms = self.world_time_ms;
-                    instance.unlock_at_ms = Some(lock_until_ms);
-                    instance.lock_kind = Some(LockKind::Purchase);
-                    instance.cost_basis_cents = line.unit_price_cents;
-                    instance.preserve_origin_before_transfer();
-                    instance.source = "vault".to_string();
-                    instance.locker_id = None;
-                    instance.promo_purchase = line.promo_id.is_some();
-                }
-                if let Some(old_owner) = old_owner {
-                    self.inventory
-                        .on_instance_owner_changed(&instance_id, &old_owner);
-                }
+                let (purchased_id, house_basis) = if let Some(offer) = virtual_offer {
+                    let slot = crate::vault::virtual_stock::parse_virtual_instance_id(&instance_id)
+                        .map(|(_, slot)| slot)
+                        .ok_or_else(|| WorldError::InstanceNotFound {
+                            instance_id: instance_id.clone(),
+                        })?;
+                    let new_id = self.mint_virtual_purchase_instance(
+                        profile_id,
+                        &offer,
+                        line.unit_price_cents,
+                        lock_until_ms,
+                        line.promo_id.is_some(),
+                    )?;
+                    self.vault_sell_virtual_slot(&sku, slot);
+                    (new_id, offer.cost_basis_cents)
+                } else {
+                    let house_basis = {
+                        let instance =
+                            self.inventory.instances.get(&instance_id).ok_or_else(|| {
+                                WorldError::InstanceNotFound {
+                                    instance_id: instance_id.clone(),
+                                }
+                            })?;
+                        if instance.owner_id != HOUSE_RETAIL_ACTOR {
+                            return Err(WorldError::VaultOutOfStock {
+                                sku: sku.clone(),
+                                requested: 1,
+                                available: 0,
+                            });
+                        }
+                        instance.cost_basis_cents
+                    };
+                    let old_owner = self
+                        .inventory
+                        .instances
+                        .get(&instance_id)
+                        .map(|instance| instance.owner_id.clone());
+                    if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
+                        instance.owner_id = profile_id.to_string();
+                        instance.escrow_order_id = None;
+                        instance.acquired_at_ms = self.world_time_ms;
+                        instance.unlock_at_ms = Some(lock_until_ms);
+                        instance.lock_kind = Some(LockKind::Purchase);
+                        instance.cost_basis_cents = line.unit_price_cents;
+                        instance.preserve_origin_before_transfer();
+                        instance.source = "vault".to_string();
+                        instance.locker_id = None;
+                        instance.promo_purchase = line.promo_id.is_some();
+                    }
+                    if let Some(old_owner) = old_owner {
+                        self.inventory
+                            .on_instance_owner_changed(&instance_id, &old_owner);
+                    }
+                    self.vault_adjust_stock(&sku, -1);
+                    (instance_id, house_basis)
+                };
                 let _ = self.record_public_trade_pedigree(
-                    &instance_id,
+                    &purchased_id,
                     Venue::VaultRetail,
                     line.unit_price_cents,
                     profile_id,
                     HOUSE_RETAIL_ACTOR,
                 );
-                self.auto_file_instance(profile_id, &instance_id);
-                self.vault_adjust_stock(&sku, -1);
+                self.auto_file_instance(profile_id, &purchased_id);
                 if let Some(promo_id) = &line.promo_id {
                     self.consume_vault_promo(promo_id, 1);
                 }
@@ -153,12 +205,12 @@ impl crate::world::World {
                     0,
                     now_ms,
                 )?;
-                self.house_record_sale(line.unit_price_cents, house_basis, qty);
+                self.house_record_sale(line.unit_price_cents, house_basis.max(1), qty);
                 self.emit_mib(MibSignal::SupplyChange {
                     sku: sku.clone(),
                     delta_qty: -i64::try_from(qty).unwrap_or(i64::MAX),
                     source: "vault_retail".to_string(),
-                    related_id: Some(instance_id.clone()),
+                    related_id: Some(purchased_id.clone()),
                 });
                 self.record_vault_sale_sample(&sku, qty);
                 self.record_vault_price_history(
@@ -168,7 +220,7 @@ impl crate::world::World {
                     line.promo_id.clone(),
                 );
                 progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
-                purchased_instances.push(instance_id);
+                purchased_instances.push(purchased_id);
             } else {
                 let plan = stack_plans.remove(&line.index).ok_or_else(|| {
                     WorldError::InsufficientItems {
@@ -177,20 +229,33 @@ impl crate::world::World {
                         available: 0,
                     }
                 })?;
-                let takes = match &plan {
-                    crate::inventory::SellPlan::Stacks(takes) => takes.clone(),
-                    crate::inventory::SellPlan::Instances(_) => Vec::new(),
-                };
+                let takes = plan.takes;
+                let seed_price = self
+                    .catalog
+                    .sku(&sku)
+                    .map_or(1, |meta| meta.seed_price_cents.max(1));
                 let house_basis: i64 = takes
                     .iter()
                     .map(|take| take.cost_basis_cents)
-                    .fold(0i64, i64::saturating_add);
+                    .fold(0i64, i64::saturating_add)
+                    .saturating_add(
+                        i64::try_from(plan.virtual_qty)
+                            .unwrap_or(i64::MAX)
+                            .saturating_mul(seed_price),
+                    );
                 let stack_origin = takes
                     .first()
                     .and_then(|take| self.inventory.stacks.get(&take.stack_id))
-                    .map_or_else(String::new, |stack| {
-                        stack.effective_origin_source().to_string()
-                    });
+                    .map_or_else(
+                        || {
+                            if plan.virtual_qty > 0 {
+                                "vault_initial".to_string()
+                            } else {
+                                String::new()
+                            }
+                        },
+                        |stack| stack.effective_origin_source().to_string(),
+                    );
                 self.apply_stack_plan(HOUSE_RETAIL_ACTOR, &sku, &takes)?;
                 let origin = if stack_origin.is_empty() {
                     "vault"

@@ -14,6 +14,7 @@ pub mod seed;
 pub mod state;
 pub mod tick;
 pub mod unique;
+pub mod virtual_stock;
 
 pub use buyback::{
     BuybackLineQuote, BuybackLineRequest, BuybackPreview, BuybackRequest, BuybackResult,
@@ -40,4 +41,8 @@ pub use state::{
     CheckoutChange, HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR, HouseState,
     IntakeState, Promo, PromoCampaign, PromoOverhang, QuotaUsage, SkuVaultState, TreasuryAccount,
     VaultPricePoint, VaultState,
+};
+pub use virtual_stock::{
+    VIRTUAL_INSTANCE_PREFIX, VIRTUAL_STOCK_SKU_THRESHOLD, parse_virtual_instance_id,
+    virtual_base_stock, virtual_instance_id, virtual_offer_pool,
 };

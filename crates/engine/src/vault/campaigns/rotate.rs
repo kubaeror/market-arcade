@@ -52,19 +52,13 @@ impl World {
             let Some(collection) = active_campaign_ids.get(campaign_id).cloned() else {
                 continue;
             };
-            let last = self
-                .vault
-                .skus
-                .get(&promo.sku)
-                .and_then(|state| state.last_promo_at_ms);
+            let last = self.vault_effective_sku_state(&promo.sku).last_promo_at_ms;
             if last.is_none_or(|last| last < promo.start_at_ms) {
                 activated.push((promo.clone(), collection));
             }
         }
         for (promo, collection) in activated {
-            if let Some(state) = self.vault.skus.get_mut(&promo.sku) {
-                state.last_promo_at_ms = Some(now_ms);
-            }
+            self.vault_ensure_sku_state(&promo.sku).last_promo_at_ms = Some(now_ms);
             if !self.seed_only
                 && let Some(campaign_id) = promo.campaign_id.clone()
                 && let Some(campaign) = self

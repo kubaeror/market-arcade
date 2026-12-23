@@ -100,6 +100,10 @@ pub struct SkuVaultState {
     /// Bounded price history (oldest first).
     #[serde(default)]
     pub price_history: Vec<VaultPricePoint>,
+    /// Sold virtual unique offer slots (sparse; only touched SKUs in
+    /// large-catalog virtual mode).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub virtual_sold_slots: Vec<u8>,
 }
 
 const fn default_target_micro() -> i64 {
@@ -124,6 +128,7 @@ impl Default for SkuVaultState {
             last_sale_cents: None,
             last_promo_at_ms: None,
             price_history: Vec::new(),
+            virtual_sold_slots: Vec::new(),
         }
     }
 }

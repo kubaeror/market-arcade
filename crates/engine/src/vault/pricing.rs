@@ -200,8 +200,8 @@ pub fn sku_normal_sale_from_reference(
         .sku(sku)
         .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
     let difficulty = difficulty_for(world, owner_id);
-    let default_state = SkuVaultState::default();
-    let state = world.vault.skus.get(sku).unwrap_or(&default_state);
+    let state = world.vault_effective_sku_state(sku);
+    let state = &state;
     let stock = world.vault_stock_units(sku);
     let (sale_bps, _pressure) = sku_sale_bps(world, sku, state, stock, difficulty, None);
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
@@ -275,8 +275,8 @@ fn quote_sku_core(
         .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
     let reference = world.market_reference_price(sku)?.max(1);
     let difficulty = difficulty_for(world, owner_id);
-    let default_state = SkuVaultState::default();
-    let state = world.vault.skus.get(sku).unwrap_or(&default_state);
+    let state = world.vault_effective_sku_state(sku);
+    let state = &state;
     let soft_cap = world.vault_soft_cap_units(sku);
     let hard_cap = world.vault_hard_cap_units(sku);
     let category_state = world
@@ -432,12 +432,8 @@ pub fn instance_quote(
     let reference = world.market_reference_price(&instance.sku)?.max(1);
     let promo = world.vault_active_promo(&instance.sku);
     let difficulty = difficulty_for(world, owner_id);
-    let default_state = SkuVaultState::default();
-    let state = world
-        .vault
-        .skus
-        .get(&instance.sku)
-        .unwrap_or(&default_state);
+    let state = world.vault_effective_sku_state(&instance.sku);
+    let state = &state;
     let stock = world.vault_stock_units(&instance.sku);
     let (sale_bps, _) = sku_sale_bps(
         world,

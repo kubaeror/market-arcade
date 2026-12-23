@@ -46,7 +46,9 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| !meta.stackable && meta.wear.is_some())
+            .filter(|(_, meta)| {
+                !meta.stackable && (world.vault_virtual_stock_enabled() || meta.wear.is_some())
+            })
             .map(|(id, meta)| {
                 (
                     id.clone(),

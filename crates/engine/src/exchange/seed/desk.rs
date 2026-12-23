@@ -13,6 +13,9 @@ use super::data::{
 };
 use super::util::{CandidateUnique, PlannedUnique, fnv1a};
 
+/// Bounded Trade Desk stackable shelf in large-catalog virtual mode.
+const VIRTUAL_TRADE_DESK_STACK_LIMIT: usize = 256;
+
 fn trade_desk_stackables(world: &crate::world::World) -> Vec<(String, String, i64)> {
     let mut stackables: Vec<(String, String, i64)> = world
         .catalog
@@ -43,7 +46,22 @@ fn seed_missing_trade_desk_stacks(
         .filter(|stack| stack.owner_id == actor && stack.qty > 0)
         .map(|stack| stack.sku.clone())
         .collect();
-    for (sku, _, seed_price) in stackables {
+    // In large-catalog virtual mode keep the Trade Desk stackable shelf
+    // bounded instead of minting every stackable SKU (Vault supply itself is
+    // virtual); curated worlds keep the full shelf unchanged.
+    let bounded: Vec<(String, String, i64)> = if world.vault_virtual_stock_enabled()
+        && stackables.len() > VIRTUAL_TRADE_DESK_STACK_LIMIT
+    {
+        (0..VIRTUAL_TRADE_DESK_STACK_LIMIT)
+            .filter_map(|index| {
+                let pick = index.saturating_mul(stackables.len()) / VIRTUAL_TRADE_DESK_STACK_LIMIT;
+                stackables.get(pick).cloned()
+            })
+            .collect()
+    } else {
+        stackables.to_vec()
+    };
+    for (sku, _, seed_price) in &bounded {
         if existing_stack_skus.contains(sku) {
             continue;
         }
@@ -111,7 +129,11 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| !meta.stackable && meta.category == category && meta.wear.is_some())
+            .filter(|(_, meta)| {
+                !meta.stackable
+                    && meta.category == category
+                    && (world.vault_virtual_stock_enabled() || meta.wear.is_some())
+            })
             .map(|(id, meta)| {
                 (
                     id.clone(),

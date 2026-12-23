@@ -261,8 +261,8 @@ impl World {
             let promo_serial = self.vault.next_promo_serial;
             let promo_id = format!("promo_{promo_serial:08}");
             self.vault.next_promo_serial = promo_serial.saturating_add(1);
-            if active_now && let Some(state) = self.vault.skus.get_mut(sku) {
-                state.last_promo_at_ms = Some(now_ms);
+            if active_now {
+                self.vault_ensure_sku_state(sku).last_promo_at_ms = Some(now_ms);
             }
             promos.push(Promo {
                 id: promo_id,
