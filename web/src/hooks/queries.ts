@@ -4,6 +4,7 @@ import { isApiError } from '../api/client'
 import {
   contactsApi,
   marketApi,
+  marketDataApi,
   portfolioApi,
   worldApi,
   type MarketItemsQuery,
@@ -218,6 +219,16 @@ export function useMarketFacets(enabled = true) {
     queryFn: marketApi.facets,
     enabled,
     staleTime: QUERY_STALE_MS.catalog,
+  })
+}
+
+/** Public PriceBook/reference-data runtime status (loaded/applied metadata). */
+export function useMarketDataStatus() {
+  return useQuery({
+    queryKey: queryKeys.marketData.status,
+    queryFn: marketDataApi.status,
+    staleTime: QUERY_STALE_MS.reference,
+    refetchInterval: 60_000,
   })
 }
 

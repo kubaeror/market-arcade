@@ -2,7 +2,12 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
-import type { BootstrapResponse, ProfilesResponse, WorldStatusResponse } from './api/types'
+import type {
+  BootstrapResponse,
+  MarketDataStatusResponse,
+  ProfilesResponse,
+  WorldStatusResponse,
+} from './api/types'
 
 const bootstrap: BootstrapResponse = {
   catalog_version: '1.0.0',
@@ -207,6 +212,67 @@ const marketItem = {
   demand: { label: 'steady', score_bps: 10000 },
 }
 
+const marketDataStatusFixture: MarketDataStatusResponse = {
+  revision: 3,
+  world_time_ms: 1_766_210_000_000,
+  server_time_ms: 1_766_210_000_000,
+  available: true,
+  filename: 'pricebook.json',
+  loaded_version: '1.0.0',
+  loaded_sha256: 'a'.repeat(64),
+  source: {
+    name: 'Skinport public API',
+    base_url: 'https://api.skinport.com/v1',
+    attribution: 'Data from Skinport public API.',
+    caveats: 'Not affiliated with Skinport or Valve.',
+  },
+  fetched_at: '2026-12-22T00:00:00Z',
+  applied_version: '1.0.0',
+  applied_sha256: 'a'.repeat(64),
+  applied_fetched_at: '2026-12-22T00:00:00Z',
+  applied_schema_version: 1,
+  up_to_date: true,
+  coverage: {
+    total_entries: 4,
+    live_listing: 2,
+    suggested_only: 1,
+    unavailable: 1,
+    illiquid_entries: 2,
+    with_history: 0,
+    with_24h_history: 0,
+    with_7d_history: 0,
+    with_30d_history: 0,
+    with_90d_history: 0,
+  },
+  entry_counts: {
+    total: 4,
+    live_listing: 2,
+    suggested_only: 1,
+    unavailable: 1,
+    illiquid: 2,
+    with_history: 0,
+    catalog_skus: 4108,
+    mapped_skus: 4064,
+    resolved_entries: 4,
+    applied_live: 2,
+  },
+  fallback_counts: {
+    missing_market_hash_name: 44,
+    missing_entry: 4060,
+    suggested_only: 1,
+    unavailable: 1,
+    invalid_reference: 0,
+    total: 4106,
+  },
+  confidence_counts: {
+    pricebook_live_median: 2,
+    catalog_heuristic_fallback: 4106,
+  },
+  age_seconds: 3600,
+  stale: false,
+  stale_after_seconds: 604800,
+}
+
 const calendarFixture = {
   revision: 3,
   world_time_ms: 1_766_210_000_000,
@@ -294,6 +360,7 @@ describe('VAULT730 app smoke', () => {
           return jsonResponse({ ...bootstrap, active_session: activeSession })
         }
         if (url.startsWith('/api/world/status')) return jsonResponse(activeStatus)
+        if (url.startsWith('/api/market-data/status')) return jsonResponse(marketDataStatusFixture)
         if (url.startsWith('/api/me')) return jsonResponse(meFixture)
         if (url.startsWith('/api/market/items')) {
           return jsonResponse({
@@ -325,6 +392,7 @@ describe('VAULT730 app smoke', () => {
     expect(
       await screen.findByRole('heading', { name: 'Best prices. Instant delivery' }),
     ).toBeInTheDocument()
+    expect(await screen.findByText('PriceBook applied · up to date')).toBeInTheDocument()
     expect(await screen.findByText('For you')).toBeInTheDocument()
     expect((await screen.findAllByText('Sticker | Banana')).length).toBeGreaterThan(0)
     expect(screen.getByText('My orders')).toBeInTheDocument()
@@ -356,6 +424,7 @@ describe('VAULT730 app smoke', () => {
           return jsonResponse({ ...bootstrap, active_session: activeSession })
         }
         if (url.startsWith('/api/world/status')) return jsonResponse(activeStatus)
+        if (url.startsWith('/api/market-data/status')) return jsonResponse(marketDataStatusFixture)
         if (url.startsWith('/api/me/notifications/7/read')) {
           read = true
           return jsonResponse({ revision: 4, world_time_ms: 1_766_210_000_000, marked_read: 1, unread_count: 0 })
@@ -451,6 +520,7 @@ describe('VAULT730 app smoke', () => {
           return jsonResponse({ ...bootstrap, active_session: activeSession })
         }
         if (url.startsWith('/api/world/status')) return jsonResponse(activeStatus)
+        if (url.startsWith('/api/market-data/status')) return jsonResponse(marketDataStatusFixture)
         if (url.startsWith('/api/me/notifications/7/read') && init?.method === 'POST') {
           return jsonResponse({ error: { code: 'server_error', message: 'offline' } }, 500)
         }

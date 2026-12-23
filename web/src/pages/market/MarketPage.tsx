@@ -27,6 +27,7 @@ import { MarketPulseBar } from '../../components/market/MarketPulseBar'
 import { FilterPanel } from '../../components/market/FilterPanel'
 import { MarketCard, MarketListRow } from '../../components/market/MarketCard'
 import { MarketToolbar } from '../../components/market/MarketToolbar'
+import { PriceBookStatus } from '../../components/market/PriceBookStatus'
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { useMyOrders } from '../../hooks/queries'
 
@@ -156,6 +157,7 @@ export function MarketPage() {
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
       <MarketHero total={total > 0 ? total : undefined} />
       <MarketPulseBar compact />
+      <PriceBookStatus />
 
       <div className="flex items-start gap-4">
         <aside className="hidden w-[250px] shrink-0 lg:block" aria-label="Market filters">

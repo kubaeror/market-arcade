@@ -292,6 +292,77 @@ export interface MarketFacetsResponse {
   catalog_version: string
 }
 
+export interface PriceBookSourceMetadata {
+  name: string
+  base_url: string
+  attribution: string
+  caveats: string
+}
+
+export interface PriceBookCoverage {
+  total_entries: number
+  live_listing: number
+  suggested_only: number
+  unavailable: number
+  illiquid_entries: number
+  with_history: number
+  with_24h_history: number
+  with_7d_history: number
+  with_30d_history: number
+  with_90d_history: number
+}
+
+export interface PriceBookEntryCounts {
+  total: number
+  live_listing: number
+  suggested_only: number
+  unavailable: number
+  illiquid: number
+  with_history: number
+  catalog_skus: number
+  mapped_skus: number
+  resolved_entries: number
+  applied_live: number
+}
+
+export interface PriceBookFallbackCounts {
+  missing_market_hash_name: number
+  missing_entry: number
+  suggested_only: number
+  unavailable: number
+  invalid_reference: number
+  total: number
+}
+
+export interface PriceBookConfidenceCounts {
+  pricebook_live_median: number
+  catalog_heuristic_fallback: number
+}
+
+export interface MarketDataStatusResponse {
+  revision: number
+  world_time_ms: number
+  server_time_ms: number
+  available: boolean
+  filename: string
+  loaded_version: string | null
+  loaded_sha256: string | null
+  source: PriceBookSourceMetadata | null
+  fetched_at: string | null
+  applied_version: string | null
+  applied_sha256: string | null
+  applied_fetched_at: string | null
+  applied_schema_version: number | null
+  up_to_date: boolean
+  coverage: PriceBookCoverage | null
+  entry_counts: PriceBookEntryCounts
+  fallback_counts: PriceBookFallbackCounts
+  confidence_counts: PriceBookConfidenceCounts
+  age_seconds: number | null
+  stale: boolean
+  stale_after_seconds: number
+}
+
 export interface MarketMover {
   sku: string
   name: string
