@@ -258,14 +258,15 @@ export interface AlertState {
 }
 
 /** Extracts matching SKU lists from server screen summaries, skipping entries
- * whose `skus` field is absent (disabled screens or placeholder responses) so
- * they cannot overwrite persisted seen state. */
-export function screenMatchesFromResults<T extends { id: string; skus?: string[] }>(
-  results: readonly T[],
-): Record<string, string[]> {
+ * whose `skus` field is absent (disabled screens or placeholder responses) or
+ * truncated (`skus_truncated: true`) so partial lists cannot overwrite
+ * persisted seen state or emit false new-match alerts. */
+export function screenMatchesFromResults<
+  T extends { id: string; skus?: string[]; skus_truncated?: boolean },
+>(results: readonly T[]): Record<string, string[]> {
   const matches: Record<string, string[]> = {}
   for (const result of results) {
-    if (result.skus !== undefined) {
+    if (result.skus !== undefined && result.skus_truncated !== true) {
       matches[result.id] = result.skus
     }
   }

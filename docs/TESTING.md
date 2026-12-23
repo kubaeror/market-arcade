@@ -77,12 +77,12 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-23 (424 tests / 91 files):
+Measured baseline on 2026-12-23 (425 tests / 91 files):
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
 | Statements | 47.60% (6,972 / 14,644) | 38% |
-| Branches | 40.31% (7,227 / 17,928) | 30% |
+| Branches | 40.31% (7,229 / 17,930) | 30% |
 | Functions | 39.11% (1,891 / 4,835) | 30% |
 | Lines | 48.31% (6,636 / 13,735) | 38% |
 
@@ -114,10 +114,10 @@ Baseline and budgets on 2026-12-23 (Node 26, Vite production build):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (171 chunks) | 2,081,214 B | 2,100,000 B | 636,633 B | 650,000 B |
+| Total JS (171 chunks) | 2,081,237 B | 2,100,000 B | 636,531 B | 650,000 B |
 | Total CSS (1 file) | 153,934 B | 165,000 B | 20,720 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 451,960 B | 600,000 B | 139,730 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 451,960 B | 600,000 B | 139,730 B | 175,000 B |
+| Largest JS chunk (`assets/index-*.js`) | 451,960 B | 600,000 B | 139,729 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 451,960 B | 600,000 B | 139,729 B | 175,000 B |
 | Entry CSS (`assets/index-*.css`) | 153,934 B | 165,000 B | 20,720 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting

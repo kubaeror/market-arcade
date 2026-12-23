@@ -486,6 +486,48 @@ describe('screener helpers', () => {
     ])
   })
 
+  it('ignores truncated screen summaries so seen state is preserved and no false alerts fire', () => {
+    const screens: SavedScreen[] = [
+      {
+        id: 's1',
+        name: 'Broad screen',
+        config: {
+          logic: 'and',
+          columns: [...DEFAULT_SCREENER_COLUMNS],
+          conditions: [],
+        },
+        alertEnabled: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]
+    const previousSeen = { seenByScreen: { s1: ['sku_a', 'sku_b'] } }
+    for (const truncated of [
+      { id: 's1', total: 6000, skus: ['sku_a', 'sku_c'], skus_truncated: true },
+      { id: 's1', total: 6000, skus: [], skus_truncated: true },
+    ]) {
+      const matches = screenMatchesFromResults([truncated])
+      expect(matches).toEqual({})
+      const result = computeScreenAlertsFromMatches(matches, screens, previousSeen)
+      expect(result.alerts).toEqual([])
+      expect(result.nextState.seenByScreen.s1).toEqual(['sku_a', 'sku_b'])
+    }
+
+    const completeMatches = screenMatchesFromResults([
+      { id: 's1', total: 3, skus: ['sku_a', 'sku_b', 'sku_d'] },
+    ])
+    expect(completeMatches).toEqual({ s1: ['sku_a', 'sku_b', 'sku_d'] })
+    const complete = computeScreenAlertsFromMatches(
+      completeMatches,
+      screens,
+      previousSeen,
+    )
+    expect(complete.alerts).toEqual([
+      { screenId: 's1', screenName: 'Broad screen', newSkus: ['sku_d'] },
+    ])
+    expect(complete.nextState.seenByScreen.s1).toEqual(['sku_a', 'sku_b', 'sku_d'])
+  })
+
   it('detects alerts from server matched-sku summaries and preserves missing screens', () => {
     const screens: SavedScreen[] = [
       {
