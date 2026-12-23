@@ -10,6 +10,25 @@ use super::state::ClearanceCandidate;
 const MAX_VIRTUAL_CLEARANCE_CANDIDATES: usize = 512;
 
 impl crate::world::World {
+    /// Whether a SKU's minimum clearance promo cooldown has elapsed.
+    pub(crate) fn vault_promo_cooldown_elapsed(
+        &self,
+        last_promo_at_ms: Option<i64>,
+        now: i64,
+    ) -> bool {
+        let min_duration = i64::try_from(
+            self.rules
+                .promos
+                .duration_range_ms
+                .first()
+                .copied()
+                .unwrap_or(3_600_000),
+        )
+        .unwrap_or(3_600_000)
+        .max(1);
+        last_promo_at_ms.is_none_or(|last| now.saturating_sub(last) >= min_duration)
+    }
+
     /// Lists deterministic clearance promo candidates ordered by SKU id.
     #[must_use]
     #[allow(clippy::too_many_lines)]
@@ -40,6 +59,9 @@ impl crate::world::World {
                     continue;
                 }
                 let state = self.vault_effective_sku_state(sku);
+                if !self.vault_promo_cooldown_elapsed(state.last_promo_at_ms, now) {
+                    continue;
+                }
                 let target_micro = state.target_units_micro.max(1_000_000);
                 let soft =
                     u64::try_from((mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1))

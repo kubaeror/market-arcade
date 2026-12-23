@@ -147,9 +147,11 @@ impl crate::world::World {
         let candidate = candidates
             .iter()
             .filter(|candidate| {
-                self.vault_effective_sku_state(&candidate.sku)
-                    .last_promo_at_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= min_duration)
+                self.vault_promo_cooldown_elapsed(
+                    self.vault_effective_sku_state(&candidate.sku)
+                        .last_promo_at_ms,
+                    now,
+                )
             })
             .max_by(|a, b| {
                 let wa = self.vault_promo_regime_weight_bps(a, &sim_regime);
