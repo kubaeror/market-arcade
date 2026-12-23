@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use domain::catalog::Catalog;
 
 use crate::error::WorldError;
+use crate::vault::supply::SupplyTier;
 
 pub use crate::market::order_state::*;
 
@@ -168,6 +169,12 @@ pub struct MarketState {
     /// was applied; hydrated seeds overlay these values.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pricebook_references: BTreeMap<String, i64>,
+    /// Compact supply tiers derived from the last applied offline `PriceBook`
+    /// listing quantities (`0..=5`, akin to `pricebook_references`). Empty when
+    /// no pricebook was applied or no catalog SKU resolved; only used by
+    /// virtual/large-catalog stock (curated stock is unchanged).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub supply_tiers: BTreeMap<String, SupplyTier>,
     /// All orders (open plus bounded terminal history).
     #[serde(default)]
     pub orders: BTreeMap<String, Order>,
@@ -207,6 +214,7 @@ impl Default for MarketState {
             seeds: BTreeMap::new(),
             skus: BTreeMap::new(),
             pricebook_references: BTreeMap::new(),
+            supply_tiers: BTreeMap::new(),
             orders: BTreeMap::new(),
             ladders: BTreeMap::new(),
             icebergs: BTreeMap::new(),

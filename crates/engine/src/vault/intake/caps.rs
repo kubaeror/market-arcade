@@ -7,7 +7,10 @@ use domain::content::CategoryCapConfig;
 use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
-use crate::vault::virtual_stock::{derived_intake_state, virtual_base_stock};
+use crate::vault::virtual_stock::{
+    derived_intake_state_with_supply_tier, target_units_micro_for_supply_tier,
+    virtual_base_stock_with_tier,
+};
 
 /// Committed curated catalog SKU count used as the reference for scaling
 /// configured category caps in virtual/large-catalog mode.
@@ -317,11 +320,20 @@ fn compute_category_statuses_virtual<'a>(
         while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
             stock_iter.next();
         }
+        let supply_tier = market.supply_tiers.get(sku_str).copied();
         let stock = stock_iter
             .peek()
             .filter(|(k, _)| k.as_str() == sku_str)
             .map_or_else(
-                || virtual_base_stock(seed, &rules.vault, sku_str, meta.stackable),
+                || {
+                    virtual_base_stock_with_tier(
+                        seed,
+                        &rules.vault,
+                        sku_str,
+                        meta.stackable,
+                        supply_tier,
+                    )
+                },
                 |(_, qty)| **qty,
             );
         while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
@@ -348,8 +360,15 @@ fn compute_category_statuses_virtual<'a>(
             .peek()
             .filter(|(k, _)| k.as_str() == sku_str)
             .map(|(_, state)| state.intake_state);
-        let intake_state = stored_intake
-            .unwrap_or_else(|| derived_intake_state(&rules.vault, &meta.liquidity_tier, stock));
+        let intake_state = stored_intake.unwrap_or_else(|| {
+            derived_intake_state_with_supply_tier(
+                &rules.vault,
+                &meta.liquidity_tier,
+                meta.stackable,
+                supply_tier,
+                stock,
+            )
+        });
         let entry = if let Some(entry) = acc.get_mut(meta.category.as_str()) {
             entry
         } else {
@@ -391,11 +410,15 @@ fn compute_category_statuses_virtual<'a>(
         let Some((catalog_sku, meta)) = catalog.skus.get_key_value(sku) else {
             continue;
         };
-        let stock = vault
-            .stock_units
-            .get(sku)
-            .copied()
-            .unwrap_or_else(|| virtual_base_stock(seed, &rules.vault, sku, meta.stackable));
+        let stock = vault.stock_units.get(sku).copied().unwrap_or_else(|| {
+            virtual_base_stock_with_tier(
+                seed,
+                &rules.vault,
+                sku,
+                meta.stackable,
+                market.supply_tiers.get(sku).copied(),
+            )
+        });
         rows.push((catalog_sku.as_str(), meta.category.as_str(), stock));
     }
     let house_capital = vault
@@ -473,11 +496,12 @@ impl crate::world::World {
         if self.vault_virtual_stock_enabled()
             && let Some(meta) = self.catalog.sku(sku)
         {
-            return crate::vault::virtual_stock::virtual_base_stock(
+            return virtual_base_stock_with_tier(
                 self.seed,
                 &self.rules.vault,
                 sku,
                 meta.stackable,
+                self.vault_supply_tier(sku),
             );
         }
         0
@@ -518,9 +542,11 @@ impl crate::world::World {
         if let Some(state) = self.vault.skus.get(sku) {
             return state.target_units_micro.max(1_000_000);
         }
-        let base = self
-            .catalog
-            .sku(sku)
+        let meta = self.catalog.sku(sku);
+        if let (Some(meta), Some(tier)) = (meta, self.vault_supply_tier(sku)) {
+            return target_units_micro_for_supply_tier(tier, meta.stackable);
+        }
+        let base = meta
             .and_then(|meta| {
                 self.rules
                     .vault
@@ -643,11 +669,12 @@ impl crate::world::World {
                     .filter(|(k, _)| k.as_str() == sku_str)
                     .map_or_else(
                         || {
-                            virtual_base_stock(
+                            virtual_base_stock_with_tier(
                                 self.seed,
                                 &self.rules.vault,
                                 sku_str,
                                 meta.stackable,
+                                self.vault_supply_tier(sku_str),
                             )
                         },
                         |(_, value)| **value,

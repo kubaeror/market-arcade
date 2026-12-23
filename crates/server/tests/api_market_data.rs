@@ -78,6 +78,8 @@ async fn absent_pricebook_status_is_unavailable_and_pricing_unchanged() {
     assert!(response.json["coverage"].is_null());
     assert_eq!(response.json["entry_counts"]["total"], 0);
     assert_eq!(response.json["fallback_counts"]["total"], 0);
+    assert_eq!(response.json["supply_tier_counts"]["total"], 0);
+    assert_eq!(response.json["supply_tier_counts"]["tier_0"], 0);
     assert!(response.json["age_seconds"].is_null());
     assert_eq!(response.json["stale"], false);
     assert_eq!(
@@ -175,6 +177,13 @@ async fn loaded_pricebook_applies_live_median_reports_status_and_survives_restar
         response.json["confidence_counts"]["catalog_heuristic_fallback"],
         4_106
     );
+    assert_eq!(response.json["supply_tier_counts"]["tier_0"], 2);
+    assert_eq!(response.json["supply_tier_counts"]["tier_1"], 2);
+    assert_eq!(response.json["supply_tier_counts"]["tier_2"], 0);
+    assert_eq!(response.json["supply_tier_counts"]["tier_3"], 0);
+    assert_eq!(response.json["supply_tier_counts"]["tier_4"], 0);
+    assert_eq!(response.json["supply_tier_counts"]["tier_5"], 0);
+    assert_eq!(response.json["supply_tier_counts"]["total"], 4);
     let age = response.json["age_seconds"].as_i64().expect("age");
     assert!(age >= 0);
     assert_eq!(
@@ -192,6 +201,14 @@ async fn loaded_pricebook_applies_live_median_reports_status_and_survives_restar
     assert_eq!(
         stored.state["market"]["pricebook_references"][REDLINE],
         1_500
+    );
+    assert_eq!(
+        stored.state["market"]["supply_tiers"][REDLINE], 1,
+        "quantity 5 maps to tier 1"
+    );
+    assert_eq!(
+        stored.state["market"]["supply_tiers"][BANANA], 0,
+        "quantity 0 maps to tier 0"
     );
 
     // Restart with the same artifact is idempotent and does not bump revision.
@@ -459,12 +476,28 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         response.json["confidence_counts"]["catalog_heuristic_fallback"],
         14_393
     );
+    assert_eq!(response.json["supply_tier_counts"]["tier_0"], 7_640);
+    assert_eq!(response.json["supply_tier_counts"]["tier_1"], 7_957);
+    assert_eq!(response.json["supply_tier_counts"]["tier_2"], 6_862);
+    assert_eq!(response.json["supply_tier_counts"]["tier_3"], 5_485);
+    assert_eq!(response.json["supply_tier_counts"]["tier_4"], 2_225);
+    assert_eq!(response.json["supply_tier_counts"]["tier_5"], 1_424);
+    assert_eq!(response.json["supply_tier_counts"]["total"], 31_593);
 
     {
         let world = state.world.lock().await;
         assert!(world.vault_virtual_stock_enabled());
         assert!(world.vault.skus.len() < 128);
         assert!(world.vault.stock_units.len() < 128);
+        assert_eq!(world.market.supply_tiers.len(), 31_593);
+        assert_eq!(
+            world
+                .applied_pricebook
+                .as_ref()
+                .expect("applied")
+                .supply_tier_counts,
+            [7_640, 7_957, 6_862, 5_485, 2_225, 1_424]
+        );
         let statuses = world.vault_all_category_statuses();
         assert!(
             statuses.values().all(|s| !s.at_cap),
@@ -506,6 +539,17 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         .expect("stored full snapshot");
     let encoded = serde_json::to_vec(&stored.state).expect("encode stored snapshot");
     assert!(
+        stored.state["market"]["supply_tiers"].is_object(),
+        "supply tier metadata persisted"
+    );
+    eprintln!(
+        "full production PriceBook snapshot_bytes={} supply_tiers={}",
+        encoded.len(),
+        stored.state["market"]["supply_tiers"]
+            .as_object()
+            .map_or(0, serde_json::Map::len)
+    );
+    assert!(
         encoded.len() < 32 * 1024 * 1024,
         "full snapshot must stay below 32 MB, got {}",
         encoded.len()
@@ -532,6 +576,7 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         );
         assert!(world.vault_virtual_stock_enabled());
         assert!(world.vault.skus.len() < 128);
+        assert_eq!(world.market.supply_tiers.len(), 31_593);
         assert!(
             world
                 .vault_all_category_statuses()

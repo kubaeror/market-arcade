@@ -1760,11 +1760,14 @@ Public status for the optional offline PriceBook artifact
 `DATA_DIR/pricebook.json`. The server loads and validates the file once at
 bootstrap (a missing file is valid; a present malformed/invalid file fails
 bootstrap closed), applies it to the world at boot/reset, and persists the
-applied version/hash in the world snapshot. The endpoint performs no file
-reads and never reloads/hot-swaps the artifact at request time. `stale` is
-true when `fetched_at` is older than 7 days (`stale_after_seconds` 604800);
-`age_seconds` and `stale` are based on real server time. No secrets are
-returned.
+applied version/hash plus compact mapped virtual supply-tier metadata in the
+world snapshot. The endpoint performs no file reads and never reloads/hot-swaps
+the artifact at request time. `stale` is true when `fetched_at` is older than
+7 days (`stale_after_seconds` 604800); `age_seconds` and `stale` are based on
+real server time. `supply_tier_counts` reports mapped catalog SKUs per
+PriceBook quantity tier (`tier_0` quantity 0/finite through `tier_5` 501+;
+`total` is the mapped count and is zero when no PriceBook is applied in the
+current world). No secrets are returned.
 
 **200 OK (loaded and applied)**
 
@@ -1825,6 +1828,15 @@ returned.
     "pricebook_live_median": 23953,
     "catalog_heuristic_fallback": 14393
   },
+  "supply_tier_counts": {
+    "tier_0": 7640,
+    "tier_1": 7957,
+    "tier_2": 6862,
+    "tier_3": 5485,
+    "tier_4": 2225,
+    "tier_5": 1424,
+    "total": 31593
+  },
   "age_seconds": 3600,
   "stale": false,
   "stale_after_seconds": 604800
@@ -1837,7 +1849,10 @@ applied PriceBook (then `applied_*` and `coverage` still report the persisted
 application), `entry_counts`/`fallback_counts` are zero/zeroed, `up_to_date`
 is `false`, `age_seconds` is `null` and `stale` is `false` without fetched
 metadata. `entry_counts` catalog/mapping fields are zero when nothing has been
-applied in the current world yet.
+applied in the current world yet; `supply_tier_counts` is similarly zeroed.
+Supply tiers are derived from mapped listing quantities (`quantity == 0` ->
+tier 0 finite through `501+` -> tier 5) and only drive virtual/large-catalog
+VAULT730 stock (`docs/PRICEBOOK.md`).
 
 ## Market (Task 5)
 
@@ -2590,6 +2605,10 @@ include viewer-scoped fields.
   virtual/large-catalog mode unit caps scale with category SKU growth, FVM caps
   additionally scale with the category reference-price level (including live
   `PriceBook` medians), and share caps scale with SKU growth under an 80% ceiling.
+  Virtual baseline stock is deterministic from the seed/SKU ranges, or from the
+  applied `PriceBook` supply tier when mapped (tier 0 finite 1 unit through tier
+  5 deeper stock; tier 0 is never restocked by campaigns/events; unmapped SKUs
+  keep the seed-range fallback). Curated worlds keep eager stock unchanged.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,

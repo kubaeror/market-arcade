@@ -71,7 +71,10 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    `World::apply_pricebook` maps live listing medians into
    `MarketState::seeds`/`pricebook_references` at this boundary (suggested
    prices are never live references; missing/illiquid rows keep heuristics and
-   are counted as fallbacks) before the first snapshot is saved.
+   are counted as fallbacks) and derives compact per-SKU virtual supply tiers
+   from mapped listing quantities (`MarketState::supply_tiers`, used only by
+   virtual/large-catalog stock; curated eager stock is unchanged) before the
+   first snapshot is saved.
 4. Existing snapshot: `World::from_snapshot_value` runs ordered schema
    migrations (rejecting newer/missing/invalid `schema_version`), decodes JSON
    and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
@@ -111,9 +114,11 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    `World::applied_pricebook`, bootstrap applies it via the boot-only
    `World::apply_pricebook_at_boot` **before** any restart-recovery ticks
    (immediately after hydration/validation), then runs recovery and persists
-   the snapshot (revision bumped; same version/hash is a no-op and does not
-   write). Every recovered tick therefore uses the changed artifact regardless
-   of `STARTUP_CATCHUP_MAX_TICKS`/deferred chunking. Restart with the file
+   the snapshot (revision bumped; same version/hash with current supply-tier
+   metadata is a no-op and does not write, while a legacy snapshot missing
+   tier metadata upgrades once with the same artifact). Every recovered tick
+   therefore uses the changed artifact regardless of
+   `STARTUP_CATCHUP_MAX_TICKS`/deferred chunking. Restart with the file
    removed keeps previously persisted applied metadata untouched while status
    reports `available: false`. Fatal catalog/content/snapshot/pricebook
    validation errors fail startup with a clear message.
@@ -243,7 +248,8 @@ derived catalog/seeds and legacy market anchors/content definitions.
   legacy load order: `hydrate_legacy_market` splits into
   `hydrate_rules_from_config` (unconditionally rebuilds market `seeds` from the
   loaded catalog, overlays persisted `MarketState::pricebook_references` live
-  references deterministically, and fills missing rules) →
+  references deterministically, keeps persisted `MarketState::supply_tiers`
+  tier metadata for virtual stock, and fills missing rules) →
   `hydrate_catalog_state`
   (unconditionally rebuilds the compact `CatalogIndex`, syncs `catalog_version`
   and `catalog_schema_version`, and compares `catalog_structure_fingerprint`
@@ -313,13 +319,22 @@ derived catalog/seeds and legacy market anchors/content definitions.
   listing medians for mapped catalog `(market_hash_name, phase?)` rows update
   effective market seeds/references while suggested-only/unavailable/missing
   rows keep/reset to catalog heuristics (including previously materialized
-  states) and are counted as fallbacks. Applied metadata
-  (`World::applied_pricebook`) and live references
-  (`MarketState::pricebook_references`) persist with serde defaults/skip so
-  snapshots without a PriceBook are unchanged; `GET /api/market-data/status`
-  reports availability/provenance/age/staleness/applied version+hash/
-  coverage/entry/fallback counts. There is no network fetch or runtime hot
-  reload.
+  states) and are counted as fallbacks. Every resolved mapped row also records
+  a compact numeric supply tier (`0..=5` from listing quantity) in
+  `MarketState::supply_tiers`; in virtual/large-catalog mode this drives
+  deterministic virtual baseline stock/targets, unique offer counts, intake
+  states, caps accounting and quotes (fallback rows keep the existing
+  seed-derived stock ranges; tier 0 is finite floor supply with no campaign/event
+  restock; curated worlds do not use virtual stock). Re-applying a rotated
+  artifact rebuilds both maps, resetting removed rows to deterministic
+  fallback. Applied metadata (`World::applied_pricebook`, including
+  `supply_tier_format`/`supply_tier_mapped`/`supply_tier_counts`), live
+  references (`MarketState::pricebook_references`) and tier metadata
+  (`MarketState::supply_tiers`) persist with serde defaults/skip so snapshots
+  without a PriceBook are unchanged and are validated against the catalog;
+  `GET /api/market-data/status` reports availability/provenance/age/staleness/
+  applied version+hash/coverage/entry/fallback/supply-tier counts. There is no
+  network fetch or runtime hot reload.
 - Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
   `validate` + `validate-content` over `data/` before the runtime image is
   created; CI already runs both validators and deterministic `gen-content`.
