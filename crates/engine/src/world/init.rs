@@ -408,6 +408,7 @@ pub fn initialize_new_world(
         ticks_processed: 0,
         bots: BotsState::default(),
         market: MarketState::from_catalog(catalog),
+        applied_pricebook: None,
         vault: VaultState::default(),
         tape: TapeState::default(),
         inventory: InventoryState::default(),
@@ -434,6 +435,7 @@ pub fn initialize_new_world(
         catalog: Arc::new(catalog_index),
         suppress_progression_mib: false,
         seed_only: false,
+        tick_in_progress: false,
     };
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;

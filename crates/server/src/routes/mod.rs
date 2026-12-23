@@ -17,6 +17,7 @@ pub mod items;
 pub mod league;
 pub mod lots;
 pub mod market;
+pub mod market_data;
 pub mod metrics;
 pub mod news;
 pub mod office;

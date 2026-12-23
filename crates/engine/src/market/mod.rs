@@ -11,6 +11,7 @@ mod ladder_parse;
 pub mod matching;
 pub mod order_state;
 pub mod orders;
+pub mod pricebook;
 pub mod queries;
 pub mod query_views;
 pub mod requests;
@@ -23,6 +24,7 @@ pub mod views;
 pub use book::{
     aggregate_levels, best_bid_ask, iceberg_view, ladder_view, mid_and_spread, order_view,
 };
+pub use pricebook::{AppliedPriceBook, PriceBookApplyOutcome, PriceBookFallbackCounts};
 pub use query_views::*;
 pub use requests::{
     BasketLegRequest, BasketRequest, LadderRequest, OrderRequest, RequestOrderKind,

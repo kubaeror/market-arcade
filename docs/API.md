@@ -507,6 +507,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/market/ladders/preview` | session cookie | `advanced::preview_ladder` |
 | `DELETE` | `/api/market/ladders/{id}` | session cookie | `advanced::cancel_ladder` |
 | `GET` | `/api/market/movers` | public | `read::movers` |
+| `GET` | `/api/market-data/status` | public | `routes::market_data::status` |
 | `GET` | `/api/market/orders` | session cookie | `orders::my_orders` |
 | `POST` | `/api/market/orders` | session cookie | `orders::place_order` |
 | `POST` | `/api/market/orders/preview` | session cookie | `orders::preview_order` |
@@ -647,7 +648,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -1701,7 +1702,8 @@ forbidden`). Idempotent: a second call purges nothing and returns `200`.
 
 Dangerous **dev/test only** reset: verifies `confirm == "RESET"`, builds a
 brand-new world (fresh seed unless `seed` is supplied; empty profiles/codes/
-ledger, revision `1`), atomically replaces the stored snapshot row
+ledger; revision `1`, or `2` when the loaded offline PriceBook is applied),
+atomically replaces the stored snapshot row
 (`WorldStore::replace`, single upsert regardless of prior revision) and swaps
 the in-memory world, then broadcasts a `session` event with
 `reason: "world_reset"`. Any active session is discarded. A failed store
@@ -1749,6 +1751,93 @@ retired ones. `active_code_count` counts codes with derived status `active`
 (not revoked, expired or exhausted). Like `/api/world/status`, `world_time_ms`
 is a read-only projection of elapsed offline time at x1 while idle (no active
 session); it does not mutate the stored world clock.
+
+## Market data status
+
+### `GET /api/market-data/status`
+
+Public status for the optional offline PriceBook artifact
+`DATA_DIR/pricebook.json`. The server loads and validates the file once at
+bootstrap (a missing file is valid; a present malformed/invalid file fails
+bootstrap closed), applies it to the world at boot/reset, and persists the
+applied version/hash in the world snapshot. The endpoint performs no file
+reads and never reloads/hot-swaps the artifact at request time. `stale` is
+true when `fetched_at` is older than 7 days (`stale_after_seconds` 604800);
+`age_seconds` and `stale` are based on real server time. No secrets are
+returned.
+
+**200 OK (loaded and applied)**
+
+```json
+{
+  "revision": 2,
+  "world_time_ms": 1766210000000,
+  "server_time_ms": 1766210000000,
+  "available": true,
+  "filename": "pricebook.json",
+  "loaded_version": "1.0.0",
+  "loaded_sha256": "…64 lowercase hex…",
+  "source": {
+    "name": "Skinport public API",
+    "base_url": "https://api.skinport.com/v1",
+    "attribution": "…",
+    "caveats": "…"
+  },
+  "fetched_at": "2026-12-22T00:00:00Z",
+  "applied_version": "1.0.0",
+  "applied_sha256": "…64 lowercase hex…",
+  "applied_fetched_at": "2026-12-22T00:00:00Z",
+  "applied_schema_version": 1,
+  "up_to_date": true,
+  "coverage": {
+    "total_entries": 4,
+    "live_listing": 2,
+    "suggested_only": 1,
+    "unavailable": 1,
+    "illiquid_entries": 2,
+    "with_history": 0,
+    "with_24h_history": 0,
+    "with_7d_history": 0,
+    "with_30d_history": 0,
+    "with_90d_history": 0
+  },
+  "entry_counts": {
+    "total": 4,
+    "live_listing": 2,
+    "suggested_only": 1,
+    "unavailable": 1,
+    "illiquid": 2,
+    "with_history": 0,
+    "catalog_skus": 4108,
+    "mapped_skus": 4064,
+    "resolved_entries": 4,
+    "applied_live": 2
+  },
+  "fallback_counts": {
+    "missing_market_hash_name": 44,
+    "missing_entry": 4060,
+    "suggested_only": 1,
+    "unavailable": 1,
+    "invalid_reference": 0,
+    "total": 4106
+  },
+  "confidence_counts": {
+    "pricebook_live_median": 2,
+    "catalog_heuristic_fallback": 4106
+  },
+  "age_seconds": 3600,
+  "stale": false,
+  "stale_after_seconds": 604800
+}
+```
+
+When no artifact exists, `available` is `false`, `source`/`fetched_at`/
+`coverage`/`applied_*` are `null` unless a snapshot previously persisted an
+applied PriceBook (then `applied_*` and `coverage` still report the persisted
+application), `entry_counts`/`fallback_counts` are zero/zeroed, `up_to_date`
+is `false`, `age_seconds` is `null` and `stale` is `false` without fetched
+metadata. `entry_counts` catalog/mapping fields are zero when nothing has been
+applied in the current world yet.
 
 ## Market (Task 5)
 

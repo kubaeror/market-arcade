@@ -63,6 +63,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/events", get(crate::sse::events))
         .merge(routes::catalog::router())
         .merge(routes::market::router())
+        .merge(routes::market_data::router())
         .merge(routes::vault::router())
         .merge(routes::inventory::router())
         .merge(routes::items::router())

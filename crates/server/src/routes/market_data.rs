@@ -1,0 +1,123 @@
+//! Public Market Data status: optional offline `PriceBook` availability,
+//! provenance, applied version/hash, coverage/fallback counts and staleness.
+
+use axum::Json;
+use axum::Router;
+use axum::extract::State;
+use axum::routing::get;
+
+use crate::dto::{
+    MarketDataStatusResponse, PriceBookConfidenceCountsDto, PriceBookEntryCountsDto,
+    PriceBookFallbackCountsDto, PriceBookSourceDto,
+};
+use crate::pricebook::PRICEBOOK_STALE_AFTER_SECS;
+use crate::state::{AppState, now_ms};
+
+/// Public market-data sub-router (paths relative to `/api`).
+pub fn router() -> Router<AppState> {
+    Router::new().route("/market-data/status", get(status))
+}
+
+/// `GET /api/market-data/status` — reports whether the optional offline
+/// `PriceBook` artifact was loaded at boot, its provenance/fetch age/staleness,
+/// the version/hash currently applied to the world snapshot, and coverage/
+/// entry/fallback counts. Reports no secrets and never reads or reloads files
+/// at request time (no runtime hot reload).
+pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusResponse> {
+    let now = now_ms();
+    let (world_time_ms, revision, applied) = {
+        let world = state.world.lock().await;
+        (
+            world.projected_world_time_ms(now),
+            world.revision,
+            world.applied_pricebook.clone(),
+        )
+    };
+    let loaded = state.pricebook.as_deref();
+    let coverage = loaded
+        .map(|loaded| loaded.book.coverage)
+        .or_else(|| applied.as_ref().map(|applied| applied.coverage));
+    let entry_counts = if let Some(applied) = &applied {
+        PriceBookEntryCountsDto::from_coverage(
+            coverage.unwrap_or(applied.coverage),
+            applied.catalog_skus,
+            applied.mapped_skus,
+            applied.resolved_entries,
+            applied.applied_live,
+        )
+    } else if let (Some(_loaded), Some(coverage)) = (loaded, coverage) {
+        PriceBookEntryCountsDto::from_coverage(coverage, 0, 0, 0, 0)
+    } else {
+        PriceBookEntryCountsDto::default()
+    };
+    let fallback_counts = applied
+        .as_ref()
+        .map_or_else(PriceBookFallbackCountsDto::default, |applied| {
+            applied.fallback_counts.into()
+        });
+    let confidence_counts =
+        applied
+            .as_ref()
+            .map_or_else(PriceBookConfidenceCountsDto::default, |applied| {
+                PriceBookConfidenceCountsDto {
+                    pricebook_live_median: applied.applied_live,
+                    catalog_heuristic_fallback: applied.fallback_counts.total(),
+                }
+            });
+    let source = loaded
+        .map(|loaded| PriceBookSourceDto::from(&loaded.book.source))
+        .or_else(|| {
+            applied
+                .as_ref()
+                .map(|applied| PriceBookSourceDto::from(&applied.source))
+        });
+    let fetched_at = loaded
+        .map(|loaded| loaded.book.fetched_at.clone())
+        .or_else(|| applied.as_ref().map(|applied| applied.fetched_at.clone()));
+    let fetched_at_secs = loaded.map(|loaded| loaded.fetched_at_secs).or_else(|| {
+        applied
+            .as_ref()
+            .and_then(|applied| domain::pricebook::parse_utc_rfc3339_seconds(&applied.fetched_at))
+    });
+    let age_seconds = fetched_at_secs.map(|secs| now.div_euclid(1_000).saturating_sub(secs).max(0));
+    let is_stale = age_seconds
+        .is_some_and(|age| u64::try_from(age).unwrap_or(u64::MAX) > PRICEBOOK_STALE_AFTER_SECS);
+    let up_to_date = match (loaded, applied.as_ref()) {
+        (Some(loaded), Some(applied)) => {
+            applied.sha256 == loaded.sha256
+                && applied.pricebook_version == loaded.book.pricebook_version
+        }
+        _ => false,
+    };
+    let loaded_version = loaded.map(|loaded| loaded.book.pricebook_version.clone());
+    let loaded_sha256 = loaded.map(|loaded| loaded.sha256.clone());
+    let applied_version = applied
+        .as_ref()
+        .map(|applied| applied.pricebook_version.clone());
+    let applied_sha256 = applied.as_ref().map(|applied| applied.sha256.clone());
+    let applied_fetched_at = applied.as_ref().map(|applied| applied.fetched_at.clone());
+    let applied_schema_version = applied.as_ref().map(|applied| applied.schema_version);
+    Json(MarketDataStatusResponse {
+        revision,
+        world_time_ms,
+        server_time_ms: now,
+        available: loaded.is_some(),
+        filename: crate::pricebook::PRICEBOOK_FILENAME.to_string(),
+        loaded_version,
+        loaded_sha256,
+        source,
+        fetched_at,
+        applied_version,
+        applied_sha256,
+        applied_fetched_at,
+        applied_schema_version,
+        up_to_date,
+        coverage,
+        entry_counts,
+        fallback_counts,
+        confidence_counts,
+        age_seconds,
+        stale: is_stale,
+        stale_after_seconds: PRICEBOOK_STALE_AFTER_SECS,
+    })
+}

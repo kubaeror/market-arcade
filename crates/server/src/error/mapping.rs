@@ -62,6 +62,7 @@ impl From<WorldError> for ApiError {
             err, code, message;
             WorldError::Snapshot(_) => INTERNAL;
             WorldError::Domain(domain_err) => DELEGATE(domain_err);
+            WorldError::PriceBookBusy(_) => CONFLICT;
 
             // 400 Bad Request
             WorldError::InvalidName(_) | WorldError::InvalidAvatar(_)

@@ -57,6 +57,9 @@ pub enum WorldError {
     /// Offline catch-up is still running for the active session.
     #[error("offline catch-up is still in progress")]
     CatchingUp,
+    /// `PriceBook` application was requested during a tick or catch-up.
+    #[error("pricebook cannot be applied now: {0}")]
+    PriceBookBusy(String),
     /// The requested speed is not an allowed preset.
     #[error("speed x{speed} is not allowed")]
     InvalidSpeed {
@@ -589,6 +592,7 @@ impl WorldError {
             Self::NoActiveSession => "no_active_session",
             Self::SessionMismatch => "session_mismatch",
             Self::CatchingUp => "catching_up",
+            Self::PriceBookBusy(_) => "pricebook_busy",
             Self::InvalidSpeed { .. } => "invalid_speed",
             Self::InvalidCode => "invalid",
             Self::CodeExpired => "expired",

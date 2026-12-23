@@ -17,6 +17,7 @@ use domain::pricebook::{
     PriceBookEntry, PriceBookSource, PriceHistory, SCHEMA_VERSION, SourceEndpoint,
     classify_availability,
 };
+pub use domain::pricebook::{SKINPORT_API_BASE, SKINPORT_HISTORY_URL, SKINPORT_ITEMS_URL};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,14 +26,6 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::validate::{PriceBookValidationSummary, validate_pricebook};
 
-/// Skinport public API base URL.
-pub const SKINPORT_API_BASE: &str = "https://api.skinport.com/v1";
-/// Skinport items endpoint (`app_id=730`, `currency=USD`, `tradable=0`).
-pub const SKINPORT_ITEMS_URL: &str =
-    "https://api.skinport.com/v1/items?app_id=730&currency=USD&tradable=0";
-/// Skinport sales history endpoint (`app_id=730`, `currency=USD`).
-pub const SKINPORT_HISTORY_URL: &str =
-    "https://api.skinport.com/v1/sales/history?app_id=730&currency=USD";
 /// User-Agent sent on the two public API requests.
 pub const SKINPORT_USER_AGENT: &str = "VAULT730-importer/0.1 (+https://github.com/kubaeror/market-arcade; non-commercial pricebook snapshot)";
 /// Local fixture / cache filename for the items response.

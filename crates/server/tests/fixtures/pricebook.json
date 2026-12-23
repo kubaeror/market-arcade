@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "pricebook_version": "1.0.0",
+  "game": "Counter-Strike 2",
+  "app_id": 730,
+  "currency": "USD",
+  "price_unit": "usd_cents",
+  "fetched_at": "2026-12-22T00:00:00Z",
+  "source": {
+    "name": "Synthetic test PriceBook",
+    "base_url": "https://api.skinport.com/v1",
+    "items": {
+      "url": "https://api.skinport.com/v1/items?app_id=730&currency=USD&tradable=0",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "row_count": 4
+    },
+    "history": {
+      "url": "https://api.skinport.com/v1/sales/history?app_id=730&currency=USD",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "row_count": 0
+    },
+    "snapshot_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "attribution": "Synthetic fixture for tests; no live market data.",
+    "caveats": "Suggested prices are non-live references and are never used as live references."
+  },
+  "coverage": {
+    "total_entries": 4,
+    "live_listing": 2,
+    "suggested_only": 1,
+    "unavailable": 1,
+    "illiquid_entries": 2,
+    "with_history": 0,
+    "with_24h_history": 0,
+    "with_7d_history": 0,
+    "with_30d_history": 0,
+    "with_90d_history": 0
+  },
+  "entries": [
+    {
+      "market_hash_name": "AK-47 | Redline (Field-Tested)",
+      "version": null,
+      "currency": "USD",
+      "quantity": 5,
+      "availability": "live_listing",
+      "suggested_price_cents": 1000,
+      "min_price_cents": 1200,
+      "median_price_cents": 1500,
+      "mean_price_cents": 1500,
+      "max_price_cents": 1800,
+      "updated_at": "2023-11-14T22:13:20Z",
+      "history": null
+    },
+    {
+      "market_hash_name": "Sticker | Aces High",
+      "version": null,
+      "currency": "USD",
+      "quantity": 0,
+      "availability": "unavailable",
+      "suggested_price_cents": null,
+      "min_price_cents": null,
+      "median_price_cents": null,
+      "mean_price_cents": null,
+      "max_price_cents": null,
+      "updated_at": "2023-11-14T22:13:20Z",
+      "history": null
+    },
+    {
+      "market_hash_name": "Sticker | Banana",
+      "version": null,
+      "currency": "USD",
+      "quantity": 0,
+      "availability": "suggested_only",
+      "suggested_price_cents": 999,
+      "min_price_cents": null,
+      "median_price_cents": null,
+      "mean_price_cents": null,
+      "max_price_cents": null,
+      "updated_at": "2023-11-14T22:13:20Z",
+      "history": null
+    },
+    {
+      "market_hash_name": "★ Karambit | Doppler (Factory New)",
+      "version": "Ruby",
+      "currency": "USD",
+      "quantity": 2,
+      "availability": "live_listing",
+      "suggested_price_cents": 45000,
+      "min_price_cents": 48000,
+      "median_price_cents": 50000,
+      "mean_price_cents": 50000,
+      "max_price_cents": 52000,
+      "updated_at": "2023-11-14T22:13:20Z",
+      "history": null
+    }
+  ]
+}
