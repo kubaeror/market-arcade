@@ -1,0 +1,165 @@
+//! `GET /api/market-data/status` DTOs.
+
+use domain::pricebook::{PriceBookCoverage, PriceBookSource};
+use serde::Serialize;
+
+/// Public provenance metadata from the loaded `PriceBook` artifact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PriceBookSourceDto {
+    /// Source display name.
+    pub name: String,
+    /// Source API base URL.
+    pub base_url: String,
+    /// Attribution text.
+    pub attribution: String,
+    /// Caveats about what the reference prices represent.
+    pub caveats: String,
+}
+
+impl From<&PriceBookSource> for PriceBookSourceDto {
+    fn from(source: &PriceBookSource) -> Self {
+        Self {
+            name: source.name.clone(),
+            base_url: source.base_url.clone(),
+            attribution: source.attribution.clone(),
+            caveats: source.caveats.clone(),
+        }
+    }
+}
+
+/// Book-level and mapping entry counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PriceBookEntryCountsDto {
+    /// Total `PriceBook` entries.
+    pub total: u64,
+    /// Live-listing entries.
+    pub live_listing: u64,
+    /// Illiquid suggested-only entries.
+    pub suggested_only: u64,
+    /// Illiquid unavailable entries.
+    pub unavailable: u64,
+    /// Entries with `quantity == 0`.
+    pub illiquid: u64,
+    /// Entries with at least one history window.
+    pub with_history: u64,
+    /// Catalog SKUs considered during the last application.
+    pub catalog_skus: u64,
+    /// Catalog SKUs with a `market_hash_name`.
+    pub mapped_skus: u64,
+    /// Catalog SKUs resolving to a `PriceBook` row.
+    pub resolved_entries: u64,
+    /// Catalog SKUs whose live median reference was applied.
+    pub applied_live: u64,
+}
+
+impl PriceBookEntryCountsDto {
+    /// Builds counts from coverage plus application counters.
+    #[must_use]
+    pub const fn from_coverage(
+        coverage: PriceBookCoverage,
+        catalog_skus: u64,
+        mapped_skus: u64,
+        resolved_entries: u64,
+        applied_live: u64,
+    ) -> Self {
+        Self {
+            total: coverage.total_entries,
+            live_listing: coverage.live_listing,
+            suggested_only: coverage.suggested_only,
+            unavailable: coverage.unavailable,
+            illiquid: coverage.illiquid_entries,
+            with_history: coverage.with_history,
+            catalog_skus,
+            mapped_skus,
+            resolved_entries,
+            applied_live,
+        }
+    }
+}
+
+/// Fallback reason counters from the applied `PriceBook` mapping.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PriceBookFallbackCountsDto {
+    /// Catalog SKUs without a `market_hash_name`.
+    pub missing_market_hash_name: u64,
+    /// Catalog SKUs without a matching composite-key row.
+    pub missing_entry: u64,
+    /// Rows classified `suggested_only` (suggested price ignored).
+    pub suggested_only: u64,
+    /// Rows classified `unavailable`.
+    pub unavailable: u64,
+    /// Live rows without a usable positive median.
+    pub invalid_reference: u64,
+    /// Sum of all fallback reasons.
+    pub total: u64,
+}
+
+impl From<engine::market::PriceBookFallbackCounts> for PriceBookFallbackCountsDto {
+    fn from(counts: engine::market::PriceBookFallbackCounts) -> Self {
+        Self {
+            missing_market_hash_name: counts.missing_market_hash_name,
+            missing_entry: counts.missing_entry,
+            suggested_only: counts.suggested_only,
+            unavailable: counts.unavailable,
+            invalid_reference: counts.invalid_reference,
+            total: counts.total(),
+        }
+    }
+}
+
+/// Reference-source confidence counts from the applied mapping: live pricebook
+/// medians versus retained catalog heuristic fallbacks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PriceBookConfidenceCountsDto {
+    /// SKUs backed by a live `PriceBook` median.
+    pub pricebook_live_median: u64,
+    /// SKUs retaining the catalog heuristic/reference fallback.
+    pub catalog_heuristic_fallback: u64,
+}
+
+/// Response body for `GET /api/market-data/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MarketDataStatusResponse {
+    /// World revision where the applied metadata was recorded.
+    pub revision: u64,
+    /// World game time in milliseconds.
+    pub world_time_ms: i64,
+    /// Real UTC server time in milliseconds.
+    pub server_time_ms: i64,
+    /// Whether `pricebook.json` was loaded and validated at boot.
+    pub available: bool,
+    /// Artifact filename looked up under `DATA_DIR`.
+    pub filename: String,
+    /// Loaded artifact's schema/format version, when available.
+    pub loaded_version: Option<String>,
+    /// SHA-256 of the loaded artifact bytes, when available.
+    pub loaded_sha256: Option<String>,
+    /// Source provenance metadata, when available.
+    pub source: Option<PriceBookSourceDto>,
+    /// Artifact `fetched_at` RFC 3339 timestamp (loaded or persisted applied).
+    pub fetched_at: Option<String>,
+    /// Applied `PriceBook` format version recorded in the world snapshot.
+    pub applied_version: Option<String>,
+    /// Applied artifact SHA-256 recorded in the world snapshot.
+    pub applied_sha256: Option<String>,
+    /// Applied artifact fetch timestamp recorded in the world snapshot.
+    pub applied_fetched_at: Option<String>,
+    /// Applied artifact schema version recorded in the world snapshot.
+    pub applied_schema_version: Option<u32>,
+    /// Whether the loaded artifact version/hash matches the world's applied one.
+    pub up_to_date: bool,
+    /// Coverage counters from the loaded (or applied) artifact.
+    pub coverage: Option<PriceBookCoverage>,
+    /// Entry and mapping counts.
+    pub entry_counts: PriceBookEntryCountsDto,
+    /// Fallback reason counts from the last application.
+    pub fallback_counts: PriceBookFallbackCountsDto,
+    /// Reference-source confidence counts (live median vs catalog fallback).
+    pub confidence_counts: PriceBookConfidenceCountsDto,
+    /// Age of `fetched_at` in seconds, when known.
+    pub age_seconds: Option<i64>,
+    /// Whether `fetched_at` is older than `stale_after_seconds`.
+    pub stale: bool,
+    /// Staleness threshold in seconds.
+    pub stale_after_seconds: u64,
+}

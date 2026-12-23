@@ -114,6 +114,7 @@ pub fn advance_ticks_with_context(
     let tape_start = world.tape.next_id;
     let resolved_start = world.predictions.resolved_markets;
     let liquidations_start = world.credit.total_liquidations;
+    world.tick_in_progress = true;
     for index in 0..ticks {
         let tick_index = first_tick.saturating_add(index);
         let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
@@ -122,6 +123,7 @@ pub fn advance_ticks_with_context(
         world.world_time_ms = tick_end_ms;
         run_one_tick(world, tick_index);
     }
+    world.tick_in_progress = false;
     world.world_time_ms = batch_end_ms;
     SimDelta {
         ticks,

@@ -26,7 +26,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
 | `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
-| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
+| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, optional offline PriceBook loader (`pricebook.rs`; fail-closed validation, no network, no hot reload), operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `pricebook.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, market_data, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, PriceBook offline importer/validator (`import-pricebook`, `validate-pricebook`; see `docs/PRICEBOOK.md`), validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog` and `import-pricebook`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `pricebook.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
@@ -36,7 +36,12 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    `reset`). Data is loaded from `DATA_DIR` (`data/` locally, `/data` in
    compose): `catalog.json` through `domain::catalog::parse_catalog` and the
    six `content/*.json` files through `domain::content::parse_content`.
-   `GameConfig` is embedded in the content bundle.
+   `GameConfig` is embedded in the content bundle. Optional
+   `DATA_DIR/pricebook.json` is loaded (`server::pricebook`) and fully
+   validated via `domain::pricebook::validate_pricebook`: absent is valid,
+   present malformed/invalid fails bootstrap closed; the server never fetches
+   price data or hot-reloads the file. `import-pricebook`/`validate-pricebook`
+   use the same domain validator and CLI importer.
 2. `persistence::db::connect` acquires a SQLx pool when `DATABASE_URL` is set
    (bounded startup retry: up to 5 attempts with 0.5s→4s exponential backoff
    and warning logs, then startup fails non-zero with
@@ -62,7 +67,11 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    the catalog index and contact catalogue, seeds Vault stock, secondary venue
    partners/books, Quiet Desk counterparties/indications and progression/world
    content, then persists revision 1. Seed comes from `WORLD_SEED` or a random
-   time/pid-derived `splitmix64` value.
+   time/pid-derived `splitmix64` value. If an offline PriceBook was loaded,
+   `World::apply_pricebook` maps live listing medians into
+   `MarketState::seeds`/`pricebook_references` at this boundary (suggested
+   prices are never live references; missing/illiquid rows keep heuristics and
+   are counted as fallbacks) before the first snapshot is saved.
 4. Existing snapshot: `World::from_snapshot_value` runs ordered schema
    migrations (rejecting newer/missing/invalid `schema_version`), decodes JSON
    and validates intrinsic snapshot invariants; bootstrap then hydrates legacy
@@ -97,8 +106,17 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    `catchup_worker_failed` until restart recovery. Revision-neutral checkpoint
    saves use `WorldStore::save_checkpoint` (same-revision overwrite, strictly
    older rows still rejected) while normal saves keep the strict
-   `stored.revision < snapshot.revision` optimistic check. Fatal catalog/
-   content/snapshot validation errors fail startup with a clear message.
+   `stored.revision < snapshot.revision` optimistic check. If an offline
+   PriceBook was loaded and its version/hash differs from
+   `World::applied_pricebook`, bootstrap applies it via the boot-only
+   `World::apply_pricebook_at_boot` **before** any restart-recovery ticks
+   (immediately after hydration/validation), then runs recovery and persists
+   the snapshot (revision bumped; same version/hash is a no-op and does not
+   write). Every recovered tick therefore uses the changed artifact regardless
+   of `STARTUP_CATCHUP_MAX_TICKS`/deferred chunking. Restart with the file
+   removed keeps previously persisted applied metadata untouched while status
+   reports `available: false`. Fatal catalog/content/snapshot/pricebook
+   validation errors fail startup with a clear message.
 5. `AppState` holds `Arc<WorldStore>`, optional `Arc<dyn WriterGuard>` (held
    for PostgreSQL, `None` in memory mode), parsed catalog/content/config with
    the shared `catalog_index::CatalogIndex`, `Arc<Mutex<World>>`, the SSE hub
@@ -224,7 +242,9 @@ derived catalog/seeds and legacy market anchors/content definitions.
 - **Hydration isolation:** `hydrate_loaded_snapshot` runs the deterministic
   legacy load order: `hydrate_legacy_market` splits into
   `hydrate_rules_from_config` (unconditionally rebuilds market `seeds` from the
-  loaded catalog and fills missing rules) → `hydrate_catalog_state`
+  loaded catalog, overlays persisted `MarketState::pricebook_references` live
+  references deterministically, and fills missing rules) →
+  `hydrate_catalog_state`
   (unconditionally rebuilds the compact `CatalogIndex`, syncs `catalog_version`
   and `catalog_schema_version`, and compares `catalog_structure_fingerprint`
   to detect structural SKU/base-set changes without reacting to metadata-only
@@ -283,6 +303,23 @@ derived catalog/seeds and legacy market anchors/content definitions.
 - `engine::world::validate_runtime_data` adds cross-checks (config matches
   content bundle, all difficulties/contacts present, unique non-empty quest
   ids) before world initialization and bootstrap load.
+- Optional offline PriceBook (`docs/PRICEBOOK.md`): server bootstrap loads
+  `DATA_DIR/pricebook.json` once when present (missing is valid; malformed/
+  invalid present fails bootstrap closed) and validates it with the same pure
+  `domain::pricebook::validate_pricebook` shared with the importer. Boot/reset
+  apply `World::apply_pricebook` at a world mutation boundary (idempotent by
+  version + artifact SHA-256, rejects tick/catch-up interleaving; bootstrap
+  uses `apply_pricebook_at_boot` before restart-recovery ticks): live
+  listing medians for mapped catalog `(market_hash_name, phase?)` rows update
+  effective market seeds/references while suggested-only/unavailable/missing
+  rows keep/reset to catalog heuristics (including previously materialized
+  states) and are counted as fallbacks. Applied metadata
+  (`World::applied_pricebook`) and live references
+  (`MarketState::pricebook_references`) persist with serde defaults/skip so
+  snapshots without a PriceBook are unchanged; `GET /api/market-data/status`
+  reports availability/provenance/age/staleness/applied version+hash/
+  coverage/entry/fallback counts. There is no network fetch or runtime hot
+  reload.
 - Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
   `validate` + `validate-content` over `data/` before the runtime image is
   created; CI already runs both validators and deterministic `gen-content`.

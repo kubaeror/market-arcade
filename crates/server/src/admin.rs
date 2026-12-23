@@ -54,7 +54,8 @@ pub struct ResetOptions {
 pub struct ResetSummary {
     /// Seed of the fresh world.
     pub seed: u64,
-    /// Persisted revision (1, or 2 after creating a demo profile).
+    /// Persisted revision (1, 2 after creating a demo profile, plus one when
+    /// an offline `PriceBook` is applied).
     pub revision: u64,
     /// World time after initialization.
     pub world_time_ms: i64,
@@ -78,6 +79,8 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
         .map_err(|err| anyhow::anyhow!("load catalog: {err}"))?;
     let content = load_content_data(&options.data_dir.join("content"))
         .map_err(|err| anyhow::anyhow!("load content: {err}"))?;
+    let pricebook = crate::pricebook::load_pricebook_data(&options.data_dir)
+        .map_err(|err| anyhow::anyhow!("load pricebook: {err}"))?;
     let config = content.config.clone();
     let pool = persistence::db::connect(&options.database_url)
         .await
@@ -100,6 +103,11 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
         let seed = options.seed.unwrap_or_else(random_world_seed);
         let mut world = initialize_new_world(&catalog, &content, &config, seed, now)
             .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
+        if let Some(loaded) = &pricebook {
+            world
+                .apply_pricebook(&loaded.book, &loaded.sha256)
+                .map_err(|err| anyhow::anyhow!("apply pricebook: {err}"))?;
+        }
         let demo_profile_id = match options.demo_profile.as_deref() {
             Some(name) => {
                 let profile = world

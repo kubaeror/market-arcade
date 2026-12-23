@@ -120,6 +120,11 @@ pub struct World {
     /// Market subsystem placeholder.
     #[serde(default)]
     pub market: MarketState,
+    /// Last applied offline `PriceBook` artifact metadata; `None` when no
+    /// pricebook reference has ever been applied (absent files keep the
+    /// existing heuristic pricing and snapshot shape unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_pricebook: Option<crate::market::AppliedPriceBook>,
     /// VAULT730 subsystem placeholder.
     #[serde(default)]
     pub vault: VaultState,
@@ -208,6 +213,11 @@ pub struct World {
     /// (never serialized).
     #[serde(skip, default)]
     pub(crate) seed_only: bool,
+    /// Transient guard set while a tick batch is running so explicit world
+    /// mutations such as `PriceBook` application cannot interleave mid-tick
+    /// (never serialized).
+    #[serde(skip, default)]
+    pub(crate) tick_in_progress: bool,
 }
 
 const fn speed_one() -> u64 {

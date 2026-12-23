@@ -306,6 +306,7 @@ async fn bootstrap_inner(
         &catalog,
     )));
     let content = load_content_data(&config.data_dir.join("content"))?;
+    let loaded_pricebook = crate::pricebook::load_pricebook_data(&config.data_dir)?;
     let game_config = content.config.clone();
     validate_runtime_data(&catalog, &content, &game_config)?;
     let expected_metadata = snapshot_metadata_for(&catalog, &content, &game_config)?;
@@ -343,13 +344,32 @@ async fn bootstrap_inner(
                 snapshot: world.revision,
             });
         }
+        // Apply a changed artifact BEFORE any restart-recovery ticks so every
+        // recovered tick (bounded synchronous or deferred chunks) observes the
+        // same reference state independent of startup catch-up budgets.
+        let pricebook_changed = match &loaded_pricebook {
+            Some(loaded) => {
+                let outcome = world
+                    .apply_pricebook_at_boot(&loaded.book, &loaded.sha256)
+                    .map_err(BootstrapError::from)?;
+                info!(
+                    pricebook_version = %loaded.book.pricebook_version,
+                    sha256 = %loaded.sha256,
+                    applied = outcome.is_applied(),
+                    revision = outcome.revision(),
+                    "pricebook boot apply"
+                );
+                outcome.is_applied()
+            }
+            None => false,
+        };
         let budget = config
             .startup_catchup_max_ticks
             .unwrap_or(engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS);
         let had_catchup_progress = world.catchup_progress.is_some();
         let recovered = world.recover_after_restart_with_budget(now, budget);
         let restart_pending = world.restart_catchup_pending();
-        if recovered.is_some() || restart_pending || had_catchup_progress {
+        if recovered.is_some() || restart_pending || had_catchup_progress || pricebook_changed {
             let snapshot = snapshot_from_world(&world, now)?;
             probe_writer_guard(writer_guard.as_ref()).await?;
             if world.revision > row_revision {
@@ -379,6 +399,12 @@ async fn bootstrap_inner(
                     revision = world.revision,
                     "recovered persisted active session as offline x1"
                 );
+            } else if pricebook_changed {
+                info!(
+                    revision = world.revision,
+                    world_time_ms = world.world_time_ms,
+                    "persisted applied pricebook state"
+                );
             } else {
                 info!(
                     revision = world.revision,
@@ -397,7 +423,19 @@ async fn bootstrap_inner(
         (world, revision)
     } else {
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
-        let world = initialize_new_world(&catalog, &content, &game_config, seed, now)?;
+        let mut world = initialize_new_world(&catalog, &content, &game_config, seed, now)?;
+        if let Some(loaded) = &loaded_pricebook {
+            let outcome = world
+                .apply_pricebook(&loaded.book, &loaded.sha256)
+                .map_err(BootstrapError::from)?;
+            info!(
+                pricebook_version = %loaded.book.pricebook_version,
+                sha256 = %loaded.sha256,
+                applied = outcome.is_applied(),
+                revision = outcome.revision(),
+                "pricebook boot apply"
+            );
+        }
         let snapshot = snapshot_from_world(&world, now)?;
         probe_writer_guard(writer_guard.as_ref()).await?;
         store.save(snapshot).await?;
@@ -432,6 +470,7 @@ async fn bootstrap_inner(
         catalog_index,
         content: Arc::new(content),
         config: Arc::new(game_config),
+        pricebook: loaded_pricebook.map(Arc::new),
         world: Arc::new(Mutex::new(world)),
         events,
         event_hub,

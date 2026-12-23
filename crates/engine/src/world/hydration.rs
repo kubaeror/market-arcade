@@ -97,6 +97,11 @@ impl World {
     /// values.
     fn hydrate_rules_from_config(&mut self, catalog: &Catalog, config: &GameConfig) {
         self.market.seeds = crate::market::MarketState::from_catalog(catalog).seeds;
+        for (sku, price) in &self.market.pricebook_references {
+            if let Some(seed) = self.market.seeds.get_mut(sku) {
+                seed.seed_price_cents = *price;
+            }
+        }
         if self.rules.seller_fee_tiers.is_empty() {
             self.rules.seller_fee_tiers = config
                 .difficulty

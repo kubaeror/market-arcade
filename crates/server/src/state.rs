@@ -309,6 +309,8 @@ pub struct AppState {
     pub content: Arc<ContentBundle>,
     /// Parsed config anchors.
     pub config: Arc<GameConfig>,
+    /// Optional validated offline `PriceBook` loaded once at bootstrap.
+    pub pricebook: Option<Arc<crate::pricebook::LoadedPriceBook>>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
     /// Legacy raw SSE broadcast channel of JSON event payloads.

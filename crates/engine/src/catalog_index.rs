@@ -54,6 +54,12 @@ pub struct SkuMeta {
     /// Catalog provenance flag.
     #[serde(default)]
     pub provenance_eligible: bool,
+    /// Source-provided phase for phased finishes (`Ruby`, `Sapphire`, …).
+    #[serde(default)]
+    pub phase: Option<String>,
+    /// Steam market hash name from the catalog, when available.
+    #[serde(default)]
+    pub market_hash_name: Option<String>,
     /// Catalog seed price in cents.
     #[serde(default)]
     pub seed_price_cents: i64,
@@ -351,6 +357,8 @@ impl CatalogIndex {
             liquidity_tier: sku.liquidity_tier.clone(),
             provenance_class: sku.provenance_class.clone(),
             provenance_eligible: sku.provenance_eligible,
+            phase: sku.phase.clone(),
+            market_hash_name: sku.market_hash_name.clone(),
             seed_price_cents: sku.seed_price_cents,
             tags: sku.tags.clone(),
             display_name: sku.display_name.clone(),

@@ -616,7 +616,28 @@ impl World {
                 )));
             }
         }
-        let expected_seeds = crate::market::MarketState::from_catalog(catalog).seeds;
+        let mut expected_seeds = crate::market::MarketState::from_catalog(catalog).seeds;
+        if !self.market.pricebook_references.is_empty() {
+            if self.applied_pricebook.is_none() {
+                return Err(WorldError::Snapshot(
+                    "snapshot market pricebook references exist without applied pricebook metadata"
+                        .to_string(),
+                ));
+            }
+            for (sku, price) in &self.market.pricebook_references {
+                if *price <= 0 || *price > domain::pricebook::MAX_PRICE_CENTS {
+                    return Err(WorldError::Snapshot(format!(
+                        "snapshot pricebook reference for `{sku}` is invalid ({price})"
+                    )));
+                }
+                let Some(seed) = expected_seeds.get_mut(sku) else {
+                    return Err(WorldError::Snapshot(format!(
+                        "snapshot pricebook reference references unknown SKU `{sku}`"
+                    )));
+                };
+                seed.seed_price_cents = *price;
+            }
+        }
         if self.market.seeds.len() != expected_seeds.len() {
             return Err(WorldError::Snapshot(format!(
                 "snapshot market seeds out of sync: snapshot has {} seeds, loaded catalog has {} SKUs",

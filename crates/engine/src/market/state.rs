@@ -163,6 +163,11 @@ pub struct MarketState {
     /// Active per-SKU market state (created lazily on first touch).
     #[serde(default)]
     pub skus: BTreeMap<String, SkuMarketState>,
+    /// Effective reference prices applied from a validated offline `PriceBook`
+    /// keyed by SKU id (live listing medians only). Empty when no pricebook
+    /// was applied; hydrated seeds overlay these values.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pricebook_references: BTreeMap<String, i64>,
     /// All orders (open plus bounded terminal history).
     #[serde(default)]
     pub orders: BTreeMap<String, Order>,
@@ -201,6 +206,7 @@ impl Default for MarketState {
         Self {
             seeds: BTreeMap::new(),
             skus: BTreeMap::new(),
+            pricebook_references: BTreeMap::new(),
             orders: BTreeMap::new(),
             ladders: BTreeMap::new(),
             icebergs: BTreeMap::new(),

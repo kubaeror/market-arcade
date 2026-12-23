@@ -23,6 +23,7 @@ pub mod idempotency;
 pub mod media;
 pub mod observability;
 pub mod operator_auth;
+pub mod pricebook;
 pub mod routes;
 pub mod session;
 pub mod snapshot;

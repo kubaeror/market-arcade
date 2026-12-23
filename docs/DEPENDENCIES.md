@@ -45,7 +45,7 @@ crates.io API on 2026-12-21.
 | `rand` (domain) | `0.10.5` | `0.10.5` | `0.10.5` | up to date |
 | `rand_chacha` (domain) | `0.10.1` | `0.10.1` | `0.10.1` | up to date |
 | `sha2` (importer/server) | `0.11.3` | `0.11.3` (plus `0.10.9` via sqlx) | `0.11.3` | up to date |
-| `time` (importer) | `0.3.55` | `0.3.55` | `0.3.55` | up to date |
+| `time` (domain/importer) | `0.3.55` | `0.3.55` | `0.3.55` | up to date |
 | `ureq` (importer, `brotli` feature) | `3.6.0` | `3.6.0` | `3.6.0` | up to date |
 | `async-trait` (persistence/server dev) | `0.1.92` | `0.1.92` | `0.1.92` | up to date |
 | `hmac` (server) | `0.13.0` | `0.13.0` | `0.13.0` | up to date |

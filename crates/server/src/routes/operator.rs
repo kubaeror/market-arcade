@@ -341,8 +341,14 @@ pub async fn reset_world(
     }
     let now = now_ms();
     let seed = request.seed.unwrap_or_else(random_world_seed);
-    let new_world = initialize_new_world(&state.catalog, &state.content, &state.config, seed, now)
-        .map_err(ApiError::from)?;
+    let mut new_world =
+        initialize_new_world(&state.catalog, &state.content, &state.config, seed, now)
+            .map_err(ApiError::from)?;
+    if let Some(loaded) = &state.pricebook {
+        new_world
+            .apply_pricebook(&loaded.book, &loaded.sha256)
+            .map_err(ApiError::from)?;
+    }
     let revision = state.replace_world(new_world).await?;
     info!(seed, revision, "operator reset world");
     state.broadcast(json!({
