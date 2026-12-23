@@ -2,6 +2,7 @@
 
 pub mod codes;
 pub mod collections;
+pub mod hall_of_fame;
 pub mod health;
 pub mod inventory;
 pub mod market;
@@ -16,6 +17,7 @@ pub mod world;
 
 pub use codes::*;
 pub use collections::*;
+pub use hall_of_fame::*;
 pub use health::*;
 pub use inventory::*;
 pub use market::*;

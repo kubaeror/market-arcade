@@ -18,6 +18,7 @@ describe('route chunk prefetching', () => {
   it('maps app paths and dynamic deep links to page chunks', () => {
     expect(pageKeyForPath('/market')).toBe('market')
     expect(pageKeyForPath('/collections')).toBe('collections')
+    expect(pageKeyForPath('/hall-of-fame')).toBe('hallOfFame')
     expect(pageKeyForPath('/market/sku-1?intent=buy')).toBe('marketDetail')
     expect(pageKeyForPath('/market/sku-1/')).toBe('marketDetail')
     expect(pageKeyForPath('/vault/sku%20one')).toBe('vaultDetail')

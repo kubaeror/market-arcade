@@ -34,6 +34,7 @@ export const queryKeys = {
   watchlist: ['watchlist'] as const,
   priceAlerts: ['watchlist', 'alerts'] as const,
   publicProfile: (id: string) => ['profiles', 'public', id] as const,
+  hallOfFame: ['hall-of-fame'] as const,
   collections: {
     all: ['collections'] as const,
     list: ['collections', 'list'] as const,

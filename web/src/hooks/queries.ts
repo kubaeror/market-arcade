@@ -4,6 +4,7 @@ import { isApiError } from '../api/client'
 import {
   collectionsApi,
   contactsApi,
+  hallOfFameApi,
   marketApi,
   marketDataApi,
   portfolioApi,
@@ -218,6 +219,15 @@ export function useCollections(enabled = true) {
   return useQuery({
     queryKey: queryKeys.collections.list,
     queryFn: collectionsApi.list,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useHallOfFame(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.hallOfFame,
+    queryFn: hallOfFameApi.get,
     enabled,
     staleTime: 5_000,
   })

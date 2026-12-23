@@ -18,6 +18,7 @@ import {
   Shield,
   Store,
   TerminalSquare,
+  Trophy,
   Vault,
   type LucideIcon,
 } from 'lucide-react'
@@ -32,6 +33,7 @@ export interface NavItem {
 export const PRIMARY_NAV: NavItem[] = [
   { label: 'Market', to: '/market', icon: Store, tone: 'market' },
   { label: 'Collections', to: '/collections', icon: Layers },
+  { label: 'Hall of Fame', to: '/hall-of-fame', icon: Trophy },
   { label: 'VAULT730', to: '/vault', icon: Vault, tone: 'vault' },
   { label: 'Trade', to: '/trade', icon: ArrowLeftRight },
   { label: 'Inventory', to: '/inventory', icon: Package },
