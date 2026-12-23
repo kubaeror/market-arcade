@@ -945,9 +945,9 @@ Public config subset for the app shell and profile picker. No auth.
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
   "catalog_counts": {
-    "categories": 16,
-    "rarities": 17,
-    "collections": 42,
+    "categories": 17,
+    "rarities": 19,
+    "collections": 110,
     "base_items": 17985,
     "skus": 38346,
     "containers": 482
@@ -1790,40 +1790,40 @@ returned.
   "applied_schema_version": 1,
   "up_to_date": true,
   "coverage": {
-    "total_entries": 4,
-    "live_listing": 2,
-    "suggested_only": 1,
-    "unavailable": 1,
-    "illiquid_entries": 2,
-    "with_history": 0,
-    "with_24h_history": 0,
-    "with_7d_history": 0,
-    "with_30d_history": 0,
-    "with_90d_history": 0
+    "total_entries": 38021,
+    "live_listing": 24989,
+    "suggested_only": 12870,
+    "unavailable": 162,
+    "illiquid_entries": 13032,
+    "with_history": 21742,
+    "with_24h_history": 3689,
+    "with_7d_history": 9961,
+    "with_30d_history": 16129,
+    "with_90d_history": 21742
   },
   "entry_counts": {
-    "total": 4,
-    "live_listing": 2,
-    "suggested_only": 1,
-    "unavailable": 1,
-    "illiquid": 2,
-    "with_history": 0,
+    "total": 38021,
+    "live_listing": 24989,
+    "suggested_only": 12870,
+    "unavailable": 162,
+    "illiquid": 13032,
+    "with_history": 21742,
     "catalog_skus": 38346,
-    "mapped_skus": 4064,
-    "resolved_entries": 4,
-    "applied_live": 2
+    "mapped_skus": 36204,
+    "resolved_entries": 31593,
+    "applied_live": 23953
   },
   "fallback_counts": {
-    "missing_market_hash_name": 44,
-    "missing_entry": 4060,
-    "suggested_only": 1,
-    "unavailable": 1,
+    "missing_market_hash_name": 2142,
+    "missing_entry": 4611,
+    "suggested_only": 7479,
+    "unavailable": 161,
     "invalid_reference": 0,
-    "total": 4106
+    "total": 14393
   },
   "confidence_counts": {
-    "pricebook_live_median": 2,
-    "catalog_heuristic_fallback": 4106
+    "pricebook_live_median": 23953,
+    "catalog_heuristic_fallback": 14393
   },
   "age_seconds": 3600,
   "stale": false,
@@ -1987,7 +1987,7 @@ Public paginated SKU catalog + live market summary. Query parameters:
   "total": 38346,
   "page": 1,
   "per_page": 24,
-  "total_pages": 172,
+  "total_pages": 1598,
   "revision": 12,
   "world_time_ms": 1766210000000
 }
@@ -2760,7 +2760,7 @@ validated against the catalog — empty, blank-token or unknown categories retur
   "total": 38346,
   "page": 1,
   "per_page": 24,
-  "total_pages": 172,
+  "total_pages": 1598,
   "revision": 12,
   "world_time_ms": 1766210000000
 }
