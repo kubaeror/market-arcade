@@ -5,39 +5,12 @@
 import type {
   ConsensusSnapshot,
   MarketItemSummary,
+  ScreenerRowData,
   VaultIntakeResponse,
 } from '../api/types'
 import { STORAGE_KEYS } from './storage'
 
-export interface ScreenerRow {
-  sku: string
-  name: string
-  image: string
-  category: string
-  category_name: string
-  rarity: string
-  rarity_name: string
-  rarity_color: string
-  price_cents: number | null
-  reference_price_cents: number
-  fvm_cents: number
-  discount_vs_reference_bps: number | null
-  spread_bps: number | null
-  change_24h_bps: number | null
-  change_7d_bps: number | null
-  volume_24h_gross_cents: number
-  demand_label: string
-  demand_score_bps: number
-  confidence_bps: number
-  intake_state: string
-  vault_demand_label: string | null
-  consensus_median_target_cents: number | null
-  consensus_expected_change_bps: number | null
-  consensus_bullish_bps: number | null
-  consensus_confidence_bps: number | null
-  consensus_low_target_cents: number | null
-  consensus_high_target_cents: number | null
-}
+export type ScreenerRow = ScreenerRowData
 
 export function buildScreenerRows(
   marketItems: MarketItemSummary[],
@@ -286,21 +259,27 @@ export interface AlertState {
 
 /** Detects newly matching SKUs for alert-enabled screens and returns the
  * next seen-state (bounded to currently matched SKUs per screen). */
-export function computeScreenAlerts(
-  rows: ScreenerRow[],
+export function computeScreenAlertsFromMatches(
+  matchesByScreen: Record<string, string[] | undefined>,
   screens: SavedScreen[],
   state: AlertState,
 ): { alerts: ScreenAlert[]; nextState: AlertState } {
   const nextSeen: Record<string, string[]> = {}
   const alerts: ScreenAlert[] = []
   for (const screen of screens) {
-    const matched = [...matchedSkus(rows, screen.config)]
     if (!screen.alertEnabled) {
       if (state.seenByScreen[screen.id]) {
         nextSeen[screen.id] = state.seenByScreen[screen.id]
       }
       continue
     }
+    if (!Object.prototype.hasOwnProperty.call(matchesByScreen, screen.id)) {
+      if (state.seenByScreen[screen.id]) {
+        nextSeen[screen.id] = state.seenByScreen[screen.id]
+      }
+      continue
+    }
+    const matched = matchesByScreen[screen.id] ?? []
     const previous = new Set(state.seenByScreen[screen.id] ?? [])
     const newSkus = matched.filter((sku) => !previous.has(sku))
     if (newSkus.length > 0 && Object.prototype.hasOwnProperty.call(state.seenByScreen, screen.id)) {
@@ -309,6 +288,21 @@ export function computeScreenAlerts(
     nextSeen[screen.id] = matched
   }
   return { alerts, nextState: { seenByScreen: nextSeen } }
+}
+
+/** Client-side variant used by pure row-building helpers/tests. */
+export function computeScreenAlerts(
+  rows: ScreenerRow[],
+  screens: SavedScreen[],
+  state: AlertState,
+): { alerts: ScreenAlert[]; nextState: AlertState } {
+  const matches: Record<string, string[]> = {}
+  for (const screen of screens) {
+    if (screen.alertEnabled) {
+      matches[screen.id] = [...matchedSkus(rows, screen.config)]
+    }
+  }
+  return computeScreenAlertsFromMatches(matches, screens, state)
 }
 
 export function screensStorageKey(profileId: string): string {

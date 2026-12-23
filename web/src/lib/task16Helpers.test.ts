@@ -67,6 +67,7 @@ import {
   DEFAULT_SCREENER_COLUMNS,
   buildScreenerRows,
   computeScreenAlerts,
+  computeScreenAlertsFromMatches,
   evaluateScreen,
   type SavedScreen,
 } from './screener'
@@ -441,6 +442,59 @@ describe('screener helpers', () => {
     expect(third.alerts).toEqual([
       { screenId: 's1', screenName: 'Discounts', newSkus: ['sku_a'] },
     ])
+  })
+
+  it('detects alerts from server matched-sku summaries and preserves missing screens', () => {
+    const screens: SavedScreen[] = [
+      {
+        id: 's1',
+        name: 'Discounts',
+        config: {
+          logic: 'and',
+          columns: [...DEFAULT_SCREENER_COLUMNS],
+          conditions: [],
+        },
+        alertEnabled: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: 's2',
+        name: 'Muted',
+        config: {
+          logic: 'and',
+          columns: [...DEFAULT_SCREENER_COLUMNS],
+          conditions: [],
+        },
+        alertEnabled: false,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]
+    const first = computeScreenAlertsFromMatches(
+      { s1: ['sku_b', 'sku_a'], s2: ['sku_x'] },
+      screens,
+      { seenByScreen: {} },
+    )
+    expect(first.alerts).toEqual([])
+    expect(first.nextState.seenByScreen.s1).toEqual(['sku_b', 'sku_a'])
+    expect(first.nextState.seenByScreen.s2).toBeUndefined()
+    const second = computeScreenAlertsFromMatches(
+      { s1: ['sku_b', 'sku_a', 'sku_c'] },
+      screens,
+      { seenByScreen: { s1: ['sku_a'], s2: ['old'] } },
+    )
+    expect(second.alerts).toEqual([
+      { screenId: 's1', screenName: 'Discounts', newSkus: ['sku_b', 'sku_c'] },
+    ])
+    expect(second.nextState.seenByScreen.s2).toEqual(['old'])
+    const stalePlaceholder = computeScreenAlertsFromMatches(
+      {},
+      screens,
+      { seenByScreen: { s1: ['sku_a'], s2: ['old'] } },
+    )
+    expect(stalePlaceholder.alerts).toEqual([])
+    expect(stalePlaceholder.nextState.seenByScreen.s1).toEqual(['sku_a'])
   })
 })
 

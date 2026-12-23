@@ -35,7 +35,7 @@ export function ScreenerResults({
   newScreenAlerts,
   onDismissAlert,
   onSelectAlertSku,
-  filtered,
+  totalMatches,
   rowsCount,
   currentPage,
   totalPages,
@@ -65,7 +65,7 @@ export function ScreenerResults({
   newScreenAlerts: Array<{ screenId: string; screenName: string; newSkus: string[] }>
   onDismissAlert: (screenId: string) => void
   onSelectAlertSku: (sku: string) => void
-  filtered: ScreenerRow[]
+  totalMatches: number
   rowsCount: number
   currentPage: number
   totalPages: number
@@ -86,7 +86,7 @@ export function ScreenerResults({
   onCreateLadder: () => void
   onClearSelection: () => void
   onResetConfig: () => void
-  onToggleRow: (sku: string) => void
+  onToggleRow: (row: ScreenerRow) => void
   onTogglePage: () => void
   onPrevPage: () => void
   onNextPage: () => void
@@ -105,7 +105,7 @@ export function ScreenerResults({
                 <div>
                   <h2 className="font-display text-sm font-semibold text-text">Results</h2>
                   <p className="text-[11px] text-text3">
-                    {filtered.length} matching SKUs · page {currentPage} of {totalPages}
+                    {totalMatches} matching SKUs · page {currentPage} of {totalPages}
                     {isFetching ? ' · refreshing…' : ''}
                   </p>
                 </div>
@@ -186,7 +186,7 @@ export function ScreenerResults({
                     </span>
                   </div>
 
-                  {filtered.length === 0 ? (
+                  {totalMatches === 0 ? (
                     <div className="p-4">
                       <EmptyState
                         icon={<Search className="size-5" />}
@@ -240,7 +240,7 @@ export function ScreenerResults({
                                 <input
                                   type="checkbox"
                                   checked={selectedSet.has(row.sku)}
-                                  onChange={() => onToggleRow(row.sku)}
+                                  onChange={() => onToggleRow(row)}
                                   aria-label={`Select ${displayName}`}
                                   className="size-3.5 accent-lavender-dim"
                                 />
@@ -298,7 +298,7 @@ export function ScreenerResults({
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
                         <p className="text-[11px] text-text3">
                           Showing {(currentPage - 1) * pageSize + 1}–
-                          {Math.min(currentPage * pageSize, filtered.length)} of {filtered.length} ·{' '}
+                          {Math.min(currentPage * pageSize, totalMatches)} of {totalMatches} ·{' '}
                           {formatQty(rowsCount)} SKUs scanned · saved screens &amp; alerts stay on
                           this profile in this browser
                         </p>

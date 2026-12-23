@@ -940,6 +940,68 @@ export interface CatalogLookupResponse {
   world_time_ms: number
 }
 
+export interface ScreenerConditionQuery {
+  field: string
+  op: string
+  value: string
+}
+
+export interface ScreenerScreenQuery {
+  id: string
+  logic: 'and' | 'or'
+  conditions: ScreenerConditionQuery[]
+  include_skus?: boolean
+}
+
+export interface ScreenerScreenResult {
+  id: string
+  total: number
+  skus?: string[]
+}
+
+export interface ScreenerRowData {
+  sku: string
+  name: string
+  image: string
+  category: string
+  category_name: string
+  rarity: string
+  rarity_name: string
+  rarity_color: string
+  price_cents: number | null
+  reference_price_cents: number
+  fvm_cents: number
+  discount_vs_reference_bps: number | null
+  spread_bps: number | null
+  change_24h_bps: number | null
+  change_7d_bps: number | null
+  volume_24h_gross_cents: number
+  demand_label: string
+  demand_score_bps: number
+  confidence_bps: number
+  intake_state: string
+  vault_demand_label: string | null
+  consensus_median_target_cents: number | null
+  consensus_expected_change_bps: number | null
+  consensus_bullish_bps: number | null
+  consensus_confidence_bps: number | null
+  consensus_low_target_cents: number | null
+  consensus_high_target_cents: number | null
+}
+
+export interface ScreenerResponse {
+  items: ScreenerRowData[]
+  total: number
+  page: number
+  per_page: number
+  total_pages: number
+  market_count: number
+  consensus_count: number
+  screens: ScreenerScreenResult[]
+  revision: number
+  world_time_ms: number
+}
+
 export interface MarketVariantSummary {
   sku: string
   name: string

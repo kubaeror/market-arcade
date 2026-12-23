@@ -473,7 +473,7 @@ fn sort_market_rows(rows: &mut [MarketListRow<'_>], sort: &str) {
     });
 }
 
-fn newest_listed_by_sku(world: &World) -> BTreeMap<&str, i64> {
+pub(crate) fn newest_listed_by_sku(world: &World) -> BTreeMap<&str, i64> {
     let mut map: BTreeMap<&str, i64> = BTreeMap::new();
     for order in world.market.orders.values() {
         if !order.status.is_open() || order.kind != engine::market::OrderKind::Limit {

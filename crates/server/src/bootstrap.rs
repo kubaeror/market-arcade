@@ -495,6 +495,7 @@ async fn bootstrap_inner(
         shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
+        screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),
         observability,
     };

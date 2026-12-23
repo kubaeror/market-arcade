@@ -11,7 +11,7 @@ use std::sync::Arc;
 use axum::http::{Method, StatusCode};
 use common::{OPERATOR_KEY, bearer, create_profile, send_json, test_app, test_config};
 use persistence::{MemoryWorldStore, WorldStore};
-use serde_json::Value;
+use serde_json::{Value, json};
 use server::app::build_router;
 use server::bootstrap::{BootstrapError, bootstrap_with_store, default_data_dir};
 use server::pricebook::PRICEBOOK_FILENAME;
@@ -20,6 +20,19 @@ const REDLINE: &str = "skin-91a429af4a60_ft_normal";
 const RUBY_KARAMBIT: &str = "skin-e9fb2b0e49e8_fn_normal";
 const BANANA: &str = "sticker-34_stack";
 const ACES_HIGH: &str = "sticker-14_stack";
+
+fn query_encode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
 
 fn fixture_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pricebook.json")
@@ -435,6 +448,108 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     assert_eq!(vault_items.json["total"], 38_346);
     assert_eq!(vault_items.json["total_pages"], 19_173);
     assert_eq!(vault_items.json["items"].as_array().map(Vec::len), Some(2));
+
+    let screener = send_json(&app, Method::GET, "/api/screener", &[], None).await;
+    assert_eq!(screener.status, StatusCode::OK);
+    assert_eq!(screener.json["total"], 38_346);
+    assert_eq!(screener.json["market_count"], 38_346);
+    assert_eq!(screener.json["consensus_count"], 38_346);
+    assert_eq!(screener.json["page"], 1);
+    assert_eq!(screener.json["per_page"], 50);
+    assert_eq!(screener.json["total_pages"], 767);
+    assert_eq!(screener.json["items"].as_array().map(Vec::len), Some(50));
+    assert_eq!(screener.json["screens"], json!([]));
+    let screener_row = &screener.json["items"][0];
+    assert!(screener_row["sku"].is_string());
+    assert!(screener_row["name"].is_string());
+    assert!(screener_row["image"].is_string());
+    assert!(screener_row["category"].is_string());
+    assert!(screener_row["price_cents"].as_i64().unwrap_or(0) > 0);
+    assert!(screener_row["reference_price_cents"].as_i64().unwrap_or(0) > 0);
+    assert!(screener_row["fvm_cents"].as_i64().unwrap_or(0) > 0);
+    assert!(screener_row["confidence_bps"].as_i64().is_some());
+    assert!(screener_row["intake_state"].is_string());
+    assert!(screener_row["demand_label"].is_string());
+    assert!(screener_row.get("best_ask_cents").is_none());
+
+    let keys_conditions = json!([
+        {"field": "category", "op": "eq", "value": "keys"}
+    ]);
+    let keys_query = format!(
+        "conditions={}&per_page=100",
+        query_encode(&serde_json::to_string(&keys_conditions).expect("conditions"))
+    );
+    let keys = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/screener?{keys_query}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(keys.status, StatusCode::OK);
+    let keys_total = keys.json["total"].as_u64().expect("keys total");
+    assert!(keys_total > 0);
+    assert!(
+        keys.json["items"]
+            .as_array()
+            .expect("keys items")
+            .iter()
+            .all(|row| row["category"] == "keys")
+    );
+    let screens = json!([
+        {
+            "id": "keys_alert",
+            "logic": "and",
+            "conditions": keys_conditions,
+            "include_skus": true
+        }
+    ]);
+    let screens_query = format!(
+        "screens={}&per_page=5",
+        query_encode(&serde_json::to_string(&screens).expect("screens"))
+    );
+    let screen_response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/screener?{screens_query}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(screen_response.status, StatusCode::OK);
+    assert_eq!(screen_response.json["screens"][0]["id"], "keys_alert");
+    assert_eq!(screen_response.json["screens"][0]["total"], keys_total);
+    let screen_skus = screen_response.json["screens"][0]["skus"]
+        .as_array()
+        .expect("screen skus");
+    assert_eq!(
+        u64::try_from(screen_skus.len()).unwrap_or(u64::MAX),
+        keys_total
+    );
+    assert_eq!(
+        screen_skus.first(),
+        keys.json["items"]
+            .as_array()
+            .and_then(|items| items.first())
+            .and_then(|row| row.get("sku"))
+    );
+    let keys_etag = keys
+        .headers
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .expect("keys etag")
+        .to_string();
+    let keys_304 = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/screener?{keys_query}"),
+        &[("If-None-Match", &keys_etag)],
+        None,
+    )
+    .await;
+    assert_eq!(keys_304.status, StatusCode::NOT_MODIFIED);
+    assert!(keys_304.json.is_null());
 
     let response = send_json(&app, Method::GET, "/api/market-data/status", &[], None).await;
     assert_eq!(response.status, StatusCode::OK);

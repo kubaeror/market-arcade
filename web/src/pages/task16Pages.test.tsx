@@ -12,10 +12,9 @@ import type {
   PredictionsResponse,
   TapeResponse,
   TradeJournalListResponse,
-  VaultIntakeResponse,
   WorldStatusResponse,
 } from '../api/types'
-import type { ConsensusListResponse, MarketItemsResponse } from '../api/types'
+import type { ScreenerResponse } from '../api/types'
 import { BasketProvider } from '../context/BasketContext'
 import { OfflineReportModal } from '../components/layout/OfflineReportModal'
 import { NewsArticleModal } from '../components/news/NewsArticleModal'
@@ -431,117 +430,51 @@ describe('JournalPage smoke + annotation persistence flow', () => {
 
 describe('ScreenerPage smoke', () => {
   it('loads rows, applies conditions and saves a named screen locally', async () => {
-    const marketItems: MarketItemsResponse = {
+    const screener: ScreenerResponse = {
       items: [
         {
           sku: 'sku_a',
-          base_id: 'base_a',
           name: 'AK Redline',
-          base_name: 'AK Redline',
+          image: 'a.png',
           category: 'rifles',
           category_name: 'Rifles',
           rarity: 'rare',
           rarity_name: 'Rare',
           rarity_color: '#4b69ff',
-          collection: null,
-          collection_name: null,
-          wear: null,
-          wear_name: null,
-          edition: null,
-          kind: 'unique',
-          stackable: false,
-          image: 'a.png',
-          liquidity_tier: 'high',
-          tags: [],
-          provenance_class: 'none',
-          provenance_eligible: false,
-          min_float_micro: null,
-          max_float_micro: null,
-          seed_price_cents: 1000,
+          price_cents: 800,
           reference_price_cents: 1000,
           fvm_cents: 990,
-          confidence_bps: 8000,
-          last_price_cents: null,
-          best_bid_cents: 900,
-          best_ask_cents: 800,
-          mid_cents: 850,
+          discount_vs_reference_bps: 2000,
           spread_bps: 1000,
           change_24h_bps: 300,
           change_7d_bps: null,
-          volume_24h_qty: 3,
           volume_24h_gross_cents: 2400,
-          sparkline: [],
-          discount_vs_reference_bps: 2000,
-          demand: { score_bps: 12_000, label: 'heating' },
-        },
-      ],
-      total: 1,
-      total_pages: 1,
-      page: 1,
-      per_page: 100,
-      revision: 3,
-      world_time_ms: NOW,
-    }
-    const consensus: ConsensusListResponse = {
-      items: [
-        {
-          sku: 'sku_a',
-          day: 1,
-          current_price_cents: 1000,
-          median_target_cents: 1200,
-          low_target_cents: 900,
-          high_target_cents: 1400,
-          expected_change_bps: 2000,
-          bullish_bps: 6200,
-          bearish_bps: 2300,
-          neutral_bps: 1500,
-          confidence_bps: 5500,
-          analyst_count: 6,
-          estimates: [],
-          updated_at_ms: 0,
-        },
-      ],
-      total: 1,
-      page: 1,
-      per_page: 500,
-      total_pages: 1,
-      day: 1,
-      analysts: [],
-      revision: 3,
-      world_time_ms: NOW,
-    }
-    const intake: VaultIntakeResponse = {
-      categories: [],
-      items: [
-        {
-          sku: 'sku_a',
-          category: 'rifles',
-          stock_units: 2,
-          target_units_micro: 1_000_000,
-          soft_cap_units: 4,
-          hard_cap_units: 6,
-          intake_state: 'open',
-          category_state: 'open',
-          demand_score_bps: 12_000,
           demand_label: 'heating',
-          days_of_supply: 1,
+          demand_score_bps: 12_000,
+          confidence_bps: 8000,
+          intake_state: 'open',
+          vault_demand_label: 'heating',
+          consensus_median_target_cents: 1200,
+          consensus_expected_change_bps: 2000,
+          consensus_bullish_bps: 6200,
+          consensus_confidence_bps: 5500,
+          consensus_low_target_cents: 900,
+          consensus_high_target_cents: 1400,
         },
       ],
       total: 1,
       page: 1,
-      per_page: 100,
+      per_page: 50,
       total_pages: 1,
-      user_quota: null,
-      quota_reset_at_ms: null,
-      window_ms: 86_400_000,
+      market_count: 100,
+      consensus_count: 90,
+      screens: [],
       revision: 3,
       world_time_ms: NOW,
     }
     stubApi((url) => {
       if (url.startsWith('/api/me')) return jsonResponse(meFixture)
-      if (url.startsWith('/api/market/items')) return jsonResponse(marketItems)
-      if (url.startsWith('/api/analyst/consensus')) return jsonResponse(consensus)
-      if (url.startsWith('/api/vault/intake')) return jsonResponse(intake)
+      if (url.startsWith('/api/screener')) return jsonResponse(screener)
       return undefined
     })
     renderWithQuery(<ScreenerPage />, '/screener')

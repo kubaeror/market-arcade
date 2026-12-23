@@ -70,6 +70,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::items::router())
         .merge(routes::exchange::router())
         .merge(routes::hall_of_fame::router())
+        .merge(routes::screener::router())
         .merge(routes::booms::router())
         .merge(routes::wanted::router())
         .merge(routes::quiet::router())

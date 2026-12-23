@@ -10,10 +10,8 @@ import type {
 } from '../../lib/screener'
 import {
   SCREENER_COLUMNS,
-  buildScreenerRows,
-  computeScreenAlerts,
+  computeScreenAlertsFromMatches,
   defaultScreenerConfig,
-  evaluateScreen,
   type AlertState,
 } from '../../lib/screener'
 import { useBasket } from '../../context/basket'
@@ -39,7 +37,6 @@ const PAGE_SIZE = 50
 
 export function ScreenerPage() {
   const me = useMe(true)
-  const dataQuery = useScreenerData(true)
   const basket = useBasket()
   const navigate = useNavigate()
   const toast = useToast()
@@ -50,7 +47,7 @@ export function ScreenerPage() {
   const [screensProfile, setScreensProfile] = useState<string | null>(null)
   const [screenName, setScreenName] = useState('')
   const [alertOnSave, setAlertOnSave] = useState(true)
-  const [selectedSkus, setSelectedSkus] = useState<string[]>([])
+  const [selectedBySku, setSelectedBySku] = useState<Record<string, ScreenerRow>>({})
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [newScreenAlerts, setNewScreenAlerts] = useState<
@@ -58,19 +55,14 @@ export function ScreenerPage() {
   >([])
   const [showColumns, setShowColumns] = useState(false)
   const alertStateRef = useRef<AlertState>({ seenByScreen: {} })
-
-  const rows: ScreenerRow[] = useMemo(() => {
-    const data = dataQuery.data
-    if (!data) return []
-    return buildScreenerRows(data.marketItems, data.consensus.items, data.intake)
-  }, [dataQuery.data])
+  const dataQuery = useScreenerData({ config, search, page, screens, perPage: PAGE_SIZE })
 
   // Load profile-scoped saved screens + alert state.
   if (profileId && screensProfile !== profileId) {
     setScreensProfile(profileId)
     setScreens(readScreenerScreens<SavedScreen>(profileId))
     setNewScreenAlerts([])
-    setSelectedSkus([])
+    setSelectedBySku({})
     setPage(1)
   }
   useEffect(() => {
@@ -90,12 +82,17 @@ export function ScreenerPage() {
     [profileId],
   )
 
-  // Evaluate saved-screen alerts whenever the polled dataset or screens change.
+  // Evaluate saved-screen alerts whenever the server summaries or screens change.
   useEffect(() => {
-    if (!profileId || screensProfile !== profileId || rows.length === 0) {
+    const data = dataQuery.data
+    if (!profileId || screensProfile !== profileId || !data) {
       return
     }
-    const result = computeScreenAlerts(rows, screens, alertStateRef.current)
+    const matches: Record<string, string[] | undefined> = {}
+    for (const result of data.screens) {
+      matches[result.id] = result.skus ?? []
+    }
+    const result = computeScreenAlertsFromMatches(matches, screens, alertStateRef.current)
     alertStateRef.current = result.nextState
     writeScreenerAlerts(profileId, result.nextState)
     if (result.alerts.length > 0) {
@@ -118,25 +115,27 @@ export function ScreenerPage() {
         'Screener alert',
       )
     }
-  }, [rows, screens, profileId, screensProfile, toast])
+  }, [dataQuery.data, screens, profileId, screensProfile, toast])
 
-  const filtered = useMemo(() => {
-    const matched = evaluateScreen(rows, config)
-    const needle = search.trim().toLowerCase()
-    if (!needle) return matched
-    return matched.filter((row) =>
-      `${row.name} ${row.sku} ${row.category_name} ${row.rarity_name}`.toLowerCase().includes(needle),
-    )
-  }, [rows, config, search])
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const data = dataQuery.data
+  const filteredTotal = data?.total ?? 0
+  const totalPages = data?.total_pages ?? 1
   const currentPage = Math.min(page, totalPages)
-  const pageRows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const pageRows = data?.items ?? []
+  const screenMatchCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const result of dataQuery.data?.screens ?? []) {
+      counts[result.id] = result.total
+    }
+    return counts
+  }, [dataQuery.data])
 
   useResetOnChange(`${config.logic}:${JSON.stringify(config.conditions)}:${search}`, () => {
     setPage(1)
   })
 
+  const selectedSkus = useMemo(() => Object.keys(selectedBySku), [selectedBySku])
+  const selectedRows = useMemo(() => Object.values(selectedBySku), [selectedBySku])
   const selectedSet = useMemo(() => new Set(selectedSkus), [selectedSkus])
   const activeColumns = useMemo(() => {
     const set = new Set(config.columns)
@@ -244,31 +243,35 @@ export function ScreenerPage() {
     toast.info(`Deleted saved screen “${screen.name}”.`, 'Screen deleted')
   }
 
-  const toggleRow = (sku: string) => {
-    setSelectedSkus((current) =>
-      current.includes(sku) ? current.filter((entry) => entry !== sku) : [...current, sku],
-    )
+  const toggleRow = (row: ScreenerRow) => {
+    setSelectedBySku((current) => {
+      const next = { ...current }
+      if (next[row.sku]) {
+        delete next[row.sku]
+      } else {
+        next[row.sku] = row
+      }
+      return next
+    })
   }
 
   const pageAllSelected =
     pageRows.length > 0 && pageRows.every((row) => selectedSet.has(row.sku))
   const togglePage = () => {
-    if (pageAllSelected) {
-      const pageSet = new Set(pageRows.map((row) => row.sku))
-      setSelectedSkus((current) => current.filter((sku) => !pageSet.has(sku)))
-    } else {
-      setSelectedSkus((current) => [
-        ...new Set([...current, ...pageRows.map((row) => row.sku)]),
-      ])
-    }
+    setSelectedBySku((current) => {
+      const next = { ...current }
+      if (pageAllSelected) {
+        for (const row of pageRows) {
+          delete next[row.sku]
+        }
+      } else {
+        for (const row of pageRows) {
+          next[row.sku] = row
+        }
+      }
+      return next
+    })
   }
-
-  const selectedRows = useMemo(() => {
-    const bySku = new Map(rows.map((row) => [row.sku, row]))
-    return selectedSkus
-      .map((sku) => bySku.get(sku))
-      .filter((row): row is ScreenerRow => Boolean(row))
-  }, [rows, selectedSkus])
 
   const addSelectedToBasket = () => {
     if (selectedRows.length === 0) return
@@ -302,7 +305,7 @@ export function ScreenerPage() {
         'Added to basket',
       )
     }
-    setSelectedSkus([])
+    setSelectedBySku({})
   }
 
   const createLadderFromSelection = () => {
@@ -332,10 +335,9 @@ export function ScreenerPage() {
     )
   }
 
-  const data = dataQuery.data
-  const marketCount = data?.marketItems.length ?? 0
-  const consensusCount = data?.consensus.items.length ?? 0
-  const fetchedAt = data?.consensus.world_time_ms ?? 0
+  const marketCount = data?.market_count ?? 0
+  const consensusCount = data?.consensus_count ?? 0
+  const fetchedAt = data?.world_time_ms ?? 0
 
   return (
     <div className="mx-auto max-w-[1520px] space-y-4 overflow-x-clip px-4 py-4 lg:px-6 lg:py-5">
@@ -351,8 +353,8 @@ export function ScreenerPage() {
         <div className="min-w-0 space-y-4">
           <ScreenerConditionsPanel
             config={config}
-            filteredCount={filtered.length}
-            rowsCount={rows.length}
+            filteredCount={filteredTotal}
+            rowsCount={data?.market_count ?? 0}
             updateConfig={updateConfig}
             addCondition={addCondition}
             updateCondition={updateCondition}
@@ -374,7 +376,7 @@ export function ScreenerPage() {
             alertOnSave={alertOnSave}
             setAlertOnSave={setAlertOnSave}
             saveScreen={saveScreen}
-            rows={rows}
+            screenMatchCounts={screenMatchCounts}
             overwriteScreen={overwriteScreen}
             loadScreen={loadScreen}
             toggleAlert={toggleAlert}
@@ -389,8 +391,8 @@ export function ScreenerPage() {
             setNewScreenAlerts((current) => current.filter((entry) => entry.screenId !== screenId))
           }
           onSelectAlertSku={setSearch}
-          filtered={filtered}
-          rowsCount={rows.length}
+          totalMatches={filteredTotal}
+          rowsCount={data?.market_count ?? 0}
           currentPage={currentPage}
           totalPages={totalPages}
           pageSize={PAGE_SIZE}
@@ -408,12 +410,12 @@ export function ScreenerPage() {
           onSearchChange={setSearch}
           onAddToBasket={addSelectedToBasket}
           onCreateLadder={createLadderFromSelection}
-          onClearSelection={() => setSelectedSkus([])}
+          onClearSelection={() => setSelectedBySku({})}
           onResetConfig={resetConfig}
           onToggleRow={toggleRow}
           onTogglePage={togglePage}
-          onPrevPage={() => setPage((value) => Math.max(1, value - 1))}
-          onNextPage={() => setPage((value) => Math.min(totalPages, value + 1))}
+          onPrevPage={() => setPage(Math.max(1, currentPage - 1))}
+          onNextPage={() => setPage(Math.min(totalPages, currentPage + 1))}
           basketCount={basket.count}
         />
       </div>

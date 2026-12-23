@@ -593,6 +593,15 @@ Snapshot save/load and tick performance are measured in release mode by
   100 unique SKUs in one request with `MarketItemSummary` rows and a `missing`
   list; the web `useSkuLookup` hook chunks larger sets into bounded react-query
   cached batches instead of one detail request per SKU.
+- **Compact Screener read model:** `GET /api/screener` builds one compact row
+  per SKU (quote lite + consensus + effective Vault intake state) and caches
+  the immutable snapshot per world revision/time/viewer in a bounded
+  `ScreenerCache` (two entries); conditions, search, sorting, pagination and
+  saved-screen summaries (`screens[]`, optional matching SKU ids for alerts)
+  run against the cached snapshot outside the world lock. The web Screener
+  loads one filtered page per query instead of paging the entire catalog
+  through `/api/market/items`, `/api/analyst/consensus` and
+  `/api/vault/intake`; conditional GETs still avoid cache builds on 304.
 - **SSE ids/replay/resync:** `SseHub` embeds a per-process boot epoch in every
   event id (`<boot-epoch>-<seq>`) and a monotonic sequence within that epoch,
   assigns ids to every broadcast payload (all existing event kinds), appends to

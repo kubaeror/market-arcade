@@ -584,6 +584,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/rivals` | optional cookie | `list_rivals` |
 | `GET` | `/api/rivals/{firm_id}` | session cookie | `rival_profile` |
 | `POST` | `/api/rivals/{firm_id}/challenges` | session cookie | `offer_challenge_by_rival` |
+| `GET` | `/api/screener` | optional cookie | `routes::screener::query` |
 | `POST` | `/api/session/heartbeat` | session cookie | `routes::session::heartbeat` |
 | `POST` | `/api/session/leave` | session cookie | `routes::session::leave_session` |
 | `POST` | `/api/session/select` | public | `routes::session::select_session` |
@@ -2600,6 +2601,107 @@ print.
   the advanced-world-time contract).
 
 
+## Screener
+
+### `GET /api/screener`
+
+Compact full-catalog Screener query. Optional session cookie applies
+own-quote-excluded FVM and viewer-scoped ETags like `/api/market/items`. The
+server builds one compact row per catalog SKU (market quote, analyst consensus
+and Vault intake state) and caches the snapshot per world
+revision/time/viewer (bounded cache, at most two entries); subsequent queries
+in the same revision evaluate conditions/search/sort/pagination against the
+cache without rebuilding all 38k rows or holding the world lock while
+filtering/serializing. Cached rows are complete for the current revision;
+cache entries are invalidated by revision changes and operator world reset.
+
+Query parameters:
+
+- `page` (1-based, default 1), `per_page` (default 50, clamp `1..=100`).
+- `logic`: `and` (default) or `or` across the active condition list.
+- `conditions`: JSON array of `{field, op, value}` objects (max 32 entries,
+  16 KiB raw); blank `value`s are ignored, values are trimmed and max 128
+  chars. `field` is one of `price_cents`, `discount_vs_reference_bps`,
+  `spread_bps`, `change_24h_bps`, `change_7d_bps`, `volume_24h_gross_cents`,
+  `demand_score_bps`, `consensus_expected_change_bps`, `consensus_bullish_bps`,
+  `consensus_confidence_bps`, `confidence_bps` (numeric) or `intake_state`,
+  `demand_label`, `category`, `rarity` (text); `op` is one of `gte`, `lte`,
+  `eq`, `neq`, `contains` with numeric/text semantics matching the web
+  Screener (numeric `contains` matches decimal string form; empty conditions
+  return all SKUs).
+- `search`: case-insensitive substring over `name`, `sku`, `category_name`
+  and `rarity_name` (applied after conditions, before pagination).
+- `sort`: same sort names as `/api/market/items`, default `top_volume`
+  (`volume_24h_gross_cents` desc, `volume_24h_qty` desc, SKU ascending); all
+  sorts end with SKU ascending tie-break.
+- `screens`: optional JSON array of saved-screen query summaries (max 32
+  entries, 32 KiB raw) `{id, logic?, conditions, include_skus?}`; ids must be
+  unique and 1–64 chars, each screen accepts up to 32 conditions. Returns one
+  `screens[]` entry per request in order with `total` (matching SKU count) and,
+  only when `include_skus=true`, `skus` (matching SKU ids in canonical
+  `top_volume` order, bounded by catalog size). Used by the web Screener for
+  saved-screen match counts and new-match alerts without downloading all rows.
+
+**200 OK** (page of compact rows plus catalog/consensus counts and optional
+saved-screen summaries):
+
+```json
+{
+  "items": [
+    {
+      "sku": "sticker-34_stack",
+      "name": "Sticker | Banana",
+      "image": "sticker-34.webp",
+      "category": "stickers",
+      "category_name": "Stickers",
+      "rarity": "rarity_rare",
+      "rarity_name": "High Grade",
+      "rarity_color": "#4b69ff",
+      "price_cents": 85,
+      "reference_price_cents": 85,
+      "fvm_cents": 85,
+      "discount_vs_reference_bps": null,
+      "spread_bps": null,
+      "change_24h_bps": null,
+      "change_7d_bps": null,
+      "volume_24h_gross_cents": 0,
+      "demand_label": "steady",
+      "demand_score_bps": 10000,
+      "confidence_bps": 8000,
+      "intake_state": "open",
+      "vault_demand_label": "steady",
+      "consensus_median_target_cents": 85,
+      "consensus_expected_change_bps": 0,
+      "consensus_bullish_bps": 1666,
+      "consensus_confidence_bps": 7588,
+      "consensus_low_target_cents": 82,
+      "consensus_high_target_cents": 89
+    }
+  ],
+  "total": 38346,
+  "page": 1,
+  "per_page": 50,
+  "total_pages": 767,
+  "market_count": 38346,
+  "consensus_count": 38346,
+  "screens": [],
+  "revision": 42,
+  "world_time_ms": 1790000000000
+}
+```
+
+The response is wrapped with the same conditional-GET headers as other read
+endpoints (`ETag` / `Cache-Control` / `Vary: Cookie`; ETag includes catalog and
+content versions, world revision/time, viewer presence and normalized query
+parameters/conditions/screens); matching `If-None-Match`/HEAD returns `304`
+without building or scanning the read model and `400` errors are never
+converted to `304`. Row fields are computed under one lock from
+`quote_lite_with_book`, `analyst_consensus_list` and
+`vault_effective_sku_state`, matching the existing market/analyst/intake
+contracts. **Errors:** `400 invalid_request` for malformed conditions/screens/
+pagination or invalid logic/field/op/limits, `400 invalid_sort` for an unknown
+sort.
+
 ## Collections album
 
 Public read-only collection album derived from `BaseItem.collection` membership
@@ -3115,7 +3217,8 @@ summaries: `sku`, `category`, `stock_units`, `target_units_micro`,
 count before pagination), `page`, `per_page`, `total_pages`, `user_quota`,
 `quota_reset_at_ms`, `window_ms`, `revision`, `world_time_ms`. The default
 page cap keeps the response bounded (~100 rows instead of all 38,346); clients
-that need every row (Screener) fetch pages of 500. **Errors:** `400
+that need every row fetch pages of 500 (the Screener uses the compact
+`GET /api/screener` query below). **Errors:** `400
 invalid_request` for malformed pagination or an invalid `skus` list.
 
 ### `GET /api/vault/promos`

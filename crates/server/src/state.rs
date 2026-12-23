@@ -1,6 +1,6 @@
 //! Shared Axum application state and snapshot persistence helpers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -183,6 +183,78 @@ pub struct IdempotentCommit {
     pub revision: u64,
     /// World time (game milliseconds) at the committed mutation.
     pub world_time_ms: i64,
+}
+
+/// Bounded revision-keyed cache of compact Screener rows. At most two
+/// revision/viewer snapshots are retained so memory stays bounded while
+/// repeated Screener queries in one revision avoid rebuilding all rows.
+#[derive(Debug, Default)]
+pub struct ScreenerCache {
+    entries: VecDeque<ScreenerCacheEntry>,
+}
+
+#[derive(Debug)]
+struct ScreenerCacheEntry {
+    revision: u64,
+    world_time_ms: i64,
+    viewer: Option<String>,
+    rows: Arc<Vec<crate::dto::screener::ScreenerRow>>,
+    consensus_count: usize,
+}
+
+impl ScreenerCache {
+    const MAX_ENTRIES: usize = 2;
+
+    /// Returns a cached Screener snapshot for the exact world revision,
+    /// world time and viewer, if retained.
+    pub(crate) fn get(
+        &self,
+        revision: u64,
+        world_time_ms: i64,
+        viewer: Option<&str>,
+    ) -> Option<(Arc<Vec<crate::dto::screener::ScreenerRow>>, usize)> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.revision == revision
+                    && entry.world_time_ms == world_time_ms
+                    && entry.viewer.as_deref() == viewer
+            })
+            .map(|entry| (Arc::clone(&entry.rows), entry.consensus_count))
+    }
+
+    /// Stores a newly built snapshot, replacing an identical key and evicting
+    /// the oldest entry when full.
+    pub(crate) fn insert(
+        &mut self,
+        revision: u64,
+        world_time_ms: i64,
+        viewer: Option<&str>,
+        rows: Arc<Vec<crate::dto::screener::ScreenerRow>>,
+        consensus_count: usize,
+    ) {
+        self.entries.retain(|entry| {
+            !(entry.revision == revision
+                && entry.world_time_ms == world_time_ms
+                && entry.viewer.as_deref() == viewer)
+        });
+        while self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(ScreenerCacheEntry {
+            revision,
+            world_time_ms,
+            viewer: viewer.map(str::to_string),
+            rows,
+            consensus_count,
+        });
+    }
+
+    /// Clears all cached snapshots (operator world replacement).
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 /// Shared state for coalesced tick persistence: one pending flag, a single
@@ -372,6 +444,8 @@ pub struct AppState {
     /// Count of expensive read-model builds executed after conditional-GET
     /// misses (observability and tests proving 304 responses avoid work).
     pub read_model_builds: Arc<AtomicU64>,
+    /// Bounded revision-keyed compact Screener row cache.
+    pub(crate) screener_cache: Arc<StdMutex<ScreenerCache>>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -1522,6 +1596,10 @@ impl AppState {
             *world = new_world;
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
+            self.screener_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
             drop(world);
             Ok(prepared.revision)
         })

@@ -1,7 +1,6 @@
 import { BellRing, Save, Trash2 } from 'lucide-react'
 
 import type { SavedScreen } from '../../lib/screener'
-import { evaluateScreen, type ScreenerRow } from '../../lib/screener'
 import { cn } from '../../lib/cn'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -14,7 +13,7 @@ export function ScreenerSavedScreensPanel({
   alertOnSave,
   setAlertOnSave,
   saveScreen,
-  rows,
+  screenMatchCounts,
   overwriteScreen,
   loadScreen,
   toggleAlert,
@@ -27,7 +26,7 @@ export function ScreenerSavedScreensPanel({
   alertOnSave: boolean
   setAlertOnSave: (value: boolean) => void
   saveScreen: () => void
-  rows: ScreenerRow[]
+  screenMatchCounts: Record<string, number>
   overwriteScreen: (id: string) => void
   loadScreen: (screen: SavedScreen) => void
   toggleAlert: (id: string) => void
@@ -84,7 +83,7 @@ export function ScreenerSavedScreensPanel({
                 ) : (
                   <ul className="space-y-2">
                     {screens.map((screen) => {
-                      const matchedCount = evaluateScreen(rows, screen.config).length
+                      const matchedCount = screenMatchCounts[screen.id] ?? 0
                       return (
                         <li
                           key={screen.id}

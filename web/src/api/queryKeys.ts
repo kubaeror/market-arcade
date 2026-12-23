@@ -100,4 +100,5 @@ export const queryKeys = {
   tradeJournal: ['trade-journal'] as const,
   operator: (scope: string) => ['operator', scope] as const,
   screener: ['screener'] as const,
+  screenerQuery: (params: Record<string, unknown>) => ['screener', params] as const,
 }

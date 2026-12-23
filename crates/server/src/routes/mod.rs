@@ -30,6 +30,7 @@ pub mod profiles;
 pub mod quests;
 pub mod quiet;
 pub mod rivals;
+pub mod screener;
 pub mod session;
 pub mod sim;
 pub mod test_helpers;
