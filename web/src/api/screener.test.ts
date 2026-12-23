@@ -119,7 +119,7 @@ describe('screener API helper', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('chunks more than 32 saved screens into follow-up queries without dropping any', async () => {
+  it('chunks more than 8 saved screens into follow-up queries without dropping any', async () => {
     const requests: Array<URLSearchParams> = []
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
@@ -159,7 +159,7 @@ describe('screener API helper', () => {
       conditions: [],
       screens,
     })
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
     expect(result.screens).toHaveLength(37)
     expect(result.screens.map((screen) => screen.id)).toEqual(
       screens.map((screen) => screen.id),
@@ -167,5 +167,67 @@ describe('screener API helper', () => {
     expect(result.screens[0].skus).toEqual(['s0'])
     expect(requests[0].get('per_page')).toBe('50')
     expect(requests[1].get('per_page')).toBe('1')
+    expect(requests.map((params) => JSON.parse(params.get('screens') ?? '[]').length))
+      .toEqual([8, 8, 8, 8, 5])
+  })
+
+  it('validates condition/screen bounds locally instead of sending invalid requests', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const baseRequest = {
+      page: 1,
+      perPage: 50,
+      logic: 'and' as const,
+      conditions: [],
+      screens: [],
+    }
+    await expect(
+      fetchScreener({
+        ...baseRequest,
+        conditions: Array.from({ length: 33 }, () => ({
+          field: 'price_cents',
+          op: 'gte',
+          value: '1',
+        })),
+      }),
+    ).rejects.toThrow(/At most 32 conditions/)
+    await expect(
+      fetchScreener({
+        ...baseRequest,
+        conditions: [
+          { field: 'category', op: 'contains', value: 'x'.repeat(129) },
+        ],
+      }),
+    ).rejects.toThrow(/128 characters or fewer/)
+    await expect(
+      fetchScreener({
+        ...baseRequest,
+        conditions: [{ field: 'unknown_field', op: 'eq', value: '1' }],
+      }),
+    ).rejects.toThrow(/Unknown condition field/)
+    await expect(
+      fetchScreener({
+        ...baseRequest,
+        conditions: [{ field: 'price_cents', op: 'nope', value: '1' }],
+      }),
+    ).rejects.toThrow(/Unknown condition operator/)
+    await expect(
+      fetchScreener({
+        ...baseRequest,
+        screens: [
+          {
+            id: 'bad_screen',
+            logic: 'and',
+            conditions: Array.from({ length: 33 }, () => ({
+              field: 'price_cents',
+              op: 'gte',
+              value: '1',
+            })),
+            include_skus: true,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/At most 32 conditions/)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

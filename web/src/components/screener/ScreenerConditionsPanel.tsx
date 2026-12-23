@@ -11,6 +11,7 @@ import { SCREENER_FIELDS, SCREENER_OPERATORS } from '../../lib/screener'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
 import { Select } from '../ui/Select'
+import { SCREENER_MAX_CONDITION_VALUE_LENGTH, SCREENER_MAX_CONDITIONS } from '../../lib/screenerRules'
 import { conditionSummary } from './screenerHelpers'
 
 export function ScreenerConditionsPanel({
@@ -22,6 +23,7 @@ export function ScreenerConditionsPanel({
   updateCondition,
   removeCondition,
   resetConfig,
+  validationError,
 }: {
   config: ScreenerConfig
   filteredCount: number
@@ -31,6 +33,7 @@ export function ScreenerConditionsPanel({
   updateCondition: (id: string, patch: Partial<ScreenerCondition>) => void
   removeCondition: (id: string) => void
   resetConfig: () => void
+  validationError?: string | null
 }) {
   return (
             <section className="panel-surface overflow-hidden">
@@ -117,6 +120,7 @@ export function ScreenerConditionsPanel({
                           <input
                             type="text"
                             value={condition.value}
+                            maxLength={SCREENER_MAX_CONDITION_VALUE_LENGTH}
                             onChange={(event) =>
                               updateCondition(condition.id, { value: event.target.value })
                             }
@@ -140,6 +144,7 @@ export function ScreenerConditionsPanel({
                     variant="secondary"
                     size="sm"
                     onClick={addCondition}
+                    disabled={config.conditions.length >= SCREENER_MAX_CONDITIONS}
                     leftIcon={<Plus className="size-3.5" />}
                   >
                     Add condition
@@ -156,7 +161,16 @@ export function ScreenerConditionsPanel({
                 <div className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px] text-text2">
                   Matches: <span className="num font-semibold text-text">{filteredCount}</span> of{' '}
                   <span className="num">{rowsCount}</span> SKUs
+                  <span className="mt-1 block text-[10px] text-text3">
+                    {config.conditions.length}/{SCREENER_MAX_CONDITIONS} conditions · values up to{' '}
+                    {SCREENER_MAX_CONDITION_VALUE_LENGTH} chars
+                  </span>
                 </div>
+                {validationError && (
+                  <p role="alert" className="rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-[11px] text-loss">
+                    {validationError}
+                  </p>
+                )}
               </div>
             </section>
   )

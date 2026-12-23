@@ -23,13 +23,21 @@ export function chunkSkuLookup(skus: string[], batchSize = SKU_LOOKUP_BATCH_SIZE
  * cached batch lookups (`GET /api/catalog/lookup`) instead of one detail
  * request per SKU. Active batches still refresh on the throttled 4 s live tick
  * cadence because summary quotes include FVM/change/sparkline fields. */
-export function useSkuLookup(skus: string[]): Map<string, MarketItemSummary> {
+export function useSkuLookup(
+  skus: string[],
+  refreshKey?: string | number,
+  enabled = true,
+): Map<string, MarketItemSummary> {
   const chunks = useMemo(() => chunkSkuLookup(skus), [skus])
   const queries = useQueries({
     queries: chunks.map((chunk) => ({
-      queryKey: queryKeys.market.lookup(chunk),
+      queryKey:
+        refreshKey === undefined
+          ? queryKeys.market.lookup(chunk)
+          : [...queryKeys.market.lookup(chunk), refreshKey],
       queryFn: () => marketApi.lookup(chunk),
       staleTime: QUERY_STALE_MS.reference,
+      enabled,
     })),
   })
   return useMemo(() => {

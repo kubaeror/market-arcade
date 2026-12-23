@@ -129,11 +129,7 @@ export function ScreenerResults({
                 </div>
               </header>
 
-              {loading && !hasData ? (
-                <div className="p-4">
-                  <SkeletonRows rows={10} />
-                </div>
-              ) : error != null && !hasData ? (
+              {error != null ? (
                 <div className="p-4">
                   <ErrorState
                     error={error}
@@ -141,6 +137,10 @@ export function ScreenerResults({
                     onRetry={onRefresh}
                     compact
                   />
+                </div>
+              ) : loading && !hasData ? (
+                <div className="p-4">
+                  <SkeletonRows rows={10} />
                 </div>
               ) : (
                 <>

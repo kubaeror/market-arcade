@@ -12,13 +12,21 @@ import {
   SCREENER_COLUMNS,
   computeScreenAlertsFromMatches,
   defaultScreenerConfig,
+  screenMatchesFromResults,
   type AlertState,
 } from '../../lib/screener'
+import {
+  SCREENER_MAX_CONDITIONS,
+  SCREENER_MAX_CONDITION_VALUE_LENGTH,
+  savedScreenValidationError,
+  screenerConfigValidationError,
+} from '../../lib/screenerRules'
 import { useBasket } from '../../context/basket'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useMe } from '../../hooks/queries'
 import { useScreenerData } from '../../hooks/screenerQueries'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import {
   readScreenerAlerts,
   readScreenerScreens,
@@ -34,6 +42,32 @@ import { ScreenerSavedScreensPanel } from '../../components/screener/ScreenerSav
 import { cloneConfig, newConditionId } from '../../components/screener/screenerHelpers'
 
 const PAGE_SIZE = 50
+const EMPTY_ROWS: ScreenerRow[] = []
+
+interface SelectedRowMeta {
+  sku: string
+  name: string
+  image: string
+  rarity_color: string
+  price_cents: number | null
+  reference_price_cents: number
+}
+
+function selectedMetaFromRow(
+  row: Pick<
+    ScreenerRow,
+    'sku' | 'name' | 'image' | 'rarity_color' | 'price_cents' | 'reference_price_cents'
+  >,
+): SelectedRowMeta {
+  return {
+    sku: row.sku,
+    name: row.name,
+    image: row.image,
+    rarity_color: row.rarity_color,
+    price_cents: row.price_cents,
+    reference_price_cents: row.reference_price_cents,
+  }
+}
 
 export function ScreenerPage() {
   const me = useMe(true)
@@ -47,7 +81,7 @@ export function ScreenerPage() {
   const [screensProfile, setScreensProfile] = useState<string | null>(null)
   const [screenName, setScreenName] = useState('')
   const [alertOnSave, setAlertOnSave] = useState(true)
-  const [selectedBySku, setSelectedBySku] = useState<Record<string, ScreenerRow>>({})
+  const [selectedBySku, setSelectedBySku] = useState<Record<string, SelectedRowMeta>>({})
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [newScreenAlerts, setNewScreenAlerts] = useState<
@@ -55,7 +89,36 @@ export function ScreenerPage() {
   >([])
   const [showColumns, setShowColumns] = useState(false)
   const alertStateRef = useRef<AlertState>({ seenByScreen: {} })
-  const dataQuery = useScreenerData({ config, search, page, screens, perPage: PAGE_SIZE })
+  const configValidationError = screenerConfigValidationError(config)
+  const screenValidationErrors = useMemo(() => {
+    const errors: Record<string, string> = {}
+    const seenIds = new Set<string>()
+    for (const screen of screens) {
+      const id = screen.id.trim()
+      let error = savedScreenValidationError(screen)
+      if (!error && seenIds.has(id)) {
+        error = 'Duplicate saved screen id.'
+      }
+      if (id) {
+        seenIds.add(id)
+      }
+      if (error) {
+        errors[screen.id] = error
+      }
+    }
+    return errors
+  }, [screens])
+  const validScreens = useMemo(
+    () => screens.filter((screen) => !screenValidationErrors[screen.id]),
+    [screens, screenValidationErrors],
+  )
+  const dataQuery = useScreenerData({
+    config,
+    search,
+    page,
+    screens: validScreens,
+    perPage: PAGE_SIZE,
+  })
 
   // Load profile-scoped saved screens + alert state.
   if (profileId && screensProfile !== profileId) {
@@ -85,13 +148,16 @@ export function ScreenerPage() {
   // Evaluate saved-screen alerts whenever the server summaries or screens change.
   useEffect(() => {
     const data = dataQuery.data
-    if (!profileId || screensProfile !== profileId || !data) {
+    if (
+      !profileId ||
+      screensProfile !== profileId ||
+      !data ||
+      dataQuery.isPlaceholderData ||
+      dataQuery.isError
+    ) {
       return
     }
-    const matches: Record<string, string[] | undefined> = {}
-    for (const result of data.screens) {
-      matches[result.id] = result.skus ?? []
-    }
+    const matches = screenMatchesFromResults(data.screens)
     const result = computeScreenAlertsFromMatches(matches, screens, alertStateRef.current)
     alertStateRef.current = result.nextState
     writeScreenerAlerts(profileId, result.nextState)
@@ -115,28 +181,80 @@ export function ScreenerPage() {
         'Screener alert',
       )
     }
-  }, [dataQuery.data, screens, profileId, screensProfile, toast])
+  }, [
+    dataQuery.data,
+    dataQuery.isError,
+    dataQuery.isPlaceholderData,
+    screens,
+    profileId,
+    screensProfile,
+    toast,
+  ])
 
   const data = dataQuery.data
-  const filteredTotal = data?.total ?? 0
-  const totalPages = data?.total_pages ?? 1
+  const settledData = data
+  if (settledData && settledData.total_pages > 0 && page > settledData.total_pages) {
+    setPage(settledData.total_pages)
+  }
+  const totalPages = settledData?.total_pages ?? 1
   const currentPage = Math.min(page, totalPages)
-  const pageRows = data?.items ?? []
+  const currentData =
+    settledData && settledData.page === page && page <= settledData.total_pages
+      ? settledData
+      : undefined
+  const hasCurrentPageData = Boolean(currentData)
+  const pageRows = currentData ? currentData.items : EMPTY_ROWS
+  const filteredTotal = currentData ? currentData.total : 0
   const screenMatchCounts = useMemo(() => {
     const counts: Record<string, number> = {}
-    for (const result of dataQuery.data?.screens ?? []) {
+    for (const result of settledData?.screens ?? []) {
       counts[result.id] = result.total
     }
     return counts
-  }, [dataQuery.data])
+  }, [settledData])
 
   useResetOnChange(`${config.logic}:${JSON.stringify(config.conditions)}:${search}`, () => {
     setPage(1)
   })
 
   const selectedSkus = useMemo(() => Object.keys(selectedBySku), [selectedBySku])
-  const selectedRows = useMemo(() => Object.values(selectedBySku), [selectedBySku])
   const selectedSet = useMemo(() => new Set(selectedSkus), [selectedSkus])
+  const pageRowsBySku = useMemo(
+    () => new Map(pageRows.map((row) => [row.sku, row])),
+    [pageRows],
+  )
+  const offPageSelectedSkus = useMemo(
+    () => selectedSkus.filter((sku) => !pageRowsBySku.has(sku)),
+    [selectedSkus, pageRowsBySku],
+  )
+  const lookupKey = settledData
+    ? `${settledData.revision}:${settledData.world_time_ms}`
+    : undefined
+  const lookupBySku = useSkuLookup(offPageSelectedSkus, lookupKey, Boolean(settledData))
+  const selectedRows = useMemo(
+    () =>
+      selectedSkus
+        .map((sku) => {
+          const pageRow = pageRowsBySku.get(sku)
+          if (pageRow) {
+            return selectedMetaFromRow(pageRow)
+          }
+          const lookup = lookupBySku.get(sku)
+          if (lookup) {
+            return selectedMetaFromRow({
+              sku,
+              name: lookup.name,
+              image: lookup.image,
+              rarity_color: lookup.rarity_color,
+              price_cents: lookup.best_ask_cents ?? lookup.reference_price_cents,
+              reference_price_cents: lookup.reference_price_cents,
+            })
+          }
+          return selectedBySku[sku]
+        })
+        .filter((row): row is SelectedRowMeta => Boolean(row)),
+    [selectedSkus, pageRowsBySku, lookupBySku, selectedBySku],
+  )
   const activeColumns = useMemo(() => {
     const set = new Set(config.columns)
     return SCREENER_COLUMNS.filter((column) => set.has(column.id))
@@ -147,6 +265,13 @@ export function ScreenerPage() {
   }
 
   const addCondition = () => {
+    if (config.conditions.length >= SCREENER_MAX_CONDITIONS) {
+      toast.error(
+        `At most ${SCREENER_MAX_CONDITIONS} conditions are allowed.`,
+        'Conditions',
+      )
+      return
+    }
     updateConfig((current) => ({
       ...current,
       conditions: [
@@ -162,10 +287,14 @@ export function ScreenerPage() {
   }
 
   const updateCondition = (id: string, patch: Partial<ScreenerCondition>) => {
+    const boundedPatch =
+      patch.value !== undefined
+        ? { ...patch, value: patch.value.slice(0, SCREENER_MAX_CONDITION_VALUE_LENGTH) }
+        : patch
     updateConfig((current) => ({
       ...current,
       conditions: current.conditions.map((condition) =>
-        condition.id === id ? { ...condition, ...patch } : condition,
+        condition.id === id ? { ...condition, ...boundedPatch } : condition,
       ),
     }))
   }
@@ -196,6 +325,11 @@ export function ScreenerPage() {
       toast.error('Profile is still loading — try again.', 'Save screen')
       return
     }
+    const validationError = screenerConfigValidationError(config)
+    if (validationError) {
+      toast.error(validationError, 'Save screen')
+      return
+    }
     const now = Date.now()
     const screen: SavedScreen = {
       id: `scr_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -214,6 +348,14 @@ export function ScreenerPage() {
   }
 
   const overwriteScreen = (id: string) => {
+    const validationError = savedScreenValidationError({
+      id,
+      config: { logic: config.logic, conditions: config.conditions },
+    })
+    if (validationError) {
+      toast.error(validationError, 'Update screen')
+      return
+    }
     persistScreens(
       screens.map((screen) =>
         screen.id === id
@@ -225,6 +367,11 @@ export function ScreenerPage() {
   }
 
   const loadScreen = (screen: SavedScreen) => {
+    const validationError = savedScreenValidationError(screen)
+    if (validationError) {
+      toast.error(validationError, 'Load screen')
+      return
+    }
     setConfig(cloneConfig(screen.config))
     toast.info(`Loaded saved screen “${screen.name}”.`, 'Screen loaded')
   }
@@ -249,7 +396,7 @@ export function ScreenerPage() {
       if (next[row.sku]) {
         delete next[row.sku]
       } else {
-        next[row.sku] = row
+        next[row.sku] = selectedMetaFromRow(row)
       }
       return next
     })
@@ -266,7 +413,7 @@ export function ScreenerPage() {
         }
       } else {
         for (const row of pageRows) {
-          next[row.sku] = row
+          next[row.sku] = selectedMetaFromRow(row)
         }
       }
       return next
@@ -335,9 +482,9 @@ export function ScreenerPage() {
     )
   }
 
-  const marketCount = data?.market_count ?? 0
-  const consensusCount = data?.consensus_count ?? 0
-  const fetchedAt = data?.world_time_ms ?? 0
+  const marketCount = settledData?.market_count ?? 0
+  const consensusCount = settledData?.consensus_count ?? 0
+  const fetchedAt = settledData?.world_time_ms ?? 0
 
   return (
     <div className="mx-auto max-w-[1520px] space-y-4 overflow-x-clip px-4 py-4 lg:px-6 lg:py-5">
@@ -354,12 +501,13 @@ export function ScreenerPage() {
           <ScreenerConditionsPanel
             config={config}
             filteredCount={filteredTotal}
-            rowsCount={data?.market_count ?? 0}
+            rowsCount={settledData?.market_count ?? 0}
             updateConfig={updateConfig}
             addCondition={addCondition}
             updateCondition={updateCondition}
             removeCondition={removeCondition}
             resetConfig={resetConfig}
+            validationError={configValidationError}
           />
 
           <ScreenerColumnsPanel
@@ -377,6 +525,7 @@ export function ScreenerPage() {
             setAlertOnSave={setAlertOnSave}
             saveScreen={saveScreen}
             screenMatchCounts={screenMatchCounts}
+            screenValidationErrors={screenValidationErrors}
             overwriteScreen={overwriteScreen}
             loadScreen={loadScreen}
             toggleAlert={toggleAlert}
@@ -392,7 +541,7 @@ export function ScreenerPage() {
           }
           onSelectAlertSku={setSearch}
           totalMatches={filteredTotal}
-          rowsCount={data?.market_count ?? 0}
+          rowsCount={settledData?.market_count ?? 0}
           currentPage={currentPage}
           totalPages={totalPages}
           pageSize={PAGE_SIZE}
@@ -401,9 +550,9 @@ export function ScreenerPage() {
           selectedSkus={selectedSkus}
           selectedSet={selectedSet}
           pageAllSelected={pageAllSelected}
-          loading={dataQuery.isLoading && !data}
-          error={dataQuery.isError && !data ? dataQuery.error : null}
-          hasData={Boolean(data)}
+          loading={!hasCurrentPageData && dataQuery.isFetching && !dataQuery.isError}
+          error={dataQuery.isError ? dataQuery.error : null}
+          hasData={hasCurrentPageData}
           isFetching={dataQuery.isFetching}
           onRefresh={() => void dataQuery.refetch()}
           search={search}

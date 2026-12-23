@@ -81,6 +81,9 @@ pub struct ScreenerScreenResult {
     /// Matching SKUs in canonical `top_volume` order when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skus: Option<Vec<String>>,
+    /// True when `skus` was truncated by the per-request SKU budget.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skus_truncated: bool,
 }
 
 /// Response for `GET /api/screener`.

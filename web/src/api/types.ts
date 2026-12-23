@@ -957,6 +957,7 @@ export interface ScreenerScreenResult {
   id: string
   total: number
   skus?: string[]
+  skus_truncated?: boolean
 }
 
 export interface ScreenerRowData {

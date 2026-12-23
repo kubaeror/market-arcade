@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
 import type {
   ScreenerConditionQuery,
@@ -7,16 +7,11 @@ import type {
 import { fetchScreener } from '../api/screener'
 import { queryKeys } from '../api/queryKeys'
 import type { SavedScreen, ScreenerConfig } from '../lib/screener'
+import { normalizeConditionQueries } from '../lib/screenerRules'
 
 /** Mirror of the server's empty-condition semantics (blank values ignored). */
 function conditionQueries(conditions: ScreenerConfig['conditions']): ScreenerConditionQuery[] {
-  return conditions
-    .map((condition) => ({
-      field: condition.field,
-      op: condition.op,
-      value: condition.value.trim(),
-    }))
-    .filter((condition) => condition.value !== '')
+  return normalizeConditionQueries(conditions)
 }
 
 function screenQueries(screens: SavedScreen[]): ScreenerScreenQuery[] {
@@ -70,8 +65,23 @@ export function useScreenerData(params: ScreenerRequestParams, enabled = true) {
         screens,
       }),
     enabled,
-    staleTime: 10_000,
+    staleTime: 0,
     refetchInterval: 20_000,
-    placeholderData: keepPreviousData,
+    // Keep the current page visible while only saved-screen summaries change
+    // (save/toggle/update); never show a different page/config's rows.
+    placeholderData: (previousData, previousQuery) => {
+      const previous = previousQuery?.queryKey[1] as typeof keyParams | undefined
+      if (!previous) {
+        return undefined
+      }
+      const samePageView =
+        previous.logic === keyParams.logic &&
+        previous.search === keyParams.search &&
+        previous.page === keyParams.page &&
+        previous.perPage === keyParams.perPage &&
+        previous.sort === keyParams.sort &&
+        JSON.stringify(previous.conditions) === JSON.stringify(keyParams.conditions)
+      return samePageView ? previousData : undefined
+    },
   })
 }

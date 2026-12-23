@@ -361,6 +361,76 @@ async fn screener_conditions_search_saved_screens_and_alerts_summary() {
 }
 
 #[tokio::test]
+async fn screener_saved_screen_sku_budget_and_evaluation_work_are_bounded() {
+    let (app, _state) = test_app(306).await;
+    let screens: Vec<Value> = (0..8)
+        .map(|index| {
+            json!({
+                "id": format!("s{index}"),
+                "logic": "and",
+                "conditions": [],
+                "include_skus": true
+            })
+        })
+        .collect();
+    let response = get(
+        &app,
+        &screener_uri(&format!(
+            "per_page=1&screens={}",
+            pct(&serde_json::to_string(&screens).expect("screens"))
+        )),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let results = response.json["screens"].as_array().expect("screens");
+    assert_eq!(results.len(), 8);
+    let mut returned_skus = 0usize;
+    for (index, result) in results.iter().enumerate() {
+        assert_eq!(result["total"], 4108);
+        let skus = result["skus"].as_array().expect("skus");
+        returned_skus += skus.len();
+        if index == 0 {
+            assert_eq!(skus.len(), 4108);
+            assert!(result.get("skus_truncated").is_none());
+        } else if index == 1 {
+            assert_eq!(skus.len(), 892);
+            assert_eq!(result["skus_truncated"], true);
+        } else {
+            assert_eq!(skus.len(), 0);
+            assert_eq!(result["skus_truncated"], true);
+        }
+    }
+    assert_eq!(returned_skus, 5_000);
+    let encoded = serde_json::to_vec(&response.json).expect("encode response");
+    assert!(
+        encoded.len() < 1_000_000,
+        "bounded screen sku response grew to {} bytes",
+        encoded.len()
+    );
+
+    let too_many: Vec<Value> = (0..9)
+        .map(|index| {
+            json!({
+                "id": format!("s{index}"),
+                "logic": "and",
+                "conditions": [],
+                "include_skus": false
+            })
+        })
+        .collect();
+    let rejected = get(
+        &app,
+        &screener_uri(&format!(
+            "screens={}",
+            pct(&serde_json::to_string(&too_many).expect("screens"))
+        )),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+    assert_eq!(rejected.json["error"]["code"], "invalid_request");
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn screener_conditional_get_cache_viewer_and_concurrency_semantics() {
     let (app, state) = test_app(304).await;
@@ -573,7 +643,7 @@ async fn screener_validates_query_parameters_and_bounds() {
     assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
     assert_eq!(duplicate.json["error"]["code"], "invalid_request");
 
-    let too_many_screens: Vec<Value> = (0..33)
+    let too_many_screens: Vec<Value> = (0..9)
         .map(|index| {
             json!({
                 "id": format!("s{index}"),

@@ -69,6 +69,7 @@ import {
   computeScreenAlerts,
   computeScreenAlertsFromMatches,
   evaluateScreen,
+  screenMatchesFromResults,
   type SavedScreen,
 } from './screener'
 
@@ -441,6 +442,47 @@ describe('screener helpers', () => {
     const third = computeScreenAlerts(rows, screens, { seenByScreen: { s1: [] } })
     expect(third.alerts).toEqual([
       { screenId: 's1', screenName: 'Discounts', newSkus: ['sku_a'] },
+    ])
+  })
+
+  it('does not treat placeholder screen summaries without skus as seen or as new matches', () => {
+    const screens: SavedScreen[] = [
+      {
+        id: 's1',
+        name: 'Discounts',
+        config: {
+          logic: 'and',
+          columns: [...DEFAULT_SCREENER_COLUMNS],
+          conditions: [],
+        },
+        alertEnabled: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]
+    const placeholderMatches = screenMatchesFromResults([
+      { id: 's1', total: 0 },
+      { id: 'other', total: 2, skus: ['sku_x'] },
+    ])
+    expect(placeholderMatches).toEqual({ other: ['sku_x'] })
+    const afterPlaceholder = computeScreenAlertsFromMatches(
+      placeholderMatches,
+      screens,
+      { seenByScreen: { s1: ['sku_a'] } },
+    )
+    expect(afterPlaceholder.alerts).toEqual([])
+    expect(afterPlaceholder.nextState.seenByScreen.s1).toEqual(['sku_a'])
+
+    const realMatches = screenMatchesFromResults([
+      { id: 's1', total: 2, skus: ['sku_a', 'sku_b'] },
+    ])
+    const afterReal = computeScreenAlertsFromMatches(
+      realMatches,
+      screens,
+      afterPlaceholder.nextState,
+    )
+    expect(afterReal.alerts).toEqual([
+      { screenId: 's1', screenName: 'Discounts', newSkus: ['sku_b'] },
     ])
   })
 

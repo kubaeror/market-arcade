@@ -257,6 +257,21 @@ export interface AlertState {
   seenByScreen: Record<string, string[]>
 }
 
+/** Extracts matching SKU lists from server screen summaries, skipping entries
+ * whose `skus` field is absent (disabled screens or placeholder responses) so
+ * they cannot overwrite persisted seen state. */
+export function screenMatchesFromResults<T extends { id: string; skus?: string[] }>(
+  results: readonly T[],
+): Record<string, string[]> {
+  const matches: Record<string, string[]> = {}
+  for (const result of results) {
+    if (result.skus !== undefined) {
+      matches[result.id] = result.skus
+    }
+  }
+  return matches
+}
+
 /** Detects newly matching SKUs for alert-enabled screens and returns the
  * next seen-state (bounded to currently matched SKUs per screen). */
 export function computeScreenAlertsFromMatches(

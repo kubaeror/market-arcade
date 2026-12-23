@@ -2634,13 +2634,17 @@ Query parameters:
 - `sort`: same sort names as `/api/market/items`, default `top_volume`
   (`volume_24h_gross_cents` desc, `volume_24h_qty` desc, SKU ascending); all
   sorts end with SKU ascending tie-break.
-- `screens`: optional JSON array of saved-screen query summaries (max 32
+- `screens`: optional JSON array of saved-screen query summaries (max 8
   entries, 32 KiB raw) `{id, logic?, conditions, include_skus?}`; ids must be
   unique and 1–64 chars, each screen accepts up to 32 conditions. Returns one
   `screens[]` entry per request in order with `total` (matching SKU count) and,
   only when `include_skus=true`, `skus` (matching SKU ids in canonical
-  `top_volume` order, bounded by catalog size). Used by the web Screener for
-  saved-screen match counts and new-match alerts without downloading all rows.
+  `top_volume` order). Each request caps returned SKU ids across all screens at
+  **5,000** (`skus_truncated: true` marks entries whose list was cut short) and
+  evaluates at most **8 × catalog size** rows (bounded on the full catalog);
+  the web client chunks larger saved-screen sets into multiple bounded
+  requests. Used by the web Screener for saved-screen match counts and
+  new-match alerts without downloading all rows.
 
 **200 OK** (page of compact rows plus catalog/consensus counts and optional
 saved-screen summaries):

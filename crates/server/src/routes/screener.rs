@@ -32,9 +32,11 @@ const MAX_PER_PAGE: usize = 100;
 /// Maximum conditions accepted for the current query (raw request list).
 const MAX_CONDITIONS: usize = 32;
 /// Maximum saved-screen queries aggregated in one request.
-const MAX_SCREENS: usize = 32;
+const MAX_SCREENS: usize = 8;
 /// Maximum conditions accepted per saved-screen query.
 const MAX_SCREEN_CONDITIONS: usize = 32;
+/// Maximum SKU ids returned across all saved screens in one response.
+const MAX_RETURNED_SCREEN_SKUS: usize = 5_000;
 /// Maximum characters accepted for a condition value.
 const MAX_CONDITION_VALUE_CHARS: usize = 128;
 /// Maximum characters accepted for a saved-screen id.
@@ -755,27 +757,32 @@ pub async fn query(
         .cloned()
         .collect();
 
-    let screens = parsed
-        .screens
-        .iter()
-        .map(|screen| {
-            let mut matching_count = 0usize;
-            let mut skus = screen.include_skus.then(Vec::new);
-            for row in rows.iter() {
-                if conditions_match(row, &screen.conditions, screen.logic) {
-                    matching_count += 1;
-                    if let Some(skus) = &mut skus {
-                        skus.push(row.sku.clone());
-                    }
+    let mut sku_budget = MAX_RETURNED_SCREEN_SKUS;
+    let mut screens = Vec::with_capacity(parsed.screens.len());
+    for screen in &parsed.screens {
+        let mut matching_count = 0usize;
+        let mut skus = screen.include_skus.then(Vec::new);
+        for row in rows.iter() {
+            if conditions_match(row, &screen.conditions, screen.logic) {
+                matching_count += 1;
+                if let Some(skus) = &mut skus
+                    && sku_budget > 0
+                {
+                    skus.push(row.sku.clone());
+                    sku_budget -= 1;
                 }
             }
-            ScreenerScreenResult {
-                id: screen.id.clone(),
-                total: matching_count,
-                skus,
-            }
-        })
-        .collect();
+        }
+        let skus_truncated = skus
+            .as_ref()
+            .is_some_and(|skus| skus.len() < matching_count);
+        screens.push(ScreenerScreenResult {
+            id: screen.id.clone(),
+            total: matching_count,
+            skus,
+            skus_truncated,
+        });
+    }
 
     Ok(with_cache_headers(
         Json(ScreenerResponse {

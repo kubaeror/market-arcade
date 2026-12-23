@@ -14,6 +14,7 @@ export function ScreenerSavedScreensPanel({
   setAlertOnSave,
   saveScreen,
   screenMatchCounts,
+  screenValidationErrors,
   overwriteScreen,
   loadScreen,
   toggleAlert,
@@ -27,6 +28,7 @@ export function ScreenerSavedScreensPanel({
   setAlertOnSave: (value: boolean) => void
   saveScreen: () => void
   screenMatchCounts: Record<string, number>
+  screenValidationErrors: Record<string, string>
   overwriteScreen: (id: string) => void
   loadScreen: (screen: SavedScreen) => void
   toggleAlert: (id: string) => void
@@ -84,6 +86,7 @@ export function ScreenerSavedScreensPanel({
                   <ul className="space-y-2">
                     {screens.map((screen) => {
                       const matchedCount = screenMatchCounts[screen.id] ?? 0
+                      const validationError = screenValidationErrors[screen.id]
                       return (
                         <li
                           key={screen.id}
@@ -100,12 +103,27 @@ export function ScreenerSavedScreensPanel({
                                   : `${screen.config.logic.toUpperCase()} · ${screen.config.conditions.map(conditionSummary).join(' · ')}`}
                               </p>
                             </div>
-                            <Badge tone={matchedCount > 0 ? 'lavender-dim' : 'neutral'} mono>
-                              {matchedCount} match{matchedCount === 1 ? '' : 'es'}
+                            <Badge
+                              tone={validationError ? 'loss' : matchedCount > 0 ? 'lavender-dim' : 'neutral'}
+                              mono
+                            >
+                              {validationError
+                                ? 'Invalid'
+                                : `${matchedCount} match${matchedCount === 1 ? '' : 'es'}`}
                             </Badge>
                           </div>
+                          {validationError && (
+                            <p role="alert" className="mt-1 text-[10px] text-loss">
+                              {validationError}
+                            </p>
+                          )}
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <Button variant="secondary" size="xs" onClick={() => loadScreen(screen)}>
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              disabled={Boolean(validationError)}
+                              onClick={() => loadScreen(screen)}
+                            >
                               Load
                             </Button>
                             <Button variant="ghost" size="xs" onClick={() => overwriteScreen(screen.id)}>
