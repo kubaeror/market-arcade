@@ -1,24 +1,27 @@
 import { expect, test, waitForToast } from './helpers'
 
 const BANANA_SKU = 'sticker-34_stack'
+const FAST_BANANA_SKU = 'sticker-4885_stack'
 
 test.describe('Market', () => {
   test('filters/searches the catalog and previews/executes a basket leg', async ({ ctx }) => {
     await ctx.createTrader({ marketCents: 50_000 })
     const { page } = ctx
 
-    // Search from the desktop filter panel (URL state is synced).
+    // Search from the desktop filter panel (URL state is synced). Use a title
+    // unique under substring search ("Banana" also matches "Bananart (Foil)").
     const search = page.getByPlaceholder('Search skins, cases, collections…').first()
-    await search.fill('Sticker | Banana')
+    await search.fill('Sticker | Fast Banana')
     await expect(page).toHaveURL(/search=Sticker/)
+    const searchCard = page.locator(`[data-testid="market-card"][data-sku="${FAST_BANANA_SKU}"]`)
     const card = page.locator(`[data-testid="market-card"][data-sku="${BANANA_SKU}"]`)
-    await expect(card).toBeVisible()
+    await expect(searchCard).toBeVisible()
     await expect(page.getByTestId('market-card')).toHaveCount(1)
 
     // Category filter combines with the search.
     await page.getByLabel('Category', { exact: true }).selectOption('stickers')
     await expect(page).toHaveURL(/category=stickers/)
-    await expect(card).toBeVisible()
+    await expect(searchCard).toBeVisible()
 
     // Reset restores the full catalog.
     await page.locator('aside').getByRole('button', { name: /Reset/ }).first().click()
