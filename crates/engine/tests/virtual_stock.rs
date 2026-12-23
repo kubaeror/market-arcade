@@ -770,6 +770,131 @@ fn virtual_default_caps_reject_buyback_once_category_is_full() {
 }
 
 #[test]
+fn virtual_scaled_share_cap_still_rejects_buyback_when_hit() {
+    let mut fixture = synthetic_virtual_fixture_with_config(741, |content| {
+        for cap in content.config.vault.intake.category_caps.values_mut() {
+            cap.max_units = u64::MAX / 4;
+            cap.max_fvm_cents = i64::MAX / 4;
+        }
+    });
+    let profile = funded_profile(&mut fixture.world, "Virtual Share Guard");
+    let category = "heavy";
+    let sku_ids: Vec<String> = fixture
+        .catalog
+        .skus
+        .iter()
+        .filter(|sku| sku.category == category)
+        .map(|sku| sku.id.clone())
+        .collect();
+    assert!(sku_ids.len() >= 2, "need filler and target heavy SKUs");
+    let target_sku = sku_ids
+        .iter()
+        .find(|sku| fixture.world.vault_effective_intake_state(sku) == IntakeState::Open)
+        .cloned()
+        .expect("open target heavy SKU");
+    let filler_sku = sku_ids
+        .iter()
+        .find(|sku| **sku != target_sku)
+        .cloned()
+        .expect("filler heavy SKU");
+    let target_meta = fixture
+        .catalog
+        .sku(&target_sku)
+        .expect("target meta")
+        .clone();
+    let world = &mut fixture.world;
+    assert_eq!(
+        world.vault_effective_intake_state(&target_sku),
+        IntakeState::Open
+    );
+    let initial = world.vault_category_cap_status(category);
+    assert!(!initial.at_cap);
+    assert_eq!(
+        initial.max_share_house_bps, 1_500,
+        "heavy keeps its configured scaled share cap"
+    );
+    assert!(initial.max_share_house_bps < 10_000);
+    let unit_fvm = world.sku_fvm_cents(&filler_sku).max(1);
+    let share_headroom = world.vault_category_supply_headroom_units(category, unit_fvm);
+    assert!(share_headroom > 0);
+    world.vault_adjust_stock(
+        &filler_sku,
+        i64::try_from(share_headroom.saturating_add(1)).expect("share headroom fits i64"),
+    );
+    let hit = world.vault_category_cap_status(category);
+    assert!(hit.at_cap, "heavy category hits active share cap: {hit:?}");
+    assert_eq!(hit.state, IntakeState::Full);
+    assert!(hit.units < hit.max_units, "unit cap not hit");
+    assert!(hit.fvm_cents < hit.max_fvm_cents, "FVM cap not hit");
+    assert!(
+        hit.capital_share_bps >= hit.max_share_house_bps,
+        "share cap hit: {hit:?}"
+    );
+    assert!(
+        hit.max_share_house_bps < 10_000,
+        "active below 100% ceiling"
+    );
+    let availability = world.vault_buyback_availability(&profile, &target_sku);
+    assert!(!availability.available);
+    assert_eq!(availability.reason.as_deref(), Some("vault_intake_full"));
+    let instance_id = world
+        .mint_instance(
+            &profile,
+            &target_sku,
+            100_000,
+            target_meta.wear.clone(),
+            target_meta.edition.clone(),
+            1_000,
+            "test_owned",
+            None,
+            None,
+        )
+        .expect("player unique instance");
+    let request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: Some(instance_id),
+            sku: None,
+            qty: Some(1),
+        }],
+    };
+    let balance_before = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    let units_before = world.vault_category_cap_status(category).units;
+    let stock_before = world.vault_stock_units(&target_sku);
+    let err = world
+        .preview_buyback(&profile, &request)
+        .expect_err("share-capped category rejects preview");
+    assert!(
+        matches!(err, engine::WorldError::VaultIntakeFull { .. }),
+        "{err:?}"
+    );
+    let err = world
+        .execute_buyback(&profile, &request, world.world_time_ms)
+        .expect_err("share-capped category rejects execution");
+    assert!(
+        matches!(err, engine::WorldError::VaultIntakeFull { .. }),
+        "{err:?}"
+    );
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .balances
+            .vault_cents,
+        balance_before,
+        "rejected share-capped buyback must not change balance"
+    );
+    assert_eq!(
+        world.vault_category_cap_status(category).units,
+        units_before
+    );
+    assert_eq!(world.vault_stock_units(&target_sku), stock_before);
+}
+
+#[test]
 fn virtual_all_full_category_becomes_full_without_cap_hit() {
     let mut fixture = synthetic_virtual_fixture_relaxed_caps(736);
     let world = &mut fixture.world;
