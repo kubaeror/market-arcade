@@ -128,15 +128,36 @@ impl crate::world::World {
     /// artifact base target and demand, then synchronizes its intake state
     /// from the new target and effective stock using normal transition
     /// semantics (updating `state_since_ms` and emitting transition MIB
-    /// signals when the state changes).
-    pub(crate) fn sync_materialized_virtual_state(&mut self, sku: &str, base_target_micro: i64) {
+    /// signals when the state changes). Category cap at/near-cap and reserve
+    /// warning conditions are incorporated so a `Limited` state caused by
+    /// those guards is not incorrectly upgraded to `Open`.
+    pub(crate) fn sync_materialized_virtual_state(
+        &mut self,
+        sku: &str,
+        base_target_micro: i64,
+        category_status: Option<&CategoryCapStatus>,
+    ) {
         let (demand, old_state) = match self.vault.skus.get(sku) {
             Some(state) => (state.demand_bps.clamp(2_000, 30_000), state.intake_state),
             None => return,
         };
         let target = mul_div_sat(base_target_micro, demand, 10_000).max(1_000_000);
         let stock = self.vault_stock_units(sku);
-        let next_state = intake_state_for_target(&self.rules.vault, target, stock);
+        let mut next_state = intake_state_for_target(&self.rules.vault, target, stock);
+        let reserve_ratio = mul_div_sat(
+            self.vault_reserve_cents().max(0),
+            10_000,
+            self.vault.house.treasury.target_cents.max(1),
+        );
+        let warning =
+            i64::try_from(self.rules.vault.intake.step_down.warning_threshold_bps).unwrap_or(5_000);
+        if category_status.is_some_and(|status| status.at_cap) {
+            next_state = IntakeState::Full;
+        } else if next_state == IntakeState::Open
+            && (category_status.is_some_and(|status| status.near_cap) || reserve_ratio < warning)
+        {
+            next_state = IntakeState::Limited;
+        }
         if let Some(state) = self.vault.skus.get_mut(sku) {
             state.target_units_micro = target;
         }

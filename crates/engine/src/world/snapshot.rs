@@ -570,6 +570,19 @@ impl World {
                 "snapshot market supply tiers exist without applied pricebook metadata".to_string(),
             ));
         }
+        for (sku, state) in &self.vault.skus {
+            if state.virtual_sold_units.is_some()
+                && self
+                    .catalog
+                    .skus
+                    .get(sku)
+                    .is_some_and(|meta| !meta.stackable)
+            {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot virtual sold units exist for non-stackable SKU `{sku}`"
+                )));
+            }
+        }
         let mut actual_tier_counts = [0_u64; crate::vault::SUPPLY_TIER_COUNT];
         for (sku, tier) in &self.market.supply_tiers {
             if !self.catalog.skus.contains_key(sku) {

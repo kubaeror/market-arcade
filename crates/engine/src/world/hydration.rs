@@ -236,6 +236,7 @@ impl World {
         if !self.vault.seeded {
             crate::vault::seed::seed_initial_vault(self, catalog)?;
         }
+        self.hydrate_virtual_sold_units();
         crate::exchange::seed::seed_secondary_venues(self)?;
         if backfill_trade_desk {
             crate::exchange::seed::backfill_trade_desk_assortment(self)?;
