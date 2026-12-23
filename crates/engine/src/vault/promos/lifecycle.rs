@@ -83,6 +83,7 @@ impl crate::world::World {
                 self.cancel_bot_wanted_ads_above_price(sku, limit, now);
                 self.cancel_bot_buy_orders_above_price(sku, limit, now);
             }
+            self.market_maker_on_promo_change(sku, now);
         }
         self.revision = self.revision.saturating_add(1);
         Ok(promo)
@@ -236,6 +237,7 @@ impl crate::world::World {
             self.cancel_bot_wanted_ads_above_price(&promo.sku, limit, now);
             self.cancel_bot_buy_orders_above_price(&promo.sku, limit, now);
         }
+        self.market_maker_on_promo_change(&promo.sku, now);
         Some(promo)
     }
 }

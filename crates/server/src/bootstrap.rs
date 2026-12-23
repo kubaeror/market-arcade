@@ -11,7 +11,9 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use engine::WorldError;
-use engine::world::{World, initialize_new_world, snapshot_metadata_for, validate_runtime_data};
+use engine::world::{
+    World, initialize_new_world_with_pricebook, snapshot_metadata_for, validate_runtime_data,
+};
 use persistence::{
     MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
 };
@@ -423,11 +425,19 @@ async fn bootstrap_inner(
         (world, revision)
     } else {
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
-        let mut world = initialize_new_world(&catalog, &content, &game_config, seed, now)?;
-        if let Some(loaded) = &loaded_pricebook {
-            let outcome = world
-                .apply_pricebook(&loaded.book, &loaded.sha256)
-                .map_err(BootstrapError::from)?;
+        let (world, pricebook_outcome) = initialize_new_world_with_pricebook(
+            &catalog,
+            &content,
+            &game_config,
+            seed,
+            now,
+            loaded_pricebook
+                .as_ref()
+                .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
+        )?;
+        if let Some(outcome) = &pricebook_outcome
+            && let Some(loaded) = &loaded_pricebook
+        {
             info!(
                 pricebook_version = %loaded.book.pricebook_version,
                 sha256 = %loaded.sha256,

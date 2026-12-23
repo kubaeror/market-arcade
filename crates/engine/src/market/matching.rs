@@ -66,6 +66,7 @@ fn better_price(taker_side: OrderSide, candidate: i64, current: i64) -> bool {
 
 fn collect_virtual_orders(
     market: &MarketState,
+    world: Option<&crate::world::World>,
     sku: &str,
     taker_side: OrderSide,
     taker_owner: &str,
@@ -91,6 +92,17 @@ fn collect_virtual_orders(
         }
         if order.owner_id == taker_owner {
             skipped_own = true;
+            continue;
+        }
+        // Backed MM bids must never overpay a resting active promo/clearance
+        // sale floor, even if a promo was created without an immediate
+        // requote: skip an overpriced MM bid so a promo-bought unit cannot
+        // realize a riskless promo->MM extraction.
+        if let Some(world) = world
+            && opposite == OrderSide::Buy
+            && order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID
+            && price > world.promo_aware_max_buy_price(&order.sku, price)
+        {
             continue;
         }
         let (hidden_qty, tip_qty) = order
@@ -150,8 +162,44 @@ pub fn simulate_match(
     price_limit: Option<i64>,
     qty: u64,
 ) -> SimMatch {
+    simulate_match_inner(market, None, sku, taker_side, taker_owner, price_limit, qty)
+}
+
+/// World-aware matching simulation honoring the backed MM promo-aware buy
+/// guard (used by preview and order execution; preview/execution parity).
+#[must_use]
+pub(crate) fn simulate_match_for_world(
+    world: &crate::world::World,
+    market: &MarketState,
+    sku: &str,
+    taker_side: OrderSide,
+    taker_owner: &str,
+    price_limit: Option<i64>,
+    qty: u64,
+) -> SimMatch {
+    simulate_match_inner(
+        market,
+        Some(world),
+        sku,
+        taker_side,
+        taker_owner,
+        price_limit,
+        qty,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn simulate_match_inner(
+    market: &MarketState,
+    world: Option<&crate::world::World>,
+    sku: &str,
+    taker_side: OrderSide,
+    taker_owner: &str,
+    price_limit: Option<i64>,
+    qty: u64,
+) -> SimMatch {
     let (mut entries, skipped_own) =
-        collect_virtual_orders(market, sku, taker_side, taker_owner, price_limit);
+        collect_virtual_orders(market, world, sku, taker_side, taker_owner, price_limit);
     let best_price_cents = entries.iter().fold(None, |best: Option<i64>, entry| {
         Some(match best {
             Some(current) if better_price(taker_side, entry.price_cents, current) => {

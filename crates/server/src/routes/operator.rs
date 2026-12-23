@@ -9,7 +9,7 @@ use domain::Wallet;
 use engine::codes::NewCode;
 use engine::world::{
     DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT,
-    initialize_new_world,
+    initialize_new_world_with_pricebook,
 };
 use serde_json::json;
 use tracing::info;
@@ -341,14 +341,18 @@ pub async fn reset_world(
     }
     let now = now_ms();
     let seed = request.seed.unwrap_or_else(random_world_seed);
-    let mut new_world =
-        initialize_new_world(&state.catalog, &state.content, &state.config, seed, now)
-            .map_err(ApiError::from)?;
-    if let Some(loaded) = &state.pricebook {
-        new_world
-            .apply_pricebook(&loaded.book, &loaded.sha256)
-            .map_err(ApiError::from)?;
-    }
+    let (new_world, _) = initialize_new_world_with_pricebook(
+        &state.catalog,
+        &state.content,
+        &state.config,
+        seed,
+        now,
+        state
+            .pricebook
+            .as_ref()
+            .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
+    )
+    .map_err(ApiError::from)?;
     let revision = state.replace_world(new_world).await?;
     info!(seed, revision, "operator reset world");
     state.broadcast(json!({

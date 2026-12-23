@@ -4,7 +4,8 @@
 use crate::error::WorldError;
 use crate::inventory::SellPlan;
 use crate::market::matching::{
-    SimMatch, consume_sell_escrow, on_iceberg_child_filled, order_add_fill, simulate_match,
+    SimMatch, consume_sell_escrow, on_iceberg_child_filled, order_add_fill,
+    simulate_match_for_world,
 };
 use crate::market::orders::order_price_limit;
 use crate::market::orders::parse::ParsedOrder;
@@ -119,7 +120,8 @@ impl crate::world::World {
         } else {
             None
         };
-        let sim = simulate_match(
+        let sim = simulate_match_for_world(
+            self,
             &self.market,
             &parsed.sku,
             parsed.side,

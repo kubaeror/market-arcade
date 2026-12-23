@@ -218,6 +218,18 @@ fn effective_seed_price(world: &World, sku: &str) -> i64 {
         .map_or(1, |seed| seed.seed_price_cents.max(1))
 }
 
+/// Per-SKU total owned quantity/record cap for the backed venue. Seeded
+/// inventory occupies half the cap, leaving bounded replenishment headroom for
+/// resting bids; once the cap is reached bids reduce or pull and inventory
+/// records cannot grow without bound.
+fn max_owned_units_per_sku(config: &MarketMakerConfig, stackable: bool) -> u64 {
+    if stackable {
+        config.stack_units.clamp(1, 1_000).saturating_mul(2)
+    } else {
+        config.unique_units_per_side.clamp(1, 100).saturating_mul(2)
+    }
+}
+
 /// Allocates `total` units across `levels` with each level at least 1 using
 /// the configured level weights (largest-remainder rounding via the shared
 /// venue allocator).
@@ -324,9 +336,7 @@ impl World {
         let full = self.vault_virtual_stock_enabled();
         let enabled = full && self.rules.market_maker.backed_enabled;
         if !enabled {
-            if self.market_maker.seeded
-                && self.market_maker.status == MarketMakerVenueStatus::Active
-            {
+            if self.market_maker.seeded {
                 self.market_maker.status = MarketMakerVenueStatus::Disabled;
                 self.cancel_market_maker_quotes(self.world_time_ms);
             }
@@ -504,41 +514,60 @@ impl World {
         for sku in &active {
             let _ = self.market.ensure_state(sku);
         }
-        // Drop terminal/missing quote ids and adopt any stray open MM order.
+        // Drop terminal/missing quote ids. Stray open MM orders are never
+        // adopted: when inactive all open MM orders are cancelled, and when
+        // active only orders tracked in quote_order_ids are retained (any
+        // untracked stray is cancelled deterministically).
+        let mut dedup = BTreeSet::new();
         let mut ids: Vec<String> = self
             .market_maker
             .quote_order_ids
             .iter()
             .filter(|id| {
-                self.market
-                    .orders
-                    .get(*id)
-                    .is_some_and(|order| order.owner_id == actor && order.status.is_open())
+                dedup.insert((*id).clone())
+                    && self
+                        .market
+                        .orders
+                        .get(*id)
+                        .is_some_and(|order| order.owner_id == actor && order.status.is_open())
             })
             .cloned()
             .collect();
-        let mut seen_ids: BTreeSet<String> = ids.iter().cloned().collect();
+        let status_active = self.market_maker.status == MarketMakerVenueStatus::Active;
+        let tracked: BTreeSet<String> = ids.iter().cloned().collect();
         let mut stray: Vec<String> = self
             .market
             .orders
             .values()
             .filter(|order| {
-                order.owner_id == actor && order.status.is_open() && !seen_ids.contains(&order.id)
+                order.owner_id == actor
+                    && order.status.is_open()
+                    && (!status_active || !tracked.contains(&order.id))
             })
             .map(|order| order.id.clone())
             .collect();
         stray.sort();
+        if !status_active {
+            ids.clear();
+        }
         for id in stray {
-            if seen_ids.insert(id.clone()) {
-                ids.push(id);
+            if let Some(order) = self.market.orders.get(&id).cloned()
+                && order.status.is_open()
+                && self
+                    .cancel_order_internal(&actor, &id, self.world_time_ms, false)
+                    .is_ok()
+            {
+                // Stray open order cancelled during reconciliation.
             }
         }
-        // Bound adopted quote ids.
+        if !status_active {
+            ids.clear();
+        }
+        // Bound retained quote ids deterministically.
         let max_orders = max_active
             .saturating_mul(usize::from(self.rules.market_maker.levels_per_side).max(1))
             .saturating_mul(2);
         if ids.len() > max_orders {
-            // Cancel quote ids beyond the bound deterministically.
             let excess: Vec<String> = ids.split_off(max_orders);
             for id in excess {
                 if let Some(order) = self.market.orders.get(&id).cloned()
@@ -609,7 +638,21 @@ impl World {
                     && !active_set.contains(order.sku.as_str())
             })
         });
-        let force = self.market_maker.requote_pending || any_expired || quote_for_removed_sku;
+        let tracked_ids: BTreeSet<&str> = self
+            .market_maker
+            .quote_order_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let untracked_open = self.market.orders.values().any(|order| {
+            order.owner_id == self.market_maker.actor_id
+                && order.status.is_open()
+                && !tracked_ids.contains(order.id.as_str())
+        });
+        let force = self.market_maker.requote_pending
+            || any_expired
+            || quote_for_removed_sku
+            || untracked_open;
         if same_tick && !force {
             if changed {
                 self.revision = self.revision.saturating_add(1);
@@ -644,14 +687,23 @@ impl World {
         })
     }
 
-    /// Cancels all tracked MM quote orders quietly (returns count cancelled).
+    /// Cancels all open MM-owned orders (tracked quotes plus any stray MM
+    /// order) quietly and clears the tracked quote list.
     fn cancel_market_maker_quotes(&mut self, now_ms: i64) -> usize {
         let actor = if self.market_maker.actor_id.is_empty() {
             MARKET_MAKER_ACTOR_ID.to_string()
         } else {
             self.market_maker.actor_id.clone()
         };
-        let ids = std::mem::take(&mut self.market_maker.quote_order_ids);
+        self.market_maker.quote_order_ids.clear();
+        let mut ids: Vec<String> = self
+            .market
+            .orders
+            .values()
+            .filter(|order| order.owner_id == actor && order.status.is_open())
+            .map(|order| order.id.clone())
+            .collect();
+        ids.sort();
         let mut cancelled = 0usize;
         for id in ids {
             let open = self
@@ -668,6 +720,143 @@ impl World {
             }
         }
         cancelled
+    }
+
+    /// Total owned units/records for one SKU including escrowed ask lots
+    /// (stackables) or escrowed instances (uniques still in inventory).
+    fn market_maker_owned_units(&self, actor: &str, sku: &str, stackable: bool) -> u64 {
+        if stackable {
+            let free: u64 = self
+                .owned_stacks(actor)
+                .into_iter()
+                .filter(|stack| stack.sku == sku)
+                .map(|stack| stack.qty)
+                .fold(0u64, u64::saturating_add);
+            let escrowed: u64 = self
+                .market
+                .orders
+                .values()
+                .filter(|order| {
+                    order.owner_id == actor
+                        && order.status.is_open()
+                        && order.side == OrderSide::Sell
+                        && order.sku == sku
+                })
+                .flat_map(|order| order.escrow.stack_lots.iter())
+                .map(|lot| lot.qty)
+                .fold(0u64, u64::saturating_add);
+            free.saturating_add(escrowed)
+        } else {
+            u64::try_from(
+                self.owned_instances(actor)
+                    .into_iter()
+                    .filter(|instance| instance.sku == sku)
+                    .count(),
+            )
+            .unwrap_or(u64::MAX)
+        }
+    }
+
+    /// Consolidates free, unlocked, non-collateral MM stacks with identical
+    /// SKU/origin/promo provenance by summing quantity and cost basis. Keeps
+    /// deterministic lowest id and drops duplicate stack records so repeated
+    /// cancel/return cycles cannot fragment snapshot inventory.
+    fn merge_market_maker_stacks(&mut self, actor: &str) -> usize {
+        let now = self.world_time_ms;
+        let mut groups: BTreeMap<(String, String, bool), Vec<String>> = BTreeMap::new();
+        for stack in self.inventory.stacks.values() {
+            if stack.owner_id != actor
+                || stack.qty == 0
+                || stack.is_collateral()
+                || stack.is_locked(now)
+                || stack.locker_id.is_some()
+            {
+                continue;
+            }
+            let key = (
+                stack.sku.clone(),
+                stack.effective_origin_source().to_string(),
+                stack.promo_purchase,
+            );
+            groups.entry(key).or_default().push(stack.id.clone());
+        }
+        let mut merged = 0usize;
+        for ids in groups.values_mut() {
+            if ids.len() < 2 {
+                continue;
+            }
+            ids.sort();
+            let keep = ids[0].clone();
+            let mut add_qty = 0u64;
+            let mut add_basis = 0i64;
+            let mut min_acquired = i64::MAX;
+            let mut remove_ids: Vec<(String, String)> = Vec::new();
+            for id in ids.iter() {
+                let Some(stack) = self.inventory.stacks.get(id) else {
+                    continue;
+                };
+                if id == &keep {
+                    min_acquired = min_acquired.min(stack.acquired_at_ms);
+                } else {
+                    add_qty = add_qty.saturating_add(stack.qty);
+                    add_basis = add_basis.saturating_add(stack.cost_basis_total_cents.max(0));
+                    min_acquired = min_acquired.min(stack.acquired_at_ms);
+                    remove_ids.push((id.clone(), stack.sku.clone()));
+                }
+            }
+            if remove_ids.is_empty() {
+                continue;
+            }
+            if let Some(stack) = self.inventory.stacks.get_mut(&keep) {
+                stack.qty = stack.qty.saturating_add(add_qty);
+                stack.cost_basis_total_cents =
+                    stack.cost_basis_total_cents.saturating_add(add_basis);
+                if min_acquired != i64::MAX {
+                    stack.acquired_at_ms = min_acquired;
+                }
+                stack.unlock_at_ms = None;
+                stack.lock_kind = None;
+            }
+            for (id, sku) in remove_ids {
+                if let Some(stack) = self.inventory.stacks.remove(&id) {
+                    self.inventory
+                        .on_stack_removed(&stack.id, &stack.owner_id, &sku);
+                    merged = merged.saturating_add(1);
+                }
+            }
+        }
+        merged
+    }
+
+    /// Reconciles the backed venue after a promo/clearance change on `sku`:
+    /// active MM buy quotes above the promo-aware cap are re-priced (or marked
+    /// pending inside a tick). Unrelated or non-binding promos do not churn
+    /// quotes.
+    pub(crate) fn market_maker_on_promo_change(&mut self, sku: &str, now_ms: i64) {
+        if !self.market_maker.seeded
+            || !self.market_maker_backed_enabled()
+            || self.market_maker.status != MarketMakerVenueStatus::Active
+        {
+            return;
+        }
+        let actor = self.market_maker.actor_id.clone();
+        let affected = self.market.orders.values().any(|order| {
+            order.owner_id == actor
+                && order.sku == sku
+                && order.side == OrderSide::Buy
+                && order.status.is_open()
+                && order.price_cents.is_some_and(|price| {
+                    price > self.promo_aware_max_buy_price_at(sku, price, now_ms)
+                })
+        });
+        if !affected {
+            return;
+        }
+        if self.tick_in_progress || self.market_maker_requoting {
+            self.market_maker.requote_pending = true;
+            return;
+        }
+        let _ = self.requote_market_maker(self.world_time_ms, false);
     }
 
     /// Recomputes equity high-water and drawdown, latching circuit breaker
@@ -914,6 +1103,7 @@ impl World {
         let actor = self.market_maker.actor_id.clone();
         let active = self.market_maker.active_skus.clone();
         let cancelled = self.cancel_market_maker_quotes(now_ms);
+        let _ = self.merge_market_maker_stacks(&actor);
         let mut placed = 0usize;
         let external_books = self.external_top_of_book_for_market_maker(&actor);
         let available_cash = self.owner_available_cash(&actor).max(0);
@@ -967,6 +1157,22 @@ impl World {
                     ask_prices[index] = ask_prices[index].max(previous.saturating_add(1));
                 }
             }
+            // Promo/clearance guard: never rest an MM bid above the shared
+            // promo-aware max buy price (active promo sale floor or overhang
+            // ramp), so buying a promo/clearance unit cannot yield a riskless
+            // profit by selling straight into a stale MM bid.
+            bid_prices = bid_prices
+                .into_iter()
+                .filter_map(|price| {
+                    let capped = self.promo_aware_max_buy_price(sku, price);
+                    (capped > 0).then_some(price.min(capped))
+                })
+                .collect();
+            for index in 1..bid_prices.len() {
+                let previous = bid_prices[index - 1];
+                bid_prices[index] = bid_prices[index].min(previous.saturating_sub(1));
+            }
+            bid_prices.retain(|price| *price > 0);
             if let (Some(best_bid), Some(best_ask)) =
                 (bid_prices.first().copied(), ask_prices.first().copied())
                 && best_bid >= best_ask
@@ -1003,7 +1209,10 @@ impl World {
             } else {
                 config.unique_units_per_side.clamp(1, 100)
             };
-            let bid_total = bid_cap.min(max_pending);
+            let owned_units = self.market_maker_owned_units(&actor, sku, stackable);
+            let owned_cap = max_owned_units_per_sku(&config, stackable);
+            let owned_headroom = owned_cap.saturating_sub(owned_units);
+            let bid_total = bid_cap.min(owned_headroom).min(max_pending);
             let bid_quantities = allocate_level_quantities(bid_total, bid_prices.len(), &weights);
             let category_inventory = category_inventory_values
                 .get(&category)
@@ -1216,10 +1425,10 @@ impl World {
             return Ok(());
         }
         let actor = self.market_maker.actor_id.as_str();
-        if actor.trim().is_empty() {
-            return Err(WorldError::Snapshot(
-                "seeded backed market maker has an empty actor id".to_string(),
-            ));
+        if actor != MARKET_MAKER_ACTOR_ID {
+            return Err(WorldError::Snapshot(format!(
+                "backed market maker actor id `{actor}` must equal `{MARKET_MAKER_ACTOR_ID}`"
+            )));
         }
         if self.market_maker.active_skus.len() > MAX_BACKED_MARKET_MAKER_ACTIVE_SKUS {
             return Err(WorldError::Snapshot(
@@ -1259,6 +1468,47 @@ impl World {
             {
                 return Err(WorldError::Snapshot(format!(
                     "backed market maker quote order `{id}` is owned by another actor"
+                )));
+            }
+        }
+        let status_active = self.market_maker.status == MarketMakerVenueStatus::Active;
+        if !status_active
+            && self
+                .market
+                .orders
+                .values()
+                .any(|order| order.owner_id == actor && order.status.is_open())
+        {
+            return Err(WorldError::Snapshot(
+                "backed market maker has open orders while inactive".to_string(),
+            ));
+        }
+        for order in self.market.orders.values() {
+            if order.owner_id == actor && order.status.is_open() {
+                if !status_active {
+                    return Err(WorldError::Snapshot(
+                        "backed market maker has open orders while inactive".to_string(),
+                    ));
+                }
+                if !seen_quotes.contains(order.id.as_str()) {
+                    return Err(WorldError::Snapshot(format!(
+                        "backed market maker open order `{}` is not tracked in quote_order_ids",
+                        order.id
+                    )));
+                }
+            }
+        }
+        // Per-SKU owned quantity/record caps (when catalog metadata is
+        // available; snapshots decode before catalog hydration).
+        for sku in &self.market_maker.active_skus {
+            let Some(meta) = self.catalog.sku(sku) else {
+                continue;
+            };
+            let cap = max_owned_units_per_sku(&self.rules.market_maker, meta.stackable);
+            let owned = self.market_maker_owned_units(actor, sku, meta.stackable);
+            if owned > cap {
+                return Err(WorldError::Snapshot(format!(
+                    "backed market maker owns {owned} units of `{sku}` above cap {cap}"
                 )));
             }
         }

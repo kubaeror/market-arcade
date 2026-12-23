@@ -753,7 +753,10 @@ For each history index `h` from 1 (oldest crossed tick) to `ticks`:
    flow effects, plus the bounded backed Market Maker tick hook (Phase MM-2,
    large virtual-stock worlds only): health/drawdown/reserve checks and
    interval/TTL-gated cancel/replace of `market_maker_core`'s own real
-   escrowed limit quotes.
+   escrowed limit quotes (with per-SKU owned unit/instance caps + stack-lot
+   consolidation, promo-aware bid clamps/fill guards, inactive/stray order
+   cleanup and non-crossing external-book clamping). Fresh full-world boot and
+   reset apply the loaded PriceBook before backed venue selection/seeding.
 7. **World events** — `on_world_events_tick(tick_end_ms)`: event director
    scheduling/selection/macro state, active-event-kind synchronization (R10),
    newsroom/Gazette/wires/rumors, rivals, analyst desk and league tick/settle

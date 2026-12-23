@@ -231,6 +231,12 @@ impl crate::world::World {
             if !allowed {
                 continue;
             }
+            if opposite_side == OrderSide::Buy
+                && order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID
+                && price > self.promo_aware_max_buy_price(&order.sku, price)
+            {
+                continue;
+            }
             let better = match best {
                 None => true,
                 Some(current) => {

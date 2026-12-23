@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::error::WorldError;
-use crate::market::matching::{SimMatch, simulate_match};
+use crate::market::matching::{SimMatch, simulate_match_for_world};
 use crate::market::orders::order_price_limit;
 use crate::market::orders::parse::ParsedOrder;
 use crate::market::requests::{OrderRequest, RequestOrderKind};
@@ -80,7 +80,8 @@ impl crate::world::World {
                 parsed.instance_ids.as_deref(),
             )?;
         }
-        let sim = simulate_match(
+        let sim = simulate_match_for_world(
+            self,
             &self.market,
             &parsed.sku,
             parsed.side,

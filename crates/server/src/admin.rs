@@ -8,7 +8,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use domain::Difficulty;
-use engine::world::initialize_new_world;
+use engine::world::initialize_new_world_with_pricebook;
 use persistence::{PgWorldStore, StoredWorld, WorldStore, WriterGuard};
 
 use crate::bootstrap::{load_catalog_data, load_content_data, random_world_seed};
@@ -101,13 +101,17 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
             .context("run migrations")?;
         let now = now_ms();
         let seed = options.seed.unwrap_or_else(random_world_seed);
-        let mut world = initialize_new_world(&catalog, &content, &config, seed, now)
-            .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
-        if let Some(loaded) = &pricebook {
-            world
-                .apply_pricebook(&loaded.book, &loaded.sha256)
-                .map_err(|err| anyhow::anyhow!("apply pricebook: {err}"))?;
-        }
+        let (mut world, _) = initialize_new_world_with_pricebook(
+            &catalog,
+            &content,
+            &config,
+            seed,
+            now,
+            pricebook
+                .as_ref()
+                .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
+        )
+        .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
         let demo_profile_id = match options.demo_profile.as_deref() {
             Some(name) => {
                 let profile = world

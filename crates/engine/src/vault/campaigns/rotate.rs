@@ -486,5 +486,8 @@ impl World {
         }
         self.cancel_bot_wanted_ads_above_caps(&caps, now_ms);
         self.cancel_bot_buy_orders_above_caps(&caps, now_ms);
+        for sku in caps.keys() {
+            self.market_maker_on_promo_change(sku, now_ms);
+        }
     }
 }

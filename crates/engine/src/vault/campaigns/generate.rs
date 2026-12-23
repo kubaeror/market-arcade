@@ -354,6 +354,9 @@ impl World {
                 self.cancel_bot_wanted_ads_above_price(&sku, limit, now_ms);
                 self.cancel_bot_buy_orders_above_price(&sku, limit, now_ms);
             }
+            if active {
+                self.market_maker_on_promo_change(&sku, now_ms);
+            }
         }
         if self.vault.promos.len() > MAX_PROMO_RECORDS {
             let overflow = self.vault.promos.len() - MAX_PROMO_RECORDS;

@@ -145,7 +145,15 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   cash in `venue_accounts` and real `ItemInstance`/`ItemStack` inventory seeded
   within the configured caps, and posts ordinary escrowed limit bids/asks
   through existing Market placement/matching/settlement; no unbacked offers
-  or full-catalog quote maps are persisted.
+  or full-catalog quote maps are persisted. Per-SKU owned caps
+  (`2*stack_units` stack units / `2*unique_units_per_side` instances including
+  escrowed inventory) stop bidding/reduce at the cap and free stack lots are
+  consolidated each requote; bids are clamped to the shared promo-aware max
+  buy price (with a fill-time guard skipping overpriced stale MM bids) and
+  never cross resting external orders. Inactive/stray MM orders are cancelled
+  and rejected by invariants. Fresh server boot/reset applies the loaded
+  `PriceBook` before backed venue selection/seeding so live-reference liquid
+  SKUs are chosen; rotation preserves persisted cash/inventory and requotes.
 - `risk_caps` also bounds market engine inputs: `max_order_units` (1000 per
   order/ladder step), `max_basket_legs` (10), `max_pending_orders` (200 per
   owner); `locks.purchase_lock_ms` (1800000) is multiplied by the active macro

@@ -312,7 +312,6 @@ pub struct SessionEnded {
 ///
 /// Returns [`WorldError`] when the config is invalid or the content pack is
 /// missing one of the twelve contacts.
-#[allow(clippy::too_many_lines)]
 pub fn initialize_new_world(
     catalog: &Catalog,
     content: &ContentBundle,
@@ -320,6 +319,29 @@ pub fn initialize_new_world(
     seed: u64,
     now_ms: i64,
 ) -> Result<World, WorldError> {
+    let (world, _) =
+        initialize_new_world_with_pricebook(catalog, content, config, seed, now_ms, None)?;
+    Ok(world)
+}
+
+/// Builds a brand-new world and optionally applies an offline `PriceBook`
+/// artifact **before** backed Market Maker seeding/selection, so fresh full
+/// boots/resets select live-reference liquid SKUs and price real inventory
+/// against the applied references.
+///
+/// # Errors
+///
+/// Returns [`WorldError`] when config/data validation fails or the applied
+/// `PriceBook` is invalid.
+#[allow(clippy::too_many_lines)]
+pub fn initialize_new_world_with_pricebook(
+    catalog: &Catalog,
+    content: &ContentBundle,
+    config: &GameConfig,
+    seed: u64,
+    now_ms: i64,
+    pricebook: Option<(&domain::pricebook::PriceBook, &str)>,
+) -> Result<(World, Option<crate::market::PriceBookApplyOutcome>), WorldError> {
     validate_runtime_data(catalog, content, config)?;
     let snapshot_meta = snapshot_metadata_for(catalog, content, config)?;
     let tick_ms = i64::try_from(config.clock.tick_ms)
@@ -450,9 +472,13 @@ pub fn initialize_new_world(
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
     world.hydrate_world_content(content);
+    let pricebook_outcome = match pricebook {
+        Some((book, sha256)) => Some(world.apply_pricebook_at_boot(book, sha256)?),
+        None => None,
+    };
     world.hydrate_market_maker()?;
     world.validate_invariants()?;
-    Ok(world)
+    Ok((world, pricebook_outcome))
 }
 
 #[cfg(test)]

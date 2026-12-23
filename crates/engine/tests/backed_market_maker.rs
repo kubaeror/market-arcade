@@ -20,7 +20,10 @@ use engine::market::backed::{
     MAX_BACKED_MARKET_MAKER_ACTIVE_SKUS, MarketMakerVenueStatus,
 };
 use engine::market::{Order, OrderSide};
-use engine::vault::{VIRTUAL_STOCK_SKU_THRESHOLD, sku_quote};
+use engine::vault::{
+    CheckoutLineRequest, CheckoutRequest, HOUSE_RETAIL_ACTOR, Promo, VIRTUAL_STOCK_SKU_THRESHOLD,
+    sku_quote,
+};
 use engine::world::{World, initialize_new_world};
 
 const T0: i64 = 1_000_000_000_000;
@@ -258,6 +261,103 @@ fn assert_mm_invariants(world: &World) {
                 }
             }
         }
+    }
+}
+
+fn isolate_promo_schedule(world: &mut World) {
+    world.rules.booms.enabled = false;
+    world.world_events.boom_bootstrapped = true;
+    world.world_events.active_booms.clear();
+    world
+        .world_events
+        .events
+        .retain(|event| event.tier != "boom");
+    world.world_events.content.promo_campaigns.clear();
+    world.world_events.content.boom_events.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.promo_overhangs.clear();
+    world
+        .rules
+        .vault
+        .intake
+        .initial
+        .clearance_candidate_days_of_supply = 1_000_000;
+    world.mib.pending.clear();
+}
+
+fn mm_record_count(world: &World) -> usize {
+    let instances = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == MARKET_MAKER_ACTOR_ID)
+        .count();
+    let stacks = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == MARKET_MAKER_ACTOR_ID)
+        .count();
+    let escrow_lots: usize = world
+        .market
+        .orders
+        .values()
+        .filter(|order| {
+            order.owner_id == MARKET_MAKER_ACTOR_ID
+                && order.status.is_open()
+                && order.side == OrderSide::Sell
+        })
+        .map(|order| order.escrow.stack_lots.len())
+        .sum();
+    instances.saturating_add(stacks).saturating_add(escrow_lots)
+}
+
+fn ensure_house_stack(world: &mut World, sku: &str, qty: u64) {
+    let meta = world.catalog.sku(sku).expect("sku meta").clone();
+    let price = meta.seed_price_cents.max(1);
+    world
+        .mint_stack(
+            HOUSE_RETAIL_ACTOR,
+            sku,
+            qty,
+            price.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)),
+            "test_house_topup",
+            None,
+            None,
+        )
+        .expect("mint house stack");
+    world.vault_adjust_stock(sku, i64::try_from(qty).unwrap_or(i64::MAX));
+    let _ = world.refresh_vault_intake_sku(sku, world.world_time_ms);
+}
+
+fn buy_vault_promo_stack(world: &mut World, profile: &str, sku: &str, qty: u64) -> (i64, i64) {
+    let quote = sku_quote(world, sku, Some(profile)).expect("stack quote");
+    let sale = quote.sale_cents;
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.to_string()),
+            qty: Some(qty),
+            expected_unit_price_cents: Some(sale),
+        }],
+        expected_total_cents: Some(sale.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))),
+        accept_changed: true,
+    };
+    let result = world
+        .execute_checkout(profile, &request, world.world_time_ms)
+        .expect("promo checkout");
+    (result.total_cents, sale)
+}
+
+fn limit_order(side: &str, sku: &str, price: i64, qty: i64) -> engine::market::OrderRequest {
+    engine::market::OrderRequest {
+        kind: "limit".to_string(),
+        side: side.to_string(),
+        sku: sku.to_string(),
+        price_cents: Some(price),
+        qty,
+        ..engine::market::OrderRequest::default()
     }
 }
 
@@ -1128,5 +1228,623 @@ fn backed_venue_never_mints_free_money_or_touches_credit_auctions_and_seeds_once
     );
     assert_eq!(mm_total_cash(world), mm_cash_before + gross - fee);
     assert!(world.actor_cash(MARKET_MAKER_ACTOR_ID) >= 0);
+    // Backed MM never participates in credit, auctions/lots, Vault buyback or
+    // promo-funded external inflows beyond its one-time configured capital.
+    world.advance_ticks(2);
+    assert!(!world.credit.accounts.contains_key(MARKET_MAKER_ACTOR_ID));
+    assert!(
+        world
+            .venue_accounts
+            .accounts
+            .get(MARKET_MAKER_ACTOR_ID)
+            .is_some_and(|account| account.vault_cents == 0)
+    );
+    assert!(world.lots.lots.values().all(|lot| {
+        lot.owner_id != MARKET_MAKER_ACTOR_ID
+            && lot
+                .bids
+                .iter()
+                .all(|bid| bid.bidder_id != MARKET_MAKER_ACTOR_ID)
+    }));
+    assert!(
+        world
+            .wanted
+            .ads
+            .values()
+            .all(|ad| ad.poster_id != MARKET_MAKER_ACTOR_ID)
+    );
+    assert!(world.exchange.offers.values().all(|offer| {
+        offer.profile_id != MARKET_MAKER_ACTOR_ID && offer.partner_actor != MARKET_MAKER_ACTOR_ID
+    }));
+    assert_eq!(world.market_maker_summary().initial_capital_cents, app);
+    assert_mm_invariants(world);
+}
+
+#[test]
+fn backed_disabled_full_world_seeds_no_actor_inventory_orders_or_state() {
+    let mut fixture = fixture_with(744, |config| {
+        config.market_maker.backed_enabled = false;
+        config.market_maker.max_active_skus = 4;
+    });
+    let world = &fixture.world;
+    assert!(world.vault_virtual_stock_enabled());
+    let summary = world.market_maker_summary();
+    assert!(!summary.enabled);
+    assert!(!summary.seeded);
+    assert_eq!(summary.status, MarketMakerVenueStatus::Disabled);
+    assert_eq!(summary.active_skus, 0);
+    assert_eq!(summary.open_orders, 0);
+    assert!(
+        !world
+            .venue_accounts
+            .accounts
+            .contains_key(MARKET_MAKER_ACTOR_ID)
+    );
+    assert!(
+        !world
+            .inventory
+            .instances
+            .values()
+            .any(|instance| instance.owner_id == MARKET_MAKER_ACTOR_ID)
+    );
+    assert!(
+        !world
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == MARKET_MAKER_ACTOR_ID)
+    );
+    assert!(
+        !world
+            .market
+            .orders
+            .values()
+            .any(|order| order.owner_id == MARKET_MAKER_ACTOR_ID)
+    );
+    let value = world.to_snapshot_value().expect("snapshot");
+    assert!(value.get("market_maker").is_none());
+    assert_mm_invariants(world);
+
+    let mut world = fixture.world;
+    world.hydrate_market_maker().expect("hydrate no-op");
+    world.advance_ticks(2);
+    assert!(!world.market_maker.seeded);
+    assert!(
+        !world
+            .market
+            .orders
+            .values()
+            .any(|order| order.owner_id == MARKET_MAKER_ACTOR_ID)
+    );
+    assert_mm_invariants(&world);
+    let _ = &mut fixture.content;
+}
+
+#[test]
+fn external_book_clamping_keeps_mm_non_crossing_against_player_orders() {
+    let mut fixture = fixture_with(745, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 2;
+    });
+    isolate_promo_schedule(&mut fixture.world);
+    let profile = funded_profile(&mut fixture.world, "External Book");
+    let sku = active_sku_with_quotes(&fixture, true);
+    let world = &mut fixture.world;
+    let old_bid = mm_best_bid(world, &sku).expect("MM bid");
+    let old_ask = mm_best_ask(world, &sku).expect("MM ask");
+    // Resting external orders sitting between/at the current MM levels,
+    // placed without crossing the existing opposite side.
+    world
+        .mint_stack(&profile, &sku, 1, 10, "test", None, None)
+        .expect("mint external stack");
+    let tape_before = world.tape.entries.len();
+    let ask_order = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &sku, old_ask, 1),
+            world.world_time_ms,
+        )
+        .expect("external ask");
+    assert!(ask_order.trades.is_empty());
+    let bid_order = world
+        .place_order(
+            &profile,
+            &limit_order("buy", &sku, old_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("external bid");
+    assert!(bid_order.trades.is_empty());
+    assert_eq!(world.tape.entries.len(), tape_before);
+    let external_ask_id = ask_order.order.id.clone();
+    let external_bid_id = bid_order.order.id.clone();
+
+    // Shock FVM sharply up and down across requotes; MM quotes must stay
+    // outside the resting external book without crossing or taking it.
+    for fvm in [old_ask.saturating_mul(10).max(1_000), 1] {
+        let state = world.market.ensure_state(&sku).expect("state");
+        state.fvm_cents = fvm;
+        state.fvm_tick_start_cents = fvm;
+        world
+            .requote_market_maker(world.world_time_ms, true)
+            .expect("requote");
+        let external_bid = world.market.orders[&external_bid_id].price_cents.unwrap();
+        let external_ask = world.market.orders[&external_ask_id].price_cents.unwrap();
+        assert!(world.market.orders[&external_bid_id].status.is_open());
+        assert!(world.market.orders[&external_ask_id].status.is_open());
+        for mm in mm_open_orders(world) {
+            if mm.sku != sku {
+                continue;
+            }
+            let price = mm.price_cents.unwrap();
+            match mm.side {
+                OrderSide::Buy => assert!(
+                    price < external_ask,
+                    "MM bid {price} crossed external ask {external_ask}"
+                ),
+                OrderSide::Sell => assert!(
+                    price > external_bid,
+                    "MM ask {price} crossed external bid {external_bid}"
+                ),
+            }
+        }
+        // Also assert no MM order crosses any opposite external order.
+        for mm in mm_open_orders(world) {
+            let price = mm.price_cents.unwrap();
+            for other in world.market.orders.values().filter(|order| {
+                order.owner_id != MARKET_MAKER_ACTOR_ID
+                    && order.status.is_open()
+                    && order.sku == mm.sku
+                    && order.side != mm.side
+            }) {
+                let other_price = other.price_cents.unwrap();
+                match mm.side {
+                    OrderSide::Buy => assert!(price < other_price),
+                    OrderSide::Sell => assert!(price > other_price),
+                }
+            }
+        }
+        assert_mm_invariants(world);
+    }
+    assert_eq!(
+        world.tape.entries.len(),
+        tape_before,
+        "requotes did not trade"
+    );
+}
+
+#[test]
+fn corrupted_mm_invariants_and_stray_or_inactive_orders_are_rejected_and_cleaned() {
+    let fixture = fixture_with(746, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 1;
+    });
+    assert_mm_invariants(&fixture.world);
+
+    let mut bad_actor = fixture.world.clone();
+    bad_actor.market_maker.actor_id = "evil_mm_actor".to_string();
+    let err = bad_actor.validate_invariants().unwrap_err().to_string();
+    assert!(err.contains("actor id"), "{err}");
+
+    let mut bad_buy = fixture.world.clone();
+    let buy_id = mm_open_orders(&bad_buy)
+        .into_iter()
+        .find(|order| order.side == OrderSide::Buy)
+        .expect("MM buy order")
+        .id
+        .clone();
+    bad_buy
+        .market
+        .orders
+        .get_mut(&buy_id)
+        .expect("buy order")
+        .escrow
+        .cash_cents = 0;
+    let err = bad_buy.validate_invariants().unwrap_err().to_string();
+    assert!(
+        err.contains("cash escrow") || err.contains("fully backed"),
+        "{err}"
+    );
+
+    let mut bad_sell = fixture.world.clone();
+    let sell_id = mm_open_orders(&bad_sell)
+        .into_iter()
+        .find(|order| order.side == OrderSide::Sell)
+        .expect("MM sell order")
+        .id
+        .clone();
+    {
+        let order = bad_sell
+            .market
+            .orders
+            .get_mut(&sell_id)
+            .expect("sell order");
+        order.escrow.instance_ids.clear();
+        order.escrow.stack_lots.clear();
+    }
+    let err = bad_sell.validate_invariants().unwrap_err().to_string();
+    assert!(
+        err.contains("item escrow") || err.contains("fully backed"),
+        "{err}"
+    );
+
+    // Inactive venue with resting orders is rejected; the tick cleanup
+    // cancels every open/stray MM order and restores invariants.
+    let mut inactive = fixture.world.clone();
+    inactive.market_maker.status = MarketMakerVenueStatus::HaltedDrawdown;
+    let err = inactive.validate_invariants().unwrap_err().to_string();
+    assert!(err.contains("while inactive"), "{err}");
+    inactive.on_market_maker_tick(inactive.world_time_ms);
+    assert!(mm_open_orders(&inactive).is_empty());
+    assert_mm_invariants(&inactive);
+
+    // An untracked stray MM order is rejected and hydration cancels it
+    // without adopting it or touching tracked quotes.
+    let mut stray = fixture.world.clone();
+    let template = mm_open_orders(&stray)
+        .into_iter()
+        .find(|order| order.side == OrderSide::Buy)
+        .expect("template")
+        .clone();
+    let mut extra = template;
+    extra.id = "ord_stray_mm".to_string();
+    extra.seq = 9_999_999;
+    extra.escrow.cash_cents = 0;
+    extra.qty = 1;
+    extra.remaining_qty = 1;
+    extra.status = engine::market::OrderStatus::Open;
+    stray.market.orders.insert(extra.id.clone(), extra);
+    let err = stray.validate_invariants().unwrap_err().to_string();
+    assert!(err.contains("not tracked"), "{err}");
+    let tracked_before = stray.market_maker.quote_order_ids.clone();
+    stray.hydrate_market_maker().expect("reconcile hydration");
+    assert!(
+        stray.market.orders[&"ord_stray_mm".to_string()]
+            .status
+            .is_terminal()
+    );
+    assert_eq!(stray.market_maker.quote_order_ids, tracked_before);
+    assert_mm_invariants(&stray);
+}
+
+#[test]
+fn owned_record_caps_stack_merge_and_long_run_fills_stay_bounded_compact() {
+    let mut fixture = fixture_with(747, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 2;
+        config.market_maker.stack_units = 8;
+        config.market_maker.unique_units_per_side = 2;
+        config.market_maker.capital_cents = 2_000_000_000;
+        config.market_maker.min_reserve_cents = 1_000_000;
+        config.market_maker.max_inventory_value_cents = 500_000_000;
+        config.market_maker.category_exposure_cents = 200_000_000;
+    });
+    isolate_promo_schedule(&mut fixture.world);
+    let profile = funded_profile(&mut fixture.world, "MM Long Run");
+    let stack_sku = active_sku_with_quotes(&fixture, true);
+    let unique_sku = active_sku_with_quotes(&fixture, false);
+    let world = &mut fixture.world;
+    let config = world.rules.market_maker.clone();
+    let stack_cap = config.stack_units.saturating_mul(2);
+    let unique_cap = config.unique_units_per_side.saturating_mul(2);
+
+    let mut stack_fills = 0usize;
+    for cycle in 0..80u32 {
+        if cycle.is_multiple_of(2) {
+            if let Some(ask) = mm_best_ask(world, &stack_sku) {
+                let _ = world.place_order(
+                    &profile,
+                    &limit_order("buy", &stack_sku, ask, 1),
+                    world.world_time_ms,
+                );
+            }
+        } else if let Some(bid) = mm_best_bid(world, &stack_sku) {
+            world
+                .mint_stack(&profile, &stack_sku, 1, 1, "test", None, None)
+                .expect("mint normal stack");
+            if let Ok(outcome) = world.place_order(
+                &profile,
+                &limit_order("sell", &stack_sku, bid, 1),
+                world.world_time_ms,
+            ) && !outcome.trades.is_empty()
+            {
+                stack_fills += 1;
+            }
+        }
+        if cycle.is_multiple_of(5) {
+            world.advance_ticks(1);
+        }
+        assert!(mm_owned_stack_units(world, &stack_sku) <= stack_cap);
+        let unique_owned = world
+            .owned_instances(MARKET_MAKER_ACTOR_ID)
+            .into_iter()
+            .filter(|instance| instance.sku == unique_sku)
+            .count();
+        assert!(unique_owned <= usize::try_from(unique_cap).unwrap_or(usize::MAX));
+        if cycle.is_multiple_of(10) {
+            assert_mm_invariants(world);
+        }
+    }
+    assert!(stack_fills > 0);
+
+    // Drive stackable inventory to its cap; once reached no bid may remain.
+    for _ in 0..200 {
+        if mm_owned_stack_units(world, &stack_sku) >= stack_cap {
+            break;
+        }
+        if let Some(bid) = mm_best_bid(world, &stack_sku) {
+            world
+                .mint_stack(&profile, &stack_sku, 1, 1, "test", None, None)
+                .expect("mint normal stack");
+            let _ = world.place_order(
+                &profile,
+                &limit_order("sell", &stack_sku, bid, 1),
+                world.world_time_ms,
+            );
+        } else {
+            world.advance_ticks(1);
+        }
+    }
+    assert_eq!(mm_owned_stack_units(world, &stack_sku), stack_cap);
+    world.advance_ticks(1);
+    assert!(
+        mm_best_bid(world, &stack_sku).is_none(),
+        "MM must stop bidding at owned cap"
+    );
+
+    // Drive unique inventory to its instance cap; no further bid/instances.
+    for _ in 0..50 {
+        if world
+            .owned_instances(MARKET_MAKER_ACTOR_ID)
+            .into_iter()
+            .filter(|instance| instance.sku == unique_sku)
+            .count()
+            >= usize::try_from(unique_cap).unwrap_or(usize::MAX)
+        {
+            break;
+        }
+        if let Some(bid) = mm_best_bid(world, &unique_sku) {
+            let meta = fixture
+                .catalog
+                .skus
+                .iter()
+                .find(|entry| entry.id == unique_sku)
+                .expect("unique meta")
+                .clone();
+            world
+                .mint_instance(
+                    &profile,
+                    &unique_sku,
+                    500_000,
+                    meta.wear,
+                    meta.edition,
+                    1,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("mint unique");
+            let _ = world.place_order(
+                &profile,
+                &limit_order("sell", &unique_sku, bid, 1),
+                world.world_time_ms,
+            );
+        } else {
+            world.advance_ticks(1);
+        }
+    }
+    let unique_owned = world
+        .owned_instances(MARKET_MAKER_ACTOR_ID)
+        .into_iter()
+        .filter(|instance| instance.sku == unique_sku)
+        .count();
+    assert_eq!(u64::try_from(unique_owned).unwrap_or(u64::MAX), unique_cap);
+    world.advance_ticks(1);
+    assert!(mm_best_bid(world, &unique_sku).is_none());
+
+    // Repeated cancel/replace requotes consolidate stack lots and never grow
+    // the MM record set.
+    world
+        .requote_market_maker(world.world_time_ms, true)
+        .expect("requote");
+    let records_settled = mm_record_count(world);
+    for _ in 0..40 {
+        world
+            .requote_market_maker(world.world_time_ms, true)
+            .expect("repeat requote");
+        assert!(
+            mm_record_count(world) <= records_settled,
+            "MM records grew from {records_settled} to {}",
+            mm_record_count(world)
+        );
+    }
+    let max_records = usize::from(config.max_active_skus)
+        * usize::try_from(stack_cap + unique_cap + u64::from(config.levels_per_side) * 4)
+            .unwrap_or(0);
+    assert!(
+        mm_record_count(world) <= max_records,
+        "records {} above bound {max_records}",
+        mm_record_count(world)
+    );
+    let value = world.to_snapshot_value().expect("snapshot");
+    let encoded = serde_json::to_vec(&value).expect("encode");
+    assert!(encoded.len() < 32 * 1024 * 1024);
+    assert_mm_invariants(world);
+}
+
+#[test]
+fn promo_purchase_sell_to_mm_bid_is_not_profitable_and_normal_sell_fills() {
+    let mut fixture = fixture_with(748, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 2;
+    });
+    isolate_promo_schedule(&mut fixture.world);
+    let profile = funded_profile(&mut fixture.world, "Promo Arb Probe");
+    let sku = active_sku_with_quotes(&fixture, true);
+    let world = &mut fixture.world;
+    ensure_house_stack(world, &sku, 50);
+    let old_bid = mm_best_bid(world, &sku).expect("MM bid");
+    let promo = world
+        .create_vault_promo(
+            &sku,
+            "scheduled",
+            5_000,
+            50,
+            world.world_time_ms,
+            world.world_time_ms + 10 * 86_400_000,
+        )
+        .expect("create promo");
+    assert_eq!(promo.sku, sku);
+    // Promo change re-prices/clamps MM bids below the shareable cap.
+    let cap = world.promo_aware_max_buy_price(&sku, old_bid);
+    if let Some(new_bid) = mm_best_bid(world, &sku) {
+        assert!(new_bid <= cap, "MM bid {new_bid} above promo cap {cap}");
+        assert!(new_bid <= old_bid);
+    }
+    assert_mm_invariants(world);
+
+    let cash_before_buy = world.profile(&profile).unwrap().balances.market_cents
+        + world.profile(&profile).unwrap().balances.vault_cents;
+    let (promo_cost, promo_sale) = buy_vault_promo_stack(world, &profile, &sku, 1);
+    assert!(promo_sale < 10_000);
+    assert_eq!(promo_cost, promo_sale);
+    let promo_stack = world
+        .owned_stacks(&profile)
+        .into_iter()
+        .find(|stack| stack.sku == sku && stack.promo_purchase)
+        .expect("promo-tagged stack")
+        .clone();
+    assert!(promo_stack.promo_purchase);
+    // Unlock the purchase lock.
+    world.advance_ticks(6);
+    let bid = mm_best_bid(world, &sku).expect("MM bid after promo tick");
+    assert!(
+        bid <= world.promo_aware_max_buy_price(&sku, bid),
+        "MM bid {bid} must respect promo-aware cap"
+    );
+    let mm_cash_before = mm_total_cash(world);
+    let tape_before = world.tape.entries.len();
+    let sell = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &sku, bid, 1),
+            world.world_time_ms,
+        )
+        .expect("promo sell into MM bid");
+    let promo_trade = sell
+        .trades
+        .iter()
+        .find(|trade| trade.buyer_id == MARKET_MAKER_ACTOR_ID);
+    if let Some(trade) = promo_trade {
+        assert_eq!(trade.seller_id, profile);
+        assert_eq!(trade.unit_price_cents, bid);
+        assert!(bid <= cap || bid <= promo_sale);
+        let cash_after = world.profile(&profile).unwrap().balances.market_cents
+            + world.profile(&profile).unwrap().balances.vault_cents;
+        assert!(
+            cash_after <= cash_before_buy,
+            "promo buy->MM sell must not profit: before {cash_before_buy}, after {cash_after}"
+        );
+        assert_eq!(mm_total_cash(world), mm_cash_before - bid);
+    } else {
+        // If the clamped bid is unavailable, ensure no MM cash drained and
+        // the stale bid did not cross.
+        assert_eq!(mm_total_cash(world), mm_cash_before);
+    }
+    assert!(world.tape.entries.len() >= tape_before);
+    assert_mm_invariants(world);
+
+    // Normal non-promo inventory still sells into the backed MM bid.
+    let normal_bid = mm_best_bid(world, &sku).expect("MM bid for normal sell");
+    world
+        .mint_stack(&profile, &sku, 1, 10, "test", None, None)
+        .expect("mint normal stack");
+    let before_market = world.profile(&profile).unwrap().balances.market_cents;
+    let normal = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &sku, normal_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("normal sell into MM bid");
+    assert!(!normal.trades.is_empty(), "normal non-promo sell must fill");
+    assert!(
+        normal
+            .trades
+            .iter()
+            .all(|trade| trade.buyer_id == MARKET_MAKER_ACTOR_ID)
+    );
+    assert!(world.profile(&profile).unwrap().balances.market_cents > before_market);
+    assert_mm_invariants(world);
+}
+
+#[test]
+fn stale_overpriced_mm_bid_is_skipped_at_fill_time_for_promo_tagged_lots() {
+    let mut fixture = fixture_with(749, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 2;
+    });
+    isolate_promo_schedule(&mut fixture.world);
+    let profile = funded_profile(&mut fixture.world, "Stale Promo Guard");
+    let sku = active_sku_with_quotes(&fixture, true);
+    let world = &mut fixture.world;
+    let old_bid = mm_best_bid(world, &sku).expect("MM bid");
+    let now = world.world_time_ms;
+    // Direct promo insertion bypasses create_vault_promo requote so the old
+    // resting MM bid is temporarily above the new promo sale floor.
+    world.vault.promos.push(Promo {
+        id: "promo_stale_guard".to_string(),
+        kind: "scheduled".to_string(),
+        sku: sku.clone(),
+        discount_bps: 5_000,
+        qty_limit: 50,
+        qty_sold: 0,
+        start_at_ms: now - 1,
+        end_at_ms: now + 86_400_000,
+        created_at_ms: now,
+        campaign_id: None,
+        campaign_kind: None,
+    });
+    assert!(old_bid > world.promo_aware_max_buy_price(&sku, old_bid));
+    // Mint an unlocked promo-tagged lot at the profile.
+    world
+        .mint_stack(&profile, &sku, 1, 10, "test", None, None)
+        .expect("mint promo stack");
+    let stack = world
+        .inventory
+        .stacks
+        .values_mut()
+        .find(|stack| stack.owner_id == profile && stack.sku == sku)
+        .expect("profile stack");
+    stack.promo_purchase = true;
+    let mm_cash_before = mm_total_cash(world);
+    let tape_before = world.tape.entries.len();
+    let sell = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &sku, old_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("sell against stale MM bid rests/skips");
+    assert!(sell.trades.is_empty(), "overpriced MM bid must not fill");
+    assert_eq!(world.tape.entries.len(), tape_before);
+    assert_eq!(mm_total_cash(world), mm_cash_before);
+    assert_mm_invariants(world);
+
+    // A tick requotes MM below the promo cap; normal non-promo inventory on
+    // that clamped bid still fills.
+    world.advance_ticks(1);
+    let clamped_bid = mm_best_bid(world, &sku).expect("clamped MM bid");
+    assert!(clamped_bid <= world.promo_aware_max_buy_price(&sku, clamped_bid));
+    world
+        .mint_stack(&profile, &sku, 1, 10, "test", None, None)
+        .expect("mint normal stack");
+    let normal = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &sku, clamped_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("normal sell against clamped MM bid");
+    assert!(!normal.trades.is_empty(), "normal sell must still fill");
     assert_mm_invariants(world);
 }

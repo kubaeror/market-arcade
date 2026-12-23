@@ -51,16 +51,24 @@ values are integer cents/bps/micros.
   Inventory/cash persist across restart; hydration/PriceBook rotation never
   re-mint or re-faucet.
 - **Quotes:** bounded deterministic active SKU list (default 32, hard cap 128,
-  interleaved liquid stackables + normal unique variants) is quoted via
-  ordinary Market limit orders with real escrow on both sides using the shared
-  indicative spread/tier/confidence/volatility anchor (no duplicate formula),
-  clamped to avoid crossing the external book. Requotes cancel/replace only
-  MM-owned quotes on `requote_interval_ticks`, after PriceBook apply/rotation,
-  after MM-touched trades and on quote TTL; cash above `min_reserve_cents` and
-  inventory/category headroom bound bid size; available units bound asks;
-  insufficient side reduces or pulls. No self-trade; normal matching allows
-  players/bots to hit MM bids/asks with standard fees, tape, candles, MIB,
-  locks, provenance and wallet/inventory accounting.
+  interleaved liquid stackables + normal unique variants; fresh full
+  boot/reset applies a loaded PriceBook before selection so live-reference
+  liquid SKUs are chosen) is quoted via ordinary Market limit orders with real
+  escrow on both sides using the shared indicative spread/tier/confidence/
+  volatility anchor (no duplicate formula), clamped to avoid crossing the
+  external book, and bids are capped by the shared promo-aware max buy price
+  (with a fill-time guard skipping overpriced MM bids so promo/clearance
+  purchases cannot extract riskless profit while normal non-promo sells still
+  fill). Requotes cancel/replace only MM-owned quotes on
+  `requote_interval_ticks`, after PriceBook apply/rotation, after promo
+  changes, after MM-touched trades and on quote TTL; cash above
+  `min_reserve_cents`, inventory/category headroom and per-SKU owned caps
+  (`2*stack_units` units / `2*unique_units_per_side` instances including
+  escrowed inventory) bound bid size; free stack lots are consolidated on
+  requote; available units bound asks; insufficient side reduces or pulls.
+  Inactive/stray MM orders are cancelled/rejected, no self-trade, and normal
+  matching allows players/bots to hit MM bids/asks with standard fees, tape,
+  candles, MIB, locks, provenance and wallet/inventory accounting.
 - **Circuit breakers:** drawdown from high-water equity (`max_drawdown_bps`),
   minimum reserve breach or insolvency latches a non-active status, cancels
   all MM quotes and stops quoting; `/api/market-data/status` exposes status,
