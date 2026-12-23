@@ -27,9 +27,12 @@ pub use book::{
 };
 pub use indicative::{
     INDICATIVE_SOURCE, IndicativeBook, IndicativeConfidence, IndicativeLevel, IndicativeSide,
-    MAX_INDICATIVE_LEVELS, PRICEBOOK_STALE_AFTER_MS,
+    MAX_INDICATIVE_LEVELS,
 };
-pub use pricebook::{AppliedPriceBook, PriceBookApplyOutcome, PriceBookFallbackCounts};
+pub use pricebook::{
+    AppliedPriceBook, PRICEBOOK_STALE_AFTER_MS, PriceBookApplyOutcome, PriceBookFallbackCounts,
+    pricebook_age_ms, pricebook_fetched_at_ms, pricebook_is_stale_at,
+};
 pub use query_views::*;
 pub use requests::{
     BasketLegRequest, BasketRequest, LadderRequest, OrderRequest, RequestOrderKind,

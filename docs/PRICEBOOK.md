@@ -343,8 +343,11 @@ metadata, `fetched_at`, applied version/hash/fetched-at/schema from the world
 snapshot, `up_to_date`, coverage, entry/catalog/mapping counts, fallback
 counts, reference-source confidence counts (`pricebook_live_median` vs
 `catalog_heuristic_fallback`), `supply_tier_counts`, `age_seconds`, `stale` and
-`stale_after_seconds` (7 days). It returns no secrets and never reads the file
-at request time. The full live `data/pricebook.json` resolves 31,593 catalog
+`stale_after_seconds` (7 game days). Age/staleness use the applied artifact's
+`fetched_at` against the stored deterministic `world_time_ms` through the same
+shared engine helper as indicative confidence (wall-clock `server_time_ms`
+never affects it; idle/speed/restart preserve the verdict). It returns no
+secrets and never reads the file at request time. The full live `data/pricebook.json` resolves 31,593 catalog
 SKUs with tier counts `[7640, 7957, 6862, 5485, 2225, 1424]`; tests also use
 the small synthetic fixture at `crates/server/tests/fixtures/pricebook.json`
 (4 entries covering live, phased-live, suggested-only and unavailable rows).

@@ -1769,9 +1769,14 @@ bootstrap (a missing file is valid; a present malformed/invalid file fails
 bootstrap closed), applies it to the world at boot/reset, and persists the
 applied version/hash plus compact mapped virtual supply-tier metadata in the
 world snapshot. The endpoint performs no file reads and never reloads/hot-swaps
-the artifact at request time. `stale` is true when `fetched_at` is older than
-7 days (`stale_after_seconds` 604800); `age_seconds` and `stale` are based on
-real server time. `supply_tier_counts` reports mapped catalog SKUs per
+the artifact at request time. `world_time_ms` reports the stored deterministic
+world game time used for PriceBook age/staleness (it does not project idle
+wall time). `age_seconds` is the applied artifact `fetched_at` age against that
+game time (falling back to the loaded artifact only when no PriceBook is
+applied) and `stale` is true when that game-time age is strictly older than the
+shared 7-day threshold (`stale_after_seconds` 604800), matching the indicative
+Market Maker confidence verdict on Market detail/book reads; wall-clock
+server time is only reported in `server_time_ms`. `supply_tier_counts` reports mapped catalog SKUs per
 PriceBook quantity tier (`tier_0` quantity 0/finite through `tier_5` 501+;
 `total` is the mapped count and is zero when no PriceBook is applied in the
 current world). No secrets are returned.
@@ -1864,8 +1869,9 @@ is `false`, `age_seconds` is `null` and `stale` is `false` without fetched
 metadata. `entry_counts` catalog/mapping fields are zero when nothing has been
 applied in the current world yet; `supply_tier_counts` is similarly zeroed.
 Supply tiers are derived from mapped listing quantities (`quantity == 0` ->
-tier 0 finite through `501+` -> tier 5) and only drive virtual/large-catalog
-VAULT730 stock (`docs/PRICEBOOK.md`).
+tier 0 finite through `501+` -> tier 5), drive virtual/large-catalog VAULT730
+stock and feed the display-only indicative spread/quantity baseline
+(`docs/PRICEBOOK.md`).
 
 ## Market (Task 5)
 
@@ -2123,15 +2129,20 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
 ```
 
 `indicative_book` is display-only deterministic Market Maker depth (Phase
-MM-0/1): bids then asks best-first, derived on demand from the effective
-reference/FVM anchor, liquidity/persisted supply tier, PriceBook confidence
-(`live`/`heuristic`/`stale`), bounded volatility and inventory skew, with the
-final spread clamped by config. `executable` is always `false`; these levels
-are never resting orders and cannot be matched, escrowed or traded. The field
-is omitted when `market_maker.enabled` is false. The detail ETag still keys on
-SKU, world revision/time, catalog/content versions and optional viewer; since
-the indicative payload is a pure function of that world state and content
-config, 304 behavior is unchanged.
+MM-0/1): bids then asks best-first, derived on demand with no order-book scan
+from the effective FVM anchor (persisted `SkuMarketState::fvm_cents` when
+materialized, else the effective seeded catalog/PriceBook price), catalog
+liquidity/persisted supply tier, PriceBook confidence (`live`/`heuristic`/
+`stale` against deterministic stored world game time), bounded candle/regime
+volatility and inventory skew. Inventory skew scales the FVM anchor first to
+form `mid_cents`; half-spread and level step offsets are then applied around
+that post-skew center, and the final spread is clamped by config.
+`executable` is always `false`; these levels are never resting orders and
+cannot be matched, escrowed or traded. The field is omitted when
+`market_maker.enabled` is false. The detail ETag still keys on SKU, world
+revision/time, catalog/content versions and optional viewer; since the
+indicative payload is a pure function of that world state and content config,
+304 behavior is unchanged.
 
 **Errors:** `404 sku_not_found` (never 304 even with `If-None-Match: *`).
 Responses carry a strong `ETag` keyed by SKU, world revision/time, catalog/

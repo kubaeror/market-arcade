@@ -855,8 +855,12 @@ golden snapshot metadata). `GameConfig.market_maker` is stored in the world
 rules with serde defaults for legacy snapshots; `domain` and the importer
 validator enforce identical bounds. `engine::market::indicative` computes
 `World::indicative_book(sku)` on demand for any catalog SKU from the effective
-reference, persisted supply tier (or liquidity fallback), PriceBook
-confidence/staleness, bounded candles/regime volatility and inventory skew;
-there is no persisted per-SKU quote state and no execution path. The Market
-detail and `/book` APIs add optional `indicative_book` (omitted when disabled)
-and `/api/market-data/status` adds a display-only `market_maker` summary.
+FVM anchor (persisted `SkuMarketState::fvm_cents` when materialized, else the
+effective seeded catalog/PriceBook price; no order-book rescan), persisted
+supply tier (or liquidity fallback), PriceBook confidence/staleness (shared
+7-game-day helper against deterministic stored world time), bounded
+candles/regime volatility and inventory skew; there is no persisted per-SKU
+quote state and no execution path. The Market detail and `/book` APIs add
+optional `indicative_book` (omitted when disabled) and
+`/api/market-data/status` adds a display-only `market_maker` summary plus the
+same deterministic game-time age/staleness clock.

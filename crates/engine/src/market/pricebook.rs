@@ -22,6 +22,34 @@ use crate::error::WorldError;
 use crate::market::state::SeedInfo;
 use crate::vault::supply::{SUPPLY_TIER_COUNT, SUPPLY_TIER_FORMAT_VERSION, SupplyTier};
 
+/// Age after which an applied `PriceBook` artifact is considered stale in
+/// deterministic world game time (7 game days at x1). Shared by the
+/// indicative Market Maker confidence check and `/api/market-data/status`.
+pub const PRICEBOOK_STALE_AFTER_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+
+/// Parses an applied `PriceBook` `fetched_at` RFC 3339 timestamp to UTC ms.
+#[must_use]
+pub fn pricebook_fetched_at_ms(fetched_at: &str) -> Option<i64> {
+    domain::pricebook::parse_utc_rfc3339_seconds(fetched_at)
+        .and_then(|seconds| seconds.checked_mul(1_000))
+}
+
+/// Age of a `PriceBook` fetch timestamp at deterministic `world_time_ms`,
+/// clamped to zero when the fetch is in the future of that world time.
+#[must_use]
+pub fn pricebook_age_ms(fetched_at: &str, world_time_ms: i64) -> Option<i64> {
+    pricebook_fetched_at_ms(fetched_at)
+        .map(|fetched_ms| world_time_ms.saturating_sub(fetched_ms).max(0))
+}
+
+/// Whether a `PriceBook` fetch timestamp is stale at deterministic
+/// `world_time_ms` (strictly older than [`PRICEBOOK_STALE_AFTER_MS`]).
+#[must_use]
+pub fn pricebook_is_stale_at(fetched_at: &str, world_time_ms: i64) -> bool {
+    pricebook_age_ms(fetched_at, world_time_ms)
+        .is_some_and(|age_ms| age_ms > PRICEBOOK_STALE_AFTER_MS)
+}
+
 /// Summary of the `PriceBook` application persisted in the world snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedPriceBook {

@@ -16,9 +16,6 @@ use sha2::{Digest, Sha256};
 
 /// Filename of the optional `PriceBook` artifact beneath `DATA_DIR`.
 pub const PRICEBOOK_FILENAME: &str = "pricebook.json";
-/// Age after which the loaded `PriceBook` snapshot is reported as stale by
-/// `GET /api/market-data/status` (7 days).
-pub const PRICEBOOK_STALE_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// Validated `PriceBook` artifact loaded at server bootstrap.
 #[derive(Debug, Clone, PartialEq, Eq)]

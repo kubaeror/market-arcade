@@ -257,7 +257,7 @@ describe('PriceBookStatus', () => {
 
     expect(await screen.findByTestId('pricebook-stale-badge')).toHaveTextContent('Stale reference')
     expect(screen.getByTestId('pricebook-fetched-age')).toHaveTextContent('8d ago')
-    expect(screen.getByTestId('pricebook-stale-threshold')).toHaveTextContent('older than 7d')
+    expect(screen.getByTestId('pricebook-stale-threshold')).toHaveTextContent('older than 7d game time')
   })
 
   it('reveals full fetched timestamp and explainer copy via accessible tooltips on focus', async () => {
@@ -268,7 +268,7 @@ describe('PriceBookStatus', () => {
     const ageTooltip = await screen.findByRole('tooltip')
     expect(ageTooltip).toHaveTextContent('Fetched 22 Dec 2026, 00:00 UTC')
     expect(ageTooltip).toHaveTextContent('2026-12-22T00:00:00Z')
-    expect(ageTooltip).toHaveTextContent('Age 3,600s')
+    expect(ageTooltip).toHaveTextContent('Game-time age 3,600s')
     age.blur()
     await waitFor(() => {
       expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()

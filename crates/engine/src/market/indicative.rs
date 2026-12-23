@@ -1,8 +1,9 @@
 //! Deterministic indicative Market Maker depth (display-only).
 //!
 //! Phase MM-0/1 exposes a synthetic, non-executable bid/ask ladder derived
-//! from existing world state only: the effective market reference/FVM price,
-//! catalog liquidity tier, persisted `PriceBook` supply tier, `PriceBook`
+//! from existing world state only: the effective FVM anchor (persisted
+//! `SkuMarketState::fvm_cents` when materialized, else the effective seeded
+//! catalog/PriceBook price), catalog liquidity tier, persisted `PriceBook` supply tier, `PriceBook`
 //! reference confidence/staleness, bounded recent-candle (or regime)
 //! volatility and a deterministic inventory skew. Nothing is persisted, no
 //! orders are created or matched, and no cash/items move. Every SKU is an
@@ -22,9 +23,6 @@ use crate::world::World;
 pub const INDICATIVE_SOURCE: &str = "indicative_market_maker";
 /// Maximum number of levels per side supported by config validation.
 pub const MAX_INDICATIVE_LEVELS: usize = 5;
-/// Age after which an applied `PriceBook` artifact is treated as stale for
-/// indicative confidence penalties (7 game days at x1).
-pub const PRICEBOOK_STALE_AFTER_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 /// Bounded candle window used for the per-SKU volatility component.
 const VOLATILITY_CANDLE_WINDOW: usize = 48;
 
@@ -124,16 +122,9 @@ fn fallback_tier_index(liquidity_tier: &str) -> usize {
 }
 
 fn pricebook_is_stale(world: &World) -> bool {
-    let Some(applied) = &world.applied_pricebook else {
-        return false;
-    };
-    let Some(fetched_secs) =
-        domain::pricebook::parse_utc_rfc3339_seconds(applied.fetched_at.as_str())
-    else {
-        return true;
-    };
-    let fetched_ms = fetched_secs.saturating_mul(1_000);
-    world.world_time_ms.saturating_sub(fetched_ms) > PRICEBOOK_STALE_AFTER_MS
+    world.applied_pricebook.as_ref().is_some_and(|applied| {
+        crate::market::pricebook::pricebook_is_stale_at(&applied.fetched_at, world.world_time_ms)
+    })
 }
 
 fn confidence_for(
@@ -161,7 +152,7 @@ fn confidence_for(
     }
 }
 
-fn candle_volatility_bps(state: &SkuMarketState, reference_mid: i64) -> Option<i64> {
+fn candle_volatility_bps(state: &SkuMarketState, fvm_anchor_cents: i64) -> Option<i64> {
     let recent: Vec<_> = state
         .candles
         .iter()
@@ -177,16 +168,16 @@ fn candle_volatility_bps(state: &SkuMarketState, reference_mid: i64) -> Option<i
         high = high.max(candle.high_cents);
         low = low.min(candle.low_cents);
     }
-    if high <= low || reference_mid <= 0 {
+    if high <= low || fvm_anchor_cents <= 0 {
         return Some(0);
     }
-    Some(mul_div_sat(high.saturating_sub(low), 10_000, reference_mid.max(1)).max(0))
+    Some(mul_div_sat(high.saturating_sub(low), 10_000, fvm_anchor_cents.max(1)).max(0))
 }
 
 fn volatility_component_bps(
     world: &World,
     state: Option<&SkuMarketState>,
-    reference_mid: i64,
+    fvm_anchor_cents: i64,
     cap: u64,
 ) -> i64 {
     let cap = i64::try_from(cap).unwrap_or(i64::MAX).max(0);
@@ -194,7 +185,7 @@ fn volatility_component_bps(
         return 0;
     }
     let raw = state
-        .and_then(|state| candle_volatility_bps(state, reference_mid))
+        .and_then(|state| candle_volatility_bps(state, fvm_anchor_cents))
         .unwrap_or_else(|| world.bots.regime.metrics.volatility_bps.max(0));
     raw.clamp(0, cap)
 }
@@ -218,8 +209,11 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
         return Ok(None);
     }
     let state = world.market.skus.get(sku);
-    let reference_mid = state
-        .map_or(seed.seed_price_cents, |state| state.reference_price_cents)
+    // Anchor the synthetic ladder on the effective stored FVM (no order-book
+    // rescan): persisted SkuMarketState::fvm_cents when materialized, else
+    // the effective seeded catalog/PriceBook price (seeded FVM).
+    let fvm_anchor_cents = state
+        .map_or(seed.seed_price_cents, |state| state.fvm_cents)
         .max(1);
     let persisted_tier = world.market.supply_tiers.get(sku).copied();
     let tier_index = persisted_tier.map_or_else(
@@ -241,7 +235,7 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
         .map_or(0, |value| i64::try_from(value).unwrap_or(i64::MAX));
     let (confidence, confidence_penalty) = confidence_for(world, sku, config);
     let volatility_penalty =
-        volatility_component_bps(world, state, reference_mid, config.volatility_spread_bps);
+        volatility_component_bps(world, state, fvm_anchor_cents, config.volatility_spread_bps);
     let raw_spread = base_spread
         .saturating_add(supply_penalty)
         .saturating_add(confidence_penalty)
@@ -253,7 +247,7 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
     let spread_bps = raw_spread.clamp(min_spread, max_spread);
 
     let skew_bps = inventory_skew_bps(persisted_tier, config);
-    let mid_cents = scale_bps(reference_mid, 10_000_i64.saturating_add(skew_bps)).max(1);
+    let mid_cents = scale_bps(fvm_anchor_cents, 10_000_i64.saturating_add(skew_bps)).max(1);
 
     let levels_count = usize::from(
         config

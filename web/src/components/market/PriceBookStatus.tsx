@@ -43,8 +43,10 @@ const EXPLAINER_FULL = (
     catalog <strong className="text-text">heuristic fallback</strong> (
     <span className="num">confidence_counts.catalog_heuristic_fallback</span>).{' '}
     <span className="num">suggested_price</span> is a non-live reference and is never used as a live
-    price or quote. Below Steam / discount badges remain server-computed from reference prices; this
-    status is reference-data context only and does not attribute a per-SKU source to each card.
+    price or quote. Age and staleness use deterministic world game time (not wall-clock idle
+    time), matching the indicative Market Maker confidence verdict. Below Steam / discount badges
+    remain server-computed from reference prices; this status is reference-data context only and
+    does not attribute a per-SKU source to each card.
   </p>
 )
 
@@ -186,7 +188,7 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
                   {data.age_seconds != null && (
                     <>
                       <br />
-                      <span className="num">Age {formatQty(data.age_seconds)}s</span>
+                      <span className="num">Game-time age {formatQty(data.age_seconds)}s</span>
                     </>
                   )}
                 </span>
@@ -204,7 +206,7 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
           )}
           {data.stale && (
             <span className="text-[10px] text-warn" data-testid="pricebook-stale-threshold">
-              older than {staleAge}
+              older than {staleAge} game time
             </span>
           )}
         </div>
@@ -410,7 +412,7 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
                     />
                   )}
                 <DetailRow
-                  label="Age"
+                  label="Game-time age"
                   value={
                     data.age_seconds != null ? (
                       <span className="num">{formatQty(data.age_seconds)}s</span>

@@ -10,7 +10,7 @@ const CONFIDENCE_BADGE: Record<IndicativeConfidence, { label: string; tone: Badg
   live: {
     label: 'Live ref',
     tone: 'mint',
-    hint: 'Reference comes from a live PriceBook median; no confidence penalty is applied.',
+    hint: 'Effective FVM reference comes from a live PriceBook median; no confidence penalty is applied.',
   },
   heuristic: {
     label: 'Heuristic ref',
@@ -113,7 +113,7 @@ export function IndicativeBookPanel({
               Indicative Market Maker depth (display only — not executable)
             </h3>
             <p className="mt-0.5 text-[10px] leading-snug text-text3">
-              Synthetic quote ladder derived from reference, supply tier, confidence and volatility.
+              Synthetic quote ladder derived from the effective FVM anchor, supply tier, confidence and volatility.
             </p>
           </div>
         </div>

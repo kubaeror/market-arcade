@@ -177,7 +177,8 @@ pub struct MarketMakerStatusDto {
 pub struct MarketDataStatusResponse {
     /// World revision where the applied metadata was recorded.
     pub revision: u64,
-    /// World game time in milliseconds.
+    /// Stored deterministic world game time in milliseconds (used for
+    /// `PriceBook` age/staleness; unaffected by wall-clock idle time).
     pub world_time_ms: i64,
     /// Real UTC server time in milliseconds.
     pub server_time_ms: i64,
@@ -213,11 +214,13 @@ pub struct MarketDataStatusResponse {
     pub confidence_counts: PriceBookConfidenceCountsDto,
     /// Persisted virtual supply-tier counts from the applied mapping.
     pub supply_tier_counts: PriceBookSupplyTierCountsDto,
-    /// Age of `fetched_at` in seconds, when known.
+    /// Game-time age of the applied (or loaded) `fetched_at` in seconds,
+    /// measured against stored `world_time_ms`, when known.
     pub age_seconds: Option<i64>,
-    /// Whether `fetched_at` is older than `stale_after_seconds`.
+    /// Whether the applied/loaded `fetched_at` is older than
+    /// `stale_after_seconds` in deterministic world game time.
     pub stale: bool,
-    /// Staleness threshold in seconds.
+    /// Staleness threshold in game-time seconds.
     pub stale_after_seconds: u64,
     /// Display-only indicative Market Maker summary (no per-SKU counts).
     pub market_maker: MarketMakerStatusDto,

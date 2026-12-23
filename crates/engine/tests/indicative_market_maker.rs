@@ -160,6 +160,72 @@ fn default_indicative_book_is_balanced_deterministic_and_immutable() {
 }
 
 #[test]
+fn quote_center_uses_effective_fvm_anchor_when_reference_diverges() {
+    let mut world = curated_world();
+    world.rules.market_maker.inventory_skew_max_bps = 0;
+    let pricebook_value = {
+        let state = world.market.ensure_state(REDLINE).expect("state");
+        state.reference_price_cents = 1_000;
+        state.reference_anchor_cents = 1_000;
+        state.fvm_cents = 1_600;
+        state.fvm_tick_start_cents = 1_600;
+        state.reference_price_cents
+    };
+    assert_ne!(pricebook_value, 1_600);
+    let book = world
+        .indicative_book(REDLINE)
+        .expect("book result")
+        .expect("enabled");
+    // Quote center is the effective stored FVM anchor (not reference), with
+    // spread still driven by liquidity/tier/confidence/volatility.
+    assert_eq!(book.mid_cents, 1_600);
+    assert_eq!(book.spread_bps, 150 + 100 + 40);
+    assert_balanced(&book.levels, 3);
+    // Inventory skew is applied to the FVM center (tier 0 finite = +max).
+    world.rules.market_maker.inventory_skew_max_bps = 30;
+    world
+        .market
+        .supply_tiers
+        .insert(REDLINE.to_string(), SupplyTier::Finite);
+    let skewed = world
+        .indicative_book(REDLINE)
+        .expect("book result")
+        .expect("enabled");
+    assert_eq!(skewed.mid_cents, scale_bps(1_600, 10_030));
+    assert_ne!(skewed.mid_cents, 1_000);
+}
+
+#[test]
+fn shared_pricebook_staleness_helper_uses_strict_game_time_threshold() {
+    let fetched = "2026-12-22T00:00:00Z";
+    let fetched_ms = domain::pricebook::parse_utc_rfc3339_seconds(fetched).expect("ts") * 1_000;
+    assert_eq!(
+        engine::market::pricebook_age_ms(fetched, fetched_ms - 1),
+        Some(0)
+    );
+    assert_eq!(
+        engine::market::pricebook_age_ms(fetched, fetched_ms + PRICEBOOK_STALE_AFTER_MS),
+        Some(PRICEBOOK_STALE_AFTER_MS)
+    );
+    assert!(!engine::market::pricebook_is_stale_at(
+        fetched,
+        fetched_ms + PRICEBOOK_STALE_AFTER_MS
+    ));
+    assert!(engine::market::pricebook_is_stale_at(
+        fetched,
+        fetched_ms + PRICEBOOK_STALE_AFTER_MS + 1
+    ));
+    assert_eq!(
+        engine::market::pricebook_age_ms("not-a-timestamp", fetched_ms),
+        None
+    );
+    assert!(!engine::market::pricebook_is_stale_at(
+        "not-a-timestamp",
+        fetched_ms
+    ));
+}
+
+#[test]
 fn disabled_config_returns_none_and_unknown_sku_is_invalid() {
     let mut world = curated_world();
     world.rules.market_maker.enabled = false;

@@ -11,7 +11,6 @@ use crate::dto::{
     PriceBookEntryCountsDto, PriceBookFallbackCountsDto, PriceBookSourceDto,
     PriceBookSupplyTierCountsDto,
 };
-use crate::pricebook::PRICEBOOK_STALE_AFTER_SECS;
 use crate::state::{AppState, now_ms};
 
 /// Public market-data sub-router (paths relative to `/api`).
@@ -30,7 +29,7 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
     let (world_time_ms, revision, applied, market_maker) = {
         let world = state.world.lock().await;
         (
-            world.projected_world_time_ms(now),
+            world.world_time_ms,
             world.revision,
             world.applied_pricebook.clone(),
             world.rules.market_maker.clone(),
@@ -82,14 +81,20 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
     let fetched_at = loaded
         .map(|loaded| loaded.book.fetched_at.clone())
         .or_else(|| applied.as_ref().map(|applied| applied.fetched_at.clone()));
-    let fetched_at_secs = loaded.map(|loaded| loaded.fetched_at_secs).or_else(|| {
-        applied
-            .as_ref()
-            .and_then(|applied| domain::pricebook::parse_utc_rfc3339_seconds(&applied.fetched_at))
-    });
-    let age_seconds = fetched_at_secs.map(|secs| now.div_euclid(1_000).saturating_sub(secs).max(0));
-    let is_stale = age_seconds
-        .is_some_and(|age| u64::try_from(age).unwrap_or(u64::MAX) > PRICEBOOK_STALE_AFTER_SECS);
+    // Deterministic game-time basis shared with the indicative engine: use the
+    // applied artifact's fetched_at against stored world_time_ms (falling back
+    // to the loaded artifact only when no PriceBook is applied in this world).
+    let age_fetched_at = applied
+        .as_ref()
+        .map(|applied| applied.fetched_at.as_str())
+        .or_else(|| loaded.map(|loaded| loaded.book.fetched_at.as_str()));
+    let age_seconds = age_fetched_at
+        .and_then(|fetched_at| engine::market::pricebook_age_ms(fetched_at, world_time_ms))
+        .map(|age_ms| age_ms / 1_000);
+    let is_stale = age_fetched_at
+        .is_some_and(|fetched_at| engine::market::pricebook_is_stale_at(fetched_at, world_time_ms));
+    let stale_after_seconds =
+        u64::try_from(engine::market::PRICEBOOK_STALE_AFTER_MS / 1_000).unwrap_or(0);
     let up_to_date = match (loaded, applied.as_ref()) {
         (Some(loaded), Some(applied)) => {
             applied.sha256 == loaded.sha256
@@ -127,7 +132,7 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
         supply_tier_counts,
         age_seconds,
         stale: is_stale,
-        stale_after_seconds: PRICEBOOK_STALE_AFTER_SECS,
+        stale_after_seconds,
         market_maker: MarketMakerStatusDto {
             enabled: market_maker.enabled,
             indicative_levels: market_maker.indicative_levels,

@@ -97,7 +97,7 @@ async fn absent_pricebook_status_is_unavailable_and_pricing_unchanged() {
     assert_eq!(response.json["stale"], false);
     assert_eq!(
         response.json["stale_after_seconds"],
-        server::pricebook::PRICEBOOK_STALE_AFTER_SECS
+        u64::try_from(engine::market::PRICEBOOK_STALE_AFTER_MS / 1_000).unwrap_or(0)
     );
     assert!(state.pricebook.is_none());
     let world = state.world.lock().await;
@@ -201,7 +201,10 @@ async fn loaded_pricebook_applies_live_median_reports_status_and_survives_restar
     assert!(age >= 0);
     assert_eq!(
         response.json["stale"],
-        u64::try_from(age).unwrap_or(0) > server::pricebook::PRICEBOOK_STALE_AFTER_SECS
+        engine::market::pricebook_is_stale_at(
+            "2026-12-22T00:00:00Z",
+            response.json["world_time_ms"].as_i64().expect("world time"),
+        )
     );
 
     // Persisted snapshot contains applied version/hash and reference map.
@@ -381,6 +384,115 @@ async fn removing_pricebook_file_keeps_persisted_applied_metadata() {
     assert_eq!(response.json["up_to_date"], false);
     assert_eq!(response.json["coverage"]["total_entries"], 4);
     assert_eq!(response.json["fallback_counts"]["total"], 4_106);
+}
+
+async fn indicative_confidence(app: &axum::Router) -> String {
+    let detail = send_json(
+        app,
+        Method::GET,
+        &format!("/api/market/items/{REDLINE}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(detail.status, StatusCode::OK);
+    detail.json["indicative_book"]["confidence"]
+        .as_str()
+        .expect("confidence")
+        .to_string()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn indicative_and_status_agree_on_game_time_staleness_across_idle_speed_and_restart() {
+    let temp = temp_data_dir(Some(&fixture_bytes()));
+    let store = Arc::new(MemoryWorldStore::new());
+    let state = boot_temp(temp.path(), Arc::clone(&store)).await;
+    let app = build_router(state.clone());
+    let fetched_ms =
+        domain::pricebook::parse_utc_rfc3339_seconds("2026-12-22T00:00:00Z").expect("ts") * 1_000;
+    let threshold = engine::market::PRICEBOOK_STALE_AFTER_MS;
+    let stale_after_seconds = u64::try_from(threshold / 1_000).unwrap_or(0);
+
+    // Fresh game-time age below the 7-day threshold.
+    {
+        let mut world = state.world.lock().await;
+        world.world_time_ms = fetched_ms + 3_600_000;
+        world.last_clock_real_ms = server::state::now_ms();
+    }
+    assert_eq!(indicative_confidence(&app).await, "live");
+    let status = send_json(&app, Method::GET, "/api/market-data/status", &[], None).await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert_eq!(status.json["world_time_ms"], fetched_ms + 3_600_000);
+    assert_eq!(status.json["age_seconds"], 3_600);
+    assert_eq!(status.json["stale"], false);
+    assert_eq!(status.json["stale_after_seconds"], stale_after_seconds);
+
+    // Wall-clock idle time (30 days) must not project the status clock:
+    // stored game time exactly at the threshold is still not stale.
+    {
+        let mut world = state.world.lock().await;
+        world.world_time_ms = fetched_ms + threshold;
+        world.last_clock_real_ms = server::state::now_ms() - 30 * 24 * 60 * 60 * 1_000;
+    }
+    assert_eq!(indicative_confidence(&app).await, "live");
+    let status = send_json(&app, Method::GET, "/api/market-data/status", &[], None).await;
+    assert_eq!(status.json["world_time_ms"], fetched_ms + threshold);
+    assert_eq!(status.json["age_seconds"], stale_after_seconds);
+    assert_eq!(status.json["stale"], false);
+
+    // Active x1000 session with stored game time just past the threshold:
+    // both surfaces report stale against the same deterministic game clock.
+    let now = server::state::now_ms();
+    {
+        let mut world = state.world.lock().await;
+        world.last_clock_real_ms = now;
+        world.world_time_ms = fetched_ms + threshold;
+        let profile = world
+            .create_profile("Game Time", domain::enums::Difficulty::Standard, None, now)
+            .expect("profile");
+        let _ = world
+            .select_session(&profile.id, false, now)
+            .expect("session");
+        world.world_time_ms = fetched_ms + threshold + 1_000;
+        world.last_clock_real_ms = now;
+        if let Some(session) = world.active_session.as_mut() {
+            session.speed = 1_000;
+        }
+    }
+    assert_eq!(indicative_confidence(&app).await, "stale");
+    let detail = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/market/items/{REDLINE}"),
+        &[],
+        None,
+    )
+    .await;
+    let status = send_json(&app, Method::GET, "/api/market-data/status", &[], None).await;
+    assert_eq!(status.json["world_time_ms"], fetched_ms + threshold + 1_000);
+    assert_eq!(status.json["world_time_ms"], detail.json["world_time_ms"]);
+    assert_eq!(status.json["age_seconds"], stale_after_seconds + 1);
+    assert_eq!(status.json["stale"], true);
+    assert_eq!(status.json["world_time_ms"], detail.json["world_time_ms"]);
+
+    // Restart keeps the same deterministic game-time verdict.
+    {
+        let mut world = state.world.lock().await;
+        world.active_session = None;
+        world.speed = 1;
+    }
+    state.persist_world().await.expect("persist stale state");
+    drop(app);
+    drop(state);
+    let restarted = boot_temp(temp.path(), Arc::clone(&store)).await;
+    let app2 = build_router(restarted.clone());
+    assert_eq!(indicative_confidence(&app2).await, "stale");
+    let status = send_json(&app2, Method::GET, "/api/market-data/status", &[], None).await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert_eq!(status.json["world_time_ms"], fetched_ms + threshold + 1_000);
+    assert_eq!(status.json["age_seconds"], stale_after_seconds + 1);
+    assert_eq!(status.json["stale"], true);
 }
 
 #[tokio::test]
