@@ -10,11 +10,7 @@ use crate::valuation::mul_div_sat;
 impl crate::world::World {
     /// Recomputes the smoothed target stock from base target × demand score.
     pub fn refresh_vault_target(&mut self, sku: &str, desired_units_micro: i64) -> i64 {
-        let state = if let Some(state) = self.vault.skus.get_mut(sku) {
-            state
-        } else {
-            self.vault.skus.entry(sku.to_string()).or_default()
-        };
+        let state = self.vault_ensure_sku_state(sku);
         let current = state.target_units_micro.max(1_000_000);
         let desired = desired_units_micro.max(1_000_000);
         let diff = desired.saturating_sub(current);
@@ -129,6 +125,9 @@ impl crate::world::World {
     /// respect `state_min_duration_ms` hysteresis.
     pub fn refresh_vault_intake_sku(&mut self, sku: &str, now_ms: i64) -> Option<IntakeTransition> {
         let category = self.catalog.sku(sku)?.category.clone();
+        if self.vault_virtual_stock_enabled() && !self.vault.skus.contains_key(sku) {
+            self.vault_ensure_sku_state(sku);
+        }
         let category_status = self.vault_category_cap_status(&category);
         self.refresh_vault_intake_sku_cached(sku, now_ms, &category_status)
     }
@@ -235,11 +234,13 @@ impl crate::world::World {
     #[allow(clippy::too_many_lines)]
     pub fn refresh_vault_intake_states(&mut self, now_ms: i64) -> Vec<IntakeTransition> {
         use std::collections::HashMap;
+        let virtual_seed = self.vault_virtual_stock_enabled().then_some(self.seed);
         let (statuses, rows) = super::caps::compute_category_statuses(
             &self.catalog,
             &self.vault,
             &self.market,
             &self.rules,
+            virtual_seed,
         );
         let min_duration = i64::try_from(self.rules.vault.intake.states.state_min_duration_ms)
             .unwrap_or(3_600_000)
@@ -419,7 +420,7 @@ impl crate::world::World {
     /// Records a retail sale sample for velocity/days-of-supply accounting.
     pub fn record_vault_sale_sample(&mut self, sku: &str, qty: u64) {
         let now = self.world_time_ms;
-        let state = self.vault.skus.entry(sku.to_string()).or_default();
+        let state = self.vault_ensure_sku_state(sku);
         state
             .recent_sales
             .push(crate::vault::state::SaleSample { at_ms: now, qty });
@@ -441,7 +442,7 @@ impl crate::world::World {
     ) {
         let fvm = self.sku_fvm_cents(sku);
         let now = self.world_time_ms;
-        let state = self.vault.skus.entry(sku.to_string()).or_default();
+        let state = self.vault_ensure_sku_state(sku);
         state.last_sale_cents = Some(sale_cents);
         if buyback_cents.is_some() {
             state.last_buyback_cents = buyback_cents;

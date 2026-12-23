@@ -25,7 +25,12 @@ fn price_lines(
             ));
         }
         if let Some(instance_id) = &item.instance_id {
-            if !seen_instances.insert(instance_id.clone()) {
+            let dedup_key = crate::vault::virtual_stock::parse_virtual_instance_id(instance_id)
+                .map_or_else(
+                    || instance_id.clone(),
+                    |(sku, slot)| crate::vault::virtual_stock::virtual_instance_id(sku, slot),
+                );
+            if !seen_instances.insert(dedup_key) {
                 return Err(WorldError::InvalidQty(format!(
                     "duplicate instance id `{instance_id}`"
                 )));
@@ -36,7 +41,7 @@ fn price_lines(
                     "unique instance line quantity must be 1".to_string(),
                 ));
             }
-            let Some(instance) = world.inventory.instances.get(instance_id) else {
+            let Some(instance) = world.vault_lookup_offer_instance(instance_id) else {
                 lines.push(CheckoutLineView {
                     index,
                     kind: "instance".to_string(),
@@ -63,7 +68,7 @@ fn price_lines(
                     instance.sku
                 )));
             }
-            let quote = instance_quote(world, instance, Some(profile_id))?;
+            let quote = instance_quote(world, &instance, Some(profile_id))?;
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
                 && !instance.is_locked(world.world_time_ms);

@@ -147,10 +147,8 @@ impl crate::world::World {
         let candidate = candidates
             .iter()
             .filter(|candidate| {
-                self.vault
-                    .skus
-                    .get(&candidate.sku)
-                    .and_then(|state| state.last_promo_at_ms)
+                self.vault_effective_sku_state(&candidate.sku)
+                    .last_promo_at_ms
                     .is_none_or(|last| now.saturating_sub(last) >= min_duration)
             })
             .max_by(|a, b| {
@@ -208,9 +206,7 @@ impl crate::world::World {
         self.vault.next_promo_serial = serial.saturating_add(1);
         self.vault.promos.push(promo.clone());
         self.record_promo_overhang(&promo);
-        if let Some(state) = self.vault.skus.get_mut(&candidate.sku) {
-            state.last_promo_at_ms = Some(now);
-        }
+        self.vault_ensure_sku_state(&candidate.sku).last_promo_at_ms = Some(now);
         if self.vault.promos.len() > MAX_PROMO_RECORDS {
             let overflow = self.vault.promos.len() - MAX_PROMO_RECORDS;
             self.vault.promos.drain(0..overflow);

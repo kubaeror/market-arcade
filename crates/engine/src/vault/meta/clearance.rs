@@ -5,11 +5,15 @@ use crate::valuation::mul_div_sat;
 
 use super::state::ClearanceCandidate;
 
+/// Maximum virtual-mode clearance candidates allocated per scan so a large
+/// catalog cannot flood the candidate list.
+const MAX_VIRTUAL_CLEARANCE_CANDIDATES: usize = 512;
+
 impl crate::world::World {
     /// Lists deterministic clearance promo candidates ordered by SKU id.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn vault_clearance_candidates(&self) -> Vec<ClearanceCandidate> {
-        let mut candidates = Vec::new();
         let pins = &self.rules.vault.intake.initial;
         let discount = self.rules.promos.clearance_discount_bps;
         let now = self.world_time_ms;
@@ -22,6 +26,60 @@ impl crate::world::World {
             .collect();
         let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
         let k_soft = i64::try_from(self.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
+        if self.vault_virtual_stock_enabled() {
+            let mut candidates = Vec::new();
+            for (sku, meta) in &self.catalog.skus {
+                if candidates.len() >= MAX_VIRTUAL_CLEARANCE_CANDIDATES {
+                    break;
+                }
+                if active_skus.contains(sku.as_str()) {
+                    continue;
+                }
+                let stock = self.vault_stock_units(sku);
+                if stock == 0 {
+                    continue;
+                }
+                let state = self.vault_effective_sku_state(sku);
+                let target_micro = state.target_units_micro.max(1_000_000);
+                let soft =
+                    u64::try_from((mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1))
+                        .unwrap_or(1);
+                let sold: u64 = state
+                    .recent_sales
+                    .iter()
+                    .filter(|sample| sample.at_ms > cutoff)
+                    .map(|sample| sample.qty)
+                    .fold(0u64, u64::saturating_add);
+                let days = if sold == 0 {
+                    crate::vault::intake::NO_SALES_DAYS_OF_SUPPLY
+                } else {
+                    stock.checked_div(sold).unwrap_or(0).max(1)
+                };
+                let overstock = stock >= soft.max(1);
+                // No-sales sentinel days must not turn every untouched virtual
+                // SKU into a flood candidate; require real sales velocity.
+                let flood = sold > 0 && days >= pins.clearance_candidate_days_of_supply;
+                if !overstock && !flood {
+                    continue;
+                }
+                let reason = if overstock {
+                    "overstock".to_string()
+                } else {
+                    "flood".to_string()
+                };
+                candidates.push(ClearanceCandidate {
+                    sku: sku.clone(),
+                    category: meta.category.clone(),
+                    reason,
+                    days_of_supply: days,
+                    stock_units: stock,
+                    soft_cap_units: soft,
+                    suggested_discount_bps: discount.max(self.rules.promos.min_discount_bps),
+                });
+            }
+            return candidates;
+        }
+        let mut candidates = Vec::new();
         let mut stock_iter = self.vault.stock_units.iter().peekable();
         let mut state_iter = self.vault.skus.iter().peekable();
         for (sku, meta) in &self.catalog.skus {
