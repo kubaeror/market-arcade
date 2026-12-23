@@ -18,8 +18,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use domain::money::mul_div_half_up;
 use engine::inventory::AppliedSticker;
-use engine::items::stickers::{sticker_previews_for_instance, sticker_uplift_cents};
-use engine::vault::{HOUSE_TRADE_DESK_ACTOR, instance_value_cents};
+use engine::items::stickers::{
+    StickerPreview, sticker_previews_for_instance, sticker_uplift_cents,
+};
+use engine::vault::HOUSE_TRADE_DESK_ACTOR;
+use engine::vault::unique::{apply_premium, float_premium_bps, pattern_premium_bps};
 use engine::venues::contact_actor;
 use engine::world::World;
 
@@ -205,35 +208,6 @@ fn full_set_layout(stickers: &[AppliedSticker], cfg_slots: usize) -> (bool, bool
     (four_sticker_combo, stickers.len() >= slots && all_same)
 }
 
-fn collection_counts(index: &CatalogIndex, owned_bases: &BTreeSet<String>) -> (usize, usize) {
-    if owned_bases.is_empty() {
-        return (0, 0);
-    }
-    let mut started = 0usize;
-    let mut completed = 0usize;
-    for entry in index.collection_catalog() {
-        if entry.items.is_empty() {
-            continue;
-        }
-        let mut any = false;
-        let mut all = true;
-        for item in &entry.items {
-            if owned_bases.contains(item.base_id.as_str()) {
-                any = true;
-            } else {
-                all = false;
-            }
-        }
-        if any {
-            started += 1;
-        }
-        if all {
-            completed += 1;
-        }
-    }
-    (started, completed)
-}
-
 fn collector_score(distinct_skus: usize, owned_instances: usize, completed: usize) -> i64 {
     let distinct = i64::try_from(distinct_skus).unwrap_or(i64::MAX);
     let instances = i64::try_from(owned_instances).unwrap_or(i64::MAX);
@@ -309,18 +283,136 @@ fn profile_titles(world: &World, title_ids: &[String]) -> Vec<HallTitle> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn float_entry(
-    index: &CatalogIndex,
-    instance: &engine::ItemInstance,
-    actor: &PublicActor,
+#[derive(Debug, Clone)]
+struct FloatSnapshot {
+    instance_id: String,
+    sku: String,
+    float_micro: i64,
+    wear: Option<String>,
+    edition: Option<String>,
+    pattern_label: Option<String>,
+    pattern_tier: Option<String>,
+    sticker_count: usize,
+    stickers: Vec<StickerPreview>,
+    value_cents: i64,
     percentile_bps: i64,
     min_float: i64,
     max_float: i64,
+    badges: Vec<String>,
+    owner: HallOwner,
+}
+
+#[derive(Debug, Clone)]
+struct CraftSnapshot {
+    instance_id: String,
+    sku: String,
+    float_micro: i64,
+    wear: Option<String>,
+    edition: Option<String>,
+    pattern_label: Option<String>,
+    pattern_tier: Option<String>,
+    sticker_count: usize,
+    sticker_slots_total: u8,
+    full_set_bonus: bool,
+    four_sticker_combo: bool,
+    sticker_total_value_cents: i64,
+    sticker_uplift_cents: i64,
+    sticker_premium_bps: i64,
+    stickers: Vec<StickerPreview>,
     value_cents: i64,
-    stickers: Vec<engine::items::stickers::StickerPreview>,
+    owner: HallOwner,
+}
+
+struct FloatRank<'a> {
+    instance: &'a engine::ItemInstance,
+    owner: &'a PublicActor,
+    percentile_bps: i64,
+    min_float: i64,
+    max_float: i64,
+    rarity_tier: i64,
+    value_cents: i64,
+}
+
+struct CraftRank<'a> {
+    instance: &'a engine::ItemInstance,
+    owner: &'a PublicActor,
+    sticker_total_value_cents: i64,
+    uplift_cents: i64,
+    display_value_cents: i64,
+}
+
+struct HallSnapshot {
+    float_museum: Vec<FloatSnapshot>,
+    top_crafts: Vec<CraftSnapshot>,
+    top_collectors: Vec<HallCollectorEntry>,
+    stats: HallStats,
+    viewer: Option<HallViewer>,
+    revision: u64,
+    world_time_ms: i64,
+}
+
+/// Exact display value using the already-computed sticker uplift and the
+/// engine's public premium helpers, avoiding repeated sticker valuation while
+/// preserving `instance_value_cents` semantics (provenance is not part of the
+/// display premium).
+fn display_value_cents(
+    world: &World,
+    instance: &engine::ItemInstance,
+    base_reference_cents: i64,
+    sticker_uplift_cents: i64,
+) -> i64 {
+    let crafting = &world.rules.crafting;
+    let attr_cap = i64::try_from(crafting.unique_pricing.total_premium_cap_bps).unwrap_or(8_000);
+    let core_bps = float_premium_bps(instance.float_micro, crafting)
+        .saturating_add(pattern_premium_bps(
+            instance.pattern_tier.as_deref(),
+            crafting,
+        ))
+        .clamp(0, attr_cap);
+    let sticker_bps =
+        engine::valuation::mul_div_sat(sticker_uplift_cents.max(0), 10_000, base_reference_cents);
+    apply_premium(base_reference_cents, core_bps.saturating_add(sticker_bps))
+}
+
+fn select_top<T>(
+    items: &mut Vec<T>,
+    limit: usize,
+    mut compare: impl FnMut(&T, &T) -> std::cmp::Ordering,
+) {
+    let keep = limit.max(1);
+    if items.len() > keep {
+        items.select_nth_unstable_by(keep - 1, &mut compare);
+        items.truncate(keep);
+    }
+    items.sort_by(compare);
+}
+
+fn compare_float_rank(a: &FloatRank<'_>, b: &FloatRank<'_>) -> std::cmp::Ordering {
+    a.percentile_bps
+        .cmp(&b.percentile_bps)
+        .then_with(|| b.rarity_tier.cmp(&a.rarity_tier))
+        .then_with(|| b.value_cents.cmp(&a.value_cents))
+        .then_with(|| a.instance.id.cmp(&b.instance.id))
+}
+
+fn compare_craft_rank(a: &CraftRank<'_>, b: &CraftRank<'_>) -> std::cmp::Ordering {
+    b.uplift_cents
+        .cmp(&a.uplift_cents)
+        .then_with(|| {
+            b.sticker_total_value_cents
+                .cmp(&a.sticker_total_value_cents)
+        })
+        .then_with(|| b.instance.stickers.len().cmp(&a.instance.stickers.len()))
+        .then_with(|| b.display_value_cents.cmp(&a.display_value_cents))
+        .then_with(|| a.instance.id.cmp(&b.instance.id))
+}
+
+fn float_entry(
+    index: &CatalogIndex,
+    rank: usize,
+    snapshot: FloatSnapshot,
 ) -> Option<HallFloatEntry> {
-    let meta = index.sku(&instance.sku)?;
+    let meta = index.sku(&snapshot.sku)?;
     let base = index.base(meta.base_id.as_str());
     let category = index.category(meta.category.as_str());
     let rarity = index.rarity(meta.rarity.as_str());
@@ -330,9 +422,9 @@ fn float_entry(
         .and_then(|id| index.collection_name(id))
         .map(str::to_string);
     Some(HallFloatEntry {
-        rank: 0,
-        instance_id: instance.id.clone(),
-        sku: instance.sku.clone(),
+        rank,
+        instance_id: snapshot.instance_id,
+        sku: snapshot.sku,
         name: meta.display_name.clone(),
         base_name: base.map_or_else(|| meta.base_id.clone(), |item| item.name.clone()),
         image: meta.image.clone(),
@@ -344,50 +436,36 @@ fn float_entry(
         rarity_tier: rarity.map_or(0, |r| r.tier),
         collection,
         collection_name,
-        wear: instance.wear.clone().or_else(|| meta.wear.clone()),
+        wear: snapshot.wear.or_else(|| meta.wear.clone()),
         wear_name: meta.wear_name.clone(),
-        edition: instance.edition.clone().or_else(|| meta.edition.clone()),
-        float_micro: instance.float_micro,
-        min_float_micro: min_float,
-        max_float_micro: max_float,
-        float_percentile_bps: percentile_bps,
-        pattern_label: instance.pattern_label.clone(),
-        pattern_tier: instance.pattern_tier.clone(),
-        sticker_count: instance.stickers.len(),
-        stickers,
-        display_value_cents: value_cents,
-        badges: float_badges(percentile_bps),
-        owner: actor.to_owner(),
+        edition: snapshot.edition.or_else(|| meta.edition.clone()),
+        float_micro: snapshot.float_micro,
+        min_float_micro: snapshot.min_float,
+        max_float_micro: snapshot.max_float,
+        float_percentile_bps: snapshot.percentile_bps,
+        pattern_label: snapshot.pattern_label,
+        pattern_tier: snapshot.pattern_tier,
+        sticker_count: snapshot.sticker_count,
+        stickers: snapshot.stickers,
+        display_value_cents: snapshot.value_cents,
+        badges: snapshot.badges,
+        owner: snapshot.owner,
     })
 }
 
 fn craft_entry(
-    world: &World,
     index: &CatalogIndex,
-    instance: &engine::ItemInstance,
-    actor: &PublicActor,
-    value_cents: i64,
-    stickers: Vec<engine::items::stickers::StickerPreview>,
+    rank: usize,
+    snapshot: CraftSnapshot,
 ) -> Option<HallCraftEntry> {
-    let meta = index.sku(&instance.sku)?;
+    let meta = index.sku(&snapshot.sku)?;
     let base = index.base(meta.base_id.as_str());
     let category = index.category(meta.category.as_str());
     let rarity = index.rarity(meta.rarity.as_str());
-    let cfg_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
-    let (four_sticker_combo, full_set_bonus) = full_set_layout(&instance.stickers, cfg_slots);
-    let base_fvm = world.sku_fvm_cents(&instance.sku).max(1);
-    let uplift_cents = sticker_uplift_cents(world, instance, base_fvm).max(0);
-    let sticker_total_value_cents = stickers
-        .iter()
-        .map(|preview| preview.value_cents)
-        .fold(0i64, i64::saturating_add);
-    let sticker_premium_bps = mul_div_half_up(uplift_cents, 10_000, base_fvm)
-        .unwrap_or(0)
-        .max(0);
     Some(HallCraftEntry {
-        rank: 0,
-        instance_id: instance.id.clone(),
-        sku: instance.sku.clone(),
+        rank,
+        instance_id: snapshot.instance_id,
+        sku: snapshot.sku,
         name: meta.display_name.clone(),
         base_name: base.map_or_else(|| meta.base_id.clone(), |item| item.name.clone()),
         image: meta.image.clone(),
@@ -396,32 +474,32 @@ fn craft_entry(
         rarity: meta.rarity.clone(),
         rarity_name: rarity.map_or_else(|| meta.rarity.clone(), |r| r.name.clone()),
         rarity_color: rarity.map_or_else(|| "#8b8b8b".to_string(), |r| r.color.clone()),
-        wear: instance.wear.clone().or_else(|| meta.wear.clone()),
+        wear: snapshot.wear.or_else(|| meta.wear.clone()),
         wear_name: meta.wear_name.clone(),
-        edition: instance.edition.clone().or_else(|| meta.edition.clone()),
-        float_micro: instance.float_micro,
-        pattern_label: instance.pattern_label.clone(),
-        pattern_tier: instance.pattern_tier.clone(),
-        sticker_count: instance.stickers.len(),
-        sticker_slots_total: u8::try_from(cfg_slots).unwrap_or(4),
-        full_set_bonus,
-        four_sticker_combo,
-        sticker_total_value_cents,
-        sticker_uplift_cents: uplift_cents,
-        sticker_premium_bps,
-        stickers,
-        display_value_cents: value_cents,
-        owner: actor.to_owner(),
+        edition: snapshot.edition.or_else(|| meta.edition.clone()),
+        float_micro: snapshot.float_micro,
+        pattern_label: snapshot.pattern_label,
+        pattern_tier: snapshot.pattern_tier,
+        sticker_count: snapshot.sticker_count,
+        sticker_slots_total: snapshot.sticker_slots_total,
+        full_set_bonus: snapshot.full_set_bonus,
+        four_sticker_combo: snapshot.four_sticker_combo,
+        sticker_total_value_cents: snapshot.sticker_total_value_cents,
+        sticker_uplift_cents: snapshot.sticker_uplift_cents,
+        sticker_premium_bps: snapshot.sticker_premium_bps,
+        stickers: snapshot.stickers,
+        display_value_cents: snapshot.value_cents,
+        owner: snapshot.owner,
     })
 }
 
 #[allow(clippy::too_many_lines)]
-fn build_read_model(
+fn collect_snapshot(
     index: &CatalogIndex,
     world: &World,
     limit: usize,
     viewer_id: Option<&str>,
-) -> HallOfFameResponse {
+) -> HallSnapshot {
     let actors = public_actors(world);
     let mut collectors: BTreeMap<String, CollectorAccum> = BTreeMap::new();
     for profile in &world.profiles {
@@ -430,8 +508,8 @@ fn build_read_model(
         }
     }
 
-    let mut float_entries: Vec<HallFloatEntry> = Vec::new();
-    let mut craft_entries: Vec<HallCraftEntry> = Vec::new();
+    let mut float_ranks: Vec<FloatRank<'_>> = Vec::new();
+    let mut craft_ranks: Vec<CraftRank<'_>> = Vec::new();
     let mut public_instances = 0usize;
     let mut sticker_instances = 0usize;
     let mut public_stacks = 0usize;
@@ -458,13 +536,14 @@ fn build_read_model(
         let Some(meta) = index.sku(&instance.sku) else {
             continue;
         };
-        let value_cents = instance_value_cents(world, instance).max(0);
-        top_value_cents = Some(top_value_cents.map_or(value_cents, |top| top.max(value_cents)));
-        let previews = if instance.stickers.is_empty() {
-            Vec::new()
+        let base_fvm = world.sku_fvm_cents(&instance.sku).max(1);
+        let sticker_uplift = if instance.stickers.is_empty() {
+            0
         } else {
-            sticker_previews_for_instance(world, &instance.stickers)
+            sticker_uplift_cents(world, instance, base_fvm).max(0)
         };
+        let value_cents = display_value_cents(world, instance, base_fvm, sticker_uplift);
+        top_value_cents = Some(top_value_cents.map_or(value_cents, |top| top.max(value_cents)));
         if meta.kind == "unique_skin_variant" {
             let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
             let max_float = meta
@@ -472,30 +551,39 @@ fn build_read_model(
                 .unwrap_or(1_000_000)
                 .clamp(min_float, 1_000_000);
             let percentile_bps = float_percentile_bps(instance.float_micro, min_float, max_float);
-            let key = (percentile_bps, instance.float_micro, instance.id.clone());
-            let better = best_float.as_ref().is_none_or(|current| {
-                key.0 < current.0 || (key.0 == current.0 && key.2 < current.2)
+            let better_float = best_float.as_ref().is_none_or(|current| {
+                (percentile_bps, instance.float_micro, instance.id.as_str())
+                    < (current.0, current.1, current.2.as_str())
             });
-            if better {
-                best_float = Some(key);
+            if better_float {
+                best_float = Some((percentile_bps, instance.float_micro, instance.id.clone()));
             }
-            if let Some(entry) = float_entry(
-                index,
+            let rarity_tier = index
+                .rarity(meta.rarity.as_str())
+                .map_or(0, |rarity| rarity.tier);
+            float_ranks.push(FloatRank {
                 instance,
-                actor,
+                owner: actor,
                 percentile_bps,
                 min_float,
                 max_float,
+                rarity_tier,
                 value_cents,
-                previews.clone(),
-            ) {
-                float_entries.push(entry);
-            }
+            });
         }
-        if !instance.stickers.is_empty()
-            && let Some(entry) = craft_entry(world, index, instance, actor, value_cents, previews)
-        {
-            craft_entries.push(entry);
+        if !instance.stickers.is_empty() {
+            let sticker_total_value_cents = instance
+                .stickers
+                .iter()
+                .map(|sticker| world.sku_fvm_cents(&sticker.sticker_sku).max(1))
+                .fold(0i64, i64::saturating_add);
+            craft_ranks.push(CraftRank {
+                instance,
+                owner: actor,
+                sticker_total_value_cents,
+                uplift_cents: sticker_uplift,
+                display_value_cents: value_cents,
+            });
         }
     }
 
@@ -516,33 +604,67 @@ fn build_read_model(
         }
     }
 
-    float_entries.sort_by(|a, b| {
-        a.float_percentile_bps
-            .cmp(&b.float_percentile_bps)
-            .then_with(|| b.rarity_tier.cmp(&a.rarity_tier))
-            .then_with(|| b.display_value_cents.cmp(&a.display_value_cents))
-            .then_with(|| a.instance_id.cmp(&b.instance_id))
-    });
-    float_entries.truncate(limit);
-    for (index, entry) in float_entries.iter_mut().enumerate() {
-        entry.rank = index + 1;
-    }
+    select_top(&mut float_ranks, limit, compare_float_rank);
+    let float_museum: Vec<FloatSnapshot> = float_ranks
+        .into_iter()
+        .map(|rank| {
+            let previews = if rank.instance.stickers.is_empty() {
+                Vec::new()
+            } else {
+                sticker_previews_for_instance(world, &rank.instance.stickers)
+            };
+            FloatSnapshot {
+                instance_id: rank.instance.id.clone(),
+                sku: rank.instance.sku.clone(),
+                float_micro: rank.instance.float_micro,
+                wear: rank.instance.wear.clone(),
+                edition: rank.instance.edition.clone(),
+                pattern_label: rank.instance.pattern_label.clone(),
+                pattern_tier: rank.instance.pattern_tier.clone(),
+                sticker_count: rank.instance.stickers.len(),
+                stickers: previews,
+                value_cents: rank.value_cents,
+                percentile_bps: rank.percentile_bps,
+                min_float: rank.min_float,
+                max_float: rank.max_float,
+                badges: float_badges(rank.percentile_bps),
+                owner: rank.owner.to_owner(),
+            }
+        })
+        .collect();
 
-    craft_entries.sort_by(|a, b| {
-        b.sticker_uplift_cents
-            .cmp(&a.sticker_uplift_cents)
-            .then_with(|| {
-                b.sticker_total_value_cents
-                    .cmp(&a.sticker_total_value_cents)
-            })
-            .then_with(|| b.sticker_count.cmp(&a.sticker_count))
-            .then_with(|| b.display_value_cents.cmp(&a.display_value_cents))
-            .then_with(|| a.instance_id.cmp(&b.instance_id))
-    });
-    craft_entries.truncate(limit);
-    for (index, entry) in craft_entries.iter_mut().enumerate() {
-        entry.rank = index + 1;
-    }
+    select_top(&mut craft_ranks, limit, compare_craft_rank);
+    let cfg_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
+    let top_crafts: Vec<CraftSnapshot> = craft_ranks
+        .into_iter()
+        .map(|rank| {
+            let (four_sticker_combo, full_set_bonus) =
+                full_set_layout(&rank.instance.stickers, cfg_slots);
+            let base_fvm = world.sku_fvm_cents(&rank.instance.sku).max(1);
+            let sticker_premium_bps = mul_div_half_up(rank.uplift_cents, 10_000, base_fvm)
+                .unwrap_or(0)
+                .max(0);
+            CraftSnapshot {
+                instance_id: rank.instance.id.clone(),
+                sku: rank.instance.sku.clone(),
+                float_micro: rank.instance.float_micro,
+                wear: rank.instance.wear.clone(),
+                edition: rank.instance.edition.clone(),
+                pattern_label: rank.instance.pattern_label.clone(),
+                pattern_tier: rank.instance.pattern_tier.clone(),
+                sticker_count: rank.instance.stickers.len(),
+                sticker_slots_total: u8::try_from(cfg_slots).unwrap_or(4),
+                full_set_bonus,
+                four_sticker_combo,
+                sticker_total_value_cents: rank.sticker_total_value_cents,
+                sticker_uplift_cents: rank.uplift_cents,
+                sticker_premium_bps,
+                stickers: sticker_previews_for_instance(world, &rank.instance.stickers),
+                value_cents: rank.display_value_cents,
+                owner: rank.owner.to_owner(),
+            }
+        })
+        .collect();
 
     let mut collector_entries: Vec<HallCollectorEntry> = Vec::new();
     let public_profiles = world
@@ -561,7 +683,7 @@ fn build_read_model(
             continue;
         }
         let (started_collections, completed_collections) =
-            collection_counts(index, &accum.owned_bases);
+            index.collection_progress_for_bases(&accum.owned_bases);
         let score = collector_score(
             accum.distinct_skus.len(),
             accum.owned_instances,
@@ -631,9 +753,9 @@ fn build_read_model(
 
     let (best_float_percentile_bps, best_float_micro) =
         best_float.map_or((None, None), |(bps, micro, _)| (Some(bps), Some(micro)));
-    HallOfFameResponse {
-        float_museum: float_entries,
-        top_crafts: craft_entries,
+    HallSnapshot {
+        float_museum,
+        top_crafts,
         top_collectors: collector_entries,
         stats: HallStats {
             public_instances,
@@ -649,6 +771,30 @@ fn build_read_model(
         viewer,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
+    }
+}
+
+fn assemble_response(index: &CatalogIndex, snapshot: HallSnapshot) -> HallOfFameResponse {
+    let float_museum = snapshot
+        .float_museum
+        .into_iter()
+        .enumerate()
+        .filter_map(|(position, entry)| float_entry(index, position + 1, entry))
+        .collect();
+    let top_crafts = snapshot
+        .top_crafts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(position, entry)| craft_entry(index, position + 1, entry))
+        .collect();
+    HallOfFameResponse {
+        float_museum,
+        top_crafts,
+        top_collectors: snapshot.top_collectors,
+        stats: snapshot.stats,
+        viewer: snapshot.viewer,
+        revision: snapshot.revision,
+        world_time_ms: snapshot.world_time_ms,
     }
 }
 
@@ -669,22 +815,25 @@ pub async fn get_hall_of_fame(
 ) -> Result<Response, ApiError> {
     let limit = parse_limit(&query)?;
     let index = state.catalog_lookup();
-    let world = state.world.lock().await;
-    let viewer = optional_viewer(&state, &headers, &world);
-    let etag = EtagBuilder::new("hall_of_fame")
-        .field("catalog_version", state.catalog.catalog_version.as_str())
-        .field("content_version", state.content.content_version.as_str())
-        .field("world_revision", world.revision.to_string())
-        .field("world_time_ms", world.world_time_ms.to_string())
-        .field("limit", limit.to_string())
-        .opt_field("viewer", viewer.clone())
-        .finish();
-    let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
-    if let Some(response) = not_modified(&headers, &cache) {
-        return Ok(response);
-    }
-    state.record_read_model_build();
-    let model = build_read_model(index, &world, limit, viewer.as_deref());
-    drop(world);
+    let (cache, snapshot) = {
+        let world = state.world.lock().await;
+        let viewer = optional_viewer(&state, &headers, &world);
+        let etag = EtagBuilder::new("hall_of_fame")
+            .field("catalog_version", state.catalog.catalog_version.as_str())
+            .field("content_version", state.content.content_version.as_str())
+            .field("world_revision", world.revision.to_string())
+            .field("world_time_ms", world.world_time_ms.to_string())
+            .field("limit", limit.to_string())
+            .opt_field("viewer", viewer.clone())
+            .finish();
+        let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
+        if let Some(response) = not_modified(&headers, &cache) {
+            return Ok(response);
+        }
+        state.record_read_model_build();
+        let snapshot = collect_snapshot(index, &world, limit, viewer.as_deref());
+        (cache, snapshot)
+    };
+    let model = assemble_response(index, snapshot);
     Ok(with_cache_headers(Json(model).into_response(), &cache))
 }

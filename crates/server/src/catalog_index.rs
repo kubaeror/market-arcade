@@ -6,7 +6,7 @@
 //! `AppState::catalog`, both the catalog and this index must be rebuilt
 //! together.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use domain::catalog::{BaseItem, Catalog, Category, Rarity, Sku};
@@ -65,6 +65,17 @@ pub(crate) struct CollectionCatalogEntry {
     pub(crate) categories: Vec<CollectionCatalogCategory>,
 }
 
+/// Precomputed collection membership for one base item. Collection progress
+/// can then be derived from owned base ids without rescanning every
+/// collection item.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BaseCollectionRef {
+    /// Index into [`CatalogIndex::collection_catalog`].
+    pub(crate) collection_index: usize,
+    /// Total `BaseItem.collection` members in that non-empty collection.
+    pub(crate) total_items: usize,
+}
+
 /// Precomputed `BTreeMap` indexes over one immutable [`Catalog`].
 pub(crate) struct CatalogIndex {
     catalog: Arc<Catalog>,
@@ -75,6 +86,7 @@ pub(crate) struct CatalogIndex {
     skus: BTreeMap<String, usize>,
     collection_catalog: Vec<CollectionCatalogEntry>,
     collection_catalog_by_id: BTreeMap<String, usize>,
+    base_collections: BTreeMap<String, BaseCollectionRef>,
 }
 
 fn build_collection_catalog(catalog: &Catalog) -> Vec<CollectionCatalogEntry> {
@@ -173,6 +185,26 @@ fn build_collection_catalog(catalog: &Catalog) -> Vec<CollectionCatalogEntry> {
         .collect()
 }
 
+fn build_base_collections(
+    collection_catalog: &[CollectionCatalogEntry],
+) -> BTreeMap<String, BaseCollectionRef> {
+    let mut map = BTreeMap::new();
+    for (collection_index, entry) in collection_catalog.iter().enumerate() {
+        if entry.items.is_empty() {
+            continue;
+        }
+        let total_items = entry.items.len();
+        for item in &entry.items {
+            map.entry(item.base_id.clone())
+                .or_insert(BaseCollectionRef {
+                    collection_index,
+                    total_items,
+                });
+        }
+    }
+    map
+}
+
 impl CatalogIndex {
     /// Builds all lookup maps once for `catalog`.
     pub(crate) fn new(catalog: Arc<Catalog>) -> Self {
@@ -212,6 +244,7 @@ impl CatalogIndex {
             .enumerate()
             .map(|(index, entry)| (entry.id.clone(), index))
             .collect();
+        let base_collections = build_base_collections(&collection_catalog);
         Self {
             catalog,
             bases,
@@ -221,6 +254,7 @@ impl CatalogIndex {
             skus,
             collection_catalog,
             collection_catalog_by_id,
+            base_collections,
         }
     }
 
@@ -275,6 +309,40 @@ impl CatalogIndex {
         self.collection_catalog_by_id
             .get(id)
             .and_then(|index| self.collection_catalog.get(*index))
+    }
+
+    /// Derives `(started_collections, completed_collections)` from a set of
+    /// owned base ids using precomputed base -> collection metadata. Empty
+    /// catalog collections are never counted as started or completed.
+    pub(crate) fn collection_progress_for_bases(
+        &self,
+        owned_bases: &BTreeSet<String>,
+    ) -> (usize, usize) {
+        if owned_bases.is_empty() {
+            return (0, 0);
+        }
+        let mut owned_by_collection: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        for base_id in owned_bases {
+            let Some(meta) = self.base_collections.get(base_id.as_str()) else {
+                continue;
+            };
+            let entry = owned_by_collection
+                .entry(meta.collection_index)
+                .or_insert((0, meta.total_items));
+            entry.0 = entry.0.saturating_add(1);
+        }
+        let mut started = 0usize;
+        let mut completed = 0usize;
+        for (owned, total) in owned_by_collection.into_values() {
+            if total == 0 {
+                continue;
+            }
+            started += 1;
+            if owned >= total {
+                completed += 1;
+            }
+        }
+        (started, completed)
     }
 }
 

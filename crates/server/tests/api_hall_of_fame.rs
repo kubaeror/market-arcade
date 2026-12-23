@@ -285,6 +285,10 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
     assert_eq!(body["stats"]["public_collectors"], 2);
     assert_eq!(body["stats"]["sticker_instances"], 2);
     assert_eq!(body["stats"]["best_float_percentile_bps"], 0);
+    assert_eq!(
+        body["stats"]["best_float_micro"], 60_000,
+        "percentile-0 tie-break chooses the lower raw float, not the smaller instance id"
+    );
     assert!(body["stats"]["top_value_cents"].as_i64().unwrap_or(0) > 0);
 
     // Deterministic tie-break for identical SKU/float/value instances by
@@ -515,6 +519,125 @@ async fn hall_of_fame_empty_world_has_empty_boards_and_null_stats() {
         header(&response, "cache-control"),
         Some("public, no-cache, must-revalidate")
     );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn hall_of_fame_large_inventory_stays_bounded_and_304_skips_rebuild() {
+    let (app, state) = test_app(84).await;
+    let collector = create_profile(&app, "Bulk Collector", "standard").await;
+    let total_instances = 1_000usize;
+    {
+        let mut world = state.world.lock().await;
+        world.inventory = InventoryState::default();
+        for i in 0..total_instances {
+            let (sku, min_float, max_float) = if i % 3 == 0 {
+                (SKU_B, 50_000_i64, 700_000_i64)
+            } else {
+                (SKU_A, 100_000_i64, 200_000_i64)
+            };
+            let span = max_float - min_float;
+            let float = min_float + i64::try_from(i).expect("i fits") * span / 1_007;
+            let id = world
+                .mint_instance(
+                    &collector,
+                    sku,
+                    float.clamp(min_float, max_float),
+                    Some("mw".to_string()),
+                    Some("normal".to_string()),
+                    10_000,
+                    "market",
+                    None,
+                    None,
+                )
+                .expect("mint bulk instance");
+            if i % 20 == 0 {
+                attach_stickers(&mut world, &id, &[STICKER_CHEAP, STICKER_HOLO]);
+            }
+        }
+        world
+            .mint_stack(&collector, STICKER_KATOWICE, 3, 300, "market", None, None)
+            .expect("mint bulk stack");
+    }
+
+    let builds_before = state
+        .read_model_builds
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let one = get(&app, "/api/hall-of-fame?limit=1", &[]).await;
+    assert_eq!(one.status, StatusCode::OK);
+    assert_eq!(one.json["float_museum"].as_array().map(Vec::len), Some(1));
+    assert_eq!(one.json["top_crafts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(one.json["top_collectors"].as_array().map(Vec::len), Some(1));
+    assert_eq!(one.json["stats"]["public_instances"], total_instances);
+    assert_eq!(one.json["stats"]["public_stacks"], 1);
+    assert_eq!(one.json["stats"]["public_collectors"], 1);
+    assert_eq!(one.json["stats"]["sticker_instances"], 50);
+    assert!(one.json["stats"]["top_value_cents"].as_i64().unwrap_or(0) > 0);
+    assert_eq!(
+        state
+            .read_model_builds
+            .load(std::sync::atomic::Ordering::Relaxed),
+        builds_before + 1,
+        "one read-model build per miss"
+    );
+    let one_etag = header(&one, "etag").expect("etag").to_string();
+    let not_modified = get(
+        &app,
+        "/api/hall-of-fame?limit=1",
+        &[("If-None-Match", one_etag.as_str())],
+    )
+    .await;
+    assert_eq!(not_modified.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        state
+            .read_model_builds
+            .load(std::sync::atomic::Ordering::Relaxed),
+        builds_before + 1,
+        "304 revalidation must not rebuild the large inventory model"
+    );
+
+    let ten = get(&app, "/api/hall-of-fame?limit=10", &[]).await;
+    assert_eq!(ten.status, StatusCode::OK);
+    assert_eq!(ten.json["float_museum"].as_array().map(Vec::len), Some(10));
+    assert_eq!(ten.json["top_crafts"].as_array().map(Vec::len), Some(10));
+    assert_eq!(ten.json["stats"]["public_instances"], total_instances);
+    assert_eq!(
+        state
+            .read_model_builds
+            .load(std::sync::atomic::Ordering::Relaxed),
+        builds_before + 2
+    );
+    assert_eq!(ten.json["stats"], one.json["stats"]);
+    assert_float_order(ten.json["float_museum"].as_array().expect("floats"));
+    assert_craft_order(ten.json["top_crafts"].as_array().expect("crafts"));
+    let repeated = get(&app, "/api/hall-of-fame?limit=10", &[]).await;
+    assert_eq!(repeated.json, ten.json, "large board remains deterministic");
+    if let Some(instance_id) = ten.json["float_museum"][0]["instance_id"].as_str() {
+        let world = state.world.lock().await;
+        let instance = world
+            .inventory
+            .instances
+            .get(instance_id)
+            .expect("selected float instance");
+        assert_eq!(
+            ten.json["float_museum"][0]["display_value_cents"].as_i64(),
+            Some(engine::vault::instance_value_cents(&world, instance)),
+            "display value matches the engine valuation helper"
+        );
+    }
+    if let Some(instance_id) = ten.json["top_crafts"][0]["instance_id"].as_str() {
+        let world = state.world.lock().await;
+        let instance = world
+            .inventory
+            .instances
+            .get(instance_id)
+            .expect("selected craft instance");
+        assert_eq!(
+            ten.json["top_crafts"][0]["display_value_cents"].as_i64(),
+            Some(engine::vault::instance_value_cents(&world, instance)),
+            "craft display value matches the engine valuation helper"
+        );
+    }
 }
 
 async fn full_app(seed: u64) -> (Router, AppState) {
