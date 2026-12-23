@@ -57,9 +57,11 @@ values are integer cents/bps/micros.
   escrow on both sides using the shared indicative spread/tier/confidence/
   volatility anchor (no duplicate formula), clamped to avoid crossing the
   external book, and bids are capped by the shared promo-aware max buy price
-  (with a fill-time guard skipping overpriced MM bids so promo/clearance
-  purchases cannot extract riskless profit while normal non-promo sells still
-  fill). Requotes cancel/replace only MM-owned quotes on
+  (with a fill-time/preview guard skipping overpriced MM bids and all
+  `promo_purchase`-tagged stack lots/instances even after promo/overhang
+  expiry, so promo/clearance purchases cannot extract riskless profit while
+  normal non-promo sells still fill; sell planning also prefers non-promo
+  lots). Requotes cancel/replace only MM-owned quotes on
   `requote_interval_ticks`, after PriceBook apply/rotation, after promo
   changes, after MM-touched trades and on quote TTL; cash above
   `min_reserve_cents`, inventory/category headroom and per-SKU owned caps

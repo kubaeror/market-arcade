@@ -1848,3 +1848,263 @@ fn stale_overpriced_mm_bid_is_skipped_at_fill_time_for_promo_tagged_lots() {
     assert!(!normal.trades.is_empty(), "normal sell must still fill");
     assert_mm_invariants(world);
 }
+
+#[test]
+fn promo_marked_lots_and_instances_skip_mm_bids_after_promo_overhang_and_normal_sells_fill() {
+    let mut fixture = fixture_with(750, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 2;
+        config.promos.promo_overhang_ms = 600_000;
+    });
+    isolate_promo_schedule(&mut fixture.world);
+    let profile = funded_profile(&mut fixture.world, "Post Overhang Seller");
+    let normal_profile = funded_profile(&mut fixture.world, "Overhang Normal");
+    let stack_sku = active_sku_with_quotes(&fixture, true);
+    let unique_sku = active_sku_with_quotes(&fixture, false);
+    let world = &mut fixture.world;
+    ensure_house_stack(world, &stack_sku, 50);
+    let now = world.world_time_ms;
+    let _promo = world
+        .create_vault_promo(&stack_sku, "clearance", 5_000, 50, now, now + 3_600_000)
+        .expect("clearance promo");
+    // Buy a multi-unit promo stack (partial sale below exercises proportionally
+    // marked stack lots).
+    let (promo_cost, _) = buy_vault_promo_stack(world, &profile, &stack_sku, 2);
+    let promo_stack = world
+        .owned_stacks(&profile)
+        .into_iter()
+        .find(|stack| stack.sku == stack_sku && stack.promo_purchase)
+        .expect("promo stack")
+        .clone();
+    assert_eq!(promo_stack.qty, 2);
+    assert!(promo_stack.promo_purchase);
+    // Advance past unlock, promo expiry and the full overhang window.
+    let unlock_ticks = 6u64;
+    world.advance_ticks(unlock_ticks);
+    world.advance_ticks(12);
+    let desired = world
+        .market_reference_price(&stack_sku)
+        .unwrap_or(1_000)
+        .max(1_000);
+    assert_eq!(
+        world.promo_aware_max_buy_price(&stack_sku, desired),
+        desired,
+        "overhang expired; time-based cap is back to normal"
+    );
+    let mm_bid = mm_best_bid(world, &stack_sku).expect("normal MM bid after overhang");
+    let mm_cash_before = mm_total_cash(world);
+    let tape_before = world.tape.entries.len();
+    let promo_sell = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &stack_sku, mm_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("promo-marked partial stack sale");
+    assert!(
+        promo_sell.trades.is_empty(),
+        "promo-marked stack must not fill into MM bid after overhang"
+    );
+    assert_eq!(world.tape.entries.len(), tape_before);
+    assert_eq!(mm_total_cash(world), mm_cash_before);
+    assert!(
+        world
+            .owned_stacks(&profile)
+            .into_iter()
+            .filter(|stack| stack.sku == stack_sku && stack.promo_purchase)
+            .map(|stack| stack.qty)
+            .sum::<u64>()
+            >= 1,
+        "promo units retained (no riskless extraction)"
+    );
+    let _ = promo_cost;
+    // Preview parity: previewing the same promo-tagged sale reports no fill.
+    let preview = world
+        .preview_order(&profile, &limit_order("sell", &stack_sku, mm_bid, 1))
+        .expect("promo sell preview");
+    assert_eq!(preview.immediate_fill_qty, 0);
+
+    // Normal non-promo lot still sells into the backed MM bid.
+    world
+        .mint_stack(&normal_profile, &stack_sku, 1, 10, "test", None, None)
+        .expect("normal stack");
+    let normal = world
+        .place_order(
+            &normal_profile,
+            &limit_order("sell", &stack_sku, mm_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("normal sell");
+    assert!(!normal.trades.is_empty(), "normal non-promo sell must fill");
+    assert!(
+        normal
+            .trades
+            .iter()
+            .all(|trade| trade.buyer_id == MARKET_MAKER_ACTOR_ID)
+    );
+
+    // Promo-marked unique instance is likewise skipped against MM bid after
+    // overhang; normal unique instance still fills.
+    let unique_meta = fixture
+        .catalog
+        .skus
+        .iter()
+        .find(|entry| entry.id == unique_sku)
+        .expect("unique meta")
+        .clone();
+    let promo_instance = world
+        .mint_instance(
+            &profile,
+            &unique_sku,
+            500_000,
+            unique_meta.wear.clone(),
+            unique_meta.edition.clone(),
+            10,
+            "test_promo",
+            None,
+            None,
+        )
+        .expect("promo unique");
+    if let Some(instance) = world.inventory.instances.get_mut(&promo_instance) {
+        instance.promo_purchase = true;
+    }
+    let unique_bid = mm_best_bid(world, &unique_sku).expect("unique MM bid");
+    let tape_before_unique = world.tape.entries.len();
+    let unique_promo_sell = world
+        .place_order(
+            &profile,
+            &limit_order("sell", &unique_sku, unique_bid, 1),
+            world.world_time_ms,
+        )
+        .expect("promo unique sell");
+    assert!(
+        unique_promo_sell.trades.is_empty(),
+        "promo-marked unique must skip MM bid"
+    );
+    assert_eq!(world.tape.entries.len(), tape_before_unique);
+    let normal_instance = world
+        .mint_instance(
+            &normal_profile,
+            &unique_sku,
+            400_000,
+            unique_meta.wear,
+            unique_meta.edition,
+            10,
+            "test_normal",
+            None,
+            None,
+        )
+        .expect("normal unique");
+    let mut normal_unique_request = limit_order("sell", &unique_sku, unique_bid, 1);
+    normal_unique_request.instance_ids = Some(vec![normal_instance]);
+    let unique_normal_sell = world
+        .place_order(&normal_profile, &normal_unique_request, world.world_time_ms)
+        .expect("normal unique sell");
+    // The promo-marked order rests at the same bid price and may be picked
+    // first as a maker? It is a sell order, so a sell taker matches MM buys;
+    // normal unique must match the MM buy and fill.
+    assert!(
+        !unique_normal_sell.trades.is_empty(),
+        "normal unique sell must fill"
+    );
+    assert_mm_invariants(world);
+}
+
+#[test]
+fn seed_only_hydration_campaign_promos_defer_mm_requote_without_order_mutation() {
+    let mut fixture = fixture_with(751, |config| {
+        config.market_maker.max_active_skus = 4;
+        config.market_maker.levels_per_side = 1;
+    });
+    // Simulate a legacy/upgraded snapshot missing hub campaign/promo state:
+    // hydration will generate campaigns/promos under `seed_only=true`.
+    fixture.world.vault.promo_campaigns.clear();
+    fixture.world.vault.promos.clear();
+    fixture.world.vault.promo_overhangs.clear();
+    fixture.world.world_events.content.promo_campaigns.clear();
+    fixture.world.world_events.boom_bootstrapped = false;
+    fixture.world.world_events.active_booms.clear();
+    let quote_ids_before = fixture.world.market_maker.quote_order_ids.clone();
+    let mm_orders_before: Vec<_> = fixture
+        .world
+        .market
+        .orders
+        .iter()
+        .filter(|(_, order)| order.owner_id == MARKET_MAKER_ACTOR_ID)
+        .map(|(id, order)| (id.clone(), order.clone()))
+        .collect();
+    let mm_stacks_before: Vec<_> = fixture
+        .world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == MARKET_MAKER_ACTOR_ID)
+        .map(|stack| stack.id.clone())
+        .collect();
+    let revision_before = fixture.world.revision;
+
+    fixture
+        .world
+        .hydrate_loaded_snapshot(&fixture.catalog, &fixture.content)
+        .expect("hydrate legacy/upgraded snapshot");
+    assert_eq!(fixture.world.revision, revision_before);
+    assert_eq!(
+        fixture.world.market_maker.quote_order_ids, quote_ids_before,
+        "hydration must not cancel/replace MM quotes"
+    );
+    let mm_orders_after: Vec<_> = fixture
+        .world
+        .market
+        .orders
+        .iter()
+        .filter(|(_, order)| order.owner_id == MARKET_MAKER_ACTOR_ID)
+        .map(|(id, order)| (id.clone(), order.clone()))
+        .collect();
+    assert_eq!(mm_orders_after, mm_orders_before, "MM orders unchanged");
+    let mm_stacks_after: Vec<_> = fixture
+        .world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == MARKET_MAKER_ACTOR_ID)
+        .map(|stack| stack.id.clone())
+        .collect();
+    assert_eq!(mm_stacks_after, mm_stacks_before, "MM stack lots unchanged");
+    assert!(
+        !fixture.world.vault.promos.is_empty(),
+        "hydration actually generated campaign promos"
+    );
+    assert!(
+        fixture.world.market_maker.requote_pending,
+        "seed_only promo hook defers requote to first tick"
+    );
+    // Hydration is idempotent.
+    let once = fixture.world.clone();
+    fixture
+        .world
+        .hydrate_loaded_snapshot(&fixture.catalog, &fixture.content)
+        .expect("hydrate again");
+    assert_eq!(fixture.world, once);
+    assert_mm_invariants(&fixture.world);
+
+    // Restart from the hydrated snapshot and run catch-up ticks; both must
+    // process the pending requote and converge identically.
+    let snapshot = fixture.world.to_snapshot_value().expect("snapshot");
+    let mut restarted = World::from_snapshot_value(snapshot.clone()).expect("decode");
+    restarted
+        .hydrate_loaded_snapshot(&fixture.catalog, &fixture.content)
+        .expect("restart hydrate");
+    assert_eq!(restarted.market_maker.quote_order_ids, quote_ids_before);
+    assert!(restarted.market_maker.requote_pending);
+    let mut original = fixture.world.clone();
+    original.advance_ticks(2);
+    restarted.advance_ticks(2);
+    assert!(!original.market_maker.requote_pending);
+    assert_ne!(original.market_maker.quote_order_ids, quote_ids_before);
+    assert_eq!(
+        original.to_snapshot_value().expect("original"),
+        restarted.to_snapshot_value().expect("restarted"),
+        "restart/catch-up parity after deferred promo requote"
+    );
+    assert_mm_invariants(&original);
+}

@@ -764,9 +764,26 @@ impl World {
     fn merge_market_maker_stacks(&mut self, actor: &str) -> usize {
         let now = self.world_time_ms;
         let mut groups: BTreeMap<(String, String, bool), Vec<String>> = BTreeMap::new();
-        for stack in self.inventory.stacks.values() {
-            if stack.owner_id != actor
-                || stack.qty == 0
+        let stack_ids: Vec<String> = if let Some(ids) = self.indexed_owned_stack_ids(actor) {
+            let mut ids: Vec<String> = ids.cloned().collect();
+            ids.sort();
+            ids
+        } else {
+            let mut ids: Vec<String> = self
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| stack.owner_id == actor)
+                .map(|stack| stack.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        };
+        for id in stack_ids {
+            let Some(stack) = self.inventory.stacks.get(&id) else {
+                continue;
+            };
+            if stack.qty == 0
                 || stack.is_collateral()
                 || stack.is_locked(now)
                 || stack.locker_id.is_some()
@@ -837,6 +854,13 @@ impl World {
             || !self.market_maker_backed_enabled()
             || self.market_maker.status != MarketMakerVenueStatus::Active
         {
+            return;
+        }
+        // Hydration campaign/promo generation runs with `seed_only`: never
+        // mutate quotes/orders/stack records during revision-free hydration;
+        // defer the re-price to the first real tick instead.
+        if self.seed_only {
+            self.market_maker.requote_pending = true;
             return;
         }
         let actor = self.market_maker.actor_id.clone();

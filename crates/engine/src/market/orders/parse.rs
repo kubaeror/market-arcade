@@ -208,6 +208,7 @@ impl crate::world::World {
         opposite_side: OrderSide,
         taker_owner: &str,
         price_limit: Option<i64>,
+        taker_promo_sell: bool,
     ) -> Option<String> {
         let mut best: Option<&Order> = None;
         for order in self.market.orders.values() {
@@ -233,7 +234,7 @@ impl crate::world::World {
             }
             if opposite_side == OrderSide::Buy
                 && order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID
-                && price > self.promo_aware_max_buy_price(&order.sku, price)
+                && (taker_promo_sell || price > self.promo_aware_max_buy_price(&order.sku, price))
             {
                 continue;
             }

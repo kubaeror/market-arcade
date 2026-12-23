@@ -95,6 +95,7 @@ impl crate::world::World {
         self.place_order_internal(owner_id, request, now_ms, true)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn place_order_internal(
         &mut self,
         owner_id: &str,
@@ -120,6 +121,10 @@ impl crate::world::World {
         } else {
             None
         };
+        let taker_promo_sell = parsed.side == OrderSide::Sell
+            && sell_plan
+                .as_ref()
+                .is_some_and(|plan| self.sell_plan_touches_promo(plan));
         let sim = simulate_match_for_world(
             self,
             &self.market,
@@ -128,6 +133,7 @@ impl crate::world::World {
             owner_id,
             price_limit,
             parsed.qty,
+            taker_promo_sell,
         );
         if parsed.kind == RequestOrderKind::Market && sim.fills.is_empty() {
             return Err(if sim.skipped_own {
@@ -211,9 +217,15 @@ impl crate::world::World {
         let opposite_side = taker.side.opposite();
         let mut trades = Vec::new();
         while taker.remaining_qty > 0 {
-            let Some(maker_id) =
-                self.find_best_maker(&taker.sku, opposite_side, &taker.owner_id, price_limit)
-            else {
+            let taker_promo_sell =
+                taker.side == OrderSide::Sell && self.escrow_touches_promo(&taker.escrow);
+            let Some(maker_id) = self.find_best_maker(
+                &taker.sku,
+                opposite_side,
+                &taker.owner_id,
+                price_limit,
+                taker_promo_sell,
+            ) else {
                 break;
             };
             if !self.fill_against_maker(taker, &maker_id, now_ms, &mut trades)? {

@@ -122,8 +122,9 @@ impl crate::world::World {
                 .collect()
         };
         stacks.sort_by(|a, b| {
-            a.acquired_at_ms
-                .cmp(&b.acquired_at_ms)
+            a.promo_purchase
+                .cmp(&b.promo_purchase)
+                .then_with(|| a.acquired_at_ms.cmp(&b.acquired_at_ms))
                 .then_with(|| a.id.cmp(&b.id))
         });
         let unlocked = stacks
@@ -282,7 +283,11 @@ impl crate::world::World {
                 })
                 .collect()
         };
-        available.sort_by(|a, b| a.id.cmp(&b.id));
+        available.sort_by(|a, b| {
+            a.promo_purchase
+                .cmp(&b.promo_purchase)
+                .then_with(|| a.id.cmp(&b.id))
+        });
         let unlocked: Vec<&ItemInstance> = available
             .iter()
             .copied()
@@ -452,5 +457,44 @@ impl crate::world::World {
             left -= take;
         }
         Ok(taken)
+    }
+}
+
+impl crate::world::World {
+    /// Whether a planned sell touches any `promo_purchase`-tagged stack lot
+    /// or unique instance. Used to keep promo/clearance inventory out of
+    /// backed Market Maker bid fills (even after promo/overhang expiry).
+    #[must_use]
+    pub(crate) fn sell_plan_touches_promo(&self, plan: &SellPlan) -> bool {
+        match plan {
+            SellPlan::Instances(ids) => ids.iter().any(|id| {
+                self.inventory
+                    .instances
+                    .get(id)
+                    .is_some_and(|instance| instance.promo_purchase)
+            }),
+            SellPlan::Stacks(takes) => takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            }),
+        }
+    }
+
+    /// Whether an escrowed taker sell still contains any promo-tagged unit
+    /// (partial stack lots carry the flag; instance escrow resolves owners).
+    #[must_use]
+    pub(crate) fn escrow_touches_promo(&self, escrow: &crate::market::OrderEscrow) -> bool {
+        if escrow.instance_ids.is_empty() {
+            escrow.stack_lots.iter().any(|lot| lot.promo_purchase)
+        } else {
+            escrow.instance_ids.iter().any(|id| {
+                self.inventory
+                    .instances
+                    .get(id)
+                    .is_some_and(|instance| instance.promo_purchase)
+            })
+        }
     }
 }

@@ -71,15 +71,21 @@ impl crate::world::World {
         parsed: &ParsedOrder,
     ) -> Result<OrderPreview, WorldError> {
         let price_limit = order_price_limit(parsed, false)?;
-        if parsed.side == OrderSide::Sell {
-            self.plan_sell(
+        let sell_plan = if parsed.side == OrderSide::Sell {
+            Some(self.plan_sell(
                 owner_id,
                 &parsed.sku,
                 parsed.stackable,
                 parsed.qty,
                 parsed.instance_ids.as_deref(),
-            )?;
-        }
+            )?)
+        } else {
+            None
+        };
+        let taker_promo_sell = parsed.side == OrderSide::Sell
+            && sell_plan
+                .as_ref()
+                .is_some_and(|plan| self.sell_plan_touches_promo(plan));
         let sim = simulate_match_for_world(
             self,
             &self.market,
@@ -88,6 +94,7 @@ impl crate::world::World {
             owner_id,
             price_limit,
             parsed.qty,
+            taker_promo_sell,
         );
         Ok(self.preview_from_sim(owner_id, parsed, &sim))
     }

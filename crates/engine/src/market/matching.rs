@@ -64,6 +64,7 @@ fn better_price(taker_side: OrderSide, candidate: i64, current: i64) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_virtual_orders(
     market: &MarketState,
     world: Option<&crate::world::World>,
@@ -71,6 +72,7 @@ fn collect_virtual_orders(
     taker_side: OrderSide,
     taker_owner: &str,
     price_limit: Option<i64>,
+    taker_promo_sell: bool,
 ) -> (Vec<VirtualOrder>, bool) {
     let opposite = taker_side.opposite();
     let mut entries = Vec::new();
@@ -94,14 +96,14 @@ fn collect_virtual_orders(
             skipped_own = true;
             continue;
         }
-        // Backed MM bids must never overpay a resting active promo/clearance
-        // sale floor, even if a promo was created without an immediate
-        // requote: skip an overpriced MM bid so a promo-bought unit cannot
-        // realize a riskless promo->MM extraction.
+        // Backed MM buys never fill against promo-tagged taker lots/instances
+        // (persistent marker, including after promo/overhang expiry), and an
+        // overpriced MM bid above the current promo-aware cap is skipped even
+        // if a promo was created without an immediate requote.
         if let Some(world) = world
             && opposite == OrderSide::Buy
             && order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID
-            && price > world.promo_aware_max_buy_price(&order.sku, price)
+            && (taker_promo_sell || price > world.promo_aware_max_buy_price(&order.sku, price))
         {
             continue;
         }
@@ -162,12 +164,22 @@ pub fn simulate_match(
     price_limit: Option<i64>,
     qty: u64,
 ) -> SimMatch {
-    simulate_match_inner(market, None, sku, taker_side, taker_owner, price_limit, qty)
+    simulate_match_inner(
+        market,
+        None,
+        sku,
+        taker_side,
+        taker_owner,
+        price_limit,
+        qty,
+        false,
+    )
 }
 
 /// World-aware matching simulation honoring the backed MM promo-aware buy
 /// guard (used by preview and order execution; preview/execution parity).
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn simulate_match_for_world(
     world: &crate::world::World,
     market: &MarketState,
@@ -176,6 +188,7 @@ pub(crate) fn simulate_match_for_world(
     taker_owner: &str,
     price_limit: Option<i64>,
     qty: u64,
+    taker_promo_sell: bool,
 ) -> SimMatch {
     simulate_match_inner(
         market,
@@ -185,6 +198,7 @@ pub(crate) fn simulate_match_for_world(
         taker_owner,
         price_limit,
         qty,
+        taker_promo_sell,
     )
 }
 
@@ -197,9 +211,17 @@ fn simulate_match_inner(
     taker_owner: &str,
     price_limit: Option<i64>,
     qty: u64,
+    taker_promo_sell: bool,
 ) -> SimMatch {
-    let (mut entries, skipped_own) =
-        collect_virtual_orders(market, world, sku, taker_side, taker_owner, price_limit);
+    let (mut entries, skipped_own) = collect_virtual_orders(
+        market,
+        world,
+        sku,
+        taker_side,
+        taker_owner,
+        price_limit,
+        taker_promo_sell,
+    );
     let best_price_cents = entries.iter().fold(None, |best: Option<i64>, entry| {
         Some(match best {
             Some(current) if better_price(taker_side, entry.price_cents, current) => {

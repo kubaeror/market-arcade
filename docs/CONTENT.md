@@ -149,8 +149,9 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   (`2*stack_units` stack units / `2*unique_units_per_side` instances including
   escrowed inventory) stop bidding/reduce at the cap and free stack lots are
   consolidated each requote; bids are clamped to the shared promo-aware max
-  buy price (with a fill-time guard skipping overpriced stale MM bids) and
-  never cross resting external orders. Inactive/stray MM orders are cancelled
+  buy price (with a fill-time/preview guard skipping overpriced stale MM bids
+  and persistent `promo_purchase`-tagged lots/instances even after promo
+  overhang expiry) and never cross resting external orders. Inactive/stray MM orders are cancelled
   and rejected by invariants. Fresh server boot/reset applies the loaded
   `PriceBook` before backed venue selection/seeding so live-reference liquid
   SKUs are chosen; rotation preserves persisted cash/inventory and requotes.
