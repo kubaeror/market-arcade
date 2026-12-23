@@ -2,10 +2,108 @@
 
 use std::collections::BTreeMap;
 
+use domain::content::CategoryCapConfig;
+
 use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
 use crate::vault::virtual_stock::{derived_intake_state, virtual_base_stock};
+
+/// Committed curated catalog SKU count used as the reference for scaling
+/// configured category caps in virtual/large-catalog mode.
+const CURATED_CATALOG_BASELINE_SKUS: u64 = 4_108;
+
+/// Curated per-category SKU counts. In virtual mode the configured caps were
+/// sized for the curated catalog; each category's effective cap scales with
+/// its SKU count relative to this reference. Categories not present in the
+/// curated catalog (e.g. `equipment`) fall back to the whole-catalog ratio.
+const CURATED_CATEGORY_BASELINE_SKUS: &[(&str, u64)] = &[
+    ("knives", 160),
+    ("gloves", 80),
+    ("rifles", 1_284),
+    ("pistols", 1_046),
+    ("smgs", 765),
+    ("heavy", 522),
+    ("stickers", 82),
+    ("cases_capsules", 29),
+    ("keys", 19),
+    ("collectibles", 8),
+    ("charms", 20),
+    ("agents", 16),
+    ("music_kits", 20),
+    ("pins", 22),
+    ("patches", 18),
+    ("graffiti", 17),
+];
+
+/// Active ceiling for scaled virtual-mode house-capital share caps (80% of
+/// house capital). Proportional scaling of curated caps can exceed 100% for
+/// high-growth categories; clamping at 10,000 bps would make the share guard
+/// unreachable because `capital_share_bps` never exceeds 10,000. This ceiling
+/// keeps every default full-catalog category with headroom (the highest
+/// observed share is `knives` at ~6,547 bps) while still rejecting
+/// concentration before full house-capital control.
+const VIRTUAL_SHARE_HOUSE_BPS_CEILING: u64 = 8_000;
+
+/// Saturating rational scaling for non-negative `u64` caps.
+fn scale_u64_ratio(value: u64, numerator: u64, denominator: u64) -> u64 {
+    if value == 0 || numerator == 0 {
+        return 0;
+    }
+    let scaled =
+        u128::from(value).saturating_mul(u128::from(numerator)) / u128::from(denominator.max(1));
+    u64::try_from(scaled).unwrap_or(u64::MAX)
+}
+
+/// Saturating rational scaling for `i64` FVM caps; non-positive caps are kept.
+fn scale_i64_ratio(value: i64, numerator: u64, denominator: u64) -> i64 {
+    if value <= 0 {
+        return value;
+    }
+    if numerator == 0 {
+        return 0;
+    }
+    let scaled =
+        i128::from(value).saturating_mul(i128::from(numerator)) / i128::from(denominator.max(1));
+    i64::try_from(scaled).unwrap_or(i64::MAX)
+}
+
+/// Scales a configured category cap proportionally to catalog SKU count in
+/// virtual/large-catalog mode.
+///
+/// The curated catalog's configured caps (sized for 4,108 SKUs) are kept
+/// unchanged outside virtual mode. In virtual mode:
+/// - unit and FVM caps multiply by `category_skus / baseline_category_skus`;
+/// - house-capital share caps multiply by the same ratio, clamped to
+///   [`VIRTUAL_SHARE_HOUSE_BPS_CEILING`] (80%) so the guard stays active;
+///   explicitly relaxed caps above 10,000 bps stay relaxed;
+/// - unknown categories scale by `total_skus / 4,108`.
+///
+/// All arithmetic saturates so extreme configured values cannot overflow.
+fn effective_virtual_category_cap(
+    configured: &CategoryCapConfig,
+    category: &str,
+    category_skus: u64,
+    total_skus: u64,
+) -> CategoryCapConfig {
+    let (numerator, denominator) = CURATED_CATEGORY_BASELINE_SKUS
+        .iter()
+        .find_map(|(id, baseline)| {
+            (*id == category && *baseline > 0).then_some((category_skus, *baseline))
+        })
+        .unwrap_or((total_skus, CURATED_CATALOG_BASELINE_SKUS));
+    let max_share_house_bps = if configured.max_share_house_bps > 10_000 {
+        configured.max_share_house_bps
+    } else {
+        scale_u64_ratio(configured.max_share_house_bps, numerator, denominator)
+            .min(VIRTUAL_SHARE_HOUSE_BPS_CEILING)
+    };
+    CategoryCapConfig {
+        max_units: scale_u64_ratio(configured.max_units, numerator, denominator),
+        max_fvm_cents: scale_i64_ratio(configured.max_fvm_cents, numerator, denominator),
+        max_share_house_bps,
+    }
+}
 
 /// Computes category cap statuses and returns per-SKU `(sku, category, stock)`
 /// rows from the same catalog pass for tick callers.
@@ -176,6 +274,7 @@ fn compute_category_statuses_virtual<'a>(
     #[derive(Default)]
     #[allow(clippy::struct_excessive_bools)]
     struct Acc {
+        skus: u64,
         units: u64,
         fvm_cents: i64,
         any_identified: bool,
@@ -185,6 +284,7 @@ fn compute_category_statuses_virtual<'a>(
     }
     let mut acc: BTreeMap<&'a str, Acc> = BTreeMap::new();
     let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(vault.skus.len());
+    let total_skus = u64::try_from(catalog.skus.len()).unwrap_or(u64::MAX);
     let mut stock_fvm_total = 0i64;
     let mut stock_iter = vault.stock_units.iter().peekable();
     let mut seed_iter = market.seeds.iter().peekable();
@@ -236,6 +336,7 @@ fn compute_category_statuses_virtual<'a>(
                 ..Acc::default()
             })
         };
+        entry.skus = entry.skus.saturating_add(1);
         entry.any_identified = true;
         entry.units = entry.units.saturating_add(stock);
         let unit_fvm = market_fvm.or(seed_price).unwrap_or(1);
@@ -278,13 +379,14 @@ fn compute_category_statuses_virtual<'a>(
     let mut out = BTreeMap::new();
     for (category_ref, data) in acc {
         let category = category_ref.to_string();
-        let cap = rules
+        let configured_cap = rules
             .vault
             .intake
             .category_caps
             .get(&category)
             .cloned()
             .unwrap_or_default();
+        let cap = effective_virtual_category_cap(&configured_cap, &category, data.skus, total_skus);
         let max_units = cap.max_units.max(1);
         let max_fvm = cap.max_fvm_cents.max(1);
         let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
@@ -571,7 +673,7 @@ impl crate::world::World {
         if let Some(status) = self.vault_all_category_statuses().get(category) {
             return status.clone();
         }
-        let cap = self
+        let configured_cap = self
             .rules
             .vault
             .intake
@@ -579,6 +681,17 @@ impl crate::world::World {
             .get(category)
             .cloned()
             .unwrap_or_default();
+        let total_skus = u64::try_from(self.catalog.skus.len()).unwrap_or(u64::MAX);
+        let category_skus = u64::try_from(
+            self.catalog
+                .skus
+                .values()
+                .filter(|meta| meta.category == category)
+                .count(),
+        )
+        .unwrap_or(u64::MAX);
+        let cap =
+            effective_virtual_category_cap(&configured_cap, category, category_skus, total_skus);
         let max_units = cap.max_units.max(1);
         let max_fvm = cap.max_fvm_cents.max(1);
         let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
@@ -699,18 +812,13 @@ impl crate::world::World {
         unit_value_cents: i64,
     ) -> u64 {
         let status = self.vault_category_cap_status(category);
-        let cap = self
-            .rules
-            .vault
-            .intake
-            .category_caps
-            .get(category)
-            .cloned()
-            .unwrap_or_default();
+        let max_units = status.max_units;
+        let max_fvm_cents = status.max_fvm_cents;
+        let max_share_house_bps = status.max_share_house_bps;
         let unit = unit_value_cents.max(1);
-        let units_room = cap.max_units.saturating_sub(status.units).saturating_sub(1);
+        let units_room = max_units.saturating_sub(status.units).saturating_sub(1);
         let fvm_room = u64::try_from(
-            cap.max_fvm_cents
+            max_fvm_cents
                 .saturating_sub(status.fvm_cents)
                 .saturating_sub(1)
                 .max(0)
@@ -726,7 +834,7 @@ impl crate::world::World {
             .max(0)
             .saturating_add(total_stock_fvm)
             .max(1);
-        let share = i128::from(cap.max_share_house_bps.min(10_000));
+        let share = i128::from(max_share_house_bps.min(10_000));
         let share_room = if share >= 10_000 {
             u64::MAX
         } else {
@@ -773,5 +881,125 @@ impl crate::world::World {
             .into_iter()
             .map(|category| self.vault_category_cap_status(&category))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{
+        CURATED_CATALOG_BASELINE_SKUS, CURATED_CATEGORY_BASELINE_SKUS,
+        VIRTUAL_SHARE_HOUSE_BPS_CEILING, effective_virtual_category_cap, scale_i64_ratio,
+        scale_u64_ratio,
+    };
+    use domain::content::CategoryCapConfig;
+
+    #[test]
+    fn curated_category_baseline_counts_match_curated_catalog() {
+        let sum: u64 = CURATED_CATEGORY_BASELINE_SKUS
+            .iter()
+            .map(|(_, count)| *count)
+            .sum();
+        assert_eq!(sum, CURATED_CATALOG_BASELINE_SKUS);
+        let path =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/catalog.json");
+        let text = std::fs::read_to_string(&path).expect("read curated catalog fixture");
+        let catalog = domain::catalog::parse_catalog(&text).expect("curated catalog parses");
+        let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+        for sku in &catalog.skus {
+            *counts.entry(sku.category.clone()).or_insert(0) += 1;
+        }
+        assert_eq!(
+            u64::try_from(catalog.skus.len()).expect("catalog SKU count"),
+            CURATED_CATALOG_BASELINE_SKUS
+        );
+        assert_eq!(counts.len(), CURATED_CATEGORY_BASELINE_SKUS.len());
+        for (category, baseline) in CURATED_CATEGORY_BASELINE_SKUS {
+            assert_eq!(
+                counts.get(*category).copied().unwrap_or(0),
+                *baseline,
+                "curated baseline count for category {category}"
+            );
+        }
+    }
+
+    #[test]
+    fn virtual_cap_scaling_tracks_catalog_and_category_growth() {
+        let configured = CategoryCapConfig {
+            max_units: 4_000,
+            max_fvm_cents: 3_000_000,
+            max_share_house_bps: 600,
+        };
+        // At curated size (82 sticker SKUs) caps are unchanged.
+        let baseline = effective_virtual_category_cap(&configured, "stickers", 82, 4_108);
+        assert_eq!(baseline, configured);
+        // Large catalog (11,927 sticker SKUs) scales by 11927/82 and clamps
+        // share to the active virtual ceiling (below 100%); FVM scales with
+        // the same ratio.
+        let large = effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346);
+        assert_eq!(large.max_units, 4_000 * 11_927 / 82);
+        assert_eq!(large.max_fvm_cents, 3_000_000 * 11_927 / 82);
+        assert_eq!(large.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING);
+        // Small catalog scales down proportionally.
+        let small = effective_virtual_category_cap(&configured, "stickers", 41, 2_054);
+        assert_eq!(small.max_units, 2_000);
+        assert_eq!(small.max_fvm_cents, 1_500_000);
+        assert_eq!(small.max_share_house_bps, 300);
+        // Unknown categories use the whole-catalog ratio.
+        let unknown = effective_virtual_category_cap(&configured, "equipment", 80, 38_346);
+        assert_eq!(unknown.max_units, 4_000 * 38_346 / 4_108);
+        assert_eq!(unknown.max_share_house_bps, 600 * 38_346 / 4_108);
+        // Explicitly relaxed share caps stay relaxed.
+        let relaxed = effective_virtual_category_cap(
+            &CategoryCapConfig {
+                max_units: 4_000,
+                max_fvm_cents: 3_000_000,
+                max_share_house_bps: 20_000,
+            },
+            "stickers",
+            11_927,
+            38_346,
+        );
+        assert_eq!(relaxed.max_share_house_bps, 20_000);
+    }
+
+    #[test]
+    fn virtual_cap_scaling_saturates_without_overflow() {
+        let configured = CategoryCapConfig {
+            max_units: u64::MAX,
+            max_fvm_cents: i64::MAX,
+            max_share_house_bps: 10_000,
+        };
+        let scaled = effective_virtual_category_cap(&configured, "stickers", u64::MAX, u64::MAX);
+        assert_eq!(scaled.max_units, u64::MAX);
+        assert_eq!(scaled.max_fvm_cents, i64::MAX);
+        assert_eq!(scaled.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING);
+        // Zero / negative configured caps stay non-positive for callers to clamp.
+        let zero = effective_virtual_category_cap(
+            &CategoryCapConfig {
+                max_units: 0,
+                max_fvm_cents: -5,
+                max_share_house_bps: 0,
+            },
+            "stickers",
+            123,
+            6_000,
+        );
+        assert_eq!(zero.max_units, 0);
+        assert_eq!(zero.max_fvm_cents, -5);
+        assert_eq!(zero.max_share_house_bps, 0);
+        // Positive configured caps scale to zero when the category has no SKUs.
+        let positive = CategoryCapConfig {
+            max_units: 4_000,
+            max_fvm_cents: 3_000_000,
+            max_share_house_bps: 600,
+        };
+        let empty = effective_virtual_category_cap(&positive, "stickers", 0, 4_108);
+        assert_eq!(empty.max_units, 0);
+        assert_eq!(empty.max_fvm_cents, 0);
+        assert_eq!(empty.max_share_house_bps, 0);
+        assert_eq!(scale_u64_ratio(4_000, 0, 82), 0);
+        assert_eq!(scale_i64_ratio(3_000_000, 0, 82), 0);
     }
 }
