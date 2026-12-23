@@ -12,6 +12,7 @@ pub mod pricing;
 pub mod promos;
 pub mod seed;
 pub mod state;
+pub mod supply;
 pub mod tick;
 pub mod unique;
 pub mod virtual_stock;
@@ -42,6 +43,7 @@ pub use state::{
     IntakeState, Promo, PromoCampaign, PromoOverhang, QuotaUsage, SkuVaultState, TreasuryAccount,
     VaultPricePoint, VaultState,
 };
+pub use supply::{SUPPLY_TIER_COUNT, SUPPLY_TIER_FORMAT_VERSION, SupplyTier};
 pub use virtual_stock::{
     VIRTUAL_INSTANCE_PREFIX, VIRTUAL_STOCK_SKU_THRESHOLD, parse_virtual_instance_id,
     virtual_base_stock, virtual_instance_id, virtual_offer_pool,

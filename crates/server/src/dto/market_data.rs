@@ -117,6 +117,48 @@ pub struct PriceBookConfidenceCountsDto {
     pub catalog_heuristic_fallback: u64,
 }
 
+/// Persisted virtual supply-tier counts from the applied `PriceBook` mapping
+/// (tiers `0..=5` by active listing quantity; sum equals mapped SKUs).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PriceBookSupplyTierCountsDto {
+    /// Tier 0: `quantity == 0` / no live listing (finite floor supply).
+    pub tier_0: u64,
+    /// Tier 1: `1..=5` listings.
+    pub tier_1: u64,
+    /// Tier 2: `6..=20` listings.
+    pub tier_2: u64,
+    /// Tier 3: `21..=100` listings.
+    pub tier_3: u64,
+    /// Tier 4: `101..=500` listings.
+    pub tier_4: u64,
+    /// Tier 5: `501+` listings.
+    pub tier_5: u64,
+    /// Total mapped SKUs with a persisted supply tier.
+    pub total: u64,
+}
+
+impl PriceBookSupplyTierCountsDto {
+    /// Builds DTO counts from the persisted per-tier array.
+    #[must_use]
+    pub const fn from_counts(counts: [u64; engine::vault::SUPPLY_TIER_COUNT]) -> Self {
+        let total = counts[0]
+            .saturating_add(counts[1])
+            .saturating_add(counts[2])
+            .saturating_add(counts[3])
+            .saturating_add(counts[4])
+            .saturating_add(counts[5]);
+        Self {
+            tier_0: counts[0],
+            tier_1: counts[1],
+            tier_2: counts[2],
+            tier_3: counts[3],
+            tier_4: counts[4],
+            tier_5: counts[5],
+            total,
+        }
+    }
+}
+
 /// Response body for `GET /api/market-data/status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MarketDataStatusResponse {
@@ -156,6 +198,8 @@ pub struct MarketDataStatusResponse {
     pub fallback_counts: PriceBookFallbackCountsDto,
     /// Reference-source confidence counts (live median vs catalog fallback).
     pub confidence_counts: PriceBookConfidenceCountsDto,
+    /// Persisted virtual supply-tier counts from the applied mapping.
+    pub supply_tier_counts: PriceBookSupplyTierCountsDto,
     /// Age of `fetched_at` in seconds, when known.
     pub age_seconds: Option<i64>,
     /// Whether `fetched_at` is older than `stale_after_seconds`.

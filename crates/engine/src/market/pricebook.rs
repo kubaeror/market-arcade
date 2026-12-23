@@ -7,7 +7,8 @@
 //! `live_listing` entries with `quantity > 0` provide a reference price,
 //! using the live median. `suggested_price_cents` is never treated as a live
 //! reference. Missing, illiquid or unavailable rows fall back to the
-//! existing catalog heuristic/reference.
+//! existing catalog heuristic/reference. Every resolved row also records a
+//! compact deterministic virtual supply tier derived from its quantity.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
 use crate::market::state::SeedInfo;
+use crate::vault::supply::{SUPPLY_TIER_COUNT, SUPPLY_TIER_FORMAT_VERSION, SupplyTier};
 
 /// Summary of the `PriceBook` application persisted in the world snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +47,17 @@ pub struct AppliedPriceBook {
     pub applied_live: u64,
     /// Explicit fallback reason counts (heuristic/reference retained).
     pub fallback_counts: PriceBookFallbackCounts,
+    /// Supply-tier metadata format version (`0` on legacy snapshots that
+    /// predate tier mapping; `1` when mapped supply tiers were persisted).
+    #[serde(default)]
+    pub supply_tier_format: u32,
+    /// Catalog SKUs with persisted supply-tier metadata (count of
+    /// `MarketState::supply_tiers` entries).
+    #[serde(default)]
+    pub supply_tier_mapped: u64,
+    /// Per-tier persisted SKU counts indexed by tier number `0..=5`.
+    #[serde(default)]
+    pub supply_tier_counts: [u64; SUPPLY_TIER_COUNT],
 }
 
 /// Fallback reason counters from the last `PriceBook` application.
@@ -132,6 +145,11 @@ impl crate::world::World {
     /// states for references removed from a previous artifact return to the
     /// heuristic seed/reference while preserving trades/candles/volume.
     ///
+    /// Every resolved catalog SKU (including `quantity == 0` rows) also
+    /// receives a compact virtual supply tier in
+    /// `MarketState::supply_tiers` (with counts in `AppliedPriceBook`);
+    /// unmapped/missing rows clear/revert to deterministic fallback.
+    ///
     /// Re-applying the same `pricebook_version` + `sha256` is a deterministic
     /// no-op that does not bump the revision.
     ///
@@ -200,6 +218,7 @@ impl crate::world::World {
         if let Some(existing) = &self.applied_pricebook
             && existing.pricebook_version == book.pricebook_version
             && existing.sha256 == artifact_sha256
+            && existing.supply_tier_format == SUPPLY_TIER_FORMAT_VERSION
         {
             return Ok(PriceBookApplyOutcome::Unchanged {
                 revision: self.revision,
@@ -213,6 +232,8 @@ impl crate::world::World {
         }
 
         let mut references: BTreeMap<String, i64> = BTreeMap::new();
+        let mut supply_tiers: BTreeMap<String, SupplyTier> = BTreeMap::new();
+        let mut supply_tier_counts = [0_u64; SUPPLY_TIER_COUNT];
         let mut fallback = PriceBookFallbackCounts::default();
         let mut mapped_skus = 0_u64;
         let mut resolved_entries = 0_u64;
@@ -232,6 +253,12 @@ impl crate::world::World {
                 continue;
             };
             resolved_entries = resolved_entries.saturating_add(1);
+            let supply_tier = SupplyTier::from_quantity(entry.quantity);
+            supply_tiers.insert(sku.clone(), supply_tier);
+            let tier_index = usize::from(supply_tier.number());
+            if let Some(count) = supply_tier_counts.get_mut(tier_index) {
+                *count = count.saturating_add(1);
+            }
             match entry.availability {
                 Availability::LiveListing => {
                     if entry.quantity > 0
@@ -305,6 +332,20 @@ impl crate::world::World {
             }
         }
         self.market.pricebook_references = references;
+        let old_supply_tiers = std::mem::replace(&mut self.market.supply_tiers, supply_tiers);
+        if self.vault_virtual_stock_enabled() {
+            // Virtual stock/target derivation changed with the tier map;
+            // reconcile stock overrides/sold slots, resync materialized
+            // targets/intake states and recompute aggregate category states
+            // deterministically so quotes and guards immediately reflect the
+            // applied artifact.
+            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers);
+            let statuses = self.vault_all_category_statuses();
+            self.vault.category_states = statuses
+                .into_iter()
+                .map(|(category, status)| (category, status.state))
+                .collect();
+        }
 
         let summary = AppliedPriceBook {
             schema_version: book.schema_version,
@@ -318,6 +359,9 @@ impl crate::world::World {
             resolved_entries,
             applied_live: u64::try_from(self.market.pricebook_references.len()).unwrap_or(u64::MAX),
             fallback_counts: fallback,
+            supply_tier_format: SUPPLY_TIER_FORMAT_VERSION,
+            supply_tier_mapped: u64::try_from(self.market.supply_tiers.len()).unwrap_or(u64::MAX),
+            supply_tier_counts,
         };
         self.applied_pricebook = Some(summary.clone());
         self.revision = self.revision.saturating_add(1);

@@ -61,6 +61,11 @@ impl World {
             let Some(meta) = self.catalog.sku(sku).cloned() else {
                 continue;
             };
+            if self.vault_finite_supply(sku) {
+                // PriceBook tier 0 (quantity 0 / no listing) is a finite floor
+                // supply: never inject event supply in virtual mode.
+                continue;
+            }
             let current_stock = self.vault_stock_units(sku);
             let hard_cap = self.vault_hard_cap_units(sku);
             let target_units =

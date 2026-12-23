@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::{CategoryCapStatus, DAY_MS, IntakeState, IntakeTransition};
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
+use crate::vault::virtual_stock::{intake_state_for_target, target_units_micro_for_supply_tier};
 
 impl crate::world::World {
     /// Recomputes the smoothed target stock from base target × demand score.
@@ -28,22 +29,25 @@ impl crate::world::World {
     /// current demand score (before smoothing).
     #[must_use]
     pub fn desired_vault_target_micro(&self, sku: &str) -> i64 {
-        let base = self
-            .catalog
-            .sku(sku)
-            .and_then(|meta| {
-                self.rules
-                    .vault
-                    .intake
-                    .base_target_units
-                    .get(&meta.liquidity_tier)
-                    .copied()
-            })
-            .unwrap_or(6);
-        let base_micro = i64::try_from(base)
-            .unwrap_or(6)
-            .max(1)
-            .saturating_mul(1_000_000);
+        let meta = self.catalog.sku(sku);
+        let base_micro = if let (Some(meta), Some(tier)) = (meta, self.vault_supply_tier(sku)) {
+            target_units_micro_for_supply_tier(tier, meta.stackable)
+        } else {
+            let base = meta
+                .and_then(|meta| {
+                    self.rules
+                        .vault
+                        .intake
+                        .base_target_units
+                        .get(&meta.liquidity_tier)
+                        .copied()
+                })
+                .unwrap_or(6);
+            i64::try_from(base)
+                .unwrap_or(6)
+                .max(1)
+                .saturating_mul(1_000_000)
+        };
         let demand = self
             .vault
             .skus
@@ -117,6 +121,48 @@ impl crate::world::World {
                 reason: "vault_overflow".to_string(),
                 related_id: Some(format!("{}->{}", old.as_str(), new_state.as_str())),
             });
+        }
+    }
+
+    /// Recomputes one materialized virtual SKU's target from the newly applied
+    /// artifact base target and demand, then synchronizes its intake state
+    /// from the new target and effective stock using normal transition
+    /// semantics (updating `state_since_ms` and emitting transition MIB
+    /// signals when the state changes). Category cap at/near-cap and reserve
+    /// warning conditions are incorporated so a `Limited` state caused by
+    /// those guards is not incorrectly upgraded to `Open`.
+    pub(crate) fn sync_materialized_virtual_state(
+        &mut self,
+        sku: &str,
+        base_target_micro: i64,
+        category_status: Option<&CategoryCapStatus>,
+    ) {
+        let (demand, old_state) = match self.vault.skus.get(sku) {
+            Some(state) => (state.demand_bps.clamp(2_000, 30_000), state.intake_state),
+            None => return,
+        };
+        let target = mul_div_sat(base_target_micro, demand, 10_000).max(1_000_000);
+        let stock = self.vault_stock_units(sku);
+        let mut next_state = intake_state_for_target(&self.rules.vault, target, stock);
+        let reserve_ratio = mul_div_sat(
+            self.vault_reserve_cents().max(0),
+            10_000,
+            self.vault.house.treasury.target_cents.max(1),
+        );
+        let warning =
+            i64::try_from(self.rules.vault.intake.step_down.warning_threshold_bps).unwrap_or(5_000);
+        if category_status.is_some_and(|status| status.at_cap) {
+            next_state = IntakeState::Full;
+        } else if next_state == IntakeState::Open
+            && (category_status.is_some_and(|status| status.near_cap) || reserve_ratio < warning)
+        {
+            next_state = IntakeState::Limited;
+        }
+        if let Some(state) = self.vault.skus.get_mut(sku) {
+            state.target_units_micro = target;
+        }
+        if old_state != next_state {
+            self.apply_intake_transition(sku, next_state, self.world_time_ms);
         }
     }
 

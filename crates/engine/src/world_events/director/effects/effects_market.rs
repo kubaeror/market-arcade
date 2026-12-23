@@ -101,6 +101,10 @@ pub(super) fn capsule_flood(
     let base_qty = (multiplier / 1_000_000).clamp(1, 6).saturating_mul(30);
     let now = event.start_at_ms;
     for sku in picked {
+        if world.vault_finite_supply(&sku) {
+            // Finite tier-0 virtual supply must not be restocked by events.
+            continue;
+        }
         let Some(meta) = world.catalog.sku(&sku).cloned() else {
             continue;
         };

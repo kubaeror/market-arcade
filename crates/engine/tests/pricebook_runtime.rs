@@ -10,6 +10,7 @@ use domain::pricebook::{
     SKINPORT_HISTORY_URL, SKINPORT_ITEMS_URL, SourceEndpoint,
 };
 use engine::market::{PriceBookApplyOutcome, PriceBookFallbackCounts};
+use engine::vault::{SUPPLY_TIER_COUNT, SUPPLY_TIER_FORMAT_VERSION, SupplyTier};
 use engine::world::{World, initialize_new_world};
 use std::path::PathBuf;
 
@@ -31,11 +32,20 @@ fn new_world() -> (World, domain::catalog::Catalog) {
 }
 
 fn live_entry(name: &str, version: Option<&str>, median: i64) -> PriceBookEntry {
+    live_entry_with_qty(name, version, 5, median)
+}
+
+fn live_entry_with_qty(
+    name: &str,
+    version: Option<&str>,
+    quantity: i64,
+    median: i64,
+) -> PriceBookEntry {
     PriceBookEntry {
         market_hash_name: name.to_string(),
         version: version.map(str::to_string),
         currency: CURRENCY.to_string(),
-        quantity: 5,
+        quantity,
         availability: Availability::LiveListing,
         suggested_price_cents: Some(median / 2),
         min_price_cents: Some(median - 100),
@@ -202,6 +212,31 @@ fn apply_maps_live_median_phase_and_fallbacks_deterministically() {
         }
     );
     assert_eq!(applied.fallback_counts.total(), 4_106);
+    assert_eq!(applied.supply_tier_format, SUPPLY_TIER_FORMAT_VERSION);
+    assert_eq!(applied.supply_tier_mapped, 4);
+    let expected_tier_counts = {
+        let mut counts = [0_u64; SUPPLY_TIER_COUNT];
+        counts[0] = 2; // BANANA + ACES_HIGH (quantity 0)
+        counts[1] = 2; // REDLINE + RUBY_KARAMBIT (quantity 5)
+        counts
+    };
+    assert_eq!(applied.supply_tier_counts, expected_tier_counts);
+    assert_eq!(world.market.supply_tiers.len(), 4);
+    assert_eq!(world.applied_supply_tier(REDLINE), Some(SupplyTier::Scarce));
+    assert_eq!(
+        world.applied_supply_tier(RUBY_KARAMBIT),
+        Some(SupplyTier::Scarce)
+    );
+    assert_eq!(world.applied_supply_tier(BANANA), Some(SupplyTier::Finite));
+    assert_eq!(
+        world.applied_supply_tier(ACES_HIGH),
+        Some(SupplyTier::Finite)
+    );
+    assert_eq!(
+        world.applied_supply_tier("skin-missing-from-book"),
+        None,
+        "unmapped SKUs keep fallback behavior"
+    );
 
     // Non-phased live row uses (market_hash_name, None).
     assert_eq!(world.market.seeds[REDLINE].seed_price_cents, 1_500);
@@ -276,6 +311,7 @@ fn apply_maps_live_median_phase_and_fallbacks_deterministically() {
     let snapshot = world.to_snapshot_value().expect("snapshot");
     assert!(snapshot.get("applied_pricebook").is_some());
     assert!(snapshot["market"].get("pricebook_references").is_some());
+    assert!(snapshot["market"].get("supply_tiers").is_some());
     let mut decoded = World::from_snapshot_value(snapshot.clone()).expect("decode");
     assert!(decoded.applied_pricebook.is_some());
     assert!(decoded.market.seeds.is_empty());
@@ -285,10 +321,195 @@ fn apply_maps_live_median_phase_and_fallbacks_deterministically() {
         .expect("hydrate");
     assert_eq!(decoded.market.seeds[REDLINE].seed_price_cents, 1_600);
     assert_eq!(decoded.market.seeds[RUBY_KARAMBIT].seed_price_cents, 50_000);
+    assert_eq!(
+        decoded.market.supply_tiers, world.market.supply_tiers,
+        "supply tier metadata survives snapshot hydration"
+    );
     decoded
         .validate_against_catalog(&catalog)
         .expect("hydrated world validates");
     assert_eq!(decoded.to_snapshot_value().expect("reserialize"), snapshot);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn supply_tiers_map_quantity_boundaries_versioned_rows_and_rotation() {
+    let (mut world, catalog) = new_world();
+    let curated_stock_before = world.vault.stock_units.get(BANANA).copied();
+    assert!(curated_stock_before.is_some());
+    let quantities = [0_i64, 1, 5, 6, 20, 21, 100, 101, 500, 501];
+    let mut seen_names = std::collections::BTreeSet::new();
+    let mut targets = Vec::new();
+    for sku in &catalog.skus {
+        if sku.phase.is_some() {
+            continue;
+        }
+        let Some(name) = sku.market_hash_name.as_deref() else {
+            continue;
+        };
+        if seen_names.insert(name.to_string()) {
+            targets.push((sku.id.clone(), name.to_string()));
+        }
+        if targets.len() == quantities.len() {
+            break;
+        }
+    }
+    assert_eq!(targets.len(), quantities.len(), "curated boundary SKUs");
+    let mut entries = Vec::new();
+    for (index, ((_, name), quantity)) in targets.iter().zip(quantities).enumerate() {
+        if quantity == 0 {
+            entries.push(entry(name, None, 0, Availability::Unavailable, None));
+        } else {
+            entries.push(live_entry_with_qty(
+                name,
+                None,
+                quantity,
+                2_000 + i64::try_from(index).expect("index") * 10,
+            ));
+        }
+    }
+    let boundaries_book = pricebook_from_entries(entries);
+    let outcome = world
+        .apply_pricebook(&boundaries_book, &"6".repeat(64))
+        .expect("apply boundary book");
+    assert!(outcome.is_applied());
+    let mut expected_counts = [0_u64; SUPPLY_TIER_COUNT];
+    for ((sku_id, _), quantity) in targets.iter().zip(quantities) {
+        let expected = SupplyTier::from_quantity(quantity);
+        assert_eq!(
+            world.applied_supply_tier(sku_id),
+            Some(expected),
+            "quantity {quantity} -> {expected}"
+        );
+        expected_counts[usize::from(expected.number())] += 1;
+    }
+    assert_eq!(world.market.supply_tiers.len(), quantities.len());
+    assert_eq!(
+        world
+            .applied_pricebook
+            .as_ref()
+            .expect("summary")
+            .supply_tier_counts,
+        expected_counts
+    );
+    // Curated (<6,000 SKU) stock behavior stays eager/unchanged even though
+    // tier metadata is recorded.
+    assert!(!world.vault_virtual_stock_enabled());
+    assert_eq!(
+        world.vault.stock_units.get(BANANA).copied(),
+        curated_stock_before,
+        "curated stock map untouched by tier application"
+    );
+
+    // Versioned composite key maps the phased SKU, not the bare hash name.
+    let (mut versioned_world, _) = new_world();
+    let versioned_book = pricebook_from_entries(vec![
+        live_entry_with_qty("★ Karambit | Doppler (Factory New)", None, 1, 10_000),
+        live_entry_with_qty(
+            "★ Karambit | Doppler (Factory New)",
+            Some("Ruby"),
+            501,
+            50_000,
+        ),
+    ]);
+    versioned_world
+        .apply_pricebook(&versioned_book, &"7".repeat(64))
+        .expect("apply versioned book");
+    assert_eq!(
+        versioned_world.applied_supply_tier(RUBY_KARAMBIT),
+        Some(SupplyTier::Abundant)
+    );
+    assert_eq!(
+        versioned_world
+            .applied_pricebook
+            .as_ref()
+            .expect("summary")
+            .resolved_entries,
+        1,
+        "only the phased Ruby catalog SKU matches"
+    );
+
+    // Rotating to a smaller artifact resets old tier metadata for removed
+    // rows deterministically (fallback path), and re-applying the same
+    // version/hash stays idempotent.
+    assert!(
+        world
+            .apply_pricebook(&versioned_book, &"8".repeat(64))
+            .expect("rotate")
+            .is_applied()
+    );
+    assert_eq!(world.market.supply_tiers.len(), 1);
+    assert_eq!(
+        world.applied_supply_tier(RUBY_KARAMBIT),
+        Some(SupplyTier::Abundant)
+    );
+    for (sku_id, _) in &targets {
+        assert_eq!(
+            world.applied_supply_tier(sku_id),
+            None,
+            "removed supply-tier metadata must reset for {sku_id}"
+        );
+    }
+    let summary = world.applied_pricebook.as_ref().expect("summary");
+    assert_eq!(summary.supply_tier_format, SUPPLY_TIER_FORMAT_VERSION);
+    assert_eq!(summary.supply_tier_mapped, 1);
+    assert_eq!(summary.supply_tier_counts[5], 1);
+    assert_eq!(summary.supply_tier_counts.iter().sum::<u64>(), 1);
+    let before = world.clone();
+    let repeated = world
+        .apply_pricebook(&versioned_book, &"8".repeat(64))
+        .expect("idempotent rotate");
+    assert!(matches!(repeated, PriceBookApplyOutcome::Unchanged { .. }));
+    assert_eq!(world, before);
+}
+
+#[test]
+fn legacy_applied_pricebook_snapshot_upgrades_missing_supply_tiers_once() {
+    let (mut world, catalog) = new_world();
+    let book = book();
+    let sha = "9".repeat(64);
+    world.apply_pricebook(&book, &sha).expect("apply");
+    let mut snapshot = world.to_snapshot_value().expect("snapshot");
+    snapshot["market"]
+        .as_object_mut()
+        .expect("market object")
+        .remove("supply_tiers")
+        .expect("supply tiers present");
+    let applied = snapshot["applied_pricebook"]
+        .as_object_mut()
+        .expect("applied object");
+    applied.remove("supply_tier_format");
+    applied.remove("supply_tier_mapped");
+    applied.remove("supply_tier_counts");
+    let mut decoded = World::from_snapshot_value(snapshot).expect("decode legacy snapshot");
+    let (_, content) = common::load_catalog_and_content(&data_dir());
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate legacy snapshot");
+    assert!(decoded.market.supply_tiers.is_empty());
+    decoded
+        .validate_against_catalog(&catalog)
+        .expect("legacy applied metadata without tiers validates");
+    let revision = decoded.revision;
+    let upgraded = decoded
+        .apply_pricebook(&book, &sha)
+        .expect("upgrade same artifact");
+    assert!(upgraded.is_applied(), "missing tier metadata must re-apply");
+    assert_eq!(decoded.revision, revision + 1);
+    assert_eq!(decoded.market.supply_tiers.len(), 4);
+    assert_eq!(
+        decoded
+            .applied_pricebook
+            .as_ref()
+            .expect("summary")
+            .supply_tier_format,
+        SUPPLY_TIER_FORMAT_VERSION
+    );
+    let repeated = decoded
+        .apply_pricebook(&book, &sha)
+        .expect("reapply upgraded");
+    assert!(matches!(repeated, PriceBookApplyOutcome::Unchanged { .. }));
+    assert_eq!(decoded.revision, revision + 1);
 }
 
 #[test]

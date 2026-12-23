@@ -8,7 +8,7 @@ use axum::routing::get;
 
 use crate::dto::{
     MarketDataStatusResponse, PriceBookConfidenceCountsDto, PriceBookEntryCountsDto,
-    PriceBookFallbackCountsDto, PriceBookSourceDto,
+    PriceBookFallbackCountsDto, PriceBookSourceDto, PriceBookSupplyTierCountsDto,
 };
 use crate::pricebook::PRICEBOOK_STALE_AFTER_SECS;
 use crate::state::{AppState, now_ms};
@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
 /// the version/hash currently applied to the world snapshot, and coverage/
 /// entry/fallback counts. Reports no secrets and never reads or reloads files
 /// at request time (no runtime hot reload).
+#[allow(clippy::too_many_lines)]
 pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusResponse> {
     let now = now_ms();
     let (world_time_ms, revision, applied) = {
@@ -64,6 +65,11 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
                     catalog_heuristic_fallback: applied.fallback_counts.total(),
                 }
             });
+    let supply_tier_counts = applied
+        .as_ref()
+        .map_or_else(PriceBookSupplyTierCountsDto::default, |applied| {
+            PriceBookSupplyTierCountsDto::from_counts(applied.supply_tier_counts)
+        });
     let source = loaded
         .map(|loaded| PriceBookSourceDto::from(&loaded.book.source))
         .or_else(|| {
@@ -116,6 +122,7 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
         entry_counts,
         fallback_counts,
         confidence_counts,
+        supply_tier_counts,
         age_seconds,
         stale: is_stale,
         stale_after_seconds: PRICEBOOK_STALE_AFTER_SECS,

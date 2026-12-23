@@ -19,7 +19,23 @@ use crate::items::provenance::InstanceProvenance;
 use crate::util::fnv1a;
 use crate::vault::pricing::{pattern_for, wear_band};
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
+use crate::vault::supply::SupplyTier;
 use crate::world::World;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VirtualStockOverride {
+    Unchanged,
+    Remove,
+    Set(u64),
+}
+
+struct VirtualReconcilePlan {
+    sku: String,
+    stock_override: VirtualStockOverride,
+    affected: bool,
+    base_target_micro: i64,
+    persist_sold_units: Option<u64>,
+}
 
 /// Cascades to virtual stock when the loaded catalog has at least this many
 /// SKUs. The curated catalog (4,108 SKUs) stays on the eager concrete path;
@@ -57,9 +73,28 @@ fn virtual_rng(seed: u64, sku: &str) -> StreamRng {
     StreamRng::derive(seed, "vault_seed", fnv1a(sku.as_bytes()))
 }
 
-/// Deterministic baseline stock for one SKU in virtual mode.
+/// Deterministic baseline stock for one SKU in virtual mode using the
+/// existing seed-derived config ranges (unmapped/fallback path).
 #[must_use]
 pub fn virtual_base_stock(seed: u64, rules: &VaultConfig, sku: &str, stackable: bool) -> u64 {
+    virtual_base_stock_with_tier(seed, rules, sku, stackable, None)
+}
+
+/// Deterministic baseline stock for one SKU in virtual mode.
+///
+/// Mapped `PriceBook` supply tiers use fixed per-tier baseline counts; `None`
+/// keeps the existing deterministic seed/config-range fallback unchanged.
+#[must_use]
+pub fn virtual_base_stock_with_tier(
+    seed: u64,
+    rules: &VaultConfig,
+    sku: &str,
+    stackable: bool,
+    tier: Option<SupplyTier>,
+) -> u64 {
+    if let Some(tier) = tier {
+        return tier.base_units(stackable);
+    }
     let (unique_range, stack_range) = initial_ranges(rules);
     let mut rng = virtual_rng(seed, sku);
     if stackable {
@@ -84,10 +119,20 @@ pub(crate) fn target_units_micro_for_tier(rules: &VaultConfig, tier: &str) -> i6
         .saturating_mul(1_000_000)
 }
 
-/// Deterministic derived intake state for an untouched virtual SKU.
+/// Deterministic target stock `S*` in micro-units for a mapped supply tier.
 #[must_use]
-pub(crate) fn derived_intake_state(rules: &VaultConfig, tier: &str, stock: u64) -> IntakeState {
-    let target_micro = target_units_micro_for_tier(rules, tier);
+pub(crate) fn target_units_micro_for_supply_tier(tier: SupplyTier, stackable: bool) -> i64 {
+    i64::try_from(tier.target_units(stackable))
+        .unwrap_or(1)
+        .max(1)
+        .saturating_mul(1_000_000)
+}
+
+pub(crate) fn intake_state_for_target(
+    rules: &VaultConfig,
+    target_micro: i64,
+    stock: u64,
+) -> IntakeState {
     let k_soft = i64::try_from(rules.intake.k_soft_bps).unwrap_or(13_000);
     let k_hard = i64::try_from(rules.intake.k_hard_bps).unwrap_or(20_000);
     let soft = u64::try_from(
@@ -104,6 +149,34 @@ pub(crate) fn derived_intake_state(rules: &VaultConfig, tier: &str, stock: u64) 
         IntakeState::Limited
     } else {
         IntakeState::Open
+    }
+}
+
+/// Deterministic derived intake state for an untouched virtual SKU.
+#[must_use]
+pub(crate) fn derived_intake_state(rules: &VaultConfig, tier: &str, stock: u64) -> IntakeState {
+    let target_micro = target_units_micro_for_tier(rules, tier);
+    intake_state_for_target(rules, target_micro, stock)
+}
+
+/// Deterministic derived intake state for an untouched virtual SKU that may
+/// carry an applied supply tier.
+#[must_use]
+pub(crate) fn derived_intake_state_with_supply_tier(
+    rules: &VaultConfig,
+    catalog_tier: &str,
+    stackable: bool,
+    supply_tier: Option<SupplyTier>,
+    stock: u64,
+) -> IntakeState {
+    if let Some(tier) = supply_tier {
+        intake_state_for_target(
+            rules,
+            target_units_micro_for_supply_tier(tier, stackable),
+            stock,
+        )
+    } else {
+        derived_intake_state(rules, catalog_tier, stock)
     }
 }
 
@@ -173,9 +246,14 @@ pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
     if meta.stackable {
         return Vec::new();
     }
+    let supply_tier = world.vault_supply_tier(sku);
     let (unique_range, _) = initial_ranges(&world.rules.vault);
     let mut rng = virtual_rng(world.seed, sku);
-    let count = range_pick(unique_range.0, unique_range.1, &mut rng).max(1);
+    let count = if let Some(tier) = supply_tier {
+        tier.base_units(false)
+    } else {
+        range_pick(unique_range.0, unique_range.1, &mut rng).max(1)
+    };
     let meta_min = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
     let meta_max = meta
         .max_float_micro
@@ -212,20 +290,241 @@ impl World {
         self.catalog.skus.len() >= VIRTUAL_STOCK_SKU_THRESHOLD
     }
 
+    /// Applied `PriceBook` supply tier for `sku`, regardless of whether the
+    /// current catalog uses virtual stock (metadata-only accessor).
+    #[must_use]
+    pub fn applied_supply_tier(&self, sku: &str) -> Option<SupplyTier> {
+        self.market.supply_tiers.get(sku).copied()
+    }
+
+    /// Effective supply tier for virtual stock computation. Always `None` for
+    /// curated (<6,000 SKU) worlds so curated supply behavior is unchanged.
+    #[must_use]
+    pub fn vault_supply_tier(&self, sku: &str) -> Option<SupplyTier> {
+        if !self.vault_virtual_stock_enabled() {
+            return None;
+        }
+        self.market.supply_tiers.get(sku).copied()
+    }
+
+    /// Whether virtual supply for `sku` is a finite tier-0 floor that must not
+    /// be restocked by campaigns or events. Always `false` outside virtual
+    /// mode.
+    #[must_use]
+    pub fn vault_finite_supply(&self, sku: &str) -> bool {
+        self.vault_supply_tier(sku)
+            .is_some_and(SupplyTier::is_finite)
+    }
+
     fn vault_derived_sku_state(&self, sku: &str) -> SkuVaultState {
-        let tier = self
-            .catalog
-            .sku(sku)
-            .map_or("low", |meta| meta.liquidity_tier.as_str());
-        let target_micro = target_units_micro_for_tier(&self.rules.vault, tier);
+        let (catalog_tier, stackable) = self.catalog.sku(sku).map_or(("low", false), |meta| {
+            (meta.liquidity_tier.as_str(), meta.stackable)
+        });
+        let target_micro = self.vault_supply_tier(sku).map_or_else(
+            || target_units_micro_for_tier(&self.rules.vault, catalog_tier),
+            |tier| target_units_micro_for_supply_tier(tier, stackable),
+        );
         let stock = self.vault_stock_units(sku);
-        let intake_state = derived_intake_state(&self.rules.vault, tier, stock);
+        let intake_state = intake_state_for_target(&self.rules.vault, target_micro, stock);
         SkuVaultState {
             target_units_micro: target_micro,
             demand_bps: 10_000,
             intake_state,
             state_since_ms: self.created_at_ms,
             ..SkuVaultState::default()
+        }
+    }
+
+    /// Reconciles touched virtual SKUs and materialized intake state after a
+    /// changed `PriceBook` supply-tier map is installed.
+    ///
+    /// Policy for SKUs whose effective baseline changed:
+    /// - concrete house-owned stock (buybacks / event supply) is preserved;
+    /// - unique virtual sold slot IDs are preserved (previously sold offers are
+    ///   never re-issued), and virtual remaining supply becomes
+    ///   `max(new_baseline - sold_slot_count, 0)`;
+    /// - stackable virtual remaining becomes
+    ///   `max(new_baseline - cumulative_sold_units, 0)`, where
+    ///   `cumulative_sold_units` is the persisted
+    ///   `SkuVaultState::virtual_sold_units` (derived once for legacy
+    ///   snapshots and incremented by virtual stack checkouts, never
+    ///   truncated by a smaller intermediate tier);
+    /// - the persisted stock override is `concrete + virtual_remaining` (and
+    ///   is dropped when it equals the new baseline).
+    ///
+    /// Every materialized `SkuVaultState` then gets its target recomputed for
+    /// the new tier/fallback and its `intake_state` synchronized from the new
+    /// target/stock using the normal transition helper (`state_since_ms` and
+    /// MIB transition signals preserved). Existing demand, history and price
+    /// observations are kept.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn reconcile_virtual_supply_after_pricebook_apply(
+        &mut self,
+        old_supply_tiers: &BTreeMap<String, SupplyTier>,
+    ) {
+        if !self.vault_virtual_stock_enabled() {
+            return;
+        }
+        let concrete = self.vault_concrete_house_stock();
+        let mut touched: BTreeSet<String> = self.vault.stock_units.keys().cloned().collect();
+        touched.extend(self.vault.skus.keys().cloned());
+        let seed = self.seed;
+        let mut plans: Vec<VirtualReconcilePlan> = Vec::with_capacity(touched.len());
+        {
+            let catalog = &self.catalog;
+            let rules = &self.rules;
+            let new_supply_tiers = &self.market.supply_tiers;
+            for sku in &touched {
+                let Some(meta) = catalog.sku(sku) else {
+                    continue;
+                };
+                let old_supply_tier = old_supply_tiers.get(sku).copied();
+                let new_supply_tier = new_supply_tiers.get(sku).copied();
+                let old_baseline = virtual_base_stock_with_tier(
+                    seed,
+                    &rules.vault,
+                    sku,
+                    meta.stackable,
+                    old_supply_tier,
+                );
+                let new_baseline = virtual_base_stock_with_tier(
+                    seed,
+                    &rules.vault,
+                    sku,
+                    meta.stackable,
+                    new_supply_tier,
+                );
+                let base_target_micro = new_supply_tier.map_or_else(
+                    || target_units_micro_for_tier(&rules.vault, &meta.liquidity_tier),
+                    |tier| target_units_micro_for_supply_tier(tier, meta.stackable),
+                );
+                let concrete_qty = concrete.get(sku).copied().unwrap_or(0);
+                let affected = old_supply_tier != new_supply_tier || old_baseline != new_baseline;
+                let old_stock = self
+                    .vault
+                    .stock_units
+                    .get(sku)
+                    .copied()
+                    .unwrap_or(old_baseline);
+                let stored_sold_units = self
+                    .vault
+                    .skus
+                    .get(sku)
+                    .and_then(|state| state.virtual_sold_units);
+                let (sold_units, persist_sold_units) = if meta.stackable {
+                    if let Some(sold) = stored_sold_units {
+                        (sold, None)
+                    } else {
+                        let old_virtual_remaining = old_stock.saturating_sub(concrete_qty);
+                        let derived = old_baseline.saturating_sub(old_virtual_remaining);
+                        (derived, (derived > 0).then_some(derived))
+                    }
+                } else {
+                    (0, None)
+                };
+                let stock_override = if affected {
+                    let virtual_remaining = if meta.stackable {
+                        new_baseline.saturating_sub(sold_units)
+                    } else {
+                        let sold_slots = self.vault.skus.get(sku).map_or(0_u64, |state| {
+                            u64::try_from(state.virtual_sold_slots.len()).unwrap_or(u64::MAX)
+                        });
+                        new_baseline.saturating_sub(sold_slots)
+                    };
+                    let new_stock = concrete_qty.saturating_add(virtual_remaining);
+                    if new_stock == new_baseline {
+                        VirtualStockOverride::Remove
+                    } else {
+                        VirtualStockOverride::Set(new_stock)
+                    }
+                } else {
+                    VirtualStockOverride::Unchanged
+                };
+                plans.push(VirtualReconcilePlan {
+                    sku: sku.clone(),
+                    stock_override,
+                    affected,
+                    base_target_micro,
+                    persist_sold_units,
+                });
+            }
+        }
+        // Apply stock/override reconciliation first so category cap status and
+        // materialized intake sync observe the reconciled supply.
+        for plan in &plans {
+            match plan.stock_override {
+                VirtualStockOverride::Unchanged => {}
+                VirtualStockOverride::Remove => {
+                    self.vault.stock_units.remove(&plan.sku);
+                }
+                VirtualStockOverride::Set(stock) => {
+                    self.vault.stock_units.insert(plan.sku.clone(), stock);
+                }
+            }
+            if let Some(sold_units) = plan.persist_sold_units {
+                if !self.vault.skus.contains_key(&plan.sku) {
+                    let derived = self.vault_derived_sku_state(&plan.sku);
+                    self.vault.skus.insert(plan.sku.clone(), derived);
+                }
+                if let Some(state) = self.vault.skus.get_mut(&plan.sku) {
+                    state.virtual_sold_units = Some(sold_units);
+                }
+            }
+        }
+        let category_statuses = self.vault_all_category_statuses();
+        for plan in plans {
+            if !plan.affected || !self.vault.skus.contains_key(&plan.sku) {
+                continue;
+            }
+            let category = self
+                .catalog
+                .sku(&plan.sku)
+                .map(|meta| meta.category.clone());
+            let status = category
+                .as_deref()
+                .and_then(|category| category_statuses.get(category));
+            self.sync_materialized_virtual_state(&plan.sku, plan.base_target_micro, status);
+        }
+    }
+
+    /// Derives `SkuVaultState::virtual_sold_units` once for legacy virtual
+    /// snapshots that predate the persisted counter. Only stackable states
+    /// with an absent field and observable sold units (baseline minus current
+    /// virtual remaining) are populated; subsequent hydration is a no-op.
+    pub(crate) fn hydrate_virtual_sold_units(&mut self) {
+        if !self.vault_virtual_stock_enabled() {
+            return;
+        }
+        let concrete = self.vault_concrete_house_stock();
+        let mut updates = Vec::new();
+        for (sku, state) in &self.vault.skus {
+            if state.virtual_sold_units.is_some() {
+                continue;
+            }
+            let Some(meta) = self.catalog.sku(sku) else {
+                continue;
+            };
+            if !meta.stackable {
+                continue;
+            }
+            let baseline = virtual_base_stock_with_tier(
+                self.seed,
+                &self.rules.vault,
+                sku,
+                true,
+                self.market.supply_tiers.get(sku).copied(),
+            );
+            let stock = self.vault.stock_units.get(sku).copied().unwrap_or(baseline);
+            let concrete_qty = concrete.get(sku).copied().unwrap_or(0);
+            let sold = baseline.saturating_sub(stock.saturating_sub(concrete_qty));
+            if sold > 0 {
+                updates.push((sku.clone(), sold));
+            }
+        }
+        for (sku, sold) in updates {
+            if let Some(state) = self.vault.skus.get_mut(&sku) {
+                state.virtual_sold_units = Some(sold);
+            }
         }
     }
 
@@ -253,9 +552,11 @@ impl World {
             let Some(meta) = self.catalog.sku(sku) else {
                 return IntakeState::Open;
             };
-            return derived_intake_state(
+            return derived_intake_state_with_supply_tier(
                 &self.rules.vault,
                 &meta.liquidity_tier,
+                meta.stackable,
+                self.vault_supply_tier(sku),
                 self.vault_stock_units(sku),
             );
         }
@@ -354,6 +655,16 @@ impl World {
         }
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out
+    }
+
+    /// Records cumulative virtual stackable units sold by a virtual checkout.
+    pub(crate) fn vault_record_virtual_stack_sale(&mut self, sku: &str, qty: u64) {
+        if qty == 0 {
+            return;
+        }
+        let state = self.vault_ensure_sku_state(sku);
+        let current = state.virtual_sold_units.unwrap_or(0);
+        state.virtual_sold_units = Some(current.saturating_add(qty));
     }
 
     /// Marks one virtual unique slot sold and decrements tracked stock.
@@ -480,11 +791,12 @@ impl World {
     #[must_use]
     pub fn vault_virtual_base_stock_for(&self, sku: &str) -> Option<u64> {
         let meta = self.catalog.sku(sku)?;
-        Some(virtual_base_stock(
+        Some(virtual_base_stock_with_tier(
             self.seed,
             &self.rules.vault,
             sku,
             meta.stackable,
+            self.vault_supply_tier(sku),
         ))
     }
 }

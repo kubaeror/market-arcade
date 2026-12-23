@@ -562,6 +562,66 @@ impl World {
         Ok(())
     }
 
+    /// Validates persisted `PriceBook` supply-tier metadata against the
+    /// loaded catalog index and applied summary.
+    fn validate_supply_tier_metadata(&self) -> Result<(), WorldError> {
+        if !self.market.supply_tiers.is_empty() && self.applied_pricebook.is_none() {
+            return Err(WorldError::Snapshot(
+                "snapshot market supply tiers exist without applied pricebook metadata".to_string(),
+            ));
+        }
+        for (sku, state) in &self.vault.skus {
+            if state.virtual_sold_units.is_some()
+                && self
+                    .catalog
+                    .skus
+                    .get(sku)
+                    .is_some_and(|meta| !meta.stackable)
+            {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot virtual sold units exist for non-stackable SKU `{sku}`"
+                )));
+            }
+        }
+        let mut actual_tier_counts = [0_u64; crate::vault::SUPPLY_TIER_COUNT];
+        for (sku, tier) in &self.market.supply_tiers {
+            if !self.catalog.skus.contains_key(sku) {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot supply tier references unknown SKU `{sku}`"
+                )));
+            }
+            if let Some(count) = actual_tier_counts.get_mut(usize::from(tier.number())) {
+                *count = count.saturating_add(1);
+            }
+        }
+        if let Some(applied) = &self.applied_pricebook {
+            if applied.supply_tier_format == 0 {
+                if !self.market.supply_tiers.is_empty() {
+                    return Err(WorldError::Snapshot(
+                        "snapshot market supply tiers exist with legacy supply tier metadata"
+                            .to_string(),
+                    ));
+                }
+            } else if applied.supply_tier_format == crate::vault::SUPPLY_TIER_FORMAT_VERSION {
+                if applied.supply_tier_mapped
+                    != u64::try_from(self.market.supply_tiers.len()).unwrap_or(u64::MAX)
+                    || applied.supply_tier_counts != actual_tier_counts
+                {
+                    return Err(WorldError::Snapshot(
+                        "snapshot supply tier metadata counts do not match persisted tiers"
+                            .to_string(),
+                    ));
+                }
+            } else {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot has unsupported supply tier format {}",
+                    applied.supply_tier_format
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Validates the hydrated world against the full catalog loaded at
     /// startup (catalog index completeness and version consistency).
     ///
@@ -638,6 +698,7 @@ impl World {
                 seed.seed_price_cents = *price;
             }
         }
+        self.validate_supply_tier_metadata()?;
         if self.market.seeds.len() != expected_seeds.len() {
             return Err(WorldError::Snapshot(format!(
                 "snapshot market seeds out of sync: snapshot has {} seeds, loaded catalog has {} SKUs",

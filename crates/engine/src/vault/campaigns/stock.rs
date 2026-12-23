@@ -18,7 +18,9 @@ impl World {
         };
         if self.vault_virtual_stock_enabled() {
             // Virtual supply already exposes deterministic baseline stock for
-            // every SKU; do not materialize per-campaign concrete restock.
+            // every SKU (including finite tier-0 floor supply) and must not be
+            // restocked by promo campaigns; do not materialize per-campaign
+            // concrete restock.
             return 0;
         }
         let current = self.vault_stock_units(sku);

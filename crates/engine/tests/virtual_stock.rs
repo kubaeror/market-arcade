@@ -9,10 +9,15 @@ use std::time::Instant;
 
 use domain::catalog::{Catalog, parse_catalog};
 use domain::enums::{Difficulty, LockKind};
+use domain::pricebook::{
+    APP_ID, Availability, CURRENCY, GAME, PRICE_UNIT, PRICEBOOK_VERSION, PriceBook,
+    PriceBookCoverage, PriceBookEntry, PriceBookSource, SCHEMA_VERSION, SKINPORT_API_BASE,
+    SKINPORT_HISTORY_URL, SKINPORT_ITEMS_URL, SourceEndpoint,
+};
 use engine::vault::{
     BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest, HOUSE_RETAIL_ACTOR,
-    IntakeState, VIRTUAL_STOCK_SKU_THRESHOLD, instance_quote, parse_virtual_instance_id, sku_quote,
-    virtual_instance_id,
+    IntakeState, SupplyTier, VIRTUAL_STOCK_SKU_THRESHOLD, instance_quote,
+    parse_virtual_instance_id, sku_quote, virtual_instance_id,
 };
 use engine::world::{World, initialize_new_world};
 
@@ -29,6 +34,88 @@ struct VirtualFixture {
 
 fn repository_data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+fn pb_entry_with_qty(
+    name: &str,
+    version: Option<&str>,
+    quantity: i64,
+    availability: Availability,
+    median: Option<i64>,
+) -> PriceBookEntry {
+    PriceBookEntry {
+        market_hash_name: name.to_string(),
+        version: version.map(str::to_string),
+        currency: CURRENCY.to_string(),
+        quantity,
+        availability,
+        suggested_price_cents: median.map(|value| value / 2),
+        min_price_cents: median.map(|value| value - 100),
+        median_price_cents: median,
+        mean_price_cents: median,
+        max_price_cents: median.map(|value| value + 100),
+        updated_at: "2023-11-14T22:13:20Z".to_string(),
+        history: None,
+    }
+}
+
+fn pb_live(name: &str, quantity: i64, median: i64) -> PriceBookEntry {
+    pb_entry_with_qty(
+        name,
+        None,
+        quantity,
+        Availability::LiveListing,
+        Some(median),
+    )
+}
+
+fn pb_unavailable(name: &str) -> PriceBookEntry {
+    pb_entry_with_qty(name, None, 0, Availability::Unavailable, None)
+}
+
+fn pb_book(mut entries: Vec<PriceBookEntry>) -> PriceBook {
+    entries.sort_by(|a, b| {
+        (a.market_hash_name.as_str(), a.version.as_deref())
+            .cmp(&(b.market_hash_name.as_str(), b.version.as_deref()))
+    });
+    let coverage = PriceBookCoverage::compute(&entries);
+    PriceBook {
+        schema_version: SCHEMA_VERSION,
+        pricebook_version: PRICEBOOK_VERSION.to_string(),
+        game: GAME.to_string(),
+        app_id: APP_ID,
+        currency: CURRENCY.to_string(),
+        price_unit: PRICE_UNIT.to_string(),
+        fetched_at: "2026-12-22T00:00:00Z".to_string(),
+        source: PriceBookSource {
+            name: "Synthetic virtual supply-tier PriceBook".to_string(),
+            base_url: SKINPORT_API_BASE.to_string(),
+            items: SourceEndpoint {
+                url: SKINPORT_ITEMS_URL.to_string(),
+                sha256: "1".repeat(64),
+                row_count: entries.len() as u64,
+            },
+            history: SourceEndpoint {
+                url: SKINPORT_HISTORY_URL.to_string(),
+                sha256: "2".repeat(64),
+                row_count: 0,
+            },
+            snapshot_sha256: "3".repeat(64),
+            attribution: "Synthetic fixture for tests.".to_string(),
+            caveats: "Suggested prices are non-live references.".to_string(),
+        },
+        coverage,
+        entries,
+    }
+}
+
+fn sku_market_hash_name(catalog: &Catalog, sku: &str) -> String {
+    catalog
+        .skus
+        .iter()
+        .find(|entry| entry.id == sku)
+        .and_then(|entry| entry.market_hash_name.clone())
+        .unwrap_or_else(|| panic!("catalog SKU `{sku}` has a market_hash_name"))
 }
 
 fn synthetic_virtual_fixture(seed: u64) -> VirtualFixture {
@@ -1246,6 +1333,1057 @@ fn virtual_tick_catchup_and_snapshot_restart_roundtrip_preserve_state() {
     let stack_after = loaded.vault_stock_units(&stack_sku);
     let _ = checkout_stack(&mut loaded, &profile, &stack_sku, 1);
     assert_eq!(loaded.vault_stock_units(&stack_sku), stack_after - 1);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_supply_tiers_drive_virtual_stock_and_rotation_fallback_deterministically() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(742);
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let fallback_sku = fixture
+        .catalog
+        .skus
+        .iter()
+        .find(|sku| sku.market_hash_name.is_none())
+        .map(|sku| sku.id.clone())
+        .expect("unmapped catalog SKU");
+    let stack_fallback = fixture.world.vault_stock_units(&stack_sku);
+    let unique_fallback = fixture.world.vault_stock_units(&unique_sku);
+    let fallback_stock = fixture.world.vault_stock_units(&fallback_sku);
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let unique_name = sku_market_hash_name(&fixture.catalog, &unique_sku);
+    let book = pb_book(vec![
+        pb_unavailable(&stack_name),
+        pb_live(&unique_name, 501, 1_000),
+    ]);
+    let outcome = fixture
+        .world
+        .apply_pricebook(&book, &"a".repeat(64))
+        .expect("apply tier book");
+    assert!(outcome.is_applied());
+    let world = &fixture.world;
+    assert_eq!(
+        world.applied_supply_tier(&stack_sku),
+        Some(SupplyTier::Finite)
+    );
+    assert_eq!(
+        world.applied_supply_tier(&unique_sku),
+        Some(SupplyTier::Abundant)
+    );
+    assert_eq!(world.applied_supply_tier(&fallback_sku), None);
+    assert_eq!(
+        world.vault_stock_units(&stack_sku),
+        SupplyTier::Finite.base_units(true)
+    );
+    assert_eq!(world.vault_stock_units(&stack_sku), 1);
+    assert_eq!(
+        world.vault_stock_units(&unique_sku),
+        SupplyTier::Abundant.base_units(false)
+    );
+    assert_eq!(world.vault_stock_units(&unique_sku), 10);
+    assert_eq!(
+        world.vault_stock_units(&fallback_sku),
+        fallback_stock,
+        "unmapped SKU keeps deterministic seed-range fallback stock"
+    );
+    assert_eq!(world.vault_virtual_base_stock_for(&stack_sku), Some(1));
+    assert_eq!(world.vault_virtual_base_stock_for(&unique_sku), Some(10));
+    assert_eq!(world.vault_target_units_micro(&stack_sku), 2_000_000);
+    assert_eq!(world.vault_target_units_micro(&unique_sku), 11_000_000);
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Open
+    );
+    assert_eq!(
+        world.vault_effective_intake_state(&unique_sku),
+        IntakeState::Open
+    );
+    let stack_state = world.vault_effective_sku_state(&stack_sku);
+    assert_eq!(stack_state.target_units_micro, 2_000_000);
+    assert_eq!(stack_state.intake_state, IntakeState::Open);
+    let quote = sku_quote(world, &unique_sku, None).expect("unique quote");
+    assert_eq!(quote.stock_units, 10);
+    assert!(quote.sale_cents > 0 && quote.buyback_cents.is_some());
+    let offers = world.vault_available_offer_instances(&unique_sku);
+    assert_eq!(offers.len(), 10);
+    assert_eq!(
+        offers,
+        world.vault_available_offer_instances(&unique_sku),
+        "deterministic offer list"
+    );
+    let ids: BTreeSet<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
+    assert_eq!(ids.len(), offers.len());
+
+    // Identical seed + book yields byte-identical virtual stock and offers.
+    let mut twin = synthetic_virtual_fixture_relaxed_caps(742);
+    twin.world
+        .apply_pricebook(&book, &"a".repeat(64))
+        .expect("apply twin book");
+    assert_eq!(
+        twin.world.to_snapshot_value().expect("twin snapshot"),
+        fixture.world.to_snapshot_value().expect("snapshot"),
+        "PriceBook supply tiers are deterministic across identical worlds"
+    );
+    assert_eq!(
+        twin.world.vault_available_offer_instances(&unique_sku),
+        offers
+    );
+
+    // Format-0 snapshots still hydrate as fallback and upgrade on same apply.
+    let world = &mut fixture.world;
+    let rotated = pb_book(vec![pb_live(&unique_name, 6, 1_000)]);
+    world
+        .apply_pricebook(&rotated, &"b".repeat(64))
+        .expect("rotate book");
+    assert!(
+        !world.market.supply_tiers.is_empty(),
+        "rotation rebuilds tiers for every catalog SKU matching the remaining entry"
+    );
+    assert_eq!(world.applied_supply_tier(&stack_sku), None);
+    assert_eq!(
+        world.applied_supply_tier(&unique_sku),
+        Some(SupplyTier::Thin)
+    );
+    assert_eq!(
+        world.vault_stock_units(&stack_sku),
+        stack_fallback,
+        "removed tier metadata restores deterministic fallback stock"
+    );
+    assert_eq!(
+        world.vault_stock_units(&unique_sku),
+        SupplyTier::Thin.base_units(false)
+    );
+    assert_eq!(world.vault_stock_units(&unique_sku), 3);
+    assert_eq!(world.vault_stock_units(&fallback_sku), fallback_stock);
+    assert!((1..=6).contains(&unique_fallback));
+    assert_ne!(stack_fallback, 1, "fixture seed picks a nonzero range");
+    let summary = world.applied_pricebook.as_ref().expect("summary");
+    let mapped = u64::try_from(world.market.supply_tiers.len()).expect("mapped count");
+    assert_eq!(summary.supply_tier_mapped, mapped);
+    assert_eq!(summary.supply_tier_counts[2], mapped);
+    assert_eq!(world.vault_available_offer_instances(&unique_sku).len(), 3);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_supply_tiers_transaction_restart_catchup_and_no_restock() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(743);
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let finite_sku = "sticker-14_stack".to_string();
+    assert!(fixture.catalog.sku(&finite_sku).is_some());
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let unique_name = sku_market_hash_name(&fixture.catalog, &unique_sku);
+    let finite_name = sku_market_hash_name(&fixture.catalog, &finite_sku);
+    let book = pb_book(vec![
+        pb_live(&stack_name, 501, 1_000),
+        pb_live(&unique_name, 501, 1_000),
+        pb_unavailable(&finite_name),
+    ]);
+    fixture
+        .world
+        .apply_pricebook(&book, &"c".repeat(64))
+        .expect("apply tier book");
+    {
+        let world = &fixture.world;
+        assert_eq!(world.vault_stock_units(&stack_sku), 80);
+        assert_eq!(world.vault_stock_units(&unique_sku), 10);
+        assert_eq!(world.vault_stock_units(&finite_sku), 1);
+    }
+    let profile = funded_profile(&mut fixture.world, "PriceBook Supply Trader");
+    let world = &mut fixture.world;
+    let initial_balance = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    let _ = checkout_stack(world, &profile, &stack_sku, 3);
+    assert_eq!(world.vault_stock_units(&stack_sku), 77);
+    let offer = world.vault_available_offer_instances(&unique_sku)[0].clone();
+    let quote = instance_quote(world, &offer, Some(&profile)).expect("unique quote");
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: Some(offer.id.clone()),
+            sku: None,
+            qty: Some(1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: Some(quote.sale_cents),
+        accept_changed: false,
+    };
+    let bought = world
+        .execute_checkout(&profile, &request, world.world_time_ms)
+        .expect("unique checkout");
+    assert_eq!(world.vault_stock_units(&unique_sku), 9);
+    let _ = checkout_stack(world, &profile, &finite_sku, 1);
+    assert_eq!(
+        world.vault_stock_units(&finite_sku),
+        0,
+        "tier-0 finite floor sells out"
+    );
+    world.world_time_ms =
+        world.world_time_ms + i64::try_from(world.rules.purchase_lock_ms).unwrap_or(0) + 1;
+    let stack_buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(2),
+        }],
+    };
+    let stack_preview = world
+        .preview_buyback(&profile, &stack_buyback)
+        .expect("stack buyback preview");
+    assert!(stack_preview.total_cents > 0);
+    world
+        .execute_buyback(&profile, &stack_buyback, world.world_time_ms)
+        .expect("stack buyback");
+    assert_eq!(world.vault_stock_units(&stack_sku), 79);
+    let unique_buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: Some(bought.purchased_instances[0].clone()),
+            sku: None,
+            qty: Some(1),
+        }],
+    };
+    let unique_preview = world
+        .preview_buyback(&profile, &unique_buyback)
+        .expect("unique buyback preview");
+    assert!(unique_preview.total_cents <= quote.sale_cents);
+    world
+        .execute_buyback(&profile, &unique_buyback, world.world_time_ms)
+        .expect("unique buyback");
+    assert_eq!(world.vault_stock_units(&unique_sku), 10);
+    let final_balance = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    assert!(
+        final_balance < initial_balance,
+        "checkout/buyback round-trip cannot create free money"
+    );
+
+    // Catch-up ticks keep the applied tiers, sparse vault state and finite
+    // tier-0 supply (campaigns/events must not restock it virtually).
+    let tick_ms = world.rules.tick_ms.max(1);
+    let summary = world.catch_up_offline(world.last_clock_real_ms + tick_ms);
+    assert!(summary.ticks >= 1, "catch-up crossed a tick");
+    assert_eq!(world.vault_stock_units(&finite_sku), 0);
+    assert_eq!(world.vault_stock_units(&stack_sku), 79);
+    assert_eq!(world.vault_stock_units(&unique_sku), 10);
+    assert_eq!(
+        world.applied_supply_tier(&finite_sku),
+        Some(SupplyTier::Finite)
+    );
+    assert!(world.vault.skus.len() < 256);
+    assert!(world.vault.stock_units.len() < 256);
+
+    let snapshot_value = world.to_snapshot_value().expect("snapshot");
+    assert!(snapshot_value["market"].get("supply_tiers").is_some());
+    let encoded = serde_json::to_vec(&snapshot_value).expect("encode snapshot");
+    assert!(encoded.len() < 8 * 1024 * 1024);
+    let mut loaded = World::from_snapshot_value(snapshot_value).expect("decode snapshot");
+    loaded
+        .hydrate_loaded_snapshot(&fixture.catalog, &fixture.content)
+        .expect("hydrate loaded snapshot");
+    assert_eq!(
+        loaded, *world,
+        "restart preserves supply tiers and sparse state"
+    );
+    assert_eq!(
+        loaded.market.supply_tiers, world.market.supply_tiers,
+        "persisted supply metadata restores tier stock"
+    );
+    assert_eq!(loaded.vault_stock_units(&unique_sku), 10);
+    assert_eq!(loaded.vault_stock_units(&finite_sku), 0);
+    let stack_after = loaded.vault_stock_units(&stack_sku);
+    let _ = checkout_stack(&mut loaded, &profile, &stack_sku, 1);
+    assert_eq!(loaded.vault_stock_units(&stack_sku), stack_after - 1);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_tier_rotation_reconciles_stack_overrides_and_unique_sold_slots() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(750);
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let unique_name = sku_market_hash_name(&fixture.catalog, &unique_sku);
+    let high_book = pb_book(vec![
+        pb_live(&stack_name, 501, 1_000),
+        pb_live(&unique_name, 501, 1_000),
+    ]);
+    let low_book = pb_book(vec![
+        pb_unavailable(&stack_name),
+        pb_unavailable(&unique_name),
+    ]);
+    fixture
+        .world
+        .apply_pricebook(&high_book, &"1".repeat(64))
+        .expect("apply high tiers");
+    let world = &mut fixture.world;
+    {
+        assert_eq!(world.vault_stock_units(&stack_sku), 80);
+        assert_eq!(world.vault_stock_units(&unique_sku), 10);
+    }
+    let profile = funded_profile(world, "Tier Rotation Trader");
+    let initial_balance = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    let _ = checkout_stack(world, &profile, &stack_sku, 3);
+    assert_eq!(world.vault_stock_units(&stack_sku), 77);
+    let offer = world.vault_available_offer_instances(&unique_sku)[0].clone();
+    let (_, slot) = parse_virtual_instance_id(&offer.id).expect("virtual id parses");
+    assert_eq!(slot, 0);
+    let quote = instance_quote(world, &offer, Some(&profile)).expect("instance quote");
+    let unique_request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: Some(offer.id.clone()),
+            sku: None,
+            qty: Some(1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: Some(quote.sale_cents),
+        accept_changed: false,
+    };
+    world
+        .execute_checkout(&profile, &unique_request, world.world_time_ms)
+        .expect("unique checkout");
+    assert_eq!(world.vault_stock_units(&stack_sku), 77);
+    assert_eq!(world.vault_stock_units(&unique_sku), 9);
+    assert!(world.vault_virtual_sold_slots(&unique_sku).contains(&0));
+
+    let balance_before_rotate = world
+        .profile(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    world
+        .apply_pricebook(&low_book, &"2".repeat(64))
+        .expect("shrink to finite tier");
+    assert_eq!(
+        world
+            .profile(&profile)
+            .expect("profile")
+            .balances
+            .vault_cents,
+        balance_before_rotate,
+        "artifact rotation must not change wallets"
+    );
+    assert_eq!(world.vault_stock_units(&stack_sku), 0);
+    assert_eq!(world.vault_stock_units(&unique_sku), 0);
+    assert_eq!(
+        world.vault_virtual_sold_slots(&unique_sku),
+        BTreeSet::from([0]),
+        "sold slot identity is preserved across rotation"
+    );
+    assert!(
+        world
+            .vault_available_offer_instances(&unique_sku)
+            .is_empty(),
+        "no virtual offers may exceed the reconciled finite stock"
+    );
+    assert_eq!(
+        sku_quote(world, &unique_sku, None)
+            .expect("unique quote")
+            .stock_units,
+        0
+    );
+    let stack_quote = sku_quote(world, &stack_sku, Some(&profile)).expect("stack quote");
+    assert_eq!(stack_quote.stock_units, 0);
+    let stale_checkout = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(stack_quote.sale_cents),
+        }],
+        expected_total_cents: None,
+        accept_changed: true,
+    };
+    let preview = world
+        .preview_checkout(&profile, &stale_checkout)
+        .expect("preview");
+    assert!(!preview.all_available);
+    assert_eq!(preview.lines[0].available, 0);
+    let err = world
+        .execute_checkout(&profile, &stale_checkout, world.world_time_ms)
+        .expect_err("stale virtual stack stock must not be sellable");
+    assert!(matches!(err, engine::WorldError::VaultOutOfStock { .. }));
+    for category in ["stickers", "rifles"] {
+        let expected_units: u64 = fixture
+            .catalog
+            .skus
+            .iter()
+            .filter(|sku| sku.category == category)
+            .map(|sku| world.vault_stock_units(&sku.id))
+            .fold(0u64, u64::saturating_add);
+        assert_eq!(
+            world.vault_category_cap_status(category).units,
+            expected_units,
+            "{category} caps count reconciled stock"
+        );
+    }
+
+    // Growing back preserves the cumulative virtual sales (sold 3 of 80 ->
+    // 77, never reissuing freed stock even after repeated shrink/grow cycles).
+    world
+        .apply_pricebook(&high_book, &"3".repeat(64))
+        .expect("grow back to abundant tier");
+    assert_eq!(
+        world.vault.skus[&stack_sku].virtual_sold_units,
+        Some(3),
+        "cumulative virtual stack sold units persist across rotation"
+    );
+    assert_eq!(world.vault_stock_units(&stack_sku), 77);
+    assert_eq!(
+        sku_quote(world, &stack_sku, Some(&profile))
+            .expect("stack quote")
+            .stock_units,
+        77
+    );
+    assert_eq!(world.vault_stock_units(&unique_sku), 9);
+    for cycle in 0..2_u64 {
+        let low_sha = format!("{:064x}", 100 + cycle * 2);
+        let high_sha = format!("{:064x}", 101 + cycle * 2);
+        world
+            .apply_pricebook(&low_book, &low_sha)
+            .expect("repeated shrink to finite tier");
+        assert_eq!(world.vault_stock_units(&stack_sku), 0);
+        assert_eq!(world.vault_stock_units(&unique_sku), 0);
+        assert_eq!(world.vault.skus[&stack_sku].virtual_sold_units, Some(3));
+        world
+            .apply_pricebook(&high_book, &high_sha)
+            .expect("repeated grow back to abundant tier");
+        assert_eq!(
+            world.vault_stock_units(&stack_sku),
+            77,
+            "repeated shrink/grow must not reissue sold stack units"
+        );
+        assert_eq!(
+            sku_quote(world, &stack_sku, Some(&profile))
+                .expect("stack quote")
+                .stock_units,
+            77
+        );
+        assert_eq!(world.vault_stock_units(&unique_sku), 9);
+        let offers = world.vault_available_offer_instances(&unique_sku);
+        assert_eq!(offers.len(), 9);
+        assert_eq!(
+            sku_quote(world, &unique_sku, None)
+                .expect("unique quote")
+                .stock_units,
+            9
+        );
+        let slots: BTreeSet<u8> = offers
+            .iter()
+            .map(|offer| {
+                parse_virtual_instance_id(&offer.id)
+                    .expect("virtual id parses")
+                    .1
+            })
+            .collect();
+        assert_eq!(slots, (1..=9).collect::<BTreeSet<u8>>());
+        assert_eq!(
+            world
+                .profile(&profile)
+                .expect("profile")
+                .balances
+                .vault_cents,
+            balance_before_rotate,
+            "rotation cycles never create wallet stock"
+        );
+    }
+    assert!(balance_before_rotate < initial_balance);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_tier_rotation_preserves_concrete_house_stock() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(751);
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let unique_name = sku_market_hash_name(&fixture.catalog, &unique_sku);
+    let high_book = pb_book(vec![
+        pb_live(&stack_name, 501, 1_000),
+        pb_live(&unique_name, 501, 1_000),
+    ]);
+    let low_book = pb_book(vec![
+        pb_unavailable(&stack_name),
+        pb_unavailable(&unique_name),
+    ]);
+    fixture
+        .world
+        .apply_pricebook(&high_book, &"4".repeat(64))
+        .expect("apply high tiers");
+    let profile = funded_profile(&mut fixture.world, "Concrete Rotation Trader");
+    let unique_meta = fixture
+        .catalog
+        .sku(&unique_sku)
+        .cloned()
+        .expect("unique meta");
+    let stack_seed = fixture
+        .catalog
+        .sku(&stack_sku)
+        .map_or(100, |meta| meta.seed_price_cents.max(1));
+    let world = &mut fixture.world;
+    let _ = world
+        .mint_stack(
+            &profile,
+            &stack_sku,
+            2,
+            stack_seed.saturating_mul(2),
+            "test_owned",
+            None,
+            None,
+        )
+        .expect("player stack");
+    let instance_id = world
+        .mint_instance(
+            &profile,
+            &unique_sku,
+            100_000,
+            unique_meta.wear.clone(),
+            unique_meta.edition.clone(),
+            1_000,
+            "test_owned",
+            None,
+            None,
+        )
+        .expect("player unique");
+    let stack_buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(2),
+        }],
+    };
+    let _ = world
+        .execute_buyback(&profile, &stack_buyback, world.world_time_ms)
+        .expect("stack buyback");
+    let unique_buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: Some(instance_id.clone()),
+            sku: None,
+            qty: Some(1),
+        }],
+    };
+    let _ = world
+        .execute_buyback(&profile, &unique_buyback, world.world_time_ms)
+        .expect("unique buyback");
+    assert_eq!(world.vault_stock_units(&stack_sku), 82);
+    assert_eq!(world.vault_concrete_house_qty(&stack_sku), 2);
+    assert_eq!(world.vault_stock_units(&unique_sku), 11);
+    assert_eq!(world.vault_concrete_house_qty(&unique_sku), 1);
+
+    world
+        .apply_pricebook(&low_book, &"5".repeat(64))
+        .expect("shrink to finite tier");
+    assert_eq!(world.vault_concrete_house_qty(&stack_sku), 2);
+    assert_eq!(world.vault_concrete_house_qty(&unique_sku), 1);
+    assert_eq!(
+        world.vault_stock_units(&stack_sku),
+        3,
+        "concrete 2 + new finite virtual baseline 1"
+    );
+    assert_eq!(
+        world.vault_stock_units(&unique_sku),
+        2,
+        "concrete 1 + new finite virtual baseline 1"
+    );
+    let stack_quote = sku_quote(world, &stack_sku, Some(&profile)).expect("stack quote");
+    assert_eq!(stack_quote.stock_units, 3);
+    let too_much = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(4),
+            expected_unit_price_cents: Some(stack_quote.sale_cents),
+        }],
+        expected_total_cents: None,
+        accept_changed: false,
+    };
+    let preview = world
+        .preview_checkout(&profile, &too_much)
+        .expect("stack preview");
+    assert_eq!(preview.lines[0].available, 3);
+    assert!(!preview.lines[0].valid);
+    let offers = world.vault_available_offer_instances(&unique_sku);
+    assert_eq!(offers.len(), 2);
+    assert!(
+        offers.iter().any(|offer| offer.id == instance_id),
+        "concrete house instance remains offerable"
+    );
+    assert_eq!(
+        sku_quote(world, &unique_sku, None)
+            .expect("unique quote")
+            .stock_units,
+        2
+    );
+    for (category, sku) in [("stickers", &stack_sku), ("rifles", &unique_sku)] {
+        let expected_units: u64 = fixture
+            .catalog
+            .skus
+            .iter()
+            .filter(|meta| meta.category == category)
+            .map(|meta| world.vault_stock_units(&meta.id))
+            .fold(0u64, u64::saturating_add);
+        let status = world.vault_category_cap_status(category);
+        assert_eq!(status.units, expected_units, "{category} caps aligned");
+        assert!(world.vault_stock_units(sku) <= status.units);
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_tier_rotation_recomputes_materialized_intake_state_open_full() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(752);
+    let stack_sku = fixture.stack_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let high_book = pb_book(vec![pb_live(&stack_name, 501, 1_000)]);
+    let low_book = pb_book(vec![pb_unavailable(&stack_name)]);
+    fixture
+        .world
+        .apply_pricebook(&high_book, &"6".repeat(64))
+        .expect("apply high tier");
+    let profile = funded_profile(&mut fixture.world, "Intake Rotation Trader");
+    let stack_seed = fixture
+        .catalog
+        .sku(&stack_sku)
+        .map_or(100, |meta| meta.seed_price_cents.max(1));
+    let world = &mut fixture.world;
+    let _ = world
+        .mint_stack(
+            &profile,
+            &stack_sku,
+            3,
+            stack_seed.saturating_mul(3),
+            "test_owned",
+            None,
+            None,
+        )
+        .expect("player stack");
+    let buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(3),
+        }],
+    };
+    let _ = world
+        .execute_buyback(&profile, &buyback, world.world_time_ms)
+        .expect("buyback 3 concrete units");
+    assert_eq!(world.vault_stock_units(&stack_sku), 83);
+    assert_eq!(world.vault_concrete_house_qty(&stack_sku), 3);
+    let _ = world.refresh_vault_intake_sku(&stack_sku, world.world_time_ms);
+    assert_eq!(
+        world
+            .vault
+            .skus
+            .get(&stack_sku)
+            .expect("materialized state")
+            .intake_state,
+        IntakeState::Open
+    );
+    let open_since = world.vault.skus[&stack_sku].state_since_ms;
+
+    // Open -> Full on shrink to finite tier 0: stock becomes concrete(3) +
+    // max(1 - sold(0), 0) = 4, which reaches the new hard cap 4.
+    world.world_time_ms = world.world_time_ms.saturating_add(1_000);
+    world
+        .apply_pricebook(&low_book, &"7".repeat(64))
+        .expect("shrink to finite tier");
+    assert_eq!(world.vault_stock_units(&stack_sku), 4);
+    let full_state = world
+        .vault
+        .skus
+        .get(&stack_sku)
+        .expect("materialized state");
+    assert_eq!(full_state.intake_state, IntakeState::Full);
+    assert_eq!(full_state.state_since_ms, world.world_time_ms);
+    assert_ne!(full_state.state_since_ms, open_since);
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Full
+    );
+    let quote = sku_quote(world, &stack_sku, Some(&profile)).expect("quote");
+    assert_eq!(quote.stock_units, 4);
+    assert_eq!(quote.intake_state, IntakeState::Full);
+    assert!(quote.buyback_cents.is_none());
+    let availability = world.vault_buyback_availability(&profile, &stack_sku);
+    assert!(!availability.available);
+    assert_eq!(availability.reason.as_deref(), Some("vault_intake_full"));
+    let _ = world
+        .mint_stack(
+            &profile,
+            &stack_sku,
+            1,
+            stack_seed,
+            "test_owned",
+            None,
+            None,
+        )
+        .expect("player stack for rejected buyback");
+    let one_back = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(1),
+        }],
+    };
+    let rejected = world
+        .preview_buyback(&profile, &one_back)
+        .expect_err("full materialized state rejects buyback preview");
+    assert!(matches!(
+        rejected,
+        engine::WorldError::VaultIntakeFull { .. }
+    ));
+
+    // Full -> Open on growth back to abundant tier: concrete(3) + virtual(80)
+    // = 83, below the new soft cap, so buyback opens again immediately.
+    world.world_time_ms = world.world_time_ms.saturating_add(1_000);
+    world
+        .apply_pricebook(&high_book, &"8".repeat(64))
+        .expect("grow back to abundant tier");
+    assert_eq!(world.vault_stock_units(&stack_sku), 83);
+    let open_state = world
+        .vault
+        .skus
+        .get(&stack_sku)
+        .expect("materialized state");
+    assert_eq!(open_state.intake_state, IntakeState::Open);
+    assert_eq!(open_state.state_since_ms, world.world_time_ms);
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Open
+    );
+    let quote = sku_quote(world, &stack_sku, Some(&profile)).expect("quote");
+    assert_eq!(quote.stock_units, 83);
+    assert_eq!(quote.intake_state, IntakeState::Open);
+    assert!(quote.buyback_cents.is_some());
+    let availability = world.vault_buyback_availability(&profile, &stack_sku);
+    assert!(availability.available, "{availability:?}");
+    let preview = world
+        .preview_buyback(&profile, &one_back)
+        .expect("reopened state accepts buyback preview");
+    assert!(preview.total_cents > 0);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn legacy_virtual_stack_sold_units_derived_once_on_hydration() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(755);
+    let stack_sku = fixture.stack_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let high_book = pb_book(vec![pb_live(&stack_name, 501, 1_000)]);
+    let low_book = pb_book(vec![pb_unavailable(&stack_name)]);
+    fixture
+        .world
+        .apply_pricebook(&high_book, &"a".repeat(64))
+        .expect("apply high tier");
+    let profile = funded_profile(&mut fixture.world, "Legacy Sold Units Trader");
+    let _ = checkout_stack(&mut fixture.world, &profile, &stack_sku, 3);
+    assert_eq!(fixture.world.vault_stock_units(&stack_sku), 77);
+    assert_eq!(
+        fixture.world.vault.skus[&stack_sku].virtual_sold_units,
+        Some(3)
+    );
+    let mut snapshot = fixture
+        .world
+        .to_snapshot_value()
+        .expect("snapshot with sold units");
+    let state_object = snapshot["vault"]["skus"][&stack_sku]
+        .as_object_mut()
+        .expect("stack vault state object");
+    assert_eq!(
+        state_object.remove("virtual_sold_units"),
+        Some(serde_json::Value::from(3))
+    );
+    let mut decoded = World::from_snapshot_value(snapshot).expect("decode legacy snapshot");
+    assert_eq!(decoded.vault.skus[&stack_sku].virtual_sold_units, None);
+    decoded
+        .hydrate_loaded_snapshot(&fixture.catalog, &fixture.content)
+        .expect("hydrate legacy snapshot");
+    assert_eq!(
+        decoded.vault.skus[&stack_sku].virtual_sold_units,
+        Some(3),
+        "legacy snapshot derives cumulative sold units once from stock/baseline"
+    );
+    let first_hydration = decoded.clone();
+    decoded
+        .hydrate_loaded_snapshot(&fixture.catalog, &fixture.content)
+        .expect("hydrate again");
+    assert_eq!(
+        decoded, first_hydration,
+        "sold-unit derivation is idempotent on repeat hydration"
+    );
+    assert_eq!(
+        decoded.to_snapshot_value().expect("reserialize")["vault"]["skus"][&stack_sku]["virtual_sold_units"],
+        3
+    );
+    decoded
+        .apply_pricebook(&low_book, &"b".repeat(64))
+        .expect("shrink hydrated legacy world");
+    assert_eq!(decoded.vault_stock_units(&stack_sku), 0);
+    decoded
+        .apply_pricebook(&high_book, &"c".repeat(64))
+        .expect("grow hydrated legacy world");
+    assert_eq!(
+        decoded.vault_stock_units(&stack_sku),
+        77,
+        "derived sold units survive shrink/grow without reissuing stock"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_unrelated_apply_preserves_guarded_limited_intake_state() {
+    // Reserve-warning Limited state.
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(756);
+    let stack_sku = fixture.stack_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let high_book = pb_book(vec![pb_live(&stack_name, 501, 1_000)]);
+    fixture
+        .world
+        .apply_pricebook(&high_book, &"1".repeat(64))
+        .expect("apply high tier");
+    let world = &mut fixture.world;
+    world.vault.house.treasury.reserve_cents = 8_000_000;
+    let _ = world.refresh_vault_intake_sku(&stack_sku, world.world_time_ms);
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Limited
+    );
+    let before_quote = sku_quote(world, &stack_sku, None).expect("limited quote");
+    assert_eq!(before_quote.intake_state, IntakeState::Limited);
+    assert!(before_quote.tier_multiplier_bps < 10_000);
+    let since = world.vault.skus[&stack_sku].state_since_ms;
+    let unrelated = pb_book(vec![pb_live(&stack_name, 501, 1_001)]);
+    world
+        .apply_pricebook(&unrelated, &"2".repeat(64))
+        .expect("apply unrelated artifact");
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Limited,
+        "reserve-warning Limited state must not be upgraded by an unrelated apply"
+    );
+    let after_quote = sku_quote(world, &stack_sku, None).expect("limited quote");
+    assert_eq!(
+        after_quote.tier_multiplier_bps,
+        before_quote.tier_multiplier_bps
+    );
+    assert_eq!(world.vault.skus[&stack_sku].state_since_ms, since);
+
+    // Category near-cap Limited state.
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(757);
+    let stack_sku = fixture.stack_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    fixture
+        .world
+        .apply_pricebook(&high_book, &"3".repeat(64))
+        .expect("apply high tier");
+    let world = &mut fixture.world;
+    let units = world.vault_category_cap_status("stickers").units;
+    assert!(units > 0);
+    let sticker_skus = u64::try_from(
+        fixture
+            .catalog
+            .skus
+            .iter()
+            .filter(|sku| sku.category == "stickers")
+            .count(),
+    )
+    .expect("sticker sku count");
+    let target = units.saturating_add((units / 100).max(1));
+    let configured =
+        (target.saturating_mul(82) + sticker_skus.saturating_sub(1)) / sticker_skus.max(1);
+    if let Some(cap) = world.rules.vault.intake.category_caps.get_mut("stickers") {
+        cap.max_units = configured.max(1);
+    }
+    let status = world.vault_category_cap_status("stickers");
+    assert!(status.near_cap && !status.at_cap, "{status:?}");
+    let _ = world.refresh_vault_intake_sku(&stack_sku, world.world_time_ms);
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Limited,
+        "near-cap category must make the state Limited"
+    );
+    let before_quote = sku_quote(world, &stack_sku, None).expect("limited quote");
+    assert_eq!(before_quote.intake_state, IntakeState::Limited);
+    assert!(before_quote.tier_multiplier_bps < 10_000);
+    let since = world.vault.skus[&stack_sku].state_since_ms;
+    let unrelated = pb_book(vec![pb_live(&stack_name, 501, 1_001)]);
+    world
+        .apply_pricebook(&unrelated, &"4".repeat(64))
+        .expect("apply unrelated artifact");
+    assert_eq!(
+        world.vault_effective_intake_state(&stack_sku),
+        IntakeState::Limited,
+        "near-cap Limited state must not be upgraded by an unrelated apply"
+    );
+    let after_quote = sku_quote(world, &stack_sku, None).expect("limited quote");
+    assert_eq!(
+        after_quote.tier_multiplier_bps,
+        before_quote.tier_multiplier_bps
+    );
+    assert_eq!(world.vault.skus[&stack_sku].state_since_ms, since);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_supply_tiers_keep_default_caps_headroom() {
+    let mut fixture = synthetic_virtual_fixture(746);
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let unique_name = sku_market_hash_name(&fixture.catalog, &unique_sku);
+    fixture
+        .world
+        .apply_pricebook(
+            &pb_book(vec![
+                pb_unavailable(&stack_name),
+                pb_unavailable(&unique_name),
+            ]),
+            &"d".repeat(64),
+        )
+        .expect("apply finite tier book");
+    let world = &fixture.world;
+    assert_eq!(world.vault_stock_units(&stack_sku), 1);
+    assert_eq!(world.vault_stock_units(&unique_sku), 1);
+    let statuses = world.vault_all_category_statuses();
+    assert!(!statuses.is_empty());
+    assert!(
+        statuses.values().all(|status| !status.at_cap),
+        "PriceBook supply tiers must keep default virtual categories below cap: {statuses:?}"
+    );
+    assert!(
+        statuses
+            .values()
+            .all(|status| status.max_units > status.units),
+        "every category keeps unit headroom"
+    );
+    for category in ["stickers", "rifles"] {
+        assert!(
+            world.vault_category_supply_headroom_units(category, 100) > 0,
+            "{category} keeps supply headroom"
+        );
+    }
+    let quote = sku_quote(world, &stack_sku, None).expect("quote");
+    assert!(quote.sale_cents > 0 && quote.stock_units == 1);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_finite_tier_rejects_boom_and_event_supply_restock() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(747);
+    let mut sticker_names = BTreeSet::new();
+    let mut sticker_skus = Vec::new();
+    for sku in &fixture.catalog.skus {
+        if sku.category == "stickers"
+            && let Some(name) = &sku.market_hash_name
+            && sticker_names.insert(name.clone())
+        {
+            sticker_skus.push(sku.id.clone());
+        }
+    }
+    assert!(!sticker_names.is_empty());
+    let entries: Vec<PriceBookEntry> = sticker_names
+        .iter()
+        .map(|name| pb_unavailable(name))
+        .collect();
+    fixture
+        .world
+        .apply_pricebook(&pb_book(entries), &"e".repeat(64))
+        .expect("apply finite stickers");
+    for sku in &sticker_skus {
+        assert_eq!(
+            fixture.world.applied_supply_tier(sku),
+            Some(SupplyTier::Finite),
+            "sticker {sku} is finite tier 0"
+        );
+        assert_eq!(fixture.world.vault_stock_units(sku), 1);
+    }
+
+    // Boom supply wave: every target is finite tier 0; finalization must not
+    // inject any supply even with stock room and relaxed category caps.
+    let world = &mut fixture.world;
+    let event = world
+        .trigger_boom_template("boom_sticker_boom", "test", world.world_time_ms)
+        .expect("sticker boom");
+    let targets = world
+        .world_events
+        .active_booms
+        .iter()
+        .find(|boom| boom.kind == "sticker_boom")
+        .map(|boom| boom.targets.clone())
+        .expect("active boom targets");
+    assert!(!targets.is_empty());
+    for sku in &targets {
+        if world.vault_supply_tier(sku).is_none() {
+            // Unmapped sticker SKUs (no market_hash_name) also simulate finite
+            // tier metadata to exercise the event guard on every target.
+            world
+                .market
+                .supply_tiers
+                .insert(sku.clone(), SupplyTier::Finite);
+        }
+        world.vault.stock_units.insert(sku.clone(), 0);
+    }
+    assert!(targets.iter().all(|sku| world.vault_finite_supply(sku)));
+    world.process_booms_tick(event.end_at_ms);
+    let record = world
+        .world_events
+        .boom_history
+        .iter()
+        .find(|record| record.kind == "sticker_boom")
+        .expect("boom history record");
+    assert_eq!(
+        record.supply_injected_qty, 0,
+        "finite tier-0 targets must not receive boom supply"
+    );
+    for sku in &targets {
+        assert_eq!(
+            world.vault_stock_units(sku),
+            0,
+            "finite tier-0 target `{sku}` must stay out of stock"
+        );
+    }
+
+    // Capsule flood event: all cases/capsules are finite tier 0; event must
+    // not restock them either.
+    let cases_skus: Vec<String> = fixture
+        .catalog
+        .skus
+        .iter()
+        .filter(|sku| sku.category == "cases_capsules")
+        .map(|sku| sku.id.clone())
+        .collect();
+    assert!(!cases_skus.is_empty());
+    for sku in &cases_skus {
+        world
+            .market
+            .supply_tiers
+            .insert(sku.clone(), SupplyTier::Finite);
+    }
+    let before: Vec<u64> = cases_skus
+        .iter()
+        .map(|sku| world.vault_stock_units(sku))
+        .collect();
+    let capsule_event = world
+        .trigger_event_template("evt_capsule_flood", "test", world.world_time_ms)
+        .expect("capsule flood");
+    assert_eq!(capsule_event.kind, "capsule_flood");
+    assert_eq!(
+        capsule_event.effects.supply_injected_qty, 0,
+        "finite tier-0 cases must not be restocked by capsule flood"
+    );
+    for (sku, before_stock) in cases_skus.iter().zip(before) {
+        assert_eq!(world.vault_stock_units(sku), before_stock);
+    }
 }
 
 #[test]

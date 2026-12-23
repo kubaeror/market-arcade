@@ -230,6 +230,7 @@ impl crate::world::World {
                     }
                 })?;
                 let takes = plan.takes;
+                let virtual_qty = plan.virtual_qty;
                 let seed_price = self
                     .catalog
                     .sku(&sku)
@@ -239,7 +240,7 @@ impl crate::world::World {
                     .map(|take| take.cost_basis_cents)
                     .fold(0i64, i64::saturating_add)
                     .saturating_add(
-                        i64::try_from(plan.virtual_qty)
+                        i64::try_from(virtual_qty)
                             .unwrap_or(i64::MAX)
                             .saturating_mul(seed_price),
                     );
@@ -248,7 +249,7 @@ impl crate::world::World {
                     .and_then(|take| self.inventory.stacks.get(&take.stack_id))
                     .map_or_else(
                         || {
-                            if plan.virtual_qty > 0 {
+                            if virtual_qty > 0 {
                                 "vault_initial".to_string()
                             } else {
                                 String::new()
@@ -278,6 +279,7 @@ impl crate::world::World {
                     stack.promo_purchase = true;
                 }
                 self.auto_file_stack(profile_id, &stack_id);
+                self.vault_record_virtual_stack_sale(&sku, virtual_qty);
                 self.vault_adjust_stock(&sku, -i64::try_from(qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &line.promo_id {
                     self.consume_vault_promo(promo_id, qty);

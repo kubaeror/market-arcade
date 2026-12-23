@@ -104,6 +104,12 @@ pub struct SkuVaultState {
     /// large-catalog virtual mode).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub virtual_sold_slots: Vec<u8>,
+    /// Cumulative virtual stackable units sold in virtual mode (sparse;
+    /// preserved across `PriceBook` tier rotations so shrunken/regrown tiers
+    /// never reissue sold stock). `None` on old snapshots is derived once
+    /// during hydration from the persisted stock override/baseline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_sold_units: Option<u64>,
 }
 
 const fn default_target_micro() -> i64 {
@@ -129,6 +135,7 @@ impl Default for SkuVaultState {
             last_promo_at_ms: None,
             price_history: Vec::new(),
             virtual_sold_slots: Vec::new(),
+            virtual_sold_units: None,
         }
     }
 }
