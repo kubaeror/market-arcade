@@ -48,6 +48,27 @@ pub struct BotMemory {
     pub cert_today: u32,
 }
 
+/// Best resting ask reference cached for one tick of bot decisions.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct BotBestAsk {
+    pub(crate) price_cents: i64,
+    pub(crate) seq: u64,
+    pub(crate) order_id: String,
+    pub(crate) owner_id: String,
+}
+
+/// Per-tick cached order-book view built once in `on_sim_bots_actions`.
+/// Never persisted; cleared before returning from the tick hook.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct BotBookCache {
+    pub(crate) open_buy_skus: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) open_sell_skus: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) open_buy_counts: BTreeMap<String, usize>,
+    pub(crate) open_sell_counts: BTreeMap<String, usize>,
+    pub(crate) best_asks: BTreeMap<String, BotBestAsk>,
+    pub(crate) recent_sell_skus: Vec<String>,
+}
+
 /// One named bot firm with finite capital and strategy parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct BotFirm {
@@ -256,6 +277,9 @@ pub struct BotsState {
     pub last_regime_news_ms: Option<i64>,
     #[serde(default)]
     pub hot_skus: Vec<String>,
+    /// Transient per-tick bot book cache (never persisted).
+    #[serde(skip, default)]
+    pub(crate) book_cache: Option<BotBookCache>,
 }
 
 const fn one() -> u64 {

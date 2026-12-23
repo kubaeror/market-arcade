@@ -48,13 +48,18 @@ values are integer cents/bps/micros.
 - Sniper unique orders are evaluated with attribute-adjusted fair value and
   cash-out caps (float, pattern tier/phase, sticker uplift capped by cost
   basis, edition-specific SKUs), promo-aware buy caps, budget/position limits,
-  purchase locks and fee-aware relist targets; archived/cashout loops stay
+  purchase locks and fee-aware relist targets; promo/cashout loops stay
   impossible because overpaying above the cash-out cap is rejected.
 - Unboxer/alchemist specialist paths open only inside EV thresholds adjusted
   by `PriceBook` supply tier/confidence (tier-0 finite supply raises the bar,
-  caps opens and demands deeper specialist discounts), charge normal non-promo
-  replacement cost for EV margin, and list outputs on the Market at fee-aware
-  targets while respecting locks/collateral.
+  caps opens and demands deeper specialist discounts; Scarce/Thin tiers add
+  additional specialist buy edge guards), require expected fee-adjusted net
+  listing proceeds above the ask, charge normal non-promo replacement cost
+  for EV margin, and list outputs on the Market at fee-aware targets over
+  prorated partial-stack basis while respecting locks/collateral.
+- Bot order-book reads share one transient per-tick cache (cleared before
+  tick return, never persisted); owned-stack/instance selections use bounded
+  inspected index windows rather than collecting/sorting full inventories.
 - Collector funds/whales add deterministic funded Wanted/Market-bid demand for
   souvenirs, collection completion, rare pattern/float crafts and booster
   containers; wanted ads charge the weekly budget and escrow from the finite

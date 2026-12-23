@@ -14,14 +14,19 @@ use super::*;
 use crate::inventory::{ItemInstance, ItemStack};
 use crate::items::containers::ContainerOpenRequest;
 use crate::market::OrderKind;
+use crate::sim::bots::{BotBestAsk, BotBookCache};
 use crate::vault::supply::SupplyTier;
 use crate::vault::unique::pattern_from_phase;
 use crate::wanted::{WantedCriteria, WantedStatus};
 
 /// Maximum cached ordering depth inspected per bot decision.
 const BOT_BOOK_SAMPLE_DEPTH: usize = 256;
-/// Maximum candidates examined per specialist/sniper decision.
+/// Maximum candidates examined per sniper decision.
 const BOT_CANDIDATE_LIMIT: usize = 10;
+/// Maximum candidates examined per specialist decision (reserves category slots).
+const BOT_SPECIALIST_CANDIDATE_LIMIT: usize = 16;
+/// Relative cap on inventory index entries inspected by bounded owned queries.
+const BOT_OWNED_INSPECT_LIMIT: usize = 64;
 /// Maximum wanted ads the collector keeps open.
 const COLLECTOR_MAX_OPEN_WANTED: usize = 5;
 /// Maximum open targeted buy orders a whale keeps.
@@ -45,6 +50,167 @@ struct VariantValue {
 }
 
 impl World {
+    /// Builds the transient per-tick bot order-book cache once.
+    pub(crate) fn bot_book_cache_init(&mut self) {
+        let mut cache = BotBookCache::default();
+        let mut recent_seen: BTreeSet<String> = BTreeSet::new();
+        for order in self
+            .market
+            .orders
+            .values()
+            .rev()
+            .take(BOT_BOOK_SAMPLE_DEPTH)
+        {
+            if order.side != OrderSide::Sell
+                || order.kind != OrderKind::Limit
+                || !order.status.is_open()
+                || order.remaining_qty == 0
+                || order.sku.is_empty()
+                || recent_seen.contains(&order.sku)
+            {
+                continue;
+            }
+            recent_seen.insert(order.sku.clone());
+            cache.recent_sell_skus.push(order.sku.clone());
+        }
+        for order in self.market.orders.values() {
+            if order.kind != OrderKind::Limit
+                || !order.status.is_open()
+                || order.remaining_qty == 0
+                || order.sku.is_empty()
+            {
+                continue;
+            }
+            let Some(price) = order.price_cents else {
+                continue;
+            };
+            if price <= 0 {
+                continue;
+            }
+            match order.side {
+                OrderSide::Buy => {
+                    cache
+                        .open_buy_skus
+                        .entry(order.owner_id.clone())
+                        .or_default()
+                        .insert(order.sku.clone());
+                    let count = cache
+                        .open_buy_counts
+                        .entry(order.owner_id.clone())
+                        .or_insert(0);
+                    *count = count.saturating_add(1);
+                }
+                OrderSide::Sell => {
+                    cache
+                        .open_sell_skus
+                        .entry(order.owner_id.clone())
+                        .or_default()
+                        .insert(order.sku.clone());
+                    let count = cache
+                        .open_sell_counts
+                        .entry(order.owner_id.clone())
+                        .or_insert(0);
+                    *count = count.saturating_add(1);
+                    let replace = cache.best_asks.get(&order.sku).is_none_or(|best| {
+                        price < best.price_cents
+                            || (price == best.price_cents
+                                && (order.seq < best.seq
+                                    || (order.seq == best.seq && order.id < best.order_id)))
+                    });
+                    if replace {
+                        cache.best_asks.insert(
+                            order.sku.clone(),
+                            BotBestAsk {
+                                price_cents: price,
+                                seq: order.seq,
+                                order_id: order.id.clone(),
+                                owner_id: order.owner_id.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        self.bots.book_cache = Some(cache);
+    }
+
+    /// Updates the transient book cache after a bot rests an order.
+    pub(crate) fn bot_book_cache_note_placed(&mut self, order_id: &str) {
+        let Some(order) = self.market.orders.get(order_id) else {
+            return;
+        };
+        if order.kind != OrderKind::Limit
+            || !order.status.is_open()
+            || order.remaining_qty == 0
+            || order.sku.is_empty()
+        {
+            return;
+        }
+        let Some(price) = order.price_cents.filter(|price| *price > 0) else {
+            return;
+        };
+        let owner_id = order.owner_id.clone();
+        let sku = order.sku.clone();
+        let side = order.side;
+        let seq = order.seq;
+        let Some(cache) = self.bots.book_cache.as_mut() else {
+            return;
+        };
+        match side {
+            OrderSide::Buy => {
+                cache
+                    .open_buy_skus
+                    .entry(owner_id.clone())
+                    .or_default()
+                    .insert(sku.clone());
+                let count = cache.open_buy_counts.entry(owner_id).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+            OrderSide::Sell => {
+                cache
+                    .open_sell_skus
+                    .entry(owner_id.clone())
+                    .or_default()
+                    .insert(sku.clone());
+                let count = cache.open_sell_counts.entry(owner_id.clone()).or_insert(0);
+                *count = count.saturating_add(1);
+                let replace = cache.best_asks.get(&sku).is_none_or(|best| {
+                    price < best.price_cents || (price == best.price_cents && seq < best.seq)
+                });
+                if replace {
+                    cache.best_asks.insert(
+                        sku,
+                        BotBestAsk {
+                            price_cents: price,
+                            seq,
+                            order_id: order_id.to_string(),
+                            owner_id,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Removes all cached open-order entries for one owner after bulk cancel.
+    pub(crate) fn bot_book_cache_clear_owner(&mut self, owner_id: &str) {
+        let Some(cache) = self.bots.book_cache.as_mut() else {
+            return;
+        };
+        cache.open_buy_skus.remove(owner_id);
+        cache.open_sell_skus.remove(owner_id);
+        cache.open_buy_counts.remove(owner_id);
+        cache.open_sell_counts.remove(owner_id);
+        cache.best_asks.retain(|_, best| best.owner_id != owner_id);
+    }
+
+    /// Invalidates a cached best ask after a marketable IOC take changed it.
+    pub(crate) fn bot_book_cache_clear_best_ask(&mut self, sku: &str) {
+        if let Some(cache) = self.bots.book_cache.as_mut() {
+            cache.best_asks.remove(sku);
+        }
+    }
+
     /// `PriceBook` confidence proxy in bps: live mapped median higher than
     /// fallback/tier-only metadata, neutral when no `PriceBook` was applied.
     #[must_use]
@@ -93,6 +259,18 @@ impl World {
         match self.bot_supply_tier(sku) {
             Some(SupplyTier::Finite) => 300,
             Some(SupplyTier::Scarce) => 150,
+            _ => 0,
+        }
+    }
+
+    /// Extra edge guard in bps for tighter `PriceBook` supply tiers on
+    /// specialist market buys (tier 0 finite also demands a deeper discount).
+    #[must_use]
+    pub(crate) fn bot_supply_tier_guard_bps(&self, sku: &str) -> i64 {
+        match self.bot_supply_tier(sku) {
+            Some(SupplyTier::Finite) => 400,
+            Some(SupplyTier::Scarce) => 250,
+            Some(SupplyTier::Thin) => 150,
             _ => 0,
         }
     }
@@ -161,6 +339,10 @@ impl World {
         total
     }
 
+    fn bot_owned_inspect_limit(limit: usize) -> usize {
+        limit.saturating_mul(8).clamp(BOT_OWNED_INSPECT_LIMIT, 256)
+    }
+
     fn bot_owned_unlocked_instances_bounded(
         &self,
         actor_id: &str,
@@ -171,9 +353,16 @@ impl World {
             return out;
         };
         let now = self.world_time_ms;
+        let max_inspect = Self::bot_owned_inspect_limit(limit);
+        let max_collect = limit.saturating_mul(4).max(limit);
+        let mut inspected = 0usize;
         if let Some(by_sku) = index.instances.get(actor_id) {
-            for ids in by_sku.values() {
+            'instances: for ids in by_sku.values() {
                 for id in ids {
+                    if inspected >= max_inspect || out.len() >= max_collect {
+                        break 'instances;
+                    }
+                    inspected += 1;
                     if let Some(instance) = self.inventory.instances.get(id)
                         && !instance.is_escrowed()
                         && !instance.is_collateral()
@@ -200,9 +389,16 @@ impl World {
             return out;
         };
         let now = self.world_time_ms;
+        let max_inspect = Self::bot_owned_inspect_limit(limit);
+        let max_collect = limit.saturating_mul(4).max(limit);
+        let mut inspected = 0usize;
         if let Some(by_sku) = index.stacks.get(actor_id) {
-            for ids in by_sku.values() {
+            'stacks: for ids in by_sku.values() {
                 for id in ids {
+                    if inspected >= max_inspect || out.len() >= max_collect {
+                        break 'stacks;
+                    }
+                    inspected += 1;
                     if let Some(stack) = self.inventory.stacks.get(id)
                         && stack.qty > 0
                         && !stack.is_collateral()
@@ -224,6 +420,13 @@ impl World {
     }
 
     fn bot_open_order_skus(&self, actor_id: &str, side: OrderSide) -> BTreeSet<String> {
+        if let Some(cache) = &self.bots.book_cache {
+            let map = match side {
+                OrderSide::Buy => &cache.open_buy_skus,
+                OrderSide::Sell => &cache.open_sell_skus,
+            };
+            return map.get(actor_id).cloned().unwrap_or_default();
+        }
         self.market
             .orders
             .values()
@@ -238,6 +441,16 @@ impl World {
     }
 
     fn bot_open_order_count(&self, actor_id: &str, side: Option<OrderSide>) -> usize {
+        if let Some(cache) = &self.bots.book_cache {
+            return match side {
+                Some(OrderSide::Buy) => cache.open_buy_counts.get(actor_id).copied().unwrap_or(0),
+                Some(OrderSide::Sell) => cache.open_sell_counts.get(actor_id).copied().unwrap_or(0),
+                None => {
+                    cache.open_buy_counts.get(actor_id).copied().unwrap_or(0)
+                        + cache.open_sell_counts.get(actor_id).copied().unwrap_or(0)
+                }
+            };
+        }
         self.market
             .orders
             .values()
@@ -250,7 +463,30 @@ impl World {
             .count()
     }
 
-    fn bot_active_book_skus(&self, side: OrderSide, limit: usize) -> Vec<String> {
+    fn bot_active_book_skus(
+        &self,
+        side: OrderSide,
+        limit: usize,
+        categories: &[&str],
+    ) -> Vec<String> {
+        let allowed = |sku: &str| {
+            categories.is_empty()
+                || self
+                    .catalog
+                    .sku(sku)
+                    .is_some_and(|meta| categories.contains(&meta.category.as_str()))
+        };
+        if side == OrderSide::Sell
+            && let Some(cache) = &self.bots.book_cache
+        {
+            return cache
+                .recent_sell_skus
+                .iter()
+                .filter(|sku| allowed(sku))
+                .take(limit)
+                .cloned()
+                .collect();
+        }
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         for order in self
@@ -268,6 +504,7 @@ impl World {
                 || order.remaining_qty == 0
                 || order.kind != OrderKind::Limit
                 || order.sku.is_empty()
+                || !allowed(&order.sku)
             {
                 continue;
             }
@@ -278,6 +515,7 @@ impl World {
         out
     }
 
+    #[allow(clippy::too_many_lines)]
     fn bot_candidate_skus(
         &self,
         firm: &BotFirm,
@@ -290,61 +528,145 @@ impl World {
         let limit = limit.max(1);
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
-        let push = |sku: &str, out: &mut Vec<String>, seen: &mut BTreeSet<String>| {
-            if out.len() >= limit || sku.is_empty() || self.catalog.sku(sku).is_none() {
+        let allowed = |sku: &str| {
+            if sku.is_empty() {
+                return false;
+            }
+            let Some(meta) = self.catalog.sku(sku) else {
+                return false;
+            };
+            categories.is_empty()
+                || (meta.stackable && categories.contains(&meta.category.as_str()))
+        };
+        let push = |sku: &str,
+                    out: &mut Vec<String>,
+                    seen: &mut BTreeSet<String>,
+                    allowed: &dyn Fn(&str) -> bool| {
+            if out.len() >= limit || !allowed(sku) {
                 return;
             }
             if seen.insert(sku.to_string()) {
                 out.push(sku.to_string());
             }
         };
-        for sku in firm.focus_skus.iter().take(4) {
-            push(sku, &mut out, &mut seen);
-        }
-        if include_book {
-            for sku in self.bot_active_book_skus(OrderSide::Sell, 4) {
-                push(&sku, &mut out, &mut seen);
+        let tick_mix = domain::rng::splitmix64(
+            self.seed ^ fnv1a_local(firm.id.as_bytes()) ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        );
+        if categories.is_empty() {
+            for sku in firm.focus_skus.iter().take(4) {
+                push(sku, &mut out, &mut seen, &allowed);
             }
-        }
-        for sku in hot.iter().take(4) {
-            push(sku, &mut out, &mut seen);
-        }
-        for sku in self.bot_owned_skus_bounded(&firm.actor_id, 4) {
-            push(&sku, &mut out, &mut seen);
-        }
-        if !categories.is_empty() {
-            let tick_mix = domain::rng::splitmix64(
-                self.seed
-                    ^ fnv1a_local(firm.id.as_bytes())
-                    ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            );
-            for category in categories {
-                if out.len() >= limit {
-                    break;
+            if include_book {
+                for sku in self.bot_active_book_skus(OrderSide::Sell, 4, categories) {
+                    push(&sku, &mut out, &mut seen, &allowed);
                 }
-                let pool = self.catalog.skus_in_category(category);
-                if pool.is_empty() {
-                    continue;
-                }
+            }
+            for sku in hot.iter().take(4) {
+                push(sku, &mut out, &mut seen, &allowed);
+            }
+            for sku in self.bot_owned_skus_bounded(&firm.actor_id, 4) {
+                push(&sku, &mut out, &mut seen, &allowed);
+            }
+            return out;
+        }
+        // Specialist mode guarantees deterministic samples from every requested
+        // category and interleaves focus/owned/book/hot specialist slots so the
+        // category sample is never starved by unrelated focus/hot SKUs.
+        let mut samples: Vec<Vec<String>> = Vec::with_capacity(categories.len());
+        for category in categories {
+            let pool = self.catalog.skus_in_category(category);
+            let mut picked = Vec::new();
+            if !pool.is_empty() {
                 let mix = domain::rng::splitmix64(tick_mix ^ fnv1a_local(category.as_bytes()));
                 let start =
                     usize::try_from(mix % u64::try_from(pool.len()).unwrap_or(1)).unwrap_or(0);
-                let take = pool.len().min(2);
-                for offset in 0..take {
-                    if out.len() >= limit {
-                        break;
-                    }
+                for offset in 0..pool.len().min(2) {
                     let index = (start + offset * 3) % pool.len();
-                    if let Some(sku) = pool.get(index) {
-                        push(sku, &mut out, &mut seen);
+                    if let Some(sku) = pool.get(index)
+                        && allowed(sku)
+                    {
+                        picked.push(sku.clone());
                     }
                 }
             }
+            samples.push(picked);
+        }
+        let focus_allowed: Vec<String> = firm
+            .focus_skus
+            .iter()
+            .filter(|sku| allowed(sku))
+            .take(4)
+            .cloned()
+            .collect();
+        for sku in &focus_allowed {
+            push(sku, &mut out, &mut seen, &allowed);
+        }
+        for picked in &samples {
+            if let Some(sku) = picked.first() {
+                push(sku, &mut out, &mut seen, &allowed);
+            }
+        }
+        for sku in self
+            .bot_owned_skus_bounded(&firm.actor_id, 8)
+            .into_iter()
+            .filter(|sku| allowed(sku))
+            .take(2)
+        {
+            push(&sku, &mut out, &mut seen, &allowed);
+        }
+        if include_book {
+            for sku in self
+                .bot_active_book_skus(OrderSide::Sell, 8, categories)
+                .into_iter()
+                .take(2)
+            {
+                push(&sku, &mut out, &mut seen, &allowed);
+            }
+        }
+        for sku in hot.iter().take(8).filter(|sku| allowed(sku)).take(2) {
+            push(sku, &mut out, &mut seen, &allowed);
+        }
+        // Fill remaining slots with second category samples, then focus/hot/owned.
+        for picked in &samples {
+            if let Some(sku) = picked.get(1) {
+                push(sku, &mut out, &mut seen, &allowed);
+            }
+        }
+        for sku in &focus_allowed {
+            push(sku, &mut out, &mut seen, &allowed);
+        }
+        for sku in hot.iter().take(8) {
+            push(sku, &mut out, &mut seen, &allowed);
+        }
+        for sku in self.bot_owned_skus_bounded(&firm.actor_id, 8) {
+            push(&sku, &mut out, &mut seen, &allowed);
         }
         out
     }
 
     fn bot_best_ask_instance(&self, sku: &str, taker_actor: &str) -> Option<(i64, ItemInstance)> {
+        if let Some(cache) = &self.bots.book_cache {
+            let best = cache.best_asks.get(sku)?;
+            if best.owner_id == taker_actor {
+                return None;
+            }
+            let order = self.market.orders.get(&best.order_id)?;
+            if order.side != OrderSide::Sell
+                || order.kind != OrderKind::Limit
+                || !order.status.is_open()
+                || order.remaining_qty == 0
+                || order.owner_id == taker_actor
+            {
+                return None;
+            }
+            let price = order.price_cents.filter(|price| *price > 0)?;
+            for id in &order.escrow.instance_ids {
+                if let Some(instance) = self.inventory.instances.get(id) {
+                    return Some((price, instance.clone()));
+                }
+            }
+            return None;
+        }
         let mut best: Option<&crate::market::Order> = None;
         for order in self.market.orders.values() {
             if order.sku != sku
@@ -432,6 +754,17 @@ impl World {
                 .saturating_add(1);
         }
         target
+    }
+
+    fn bot_prorated_basis_cents(total_basis_cents: i64, qty: u64, total_qty: u64) -> i64 {
+        if total_qty == 0 || qty == 0 {
+            return 0;
+        }
+        mul_div_sat(
+            total_basis_cents,
+            i64::try_from(qty).unwrap_or(i64::MAX),
+            i64::try_from(total_qty).unwrap_or(1),
+        )
     }
 
     /// Sniper attribute-aware unique buy scan: inspects a bounded candidate
@@ -538,16 +871,18 @@ impl World {
                     continue;
                 }
                 let fvm = self.sku_fvm_cents(&stack.sku).max(1);
-                let fee_floor =
-                    self.bot_fee_floor_cents(&firm.actor_id, stack.cost_basis_total_cents);
-                let target = mul_div_sat(fvm, 10_350, 10_000).max(fee_floor).max(1);
-                if target <= fvm
-                    && stack.cost_basis_total_cents > 0
-                    && target <= stack.cost_basis_total_cents
-                {
+                let qty = stack.qty.clamp(1, 2);
+                let prorated_basis =
+                    Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
+                let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
+                let target = self.bot_fee_aware_target(
+                    &firm.actor_id,
+                    mul_div_sat(fvm, 10_350, 10_000).max(fee_floor),
+                    prorated_basis,
+                );
+                if target <= fvm && prorated_basis > 0 && target <= prorated_basis {
                     continue;
                 }
-                let qty = stack.qty.clamp(1, 2);
                 let request = OrderRequest {
                     kind: "limit".to_string(),
                     side: "sell".to_string(),
@@ -635,11 +970,7 @@ impl World {
             let Some(container) = self.catalog.container_by_sku(&sku).cloned() else {
                 continue;
             };
-            let owned_containers = self.bot_owned_units_indexed(&firm.actor_id, &sku);
             let key_sku = container.key_sku.clone();
-            let owned_keys = key_sku
-                .as_deref()
-                .map_or(1, |key| self.bot_owned_units_indexed(&firm.actor_id, key));
             let preview = ContainerOpenRequest {
                 sku: sku.clone(),
                 qty: None,
@@ -666,8 +997,8 @@ impl World {
             if preview.ev_per_open_cents < required_ev {
                 continue;
             }
-            let need_container = owned_containers == 0;
-            let need_key = container.requires_key && owned_keys == 0;
+            let need_container = preview.container_qty == 0;
+            let need_key = container.requires_key && preview.key_qty == 0;
             if !need_container && !need_key && !preview.can_open {
                 continue;
             }
@@ -759,8 +1090,14 @@ impl World {
         now_ms: i64,
     ) -> usize {
         let categories = ["stickers", "charms", "agents", "collectibles"];
-        let candidates =
-            self.bot_candidate_skus(firm, hot, tick, &categories, true, BOT_CANDIDATE_LIMIT);
+        let candidates = self.bot_candidate_skus(
+            firm,
+            hot,
+            tick,
+            &categories,
+            true,
+            BOT_SPECIALIST_CANDIDATE_LIMIT,
+        );
         let mut bought = 0usize;
         let position_cap = if firm.capital_tier >= 3 { 6u64 } else { 4u64 };
         for sku in candidates {
@@ -789,11 +1126,17 @@ impl World {
             };
             let fair = quote.fvm_cents.max(1);
             let guard = self.bot_confidence_guard_bps(&sku);
-            let finite_guard = if self.bot_finite_supply(&sku) { 400 } else { 0 };
-            let edge_bps = (600 + guard + finite_guard).clamp(300, 2_000);
+            let tier_guard = self.bot_supply_tier_guard_bps(&sku);
+            let edge_bps = (600 + guard + tier_guard).clamp(300, 2_500);
             let max_buy = mul_div_sat(fair, (10_000 - edge_bps).max(1_000), 10_000).max(1);
             let max_buy = self.bot_promo_aware_max_buy_price(&sku, max_buy);
             if max_buy <= 0 || ask > max_buy {
+                continue;
+            }
+            let listing_target = mul_div_sat(fair, 10_300, 10_000).max(1);
+            let net_proceeds = listing_target
+                .saturating_sub(self.seller_fee_cents(&firm.actor_id, listing_target));
+            if ask >= net_proceeds {
                 continue;
             }
             let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
@@ -828,13 +1171,15 @@ impl World {
                 continue;
             }
             let fvm = self.sku_fvm_cents(&stack.sku).max(1);
-            let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, stack.cost_basis_total_cents);
+            let qty = stack.qty.clamp(1, 2);
+            let prorated_basis =
+                Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
+            let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
             let target = self.bot_fee_aware_target(
                 &firm.actor_id,
                 mul_div_sat(fvm, 10_300, 10_000).max(fee_floor),
-                stack.cost_basis_total_cents,
+                prorated_basis,
             );
-            let qty = stack.qty.clamp(1, 2);
             let request = OrderRequest {
                 kind: "limit".to_string(),
                 side: "sell".to_string(),
@@ -1345,11 +1690,13 @@ impl World {
             }
             let qty = (stack.qty - keep).clamp(1, 2);
             let fvm = self.sku_fvm_cents(&stack.sku).max(1);
-            let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, stack.cost_basis_total_cents);
+            let prorated_basis =
+                Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
+            let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
             let target = self.bot_fee_aware_target(
                 &firm.actor_id,
                 mul_div_sat(fvm, 10_400, 10_000).max(fee_floor),
-                stack.cost_basis_total_cents,
+                prorated_basis,
             );
             let request = OrderRequest {
                 kind: "limit".to_string(),

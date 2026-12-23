@@ -12,11 +12,13 @@ use std::time::Instant;
 
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
+use domain::content::config::FeeTier;
 use domain::enums::{Difficulty, Wallet};
 use engine::inventory::AppliedSticker;
 use engine::ledger::LedgerKind;
 use engine::market::requests::OrderRequest;
-use engine::market::{OrderSide, SkuMarketState};
+use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus, SkuMarketState};
+use engine::valuation::mul_div_sat;
 use engine::vault::pricing::{instance_cashout_value_cents, instance_value_cents};
 use engine::vault::{SupplyTier, sku_quote};
 use engine::wanted::WantedStatus;
@@ -854,6 +856,113 @@ fn full_production_catalog_bot_ticks_bounded_deterministic_and_restart_safe() {
         original.to_snapshot_value().expect("original"),
         "restart/hydration plus identical bot ticks must be deterministic"
     );
+
+    // Full-production specialist category sample: pick the next unboxer
+    // decision tick, place an underpriced sticker ask on the deterministic
+    // category sample SKU, and verify the sampled specialist is actually
+    // considered and bought even with production focus/hot lists populated.
+    let tick_ms = original.rules.tick_ms.max(1);
+    let next_tick = u64::try_from(original.world_time_ms / tick_ms).unwrap_or(0) + 1;
+    let unboxers: Vec<engine::sim::bots::BotFirm> = original
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active() && bot.archetype == "unboxer_alchemist")
+        .cloned()
+        .collect();
+    assert!(!unboxers.is_empty());
+    let fnv1a = |bytes: &[u8]| -> u64 {
+        let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        hash
+    };
+    let mut best: Option<(u64, u64, engine::sim::bots::BotFirm)> = None;
+    for bot in unboxers {
+        let offset = domain::rng::splitmix64(original.seed ^ fnv1a(bot.id.as_bytes())) % 20;
+        let wait = (20 - ((next_tick + offset) % 20)) % 20;
+        if best
+            .as_ref()
+            .is_none_or(|(best_wait, _, _)| wait < *best_wait)
+        {
+            best = Some((wait, next_tick + wait, bot));
+        }
+    }
+    let (wait, target_tick, target_bot) = best.expect("unboxer target");
+    let sample_pool = original.catalog.skus_in_category("stickers");
+    let tick_mix = domain::rng::splitmix64(
+        original.seed
+            ^ fnv1a(target_bot.id.as_bytes())
+            ^ target_tick.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+    );
+    let sample_mix = domain::rng::splitmix64(tick_mix ^ fnv1a(b"stickers"));
+    let sample_sku = sample_pool
+        .get(
+            usize::try_from(sample_mix % u64::try_from(sample_pool.len()).unwrap_or(1))
+                .unwrap_or(0),
+        )
+        .cloned()
+        .expect("sampled specialist sku");
+    let seller = original
+        .create_profile(
+            "ProdSpecSeller",
+            Difficulty::Standard,
+            None,
+            original.world_time_ms,
+        )
+        .expect("seller")
+        .id;
+    let keep = vec![target_bot.id.clone()];
+    isolate_other_bots(&mut original, &keep);
+    if let Some(bot) = original.bots.bots.get_mut(&target_bot.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    fund_bot(
+        &mut original,
+        &target_bot.actor_id,
+        Wallet::Market,
+        500_000_000,
+    );
+    fund_bot(
+        &mut original,
+        &target_bot.actor_id,
+        Wallet::Vault,
+        500_000_000,
+    );
+    let fair = original
+        .quote(&sample_sku, None)
+        .expect("quote")
+        .fvm_cents
+        .max(1);
+    let ask = (fair * 6 / 10).max(1);
+    original
+        .mint_stack(&seller, &sample_sku, 1, fair, "test", None, None)
+        .expect("seller stack");
+    let _ = seller_order(&mut original, &seller, &sample_sku, ask, None);
+    let before_units: u64 = original
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == target_bot.actor_id && stack.sku == sample_sku)
+        .map(|stack| stack.qty)
+        .sum();
+    original.advance_ticks(wait + 1);
+    let after_units: u64 = original
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == target_bot.actor_id && stack.sku == sample_sku)
+        .map(|stack| stack.qty)
+        .sum();
+    assert!(
+        after_units > before_units,
+        "full-production category-sampled specialist {sample_sku} must be considered/bought"
+    );
+    assert_bot_finance_invariants(&original);
 }
 
 #[test]
@@ -971,15 +1080,41 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
             );
         }
     }
+    let mut collector_ad_seen = false;
     for ad in world.wanted.ads.values().filter(|ad| {
         ad.status == WantedStatus::Open
             && (ad.poster_id == collector.actor_id || ad.poster_id == whale.actor_id)
             && ad.criteria.sku.as_deref() == Some(unique.as_str())
     }) {
+        if ad.poster_id == collector.actor_id {
+            collector_ad_seen = true;
+        }
         assert!(
             ad.price_per_unit_cents <= cap,
             "bot wanted ad above promo cap"
         );
+    }
+    assert!(
+        collector_ad_seen,
+        "collector must post targeted promo wanted demand within cap"
+    );
+    let whale_bid = world
+        .market
+        .orders
+        .values()
+        .find(|order| {
+            order.owner_id == whale.actor_id
+                && order.status.is_open()
+                && order.side == OrderSide::Buy
+                && order.sku == unique
+        })
+        .cloned();
+    assert!(
+        whale_bid.is_some(),
+        "whale must place targeted promo market bid"
+    );
+    if let Some(order) = whale_bid {
+        assert!(order.price_cents.unwrap_or(0) <= cap);
     }
     let promo_qty_after: u64 = world
         .vault
@@ -1161,9 +1296,788 @@ fn collector_lists_duplicate_specialist_excess_fee_aware() {
     assert!((1..=2).contains(&listing.qty));
     let price = listing.price_cents.expect("price");
     let net = price - world.seller_fee_cents(&collector.actor_id, price);
+    let prorated_basis = mul_div_sat(basis, i64::try_from(listing.qty).unwrap_or(1), 5);
     assert!(
-        net * 5 >= basis,
-        "duplicate listing price must respect fee-aware basis"
+        net.saturating_mul(i64::try_from(listing.qty).unwrap_or(1)) >= prorated_basis,
+        "duplicate listing price must respect prorated fee-aware basis"
+    );
+    assert!(
+        price < basis,
+        "partial stack listing must not inherit whole-stack fee basis (price {price} basis {basis})"
+    );
+    assert_bot_finance_invariants(&world);
+}
+
+#[test]
+fn container_opening_consumes_free_stacks_not_collateral() {
+    let mut world = clean_world();
+    let opener = world
+        .create_profile("ContainerOpener", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    // Builds the transient owner index so the indexed fast path is exercised.
+    world.advance_ticks(1);
+    let container = world
+        .catalog
+        .containers_by_sku
+        .values()
+        .find(|container| container.requires_key && container.key_sku.is_some())
+        .cloned()
+        .expect("keyed container");
+    let key_sku = container.key_sku.clone().expect("key sku");
+    let container_sku = container.sku.clone();
+    let col_container = world
+        .mint_stack(&opener, &container_sku, 1, 100, "test", None, None)
+        .expect("collateral container");
+    let free_container = world
+        .mint_stack(&opener, &container_sku, 1, 100, "test", None, None)
+        .expect("free container");
+    let col_key = world
+        .mint_stack(&opener, &key_sku, 1, 100, "test", None, None)
+        .expect("collateral key");
+    let free_key = world
+        .mint_stack(&opener, &key_sku, 1, 100, "test", None, None)
+        .expect("free key");
+    for id in [&col_container, &col_key] {
+        if let Some(stack) = world.inventory.stacks.get_mut(id) {
+            stack.collateral_id = Some("test_collateral".to_string());
+        }
+    }
+    assert!(col_container < free_container);
+    assert!(col_key < free_key);
+    let result = world
+        .open_containers(
+            &opener,
+            &engine::items::containers::ContainerOpenRequest {
+                sku: container_sku.clone(),
+                qty: Some(1),
+                all_possible: None,
+            },
+            world.world_time_ms,
+        )
+        .expect("open container");
+    assert_eq!(result.opened_qty, 1);
+    assert_eq!(
+        world.inventory.stacks.get(&col_container).map(|s| s.qty),
+        Some(1),
+        "collateralized container stack must stay intact"
+    );
+    assert_eq!(
+        world.inventory.stacks.get(&col_key).map(|s| s.qty),
+        Some(1),
+        "collateralized key stack must stay intact"
+    );
+    assert!(
+        !world.inventory.stacks.contains_key(&free_container),
+        "free container should be consumed"
+    );
+    assert!(
+        !world.inventory.stacks.contains_key(&free_key),
+        "free key should be consumed"
+    );
+}
+
+fn boosted_container_world(unboxer_id: &str) -> (World, String, engine::sim::bots::BotFirm) {
+    let mut world = clean_world();
+    world.ensure_bots_initialized(T0);
+    let unboxer = find_bot(&world, "unboxer_alchemist");
+    let keep = vec![unboxer.id.clone()];
+    isolate_other_bots(&mut world, &keep);
+    world.bots.initialized_tick = Some(u64::MAX);
+    if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    fund_bot(&mut world, &unboxer.actor_id, Wallet::Vault, 500_000_000);
+    fund_bot(&mut world, &unboxer.actor_id, Wallet::Market, 500_000_000);
+    // Clear seeded unboxer stacks so collateral ownership is explicit.
+    let ids: Vec<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == unboxer.actor_id)
+        .map(|stack| stack.id.clone())
+        .collect();
+    for id in ids {
+        world.inventory.stacks.remove(&id);
+    }
+    let _ = unboxer_id;
+    (world, String::new(), unboxer)
+}
+
+#[test]
+fn unboxer_deep_path_ignores_collateral_only_container() {
+    let (mut world, _, unboxer) = boosted_container_world("");
+    let container = world
+        .catalog
+        .containers_by_sku
+        .values()
+        .find(|container| container.requires_key && container.key_sku.is_some())
+        .cloned()
+        .expect("keyed container");
+    let key_sku = container.key_sku.clone().expect("key");
+    let sku = container.sku.clone();
+    let target = container.drop_table[0].target_sku.clone();
+    {
+        let state = world
+            .market
+            .skus
+            .entry(target.clone())
+            .or_insert_with(|| SkuMarketState::seeded(100_000));
+        state.seed_price_cents = 100_000;
+        state.reference_price_cents = 100_000;
+        state.reference_anchor_cents = 100_000;
+        state.fvm_cents = 100_000;
+    }
+    let col_container = world
+        .mint_stack(&unboxer.actor_id, &sku, 1, 100, "test", None, None)
+        .expect("collateral container");
+    if let Some(stack) = world.inventory.stacks.get_mut(&col_container) {
+        stack.collateral_id = Some("loan".to_string());
+    }
+    // Free key exists so only the container holding is collateralized.
+    let free_key = world
+        .mint_stack(&unboxer.actor_id, &key_sku, 1, 100, "test", None, None)
+        .expect("free key");
+    if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+        bot.focus_skus = vec![sku.clone()];
+    }
+    let before = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == unboxer.actor_id && stack.source == "container")
+        .count()
+        + world
+            .inventory
+            .instances
+            .values()
+            .filter(|inst| inst.owner_id == unboxer.actor_id && inst.source == "container")
+            .count();
+    let mut opened = false;
+    for _ in 0..30 {
+        world.advance_ticks(1);
+        let after = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == unboxer.actor_id && stack.source == "container")
+            .count()
+            + world
+                .inventory
+                .instances
+                .values()
+                .filter(|inst| inst.owner_id == unboxer.actor_id && inst.source == "container")
+                .count();
+        if after > before {
+            opened = true;
+            break;
+        }
+    }
+    assert!(
+        opened,
+        "unboxer must buy/open despite collateral-only container"
+    );
+    assert_eq!(
+        world.inventory.stacks.get(&col_container).map(|s| s.qty),
+        Some(1),
+        "collateral container remains intact"
+    );
+    assert!(
+        !world.inventory.stacks.contains_key(&free_key),
+        "free key consumed"
+    );
+    assert_bot_finance_invariants(&world);
+}
+
+#[test]
+fn unboxer_deep_path_ignores_collateral_only_key() {
+    let (mut world, _, unboxer) = boosted_container_world("");
+    let container = world
+        .catalog
+        .containers_by_sku
+        .values()
+        .find(|container| container.requires_key && container.key_sku.is_some())
+        .cloned()
+        .expect("keyed container");
+    let key_sku = container.key_sku.clone().expect("key");
+    let sku = container.sku.clone();
+    let target = container.drop_table[0].target_sku.clone();
+    {
+        let state = world
+            .market
+            .skus
+            .entry(target.clone())
+            .or_insert_with(|| SkuMarketState::seeded(100_000));
+        state.seed_price_cents = 100_000;
+        state.reference_price_cents = 100_000;
+        state.reference_anchor_cents = 100_000;
+        state.fvm_cents = 100_000;
+    }
+    let free_container = world
+        .mint_stack(&unboxer.actor_id, &sku, 1, 100, "test", None, None)
+        .expect("free container");
+    let col_key = world
+        .mint_stack(&unboxer.actor_id, &key_sku, 1, 100, "test", None, None)
+        .expect("collateral key");
+    if let Some(stack) = world.inventory.stacks.get_mut(&col_key) {
+        stack.collateral_id = Some("loan".to_string());
+    }
+    if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+        bot.focus_skus = vec![sku.clone()];
+    }
+    let before = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == unboxer.actor_id && stack.source == "container")
+        .count()
+        + world
+            .inventory
+            .instances
+            .values()
+            .filter(|inst| inst.owner_id == unboxer.actor_id && inst.source == "container")
+            .count();
+    let mut opened = false;
+    for _ in 0..30 {
+        world.advance_ticks(1);
+        let after = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == unboxer.actor_id && stack.source == "container")
+            .count()
+            + world
+                .inventory
+                .instances
+                .values()
+                .filter(|inst| inst.owner_id == unboxer.actor_id && inst.source == "container")
+                .count();
+        if after > before {
+            opened = true;
+            break;
+        }
+    }
+    assert!(
+        opened,
+        "unboxer must buy key and open despite collateral-only key"
+    );
+    assert_eq!(
+        world.inventory.stacks.get(&col_key).map(|s| s.qty),
+        Some(1),
+        "collateral key remains intact"
+    );
+    assert!(
+        !world.inventory.stacks.contains_key(&free_container),
+        "free container consumed"
+    );
+    assert_bot_finance_invariants(&world);
+}
+
+#[test]
+fn specialist_buy_respects_seller_fee_and_scarce_guards() {
+    let mut world = clean_world();
+    let seller = world
+        .create_profile("FeeSeller", Difficulty::Standard, None, T0)
+        .expect("seller")
+        .id;
+    world.ensure_bots_initialized(T0);
+    let unboxer = find_bot(&world, "unboxer_alchemist");
+    isolate_other_bots(&mut world, std::slice::from_ref(&unboxer.id));
+    world.bots.initialized_tick = Some(u64::MAX);
+    if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    fund_bot(&mut world, &unboxer.actor_id, Wallet::Market, 500_000_000);
+    let sku = world
+        .catalog
+        .skus_in_category("stickers")
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(sku)
+                .is_some_and(|meta| meta.stackable && meta.seed_price_cents >= 200)
+        })
+        .cloned()
+        .expect("sticker");
+    let meta = world.catalog.sku(&sku).cloned().expect("meta");
+    world.rules.seller_fee_tiers.insert(
+        "standard".to_string(),
+        vec![FeeTier {
+            below_gross_cents: None,
+            rate_bps: 2_000,
+        }],
+    );
+    world
+        .mint_stack(&seller, &sku, 1, meta.seed_price_cents, "test", None, None)
+        .expect("seller stack");
+    // 88% of FVM passes the edge cap (92.5%) but is above fee-adjusted net
+    // proceeds at a 20% seller fee, so it must be rejected.
+    let fee_blocked = (meta.seed_price_cents * 88 / 100).max(1);
+    let order = seller_order(&mut world, &seller, &sku, fee_blocked, None);
+    if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+        bot.focus_skus = vec![sku.clone()];
+    }
+    for _ in 0..26 {
+        world.advance_ticks(1);
+    }
+    assert!(
+        !world
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku),
+        "high seller fee must make the ask unprofitable"
+    );
+    world
+        .cancel_order(&seller, &order, world.world_time_ms)
+        .expect("cancel fee-blocked ask");
+    let accepted = (meta.seed_price_cents * 75 / 100).max(1);
+    let _ = seller_order(&mut world, &seller, &sku, accepted, None);
+    let mut bought = false;
+    for _ in 0..26 {
+        world.advance_ticks(1);
+        if world
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku)
+        {
+            bought = true;
+            break;
+        }
+    }
+    assert!(bought, "deep-discount ask clears fee-aware net proceeds");
+
+    // Scarce supply tier requires an extra tier guard.
+    let mut tiered = clean_world();
+    let seller2 = tiered
+        .create_profile("ScarceSeller", Difficulty::Standard, None, T0)
+        .expect("seller")
+        .id;
+    tiered.ensure_bots_initialized(T0);
+    let unboxer2 = find_bot(&tiered, "unboxer_alchemist");
+    isolate_other_bots(&mut tiered, std::slice::from_ref(&unboxer2.id));
+    tiered.bots.initialized_tick = Some(u64::MAX);
+    if let Some(bot) = tiered.bots.bots.get_mut(&unboxer2.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    fund_bot(&mut tiered, &unboxer2.actor_id, Wallet::Market, 500_000_000);
+    let sku2 = tiered
+        .catalog
+        .skus_in_category("stickers")
+        .iter()
+        .find(|sku| {
+            tiered
+                .catalog
+                .sku(sku)
+                .is_some_and(|meta| meta.stackable && meta.seed_price_cents >= 200)
+        })
+        .cloned()
+        .expect("sticker");
+    let meta2 = tiered.catalog.sku(&sku2).cloned().expect("meta");
+    tiered
+        .market
+        .supply_tiers
+        .insert(sku2.clone(), SupplyTier::Scarce);
+    tiered
+        .mint_stack(
+            &seller2,
+            &sku2,
+            1,
+            meta2.seed_price_cents,
+            "test",
+            None,
+            None,
+        )
+        .expect("seller stack");
+    let scarce_ask = (meta2.seed_price_cents * 91 / 100).max(1);
+    let _ = seller_order(&mut tiered, &seller2, &sku2, scarce_ask, None);
+    if let Some(bot) = tiered.bots.bots.get_mut(&unboxer2.id) {
+        bot.focus_skus = vec![sku2.clone()];
+    }
+    for _ in 0..26 {
+        tiered.advance_ticks(1);
+    }
+    assert!(
+        !tiered
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == unboxer2.actor_id && stack.sku == sku2),
+        "Scarce tier must require a deeper specialist discount"
+    );
+    assert_bot_finance_invariants(&tiered);
+}
+
+#[test]
+fn new_deep_paths_respect_promo_caps_for_sniper_and_specialist() {
+    let mut world = clean_world();
+    let seller = world
+        .create_profile("PromoSeller", Difficulty::Standard, None, T0)
+        .expect("seller")
+        .id;
+    world.ensure_bots_initialized(T0);
+    let sniper = find_bot(&world, "sniper");
+    isolate_other_bots(&mut world, std::slice::from_ref(&sniper.id));
+    world.bots.initialized_tick = Some(u64::MAX);
+    if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    fund_bot(&mut world, &sniper.actor_id, Wallet::Market, 500_000_000);
+    let unique = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(_, meta)| !meta.stackable && meta.seed_price_cents >= 500)
+        .map(|(sku, _)| sku.clone())
+        .expect("unique");
+    let meta = world.catalog.sku(&unique).cloned().expect("meta");
+    let instance = world
+        .mint_instance(
+            &seller,
+            &unique,
+            meta.min_float_micro.unwrap_or(0),
+            meta.wear.clone(),
+            meta.edition.clone(),
+            100,
+            "test",
+            None,
+            None,
+        )
+        .expect("instance");
+    let _promo = world
+        .create_vault_promo(
+            &unique,
+            "scheduled",
+            5_000,
+            50,
+            world.world_time_ms,
+            world.world_time_ms + 2 * DAY,
+        )
+        .expect("promo");
+    let fair = instance_value_cents(
+        &world,
+        world.inventory.instances.get(&instance).expect("instance"),
+    );
+    let cap = world.promo_aware_max_buy_price(&unique, fair);
+    let over_cap_ask = (cap.saturating_add(fair) / 2).max(cap + 1);
+    let order = seller_order(
+        &mut world,
+        &seller,
+        &unique,
+        over_cap_ask,
+        Some(vec![instance.clone()]),
+    );
+    if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
+        bot.focus_skus = vec![unique.clone()];
+    }
+    for _ in 0..12 {
+        world.advance_ticks(1);
+    }
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .get(&instance)
+            .map(|inst| inst.owner_id.clone()),
+        Some(seller.clone()),
+        "sniper must not buy above promo-aware cap"
+    );
+    world
+        .cancel_order(&seller, &order, world.world_time_ms)
+        .expect("cancel over-cap ask");
+
+    // Specialist path: promo-capped sticker ask above cap is rejected.
+    let mut spec_world = clean_world();
+    let sticker_seller = spec_world
+        .create_profile("SpecSeller", Difficulty::Standard, None, T0)
+        .expect("seller")
+        .id;
+    spec_world.ensure_bots_initialized(T0);
+    let unboxer = find_bot(&spec_world, "unboxer_alchemist");
+    isolate_other_bots(&mut spec_world, std::slice::from_ref(&unboxer.id));
+    spec_world.bots.initialized_tick = Some(u64::MAX);
+    if let Some(bot) = spec_world.bots.bots.get_mut(&unboxer.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    fund_bot(
+        &mut spec_world,
+        &unboxer.actor_id,
+        Wallet::Market,
+        500_000_000,
+    );
+    let sticker = spec_world
+        .catalog
+        .skus_in_category("stickers")
+        .iter()
+        .find(|sku| {
+            spec_world
+                .catalog
+                .sku(sku)
+                .is_some_and(|meta| meta.stackable && meta.seed_price_cents >= 200)
+        })
+        .cloned()
+        .expect("sticker");
+    let sticker_meta = spec_world.catalog.sku(&sticker).cloned().expect("meta");
+    let _promo = spec_world
+        .create_vault_promo(
+            &sticker,
+            "scheduled",
+            5_000,
+            50,
+            spec_world.world_time_ms,
+            spec_world.world_time_ms + 2 * DAY,
+        )
+        .expect("promo");
+    spec_world
+        .mint_stack(
+            &sticker_seller,
+            &sticker,
+            1,
+            sticker_meta.seed_price_cents,
+            "test",
+            None,
+            None,
+        )
+        .expect("seller stack");
+    let spec_ask = (sticker_meta.seed_price_cents * 8 / 10).max(1);
+    let _ = seller_order(&mut spec_world, &sticker_seller, &sticker, spec_ask, None);
+    if let Some(bot) = spec_world.bots.bots.get_mut(&unboxer.id) {
+        bot.focus_skus = vec![sticker.clone()];
+    }
+    for _ in 0..26 {
+        spec_world.advance_ticks(1);
+    }
+    assert!(
+        !spec_world
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sticker),
+        "specialist must not buy sticker above promo-aware cap"
+    );
+    assert_bot_finance_invariants(&spec_world);
+}
+
+#[test]
+fn bots_bounded_with_long_inventory_and_order_book() {
+    let mut world = clean_world();
+    let _profile = world
+        .create_profile("LongBook", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    world.ensure_bots_initialized(T0);
+    let collector = find_bot(&world, "collector_fund");
+    let unboxer = find_bot(&world, "unboxer_alchemist");
+    let keep = vec![collector.id.clone(), unboxer.id.clone()];
+    isolate_other_bots(&mut world, &keep);
+    world.bots.initialized_tick = Some(u64::MAX);
+    for bot_id in [&collector.id, &unboxer.id] {
+        if let Some(bot) = world.bots.bots.get_mut(bot_id) {
+            bot.weekly_budget_cents = 500_000_000;
+            bot.weekly_spent_cents = 0;
+        }
+    }
+    fund_bot(&mut world, &collector.actor_id, Wallet::Vault, 500_000_000);
+    fund_bot(&mut world, &collector.actor_id, Wallet::Market, 500_000_000);
+    fund_bot(&mut world, &unboxer.actor_id, Wallet::Vault, 500_000_000);
+    fund_bot(&mut world, &unboxer.actor_id, Wallet::Market, 500_000_000);
+    let sticker_pool: Vec<String> = world
+        .catalog
+        .skus_in_category("stickers")
+        .iter()
+        .take(40)
+        .cloned()
+        .collect();
+    assert!(!sticker_pool.is_empty());
+    for index in 0..1_500usize {
+        let sku = &sticker_pool[index % sticker_pool.len()];
+        let meta = world.catalog.sku(sku).cloned().expect("meta");
+        world
+            .mint_stack(
+                &collector.actor_id,
+                sku,
+                1,
+                meta.seed_price_cents.max(1),
+                "bot_initial",
+                None,
+                None,
+            )
+            .expect("inventory stack");
+    }
+    let dummy_sku = sticker_pool[0].clone();
+    let base_seq = world.market.next_seq;
+    for index in 0..2_000u64 {
+        let id = format!("ord_long_{index:06}");
+        world.market.orders.insert(
+            id.clone(),
+            Order {
+                id,
+                owner_id: format!("long_book_owner_{}", index % 8),
+                sku: dummy_sku.clone(),
+                side: OrderSide::Sell,
+                kind: OrderKind::Limit,
+                price_cents: Some(9_999_999),
+                qty: 1,
+                remaining_qty: 1,
+                filled_qty: 0,
+                filled_notional_cents: 0,
+                status: OrderStatus::Open,
+                created_at_ms: world.world_time_ms,
+                updated_at_ms: world.world_time_ms,
+                seq: base_seq.saturating_add(index),
+                ladder_id: None,
+                iceberg_id: None,
+                escrow: OrderEscrow::default(),
+                budget_charged_cents: 0,
+                budget_week: 0,
+            },
+        );
+    }
+    world.market.next_seq = base_seq.saturating_add(2_000);
+    let start = Instant::now();
+    world.advance_ticks(72);
+    let elapsed = start.elapsed();
+    println!("long inventory/order-book 72 ticks: {elapsed:?}");
+    let limit_ms = if cfg!(debug_assertions) {
+        20_000
+    } else {
+        3_000
+    };
+    assert!(
+        elapsed.as_millis() < limit_ms,
+        "long inventory/order-book bot ticks too slow: {elapsed:?}"
+    );
+    // Collector bounded duplicate listings and wanted ads remain capped.
+    let collector_ads = world
+        .wanted
+        .ads
+        .values()
+        .filter(|ad| ad.poster_id == collector.actor_id && ad.status == WantedStatus::Open)
+        .count();
+    assert!(collector_ads <= 5, "got {collector_ads} collector ads");
+    let collector_sells = world
+        .market
+        .orders
+        .values()
+        .filter(|order| {
+            order.owner_id == collector.actor_id
+                && order.side == OrderSide::Sell
+                && order.status.is_open()
+        })
+        .count();
+    assert!(
+        collector_sells <= 24,
+        "duplicate disposal must stay bounded, got {collector_sells}"
+    );
+    for bot in world.bots.bots.values().filter(|bot| bot.is_active()) {
+        let open_orders = world
+            .market
+            .orders
+            .values()
+            .filter(|order| order.owner_id == bot.actor_id && order.status.is_open())
+            .count();
+        assert!(
+            open_orders <= 40,
+            "{} accumulated unbounded open orders: {open_orders}",
+            bot.id
+        );
+    }
+    assert_bot_finance_invariants(&world);
+}
+
+#[test]
+fn sniper_stack_relist_uses_prorated_basis_for_partial_quantity() {
+    let mut world = clean_world();
+    world.ensure_bots_initialized(T0);
+    let sniper = find_bot(&world, "sniper");
+    isolate_other_bots(&mut world, std::slice::from_ref(&sniper.id));
+    world.bots.initialized_tick = Some(u64::MAX);
+    let owned_ids: Vec<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == sniper.actor_id)
+        .map(|stack| stack.id.clone())
+        .collect();
+    for id in owned_ids {
+        world.inventory.stacks.remove(&id);
+    }
+    let owned_instances: Vec<String> = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == sniper.actor_id)
+        .map(|instance| instance.id.clone())
+        .collect();
+    for id in owned_instances {
+        world.inventory.instances.remove(&id);
+    }
+    if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_spent_cents = 0;
+        bot.focus_skus = vec![];
+    }
+    let sku = world
+        .catalog
+        .skus_in_category("stickers")
+        .first()
+        .cloned()
+        .expect("sticker");
+    let meta = world.catalog.sku(&sku).cloned().expect("meta");
+    let basis = meta.seed_price_cents.saturating_mul(5).max(1);
+    world
+        .mint_stack(
+            &sniper.actor_id,
+            &sku,
+            5,
+            basis,
+            "test_duplicate",
+            None,
+            None,
+        )
+        .expect("sniper stack");
+    let mut listing = None;
+    for _ in 0..12 {
+        world.advance_ticks(1);
+        listing = world
+            .market
+            .orders
+            .values()
+            .find(|order| {
+                order.owner_id == sniper.actor_id
+                    && order.sku == sku
+                    && order.side == OrderSide::Sell
+                    && order.status != OrderStatus::Cancelled
+            })
+            .cloned();
+        if listing.is_some() {
+            break;
+        }
+    }
+    let listing = listing.expect("sniper stack relist");
+    assert!((1..=2).contains(&listing.qty));
+    let price = listing.price_cents.expect("price");
+    let net = price - world.seller_fee_cents(&sniper.actor_id, price);
+    let prorated = mul_div_sat(basis, i64::try_from(listing.qty).unwrap_or(1), 5);
+    assert!(
+        net.saturating_mul(i64::try_from(listing.qty).unwrap_or(1)) >= prorated,
+        "sniper partial relist must cover prorated basis"
+    );
+    assert!(
+        price < basis,
+        "sniper partial relist must not inherit whole-stack basis"
     );
     assert_bot_finance_invariants(&world);
 }

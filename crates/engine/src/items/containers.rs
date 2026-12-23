@@ -106,9 +106,15 @@ fn consume_stack_units(
         .as_ref()
         .and_then(|index| index.stacks.get(owner))
     {
-        by_sku
-            .get(sku)
-            .map_or_else(Vec::new, |ids| ids.iter().cloned().collect())
+        let mut ids: Vec<String> = by_sku.get(sku).map_or_else(Vec::new, |ids| {
+            ids.iter()
+                .filter_map(|id| world.inventory.stacks.get(id))
+                .filter(|stack| stack.qty > 0 && !stack.is_collateral())
+                .map(|stack| stack.id.clone())
+                .collect()
+        });
+        ids.sort();
+        ids
     } else {
         let mut ids: Vec<String> = world
             .inventory
@@ -143,6 +149,9 @@ fn consume_stack_units(
         let Some(stack) = world.inventory.stacks.get(&id) else {
             continue;
         };
+        if stack.qty == 0 || stack.is_collateral() {
+            continue;
+        }
         let take = left.min(stack.qty);
         let basis = if take == stack.qty {
             stack.cost_basis_total_cents
