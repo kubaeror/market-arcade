@@ -326,8 +326,11 @@ derived catalog/seeds and legacy market anchors/content definitions.
   states, caps accounting and quotes (fallback rows keep the existing
   seed-derived stock ranges; tier 0 is finite floor supply with no campaign/event
   restock; curated worlds do not use virtual stock). Re-applying a rotated
-  artifact rebuilds both maps, resetting removed rows to deterministic
-  fallback. Applied metadata (`World::applied_pricebook`, including
+  artifact rebuilds both maps, reconciling touched virtual stock overrides,
+  unique sold slots and concrete house stock against the new baseline, and
+  resynchronizes materialized targets/intake states deterministically (no
+  stale `Open`/`Full` guard state). Applied metadata
+  (`World::applied_pricebook`, including
   `supply_tier_format`/`supply_tier_mapped`/`supply_tier_counts`), live
   references (`MarketState::pricebook_references`) and tier metadata
   (`MarketState::supply_tiers`) persist with serde defaults/skip so snapshots

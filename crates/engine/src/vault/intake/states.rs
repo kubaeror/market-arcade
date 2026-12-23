@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::{CategoryCapStatus, DAY_MS, IntakeState, IntakeTransition};
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
-use crate::vault::virtual_stock::target_units_micro_for_supply_tier;
+use crate::vault::virtual_stock::{intake_state_for_target, target_units_micro_for_supply_tier};
 
 impl crate::world::World {
     /// Recomputes the smoothed target stock from base target × demand score.
@@ -121,6 +121,27 @@ impl crate::world::World {
                 reason: "vault_overflow".to_string(),
                 related_id: Some(format!("{}->{}", old.as_str(), new_state.as_str())),
             });
+        }
+    }
+
+    /// Recomputes one materialized virtual SKU's target from the newly applied
+    /// artifact base target and demand, then synchronizes its intake state
+    /// from the new target and effective stock using normal transition
+    /// semantics (updating `state_since_ms` and emitting transition MIB
+    /// signals when the state changes).
+    pub(crate) fn sync_materialized_virtual_state(&mut self, sku: &str, base_target_micro: i64) {
+        let (demand, old_state) = match self.vault.skus.get(sku) {
+            Some(state) => (state.demand_bps.clamp(2_000, 30_000), state.intake_state),
+            None => return,
+        };
+        let target = mul_div_sat(base_target_micro, demand, 10_000).max(1_000_000);
+        let stock = self.vault_stock_units(sku);
+        let next_state = intake_state_for_target(&self.rules.vault, target, stock);
+        if let Some(state) = self.vault.skus.get_mut(sku) {
+            state.target_units_micro = target;
+        }
+        if old_state != next_state {
+            self.apply_intake_transition(sku, next_state, self.world_time_ms);
         }
     }
 

@@ -113,7 +113,11 @@ pub(crate) fn target_units_micro_for_supply_tier(tier: SupplyTier, stackable: bo
         .saturating_mul(1_000_000)
 }
 
-fn intake_state_for_target(rules: &VaultConfig, target_micro: i64, stock: u64) -> IntakeState {
+pub(crate) fn intake_state_for_target(
+    rules: &VaultConfig,
+    target_micro: i64,
+    stock: u64,
+) -> IntakeState {
     let k_soft = i64::try_from(rules.intake.k_soft_bps).unwrap_or(13_000);
     let k_hard = i64::try_from(rules.intake.k_hard_bps).unwrap_or(20_000);
     let soft = u64::try_from(
@@ -316,27 +320,103 @@ impl World {
         }
     }
 
-    /// Resynchronizes materialized per-SKU virtual targets after a changed
-    /// `PriceBook` supply-tier map is installed. Existing demand, intake,
-    /// history, sold slots and stock overrides are preserved.
-    pub(crate) fn sync_virtual_vault_targets_after_pricebook_apply(&mut self) {
+    /// Reconciles touched virtual SKUs and materialized intake state after a
+    /// changed `PriceBook` supply-tier map is installed.
+    ///
+    /// Policy for SKUs whose effective baseline changed:
+    /// - concrete house-owned stock (buybacks / event supply) is preserved;
+    /// - unique virtual sold slot IDs are preserved (previously sold offers are
+    ///   never re-issued), and virtual remaining supply becomes
+    ///   `max(new_baseline - sold_slot_count, 0)`;
+    /// - stackable virtual sold units are derived from the old baseline and
+    ///   old virtual remaining (`old_baseline - max(old_stock - concrete, 0)`,
+    ///   capped at `old_baseline`), and new virtual remaining becomes
+    ///   `max(new_baseline - sold_units, 0)`;
+    /// - the persisted stock override is `concrete + virtual_remaining` (and
+    ///   is dropped when it equals the new baseline).
+    ///
+    /// Every materialized `SkuVaultState` then gets its target recomputed for
+    /// the new tier/fallback and its `intake_state` synchronized from the new
+    /// target/stock using the normal transition helper (`state_since_ms` and
+    /// MIB transition signals preserved). Existing demand, history and price
+    /// observations are kept.
+    pub(crate) fn reconcile_virtual_supply_after_pricebook_apply(
+        &mut self,
+        old_supply_tiers: &BTreeMap<String, SupplyTier>,
+    ) {
         if !self.vault_virtual_stock_enabled() {
             return;
         }
-        let catalog = &self.catalog;
-        let rules = &self.rules;
-        let supply_tiers = &self.market.supply_tiers;
-        for (sku, state) in &mut self.vault.skus {
-            let Some(meta) = catalog.sku(sku) else {
-                continue;
-            };
-            let base_micro = supply_tiers.get(sku).copied().map_or_else(
-                || target_units_micro_for_tier(&rules.vault, &meta.liquidity_tier),
-                |tier| target_units_micro_for_supply_tier(tier, meta.stackable),
-            );
-            let demand = state.demand_bps.clamp(2_000, 30_000);
-            state.target_units_micro =
-                crate::valuation::mul_div_sat(base_micro, demand, 10_000).max(1_000_000);
+        let concrete = self.vault_concrete_house_stock();
+        let mut touched: BTreeSet<String> = self.vault.stock_units.keys().cloned().collect();
+        touched.extend(self.vault.skus.keys().cloned());
+        let seed = self.seed;
+        let mut plans: Vec<(String, Option<Option<u64>>, i64)> = Vec::with_capacity(touched.len());
+        {
+            let catalog = &self.catalog;
+            let rules = &self.rules;
+            let new_supply_tiers = &self.market.supply_tiers;
+            for sku in &touched {
+                let Some(meta) = catalog.sku(sku) else {
+                    continue;
+                };
+                let old_baseline = virtual_base_stock_with_tier(
+                    seed,
+                    &rules.vault,
+                    sku,
+                    meta.stackable,
+                    old_supply_tiers.get(sku).copied(),
+                );
+                let new_baseline = virtual_base_stock_with_tier(
+                    seed,
+                    &rules.vault,
+                    sku,
+                    meta.stackable,
+                    new_supply_tiers.get(sku).copied(),
+                );
+                let base_target_micro = new_supply_tiers.get(sku).copied().map_or_else(
+                    || target_units_micro_for_tier(&rules.vault, &meta.liquidity_tier),
+                    |tier| target_units_micro_for_supply_tier(tier, meta.stackable),
+                );
+                let concrete_qty = concrete.get(sku).copied().unwrap_or(0);
+                let stock_override = (old_baseline != new_baseline).then(|| {
+                    let old_stock = self
+                        .vault
+                        .stock_units
+                        .get(sku)
+                        .copied()
+                        .unwrap_or(old_baseline);
+                    let virtual_remaining = if meta.stackable {
+                        let old_virtual_remaining = old_stock.saturating_sub(concrete_qty);
+                        let sold_units = old_baseline.saturating_sub(old_virtual_remaining);
+                        new_baseline.saturating_sub(sold_units)
+                    } else {
+                        let sold_slots = self.vault.skus.get(sku).map_or(0_u64, |state| {
+                            u64::try_from(state.virtual_sold_slots.len()).unwrap_or(u64::MAX)
+                        });
+                        new_baseline.saturating_sub(sold_slots)
+                    };
+                    let new_stock = concrete_qty.saturating_add(virtual_remaining);
+                    if new_stock == new_baseline {
+                        None
+                    } else {
+                        Some(new_stock)
+                    }
+                });
+                plans.push((sku.clone(), stock_override, base_target_micro));
+            }
+        }
+        for (sku, stock_override, base_target_micro) in plans {
+            if let Some(value) = stock_override {
+                if let Some(stock) = value {
+                    self.vault.stock_units.insert(sku.clone(), stock);
+                } else {
+                    self.vault.stock_units.remove(&sku);
+                }
+            }
+            if self.vault.skus.contains_key(&sku) {
+                self.sync_materialized_virtual_state(&sku, base_target_micro);
+            }
         }
     }
 

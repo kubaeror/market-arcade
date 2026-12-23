@@ -332,13 +332,14 @@ impl crate::world::World {
             }
         }
         self.market.pricebook_references = references;
-        self.market.supply_tiers = supply_tiers;
+        let old_supply_tiers = std::mem::replace(&mut self.market.supply_tiers, supply_tiers);
         if self.vault_virtual_stock_enabled() {
             // Virtual stock/target derivation changed with the tier map;
-            // resync materialized targets and recompute aggregate category
-            // states deterministically so quotes and guards immediately
-            // reflect the applied artifact.
-            self.sync_virtual_vault_targets_after_pricebook_apply();
+            // reconcile stock overrides/sold slots, resync materialized
+            // targets/intake states and recompute aggregate category states
+            // deterministically so quotes and guards immediately reflect the
+            // applied artifact.
+            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers);
             let statuses = self.vault_all_category_statuses();
             self.vault.category_states = statuses
                 .into_iter()

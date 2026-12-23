@@ -303,6 +303,24 @@ When a `PriceBook` is applied, each resolved catalog SKU gets a compact
   buyback guards/reserve margins and hard caps remain enforced. Tiered stock
   is deterministic per `(seed, sku, tier, stackable)`, persisted in the
   snapshot, and survives restart/hydration/catch-up identically.
+- **Rotation reconciliation:** re-applying a changed artifact reconciles every
+  touched virtual SKU whose effective baseline changed instead of leaving
+  stale absolute overrides or sold-slot counts:
+  - concrete house-owned stock (buybacks / event supply) is preserved;
+  - stackable virtual sold units are derived from the old baseline and
+    virtual remaining (`old_baseline − max(old_stock − concrete, 0)`, capped
+    at `old_baseline`), new virtual remaining is
+    `max(new_baseline − sold_units, 0)`, and the stock override becomes
+    `concrete + virtual_remaining` (removed when it equals the baseline);
+  - unique virtual sold slot IDs are preserved exactly (previously sold
+    offers are never re-issued, even across shrink/grow cycles); new virtual
+    remaining is `max(new_baseline − sold_slot_count, 0)` and the stock
+    override becomes `concrete + virtual_remaining`;
+  - materialized `SkuVaultState` targets are recomputed for the new tier and
+    demand, and `intake_state` is synchronized from the new target/stock via
+    the normal transition path (`state_since_ms` and transition MIB signals),
+    so `Open↔Full` changes are visible immediately to quotes, buyback guards
+    and campaign views. Wallet balances are never touched by reconciliation.
 - **Status:** `GET /api/market-data/status` reports `supply_tier_counts`
   (`tier_0`..`tier_5` plus `total` mapped SKUs), zeroed when no PriceBook was
   applied in the current world.
