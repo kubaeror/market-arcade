@@ -69,6 +69,7 @@ import type {
   CalendarResponse,
   CampaignsResponse,
   DealsResponse,
+  MarketDataStatusResponse,
   MarketFacetsResponse,
   MarketMoversResponse,
   NotificationReadResponse,
@@ -300,6 +301,10 @@ export const marketApi = {
   tape: (params: TapeParams = {}) => api.get<TapeResponse>('/tape', params as QueryParams),
   facets: () => api.get<MarketFacetsResponse>('/market/facets'),
   movers: (limit = 6) => api.get<MarketMoversResponse>('/market/movers', { limit }),
+}
+
+export const marketDataApi = {
+  status: () => api.get<MarketDataStatusResponse>('/market-data/status'),
 }
 
 export const portfolioApi = {
