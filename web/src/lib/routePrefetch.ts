@@ -10,6 +10,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
   '/profiles': 'profilePicker',
   '/market': 'market',
   '/collections': 'collections',
+  '/hall-of-fame': 'hallOfFame',
   '/vault': 'vault',
   '/vault730': 'vault',
   '/trade': 'trade',
@@ -44,6 +45,7 @@ const DYNAMIC_ROUTES: Array<[RegExp, RoutePageKey]> = [
 export const PRIMARY_PREFETCH_PATHS = [
   '/market',
   '/collections',
+  '/hall-of-fame',
   '/vault',
   '/trade',
   '/inventory',

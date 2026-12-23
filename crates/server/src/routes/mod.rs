@@ -12,6 +12,7 @@ pub mod collections;
 pub mod contacts;
 pub mod credit;
 pub mod exchange;
+pub mod hall_of_fame;
 pub mod health;
 pub mod inventory;
 pub mod items;

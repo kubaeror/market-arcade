@@ -373,6 +373,134 @@ export interface CollectionDetailResponse {
   world_time_ms: number
 }
 
+export interface HallOwner {
+  kind: 'profile' | 'bot' | 'venue' | string
+  handle: string
+  profile_id: string | null
+  avatar_initials: string | null
+  avatar_color: string | null
+  archetype: string | null
+}
+
+export interface HallTitle {
+  id: string
+  name: string
+  kind: string
+}
+
+export interface HallFloatEntry {
+  rank: number
+  instance_id: string
+  sku: string
+  name: string
+  base_name: string
+  image: string
+  category: string
+  category_name: string
+  rarity: string
+  rarity_name: string
+  rarity_color: string
+  rarity_tier: number
+  collection: string | null
+  collection_name: string | null
+  wear: string | null
+  wear_name: string | null
+  edition: string | null
+  float_micro: number
+  min_float_micro: number
+  max_float_micro: number
+  float_percentile_bps: number
+  pattern_label: string | null
+  pattern_tier: string | null
+  sticker_count: number
+  stickers: StickerPreview[]
+  display_value_cents: number
+  badges: string[]
+  owner: HallOwner
+}
+
+export interface HallCraftEntry {
+  rank: number
+  instance_id: string
+  sku: string
+  name: string
+  base_name: string
+  image: string
+  category: string
+  category_name: string
+  rarity: string
+  rarity_name: string
+  rarity_color: string
+  wear: string | null
+  wear_name: string | null
+  edition: string | null
+  float_micro: number
+  pattern_label: string | null
+  pattern_tier: string | null
+  sticker_count: number
+  sticker_slots_total: number
+  full_set_bonus: boolean
+  four_sticker_combo: boolean
+  sticker_total_value_cents: number
+  sticker_uplift_cents: number
+  sticker_premium_bps: number
+  stickers: StickerPreview[]
+  display_value_cents: number
+  owner: HallOwner
+}
+
+export interface HallCollectorEntry {
+  rank: number
+  profile_id: string
+  name: string
+  avatar: Avatar
+  difficulty: Difficulty | string
+  collector_score: number
+  owned_instances: number
+  distinct_skus: number
+  stack_units: number
+  started_collections: number
+  completed_collections: number
+  titles: HallTitle[]
+  division_id: string | null
+  division_name: string | null
+}
+
+export interface HallViewer {
+  profile_id: string
+  name: string
+  avatar: Avatar
+  collector_score: number
+  owned_instances: number
+  distinct_skus: number
+  stack_units: number
+  completed_collections: number
+  rank: number | null
+  listed: boolean
+}
+
+export interface HallStats {
+  public_instances: number
+  public_stacks: number
+  public_owners: number
+  public_profiles: number
+  public_collectors: number
+  sticker_instances: number
+  best_float_percentile_bps: number | null
+  best_float_micro: number | null
+  top_value_cents: number | null
+}
+
+export interface HallOfFameResponse {
+  float_museum: HallFloatEntry[]
+  top_crafts: HallCraftEntry[]
+  top_collectors: HallCollectorEntry[]
+  stats: HallStats
+  viewer: HallViewer | null
+  revision: number
+  world_time_ms: number
+}
+
 export interface PriceBookSourceMetadata {
   name: string
   base_url: string

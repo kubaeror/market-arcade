@@ -92,6 +92,7 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/catalog/lookup` (parsed, deduplicated `skus` order),
 - `GET /api/collections` (viewer-scoped ownership progress),
 - `GET /api/collections/{id}` (collection id and viewer-scoped ownership),
+- `GET /api/hall-of-fame` (`limit` and optional viewer standing),
 - `GET /api/market/facets` (catalog-derived body hash).
 
 Except `/api/market/facets` (which hashes its catalog-derived response body),
@@ -464,6 +465,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/gazette` | public | `list_gazette` |
 | `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
 | `GET` | `/api/booms` | public | `routes::booms::booms` |
+| `GET` | `/api/hall-of-fame` | public (optional cookie) | `routes::hall_of_fame::get_hall_of_fame` |
 | `GET` | `/api/health` | public | `routes::health::health` |
 | `GET` | `/api/ready` | public | `routes::health::ready` |
 | `GET` | `/api/inventory` | session cookie | `list::inventory` |
@@ -2634,6 +2636,86 @@ headers as the list route (ETag also includes the collection id). **Errors:**
 `404 collection_not_found` for unknown ids (never 304, even with
 `If-None-Match: *`); malformed/unknown collection ids are validated before
 conditional handling.
+
+## Hall of Fame / Float Museum
+
+Public showcase derived from concrete world inventory only (never virtual
+stock offers). The endpoint is open to anonymous readers and accepts an
+optional active-session cookie only to attach the viewer's own public
+standing.
+
+### Privacy policy
+
+- **Allowlisted public owners only:** non-retired profiles (display name,
+  avatar, profile id, difficulty, titles, league division), named bot firms
+  from the bot ecosystem, public contacts, the four legacy partner bots and
+  the VAULT730 Trade Desk showcase shelf. Owner descriptors expose a public
+  handle/kind/archetype and never raw internal actor ids for bots/venues.
+- **Skipped owners:** retired profiles (the only current visibility marker in
+  the profile schema), private/system house books (`vault_retail`,
+  `vault_treasury`) and any unknown/unlisted actor id. Future non-public actors
+  therefore never leak by default.
+- **No private data:** responses never include wallet balances, net worth,
+  escrow, debt, cost basis, orders, watchlists, notifications or retired
+  profile names. Retired/unknown-owned instances are excluded from every board
+  and from statistics.
+- **No invented ownership:** only concrete `inventory.instances` and
+  `inventory.stacks` rows count; virtual stock offers are derived lazily and
+  are not treated as collectors' holdings.
+
+### `GET /api/hall-of-fame`
+
+Query `limit` is an integer `1..=25` (default `10`) bounding each board.
+**200 OK** returns `{ "float_museum": [HallFloatEntry], "top_crafts":
+[HallCraftEntry], "top_collectors": [HallCollectorEntry], "stats":
+HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
+
+- **`float_museum`** — concrete public unique skin instances ranked by
+  normalized float percentile within the SKU variant's
+  `[min_float_micro, max_float_micro]` range (`float_percentile_bps` = half-up
+  `(float - min) / (max - min) × 10_000`, clamped `0..=10_000`; lower is
+  better), then rarity tier descending, display value descending and instance
+  id ascending. Each entry exposes instance/SKU/base names, image, category,
+  rarity metadata, collection, wear/edition, `float_micro`, range bounds,
+  `float_percentile_bps`, pattern label/tier, bounded applied sticker previews
+  (`slot`, `sticker_sku`, `name`, `image`, `value_cents`), `display_value_cents`
+  (`instance_value_cents`), owner descriptor and deterministic `badges`:
+  `min_float` at percentile `0` plus the best threshold badge
+  (`top_0_1_pct` ≤ 10 bps, `top_1_pct` ≤ 100, `top_5_pct` ≤ 500,
+  `top_10_pct` ≤ 1_000).
+- **`top_crafts`** — concrete public instances with at least one applied
+  sticker ranked by engine `sticker_uplift_cents` descending, sticker reference
+  value sum descending, sticker count descending, display value descending and
+  instance id ascending. Includes sticker previews with names/values,
+  `sticker_count`, `sticker_slots_total`, `sticker_total_value_cents`,
+  `sticker_uplift_cents`, `sticker_premium_bps` (uplift over SKU FVM),
+  `four_sticker_combo` (≥ 4 applied stickers) and `full_set_bonus` (all
+  configured slots filled with the same sticker SKU).
+- **`top_collectors`** — non-retired profiles with at least one owned SKU,
+  ranked by `collector_score = distinct_skus + owned_instances + 10 ×
+  completed_collections` descending, then owned instances, distinct SKUs,
+  stack units and profile id ascending. Entries expose only public profile
+  metadata (id, name, avatar, difficulty, titles, division) plus
+  `owned_instances`, `distinct_skus`, `stack_units`, `started_collections` and
+  `completed_collections` (non-empty collections with every member base item
+  owned). No balances, net worth or cost basis are returned.
+- **`stats`** — `{ "public_instances", "public_stacks", "public_owners",
+  "public_profiles", "public_collectors", "sticker_instances",
+  "best_float_percentile_bps", "best_float_micro", "top_value_cents" }` over
+  the allowlisted public concrete inventory. Nullable values are `null` when
+  no public instance qualifies.
+- **`viewer`** — `null` for anonymous/invalid/retired sessions; otherwise `{
+  "profile_id", "name", "avatar", "collector_score", "owned_instances",
+  "distinct_skus", "stack_units", "completed_collections", "rank", "listed" }`.
+  `rank` is the overall public collector rank (`null` with no owned SKU) and
+  `listed` reports whether the viewer appears in the truncated returned board.
+
+Responses carry a strong `ETag` keyed by catalog/content versions, world
+revision/time, normalized `limit` and resolved viewer, plus optional-cookie
+cache headers (`Vary: Cookie`; public policy for anonymous reads,
+`private, no-cache` with a viewer) and support `If-None-Match` 304 before
+building the read model. **Errors:** `400 invalid_request` for malformed or
+out-of-range `limit`.
 
 ## VAULT730, inventory and item systems (Task 6)
 

@@ -1,0 +1,565 @@
+//! Integration tests for the public Hall of Fame / Float Museum read API.
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::{Method, StatusCode};
+use common::{TestResponse, create_profile, select_profile, send_json, test_app, test_config};
+use engine::inventory::{AppliedSticker, InventoryState};
+use persistence::{MemoryWorldStore, WorldStore};
+use serde_json::Value;
+use server::app::build_router;
+use server::bootstrap::{bootstrap_with_store, default_data_dir};
+use server::state::AppState;
+
+const SKU_A: &str = "skin-67b936c9cb52_mw_normal";
+const SKU_B: &str = "skin-09205674e246_fn_normal";
+const SKU_COLLECTION: &str = "skin-c1a20624eb22_fn_normal";
+const STICKER_CHEAP: &str = "sticker-14_stack";
+const STICKER_HOLO: &str = "sticker-15_stack";
+const STICKER_KATOWICE: &str = "sticker-49_stack";
+
+fn header<'a>(response: &'a TestResponse, name: &str) -> Option<&'a str> {
+    response
+        .headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+}
+
+async fn get(app: &Router, uri: &str, headers: &[(&str, &str)]) -> TestResponse {
+    send_json(app, Method::GET, uri, headers, None).await
+}
+
+fn attach_stickers(world: &mut engine::world::World, instance_id: &str, skus: &[&str]) {
+    let instance = world
+        .inventory
+        .instances
+        .get_mut(instance_id)
+        .expect("instance for stickers");
+    for (slot, sku) in skus.iter().enumerate() {
+        instance.stickers.push(AppliedSticker {
+            slot: u8::try_from(slot).expect("slot fits u8"),
+            sticker_sku: (*sku).to_string(),
+            applied_at_ms: 0,
+            cost_basis_cents: 12_345,
+        });
+    }
+}
+
+fn assert_float_order(items: &[Value]) {
+    for pair in items.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        let a_pct = a["float_percentile_bps"].as_i64().expect("a pct");
+        let b_pct = b["float_percentile_bps"].as_i64().expect("b pct");
+        let a_tier = a["rarity_tier"].as_i64().expect("a tier");
+        let b_tier = b["rarity_tier"].as_i64().expect("b tier");
+        let a_value = a["display_value_cents"].as_i64().expect("a value");
+        let b_value = b["display_value_cents"].as_i64().expect("b value");
+        let a_id = a["instance_id"].as_str().expect("a id");
+        let b_id = b["instance_id"].as_str().expect("b id");
+        let ordered = a_pct < b_pct
+            || (a_pct == b_pct
+                && (a_tier > b_tier
+                    || (a_tier == b_tier
+                        && (a_value > b_value || (a_value == b_value && a_id < b_id)))));
+        assert!(ordered, "float entries out of order: {a} before {b}");
+    }
+}
+
+fn assert_craft_order(items: &[Value]) {
+    for pair in items.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        let a_uplift = a["sticker_uplift_cents"].as_i64().expect("a uplift");
+        let b_uplift = b["sticker_uplift_cents"].as_i64().expect("b uplift");
+        let a_total = a["sticker_total_value_cents"].as_i64().expect("a total");
+        let b_total = b["sticker_total_value_cents"].as_i64().expect("b total");
+        let a_count = a["sticker_count"].as_i64().expect("a count");
+        let b_count = b["sticker_count"].as_i64().expect("b count");
+        let a_value = a["display_value_cents"].as_i64().expect("a value");
+        let b_value = b["display_value_cents"].as_i64().expect("b value");
+        let a_id = a["instance_id"].as_str().expect("a id");
+        let b_id = b["instance_id"].as_str().expect("b id");
+        let ordered = a_uplift > b_uplift
+            || (a_uplift == b_uplift
+                && (a_total > b_total
+                    || (a_total == b_total
+                        && (a_count > b_count
+                            || (a_count == b_count
+                                && (a_value > b_value || (a_value == b_value && a_id < b_id)))))));
+        assert!(ordered, "craft entries out of order: {a} before {b}");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
+    let (app, state) = test_app(81).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let bob = create_profile(&app, "Bob", "standard").await;
+    let retired = create_profile(&app, "Retired Legend", "hardcore").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+
+    let (alice_a, alice_b, bob_a, bob_collection, retired_inst, secret_inst, title_id, title_name) = {
+        let mut world = state.world.lock().await;
+        let title = world
+            .progression
+            .content
+            .titles
+            .first()
+            .map(|title| (title.id.clone(), title.name.clone()));
+        let title_id = title.as_ref().map(|(id, _)| id.clone());
+        let title_name = title
+            .as_ref()
+            .map(|(_, name)| name.clone())
+            .unwrap_or_default();
+        world
+            .retire_profile(&retired, server::state::now_ms())
+            .expect("retire profile");
+        // Start from a clean concrete inventory so seeded venue stock cannot
+        // affect the deterministic assertions.
+        world.inventory = InventoryState::default();
+        let alice_a = world
+            .mint_instance(
+                &alice,
+                SKU_A,
+                100_000,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint alice a");
+        let alice_b = world
+            .mint_instance(
+                &alice,
+                SKU_B,
+                55_000,
+                Some("fn".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint alice b");
+        let bob_a = world
+            .mint_instance(
+                &bob,
+                SKU_A,
+                100_000,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint bob a");
+        let bob_collection = world
+            .mint_instance(
+                &bob,
+                SKU_COLLECTION,
+                60_000,
+                Some("fn".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint bob collection");
+        world
+            .mint_stack(&alice, STICKER_CHEAP, 5, 500, "market", None, None)
+            .expect("mint alice sticker stack");
+        attach_stickers(
+            &mut world,
+            &alice_b,
+            &[STICKER_HOLO, STICKER_HOLO, STICKER_HOLO, STICKER_HOLO],
+        );
+        attach_stickers(
+            &mut world,
+            &bob_collection,
+            &[STICKER_KATOWICE, STICKER_CHEAP],
+        );
+        let retired_inst = world
+            .mint_instance(
+                &retired,
+                SKU_A,
+                100_000,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint retired");
+        attach_stickers(&mut world, &retired_inst, &[STICKER_KATOWICE]);
+        let secret_inst = world
+            .mint_instance(
+                "secret_actor",
+                SKU_A,
+                100_000,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint secret");
+        attach_stickers(&mut world, &secret_inst, &[STICKER_KATOWICE]);
+        if let Some((id, _)) = &title
+            && let Some(profile) = world
+                .profiles
+                .iter_mut()
+                .find(|profile| profile.id == alice)
+        {
+            profile.titles.push(id.clone());
+        }
+        (
+            alice_a,
+            alice_b,
+            bob_a,
+            bob_collection,
+            retired_inst,
+            secret_inst,
+            title_id,
+            title_name,
+        )
+    };
+
+    let anonymous = get(&app, "/api/hall-of-fame?limit=10", &[]).await;
+    assert_eq!(anonymous.status, StatusCode::OK);
+    assert_eq!(
+        header(&anonymous, "cache-control"),
+        Some("public, no-cache, must-revalidate")
+    );
+    assert_eq!(header(&anonymous, "vary"), Some("Cookie"));
+    let anonymous_etag = header(&anonymous, "etag")
+        .expect("anonymous etag")
+        .to_string();
+    assert!(anonymous.json["viewer"].is_null());
+
+    let body = &anonymous.json;
+    assert_eq!(
+        body["revision"].as_u64(),
+        Some(state_revision(&state).await)
+    );
+    let floats = body["float_museum"].as_array().expect("float_museum");
+    let crafts = body["top_crafts"].as_array().expect("top_crafts");
+    let collectors = body["top_collectors"].as_array().expect("top_collectors");
+    assert_eq!(floats.len(), 4);
+    assert_eq!(crafts.len(), 2);
+    assert_eq!(collectors.len(), 2);
+    assert_float_order(floats);
+    assert_craft_order(crafts);
+
+    let serialized = serde_json::to_string(body).expect("serialize hall of fame");
+    for private in [
+        "Retired Legend",
+        retired.as_str(),
+        "secret_actor",
+        retired_inst.as_str(),
+        secret_inst.as_str(),
+        "net_worth_cents",
+        "balances",
+        "cost_basis_cents",
+        "\"retired\"",
+    ] {
+        assert!(
+            !serialized.contains(private),
+            "public payload leaked private marker {private}: {serialized}"
+        );
+    }
+    assert_eq!(body["stats"]["public_instances"], 4);
+    assert_eq!(body["stats"]["public_stacks"], 1);
+    assert_eq!(body["stats"]["public_owners"], 2);
+    assert_eq!(body["stats"]["public_profiles"], 2);
+    assert_eq!(body["stats"]["public_collectors"], 2);
+    assert_eq!(body["stats"]["sticker_instances"], 2);
+    assert_eq!(body["stats"]["best_float_percentile_bps"], 0);
+    assert!(body["stats"]["top_value_cents"].as_i64().unwrap_or(0) > 0);
+
+    // Deterministic tie-break for identical SKU/float/value instances by
+    // instance id (Alice minted before Bob).
+    let alice_a_pos = floats
+        .iter()
+        .position(|row| row["instance_id"] == alice_a.as_str())
+        .expect("alice_a in float museum");
+    let bob_a_pos = floats
+        .iter()
+        .position(|row| row["instance_id"] == bob_a.as_str())
+        .expect("bob_a in float museum");
+    assert!(alice_a_pos < bob_a_pos);
+    assert_eq!(
+        floats
+            .iter()
+            .map(|row| row["rank"].as_u64())
+            .collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3), Some(4)],
+        "ranks are 1-based and contiguous"
+    );
+    let first_float_row = &floats[alice_a_pos];
+    assert_eq!(first_float_row["float_percentile_bps"], 0);
+    assert_eq!(first_float_row["min_float_micro"], 100_000);
+    assert_eq!(first_float_row["max_float_micro"], 200_000);
+    assert_eq!(first_float_row["owner"]["kind"], "profile");
+    assert_eq!(first_float_row["owner"]["handle"], "Alice");
+    assert_eq!(first_float_row["owner"]["profile_id"], alice.as_str());
+    assert!(
+        first_float_row["badges"]
+            .as_array()
+            .is_some_and(|badges| badges.iter().any(|b| b == "min_float")
+                && badges.iter().any(|b| b == "top_0_1_pct"))
+    );
+    let alice_b_float = floats
+        .iter()
+        .find(|row| row["instance_id"] == alice_b.as_str())
+        .expect("alice_b in float museum");
+    assert_eq!(alice_b_float["float_percentile_bps"], 77);
+    assert_eq!(alice_b_float["sticker_count"], 4);
+    assert_eq!(alice_b_float["stickers"].as_array().map(Vec::len), Some(4));
+
+    // Top crafts: Alice has a 4-sticker full set; Bob has a mixed 2-sticker combo.
+    let alice_craft = crafts
+        .iter()
+        .find(|row| row["instance_id"] == alice_b.as_str())
+        .expect("alice craft entry");
+    assert_eq!(alice_craft["sticker_count"], 4);
+    assert_eq!(alice_craft["sticker_slots_total"], 4);
+    assert_eq!(alice_craft["four_sticker_combo"], true);
+    assert_eq!(alice_craft["full_set_bonus"], true);
+    assert!(alice_craft["sticker_uplift_cents"].as_i64().unwrap_or(0) > 0);
+    assert!(
+        alice_craft["sticker_total_value_cents"]
+            .as_i64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert!(alice_craft["stickers"].as_array().is_some_and(|stickers| {
+        stickers.iter().all(|sticker| {
+            sticker["name"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty())
+                && sticker["value_cents"].as_i64().unwrap_or(0) > 0
+        })
+    }));
+    let bob_craft = crafts
+        .iter()
+        .find(|row| row["instance_id"] == bob_collection.as_str())
+        .expect("bob craft entry");
+    assert_eq!(bob_craft["sticker_count"], 2);
+    assert_eq!(bob_craft["four_sticker_combo"], false);
+    assert_eq!(bob_craft["full_set_bonus"], false);
+    assert_eq!(
+        bob_craft["stickers"].as_array().map(|stickers| {
+            stickers
+                .iter()
+                .filter_map(|sticker| sticker["name"].as_str())
+                .collect::<Vec<_>>()
+        }),
+        Some(vec![
+            "Sticker | 3DMAX (Holo) | Katowice 2014",
+            "Sticker | Aces High"
+        ])
+    );
+
+    // Top collectors: Bob completed a one-item collection (+10) and Alice owns
+    // a stack; neither exposes net worth or balances.
+    assert_eq!(collectors[0]["profile_id"], bob.as_str());
+    assert_eq!(collectors[0]["rank"], 1);
+    assert_eq!(collectors[0]["collector_score"], 14);
+    assert_eq!(collectors[0]["owned_instances"], 2);
+    assert_eq!(collectors[0]["distinct_skus"], 2);
+    assert_eq!(collectors[0]["started_collections"], 2);
+    assert_eq!(collectors[0]["completed_collections"], 1);
+    assert_eq!(collectors[0]["name"], "Bob");
+    assert_eq!(collectors[1]["profile_id"], alice.as_str());
+    assert_eq!(collectors[1]["rank"], 2);
+    assert_eq!(collectors[1]["collector_score"], 5);
+    assert_eq!(collectors[1]["owned_instances"], 2);
+    assert_eq!(collectors[1]["distinct_skus"], 3);
+    assert_eq!(collectors[1]["stack_units"], 5);
+    assert_eq!(collectors[1]["started_collections"], 2);
+    assert_eq!(collectors[1]["completed_collections"], 0);
+    if let Some(title_id) = title_id {
+        assert_eq!(collectors[1]["titles"][0]["id"], title_id.as_str());
+        assert_eq!(collectors[1]["titles"][0]["name"], title_name.as_str());
+    }
+
+    // Limit bounds both the board sizes and ETag; invalid limits are 400.
+    let limited = get(&app, "/api/hall-of-fame?limit=2", &[]).await;
+    assert_eq!(limited.status, StatusCode::OK);
+    assert_eq!(
+        limited.json["float_museum"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(limited.json["top_crafts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        limited.json["top_collectors"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(limited.json["stats"]["public_instances"], 4);
+    assert_ne!(
+        header(&limited, "etag"),
+        Some(anonymous_etag.as_str()),
+        "limit changes the ETag"
+    );
+    let repeated = get(&app, "/api/hall-of-fame?limit=10", &[]).await;
+    assert_eq!(header(&repeated, "etag"), Some(anonymous_etag.as_str()));
+    assert_eq!(&repeated.json, body, "repeated reads are deterministic");
+    for bad in ["0", "26", "abc", "-1", "1.5"] {
+        let response = get(&app, &format!("/api/hall-of-fame?limit={bad}"), &[]).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "limit={bad}");
+        assert_eq!(response.json["error"]["code"], "invalid_request");
+    }
+
+    // Conditional GET returns 304 before rebuilding.
+    let not_modified = get(
+        &app,
+        "/api/hall-of-fame?limit=10",
+        &[("If-None-Match", anonymous_etag.as_str())],
+    )
+    .await;
+    assert_eq!(not_modified.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(header(&not_modified, "etag"), Some(anonymous_etag.as_str()));
+    assert!(not_modified.json.is_null());
+
+    // Optional active-session viewer adds a public standing and private cache.
+    let with_viewer = get(
+        &app,
+        "/api/hall-of-fame?limit=10",
+        &[("Cookie", cookie.as_str())],
+    )
+    .await;
+    assert_eq!(with_viewer.status, StatusCode::OK);
+    let viewer_etag = header(&with_viewer, "etag")
+        .expect("viewer etag")
+        .to_string();
+    assert_ne!(viewer_etag, anonymous_etag);
+    assert_eq!(
+        header(&with_viewer, "cache-control"),
+        Some("private, no-cache")
+    );
+    assert_eq!(header(&with_viewer, "vary"), Some("Cookie"));
+    assert_eq!(with_viewer.json["viewer"]["profile_id"], alice.as_str());
+    assert_eq!(with_viewer.json["viewer"]["name"], "Alice");
+    assert_eq!(with_viewer.json["viewer"]["collector_score"], 5);
+    assert_eq!(with_viewer.json["viewer"]["rank"], 2);
+    assert_eq!(with_viewer.json["viewer"]["listed"], true);
+    assert_eq!(with_viewer.json["viewer"]["completed_collections"], 0);
+    assert!(with_viewer.json["viewer"].get("net_worth_cents").is_none());
+
+    let viewer_not_modified = get(
+        &app,
+        "/api/hall-of-fame?limit=10",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("If-None-Match", viewer_etag.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(viewer_not_modified.status, StatusCode::NOT_MODIFIED);
+    let cross_cache = get(
+        &app,
+        "/api/hall-of-fame?limit=10",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("If-None-Match", anonymous_etag.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(cross_cache.status, StatusCode::OK);
+}
+
+async fn state_revision(state: &AppState) -> u64 {
+    state.world.lock().await.revision
+}
+
+#[tokio::test]
+async fn hall_of_fame_empty_world_has_empty_boards_and_null_stats() {
+    let (app, state) = test_app(82).await;
+    state.world.lock().await.inventory = InventoryState::default();
+    let response = get(&app, "/api/hall-of-fame", &[]).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.json["float_museum"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(
+        response.json["top_crafts"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(
+        response.json["top_collectors"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert!(response.json["viewer"].is_null());
+    assert_eq!(response.json["stats"]["public_instances"], 0);
+    assert_eq!(response.json["stats"]["public_stacks"], 0);
+    assert_eq!(response.json["stats"]["public_owners"], 0);
+    assert_eq!(response.json["stats"]["public_profiles"], 0);
+    assert_eq!(response.json["stats"]["public_collectors"], 0);
+    assert_eq!(response.json["stats"]["sticker_instances"], 0);
+    assert!(response.json["stats"]["best_float_percentile_bps"].is_null());
+    assert!(response.json["stats"]["best_float_micro"].is_null());
+    assert!(response.json["stats"]["top_value_cents"].is_null());
+    assert_eq!(
+        header(&response, "cache-control"),
+        Some("public, no-cache, must-revalidate")
+    );
+}
+
+async fn full_app(seed: u64) -> (Router, AppState) {
+    let mut config = test_config(seed);
+    config.data_dir = default_data_dir();
+    let store = Arc::new(MemoryWorldStore::new());
+    let store_dyn: Arc<dyn WorldStore> = Arc::clone(&store) as Arc<dyn WorldStore>;
+    let state = bootstrap_with_store(config, store_dyn)
+        .await
+        .expect("full-catalog bootstrap");
+    {
+        let mut world = state.world.lock().await;
+        let tick_ms = world.rules.tick_ms.max(1);
+        let now = server::state::now_ms();
+        let half = tick_ms / 2;
+        let mut aligned = now - now.rem_euclid(tick_ms) + half;
+        if aligned < now {
+            aligned = aligned.saturating_add(tick_ms);
+        }
+        world.world_time_ms = aligned;
+        world.last_clock_real_ms = now;
+    }
+    let app = build_router(state.clone());
+    (app, state)
+}
+
+#[tokio::test]
+async fn hall_of_fame_full_catalog_smoke_uses_concrete_public_inventory() {
+    let (app, state) = full_app(83).await;
+    let response = get(&app, "/api/hall-of-fame", &[]).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let body = &response.json;
+    assert!(body["stats"]["public_instances"].as_u64().unwrap_or(0) > 0);
+    assert!(!body["float_museum"].as_array().expect("floats").is_empty());
+    assert!(body["float_museum"].as_array().map_or(0, Vec::len) <= 10);
+    assert!(body["top_crafts"].as_array().map_or(0, Vec::len) <= 10);
+    assert!(body["top_collectors"].as_array().map_or(0, Vec::len) <= 10);
+    assert_float_order(body["float_museum"].as_array().expect("floats"));
+    assert_craft_order(body["top_crafts"].as_array().expect("crafts"));
+    let serialized = serde_json::to_string(body).expect("serialize");
+    assert!(!serialized.contains("vault_retail"));
+    assert!(!serialized.contains("vault_treasury"));
+    let world = state.world.lock().await;
+    assert!(
+        world.inventory.instances.len() >= 4,
+        "full catalog seeds concrete venue instances"
+    );
+}

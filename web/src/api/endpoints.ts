@@ -88,6 +88,7 @@ import type {
   ContainerPreviewResponse,
   CreateProfileRequest,
   CreateProfileResponse,
+  HallOfFameResponse,
   HeartbeatResponse,
   InventoryResponse,
   LadderPreviewResponse,
@@ -313,6 +314,10 @@ export const collectionsApi = {
   list: () => api.get<CollectionsResponse>('/collections'),
   detail: (id: string) =>
     api.get<CollectionDetailResponse>(`/collections/${encodeURIComponent(id)}`),
+}
+
+export const hallOfFameApi = {
+  get: () => api.get<HallOfFameResponse>('/hall-of-fame'),
 }
 
 export const marketDataApi = {
