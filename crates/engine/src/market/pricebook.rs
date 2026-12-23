@@ -121,14 +121,16 @@ impl PriceBookApplyOutcome {
 
 impl crate::world::World {
     /// Applies a validated offline [`PriceBook`] as an explicit world
-    /// mutation at a safe boundary (never during a tick or active catch-up).
+    /// mutation at a safe boundary.
     ///
     /// Only live-listing entries (`quantity > 0`) with a live median update
     /// the effective reference (`market.seeds`, persisted
     /// `market.pricebook_references` and any existing `SkuMarketState`
     /// seed/reference/anchor/FVM). Suggested-only and unavailable rows never
     /// contribute a reference price; they fall back to the catalog heuristic
-    /// and are counted in [`AppliedPriceBook::fallback_counts`].
+    /// and are counted in [`AppliedPriceBook::fallback_counts`]. Materialized
+    /// states for references removed from a previous artifact return to the
+    /// heuristic seed/reference while preserving trades/candles/volume.
     ///
     /// Re-applying the same `pricebook_version` + `sha256` is a deterministic
     /// no-op that does not bump the revision.
@@ -136,9 +138,9 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns [`WorldError::Domain`] when the artifact fails full validation,
-    /// [`WorldError::PriceBookBusy`] during a tick/catch-up, or
-    /// [`WorldError::Snapshot`] when the catalog index has not been hydrated.
-    #[allow(clippy::too_many_lines)]
+    /// [`WorldError::PriceBookBusy`] during a tick or any active/deferred
+    /// catch-up, or [`WorldError::Snapshot`] when the catalog index has not
+    /// been hydrated.
     pub fn apply_pricebook(
         &mut self,
         book: &PriceBook,
@@ -149,15 +151,46 @@ impl crate::world::World {
                 "a world tick is currently in progress".to_string(),
             ));
         }
-        if self
-            .active_session
-            .as_ref()
-            .is_some_and(|session| session.catching_up)
-        {
+        if self.catchup_in_progress() {
             return Err(WorldError::PriceBookBusy(
-                "session catch-up is still in progress".to_string(),
+                "world catch-up is still in progress".to_string(),
             ));
         }
+        self.apply_pricebook_inner(book, artifact_sha256)
+    }
+
+    /// Boot-only `PriceBook` application invoked by server bootstrap after
+    /// snapshot hydration and validation and **before** restart-recovery
+    /// ticks start.
+    ///
+    /// This bypasses only the `catchup_in_progress()` busy guard so a changed
+    /// artifact is installed before any recovered tick runs; results stay
+    /// independent of `startup_catchup_max_ticks` and deferred chunking.
+    /// Runtime callers must use [`Self::apply_pricebook`].
+    ///
+    /// # Errors
+    ///
+    /// Same validation/catalog errors as [`Self::apply_pricebook`] plus
+    /// [`WorldError::PriceBookBusy`] when called inside a tick batch.
+    pub fn apply_pricebook_at_boot(
+        &mut self,
+        book: &PriceBook,
+        artifact_sha256: &str,
+    ) -> Result<PriceBookApplyOutcome, WorldError> {
+        if self.tick_in_progress {
+            return Err(WorldError::PriceBookBusy(
+                "a world tick is currently in progress".to_string(),
+            ));
+        }
+        self.apply_pricebook_inner(book, artifact_sha256)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn apply_pricebook_inner(
+        &mut self,
+        book: &PriceBook,
+        artifact_sha256: &str,
+    ) -> Result<PriceBookApplyOutcome, WorldError> {
         if artifact_sha256.trim().is_empty() {
             return Err(WorldError::Domain(domain::DomainError::Validation(
                 "pricebook artifact hash must not be empty".to_string(),
@@ -219,6 +252,8 @@ impl crate::world::World {
             }
         }
 
+        let previous_references = self.market.pricebook_references.clone();
+
         // Reset derived seeds to catalog heuristics, then overlay applied
         // live references. This keeps hydration/bootstrap idempotent and
         // reverts rows that are no longer live in the new artifact.
@@ -238,6 +273,26 @@ impl crate::world::World {
         for (sku, price) in &references {
             if let Some(seed) = self.market.seeds.get_mut(sku) {
                 seed.seed_price_cents = *price;
+            }
+        }
+        // Previously live references that are no longer live in the new
+        // artifact must also leave any materialized SkuMarketState; otherwise
+        // quotes would keep preferring the stale reference over the heuristic.
+        for sku in previous_references
+            .keys()
+            .filter(|sku| !references.contains_key(*sku))
+        {
+            let fallback_seed = self
+                .market
+                .seeds
+                .get(sku)
+                .map_or(1, |seed| seed.seed_price_cents.max(1));
+            if let Some(state) = self.market.skus.get_mut(sku) {
+                state.seed_price_cents = fallback_seed;
+                state.reference_price_cents = fallback_seed;
+                state.reference_anchor_cents = fallback_seed;
+                state.fvm_cents = fallback_seed;
+                state.fvm_tick_start_cents = fallback_seed;
             }
         }
         for (sku, price) in &references {

@@ -193,10 +193,15 @@ invalid artifact.
 `engine::World::apply_pricebook(&PriceBook, sha256)` is a pure engine
 mutation (the engine performs no I/O):
 
-- Rejects application while a tick batch is in progress or a session catch-up
-  is active (`WorldError::PriceBookBusy`), so it only runs at a world mutation
-  boundary. Bootstrap applies after restart recovery; operator reset/fresh
-  world initialization applies before the new snapshot is saved.
+- Rejects application while a tick batch is in progress or any catch-up is
+  active (`catchup_in_progress()`, covering both session-owned catch-up and
+  deferred/restart recovery) with `WorldError::PriceBookBusy`. Runtime
+  callers use `World::apply_pricebook`; bootstrap uses the explicit boot-only
+  `World::apply_pricebook_at_boot` immediately after hydration/validation and
+  **before** any restart-recovery ticks, so all recovered ticks (synchronous
+  or deferred chunks) observe the same changed artifact independent of
+  `STARTUP_CATCHUP_MAX_TICKS`. Operator reset/fresh world initialization
+  applies before saving the new snapshot.
 - Idempotent by `(pricebook_version, sha256)`: if the world already recorded
   the same version+hash it returns `Unchanged` without bumping the revision.
   A changed version or hash applies and bumps the revision exactly once.
@@ -221,8 +226,12 @@ mutation (the engine performs no I/O):
   `SkuMarketState` it sets `seed_price_cents`, `reference_price_cents`,
   `reference_anchor_cents`, `fvm_cents` and `fvm_tick_start_cents` to the new
   reference while preserving trades, candles, volume and other state.
-  Existing states for fallback SKUs are left untouched; lazy states use the
-  heuristic seed.
+  SKUs that were live in the previous applied artifact but are no longer live
+  in the new artifact (suggested-only, unavailable, missing or invalid) reset
+  their materialized `SkuMarketState` seed/reference/anchor/FVM/tick-start
+  fields to the new effective catalog heuristic seed while preserving trades,
+  candles and volume; states that were never PriceBook-backed stay untouched
+  and lazy states use the heuristic seed.
 - Persisted world fields are additive/optional:
   `World::applied_pricebook: Option<AppliedPriceBook>` (serde default + skip
   when `None`) stores schema/format version, artifact SHA-256, `fetched_at`,
@@ -234,8 +243,10 @@ mutation (the engine performs no I/O):
   against the loaded catalog. Existing tests/harness/snapshots without a
   PriceBook are byte-for-byte unchanged.
 - Deterministic catch-up: applied references are part of the world snapshot,
-  so offline catch-up and chunked recovery use the same reference state;
-  applying an offline PriceBook at boot happens outside tick processing.
+  so offline catch-up and chunked recovery use the same reference state; a
+  changed boot artifact is applied before any restart-recovery ticks run
+  (outside tick processing via the boot-only path), making recovery results
+  independent of startup catch-up budget and restart/checkpoint timing.
 
 ### Status endpoint
 

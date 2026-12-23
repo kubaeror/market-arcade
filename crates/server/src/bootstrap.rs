@@ -344,15 +344,13 @@ async fn bootstrap_inner(
                 snapshot: world.revision,
             });
         }
-        let budget = config
-            .startup_catchup_max_ticks
-            .unwrap_or(engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS);
-        let had_catchup_progress = world.catchup_progress.is_some();
-        let recovered = world.recover_after_restart_with_budget(now, budget);
+        // Apply a changed artifact BEFORE any restart-recovery ticks so every
+        // recovered tick (bounded synchronous or deferred chunks) observes the
+        // same reference state independent of startup catch-up budgets.
         let pricebook_changed = match &loaded_pricebook {
             Some(loaded) => {
                 let outcome = world
-                    .apply_pricebook(&loaded.book, &loaded.sha256)
+                    .apply_pricebook_at_boot(&loaded.book, &loaded.sha256)
                     .map_err(BootstrapError::from)?;
                 info!(
                     pricebook_version = %loaded.book.pricebook_version,
@@ -365,6 +363,11 @@ async fn bootstrap_inner(
             }
             None => false,
         };
+        let budget = config
+            .startup_catchup_max_ticks
+            .unwrap_or(engine::sim::catchup::DEFAULT_STARTUP_CATCHUP_TICKS);
+        let had_catchup_progress = world.catchup_progress.is_some();
+        let recovered = world.recover_after_restart_with_budget(now, budget);
         let restart_pending = world.restart_catchup_pending();
         if recovered.is_some() || restart_pending || had_catchup_progress || pricebook_changed {
             let snapshot = snapshot_from_world(&world, now)?;

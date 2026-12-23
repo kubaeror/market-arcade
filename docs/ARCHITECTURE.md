@@ -108,12 +108,15 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    older rows still rejected) while normal saves keep the strict
    `stored.revision < snapshot.revision` optimistic check. If an offline
    PriceBook was loaded and its version/hash differs from
-   `World::applied_pricebook`, bootstrap calls `World::apply_pricebook` after
-   restart recovery at the world boundary and persists the snapshot (revision
-   bumped; same version/hash is a no-op and does not write). Restart with the
-   file removed keeps previously persisted applied metadata untouched while
-   status reports `available: false`. Fatal catalog/content/snapshot/
-   pricebook validation errors fail startup with a clear message.
+   `World::applied_pricebook`, bootstrap applies it via the boot-only
+   `World::apply_pricebook_at_boot` **before** any restart-recovery ticks
+   (immediately after hydration/validation), then runs recovery and persists
+   the snapshot (revision bumped; same version/hash is a no-op and does not
+   write). Every recovered tick therefore uses the changed artifact regardless
+   of `STARTUP_CATCHUP_MAX_TICKS`/deferred chunking. Restart with the file
+   removed keeps previously persisted applied metadata untouched while status
+   reports `available: false`. Fatal catalog/content/snapshot/pricebook
+   validation errors fail startup with a clear message.
 5. `AppState` holds `Arc<WorldStore>`, optional `Arc<dyn WriterGuard>` (held
    for PostgreSQL, `None` in memory mode), parsed catalog/content/config with
    the shared `catalog_index::CatalogIndex`, `Arc<Mutex<World>>`, the SSE hub
@@ -305,10 +308,12 @@ derived catalog/seeds and legacy market anchors/content definitions.
   invalid present fails bootstrap closed) and validates it with the same pure
   `domain::pricebook::validate_pricebook` shared with the importer. Boot/reset
   apply `World::apply_pricebook` at a world mutation boundary (idempotent by
-  version + artifact SHA-256, rejects tick/catch-up interleaving): live
+  version + artifact SHA-256, rejects tick/catch-up interleaving; bootstrap
+  uses `apply_pricebook_at_boot` before restart-recovery ticks): live
   listing medians for mapped catalog `(market_hash_name, phase?)` rows update
   effective market seeds/references while suggested-only/unavailable/missing
-  rows keep catalog heuristics and are counted as fallbacks. Applied metadata
+  rows keep/reset to catalog heuristics (including previously materialized
+  states) and are counted as fallbacks. Applied metadata
   (`World::applied_pricebook`) and live references
   (`MarketState::pricebook_references`) persist with serde defaults/skip so
   snapshots without a PriceBook are unchanged; `GET /api/market-data/status`

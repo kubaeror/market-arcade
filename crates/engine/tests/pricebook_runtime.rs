@@ -70,25 +70,7 @@ fn entry(
     }
 }
 
-fn book_with_redline_median(median: i64) -> PriceBook {
-    let mut entries = vec![
-        live_entry("AK-47 | Redline (Field-Tested)", None, median),
-        entry(
-            "Sticker | Aces High",
-            None,
-            0,
-            Availability::Unavailable,
-            None,
-        ),
-        entry(
-            "Sticker | Banana",
-            None,
-            0,
-            Availability::SuggestedOnly,
-            Some(999),
-        ),
-        live_entry("★ Karambit | Doppler (Factory New)", Some("Ruby"), 50_000),
-    ];
+fn pricebook_from_entries(mut entries: Vec<PriceBookEntry>) -> PriceBook {
     entries.sort_by(|a, b| {
         (a.market_hash_name.as_str(), a.version.as_deref())
             .cmp(&(b.market_hash_name.as_str(), b.version.as_deref()))
@@ -122,6 +104,54 @@ fn book_with_redline_median(median: i64) -> PriceBook {
         coverage,
         entries,
     }
+}
+
+fn book_with_redline_median(median: i64) -> PriceBook {
+    pricebook_from_entries(vec![
+        live_entry("AK-47 | Redline (Field-Tested)", None, median),
+        entry(
+            "Sticker | Aces High",
+            None,
+            0,
+            Availability::Unavailable,
+            None,
+        ),
+        entry(
+            "Sticker | Banana",
+            None,
+            0,
+            Availability::SuggestedOnly,
+            Some(999),
+        ),
+        live_entry("★ Karambit | Doppler (Factory New)", Some("Ruby"), 50_000),
+    ])
+}
+
+fn book_without_live_redline() -> PriceBook {
+    pricebook_from_entries(vec![
+        entry(
+            "AK-47 | Redline (Field-Tested)",
+            None,
+            0,
+            Availability::SuggestedOnly,
+            Some(1_200),
+        ),
+        entry(
+            "Sticker | Aces High",
+            None,
+            0,
+            Availability::Unavailable,
+            None,
+        ),
+        entry(
+            "Sticker | Banana",
+            None,
+            0,
+            Availability::SuggestedOnly,
+            Some(999),
+        ),
+        live_entry("★ Karambit | Doppler (Factory New)", Some("Ruby"), 50_000),
+    ])
 }
 
 fn book() -> PriceBook {
@@ -322,4 +352,148 @@ fn apply_rejects_invalid_book_and_active_catchup() {
         .apply_pricebook(&book(), &"e".repeat(64))
         .expect_err("busy");
     assert!(matches!(err, engine::WorldError::PriceBookBusy(_)));
+}
+
+#[test]
+fn artifact_downgrade_resets_materialized_state_to_heuristic_and_preserves_history() {
+    let (mut world, _catalog) = new_world();
+    {
+        let state = world.market.ensure_state(REDLINE).expect("state");
+        state.last_price_cents = Some(1_111);
+        state.last_trade_time_ms = Some(T0 + 123);
+        state.volume_qty = 7;
+        state.volume_gross_cents = 7_777;
+        state.candles.push(engine::market::Candle {
+            tick: 1,
+            start_ms: T0,
+            open_cents: 1_100,
+            high_cents: 1_200,
+            low_cents: 1_000,
+            close_cents: 1_111,
+            volume_qty: 7,
+            volume_gross_cents: 7_777,
+            trades: 3,
+        });
+    }
+    world
+        .apply_pricebook(&book_with_redline_median(1_500), &"1".repeat(64))
+        .expect("apply live");
+    assert_eq!(world.market.skus[REDLINE].reference_price_cents, 1_500);
+    assert_eq!(world.market.skus[REDLINE].fvm_cents, 1_500);
+    assert_eq!(world.market.pricebook_references[REDLINE], 1_500);
+
+    let downgraded = book_without_live_redline();
+    world
+        .apply_pricebook(&downgraded, &"2".repeat(64))
+        .expect("apply fallback artifact");
+
+    // Effective seeds/references return to the catalog heuristic (1287) for
+    // this both seeds and any materialized SkuMarketState.
+    assert_eq!(world.market.seeds[REDLINE].seed_price_cents, 1_287);
+    assert!(!world.market.pricebook_references.contains_key(REDLINE));
+    let state = &world.market.skus[REDLINE];
+    assert_eq!(state.seed_price_cents, 1_287);
+    assert_eq!(state.reference_price_cents, 1_287);
+    assert_eq!(state.reference_anchor_cents, 1_287);
+    assert_eq!(state.fvm_cents, 1_287);
+    assert_eq!(state.fvm_tick_start_cents, 1_287);
+    let quote = world.quote(REDLINE, None).expect("quote");
+    assert_eq!(quote.seed_price_cents, 1_287);
+    assert_eq!(quote.reference_price_cents, 1_287);
+    assert_eq!(quote.fvm_cents, 1_287);
+    assert_eq!(world.market_reference_price(REDLINE).expect("ref"), 1_287);
+    // Trades/candles/volume survive the fallback reset.
+    let state = &world.market.skus[REDLINE];
+    assert_eq!(state.last_price_cents, Some(1_111));
+    assert_eq!(state.last_trade_time_ms, Some(T0 + 123));
+    assert_eq!(state.volume_qty, 7);
+    assert_eq!(state.volume_gross_cents, 7_777);
+    assert_eq!(state.candles.len(), 1);
+    assert_eq!(state.candles[0].close_cents, 1_111);
+    assert_eq!(state.candles[0].volume_qty, 7);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn boot_apply_before_restart_recovery_is_budget_independent_and_busy_guard_matches() {
+    let (mut base, catalog) = new_world();
+    let profile = base
+        .create_profile("Recovery", domain::Difficulty::Standard, None, T0)
+        .expect("profile");
+    let _ = base
+        .select_session(&profile.id, false, T0)
+        .expect("session");
+    let tick_ms = base.rules.tick_ms;
+    let restart_at = T0 + 12 * tick_ms;
+    let _ = base
+        .recover_after_restart_with_budget(restart_at, 0)
+        .expect("clears active session");
+    assert!(base.restart_catchup_pending());
+    assert!(base.catchup_in_progress());
+    // Materialize Redline state so any ordering difference is observable.
+    let _ = base.market.ensure_state(REDLINE).expect("state");
+    let pending_snapshot = base.to_snapshot_value().expect("snapshot");
+
+    let mut full = World::from_snapshot_value(pending_snapshot.clone()).expect("decode full");
+    let mut split = World::from_snapshot_value(pending_snapshot).expect("decode split");
+    let (_, content) = common::load_catalog_and_content(&data_dir());
+    full.hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate full");
+    split
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate split");
+
+    let changed = book_with_redline_median(1_600);
+    let sha = "f".repeat(64);
+    // Runtime apply rejects deferred restart catch-up as well as active
+    // session catch-up (covered by the dedicated test above).
+    let err = full
+        .apply_pricebook(&changed, &sha)
+        .expect_err("restart recovery must block runtime apply");
+    assert!(matches!(err, engine::WorldError::PriceBookBusy(_)));
+
+    // Explicit boot path installs the artifact before any recovery ticks.
+    assert!(
+        full.apply_pricebook_at_boot(&changed, &sha)
+            .expect("boot full")
+            .is_applied()
+    );
+    assert!(
+        split
+            .apply_pricebook_at_boot(&changed, &sha)
+            .expect("boot split")
+            .is_applied()
+    );
+
+    let _ = full.recover_after_restart_with_budget(restart_at, u64::MAX);
+    assert!(full.catchup_progress.is_none());
+
+    let _ = split.recover_after_restart_with_budget(restart_at, 2);
+    assert!(split.restart_catchup_pending());
+    let mut chunk = 1u64;
+    while let Some(progress) = split.catchup_progress.clone() {
+        let step = split.advance_catchup_step(chunk);
+        if step.done {
+            let _ = split.finish_deferred_catchup(progress.target_real_ms);
+        }
+        chunk = (chunk % 3) + 1;
+    }
+    assert!(split.catchup_progress.is_none());
+    assert_eq!(full.world_time_ms, split.world_time_ms);
+    assert_eq!(full.ticks_processed, split.ticks_processed);
+    assert_eq!(full.revision, split.revision);
+    assert_eq!(
+        full.to_snapshot_value().expect("full snapshot"),
+        split.to_snapshot_value().expect("split snapshot")
+    );
+    assert_eq!(
+        full.applied_pricebook.as_ref().expect("applied").sha256,
+        sha
+    );
+    assert_eq!(full.market.seeds[REDLINE].seed_price_cents, 1_600);
+    assert_eq!(split.market.seeds[REDLINE].seed_price_cents, 1_600);
+    assert_eq!(
+        full.market.skus[REDLINE].seed_price_cents,
+        split.market.skus[REDLINE].seed_price_cents
+    );
 }

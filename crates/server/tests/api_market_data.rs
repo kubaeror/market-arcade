@@ -267,6 +267,61 @@ async fn loaded_pricebook_applies_live_median_reports_status_and_survives_restar
 }
 
 #[tokio::test]
+async fn changed_pricebook_applies_before_pending_restart_recovery() {
+    let temp = temp_data_dir(Some(&fixture_bytes()));
+    let store = Arc::new(MemoryWorldStore::new());
+    let state = boot_temp(temp.path(), Arc::clone(&store)).await;
+    let now = server::state::now_ms();
+    {
+        let mut world = state.world.lock().await;
+        let tick_ms = world.rules.tick_ms;
+        let base = now.div_euclid(tick_ms) * tick_ms;
+        world.world_time_ms = base;
+        world.last_clock_real_ms = base;
+        let profile = world
+            .create_profile("Recovery", domain::Difficulty::Standard, None, base)
+            .expect("profile");
+        let _ = world
+            .select_session(&profile.id, false, base)
+            .expect("session");
+        let restart_at = base + 12 * tick_ms;
+        let _ = world.recover_after_restart_with_budget(restart_at, 0);
+        assert!(world.restart_catchup_pending());
+    }
+    state
+        .persist_world()
+        .await
+        .expect("persist pending recovery");
+    drop(state);
+
+    let mut changed: Value = serde_json::from_slice(&fixture_bytes()).expect("fixture");
+    changed["entries"][0]["median_price_cents"] = 1_600.into();
+    changed["entries"][0]["mean_price_cents"] = 1_600.into();
+    let changed_bytes = serde_json::to_vec_pretty(&changed).expect("encode");
+    fs::write(temp.path().join(PRICEBOOK_FILENAME), &changed_bytes).expect("rewrite");
+    let changed_sha = sha256_hex(&changed_bytes);
+
+    let mut config = test_config(11);
+    config.data_dir = temp.path().to_path_buf();
+    config.startup_catchup_max_ticks = Some(0);
+    let store_dyn: Arc<dyn WorldStore> = store.clone();
+    let restarted = bootstrap_with_store(config, store_dyn)
+        .await
+        .expect("bootstrap with pending recovery and changed artifact");
+    restarted.abort_catchup_task().await;
+    {
+        let world = restarted.world.lock().await;
+        assert_eq!(
+            world.applied_pricebook.as_ref().expect("applied").sha256,
+            changed_sha
+        );
+        assert_eq!(world.market.seeds[REDLINE].seed_price_cents, 1_600);
+    }
+    let stored = store.load().await.expect("load").expect("stored snapshot");
+    assert_eq!(stored.state["applied_pricebook"]["sha256"], changed_sha);
+}
+
+#[tokio::test]
 async fn malformed_present_pricebook_fails_bootstrap_closed() {
     for bytes in [b"{}".as_slice(), b"not json".as_slice()] {
         let temp = temp_data_dir(Some(bytes));
