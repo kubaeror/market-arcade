@@ -835,7 +835,7 @@ fn legacy_world_hydration_backfills_deterministically_and_retry_after_time_does_
     let snapshot = world.to_snapshot_value().expect("snapshot");
     let mut legacy = engine::world::World::from_snapshot_value(snapshot).expect("decode");
     assert!(!legacy.venue_accounts.trade_desk_assortment_seeded);
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let profile_instances = legacy.owned_instances(&alice).len();
     legacy
@@ -885,7 +885,7 @@ fn legacy_world_hydration_backfills_deterministically_and_retry_after_time_does_
 #[test]
 #[allow(clippy::too_many_lines)]
 fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let (mut world, alice) = setup();
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
@@ -1008,7 +1008,7 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
 
 #[test]
 fn metadata_only_catalog_change_does_not_remint_sold_trade_desk_unique() {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let (mut world, alice) = setup();
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
@@ -1109,7 +1109,7 @@ fn metadata_only_catalog_change_does_not_remint_sold_trade_desk_unique() {
 
 #[test]
 fn structural_catalog_expansion_backfills_new_stackable_without_reminting_sold_unique() {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let (mut world, alice) = setup();
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");

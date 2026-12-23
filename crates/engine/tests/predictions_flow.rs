@@ -20,7 +20,7 @@ const TICK: i64 = 300_000;
 const DAY: i64 = 86_400_000;
 
 fn setup() -> (World, String) {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let config = content.config.clone();
     let mut world =

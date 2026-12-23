@@ -361,5 +361,9 @@ fn docs_generator_and_committed_catalog_docs_keep_related_docs_header() {
     )
     .unwrap();
     assert!(committed.contains(header));
+    assert_eq!(
+        generated, committed,
+        "docs/CATALOG.md drifted from the generated full-catalog documentation"
+    );
     let _ = std::fs::remove_dir_all(&docs_dir);
 }

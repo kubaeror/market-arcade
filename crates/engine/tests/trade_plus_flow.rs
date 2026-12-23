@@ -678,7 +678,7 @@ fn lock_expiry_sweep_covers_stacks_and_tick_pipeline() {
 
 #[test]
 fn legacy_hydration_marks_expired_locks_without_notification_burst() {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let (mut world, alice) = setup("Alice");
     let now = world.world_time_ms + 7 * 86_400_000;

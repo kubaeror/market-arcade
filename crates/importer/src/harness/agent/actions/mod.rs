@@ -51,7 +51,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn data_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
     }
 
     #[test]

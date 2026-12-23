@@ -19,7 +19,11 @@ use serde_json::{Value, json};
 const T0: i64 = 1_000_000_000_000;
 
 fn data_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+    common::curated_data_dir()
+}
+
+fn full_data_dir() -> PathBuf {
+    common::repository_data_dir()
 }
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -56,9 +60,14 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
     assert_eq!(metadata.catalog_structure_fingerprint.len(), 16);
     assert_eq!(metadata.content_fingerprint.len(), 16);
     assert_eq!(metadata.config_fingerprint.len(), 16);
-    let (catalog, content) = common::load_catalog_and_content(&data_dir());
+    let (catalog, content) = common::load_catalog_and_content(&full_data_dir());
     let expected_metadata = snapshot_metadata_for(&catalog, &content, &content.config)
         .expect("build expected metadata");
+    assert_eq!(expected_metadata.catalog_fingerprint, "f203ced779be59ca");
+    assert_eq!(
+        expected_metadata.catalog_structure_fingerprint,
+        "366edcc2a5ffd537"
+    );
     assert_eq!(
         world.snapshot_meta.as_ref(),
         Some(&expected_metadata),

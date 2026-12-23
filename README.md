@@ -67,8 +67,9 @@ controller performs the external GitHub push and Coolify deployment at
   shortcuts and reduced-motion-aware live price flash. Public SSE
   `notification` frames carry only generic invalidation hints; private inbox
   content stays behind authenticated `/api/me`.
-- Curated real CS2 catalog under `data/` (550 base items across 16 categories,
-  4,108 SKUs, 29 containers with explicit 10,000-bps drop tables, cached WebP images) and the
+- Full real CS2 catalog under `data/` (17,985 base items across 17 categories,
+  38,346 SKUs, 482 containers with explicit 10,000-bps drop tables, 17,985 cached WebP
+  images), plus the offline `data/pricebook.json` reference artifact and the
   full content data pack (config anchors, 12 contacts / 60 perks, 271 quest
   definitions, events/news/titles/predictions/rivals, office catalog, 28 named
   firms) — see `docs/CATALOG.md` and `docs/CONTENT.md`.

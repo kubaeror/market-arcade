@@ -159,7 +159,7 @@ default 10000 bps that macro events temporarily change.
 - `intake`: `k_soft_bps` 13000 / `k_hard_bps` 20000 (soft/hard cap multipliers
   of the target stock), `base_target_units` per liquidity tier, per-category
   `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`; the
-  committed unit caps are calibrated to the curated catalog variant counts so
+  committed unit caps are calibrated to the curated catalog variant counts (scaled proportionally in virtual/full-catalog mode, with FVM caps also tracking the category reference price level) so
   seeded initial stock starts open rather than immediately FULL: knives 800,
   gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 4000,
   cases_capsules 1400, keys 950, collectibles 400, charms 1000, agents 800,

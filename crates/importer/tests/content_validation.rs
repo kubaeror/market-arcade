@@ -16,7 +16,7 @@ fn data_dir() -> PathBuf {
 }
 
 fn committed() -> (Catalog, importer::content::generate::ContentBundle) {
-    let dir = data_dir();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
     let catalog = load_catalog(&dir).unwrap();
     let bundle = load_content(&dir.join("content")).unwrap();
     (catalog, bundle)
@@ -66,6 +66,17 @@ fn committed_content_validates_with_required_counts() {
     assert!((20..=40).contains(&firm_total));
     assert!(summary.campaign_quests_with_choices >= 8);
     assert_eq!(summary.campaign_quests_with_choices, 10);
+}
+
+#[test]
+fn committed_content_validates_against_full_catalog() {
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).unwrap();
+    let bundle = load_content(&dir.join("content")).unwrap();
+    let summary = validate_bundle(&catalog, &bundle).unwrap();
+    assert_eq!(summary.quests.total, 271);
+    assert_eq!(summary.contacts, 12);
+    assert_eq!(summary.perks, 60);
 }
 
 #[test]

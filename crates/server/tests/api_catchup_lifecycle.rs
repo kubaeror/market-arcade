@@ -14,13 +14,13 @@ use axum::http::{Method, StatusCode};
 use persistence::{MemoryWorldStore, StoredWorld};
 use serde_json::{Value, json};
 use server::app::build_router;
-use server::bootstrap::{ServerConfig, bootstrap_with_store, default_data_dir};
+use server::bootstrap::{ServerConfig, bootstrap_with_store};
 use server::clock::{shutdown_background_tasks, spawn_background_tasks};
 use server::state::{AppState, now_ms};
 
 fn config(seed: u64, startup_catchup_max_ticks: Option<u64>) -> ServerConfig {
     ServerConfig {
-        data_dir: default_data_dir(),
+        data_dir: common::curated_data_dir(),
         database_url: None,
         operator_key: common::OPERATOR_KEY.to_string(),
         session_secret: common::SESSION_SECRET.to_string(),

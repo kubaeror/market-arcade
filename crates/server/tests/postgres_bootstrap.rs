@@ -11,11 +11,11 @@ use axum::http::{Method, StatusCode};
 use common::{create_profile, send_json};
 use persistence::WorldStore;
 use server::app::build_router;
-use server::bootstrap::{ServerConfig, bootstrap, default_data_dir};
+use server::bootstrap::{ServerConfig, bootstrap};
 
 fn postgres_config(url: &str, seed: u64) -> ServerConfig {
     ServerConfig {
-        data_dir: default_data_dir(),
+        data_dir: common::curated_data_dir(),
         database_url: Some(url.to_owned()),
         operator_key: "test-operator-key".to_owned(),
         session_secret: "test-session-secret".to_owned(),

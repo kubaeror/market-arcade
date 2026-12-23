@@ -10,8 +10,14 @@ fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
 }
 
+fn curated_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
+}
+
+/// Mutation tests use the committed curated fixture catalog for fast
+/// validation while production `data/` is validated whole below.
 fn committed() -> (Catalog, PathBuf) {
-    let dir = data_dir();
+    let dir = curated_dir();
     let catalog = load_catalog(&dir).unwrap();
     (catalog, dir)
 }
@@ -28,9 +34,10 @@ fn assert_invalid(catalog: &Catalog, dir: &Path, needle: &str) {
 #[test]
 fn committed_catalog_validates_with_required_counts() {
     let summary = validate_data_dir(&data_dir()).unwrap();
-    assert!((350..=550).contains(&summary.base_items));
-    assert!(summary.skus > 500);
-    assert!(summary.containers >= 8);
+    assert_eq!(summary.base_items, 17_985);
+    assert_eq!(summary.skus, 38_346);
+    assert_eq!(summary.containers, 482);
+    assert_eq!(summary.images_referenced, 17_985);
     assert!(summary.keyless_containers >= 1);
     assert!(summary.key_required_cases >= 1);
     for (category, minimum) in importer::validate::MIN_CATEGORY_COUNTS {
@@ -49,10 +56,10 @@ fn committed_catalog_validates_with_required_counts() {
         summary.container_kinds.values().sum::<usize>(),
         summary.containers
     );
-    assert_eq!(summary.base_items, 550);
-    assert_eq!(summary.containers, 29);
-    let (catalog, dir) = committed();
-    let err = validate_catalog(&catalog, &dir.join("images")).err();
+    let catalog = load_catalog(&data_dir()).unwrap();
+    assert_eq!(catalog.categories.len(), 17);
+    assert_eq!(catalog.collections.len(), 110);
+    let err = validate_catalog(&catalog, &data_dir().join("images")).err();
     assert!(err.is_none());
 }
 

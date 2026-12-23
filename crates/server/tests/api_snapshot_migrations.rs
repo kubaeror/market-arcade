@@ -11,9 +11,7 @@ use engine::WorldError;
 use engine::world::{SnapshotMetadata, snapshot_metadata_for};
 use persistence::{MemoryWorldStore, StoredWorld, WorldStore};
 use serde_json::Value;
-use server::bootstrap::{
-    BootstrapError, bootstrap_with_store, default_data_dir, load_content_data,
-};
+use server::bootstrap::{BootstrapError, bootstrap_with_store, load_content_data};
 use server::state::now_ms;
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -135,7 +133,7 @@ async fn future_and_malformed_snapshots_fail_bootstrapping() {
 #[tokio::test]
 async fn startup_validation_rejects_corrupt_catalog_and_content() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let repo_catalog = std::fs::read_to_string(default_data_dir().join("catalog.json"))
+    let repo_catalog = std::fs::read_to_string(common::curated_data_dir().join("catalog.json"))
         .expect("read repo catalog");
     let mut catalog: Value = serde_json::from_str(&repo_catalog).expect("catalog json");
     catalog["skus"][0]["base_id"] = Value::from("skin-missing");
@@ -157,7 +155,7 @@ async fn startup_validation_rejects_corrupt_catalog_and_content() {
     }
 
     let content_temp = tempfile::tempdir().expect("content tempdir");
-    let repo_content = default_data_dir().join("content");
+    let repo_content = common::curated_data_dir().join("content");
     for stem in domain::content::CONTENT_FILES {
         let source = repo_content.join(format!("{stem}.json"));
         std::fs::copy(&source, content_temp.path().join(format!("{stem}.json")))

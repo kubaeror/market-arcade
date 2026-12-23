@@ -17,7 +17,7 @@ const T0: i64 = 1_000_000_000_000;
 const TICK_MS: i64 = 300_000;
 
 fn data_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+    common::curated_data_dir()
 }
 
 fn new_world_at(now_ms: i64) -> World {

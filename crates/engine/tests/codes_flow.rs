@@ -3,8 +3,6 @@
 
 mod common;
 
-use std::path::PathBuf;
-
 use domain::enums::{Difficulty, Wallet};
 use engine::WorldError;
 use engine::codes::NewCode;
@@ -13,7 +11,7 @@ use engine::world::{World, initialize_new_world};
 const T0: i64 = 1_000_000_000_000;
 
 fn new_world() -> World {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&dir);
     let config = content.config.clone();
     initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")

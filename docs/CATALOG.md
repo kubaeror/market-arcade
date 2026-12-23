@@ -13,45 +13,45 @@ private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | --- | --- |
 | Catalog version | `1.0.0` |
 | Schema version | `1` |
-| Generated at (UTC) | `2026-12-21T18:50:00Z` |
+| Generated at (UTC) | `2026-12-20T00:00:00Z` |
 | Source | [ByMykel/CSGO-API](https://github.com/ByMykel/CSGO-API) (MIT) |
-| Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/` |
+| Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/` |
 | Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
 | Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
-| Committed `catalog.json` | 3869743 bytes |
-| Committed `data/images/` | 551 files, 5944488 bytes |
+| Committed `catalog.json` | 53982457 bytes |
+| Committed `data/images/` | 17986 files, 244360172 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
 
 ## Counts
 
-- Base items: **550** (target 350–550)
-- SKUs: **4108** (stackable: 251, unique_skin_variant: 3857)
-- Containers: **29** (case: 18, pins_capsule: 3, souvenir_package: 2, sticker_capsule: 6)
-- Keyless containers: **9**
-- Key-required weapon cases: **18**
-- Distinct image filenames referenced: **550**
+- Base items: **17985** (target 350–100000)
+- SKUs: **38346** (stackable: 15739, unique_skin_variant: 22607)
+- Containers: **482** (autograph_capsule: 140, case: 42, graffiti_box: 3, music_kit_box: 13, patch_capsule: 7, pins_capsule: 4, source_pack: 6, souvenir_highlight: 14, souvenir_package: 150, sticker_capsule: 103)
+- Keyless containers: **437**
+- Key-required weapon cases: **42**
+- Distinct image filenames referenced: **17985**
 
 ### Base items by category
 
 | Category id | Name | Count | Minimum |
 | --- | --- | ---: | ---: |
-| `knives` | Knives | 28 | 10 |
-| `gloves` | Gloves | 16 | 6 |
-| `rifles` | Rifles | 90 | 20 |
-| `pistols` | Pistols | 74 | 12 |
-| `smgs` | SMGs | 54 | 10 |
-| `heavy` | Heavy | 37 | 8 |
-| `stickers` | Stickers | 82 | 15 |
-| `cases_capsules` | Cases & Capsules | 29 | 8 |
-| `keys` | Keys | 19 | 5 |
-| `collectibles` | Collectibles | 8 | 5 |
-| `charms` | Charms | 20 | 12 |
-| `agents` | Agents | 16 | 10 |
-| `music_kits` | Music Kits | 20 | 10 |
-| `pins` | Pins | 22 | 12 |
-| `patches` | Patches | 18 | 10 |
-| `graffiti` | Graffiti | 17 | 10 |
+| `knives` | Knives | 696 | 10 |
+| `gloves` | Gloves | 94 | 6 |
+| `rifles` | Rifles | 489 | 20 |
+| `pistols` | Pistols | 440 | 12 |
+| `smgs` | SMGs | 304 | 10 |
+| `heavy` | Heavy | 216 | 8 |
+| `stickers` | Stickers | 11927 | 15 |
+| `cases_capsules` | Cases & Capsules | 486 | 8 |
+| `keys` | Keys | 39 | 5 |
+| `collectibles` | Collectibles | 604 | 5 |
+| `charms` | Charms | 78 | 12 |
+| `agents` | Agents | 63 | 10 |
+| `music_kits` | Music Kits | 207 | 10 |
+| `pins` | Pins | 79 | 12 |
+| `patches` | Patches | 112 | 10 |
+| `graffiti` | Graffiti | 2144 | 10 |
 
 ## JSON schema (`schema_version = 1`)
 
@@ -153,35 +153,488 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 
 | Container | Kind | Requires key | Key | Rows | Rare rows | Sum bps |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| CS20 Case (`crate-4669`) | `case` | true | CS20 Case Key | 9 | 2 | 10000 |
-| Chroma Case (`crate-4061`) | `case` | true | Chroma Case Key | 18 | 4 | 10000 |
-| Clutch Case (`crate-4471`) | `case` | true | Clutch Case Key | 22 | 5 | 10000 |
-| Danger Zone Case (`crate-4548`) | `case` | true | Danger Zone Case Key | 19 | 2 | 10000 |
-| Dreams & Nightmares Case (`crate-4818`) | `case` | true | Dreams & Nightmares Case Key | 10 | 3 | 10000 |
-| Fever Case (`crate-7007`) | `case` | true | Fever Case Key | 8 | 1 | 10000 |
-| Fracture Case (`crate-4698`) | `case` | true | Fracture Case Key | 11 | 3 | 10000 |
-| Gallery Case (`crate-7003`) | `case` | true | Gallery Case Key | 9 | 2 | 10000 |
-| Gamma Case (`crate-4236`) | `case` | true | Gamma Case Key | 21 | 4 | 10000 |
-| Glove Case (`crate-4288`) | `case` | true | Glove Case Key | 24 | 7 | 10000 |
-| Horizon Case (`crate-4482`) | `case` | true | Horizon Case Key | 19 | 2 | 10000 |
-| Kilowatt Case (`crate-4904`) | `case` | true | Kilowatt Case Key | 9 | 2 | 10000 |
-| Operation Wildfire Case (`crate-4187`) | `case` | true | Operation Wildfire Case Key | 17 | 1 | 10000 |
-| Prisma Case (`crate-4598`) | `case` | true | Prisma Case Key | 19 | 2 | 10000 |
-| Recoil Case (`crate-4846`) | `case` | true | Recoil Case Key | 11 | 4 | 10000 |
-| Revolution Case (`crate-4880`) | `case` | true | Revolution Case Key | 12 | 5 | 10000 |
-| Snakebite Case (`crate-4747`) | `case` | true | Snakebite Case Key | 21 | 4 | 10000 |
-| Spectrum Case (`crate-4351`) | `case` | true | Spectrum Case Key | 19 | 2 | 10000 |
+| CS20 Case (`crate-4669`) | `case` | true | CS20 Case Key | 30 | 13 | 10000 |
+| CS:GO Weapon Case (`crate-4001`) | `case` | true | CS:GO Case Key | 74 | 65 | 10000 |
+| CS:GO Weapon Case 2 (`crate-4004`) | `case` | true | CS:GO Case Key | 77 | 65 | 10000 |
+| CS:GO Weapon Case 3 (`crate-4010`) | `case` | true | CS:GO Case Key | 77 | 65 | 10000 |
+| Chroma 2 Case (`crate-4089`) | `case` | true | Chroma 2 Case Key | 75 | 60 | 10000 |
+| Chroma 3 Case (`crate-4233`) | `case` | true | Chroma 3 Case Key | 77 | 60 | 10000 |
+| Chroma Case (`crate-4061`) | `case` | true | Chroma Case Key | 74 | 60 | 10000 |
+| Clutch Case (`crate-4471`) | `case` | true | Clutch Case Key | 41 | 24 | 10000 |
+| Danger Zone Case (`crate-4548`) | `case` | true | Danger Zone Case Key | 69 | 52 | 10000 |
+| Dreams & Nightmares Case (`crate-4818`) | `case` | true | Dreams & Nightmares Case Key | 67 | 50 | 10000 |
+| Falchion Case (`crate-4091`) | `case` | true | Falchion Case Key | 29 | 13 | 10000 |
+| Fever Case (`crate-7007`) | `case` | true | Fever Case Key | 69 | 52 | 10000 |
+| Fracture Case (`crate-4698`) | `case` | true | Fracture Case Key | 69 | 52 | 10000 |
+| Gallery Case (`crate-7003`) | `case` | true | Gallery Case Key | 30 | 13 | 10000 |
+| Gamma 2 Case (`crate-4281`) | `case` | true | Gamma 2 Case Key | 67 | 50 | 10000 |
+| Gamma Case (`crate-4236`) | `case` | true | Gamma Case Key | 67 | 50 | 10000 |
+| Glove Case (`crate-4288`) | `case` | true | Glove Case Key | 41 | 24 | 10000 |
+| Horizon Case (`crate-4482`) | `case` | true | Horizon Case Key | 69 | 52 | 10000 |
+| Huntsman Weapon Case (`crate-4017`) | `case` | true | Huntsman Case Key | 28 | 13 | 10000 |
+| Kilowatt Case (`crate-4904`) | `case` | true | Kilowatt Case Key | 30 | 13 | 10000 |
+| Operation Bravo Case (`crate-4003`) | `case` | true | CS:GO Case Key | 80 | 65 | 10000 |
+| Operation Breakout Weapon Case (`crate-4018`) | `case` | true | Operation Breakout Case Key | 27 | 13 | 10000 |
+| Operation Broken Fang Case (`crate-4717`) | `case` | true | Operation Broken Fang Case Key | 41 | 24 | 10000 |
+| Operation Hydra Case (`crate-4352`) | `case` | true | Operation Hydra Case Key | 41 | 24 | 10000 |
+| Operation Phoenix Weapon Case (`crate-4011`) | `case` | true | Operation Phoenix Case Key | 78 | 65 | 10000 |
+| Operation Riptide Case (`crate-4790`) | `case` | true | Operation Riptide Case Key | 67 | 50 | 10000 |
+| Operation Vanguard Weapon Case (`crate-4029`) | `case` | true | Operation Vanguard Case Key | 79 | 65 | 10000 |
+| Operation Wildfire Case (`crate-4187`) | `case` | true | Operation Wildfire Case Key | 29 | 13 | 10000 |
+| Prisma 2 Case (`crate-4695`) | `case` | true | Prisma 2 Case Key | 69 | 52 | 10000 |
+| Prisma Case (`crate-4598`) | `case` | true | Prisma Case Key | 69 | 52 | 10000 |
+| Recoil Case (`crate-4846`) | `case` | true | Recoil Case Key | 41 | 24 | 10000 |
+| Revolution Case (`crate-4880`) | `case` | true | Revolution Case Key | 41 | 24 | 10000 |
+| Revolver Case (`crate-4186`) | `case` | true | Revolver Case Key | 82 | 65 | 10000 |
+| Shadow Case (`crate-4138`) | `case` | true | Shadow Case Key | 29 | 13 | 10000 |
+| Shattered Web Case (`crate-4620`) | `case` | true | Shattered Web Case Key | 69 | 52 | 10000 |
+| Snakebite Case (`crate-4747`) | `case` | true | Snakebite Case Key | 41 | 24 | 10000 |
+| Spectrum 2 Case (`crate-4403`) | `case` | true | Spectrum 2 Case Key | 77 | 60 | 10000 |
+| Spectrum Case (`crate-4351`) | `case` | true | Spectrum Case Key | 77 | 60 | 10000 |
+| Winter Offensive Weapon Case (`crate-4009`) | `case` | true | Winter Offensive Case Key | 78 | 65 | 10000 |
+| eSports 2013 Case (`crate-4002`) | `case` | true | eSports Key | 74 | 65 | 10000 |
+| eSports 2013 Winter Case (`crate-4005`) | `case` | true | eSports Key | 77 | 65 | 10000 |
+| eSports 2014 Summer Case (`crate-4019`) | `case` | true | eSports Key | 82 | 65 | 10000 |
+| 10 Year Birthday Sticker Capsule (`crate-4847`) | `sticker_capsule` | false | — | 65 | 0 | 10000 |
+| 2020 RMR Challengers (`crate-4744`) | `sticker_capsule` | false | — | 32 | 0 | 10000 |
+| 2020 RMR Contenders (`crate-4745`) | `sticker_capsule` | false | — | 32 | 0 | 10000 |
+| 2020 RMR Legends (`crate-4743`) | `sticker_capsule` | false | — | 32 | 0 | 10000 |
+| 2021 Community Sticker Capsule (`crate-4782`) | `sticker_capsule` | false | — | 21 | 0 | 10000 |
+| Ambush Sticker Capsule (`crate-4905`) | `sticker_capsule` | false | — | 21 | 0 | 10000 |
+| Antwerp 2022 Challengers Sticker Capsule (`crate-4833`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Antwerp 2022 Contenders Sticker Capsule (`crate-4834`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Antwerp 2022 Legends Sticker Capsule (`crate-4832`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Atlanta 2017 Challengers (Holo/Foil) (`crate-4324`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Atlanta 2017 Legends (Holo/Foil) (`crate-4323`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Austin 2025 Challengers Sticker Capsule (`crate-5118`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Austin 2025 Contenders Sticker Capsule (`crate-5119`) | `sticker_capsule` | false | — | 68 | 0 | 10000 |
+| Austin 2025 Legends Sticker Capsule (`crate-5117`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Battlefield 2042 Sticker Capsule (`crate-4789`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| Berlin 2019 Legends (Holo/Foil) (`crate-4654`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Berlin 2019 Minor Challengers (Holo/Foil) (`crate-4656`) | `sticker_capsule` | false | — | 24 | 0 | 10000 |
+| Berlin 2019 Returning Challengers (Holo/Foil) (`crate-4655`) | `sticker_capsule` | false | — | 12 | 0 | 10000 |
 | Bestiary Capsule (`crate-4283`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
-| Enfu Sticker Capsule (`crate-4090`) | `sticker_capsule` | false | — | 5 | 0 | 10000 |
+| Boston 2018 Attending Legends (Holo/Foil) (`crate-4478`) | `sticker_capsule` | false | — | 16 | 0 | 10000 |
+| Boston 2018 Legends (Holo/Foil) (`crate-4456`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Boston 2018 Minor Challengers (Holo/Foil) (`crate-4458`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Boston 2018 Minor Challengers with Flash Gaming (Holo/Foil) (`crate-4474`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Boston 2018 Returning Challengers (Holo/Foil) (`crate-4457`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Broken Fang Sticker Collection (`crate-4729`) | `sticker_capsule` | false | — | 16 | 0 | 10000 |
+| Budapest 2025 Challengers Sticker Capsule (`crate-5217`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Budapest 2025 Contenders Sticker Capsule (`crate-5218`) | `sticker_capsule` | false | — | 68 | 0 | 10000 |
+| Budapest 2025 Legends Sticker Capsule (`crate-5216`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| CS20 Sticker Capsule (`crate-4670`) | `sticker_capsule` | false | — | 20 | 0 | 10000 |
+| Chicken Capsule (`crate-4477`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| Cologne 2016 Challengers (Holo/Foil) (`crate-4255`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Cologne 2016 Legends (Holo/Foil) (`crate-4254`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Cologne 2026 Sticker Capsule (`crate-4040`) | `sticker_capsule` | false | — | 579 | 0 | 10000 |
+| Cologne 2026 Sticker Capsule (`crate-5316`) | `sticker_capsule` | false | — | 772 | 0 | 10000 |
+| Cologne 2026 Sticker Capsule (`crate-5329`) | `sticker_capsule` | false | — | 20 | 0 | 10000 |
+| Cologne 2026 Team Sticker Capsule (`crate-5317`) | `sticker_capsule` | false | — | 231 | 0 | 10000 |
+| Community Capsule 2018 (`crate-4470`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
+| Community Sticker Capsule 1 (`crate-4016`) | `sticker_capsule` | true | Community Sticker Capsule 1 Key | 17 | 0 | 10000 |
+| Copenhagen 2024 Challengers Sticker Capsule (`crate-4924`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Copenhagen 2024 Contenders Sticker Capsule (`crate-4925`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Copenhagen 2024 Legends Sticker Capsule (`crate-4923`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| DreamHack 2014 Legends (Holo/Foil) (`crate-4030`) | `sticker_capsule` | false | — | 13 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Challengers (Foil) (`crate-4157`) | `sticker_capsule` | false | — | 9 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Legends (Foil) (`crate-4156`) | `sticker_capsule` | false | — | 9 | 0 | 10000 |
+| EMS Katowice 2014 Challengers (`crate-4014`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| EMS Katowice 2014 Legends (`crate-4015`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| ESL One Cologne 2014 Challengers (`crate-4021`) | `sticker_capsule` | false | — | 19 | 0 | 10000 |
+| ESL One Cologne 2014 Legends (`crate-4020`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2015 Challengers (Foil) (`crate-4110`) | `sticker_capsule` | false | — | 9 | 0 | 10000 |
+| ESL One Cologne 2015 Legends (Foil) (`crate-4109`) | `sticker_capsule` | false | — | 9 | 0 | 10000 |
+| ESL One Katowice 2015 Challengers (Holo/Foil) (`crate-4087`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| ESL One Katowice 2015 Legends (Holo/Foil) (`crate-4086`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| Enfu Sticker Capsule (`crate-4090`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
+| Espionage Sticker Capsule (`crate-4879`) | `sticker_capsule` | false | — | 21 | 0 | 10000 |
+| Feral Predators Capsule (`crate-4599`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Half-Life: Alyx Sticker Capsule (`crate-4694`) | `sticker_capsule` | false | — | 13 | 0 | 10000 |
+| Halo Capsule (`crate-4597`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| Jackass Sticker Capsule (`crate-7041`) | `sticker_capsule` | false | — | 39 | 0 | 10000 |
+| Katowice 2019 Legends (Holo/Foil) (`crate-4584`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Katowice 2019 Minor Challengers (Holo/Foil) (`crate-4586`) | `sticker_capsule` | false | — | 22 | 0 | 10000 |
+| Katowice 2019 Returning Challengers (Holo/Foil) (`crate-4585`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
+| Krakow 2017 Challengers (Holo/Foil) (`crate-4392`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Krakow 2017 Legends (Holo/Foil) (`crate-4391`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| London 2018 Legends (Holo/Foil) (`crate-4533`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| London 2018 Minor Challengers (Holo/Foil) (`crate-4535`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| London 2018 Returning Challengers (Holo/Foil) (`crate-4534`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| MLG Columbus 2016 Challengers (Holo/Foil) (`crate-4206`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| MLG Columbus 2016 Legends (Holo/Foil) (`crate-4205`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Operation Riptide Sticker Collection (`crate-4783`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
+| Paris 2023 Challengers Sticker Capsule (`crate-4891`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Paris 2023 Contenders Sticker Capsule (`crate-4892`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Paris 2023 Legends Sticker Capsule (`crate-4890`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
 | Perfect World Sticker Capsule 1 (`crate-4404`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
-| Slid3 Capsule (`crate-4184`) | `sticker_capsule` | false | — | 6 | 0 | 10000 |
+| Perfect World Sticker Capsule 2 (`crate-4405`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
+| Pinups Capsule (`crate-4183`) | `sticker_capsule` | false | — | 12 | 0 | 10000 |
+| Poorly Drawn Capsule (`crate-4746`) | `sticker_capsule` | false | — | 20 | 0 | 10000 |
+| Recoil Sticker Collection (`crate-4719`) | `sticker_capsule` | false | — | 32 | 0 | 10000 |
+| Rio 2022 Challengers Sticker Capsule (`crate-4858`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Rio 2022 Contenders Sticker Capsule (`crate-4859`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Rio 2022 Legends Sticker Capsule (`crate-4857`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Riptide Surf Shop Sticker Collection (`crate-4779`) | `sticker_capsule` | false | — | 72 | 0 | 10000 |
+| Shanghai 2024 Challengers Sticker Capsule (`crate-4965`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Shanghai 2024 Contenders Sticker Capsule (`crate-4966`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Shanghai 2024 Legends Sticker Capsule (`crate-4964`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Shattered Web Sticker Collection (`crate-4600`) | `sticker_capsule` | false | — | 9 | 0 | 10000 |
+| Singapore 2026 Sticker Capsule (`crate-5416`) | `sticker_capsule` | false | — | 772 | 0 | 10000 |
+| Singapore 2026 Sticker Capsule (`crate-5425`) | `sticker_capsule` | false | — | 20 | 0 | 10000 |
+| Singapore 2026 Team Sticker Capsule (`crate-5417`) | `sticker_capsule` | false | — | 132 | 0 | 10000 |
+| Skill Groups Capsule (`crate-4547`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Slid3 Capsule (`crate-4184`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
 | Sticker Capsule (`crate-4007`) | `sticker_capsule` | true | CS:GO Capsule Key | 15 | 0 | 10000 |
-| Sticker Capsule 2 (`crate-4012`) | `sticker_capsule` | true | CS:GO Capsule Key | 6 | 0 | 10000 |
+| Sticker Capsule 2 (`crate-4012`) | `sticker_capsule` | true | CS:GO Capsule Key | 16 | 0 | 10000 |
+| Stockholm 2021 Challengers Sticker Capsule (`crate-4804`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Stockholm 2021 Contenders Sticker Capsule (`crate-4805`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Stockholm 2021 Legends Sticker Capsule (`crate-4803`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
+| Sugarface Capsule (`crate-4282`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
+| Team Roles Capsule (`crate-4185`) | `sticker_capsule` | false | — | 11 | 0 | 10000 |
+| The Boardroom Sticker Capsule (`crate-4784`) | `sticker_capsule` | false | — | 22 | 0 | 10000 |
+| Warhammer 40,000 Adeptus Astartes Sticker Capsule (`crate-7013`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Warhammer 40,000 Imperium Sticker Capsule (`crate-7015`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Warhammer 40,000 Sticker Capsule (`crate-4616`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
+| Warhammer 40,000 Traitor Astartes Sticker Capsule (`crate-7011`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Warhammer 40,000 Xenos Sticker Capsule (`crate-7017`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
+| Antwerp 2022 Challengers Autograph Capsule (`crate-4843`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Antwerp 2022 Champions Autograph Capsule (`crate-4845`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Antwerp 2022 Contenders Autograph Capsule (`crate-4844`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Antwerp 2022 Legends Autograph Capsule (`crate-4842`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Austin 2025 Challengers Autograph Capsule (`crate-5132`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Austin 2025 Champions Autograph Capsule (`crate-5134`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Austin 2025 Contenders Autograph Capsule (`crate-5133`) | `autograph_capsule` | false | — | 320 | 0 | 10000 |
+| Austin 2025 Legends Autograph Capsule (`crate-5131`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Autograph Capsule | Astralis | Atlanta 2017 (`crate-4327`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Astralis | Cologne 2016 (`crate-4270`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Astralis | MLG Columbus 2016 (`crate-4221`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Challengers (Foil) | Atlanta 2017 (`crate-4325`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Challengers (Foil) | Cluj-Napoca 2015 (`crate-4158`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Challengers (Foil) | Cologne 2016 (`crate-4256`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Challengers (Foil) | MLG Columbus 2016 (`crate-4207`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Cloud9 G2A | Cologne 2015 (`crate-4130`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Cloud9 | Cluj-Napoca 2015 (`crate-4169`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Cloud9 | MLG Columbus 2016 (`crate-4218`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Counter Logic Gaming | Cluj-Napoca 2015 (`crate-4162`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Counter Logic Gaming | Cologne 2015 (`crate-4129`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Counter Logic Gaming | Cologne 2016 (`crate-4260`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Counter Logic Gaming | MLG Columbus 2016 (`crate-4211`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | FaZe Clan | Atlanta 2017 (`crate-4329`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | FaZe Clan | Cologne 2016 (`crate-4269`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | FaZe Clan | MLG Columbus 2016 (`crate-4220`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Flipsid3 Tactics | Atlanta 2017 (`crate-4330`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Flipsid3 Tactics | Cluj-Napoca 2015 (`crate-4164`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Flipsid3 Tactics | Cologne 2015 (`crate-4128`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Flipsid3 Tactics | Cologne 2016 (`crate-4262`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Flipsid3 Tactics | MLG Columbus 2016 (`crate-4213`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Fnatic | Atlanta 2017 (`crate-4331`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Fnatic | Cluj-Napoca 2015 (`crate-4174`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Fnatic | Cologne 2015 (`crate-4115`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Fnatic | Cologne 2016 (`crate-4272`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Fnatic | MLG Columbus 2016 (`crate-4223`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | G2 Esports | Atlanta 2017 (`crate-4332`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | G2 Esports | Cluj-Napoca 2015 (`crate-4170`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | G2 Esports | Cologne 2016 (`crate-4268`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | G2 Esports | MLG Columbus 2016 (`crate-4219`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | GODSENT | Atlanta 2017 (`crate-4334`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Gambit Gaming | Atlanta 2017 (`crate-4333`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Gambit Gaming | Cologne 2016 (`crate-4261`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Gambit Gaming | MLG Columbus 2016 (`crate-4212`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Group A (Foil) | Cologne 2015 (`crate-4111`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Autograph Capsule | Group B (Foil) | Cologne 2015 (`crate-4112`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Autograph Capsule | Group C (Foil) | Cologne 2015 (`crate-4113`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Autograph Capsule | Group D (Foil) | Cologne 2015 (`crate-4114`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Autograph Capsule | HellRaisers | Atlanta 2017 (`crate-4335`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Legends (Foil) | Atlanta 2017 (`crate-4326`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Legends (Foil) | Cluj-Napoca 2015 (`crate-4159`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Legends (Foil) | Cologne 2016 (`crate-4257`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Legends (Foil) | MLG Columbus 2016 (`crate-4208`) | `autograph_capsule` | false | — | 40 | 0 | 10000 |
+| Autograph Capsule | Luminosity Gaming | Cluj-Napoca 2015 (`crate-4175`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Luminosity Gaming | Cologne 2015 (`crate-4116`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Luminosity Gaming | MLG Columbus 2016 (`crate-4224`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Natus Vincere | Atlanta 2017 (`crate-4337`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Natus Vincere | Cluj-Napoca 2015 (`crate-4167`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Natus Vincere | Cologne 2015 (`crate-4117`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Natus Vincere | Cologne 2016 (`crate-4265`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Natus Vincere | MLG Columbus 2016 (`crate-4216`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Ninjas in Pyjamas | Cluj-Napoca 2015 (`crate-4160`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Ninjas in Pyjamas | Cologne 2015 (`crate-4118`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Ninjas in Pyjamas | Cologne 2016 (`crate-4258`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Ninjas in Pyjamas | MLG Columbus 2016 (`crate-4209`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | North | Atlanta 2017 (`crate-4338`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | OpTic Gaming | Atlanta 2017 (`crate-4339`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | OpTic Gaming | Cologne 2016 (`crate-4259`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Renegades | Cologne 2015 (`crate-4124`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | SK Gaming | Atlanta 2017 (`crate-4340`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | SK Gaming | Cologne 2016 (`crate-4267`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Splyce | MLG Columbus 2016 (`crate-4210`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Dignitas | Cluj-Napoca 2015 (`crate-4161`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Dignitas | Cologne 2016 (`crate-4273`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team EnVyUs | Atlanta 2017 (`crate-4328`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team EnVyUs | Cluj-Napoca 2015 (`crate-4173`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team EnVyUs | Cologne 2015 (`crate-4119`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team EnVyUs | Cologne 2016 (`crate-4271`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team EnVyUs | MLG Columbus 2016 (`crate-4222`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Immunity | Cologne 2015 (`crate-4125`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Kinguin | Cologne 2015 (`crate-4127`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Liquid | Atlanta 2017 (`crate-4341`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Liquid | Cluj-Napoca 2015 (`crate-4165`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Liquid | Cologne 2016 (`crate-4263`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team Liquid | MLG Columbus 2016 (`crate-4214`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team SoloMid | Cluj-Napoca 2015 (`crate-4172`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team SoloMid | Cologne 2015 (`crate-4121`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Team eBettle | Cologne 2015 (`crate-4126`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Titan | Cluj-Napoca 2015 (`crate-4171`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Titan | Cologne 2015 (`crate-4120`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Vexed Gaming | Cluj-Napoca 2015 (`crate-4163`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Virtus.Pro | Atlanta 2017 (`crate-4342`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Virtus.Pro | Cluj-Napoca 2015 (`crate-4168`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Virtus.Pro | Cologne 2015 (`crate-4122`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Virtus.Pro | Cologne 2016 (`crate-4266`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | Virtus.Pro | MLG Columbus 2016 (`crate-4217`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | mousesports | Atlanta 2017 (`crate-4336`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | mousesports | Cluj-Napoca 2015 (`crate-4166`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | mousesports | Cologne 2015 (`crate-4123`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | mousesports | Cologne 2016 (`crate-4264`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Autograph Capsule | mousesports | MLG Columbus 2016 (`crate-4215`) | `autograph_capsule` | false | — | 5 | 0 | 10000 |
+| Berlin 2019 Legends Autograph Capsule (`crate-4657`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Berlin 2019 Minor Challengers Autograph Capsule (`crate-4659`) | `autograph_capsule` | false | — | 165 | 0 | 10000 |
+| Berlin 2019 Returning Challengers Autograph Capsule (`crate-4658`) | `autograph_capsule` | false | — | 75 | 0 | 10000 |
+| Boston 2018 Attending Legends Autograph Capsule (`crate-4479`) | `autograph_capsule` | false | — | 105 | 0 | 10000 |
+| Boston 2018 Legends Autograph Capsule (`crate-4459`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Boston 2018 Minor Challengers Autograph Capsule (`crate-4461`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Boston 2018 Minor Challengers with Flash Gaming Autograph Capsule (`crate-4475`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Boston 2018 Returning Challengers Autograph Capsule (`crate-4460`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Budapest 2025 Challengers Autograph Capsule (`crate-5231`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Budapest 2025 Champions Autograph Capsule (`crate-5233`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Budapest 2025 Contenders Autograph Capsule (`crate-5232`) | `autograph_capsule` | false | — | 320 | 0 | 10000 |
+| Budapest 2025 Legends Autograph Capsule (`crate-5230`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Cologne 2026 Autograph Capsule (`crate-5318`) | `autograph_capsule` | false | — | 1140 | 0 | 10000 |
+| Copenhagen 2024 Challengers Autograph Capsule (`crate-4938`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Copenhagen 2024 Champions Autograph Capsule (`crate-4940`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Copenhagen 2024 Contenders Autograph Capsule (`crate-4939`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Copenhagen 2024 Legends Autograph Capsule (`crate-4937`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Katowice 2019 Legends Autograph Capsule (`crate-4587`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Katowice 2019 Minor Challengers Autograph Capsule (`crate-4589`) | `autograph_capsule` | false | — | 150 | 0 | 10000 |
+| Katowice 2019 Returning Challengers Autograph Capsule (`crate-4588`) | `autograph_capsule` | false | — | 90 | 0 | 10000 |
+| Krakow 2017 Challengers Autograph Capsule (`crate-4393`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Krakow 2017 Legends Autograph Capsule (`crate-4394`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| London 2018 Legends Autograph Capsule (`crate-4536`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| London 2018 Minor Challengers Autograph Capsule (`crate-4538`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| London 2018 Returning Challengers Autograph Capsule (`crate-4537`) | `autograph_capsule` | false | — | 120 | 0 | 10000 |
+| Paris 2023 Challengers Autograph Capsule (`crate-4901`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Paris 2023 Champions Autograph Capsule (`crate-4903`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Paris 2023 Contenders Autograph Capsule (`crate-4902`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Paris 2023 Legends Autograph Capsule (`crate-4900`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Rio 2022 Challengers Autograph Capsule (`crate-4868`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Rio 2022 Champions Autograph Capsule (`crate-4870`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Rio 2022 Contenders Autograph Capsule (`crate-4869`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Rio 2022 Legends Autograph Capsule (`crate-4867`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Shanghai 2024 Challengers Autograph Capsule (`crate-4979`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Shanghai 2024 Champions Autograph Capsule (`crate-4981`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
+| Shanghai 2024 Contenders Autograph Capsule (`crate-4980`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Shanghai 2024 Legends Autograph Capsule (`crate-4978`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
+| Singapore 2026 Autograph Capsule (`crate-5418`) | `autograph_capsule` | false | — | 660 | 0 | 10000 |
+| Stockholm 2021 Champions Autograph Capsule (`crate-4816`) | `autograph_capsule` | false | — | 15 | 0 | 10000 |
+| Stockholm 2021 Finalists Autograph Capsule (`crate-4817`) | `autograph_capsule` | false | — | 105 | 0 | 10000 |
+| Antwerp 2022 Ancient Souvenir Package (`crate-4839`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Antwerp 2022 Dust II Souvenir Package (`crate-4837`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Antwerp 2022 Inferno Souvenir Package (`crate-4835`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Antwerp 2022 Mirage Souvenir Package (`crate-4836`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Antwerp 2022 Nuke Souvenir Package (`crate-4840`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Antwerp 2022 Overpass Souvenir Package (`crate-4838`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Antwerp 2022 Vertigo Souvenir Package (`crate-4841`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Atlanta 2017 Cache Souvenir Package (`crate-4348`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| Atlanta 2017 Cobblestone Souvenir Package (`crate-4346`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Atlanta 2017 Dust II Souvenir Package (`crate-4344`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Atlanta 2017 Mirage Souvenir Package (`crate-4345`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Atlanta 2017 Nuke Souvenir Package (`crate-4350`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| Atlanta 2017 Overpass Souvenir Package (`crate-4347`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Atlanta 2017 Train Souvenir Package (`crate-4349`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Austin 2025 Ancient Souvenir Package (`crate-5124`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Anubis Souvenir Package (`crate-5122`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Dust II Souvenir Package (`crate-5123`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Inferno Souvenir Package (`crate-5120`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Austin 2025 Mirage Souvenir Package (`crate-5121`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Nuke Souvenir Package (`crate-5125`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Austin 2025 Train Souvenir Package (`crate-5126`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Berlin 2019 Dust II Souvenir Package (`crate-4662`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Berlin 2019 Inferno Souvenir Package (`crate-4660`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Berlin 2019 Mirage Souvenir Package (`crate-4661`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Berlin 2019 Nuke Souvenir Package (`crate-4665`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Berlin 2019 Overpass Souvenir Package (`crate-4663`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Berlin 2019 Train Souvenir Package (`crate-4664`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
 | Berlin 2019 Vertigo Souvenir Package (`crate-4666`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| Boston 2018 Cache Souvenir Package (`crate-4467`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| Boston 2018 Cobblestone Souvenir Package (`crate-4465`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Boston 2018 Inferno Souvenir Package (`crate-4463`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| Boston 2018 Mirage Souvenir Package (`crate-4464`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Boston 2018 Nuke Souvenir Package (`crate-4469`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| Boston 2018 Overpass Souvenir Package (`crate-4466`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Boston 2018 Train Souvenir Package (`crate-4468`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Budapest 2025 Ancient Souvenir Package (`crate-5223`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Budapest 2025 Dust II Souvenir Package (`crate-5222`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Budapest 2025 Inferno Souvenir Package (`crate-5219`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Budapest 2025 Mirage Souvenir Package (`crate-5220`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Budapest 2025 Nuke Souvenir Package (`crate-5224`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Budapest 2025 Overpass Souvenir Package (`crate-5221`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Budapest 2025 Train Souvenir Package (`crate-5225`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Cologne 2016 Cache Souvenir Package (`crate-4278`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| Cologne 2016 Cobblestone Souvenir Package (`crate-4276`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Cologne 2016 Dust II Souvenir Package (`crate-4274`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Cologne 2016 Mirage Souvenir Package (`crate-4275`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Cologne 2016 Nuke Souvenir Package (`crate-4280`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| Cologne 2016 Overpass Souvenir Package (`crate-4277`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Cologne 2016 Train Souvenir Package (`crate-4279`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Copenhagen 2024 Ancient Souvenir Package (`crate-4930`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Copenhagen 2024 Anubis Souvenir Package (`crate-4928`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Copenhagen 2024 Inferno Souvenir Package (`crate-4926`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Copenhagen 2024 Mirage Souvenir Package (`crate-4927`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Copenhagen 2024 Nuke Souvenir Package (`crate-4931`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Copenhagen 2024 Overpass Souvenir Package (`crate-4929`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Copenhagen 2024 Vertigo Souvenir Package (`crate-4932`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| DreamHack 2013 Souvenir Package (`crate-4006`) | `souvenir_package` | false | — | 92 | 0 | 10000 |
+| DreamHack 2014 Cache Souvenir Package (`crate-4035`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| DreamHack 2014 Cobblestone Souvenir Package (`crate-4036`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| DreamHack 2014 Dust II Souvenir Package (`crate-4031`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| DreamHack 2014 Inferno Souvenir Package (`crate-4032`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| DreamHack 2014 Mirage Souvenir Package (`crate-4033`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| DreamHack 2014 Nuke Souvenir Package (`crate-4034`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| DreamHack 2014 Overpass Souvenir Package (`crate-4037`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Cache Souvenir Package (`crate-4181`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Cobblestone Souvenir Package (`crate-4179`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Dust II Souvenir Package (`crate-4176`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Inferno Souvenir Package (`crate-4178`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Mirage Souvenir Package (`crate-4177`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Overpass Souvenir Package (`crate-4180`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| DreamHack Cluj-Napoca 2015 Train Souvenir Package (`crate-4182`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| EMS One 2014 Souvenir Package (`crate-4013`) | `souvenir_package` | false | — | 91 | 0 | 10000 |
+| ESL One Cologne 2014 Cache Souvenir Package (`crate-4026`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| ESL One Cologne 2014 Cobblestone Souvenir Package (`crate-4027`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2014 Dust II Souvenir Package (`crate-4022`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
 | ESL One Cologne 2014 Inferno Souvenir Package (`crate-4023`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
-| Collectible Pins Capsule Series 1 (`crate-4235`) | `pins_capsule` | false | — | 6 | 0 | 10000 |
+| ESL One Cologne 2014 Mirage Souvenir Package (`crate-4024`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2014 Nuke Souvenir Package (`crate-4025`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| ESL One Cologne 2014 Overpass Souvenir Package (`crate-4028`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2015 Cache Souvenir Package (`crate-4136`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| ESL One Cologne 2015 Cobblestone Souvenir Package (`crate-4134`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2015 Dust II Souvenir Package (`crate-4131`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| ESL One Cologne 2015 Inferno Souvenir Package (`crate-4133`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| ESL One Cologne 2015 Mirage Souvenir Package (`crate-4132`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2015 Overpass Souvenir Package (`crate-4135`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Cologne 2015 Train Souvenir Package (`crate-4137`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Katowice 2015 Cache Souvenir Package (`crate-4083`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| ESL One Katowice 2015 Cobblestone Souvenir Package (`crate-4084`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Katowice 2015 Dust II Souvenir Package (`crate-4079`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| ESL One Katowice 2015 Inferno Souvenir Package (`crate-4080`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| ESL One Katowice 2015 Mirage Souvenir Package (`crate-4081`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| ESL One Katowice 2015 Nuke Souvenir Package (`crate-4082`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| ESL One Katowice 2015 Overpass Souvenir Package (`crate-4085`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Katowice 2019 Cache Souvenir Package (`crate-4594`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| Katowice 2019 Dust II Souvenir Package (`crate-4592`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| Katowice 2019 Inferno Souvenir Package (`crate-4590`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Katowice 2019 Mirage Souvenir Package (`crate-4591`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Katowice 2019 Nuke Souvenir Package (`crate-4596`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Katowice 2019 Overpass Souvenir Package (`crate-4593`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Katowice 2019 Train Souvenir Package (`crate-4595`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Krakow 2017 Cache Souvenir Package (`crate-4400`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| Krakow 2017 Cobblestone Souvenir Package (`crate-4398`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Krakow 2017 Inferno Souvenir Package (`crate-4396`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| Krakow 2017 Mirage Souvenir Package (`crate-4397`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Krakow 2017 Nuke Souvenir Package (`crate-4402`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| Krakow 2017 Overpass Souvenir Package (`crate-4399`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Krakow 2017 Train Souvenir Package (`crate-4401`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| London 2018 Cache Souvenir Package (`crate-4544`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| London 2018 Dust II Souvenir Package (`crate-4542`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| London 2018 Inferno Souvenir Package (`crate-4540`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| London 2018 Mirage Souvenir Package (`crate-4541`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| London 2018 Nuke Souvenir Package (`crate-4546`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| London 2018 Overpass Souvenir Package (`crate-4543`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| London 2018 Train Souvenir Package (`crate-4545`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| MLG Columbus 2016 Cache Souvenir Package (`crate-4230`) | `souvenir_package` | false | — | 13 | 0 | 10000 |
+| MLG Columbus 2016 Cobblestone Souvenir Package (`crate-4228`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| MLG Columbus 2016 Dust II Souvenir Package (`crate-4225`) | `souvenir_package` | false | — | 16 | 0 | 10000 |
+| MLG Columbus 2016 Inferno Souvenir Package (`crate-4227`) | `souvenir_package` | false | — | 6 | 0 | 10000 |
+| MLG Columbus 2016 Mirage Souvenir Package (`crate-4226`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| MLG Columbus 2016 Nuke Souvenir Package (`crate-4232`) | `souvenir_package` | false | — | 9 | 0 | 10000 |
+| MLG Columbus 2016 Overpass Souvenir Package (`crate-4229`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| MLG Columbus 2016 Train Souvenir Package (`crate-4231`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Paris 2023 Ancient Souvenir Package (`crate-4897`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Paris 2023 Anubis Souvenir Package (`crate-4895`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Paris 2023 Inferno Souvenir Package (`crate-4893`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Paris 2023 Mirage Souvenir Package (`crate-4894`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Paris 2023 Nuke Souvenir Package (`crate-4898`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Paris 2023 Overpass Souvenir Package (`crate-4896`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Paris 2023 Vertigo Souvenir Package (`crate-4899`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Rio 2022 Ancient Souvenir Package (`crate-4864`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Rio 2022 Dust II Souvenir Package (`crate-4862`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Rio 2022 Inferno Souvenir Package (`crate-4860`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Rio 2022 Mirage Souvenir Package (`crate-4861`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Rio 2022 Nuke Souvenir Package (`crate-4865`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Rio 2022 Overpass Souvenir Package (`crate-4863`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Rio 2022 Vertigo Souvenir Package (`crate-4866`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Shanghai 2024 Ancient Souvenir Package (`crate-4971`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Shanghai 2024 Anubis Souvenir Package (`crate-4969`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Shanghai 2024 Dust II Souvenir Package (`crate-4970`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Shanghai 2024 Inferno Souvenir Package (`crate-4967`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Shanghai 2024 Mirage Souvenir Package (`crate-4968`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Shanghai 2024 Nuke Souvenir Package (`crate-4972`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Shanghai 2024 Vertigo Souvenir Package (`crate-4973`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Stockholm 2021 Ancient Souvenir Package (`crate-4813`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Stockholm 2021 Dust II Souvenir Package (`crate-4811`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Stockholm 2021 Inferno Souvenir Package (`crate-4809`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Stockholm 2021 Mirage Souvenir Package (`crate-4810`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Stockholm 2021 Nuke Souvenir Package (`crate-4814`) | `souvenir_package` | false | — | 18 | 0 | 10000 |
+| Stockholm 2021 Overpass Souvenir Package (`crate-4812`) | `souvenir_package` | false | — | 15 | 0 | 10000 |
+| Stockholm 2021 Vertigo Souvenir Package (`crate-4815`) | `souvenir_package` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Ancient Souvenir Highlight Package (`crate-5124_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Anubis Souvenir Highlight Package (`crate-5122_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Dust II Souvenir Highlight Package (`crate-5123_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Inferno Souvenir Highlight Package (`crate-5120_highlight`) | `souvenir_highlight` | false | — | 18 | 0 | 10000 |
+| Austin 2025 Mirage Souvenir Highlight Package (`crate-5121_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Austin 2025 Nuke Souvenir Highlight Package (`crate-5125_highlight`) | `souvenir_highlight` | false | — | 18 | 0 | 10000 |
+| Austin 2025 Train Souvenir Highlight Package (`crate-5126_highlight`) | `souvenir_highlight` | false | — | 16 | 0 | 10000 |
+| Budapest 2025 Ancient Souvenir Highlight Package (`crate-5223_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Budapest 2025 Dust II Souvenir Highlight Package (`crate-5222_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Budapest 2025 Inferno Souvenir Highlight Package (`crate-5219_highlight`) | `souvenir_highlight` | false | — | 18 | 0 | 10000 |
+| Budapest 2025 Mirage Souvenir Highlight Package (`crate-5220_highlight`) | `souvenir_highlight` | false | — | 19 | 0 | 10000 |
+| Budapest 2025 Nuke Souvenir Highlight Package (`crate-5224_highlight`) | `souvenir_highlight` | false | — | 18 | 0 | 10000 |
+| Budapest 2025 Overpass Souvenir Highlight Package (`crate-5221_highlight`) | `souvenir_highlight` | false | — | 16 | 0 | 10000 |
+| Budapest 2025 Train Souvenir Highlight Package (`crate-5225_highlight`) | `souvenir_highlight` | false | — | 16 | 0 | 10000 |
+| Collectible Pins Capsule Series 1 (`crate-4235`) | `pins_capsule` | false | — | 11 | 0 | 10000 |
 | Collectible Pins Capsule Series 2 (`crate-4284`) | `pins_capsule` | false | — | 11 | 0 | 10000 |
 | Collectible Pins Capsule Series 3 (`crate-4481`) | `pins_capsule` | false | — | 11 | 0 | 10000 |
+| Half-Life: Alyx Collectible Pins Capsule (`crate-4693`) | `pins_capsule` | false | — | 12 | 0 | 10000 |
+| CS:GO Patch Pack (`crate-4610`) | `patch_capsule` | false | — | 21 | 0 | 10000 |
+| Half-Life: Alyx Patch Pack (`crate-4615`) | `patch_capsule` | false | — | 11 | 0 | 10000 |
+| Metal Skill Group Patch Collection (`crate-4614`) | `patch_capsule` | false | — | 17 | 0 | 10000 |
+| Operation Riptide Patch Collection (`crate-4795`) | `patch_capsule` | false | — | 13 | 0 | 10000 |
+| Stockholm 2021 Challengers Patch Pack (`crate-4807`) | `patch_capsule` | false | — | 18 | 0 | 10000 |
+| Stockholm 2021 Contenders Patch Pack (`crate-4808`) | `patch_capsule` | false | — | 18 | 0 | 10000 |
+| Stockholm 2021 Legends Patch Pack (`crate-4806`) | `patch_capsule` | false | — | 18 | 0 | 10000 |
+| Deluge Music Kit Box (`crate-7019`) | `music_kit_box` | false | — | 10 | 0 | 10000 |
+| Initiators Music Kit Box (`crate-4848`) | `music_kit_box` | false | — | 6 | 0 | 10000 |
+| Masterminds 2 Music Kit Box (`crate-4946`) | `music_kit_box` | false | — | 8 | 0 | 10000 |
+| Masterminds Music Kit Box (`crate-4696`) | `music_kit_box` | false | — | 7 | 0 | 10000 |
+| NIGHTMODE Music Kit Box (`crate-4914`) | `music_kit_box` | false | — | 6 | 0 | 10000 |
+| StatTrak™ Deluge Music Kit Box (`crate-7021`) | `music_kit_box` | false | — | 10 | 0 | 10000 |
+| StatTrak™ Initiators Music Kit Box (`crate-4849`) | `music_kit_box` | false | — | 6 | 0 | 10000 |
+| StatTrak™ Masterminds 2 Music Kit Box (`crate-4947`) | `music_kit_box` | false | — | 8 | 0 | 10000 |
+| StatTrak™ Masterminds Music Kit Box (`crate-4697`) | `music_kit_box` | false | — | 7 | 0 | 10000 |
+| StatTrak™ NIGHTMODE Music Kit Box (`crate-4915`) | `music_kit_box` | false | — | 6 | 0 | 10000 |
+| StatTrak™ Radicals Box (`crate-4287`) | `music_kit_box` | false | — | 7 | 0 | 10000 |
+| StatTrak™ Tacticians Music Kit Box (`crate-4755`) | `music_kit_box` | false | — | 6 | 0 | 10000 |
+| Tacticians Music Kit Box (`crate-4754`) | `music_kit_box` | false | — | 6 | 0 | 10000 |
+| CS:GO Graffiti Box (`crate-4285`) | `graffiti_box` | false | — | 18 | 0 | 10000 |
+| Community Graffiti Box 1 (`crate-4234`) | `graffiti_box` | false | — | 18 | 0 | 10000 |
+| Perfect World Graffiti Box (`crate-4286`) | `graffiti_box` | false | — | 18 | 0 | 10000 |
+| Anubis Collection Package (`crate-4882`) | `source_pack` | false | — | 19 | 0 | 10000 |
+| Rio 2022 Storage Unit with Glitter Stickers (`crate-4872`) | `source_pack` | false | — | 145 | 0 | 10000 |
+| Rio 2022 Storage Unit with Paper Stickers (`crate-4871`) | `source_pack` | false | — | 145 | 0 | 10000 |
+| Sealed Dead Hand Terminal (`crate-5181`) | `source_pack` | false | — | 39 | 0 | 10000 |
+| Sealed Genesis Terminal (`crate-5176`) | `source_pack` | false | — | 17 | 0 | 10000 |
+| X-Ray P250 Package (`crate-4668`) | `source_pack` | false | — | 1 | 0 | 10000 |
 
 ## Seed price heuristics (placeholder until snapshot prices)
 
@@ -242,7 +695,7 @@ cargo run -p importer -- validate --data-dir data
 
 The validator checks: schema/top-level unit constants and source attribution; unique
 categories/rarities/collections/base items/SKUs/containers; safe ids and filenames; base
-references and minimum counts per category plus total 350–550; SKU-to-base/category/rarity
+references and minimum counts per category plus total 350+ (full source); SKU-to-base/category/rarity
 references; positive integer seed prices; SKU kind/stackable consistency; wear/edition/
 float ranges and per-base availability; optional phase values; image files exist and match
 extension magic (or placeholder SVG); container/key SKU references; drop-table

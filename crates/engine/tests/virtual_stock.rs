@@ -55,7 +55,7 @@ fn synthetic_virtual_fixture_with_config(
     seed: u64,
     mutate_content: impl FnOnce(&mut domain::content::ContentBundle),
 ) -> VirtualFixture {
-    let (base_catalog, mut content) = common::load_catalog_and_content(&repository_data_dir());
+    let (base_catalog, mut content) = common::load_catalog_and_content(&common::curated_data_dir());
     mutate_content(&mut content);
     let mut catalog = base_catalog;
     let stack_template = catalog
@@ -1249,9 +1249,92 @@ fn virtual_tick_catchup_and_snapshot_restart_roundtrip_preserve_state() {
 }
 
 #[test]
-#[ignore = "manual full-catalog verification; requires /tmp/opencode/full-data/catalog.json"]
+fn full_catalog_virtual_stock_smoke() {
+    let data_dir = repository_data_dir();
+    let catalog_text =
+        std::fs::read_to_string(data_dir.join("catalog.json")).expect("read full catalog");
+    let catalog = parse_catalog(&catalog_text).expect("full catalog parses");
+    assert_eq!(catalog.base_items.len(), 17_985);
+    assert_eq!(catalog.skus.len(), 38_346);
+    assert_eq!(catalog.containers.len(), 482);
+    assert_eq!(catalog.categories.len(), 17);
+    assert_eq!(catalog.collections.len(), 110);
+    let (_, content) = common::load_catalog_and_content(&data_dir);
+    let started = Instant::now();
+    let mut world = initialize_new_world(&catalog, &content, &content.config, 730, T0)
+        .expect("full catalog world initializes");
+    let init_ms = started.elapsed().as_millis();
+    assert!(world.vault_virtual_stock_enabled());
+    assert!(world.vault.skus.len() < 128, "sparse vault states");
+    assert!(
+        world.vault.stock_units.len() < 128,
+        "sparse stock overrides"
+    );
+    assert!(
+        !world
+            .inventory
+            .instances
+            .values()
+            .any(|instance| instance.owner_id == HOUSE_RETAIL_ACTOR)
+    );
+    let statuses = world.vault_all_category_statuses();
+    assert_eq!(statuses.len(), 17);
+    assert!(
+        statuses.values().all(|status| !status.at_cap),
+        "full-catalog caps need headroom: {statuses:?}"
+    );
+    assert!(
+        statuses
+            .values()
+            .all(|status| status.max_units > status.units)
+    );
+    let vanilla = catalog
+        .skus
+        .iter()
+        .find(|sku| !sku.stackable && sku.wear.is_none())
+        .expect("vanilla unique SKU");
+    let vanilla_offers = world.vault_available_offer_instances(&vanilla.id);
+    assert!(!vanilla_offers.is_empty());
+    assert!(vanilla_offers.iter().all(|offer| offer.wear.is_none()));
+    let vanilla_quote = sku_quote(&world, &vanilla.id, None).expect("vanilla quote");
+    assert!(vanilla_quote.sale_cents > 0 && vanilla_quote.stock_units > 0);
+    let equipment = catalog
+        .skus
+        .iter()
+        .find(|sku| sku.category == "equipment")
+        .expect("equipment SKU");
+    assert!(
+        !world
+            .vault_available_offer_instances(&equipment.id)
+            .is_empty()
+    );
+    let equipment_quote = sku_quote(&world, &equipment.id, None).expect("equipment quote");
+    assert!(equipment_quote.sale_cents > 0 && equipment_quote.stock_units > 0);
+    let encoded =
+        serde_json::to_vec(&world.to_snapshot_value().expect("snapshot")).expect("encode snapshot");
+    eprintln!(
+        "full_catalog smoke: init_ms={init_ms} snapshot_bytes={} vault_skus={} stock_overrides={}",
+        encoded.len(),
+        world.vault.skus.len(),
+        world.vault.stock_units.len()
+    );
+    assert!(
+        encoded.len() < 32 * 1024 * 1024,
+        "snapshot must stay below 32 MB, got {}",
+        encoded.len()
+    );
+    // A profile and checkout still work on the full catalog.
+    let profile = funded_profile(&mut world, "Full Smoke Trader");
+    let stack_sku = ready_stackable_sku(&world, &catalog);
+    let stack_before = world.vault_stock_units(&stack_sku);
+    let _ = checkout_stack(&mut world, &profile, &stack_sku, 1);
+    assert_eq!(world.vault_stock_units(&stack_sku), stack_before - 1);
+}
+
+#[test]
+#[ignore = "manual exhaustive full-catalog verification; run with --ignored"]
 fn full_catalog_virtual_stock_manual_verification() {
-    let full_path = std::path::PathBuf::from("/tmp/opencode/full-data/catalog.json");
+    let full_path = repository_data_dir().join("catalog.json");
     let catalog_text = std::fs::read_to_string(&full_path).expect("full catalog fixture");
     let catalog = parse_catalog(&catalog_text).expect("full catalog parses");
     let (_, content) = common::load_catalog_and_content(&repository_data_dir());

@@ -21,7 +21,7 @@ const TICK: i64 = 300_000;
 const DAY: i64 = 86_400_000;
 
 fn base_world() -> World {
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     let config = content.config.clone();
     let mut world =
@@ -319,7 +319,7 @@ fn promo_overhang_persists_and_cools_linearly() {
         .expect("vault object")
         .remove("promo_overhangs");
     let mut decoded_legacy = World::from_snapshot_value(legacy).expect("legacy decode");
-    let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let data_dir = common::curated_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&data_dir);
     decoded_legacy
         .hydrate_loaded_snapshot(&catalog, &content)

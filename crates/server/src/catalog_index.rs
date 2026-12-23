@@ -124,15 +124,17 @@ mod tests {
     use std::sync::Arc;
 
     use super::CatalogIndex;
-    use crate::bootstrap::{
-        ServerConfig, bootstrap_with_store, default_data_dir, load_catalog_data,
-    };
+    use crate::bootstrap::{ServerConfig, bootstrap_with_store, load_catalog_data};
     use crate::hardening::HardeningConfig;
     use persistence::MemoryWorldStore;
 
+    fn test_data_dir() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
+    }
+
     #[test]
     fn build_index_matches_catalog_entries() {
-        let catalog = Arc::new(load_catalog_data(&default_data_dir()).expect("catalog"));
+        let catalog = Arc::new(load_catalog_data(&test_data_dir()).expect("catalog"));
         let index = CatalogIndex::new(Arc::clone(&catalog));
         assert!(Arc::ptr_eq(index.catalog_arc(), &catalog));
         for sku in &catalog.skus {
@@ -156,7 +158,7 @@ mod tests {
     #[tokio::test]
     async fn bootstrap_shares_one_catalog_index_arc_across_state_clones() {
         let config = ServerConfig {
-            data_dir: default_data_dir(),
+            data_dir: test_data_dir(),
             database_url: None,
             operator_key: "test-key".to_string(),
             session_secret: "test-secret".to_string(),
