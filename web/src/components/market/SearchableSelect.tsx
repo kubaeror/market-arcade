@@ -19,10 +19,20 @@ export interface SearchableSelectProps {
   testId?: string
 }
 
+function activeIndexFor(
+  list: SearchableSelectOption[],
+  selectedValue: string,
+): number {
+  const index = list.findIndex((option) => option.value === selectedValue)
+  return index >= 0 ? index : 0
+}
+
 /**
  * Compact accessible searchable combobox used by the Market sticker taxonomy
  * filters. Options are populated from the server catalog facets (never
- * hardcoded); typing filters by display label or normalized tag id.
+ * hardcoded); typing filters by display label or normalized tag id. While a
+ * query is present the synthetic "All …" option is omitted so Enter selects
+ * the first real match; no-match queries render an explicit empty row.
  */
 export function SearchableSelect({
   label,
@@ -39,24 +49,22 @@ export function SearchableSelect({
   const rootRef = useRef<HTMLDivElement>(null)
   const listId = useId()
   const selected = options.find((option) => option.value === value)
+  const allOption = useMemo<SearchableSelectOption>(
+    () => ({ value: '', label: allLabel ?? placeholder }),
+    [allLabel, placeholder],
+  )
 
   const filtered = useMemo(() => {
-    const allOption: SearchableSelectOption = {
-      value: '',
-      label: allLabel ?? placeholder,
-    }
     const needle = query.trim().toLowerCase()
-    const all = [allOption, ...options]
     if (!needle) {
-      return all
+      return [allOption, ...options]
     }
-    return all.filter(
+    return options.filter(
       (option) =>
-        option.value === '' ||
         option.label.toLowerCase().includes(needle) ||
         option.value.toLowerCase().includes(needle),
     )
-  }, [allLabel, options, placeholder, query])
+  }, [allOption, options, query])
 
   const displayValue = open ? query : (selected?.label ?? '')
   const safeActiveIndex =
@@ -81,6 +89,12 @@ export function SearchableSelect({
     setQuery('')
   }
 
+  const openList = () => {
+    setOpen(true)
+    setQuery('')
+    setActiveIndex(activeIndexFor([allOption, ...options], value))
+  }
+
   const choose = (option: SearchableSelectOption | undefined) => {
     if (!option) {
       close()
@@ -94,9 +108,7 @@ export function SearchableSelect({
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (!open) {
-        setOpen(true)
-        setQuery('')
-        setActiveIndex(0)
+        openList()
       } else {
         setActiveIndex((index) =>
           filtered.length === 0 ? 0 : (Math.min(index, filtered.length - 1) + 1) % filtered.length,
@@ -105,9 +117,7 @@ export function SearchableSelect({
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       if (!open) {
-        setOpen(true)
-        setQuery('')
-        setActiveIndex(0)
+        openList()
       } else {
         setActiveIndex((index) =>
           filtered.length === 0
@@ -127,7 +137,16 @@ export function SearchableSelect({
   }
 
   return (
-    <div ref={rootRef} className="relative" data-testid={testId}>
+    <div
+      ref={rootRef}
+      className="relative"
+      data-testid={testId}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          close()
+        }
+      }}
+    >
       <div
         className={cn(
           'flex h-8 items-center rounded-control border border-line bg-bg/70 transition-colors focus-within:border-purple/60',
@@ -150,16 +169,10 @@ export function SearchableSelect({
           spellCheck={false}
           value={displayValue}
           placeholder={selected?.label ?? placeholder}
-          onFocus={() => {
-            setOpen(true)
-            setQuery('')
-            setActiveIndex(0)
-          }}
+          onFocus={openList}
           onClick={() => {
             if (!open) {
-              setOpen(true)
-              setQuery('')
-              setActiveIndex(0)
+              openList()
             }
           }}
           onChange={(event) => {
@@ -195,7 +208,9 @@ export function SearchableSelect({
           className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-control border border-line-strong bg-surface p-1 shadow-pop"
         >
           {filtered.length === 0 ? (
-            <p className="px-2.5 py-2 text-[11px] text-text3">No matches</p>
+            <p className="px-2.5 py-2 text-[11px] text-text3" role="presentation">
+              No matches
+            </p>
           ) : (
             filtered.map((option, index) => {
               const isSelected = option.value === value
@@ -206,6 +221,7 @@ export function SearchableSelect({
                   id={`${listId}-option-${index}`}
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={isSelected}
                   onMouseEnter={() => setActiveIndex(index)}
                   onMouseDown={(event) => event.preventDefault()}

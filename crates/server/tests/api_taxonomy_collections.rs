@@ -257,6 +257,53 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     assert_eq!(unknown_tag.json["total"], 0);
     assert_eq!(unknown_tag.json["items"].as_array().map(Vec::len), Some(0));
 
+    // Present-but-blank taxonomy params are filters (never "absent"): they
+    // normalize to an empty tag value that matches no SKU and changes the ETag.
+    let baseline = get(&app, "/api/market/items?per_page=5", None).await;
+    let baseline_etag = header(&baseline, "etag")
+        .expect("baseline etag")
+        .to_string();
+    for query in [
+        "sticker_type=",
+        "sticker_type=%20%20",
+        "sticker_type=---",
+        "sticker_effect=",
+        "sticker_effect=%20&effect=gold",
+        "tournament=",
+        "team=",
+    ] {
+        let blank = get(&app, &format!("/api/market/items?per_page=5&{query}"), None).await;
+        assert_eq!(blank.status, StatusCode::OK, "blank query {query}");
+        assert_eq!(blank.json["total"], 0, "blank query {query}");
+        assert_eq!(
+            blank.json["items"].as_array().map(Vec::len),
+            Some(0),
+            "blank query {query}"
+        );
+        assert_ne!(
+            header(&blank, "etag"),
+            Some(baseline_etag.as_str()),
+            "blank query {query} must change the ETag"
+        );
+    }
+    let blank_canonical = get(&app, "/api/market/items?per_page=5&sticker_type=", None).await;
+    let blank_separators = get(&app, "/api/market/items?per_page=5&sticker_type=---", None).await;
+    assert_eq!(
+        header(&blank_canonical, "etag"),
+        header(&blank_separators, "etag")
+    );
+    let blank_miss = send_json(
+        &app,
+        Method::GET,
+        "/api/market/items?per_page=5&sticker_type=",
+        &[("If-None-Match", baseline_etag.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(blank_miss.status, StatusCode::OK);
+    assert_eq!(blank_miss.json["total"], 0);
+    assert_eq!(blank_miss.json["items"].as_array().map(Vec::len), Some(0));
+
     // --- Collections album: anonymous ------------------------------------
     let public_list = get(&app, "/api/collections", None).await;
     assert_eq!(public_list.status, StatusCode::OK);

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CollectionDetailResponse, CollectionsResponse } from '../../api/types'
+import { queryKeys } from '../../api/queryKeys'
 import { CollectionsPage } from './CollectionsPage'
 
 const collectionsResponse: CollectionsResponse = {
@@ -170,13 +171,14 @@ function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/collections']}>
         <CollectionsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return { client, ...view }
 }
 
 afterEach(() => {
@@ -302,5 +304,91 @@ describe('CollectionsPage', () => {
     fail = false
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('The Spy Tech Collection')).toBeInTheDocument()
+  })
+})
+
+
+describe('CollectionsPage stale refresh errors', () => {
+  it('keeps cached album cards visible with a compact refresh error banner', async () => {
+    let listCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/collections')) {
+          listCalls += 1
+          if (listCalls > 1) {
+            return jsonResponse(
+              { error: { code: 'internal_error', message: 'Refresh exploded' } },
+              500,
+            )
+          }
+          return jsonResponse(collectionsResponse)
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'not mocked' } }, 404)
+      }),
+    )
+    const { client } = renderPage()
+    expect(await screen.findByText('The Spy Tech Collection')).toBeInTheDocument()
+    expect(screen.getAllByTestId('collection-card')).toHaveLength(4)
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.collections.list })
+    })
+
+    expect(await screen.findByText('Refresh failed — showing cached collections')).toBeInTheDocument()
+    expect(screen.getByText('Refresh exploded')).toBeInTheDocument()
+    expect(screen.getByTestId('collections-grid')).toBeInTheDocument()
+    expect(screen.getAllByTestId('collection-card')).toHaveLength(4)
+    expect(screen.getByText('The Spy Tech Collection')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('keeps cached modal detail visible with a compact refresh error banner', async () => {
+    let detailCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/collections/collection-set-spy-tech')) {
+          detailCalls += 1
+          if (detailCalls > 1) {
+            return jsonResponse(
+              { error: { code: 'internal_error', message: 'Detail refresh exploded' } },
+              500,
+            )
+          }
+          return jsonResponse(spyDetail)
+        }
+        if (url.startsWith('/api/collections')) {
+          return jsonResponse(collectionsResponse)
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'not mocked' } }, 404)
+      }),
+    )
+    const user = userEvent.setup()
+    const { client } = renderPage()
+    await user.click(
+      await screen.findByRole('button', { name: 'Open collection The Spy Tech Collection' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'The Spy Tech Collection' })
+    await waitFor(() => expect(within(dialog).getByText('AK-47 | AUTOEXEC')).toBeInTheDocument())
+
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: queryKeys.collections.detail('collection-set-spy-tech'),
+      })
+    })
+
+    const staleDialog = screen.getByRole('dialog', { name: 'The Spy Tech Collection' })
+    await waitFor(() =>
+      expect(
+        within(staleDialog).getByText('Refresh failed — showing cached collection detail'),
+      ).toBeInTheDocument(),
+    )
+    expect(within(staleDialog).getByText('Detail refresh exploded')).toBeInTheDocument()
+    expect(within(staleDialog).getByText('AK-47 | AUTOEXEC')).toBeInTheDocument()
+    expect(within(staleDialog).getByText('AUG | Signal Scanner')).toBeInTheDocument()
+    expect(within(staleDialog).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 })

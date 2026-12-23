@@ -40,6 +40,15 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
       size="xl"
       bodyClassName="space-y-4"
     >
+      {detailQuery.isError && detail ? (
+        <ErrorState
+          error={detailQuery.error}
+          title="Refresh failed — showing cached collection detail"
+          onRetry={() => void detailQuery.refetch()}
+          compact
+        />
+      ) : null}
+
       {detailQuery.isLoading && !detail ? (
         <div className="space-y-3">
           <Skeleton className="h-16 w-full" />

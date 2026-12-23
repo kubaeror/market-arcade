@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { MarketFacetsResponse } from '../../api/types'
-import { DEFAULT_MARKET_FILTERS } from '../../lib/filters'
+import { DEFAULT_MARKET_FILTERS, parseMarketFilters } from '../../lib/filters'
 import { FilterPanel } from './FilterPanel'
 import { ActiveFilterChips } from './MarketToolbar'
 
@@ -134,5 +134,98 @@ describe('Market sticker taxonomy filter controls', () => {
     expect(onChange).toHaveBeenLastCalledWith({ team: '' })
     await user.click(screen.getByRole('button', { name: 'Clear filter Tournament: Iem Rio 2022' }))
     expect(onChange).toHaveBeenLastCalledWith({ tournament: '' })
+  })
+})
+
+
+describe('SearchableSelect keyboard, focus and normalization behavior', () => {
+  it('omits All while searching, renders No matches, and Enter picks the first real match', async () => {
+    const user = userEvent.setup()
+    const onChange = renderPanel()
+    const combobox = screen.getByRole('combobox', { name: 'Sticker type' })
+    await user.click(combobox)
+    expect(screen.getByRole('option', { name: 'All sticker types' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Team' })).toHaveAttribute('tabindex', '-1')
+
+    fireEvent.change(combobox, { target: { value: 'team' } })
+    expect(screen.queryByRole('option', { name: 'All sticker types' })).toBeNull()
+    expect(screen.getByRole('option', { name: 'Team' })).toBeInTheDocument()
+    expect(combobox).toHaveAttribute(
+      'aria-activedescendant',
+      screen.getByRole('option', { name: 'Team' }).id,
+    )
+    fireEvent.keyDown(combobox, { key: 'Enter' })
+    expect(onChange).toHaveBeenLastCalledWith({ stickerType: 'team' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    await user.click(combobox)
+    fireEvent.change(combobox, { target: { value: 'zzz' } })
+    expect(screen.getByText('No matches')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('listbox', { name: 'Sticker type options' })).queryAllByRole(
+        'option',
+      ),
+    ).toHaveLength(0)
+    onChange.mockClear()
+    fireEvent.keyDown(combobox, { key: 'Enter' })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('initializes the active option to the selected value and closes when focus leaves the root', async () => {
+    const user = userEvent.setup()
+    const onChange = renderPanel({
+      ...DEFAULT_MARKET_FILTERS,
+      category: 'stickers',
+      stickerType: 'team',
+    })
+    const combobox = screen.getByRole('combobox', { name: 'Sticker type' })
+    expect(combobox).toHaveValue('Team')
+    fireEvent.focus(combobox)
+    const teamOption = screen.getByRole('option', { name: 'Team' })
+    expect(combobox).toHaveAttribute('aria-activedescendant', teamOption.id)
+    fireEvent.keyDown(combobox, { key: 'Enter' })
+    expect(onChange).toHaveBeenLastCalledWith({ stickerType: 'team' })
+
+    await user.click(combobox)
+    expect(screen.getByRole('listbox', { name: 'Sticker type options' })).toBeInTheDocument()
+    // Focus moves from the combobox to the clear button (inside root), then
+    // out to the next field; leaving the root closes the listbox.
+    await user.tab()
+    await user.tab()
+    expect(screen.queryByRole('listbox', { name: 'Sticker type options' })).toBeNull()
+  })
+
+  it('resolves selections and chips from raw mixed-case URL values via normalization', () => {
+    const filters = parseMarketFilters(
+      'sticker_type=TEAM&sticker_effect=Gold&tournament=IEM-Rio-2022&team=00%20Nation',
+    )
+    renderPanel({ ...filters, category: 'stickers' })
+    expect(screen.getByRole('combobox', { name: 'Sticker type' })).toHaveValue('Team')
+    expect(screen.getByRole('combobox', { name: 'Sticker effect' })).toHaveValue('Gold')
+    expect(screen.getByRole('combobox', { name: 'Tournament' })).toHaveValue('Iem Rio 2022')
+    expect(screen.getByRole('combobox', { name: 'Team' })).toHaveValue('00 Nation')
+  })
+})
+
+describe('ActiveFilterChips normalization behavior', () => {
+  it('labels and clears normalized taxonomy chips from parsed URLs', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const filters = parseMarketFilters(
+      'sticker_type=TEAM&sticker_effect=Gold&tournament=IEM-Rio-2022&team=00%20Nation',
+    )
+    render(
+      <ActiveFilterChips
+        filters={filters}
+        categories={[]}
+        facets={facets}
+        onChange={onChange}
+      />,
+    )
+    expect(screen.getByText('Type: Team')).toBeInTheDocument()
+    expect(screen.getByText('Tournament: Iem Rio 2022')).toBeInTheDocument()
+    expect(screen.getByText('Team: 00 Nation')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear filter Type: Team' }))
+    expect(onChange).toHaveBeenLastCalledWith({ stickerType: '' })
   })
 })

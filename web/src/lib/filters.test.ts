@@ -153,22 +153,22 @@ describe('market sticker taxonomy filters', () => {
       'sticker_type=team&sticker_effect=Gold&tournament=IEM-Rio-2022&team=00%20Nation',
     )
     expect(parsed.stickerType).toBe('team')
-    expect(parsed.stickerEffect).toBe('Gold')
-    expect(parsed.tournament).toBe('IEM-Rio-2022')
-    expect(parsed.team).toBe('00 Nation')
+    expect(parsed.stickerEffect).toBe('gold')
+    expect(parsed.tournament).toBe('iem_rio_2022')
+    expect(parsed.team).toBe('00_nation')
     expect(activeMarketFilterCount(parsed)).toBe(4)
     const params = marketFiltersToApiParams(parsed)
     expect(params).toMatchObject({
       sticker_type: 'team',
-      sticker_effect: 'Gold',
-      tournament: 'IEM-Rio-2022',
-      team: '00 Nation',
+      sticker_effect: 'gold',
+      tournament: 'iem_rio_2022',
+      team: '00_nation',
     })
     const search = marketFiltersToSearch(parsed)
     expect(search.get('sticker_type')).toBe('team')
-    expect(search.get('sticker_effect')).toBe('Gold')
-    expect(search.get('tournament')).toBe('IEM-Rio-2022')
-    expect(search.get('team')).toBe('00 Nation')
+    expect(search.get('sticker_effect')).toBe('gold')
+    expect(search.get('tournament')).toBe('iem_rio_2022')
+    expect(search.get('team')).toBe('00_nation')
     expect(search.get('effect')).toBeNull()
   })
 
@@ -186,5 +186,54 @@ describe('market sticker taxonomy filters', () => {
       page: 1,
       per_page: 24,
     })
+  })
+})
+
+
+describe('market taxonomy URL normalization', () => {
+  it('normalizes mixed-case slug values on parse and serializes canonical snake_case URLs', () => {
+    const parsed = parseMarketFilters(
+      'sticker_type=Team&sticker_effect=Holo-Foil&tournament=IEM%20Rio%202022&team=Natus-Vincere',
+    )
+    expect(parsed.stickerType).toBe('team')
+    expect(parsed.stickerEffect).toBe('holo_foil')
+    expect(parsed.tournament).toBe('iem_rio_2022')
+    expect(parsed.team).toBe('natus_vincere')
+    const query = marketFiltersToSearch(parsed)
+    expect(query.toString()).toContain('sticker_type=team')
+    expect(query.toString()).toContain('sticker_effect=holo_foil')
+    expect(query.toString()).toContain('tournament=iem_rio_2022')
+    expect(query.toString()).toContain('team=natus_vincere')
+    expect(parseMarketFilters(query)).toEqual(parsed)
+  })
+
+  it('normalizes raw filter objects during canonical serialization and API conversion', () => {
+    const raw = {
+      ...DEFAULT_MARKET_FILTERS,
+      stickerType: 'IEM-Rio 2022',
+      stickerEffect: 'Glitter',
+      tournament: 'PGL-Copenhagen-2024',
+      team: '00 Nation',
+    }
+    const query = marketFiltersToSearch(raw)
+    expect(query.get('sticker_type')).toBe('iem_rio_2022')
+    expect(query.get('sticker_effect')).toBe('glitter')
+    expect(query.get('tournament')).toBe('pgl_copenhagen_2024')
+    expect(query.get('team')).toBe('00_nation')
+    expect(marketFiltersToApiParams(raw)).toMatchObject({
+      sticker_type: 'iem_rio_2022',
+      sticker_effect: 'glitter',
+      tournament: 'pgl_copenhagen_2024',
+      team: '00_nation',
+    })
+    expect(activeMarketFilterCount(raw)).toBe(4)
+    const blankSeparators = parseMarketFilters(
+      'sticker_type=---&sticker_effect=%20&tournament=---&team=%20',
+    )
+    expect(blankSeparators.stickerType).toBe('')
+    expect(blankSeparators.stickerEffect).toBe('')
+    expect(blankSeparators.tournament).toBe('')
+    expect(blankSeparators.team).toBe('')
+    expect(activeMarketFilterCount(blankSeparators)).toBe(0)
   })
 })

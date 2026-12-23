@@ -136,6 +136,15 @@ export function CollectionsPage() {
         />
       </div>
 
+      {listQuery.isError && listQuery.data ? (
+        <ErrorState
+          error={listQuery.error}
+          title="Refresh failed — showing cached collections"
+          onRetry={() => void listQuery.refetch()}
+          compact
+        />
+      ) : null}
+
       {listQuery.isLoading && !listQuery.data ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {Array.from({ length: 8 }).map((_, index) => (
@@ -147,13 +156,6 @@ export function CollectionsPage() {
           error={listQuery.error}
           title="Could not load the collection album"
           onRetry={() => void listQuery.refetch()}
-        />
-      ) : listQuery.isError ? (
-        <ErrorState
-          error={listQuery.error}
-          title="Refresh failed — showing the last loaded collections"
-          onRetry={() => void listQuery.refetch()}
-          compact
         />
       ) : filtered.length === 0 ? (
         <EmptyState

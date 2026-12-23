@@ -198,7 +198,7 @@ fn normalize_taxonomy_value(raw: &str) -> Option<String> {
 fn taxonomy_filter(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
     query
         .get(key)
-        .and_then(|value| normalize_taxonomy_value(value))
+        .map(|value| normalize_taxonomy_value(value).unwrap_or_default())
 }
 
 fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilters, ApiError> {
@@ -238,6 +238,8 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
         wear: query.get("wear").map(|value| value.trim().to_string()),
         edition: query.get("edition").map(|value| value.trim().to_string()),
         sticker_type: taxonomy_filter(query, "sticker_type"),
+        // Presence of the primary key wins even when blank (matches no tag);
+        // the `effect` alias is only consulted when `sticker_effect` is absent.
         sticker_effect: taxonomy_filter(query, "sticker_effect")
             .or_else(|| taxonomy_filter(query, "effect")),
         tournament: taxonomy_filter(query, "tournament"),

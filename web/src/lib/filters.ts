@@ -70,6 +70,28 @@ export const DEFAULT_MARKET_FILTERS: MarketFilters = {
 
 const SORT_VALUES = new Set<string>(MARKET_SORTS.map((option) => option.value))
 
+/**
+ * Normalizes sticker taxonomy query values to the catalog tag vocabulary
+ * (`lowercase_ascii_snake`), matching the server-side normalization:
+ * trimming, ASCII case-folding and collapsing separators to `_`.
+ */
+export function normalizeTaxonomyValue(raw: string): string {
+  let out = ''
+  let pendingSeparator = false
+  for (const ch of raw.trim()) {
+    if (/[A-Za-z0-9]/.test(ch)) {
+      if (pendingSeparator && out) {
+        out += '_'
+      }
+      pendingSeparator = false
+      out += ch.toLowerCase()
+    } else if (out) {
+      pendingSeparator = true
+    }
+  }
+  return out
+}
+
 function parseNonNegativeInt(raw: string | null): string {
   if (!raw) {
     return ''
@@ -101,10 +123,10 @@ export function parseMarketFilters(input: string | URLSearchParams): MarketFilte
     collection: get('collection'),
     wear: get('wear'),
     edition: get('edition'),
-    stickerType: get('sticker_type'),
-    stickerEffect: get('sticker_effect') || get('effect'),
-    tournament: get('tournament'),
-    team: get('team'),
+    stickerType: normalizeTaxonomyValue(get('sticker_type')),
+    stickerEffect: normalizeTaxonomyValue(get('sticker_effect') || get('effect')),
+    tournament: normalizeTaxonomyValue(get('tournament')),
+    team: normalizeTaxonomyValue(get('team')),
     priceMinCents: parseNonNegativeInt(get('price_min_cents')),
     priceMaxCents: parseNonNegativeInt(get('price_max_cents')),
     floatMinMicro: parseNonNegativeInt(get('float_min_micro')),
@@ -128,10 +150,14 @@ export function marketFiltersToSearch(filters: MarketFilters): URLSearchParams {
   if (filters.collection) params.set('collection', filters.collection)
   if (filters.wear) params.set('wear', filters.wear)
   if (filters.edition) params.set('edition', filters.edition)
-  if (filters.stickerType) params.set('sticker_type', filters.stickerType)
-  if (filters.stickerEffect) params.set('sticker_effect', filters.stickerEffect)
-  if (filters.tournament) params.set('tournament', filters.tournament)
-  if (filters.team) params.set('team', filters.team)
+  const stickerType = normalizeTaxonomyValue(filters.stickerType)
+  const stickerEffect = normalizeTaxonomyValue(filters.stickerEffect)
+  const tournament = normalizeTaxonomyValue(filters.tournament)
+  const team = normalizeTaxonomyValue(filters.team)
+  if (stickerType) params.set('sticker_type', stickerType)
+  if (stickerEffect) params.set('sticker_effect', stickerEffect)
+  if (tournament) params.set('tournament', tournament)
+  if (team) params.set('team', team)
   if (filters.priceMinCents) params.set('price_min_cents', filters.priceMinCents)
   if (filters.priceMaxCents) params.set('price_max_cents', filters.priceMaxCents)
   if (filters.floatMinMicro) params.set('float_min_micro', filters.floatMinMicro)
@@ -159,10 +185,14 @@ export function marketFiltersToApiParams(filters: MarketFilters): MarketItemsPar
   if (filters.collection) params.collection = filters.collection
   if (filters.wear) params.wear = filters.wear
   if (filters.edition) params.edition = filters.edition
-  if (filters.stickerType) params.sticker_type = filters.stickerType
-  if (filters.stickerEffect) params.sticker_effect = filters.stickerEffect
-  if (filters.tournament) params.tournament = filters.tournament
-  if (filters.team) params.team = filters.team
+  const stickerType = normalizeTaxonomyValue(filters.stickerType)
+  const stickerEffect = normalizeTaxonomyValue(filters.stickerEffect)
+  const tournament = normalizeTaxonomyValue(filters.tournament)
+  const team = normalizeTaxonomyValue(filters.team)
+  if (stickerType) params.sticker_type = stickerType
+  if (stickerEffect) params.sticker_effect = stickerEffect
+  if (tournament) params.tournament = tournament
+  if (team) params.team = team
   const min = Number.parseInt(filters.priceMinCents, 10)
   const max = Number.parseInt(filters.priceMaxCents, 10)
   if (Number.isFinite(min) && min >= 0 && filters.priceMinCents !== '') {
@@ -194,10 +224,10 @@ export function activeMarketFilterCount(filters: MarketFilters): number {
   if (filters.collection) count += 1
   if (filters.wear) count += 1
   if (filters.edition) count += 1
-  if (filters.stickerType) count += 1
-  if (filters.stickerEffect) count += 1
-  if (filters.tournament) count += 1
-  if (filters.team) count += 1
+  if (normalizeTaxonomyValue(filters.stickerType)) count += 1
+  if (normalizeTaxonomyValue(filters.stickerEffect)) count += 1
+  if (normalizeTaxonomyValue(filters.tournament)) count += 1
+  if (normalizeTaxonomyValue(filters.team)) count += 1
   if (filters.priceMinCents) count += 1
   if (filters.priceMaxCents) count += 1
   if (filters.floatMinMicro) count += 1
