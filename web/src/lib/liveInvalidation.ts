@@ -23,6 +23,7 @@ export const TICK_STATIC_ROOTS = new Set([
   'profiles',
   'offline-report',
   'pedigree',
+  'collections',
   'contacts',
   'quests',
   'paths',

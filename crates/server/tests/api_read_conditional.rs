@@ -214,6 +214,10 @@ async fn query_parameter_changes_miss_conditional_requests() {
         "/api/market/items?per_page=5&page=1&sort=price_asc&category=stickers&search=banana",
         "/api/market/items?per_page=5&page=1&sort=price_asc&search=banana&only_discounted=true",
         "/api/market/items?per_page=5&page=1&sort=price_asc&search=banana&price_min_cents=1",
+        "/api/market/items?per_page=5&page=1&sort=price_asc&search=banana&sticker_type=team",
+        "/api/market/items?per_page=5&page=1&sort=price_asc&search=banana&sticker_effect=gold",
+        "/api/market/items?per_page=5&page=1&sort=price_asc&search=banana&tournament=iem_rio_2022",
+        "/api/market/items?per_page=5&page=1&sort=price_asc&search=banana&team=00_nation",
     ] {
         let response = conditional(&app, variant, &etag).await;
         assert_eq!(response.status, StatusCode::OK, "variant {variant}");

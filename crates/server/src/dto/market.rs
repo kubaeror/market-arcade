@@ -414,6 +414,14 @@ pub struct MarketFacetsResponse {
     pub wears: Vec<FacetOptionCount>,
     /// Edition options (`normal`, `stattrak`, `souvenir`).
     pub editions: Vec<FacetOptionCount>,
+    /// Sticker type options (`sticker_type:<id>` tags), sorted by count then id.
+    pub sticker_types: Vec<FacetOptionCount>,
+    /// Sticker effect options (`effect:<id>` tags), sorted by count then id.
+    pub sticker_effects: Vec<FacetOptionCount>,
+    /// Sticker tournament options (`tournament:<id>` tags), sorted by count then id.
+    pub tournaments: Vec<FacetOptionCount>,
+    /// Sticker team options (`team:<id>` tags), sorted by count then id.
+    pub teams: Vec<FacetOptionCount>,
     /// Total SKUs in the loaded catalog.
     pub total_skus: usize,
     /// Catalog semantic version.

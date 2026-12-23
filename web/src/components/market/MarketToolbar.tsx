@@ -183,6 +183,29 @@ export function ActiveFilterChips({
       vocab.editions.find((option) => option.value === filters.edition)?.label ?? filters.edition
     chips.push({ key: 'edition', label, clear: { edition: '' } })
   }
+  if (filters.stickerType) {
+    const label =
+      vocab.stickerTypes.find((option) => option.value === filters.stickerType)?.label ??
+      filters.stickerType
+    chips.push({ key: 'sticker_type', label: `Type: ${label}`, clear: { stickerType: '' } })
+  }
+  if (filters.stickerEffect) {
+    const label =
+      vocab.stickerEffects.find((option) => option.value === filters.stickerEffect)?.label ??
+      filters.stickerEffect
+    chips.push({ key: 'sticker_effect', label: `Effect: ${label}`, clear: { stickerEffect: '' } })
+  }
+  if (filters.tournament) {
+    const label =
+      vocab.tournaments.find((option) => option.value === filters.tournament)?.label ??
+      filters.tournament
+    chips.push({ key: 'tournament', label: `Tournament: ${label}`, clear: { tournament: '' } })
+  }
+  if (filters.team) {
+    const label =
+      vocab.teams.find((option) => option.value === filters.team)?.label ?? filters.team
+    chips.push({ key: 'team', label: `Team: ${label}`, clear: { team: '' } })
+  }
   if (filters.priceMinCents) {
     chips.push({
       key: 'price_min_cents',

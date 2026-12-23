@@ -13,6 +13,58 @@ use domain::catalog::{BaseItem, Catalog, Category, Rarity, Sku};
 
 use crate::state::AppState;
 
+/// One base item that belongs to a collection, precomputed once from the
+/// immutable catalog so collection reads do not rescan all base items.
+#[derive(Debug, Clone)]
+pub(crate) struct CollectionCatalogItem {
+    /// Base item id.
+    pub(crate) base_id: String,
+    /// Base item display name.
+    pub(crate) name: String,
+    /// Base item type (`skin`, `sticker`, `container`, …).
+    pub(crate) item_type: String,
+    /// Category id.
+    pub(crate) category: String,
+    /// Rarity id.
+    pub(crate) rarity: String,
+    /// Rarity display name.
+    pub(crate) rarity_name: String,
+    /// Rarity `#rrggbb` color.
+    pub(crate) rarity_color: String,
+    /// Image filename under `/images/`.
+    pub(crate) image: String,
+    /// Rarity sort tier (higher is rarer).
+    pub(crate) rarity_tier: i64,
+}
+
+/// One category bucket inside a collection.
+#[derive(Debug, Clone)]
+pub(crate) struct CollectionCatalogCategory {
+    /// Category id.
+    pub(crate) category: String,
+    /// Category display name.
+    pub(crate) category_name: String,
+    /// Number of base items in this category.
+    pub(crate) count: usize,
+}
+
+/// Immutable collection metadata with its base-item members precomputed.
+#[derive(Debug, Clone)]
+pub(crate) struct CollectionCatalogEntry {
+    /// Collection id.
+    pub(crate) id: String,
+    /// Collection display name.
+    pub(crate) name: String,
+    /// Release date (`YYYY-MM-DD`) when known.
+    pub(crate) release_date: Option<String>,
+    /// All member base items in deterministic detail order.
+    pub(crate) items: Vec<CollectionCatalogItem>,
+    /// Up to four representative preview items (rarest first).
+    pub(crate) preview_items: Vec<CollectionCatalogItem>,
+    /// Category breakdown in catalog display order.
+    pub(crate) categories: Vec<CollectionCatalogCategory>,
+}
+
 /// Precomputed `BTreeMap` indexes over one immutable [`Catalog`].
 pub(crate) struct CatalogIndex {
     catalog: Arc<Catalog>,
@@ -21,6 +73,104 @@ pub(crate) struct CatalogIndex {
     collections: BTreeMap<String, usize>,
     categories: BTreeMap<String, usize>,
     skus: BTreeMap<String, usize>,
+    collection_catalog: Vec<CollectionCatalogEntry>,
+    collection_catalog_by_id: BTreeMap<String, usize>,
+}
+
+fn build_collection_catalog(catalog: &Catalog) -> Vec<CollectionCatalogEntry> {
+    let category_info: BTreeMap<&str, &Category> = catalog
+        .categories
+        .iter()
+        .map(|category| (category.id.as_str(), category))
+        .collect();
+    let rarity_info: BTreeMap<&str, &Rarity> = catalog
+        .rarities
+        .iter()
+        .map(|rarity| (rarity.id.as_str(), rarity))
+        .collect();
+    let mut by_collection: BTreeMap<&str, Vec<CollectionCatalogItem>> = BTreeMap::new();
+    for base in &catalog.base_items {
+        let Some(collection) = base.collection.as_deref() else {
+            continue;
+        };
+        let rarity = rarity_info.get(base.rarity.as_str()).copied();
+        by_collection
+            .entry(collection)
+            .or_default()
+            .push(CollectionCatalogItem {
+                base_id: base.id.clone(),
+                name: base.name.clone(),
+                item_type: base.item_type.clone(),
+                category: base.category.clone(),
+                rarity: base.rarity.clone(),
+                rarity_name: rarity.map_or_else(|| base.rarity.clone(), |entry| entry.name.clone()),
+                rarity_color: rarity
+                    .map_or_else(|| "#8b8b8b".to_string(), |entry| entry.color.clone()),
+                image: base.image.clone(),
+                rarity_tier: rarity.map_or(0, |entry| entry.tier),
+            });
+    }
+    catalog
+        .collections
+        .iter()
+        .map(|collection| {
+            let mut items = by_collection
+                .remove(collection.id.as_str())
+                .unwrap_or_default();
+            items.sort_by(|a, b| {
+                let a_order = category_info
+                    .get(a.category.as_str())
+                    .map_or(u32::MAX, |category| category.order);
+                let b_order = category_info
+                    .get(b.category.as_str())
+                    .map_or(u32::MAX, |category| category.order);
+                a_order
+                    .cmp(&b_order)
+                    .then_with(|| b.rarity_tier.cmp(&a.rarity_tier))
+                    .then_with(|| a.name.cmp(&b.name))
+                    .then_with(|| a.base_id.cmp(&b.base_id))
+            });
+            let mut preview_items = items.clone();
+            preview_items.sort_by(|a, b| {
+                b.rarity_tier
+                    .cmp(&a.rarity_tier)
+                    .then_with(|| a.name.cmp(&b.name))
+                    .then_with(|| a.base_id.cmp(&b.base_id))
+            });
+            preview_items.truncate(4);
+            let mut category_counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for item in &items {
+                *category_counts.entry(item.category.as_str()).or_insert(0) += 1;
+            }
+            let mut categories = Vec::with_capacity(category_counts.len());
+            for category in &catalog.categories {
+                if let Some(count) = category_counts.remove(category.id.as_str()) {
+                    categories.push(CollectionCatalogCategory {
+                        category: category.id.clone(),
+                        category_name: category.name.clone(),
+                        count,
+                    });
+                }
+            }
+            for (category, count) in category_counts {
+                categories.push(CollectionCatalogCategory {
+                    category_name: category_info
+                        .get(category)
+                        .map_or_else(|| category.to_string(), |meta| meta.name.clone()),
+                    category: category.to_string(),
+                    count,
+                });
+            }
+            CollectionCatalogEntry {
+                id: collection.id.clone(),
+                name: collection.name.clone(),
+                release_date: collection.release_date.clone(),
+                items,
+                preview_items,
+                categories,
+            }
+        })
+        .collect()
 }
 
 impl CatalogIndex {
@@ -56,6 +206,12 @@ impl CatalogIndex {
             .enumerate()
             .map(|(index, item)| (item.id.clone(), index))
             .collect();
+        let collection_catalog = build_collection_catalog(&catalog);
+        let collection_catalog_by_id = collection_catalog
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.clone(), index))
+            .collect();
         Self {
             catalog,
             bases,
@@ -63,6 +219,8 @@ impl CatalogIndex {
             collections,
             categories,
             skus,
+            collection_catalog,
+            collection_catalog_by_id,
         }
     }
 
@@ -105,6 +263,18 @@ impl CatalogIndex {
             .get(id)
             .and_then(|index| self.catalog.collections.get(*index))
             .map(|collection| collection.name.as_str())
+    }
+
+    /// Precomputed collection metadata and member base items.
+    pub(crate) fn collection_catalog(&self) -> &[CollectionCatalogEntry] {
+        &self.collection_catalog
+    }
+
+    /// Precomputed collection entry by id.
+    pub(crate) fn collection_entry(&self, id: &str) -> Option<&CollectionCatalogEntry> {
+        self.collection_catalog_by_id
+            .get(id)
+            .and_then(|index| self.collection_catalog.get(*index))
     }
 }
 

@@ -90,6 +90,8 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/vault/items` (normalized filters/search/sort/page/per_page),
 - `GET /api/vault/items/{sku}`,
 - `GET /api/catalog/lookup` (parsed, deduplicated `skus` order),
+- `GET /api/collections` (viewer-scoped ownership progress),
+- `GET /api/collections/{id}` (collection id and viewer-scoped ownership),
 - `GET /api/market/facets` (catalog-derived body hash).
 
 Except `/api/market/facets` (which hashes its catalog-derived response body),
@@ -423,6 +425,8 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/challenges/{id}/claim` | session cookie | `claim_challenge` |
 | `POST` | `/api/challenges/{id}/decline` | session cookie | `decline_challenge` |
 | `POST` | `/api/codes/redeem` | session cookie | `routes::codes::redeem_code` |
+| `GET` | `/api/collections` | public (optional session) | `routes::collections::list` |
+| `GET` | `/api/collections/{id}` | public (optional session) | `routes::collections::detail` |
 | `GET` | `/api/contacts` | public | `list_contacts` |
 | `GET` | `/api/contacts/{id}` | public | `contact_detail` |
 | `POST` | `/api/contacts/{id}/messages/{message_id}/read` | session cookie | `mark_message_read` |
@@ -647,7 +651,7 @@ server-side.
 | 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
 | 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
@@ -1886,13 +1890,21 @@ Public filter vocabulary derived from the loaded catalog for frontend filter
 panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "count" }], "rarities": [{ "id", "name", "color", "tier", "count" }],
 "collections": [{ "id", "name", "count" }], "wears": [{ "id", "name",
-"count" }], "editions": [{ "id", "name", "count" }], "total_skus",
-"catalog_version" }`; `wears` is `fn/mw/ft/ww/bs` with display names and
-`editions` is `normal/stattrak/souvenir`, and counts are SKU counts. Responses
-include a strong `ETag` (SHA-256 of the response body) and public revalidation
-headers (`Cache-Control: public, no-cache, must-revalidate`); a matching
-`If-None-Match` (including `*`, weak `W/` tags, comma-separated/whitespace
-lists and duplicate headers) returns **304 Not Modified** with an empty body.
+"count" }], "editions": [{ "id", "name", "count" }], "sticker_types": [{ "id",
+"name", "count" }], "sticker_effects": [{ "id", "name", "count" }],
+"tournaments": [{ "id", "name", "count" }], "teams": [{ "id", "name",
+"count" }], "total_skus", "catalog_version" }`; `wears` is `fn/mw/ft/ww/bs`
+with display names and `editions` is `normal/stattrak/souvenir`, and counts are
+SKU counts. The four sticker taxonomy arrays are derived dynamically from
+catalog SKU tags (`sticker_type:`, `effect:`, `tournament:`, `team:`) with
+humanized display labels, sorted by descending count then id; they contain all
+observed vocabulary (bounded by the catalog: 4 types, 7 effects, 26
+tournaments, 132 teams in the shipped data) and are empty when no tagged
+stickers exist. Responses include a strong `ETag` (SHA-256 of the response
+body) and public revalidation headers (`Cache-Control: public,
+no-cache, must-revalidate`); a matching `If-None-Match` (including `*`, weak
+`W/` tags, comma-separated/whitespace lists and duplicate headers) returns
+**304 Not Modified** with an empty body.
 
 ### `GET /api/market/movers`
 
@@ -1918,6 +1930,12 @@ Public paginated SKU catalog + live market summary. Query parameters:
 
 - `search` (case-insensitive substring of SKU/base/display name),
 - `category`, `rarity`, `collection` (base collection id), `wear`, `edition`,
+- `sticker_type`, `sticker_effect` (alias `effect`), `tournament`, `team`:
+  optional sticker taxonomy filters matching catalog SKU tags
+  `sticker_type:<v>`, `effect:<v>`, `tournament:<v>`, `team:<v>`; values are
+  normalized to lowercase ASCII snake_case (trimmed, case-folded, spaces/
+  hyphens collapsed to `_`) and combined with AND semantics alongside all
+  other filters; empty/unknown values simply match no SKUs;
 - `price_min_cents`, `price_max_cents` (effective price = best ask if present,
   otherwise current reference price),
 - `float_min_micro`, `float_max_micro` (range overlap; stackables excluded when set),
@@ -2011,10 +2029,11 @@ attached); `delivery_lock_ms` is the effective purchase lock applied to fills
 purchases).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a
-strong `ETag` keyed by normalized filters/page/sort/search, world revision/time,
-catalog/content versions and optional viewer profile; `If-None-Match` returns
-304 with `Vary: Cookie` (and `private, no-cache` when authenticated) before any
-catalog scan/quoting work. Invalid query params still return 400, never 304.
+strong `ETag` keyed by normalized filters (including sticker taxonomy fields)/
+page/sort/search, world revision/time, catalog/content versions and optional
+viewer profile; `If-None-Match` returns 304 with `Vary: Cookie` (and `private,
+no-cache` when authenticated) before any catalog scan/quoting work. Invalid
+query params still return 400, never 304.
 
 ### `GET /api/catalog/lookup`
 
@@ -2563,6 +2582,58 @@ print.
   tick hook per crossed tick (Task 11 replaces the pipeline while preserving
   the advanced-world-time contract).
 
+
+## Collections album
+
+Public read-only collection album derived from `BaseItem.collection` membership
+in the loaded catalog. All 110 catalog collections are returned, including
+collections with no assigned base items (3 in the shipped data: `item_count: 0`,
+empty `categories`/`preview_items`, completion `0` and `completed: false`).
+Optional active-session cookies attach viewer-scoped progress using exactly the
+resolved active non-retired profile (invalid/stale cookies are treated as
+anonymous); ownership scans only inventory instances/stacks with
+`owner_id == viewer`, summing stack quantities and counting each unique
+instance as one unit, so bot/house and other-profile holdings never contribute.
+Collection membership is defined over base items; a base item counts as owned
+when any of its SKUs is held.
+
+### `GET /api/collections`
+
+**200 OK** returns `{ "items": [CollectionSummary], "total": 110,
+"viewer_progress": CollectionAlbumProgress | null, "revision",
+"world_time_ms" }`. Each `CollectionSummary` is `{ "id", "name",
+"release_date", "item_count", "categories": [{ "category", "category_name",
+"count" }], "preview_items": [{ "base_id", "name", "image", "category",
+"rarity", "rarity_name", "rarity_color" }], "progress": CollectionProgress |
+null }`. `preview_items` is bounded to up to four representative base items
+(rarest first, deterministic tie-break by name/id), `categories` follows
+catalog category order, and `item_count` is the number of member base items.
+`CollectionProgress` is `{ "owned_distinct", "total_distinct", "owned_units",
+"completion_bps", "completed" }`; `completion_bps` is rounded half-up and `0`
+for empty collections, `completed` is true only when `total_distinct > 0` and
+`owned_distinct == total_distinct`. `CollectionAlbumProgress` (present only
+with an active session viewer) is `{ "started_count", "completed_count",
+"owned_distinct", "total_distinct", "owned_units", "completion_bps" }`
+aggregated across all collections; anonymous responses return `null` for both
+per-collection `progress` and `viewer_progress`. Responses carry a strong
+`ETag` keyed by catalog/content versions, world revision/time and resolved
+viewer, plus optional-cookie cache headers (`Vary: Cookie`; `private, no-cache`
+with a viewer, public policy otherwise) and support `If-None-Match` 304 before
+building the album.
+
+### `GET /api/collections/{id}`
+
+**200 OK** returns `{ "id", "name", "release_date", "item_count",
+"categories", "progress": CollectionProgress | null, "items":
+[CollectionItem], "revision", "world_time_ms" }` where each `CollectionItem`
+is `{ "base_id", "name", "item_type", "category", "category_name", "rarity",
+"rarity_name", "rarity_color", "image", "owned", "owned_units" }` in
+deterministic category/rarity/name order. `owned`/`owned_units` are `false`/`0`
+for anonymous reads. Supports the same optional viewer, ETag/304 and cache
+headers as the list route (ETag also includes the collection id). **Errors:**
+`404 collection_not_found` for unknown ids (never 304, even with
+`If-None-Match: *`); malformed/unknown collection ids are validated before
+conditional handling.
 
 ## VAULT730, inventory and item systems (Task 6)
 

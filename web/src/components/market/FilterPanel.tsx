@@ -12,6 +12,7 @@ import { IconButton } from '../ui/IconButton'
 import { Modal } from '../ui/Modal'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
+import { SearchableSelect } from './SearchableSelect'
 
 export interface FilterPanelProps {
   filters: MarketFilters
@@ -193,6 +194,66 @@ export function FilterPanel({
               label: option.label,
             }))}
           />
+        </FilterSection>
+
+        <FilterSection
+          title="Sticker taxonomy"
+          defaultOpen={
+            filters.category === 'stickers' ||
+            Boolean(
+              filters.stickerType ||
+                filters.stickerEffect ||
+                filters.tournament ||
+                filters.team,
+            )
+          }
+        >
+          <div className="space-y-2">
+            <div>
+              <span className="mb-1 block text-[10px] text-text3">Sticker type</span>
+              <SearchableSelect
+                label="Sticker type"
+                testId="filter-sticker-type"
+                value={filters.stickerType}
+                onChange={(value) => onChange({ stickerType: value })}
+                placeholder="All sticker types"
+                options={vocab.stickerTypes}
+              />
+            </div>
+            <div>
+              <span className="mb-1 block text-[10px] text-text3">Effect</span>
+              <SearchableSelect
+                label="Sticker effect"
+                testId="filter-sticker-effect"
+                value={filters.stickerEffect}
+                onChange={(value) => onChange({ stickerEffect: value })}
+                placeholder="All sticker effects"
+                options={vocab.stickerEffects}
+              />
+            </div>
+            <div>
+              <span className="mb-1 block text-[10px] text-text3">Tournament</span>
+              <SearchableSelect
+                label="Tournament"
+                testId="filter-tournament"
+                value={filters.tournament}
+                onChange={(value) => onChange({ tournament: value })}
+                placeholder="All tournaments"
+                options={vocab.tournaments}
+              />
+            </div>
+            <div>
+              <span className="mb-1 block text-[10px] text-text3">Team</span>
+              <SearchableSelect
+                label="Team"
+                testId="filter-team"
+                value={filters.team}
+                onChange={(value) => onChange({ team: value })}
+                placeholder="All teams"
+                options={vocab.teams}
+              />
+            </div>
+          </div>
         </FilterSection>
 
         <FilterSection title="Delivery & discount" defaultOpen>

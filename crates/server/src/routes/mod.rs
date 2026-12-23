@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod catalog;
 pub mod client_errors;
 pub mod codes;
+pub mod collections;
 pub mod contacts;
 pub mod credit;
 pub mod exchange;

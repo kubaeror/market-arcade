@@ -5,6 +5,7 @@ export type RoutePageKey =
   | 'profilePicker'
   | 'market'
   | 'marketDetail'
+  | 'collections'
   | 'vault'
   | 'vaultDetail'
   | 'inventory'
@@ -35,6 +36,7 @@ const pageLoaders: Record<RoutePageKey, PageLoader> = {
   profilePicker: () => import('../pages/profiles/ProfilePickerPage'),
   market: () => import('../pages/market/MarketPage'),
   marketDetail: () => import('../pages/market/MarketDetailPage'),
+  collections: () => import('../pages/collections/CollectionsPage'),
   vault: () => import('../pages/vault/VaultPage'),
   vaultDetail: () => import('../pages/vault/VaultDetailPage'),
   inventory: () => import('../pages/inventory/InventoryPage'),

@@ -132,6 +132,10 @@ export interface FacetVocabulary {
   editions: FacetOption[]
   rarities: FacetOption[]
   collections: FacetOption[]
+  stickerTypes: FacetOption[]
+  stickerEffects: FacetOption[]
+  tournaments: FacetOption[]
+  teams: FacetOption[]
 }
 
 /**
@@ -145,6 +149,10 @@ export function facetVocabularyFromApi(
         editions?: Array<{ id: string; name: string; count: number }>
         rarities?: Array<{ id: string; name: string; color: string; count: number }>
         collections?: Array<{ id: string; name: string; count: number }>
+        sticker_types?: Array<{ id: string; name: string; count: number }>
+        sticker_effects?: Array<{ id: string; name: string; count: number }>
+        tournaments?: Array<{ id: string; name: string; count: number }>
+        teams?: Array<{ id: string; name: string; count: number }>
       }
     | undefined,
 ): FacetVocabulary {
@@ -159,11 +167,22 @@ export function facetVocabularyFromApi(
     value: item.id,
     label: item.name,
   }))
+  const toOptions = (
+    rows: Array<{ id: string; name: string; count?: number }> | undefined,
+  ): FacetOption[] =>
+    (rows ?? []).map((item) => ({
+      value: item.id,
+      label: item.name,
+    }))
   return {
     wears: wears.length > 0 ? wears : WEAR_OPTIONS,
     editions: editions.length > 0 ? editions : EDITION_OPTIONS,
     rarities: rarities.length > 0 ? rarities : RARITY_OPTIONS,
     collections: collections.length > 0 ? collections : COLLECTION_OPTIONS,
+    stickerTypes: toOptions(data?.sticker_types),
+    stickerEffects: toOptions(data?.sticker_effects),
+    tournaments: toOptions(data?.tournaments),
+    teams: toOptions(data?.teams),
   }
 }
 

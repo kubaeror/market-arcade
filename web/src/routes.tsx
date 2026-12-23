@@ -14,6 +14,7 @@ function page(key: RoutePageKey, exportName: string) {
 const ProfilePickerPage = page('profilePicker', 'ProfilePickerPage')
 const MarketPage = page('market', 'MarketPage')
 const MarketDetailPage = page('marketDetail', 'MarketDetailPage')
+const CollectionsPage = page('collections', 'CollectionsPage')
 const VaultPage = page('vault', 'VaultPage')
 const VaultDetailPage = page('vaultDetail', 'VaultDetailPage')
 const InventoryPage = page('inventory', 'InventoryPage')
@@ -82,6 +83,7 @@ export function AppRoutes() {
         <Route element={<AppShell />}>
           <Route path="/market" element={<MarketPage />} />
           <Route path="/market/:sku" element={<MarketDetailPage />} />
+          <Route path="/collections" element={<CollectionsPage />} />
           <Route path="/vault" element={<VaultPage />} />
           <Route path="/vault/:sku" element={<VaultDetailPage />} />
           <Route path="/vault730" element={<VaultLegacyRedirect />} />

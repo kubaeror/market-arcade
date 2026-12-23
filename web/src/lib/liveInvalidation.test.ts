@@ -28,6 +28,8 @@ describe('live query invalidation scope', () => {
     expect(shouldInvalidateQuery('tick', ['trade-journal'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['quests'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['profiles'])).toBe(false)
+    expect(shouldInvalidateQuery('tick', ['collections', 'list'])).toBe(false)
+    expect(shouldInvalidateQuery('revision', ['collections', 'list'])).toBe(true)
     expect(shouldInvalidateQuery('tick', queryKeys.offlineReport)).toBe(false)
     expect(shouldInvalidateQuery('tick', ['world', 'status'])).toBe(false)
   })

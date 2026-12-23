@@ -145,3 +145,46 @@ describe('market float range filters', () => {
     expect(query).toContain('float_max_micro=400000')
   })
 })
+
+
+describe('market sticker taxonomy filters', () => {
+  it('parses and serializes sticker taxonomy URL params and alias', () => {
+    const parsed = parseMarketFilters(
+      'sticker_type=team&sticker_effect=Gold&tournament=IEM-Rio-2022&team=00%20Nation',
+    )
+    expect(parsed.stickerType).toBe('team')
+    expect(parsed.stickerEffect).toBe('Gold')
+    expect(parsed.tournament).toBe('IEM-Rio-2022')
+    expect(parsed.team).toBe('00 Nation')
+    expect(activeMarketFilterCount(parsed)).toBe(4)
+    const params = marketFiltersToApiParams(parsed)
+    expect(params).toMatchObject({
+      sticker_type: 'team',
+      sticker_effect: 'Gold',
+      tournament: 'IEM-Rio-2022',
+      team: '00 Nation',
+    })
+    const search = marketFiltersToSearch(parsed)
+    expect(search.get('sticker_type')).toBe('team')
+    expect(search.get('sticker_effect')).toBe('Gold')
+    expect(search.get('tournament')).toBe('IEM-Rio-2022')
+    expect(search.get('team')).toBe('00 Nation')
+    expect(search.get('effect')).toBeNull()
+  })
+
+  it('accepts the effect alias while serializing canonical sticker_effect', () => {
+    const parsed = parseMarketFilters('sticker_effect=&effect=gold')
+    expect(parsed.stickerEffect).toBe('gold')
+    expect(marketFiltersToSearch(parsed).get('sticker_effect')).toBe('gold')
+  })
+
+  it('keeps empty sticker params out of URLs and API params', () => {
+    const search = marketFiltersToSearch(DEFAULT_MARKET_FILTERS)
+    expect(search.toString()).toBe('')
+    expect(marketFiltersToApiParams(DEFAULT_MARKET_FILTERS)).toEqual({
+      sort: 'best_price',
+      page: 1,
+      per_page: 24,
+    })
+  })
+})

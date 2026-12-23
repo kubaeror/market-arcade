@@ -225,6 +225,39 @@ pub async fn item_candles(
     }))
 }
 
+fn humanize_tag_value(value: &str) -> String {
+    value
+        .split('_')
+        .filter(|token| !token.is_empty())
+        .map(|token| {
+            if token.chars().all(|ch| ch.is_ascii_digit()) {
+                token.to_string()
+            } else {
+                let mut chars = token.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    let mut word = first.to_ascii_uppercase().to_string();
+                    word.push_str(&chars.as_str().to_ascii_lowercase());
+                    word
+                })
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sorted_facet_options(counts: BTreeMap<&str, usize>) -> Vec<FacetOptionCount> {
+    let mut options: Vec<FacetOptionCount> = counts
+        .into_iter()
+        .map(|(id, count)| FacetOptionCount {
+            id: id.to_string(),
+            name: humanize_tag_value(id),
+            count,
+        })
+        .collect();
+    options.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
+    options
+}
+
 /// `GET /api/market/facets` — public filter vocabulary derived from catalog.
 /// Returns a strong `ETag` and `304 Not Modified` for matching
 /// `If-None-Match` requests.
@@ -236,6 +269,10 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
     let mut wear_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut edition_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut collection_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut sticker_type_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut sticker_effect_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut tournament_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut team_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let base_collection: BTreeMap<&str, Option<&str>> = catalog
         .base_items
         .iter()
@@ -252,6 +289,17 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
         }
         if let Some(Some(collection)) = base_collection.get(sku.base_id.as_str()) {
             *collection_counts.entry(collection).or_insert(0) += 1;
+        }
+        for tag in &sku.tags {
+            if let Some(value) = tag.strip_prefix("sticker_type:") {
+                *sticker_type_counts.entry(value).or_insert(0) += 1;
+            } else if let Some(value) = tag.strip_prefix("effect:") {
+                *sticker_effect_counts.entry(value).or_insert(0) += 1;
+            } else if let Some(value) = tag.strip_prefix("tournament:") {
+                *tournament_counts.entry(value).or_insert(0) += 1;
+            } else if let Some(value) = tag.strip_prefix("team:") {
+                *team_counts.entry(value).or_insert(0) += 1;
+            }
         }
     }
     let categories = catalog
@@ -325,6 +373,10 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
         collections,
         wears,
         editions,
+        sticker_types: sorted_facet_options(sticker_type_counts),
+        sticker_effects: sorted_facet_options(sticker_effect_counts),
+        tournaments: sorted_facet_options(tournament_counts),
+        teams: sorted_facet_options(team_counts),
         total_skus: catalog.skus.len(),
         catalog_version: catalog.catalog_version.clone(),
     };

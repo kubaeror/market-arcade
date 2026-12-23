@@ -8,6 +8,7 @@ import {
   Flame,
   History,
   Landmark,
+  Layers,
   Network,
   Newspaper,
   Package,
@@ -30,6 +31,7 @@ export interface NavItem {
 
 export const PRIMARY_NAV: NavItem[] = [
   { label: 'Market', to: '/market', icon: Store, tone: 'market' },
+  { label: 'Collections', to: '/collections', icon: Layers },
   { label: 'VAULT730', to: '/vault', icon: Vault, tone: 'vault' },
   { label: 'Trade', to: '/trade', icon: ArrowLeftRight },
   { label: 'Inventory', to: '/inventory', icon: Package },

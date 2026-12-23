@@ -53,3 +53,33 @@ describe('facet vocabulary from /api/market/facets', () => {
     )
   })
 })
+
+
+describe('sticker taxonomy facets from /api/market/facets', () => {
+  it('maps all dynamic sticker taxonomy arrays into options without fallbacks', () => {
+    const vocab = facetVocabularyFromApi({
+      sticker_types: [
+        { id: 'team', name: 'Team', count: 2228 },
+        { id: 'autograph', name: 'Autograph', count: 8635 },
+      ],
+      sticker_effects: [{ id: 'gold', name: 'Gold', count: 3060 }],
+      tournaments: [{ id: 'iem_rio_2022', name: 'Iem Rio 2022', count: 600 }],
+      teams: [{ id: '00_nation', name: '00 Nation', count: 24 }],
+    })
+    expect(vocab.stickerTypes).toEqual([
+      { value: 'team', label: 'Team' },
+      { value: 'autograph', label: 'Autograph' },
+    ])
+    expect(vocab.stickerEffects).toEqual([{ value: 'gold', label: 'Gold' }])
+    expect(vocab.tournaments).toEqual([{ value: 'iem_rio_2022', label: 'Iem Rio 2022' }])
+    expect(vocab.teams).toEqual([{ value: '00_nation', label: '00 Nation' }])
+  })
+
+  it('keeps sticker taxonomy empty when facets are unavailable (never hardcoded)', () => {
+    const vocab = facetVocabularyFromApi(undefined)
+    expect(vocab.stickerTypes).toEqual([])
+    expect(vocab.stickerEffects).toEqual([])
+    expect(vocab.tournaments).toEqual([])
+    expect(vocab.teams).toEqual([])
+  })
+})

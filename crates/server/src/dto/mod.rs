@@ -1,6 +1,7 @@
 //! API data transfer objects, grouped by endpoint area.
 
 pub mod codes;
+pub mod collections;
 pub mod health;
 pub mod inventory;
 pub mod market;
@@ -14,6 +15,7 @@ pub mod vault;
 pub mod world;
 
 pub use codes::*;
+pub use collections::*;
 pub use health::*;
 pub use inventory::*;
 pub use market::*;

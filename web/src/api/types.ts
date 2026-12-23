@@ -288,8 +288,89 @@ export interface MarketFacetsResponse {
   collections: MarketFacetOption[]
   wears: MarketFacetOption[]
   editions: MarketFacetOption[]
+  sticker_types: MarketFacetOption[]
+  sticker_effects: MarketFacetOption[]
+  tournaments: MarketFacetOption[]
+  teams: MarketFacetOption[]
   total_skus: number
   catalog_version: string
+}
+
+export interface CollectionPreviewItem {
+  base_id: string
+  name: string
+  image: string
+  category: string
+  rarity: string
+  rarity_name: string
+  rarity_color: string
+}
+
+export interface CollectionCategoryBreakdown {
+  category: string
+  category_name: string
+  count: number
+}
+
+export interface CollectionProgress {
+  owned_distinct: number
+  total_distinct: number
+  owned_units: number
+  completion_bps: number
+  completed: boolean
+}
+
+export interface CollectionSummary {
+  id: string
+  name: string
+  release_date: string | null
+  item_count: number
+  categories: CollectionCategoryBreakdown[]
+  preview_items: CollectionPreviewItem[]
+  progress: CollectionProgress | null
+}
+
+export interface CollectionAlbumProgress {
+  started_count: number
+  completed_count: number
+  owned_distinct: number
+  total_distinct: number
+  owned_units: number
+  completion_bps: number
+}
+
+export interface CollectionsResponse {
+  items: CollectionSummary[]
+  total: number
+  viewer_progress: CollectionAlbumProgress | null
+  revision: number
+  world_time_ms: number
+}
+
+export interface CollectionItem {
+  base_id: string
+  name: string
+  item_type: string
+  category: string
+  category_name: string
+  rarity: string
+  rarity_name: string
+  rarity_color: string
+  image: string
+  owned: boolean
+  owned_units: number
+}
+
+export interface CollectionDetailResponse {
+  id: string
+  name: string
+  release_date: string | null
+  item_count: number
+  categories: CollectionCategoryBreakdown[]
+  progress: CollectionProgress | null
+  items: CollectionItem[]
+  revision: number
+  world_time_ms: number
 }
 
 export interface PriceBookSourceMetadata {

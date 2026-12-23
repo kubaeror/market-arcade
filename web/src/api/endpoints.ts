@@ -98,6 +98,8 @@ import type {
   MarketItemDetail,
   MarketItemsResponse,
   CatalogLookupResponse,
+  CollectionDetailResponse,
+  CollectionsResponse,
   MeResponse,
   MoveInventoryResponse,
   MoveInventoryRequest,
@@ -140,6 +142,10 @@ export interface MarketItemsParams extends QueryParams {
   collection?: string
   wear?: string
   edition?: string
+  sticker_type?: string
+  sticker_effect?: string
+  tournament?: string
+  team?: string
   price_min_cents?: number
   price_max_cents?: number
   float_min_micro?: number
@@ -301,6 +307,12 @@ export const marketApi = {
   tape: (params: TapeParams = {}) => api.get<TapeResponse>('/tape', params as QueryParams),
   facets: () => api.get<MarketFacetsResponse>('/market/facets'),
   movers: (limit = 6) => api.get<MarketMoversResponse>('/market/movers', { limit }),
+}
+
+export const collectionsApi = {
+  list: () => api.get<CollectionsResponse>('/collections'),
+  detail: (id: string) =>
+    api.get<CollectionDetailResponse>(`/collections/${encodeURIComponent(id)}`),
 }
 
 export const marketDataApi = {

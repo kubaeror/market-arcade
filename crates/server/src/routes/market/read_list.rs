@@ -159,6 +159,10 @@ struct MarketListFilters {
     collection: Option<String>,
     wear: Option<String>,
     edition: Option<String>,
+    sticker_type: Option<String>,
+    sticker_effect: Option<String>,
+    tournament: Option<String>,
+    team: Option<String>,
     min_price: Option<i64>,
     max_price: Option<i64>,
     float_min: Option<i64>,
@@ -169,6 +173,32 @@ struct MarketListFilters {
     sort: String,
     page: usize,
     per_page: usize,
+}
+
+/// Normalizes sticker taxonomy filter values to catalog tag vocabulary
+/// (`lowercase_ascii_snake`). Case, spaces, hyphens and other separators are
+/// folded so `IEM-Rio-2022`, `iem rio 2022` and `iem_rio_2022` match.
+fn normalize_taxonomy_value(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut pending_separator = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            if pending_separator && !out.is_empty() {
+                out.push('_');
+            }
+            pending_separator = false;
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.is_empty() {
+            pending_separator = true;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn taxonomy_filter(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
+    query
+        .get(key)
+        .and_then(|value| normalize_taxonomy_value(value))
 }
 
 fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilters, ApiError> {
@@ -207,6 +237,11 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
             .map(|value| value.trim().to_string()),
         wear: query.get("wear").map(|value| value.trim().to_string()),
         edition: query.get("edition").map(|value| value.trim().to_string()),
+        sticker_type: taxonomy_filter(query, "sticker_type"),
+        sticker_effect: taxonomy_filter(query, "sticker_effect")
+            .or_else(|| taxonomy_filter(query, "effect")),
+        tournament: taxonomy_filter(query, "tournament"),
+        team: taxonomy_filter(query, "team"),
         min_price: query_i64(query, "price_min_cents")?,
         max_price: query_i64(query, "price_max_cents")?,
         float_min: query_i64(query, "float_min_micro")?,
@@ -239,6 +274,10 @@ fn etag_for(
         .opt_field("collection", filters.collection.clone())
         .opt_field("wear", filters.wear.clone())
         .opt_field("edition", filters.edition.clone())
+        .opt_field("sticker_type", filters.sticker_type.clone())
+        .opt_field("sticker_effect", filters.sticker_effect.clone())
+        .opt_field("tournament", filters.tournament.clone())
+        .opt_field("team", filters.team.clone())
         .opt_field("min_price", filters.min_price.map(|v| v.to_string()))
         .opt_field("max_price", filters.max_price.map(|v| v.to_string()))
         .opt_field("float_min", filters.float_min.map(|v| v.to_string()))
@@ -250,6 +289,14 @@ fn etag_for(
         .field("page", filters.page.to_string())
         .field("per_page", filters.per_page.to_string())
         .finish()
+}
+
+fn has_tag(sku: &Sku, prefix: &str, value: &str) -> bool {
+    let mut wanted = String::with_capacity(prefix.len() + 1 + value.len());
+    wanted.push_str(prefix);
+    wanted.push(':');
+    wanted.push_str(value);
+    sku.tags.iter().any(|tag| tag == &wanted)
 }
 
 fn static_filters_match(index: &CatalogIndex, sku: &Sku, filters: &MarketListFilters) -> bool {
@@ -288,6 +335,34 @@ fn static_filters_match(index: &CatalogIndex, sku: &Sku, filters: &MarketListFil
         if sku_collection != Some(collection.as_str()) {
             return false;
         }
+    }
+    if filters
+        .sticker_type
+        .as_deref()
+        .is_some_and(|value| !has_tag(sku, "sticker_type", value))
+    {
+        return false;
+    }
+    if filters
+        .sticker_effect
+        .as_deref()
+        .is_some_and(|value| !has_tag(sku, "effect", value))
+    {
+        return false;
+    }
+    if filters
+        .tournament
+        .as_deref()
+        .is_some_and(|value| !has_tag(sku, "tournament", value))
+    {
+        return false;
+    }
+    if filters
+        .team
+        .as_deref()
+        .is_some_and(|value| !has_tag(sku, "team", value))
+    {
+        return false;
     }
     if let Some(search_term) = &filters.search {
         let base_name = index

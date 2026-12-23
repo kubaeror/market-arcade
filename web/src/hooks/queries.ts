@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { isApiError } from '../api/client'
 import {
+  collectionsApi,
   contactsApi,
   marketApi,
   marketDataApi,
@@ -210,6 +211,24 @@ export function useMarketTape(params: TapeParams = {}, enabled = true) {
     queryFn: () => marketApi.tape(params),
     enabled,
     staleTime: 2_000,
+  })
+}
+
+export function useCollections(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.collections.list,
+    queryFn: collectionsApi.list,
+    enabled,
+    staleTime: 5_000,
+  })
+}
+
+export function useCollectionDetail(id: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.collections.detail(id ?? ''),
+    queryFn: () => collectionsApi.detail(id ?? ''),
+    enabled: Boolean(id),
+    staleTime: 5_000,
   })
 }
 
