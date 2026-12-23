@@ -260,6 +260,18 @@ pub struct CatalogIndex {
     /// Collection display names by collection id.
     #[serde(default)]
     pub collection_names: BTreeMap<String, String>,
+    /// Sorted SKU ids per collection id (derived; never persisted).
+    #[serde(default)]
+    pub collection_skus: BTreeMap<String, Vec<String>>,
+    /// Sorted SKU ids per category id (derived; never persisted).
+    #[serde(default)]
+    pub category_skus: BTreeMap<String, Vec<String>>,
+    /// Sorted SKU ids per edition code (`normal`, `stattrak`, `souvenir`).
+    #[serde(default)]
+    pub edition_skus: BTreeMap<String, Vec<String>>,
+    /// Sorted container SKU ids (derived; never persisted).
+    #[serde(default)]
+    pub container_skus: Vec<String>,
 }
 
 fn source_phases_by_base(catalog: &Catalog) -> BTreeMap<&str, &str> {
@@ -298,6 +310,7 @@ fn base_source_phase<'a>(
 impl CatalogIndex {
     /// Builds the compact index from the full catalog.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn from_catalog(catalog: &Catalog) -> Self {
         // Source phases live on skin bases; fall back to the mirrored SKU
         // phase when a legacy/custom catalog only carries it on variants.
@@ -331,17 +344,17 @@ impl CatalogIndex {
                 )
             })
             .collect();
-        let skus = catalog
+        let skus: BTreeMap<String, SkuMeta> = catalog
             .skus
             .iter()
             .map(|sku| (sku.id.clone(), Self::sku_meta(sku, &bases)))
             .collect();
-        let containers_by_sku = catalog
+        let containers_by_sku: BTreeMap<String, ContainerMeta> = catalog
             .containers
             .iter()
             .map(|container| (container.sku.clone(), ContainerMeta::from(container)))
             .collect();
-        let containers_by_id = catalog
+        let containers_by_id: BTreeMap<String, ContainerMeta> = catalog
             .containers
             .iter()
             .map(|container| (container.id.clone(), ContainerMeta::from(container)))
@@ -371,6 +384,28 @@ impl CatalogIndex {
             .iter()
             .map(|collection| (collection.id.clone(), collection.name.clone()))
             .collect();
+        let mut collection_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut edition_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (sku_id, meta) in &skus {
+            category_skus
+                .entry(meta.category.clone())
+                .or_default()
+                .push(sku_id.clone());
+            if let Some(collection) = &meta.collection {
+                collection_skus
+                    .entry(collection.clone())
+                    .or_default()
+                    .push(sku_id.clone());
+            }
+            if let Some(edition) = &meta.edition {
+                edition_skus
+                    .entry(edition.clone())
+                    .or_default()
+                    .push(sku_id.clone());
+            }
+        }
+        let container_skus: Vec<String> = containers_by_sku.keys().cloned().collect();
         Self {
             skus,
             bases,
@@ -381,6 +416,10 @@ impl CatalogIndex {
             rarity_names,
             rarity_colors,
             collection_names,
+            collection_skus,
+            category_skus,
+            edition_skus,
+            container_skus,
         }
     }
 
@@ -457,6 +496,63 @@ impl CatalogIndex {
                 .map(|collection| (collection.id.clone(), collection.name.clone()))
                 .collect();
         }
+        if self.collection_skus.is_empty()
+            || self.category_skus.is_empty()
+            || self.edition_skus.is_empty()
+            || self.container_skus.is_empty()
+        {
+            let mut collection_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut edition_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for (sku_id, meta) in &self.skus {
+                category_skus
+                    .entry(meta.category.clone())
+                    .or_default()
+                    .push(sku_id.clone());
+                if let Some(collection) = &meta.collection {
+                    collection_skus
+                        .entry(collection.clone())
+                        .or_default()
+                        .push(sku_id.clone());
+                }
+                if let Some(edition) = &meta.edition {
+                    edition_skus
+                        .entry(edition.clone())
+                        .or_default()
+                        .push(sku_id.clone());
+                }
+            }
+            self.collection_skus = collection_skus;
+            self.category_skus = category_skus;
+            self.edition_skus = edition_skus;
+            self.container_skus = self.containers_by_sku.keys().cloned().collect();
+        }
+    }
+
+    /// Sorted SKU ids belonging to `collection`.
+    #[must_use]
+    pub fn skus_in_collection(&self, collection: &str) -> &[String] {
+        self.collection_skus
+            .get(collection)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Sorted SKU ids belonging to `category`.
+    #[must_use]
+    pub fn skus_in_category(&self, category: &str) -> &[String] {
+        self.category_skus.get(category).map_or(&[], Vec::as_slice)
+    }
+
+    /// Sorted SKU ids matching `edition` (`normal`, `stattrak`, `souvenir`).
+    #[must_use]
+    pub fn skus_in_edition(&self, edition: &str) -> &[String] {
+        self.edition_skus.get(edition).map_or(&[], Vec::as_slice)
+    }
+
+    /// Sorted container SKU ids.
+    #[must_use]
+    pub fn container_sku_ids(&self) -> &[String] {
+        &self.container_skus
     }
 
     /// Metadata for a SKU.

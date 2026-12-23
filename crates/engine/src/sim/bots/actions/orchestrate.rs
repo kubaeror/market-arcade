@@ -43,6 +43,7 @@ impl World {
 
     /// Main per-tick bot actions entry point. Deterministic sorted ordering.
     pub fn on_sim_bots_actions(&mut self, tick_end_ms: i64) {
+        self.inventory.ensure_owner_index();
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
         if self.bots.last_tick_index == Some(tick_index) {

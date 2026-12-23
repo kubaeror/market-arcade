@@ -3,14 +3,6 @@
 use super::*;
 
 impl World {
-    pub(super) fn bot_wanted_open_count(&self, actor_id: &str) -> usize {
-        self.wanted
-            .ads
-            .values()
-            .filter(|ad| ad.poster_id == actor_id && ad.status == crate::wanted::WantedStatus::Open)
-            .count()
-    }
-
     pub(super) fn bot_create_wanted(
         &mut self,
         firm_id: &str,
@@ -18,30 +10,65 @@ impl World {
         price_cents: i64,
         now_ms: i64,
     ) -> bool {
+        let criteria = WantedCriteria {
+            sku: Some(sku.to_string()),
+            ..WantedCriteria::default()
+        };
+        self.bot_create_wanted_criteria(
+            firm_id,
+            &criteria,
+            1,
+            price_cents,
+            "Collector wanted",
+            now_ms,
+        )
+    }
+
+    /// Creates a funded bot Wanted ad with arbitrary supported criteria
+    /// (souvenir edition, pattern tier, float bounds, craft flags, stackables).
+    /// Charges the weekly budget and lets the real Wanted engine escrow from
+    /// the bot's finite Vault wallet; every failure refunds the budget charge.
+    pub(crate) fn bot_create_wanted_criteria(
+        &mut self,
+        firm_id: &str,
+        criteria: &WantedCriteria,
+        quantity: u64,
+        price_cents: i64,
+        title: &str,
+        now_ms: i64,
+    ) -> bool {
         let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
             return false;
         };
-        if !firm.is_active() || price_cents <= 0 {
+        if !firm.is_active() || price_cents <= 0 || quantity == 0 {
+            return false;
+        }
+        let Some(sku) = criteria.sku.as_deref() else {
+            return false;
+        };
+        if self.catalog.sku(sku).is_none() {
             return false;
         }
         let price_cents = self.bot_promo_aware_max_buy_price(sku, price_cents);
         if price_cents <= 0 {
             return false;
         }
+        let total = price_cents.saturating_mul(i64::try_from(quantity).unwrap_or(i64::MAX));
+        if total <= 0 {
+            return false;
+        }
         let remaining = self.bot_budget_remaining_fresh(firm_id, now_ms);
-        if remaining < price_cents || !self.bot_charge_budget(firm_id, price_cents) {
+        let vault_cash = self.venue_balance(&firm.actor_id, Wallet::Vault);
+        if remaining < total || vault_cash < total || !self.bot_charge_budget(firm_id, total) {
             return false;
         }
         let request = WantedAdRequest {
-            criteria: WantedCriteria {
-                sku: Some(sku.to_string()),
-                ..WantedCriteria::default()
-            },
-            quantity: 1,
+            criteria: criteria.clone(),
+            quantity,
             price_per_unit_cents: price_cents,
             partial_fill: false,
             duration_ms: Some(DAY_MS),
-            title: "Collector wanted".to_string(),
+            title: title.to_string(),
         };
         if self
             .create_actor_wanted_ad(&firm.actor_id, &request, now_ms)
@@ -50,7 +77,7 @@ impl World {
             self.bot_note_action(firm_id, now_ms);
             true
         } else {
-            self.bot_refund_budget(firm_id, price_cents);
+            self.bot_refund_budget(firm_id, total);
             false
         }
     }
@@ -73,33 +100,37 @@ impl World {
     }
 
     pub(crate) fn bot_collector(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
-        if self.bot_wanted_open_count(&firm.actor_id) >= 2 {
-            return;
-        }
-        let mut sku = firm
+        let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
+        // Deterministic targeted demand across focus/souvenir/collection/rare
+        // crafts/boosters, bounded wanted ads funded from the firm's wallet.
+        let _ = self.bot_collector_targeted_demand(firm, hot, tick, now_ms);
+        let _ = self.bot_collector_trim_duplicates(firm, now_ms);
+        // Collectors occasionally take rare items from the market at FVM.
+        let mut candidates = Vec::new();
+        if let Some(sku) = firm
             .focus_skus
             .iter()
             .find(|sku| self.catalog.sku(sku).is_some_and(|meta| !meta.stackable))
-            .cloned();
-        if sku.is_none() {
-            sku = hot
-                .iter()
-                .find(|sku| self.catalog.sku(sku).is_some_and(|meta| !meta.stackable))
-                .cloned();
-        }
-        let Some(sku) = sku else {
-            return;
-        };
-        let fvm = self.sku_fvm_cents(&sku).max(1);
-        let premium_bps = 11_000 + i64::from(firm.capital_tier) * 150;
-        let price = mul_div_sat(fvm, premium_bps, 10_000).max(1);
-        let _ = self.bot_create_wanted(&firm.id, &sku, price, now_ms);
-        // Collectors occasionally take rare items from the market at FVM.
-        if let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id))
-            && let Some(ask) = quote.best_ask_cents
-            && ask <= quote.fvm_cents
         {
-            let _ = self.bot_market_take(&firm.id, "buy", &sku, 1, ask, now_ms);
+            candidates.push(sku.clone());
+        }
+        for sku in hot.iter().take(3) {
+            if !candidates.contains(sku) {
+                candidates.push(sku.clone());
+            }
+        }
+        let mut taken = 0usize;
+        for sku in candidates {
+            if taken >= 1 {
+                break;
+            }
+            if let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id))
+                && let Some(ask) = quote.best_ask_cents
+                && ask <= quote.fvm_cents
+                && self.bot_market_take(&firm.id, "buy", &sku, 1, ask, now_ms)
+            {
+                taken += 1;
+            }
         }
         self.bot_maybe_borrow(firm, now_ms);
     }
@@ -111,24 +142,23 @@ impl World {
         if target.is_none() {
             target = hot.first().cloned();
         }
-        let Some(sku) = target else {
-            return;
-        };
-        let regime_index = u64::try_from(hash_index(&regime, 6)).unwrap_or(0);
-        if tick % 6 == regime_index {
-            // Spot the focus list so whales do not only touch one SKU.
-            if let Some(alt) = firm
-                .focus_skus
-                .get(usize::try_from(tick / 6 % firm.focus_skus.len().max(1) as u64).unwrap_or(0))
-            {
-                let alt = alt.clone();
-                self.bot_whale_trade(firm, &alt, &regime, now_ms);
+        if let Some(sku) = target {
+            let regime_index = u64::try_from(hash_index(&regime, 6)).unwrap_or(0);
+            if tick % 6 == regime_index {
+                // Spot the focus list so whales do not only touch one SKU.
+                if let Some(alt) = firm.focus_skus.get(
+                    usize::try_from(tick / 6 % firm.focus_skus.len().max(1) as u64).unwrap_or(0),
+                ) {
+                    let alt = alt.clone();
+                    self.bot_whale_trade(firm, &alt, &regime, now_ms);
+                } else {
+                    self.bot_whale_trade(firm, &sku, &regime, now_ms);
+                }
             } else {
                 self.bot_whale_trade(firm, &sku, &regime, now_ms);
             }
-        } else {
-            self.bot_whale_trade(firm, &sku, &regime, now_ms);
         }
+        let _ = self.bot_whale_targeted_demand(firm, hot, tick, now_ms);
         self.bot_maybe_borrow(firm, now_ms);
         // Whales also take directional prediction bets.
         self.bot_prediction_trade(firm, now_ms, true);
@@ -296,31 +326,41 @@ impl World {
             "care_package",
             fnv1a_local(firm_id.as_bytes()).wrapping_add(week.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
         );
-        let mut stackable_pool: Vec<String> = self
-            .catalog
-            .skus
-            .iter()
-            .filter(|(_, meta)| {
-                meta.stackable
-                    && matches!(
-                        meta.category.as_str(),
-                        "cases_capsules" | "stickers" | "keys"
-                    )
-            })
-            .map(|(sku, _)| sku.clone())
-            .collect();
-        stackable_pool.sort();
         let mut external = 0i64;
         let lock_ms = self
             .purchase_lock_ms()
             .max(i64::try_from(self.rules.reward_lock_ms.min(21_600_000)).unwrap_or(21_600_000));
         let unlock_at = self.world_time_ms.saturating_add(lock_ms);
         for _ in 0..2 {
-            if stackable_pool.is_empty() {
+            let sku = {
+                let category_pools: Vec<&[String]> = ["cases_capsules", "stickers", "keys"]
+                    .into_iter()
+                    .map(|category| self.catalog.skus_in_category(category))
+                    .filter(|pool| !pool.is_empty())
+                    .collect();
+                let total_options: u64 = category_pools
+                    .iter()
+                    .map(|pool| u64::try_from(pool.len()).unwrap_or(u64::MAX))
+                    .fold(0u64, u64::saturating_add);
+                if total_options == 0 {
+                    None
+                } else {
+                    let mut pick = rng.below(total_options);
+                    let mut chosen = None;
+                    for pool in &category_pools {
+                        let len = u64::try_from(pool.len()).unwrap_or(u64::MAX);
+                        if pick < len {
+                            chosen = pool.get(usize::try_from(pick).unwrap_or(0)).cloned();
+                            break;
+                        }
+                        pick = pick.saturating_sub(len);
+                    }
+                    chosen
+                }
+            };
+            let Some(sku) = sku else {
                 break;
-            }
-            let idx = usize::try_from(rng.below(stackable_pool.len() as u64)).unwrap_or(0);
-            let sku = stackable_pool[idx].clone();
+            };
             let qty = 2u64 + rng.below(4);
             let unit = self.sku_fvm_cents(&sku).max(1);
             let basis = unit.saturating_mul(i64::try_from(qty).unwrap_or(1));

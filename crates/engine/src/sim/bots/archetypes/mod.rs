@@ -10,7 +10,6 @@ use domain::rng::StreamRng;
 use super::{BotFirm, fnv1a_local};
 use crate::credit::{CreditBorrowRequest, CreditCollateralRequest};
 use crate::error::WorldError;
-use crate::items::containers::ContainerOpenRequest;
 use crate::items::stickers::{StickerCraftRequest, StickerLineRequest};
 use crate::items::tradeup::TradeUpRequest;
 use crate::predictions::{OutcomeSide, PredictionMarket, PredictionTradeRequest};

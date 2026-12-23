@@ -27,6 +27,20 @@ pub struct ContainerOpenRequest {
 }
 
 fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
+    if let Some(by_sku) = world
+        .inventory
+        .owner_index
+        .as_ref()
+        .and_then(|index| index.stacks.get(owner))
+    {
+        return by_sku.get(sku).map_or(0, |ids| {
+            ids.iter()
+                .filter_map(|id| world.inventory.stacks.get(id))
+                .filter(|stack| stack.qty > 0 && !stack.is_collateral())
+                .map(|stack| stack.qty)
+                .fold(0u64, u64::saturating_add)
+        });
+    }
     world
         .inventory
         .stacks
@@ -39,6 +53,20 @@ fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
 }
 
 fn collateral_stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
+    if let Some(by_sku) = world
+        .inventory
+        .owner_index
+        .as_ref()
+        .and_then(|index| index.stacks.get(owner))
+    {
+        return by_sku.get(sku).map_or(0, |ids| {
+            ids.iter()
+                .filter_map(|id| world.inventory.stacks.get(id))
+                .filter(|stack| stack.qty > 0 && stack.is_collateral())
+                .map(|stack| stack.qty)
+                .fold(0u64, u64::saturating_add)
+        });
+    }
     world
         .inventory
         .stacks
@@ -72,15 +100,31 @@ fn consume_stack_units(
     sku: &str,
     qty: u64,
 ) -> Result<i64, WorldError> {
-    let mut stack_ids: Vec<String> = world
+    let mut stack_ids: Vec<String> = if let Some(by_sku) = world
         .inventory
-        .stacks
-        .values()
-        .filter(|stack| {
-            stack.owner_id == owner && stack.sku == sku && stack.qty > 0 && !stack.is_collateral()
-        })
-        .map(|stack| stack.id.clone())
-        .collect();
+        .owner_index
+        .as_ref()
+        .and_then(|index| index.stacks.get(owner))
+    {
+        by_sku
+            .get(sku)
+            .map_or_else(Vec::new, |ids| ids.iter().cloned().collect())
+    } else {
+        let mut ids: Vec<String> = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| {
+                stack.owner_id == owner
+                    && stack.sku == sku
+                    && stack.qty > 0
+                    && !stack.is_collateral()
+            })
+            .map(|stack| stack.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
     stack_ids.sort();
     let available = stack_qty(world, owner, sku);
     if available < qty {

@@ -725,7 +725,19 @@ For each history index `h` from 1 (oldest crossed tick) to `ticks`:
    deterministic per-firm cadence/actions across archetypes (market makers,
    flippers, snipers, collectors, whales, casual cohorts, unboxers/alchemists,
    analysts), Armory activity, rival competition, venue hooks (Exchange, OTC,
-   Quiet, Lot House) and weekly budget accounting.
+   Quiet, Lot House) and weekly budget accounting. Deeper MM-3 behavior is
+   bounded per firm/tick over focus + hot + indexed owned + small
+   deterministic samples (never a full catalog/inventory scan): snipers value
+   resting unique asks by float/pattern/sticker/edition attributes against
+   effective pricing and cash-out caps, then relist unlocked wins at
+   fee-aware targets; unboxers trade/open specialist
+   capsule/sticker/charm/agent/collectible containers with `PriceBook` supply
+   tier/confidence guards (tier-0 finite/no-restock raises EV/discount bars)
+   and list outputs; collector funds post bounded funded Wanted demand for
+   souvenirs, missing collection SKUs, rare crafts and boosters; whales post
+   bounded promo-capped Market bids for the same targets. All new paths use
+   existing ownership/budget/escrow/lock/promo-aware caps and never mint
+   faucet funds.
 4. **VAULT730** — `on_vault_tick(tick_end_ms)`: meta popularity/demand update,
    smoothed intake targets, per-SKU/category intake state machine with
    hysteresis/cooldown, promos/clearance, house reserve recap, quota pruning,
