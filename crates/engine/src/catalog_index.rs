@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::catalog::{Catalog, Container, DropEntry, Sku};
+use domain::catalog::{BaseItem, Catalog, Container, DropEntry, Sku};
 use serde::{Deserialize, Serialize};
 
 /// Per-SKU metadata needed by engine rules.
@@ -116,6 +116,12 @@ pub struct BaseMeta {
     /// Catalog provenance flag.
     #[serde(default)]
     pub provenance_eligible: bool,
+    /// Source finish/pattern display name when present.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Source-provided phase for phased finishes (`Ruby`, `Phase 1`, …).
+    #[serde(default)]
+    pub phase: Option<String>,
     /// Available wear codes (best first).
     #[serde(default)]
     pub wear_available: Vec<String>,
@@ -256,14 +262,51 @@ pub struct CatalogIndex {
     pub collection_names: BTreeMap<String, String>,
 }
 
+fn source_phases_by_base(catalog: &Catalog) -> BTreeMap<&str, &str> {
+    let mut sku_phase_by_base = BTreeMap::new();
+    for sku in &catalog.skus {
+        if let Some(phase) = sku
+            .phase
+            .as_deref()
+            .map(str::trim)
+            .filter(|phase| !phase.is_empty())
+        {
+            sku_phase_by_base
+                .entry(sku.base_id.as_str())
+                .or_insert(phase);
+        }
+    }
+    sku_phase_by_base
+}
+
+fn base_source_phase<'a>(
+    base: &'a BaseItem,
+    sku_phase_by_base: &BTreeMap<&str, &'a str>,
+) -> Option<String> {
+    base.phase
+        .as_deref()
+        .map(str::trim)
+        .filter(|phase| !phase.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            sku_phase_by_base
+                .get(base.id.as_str())
+                .map(|phase| (*phase).to_string())
+        })
+}
+
 impl CatalogIndex {
     /// Builds the compact index from the full catalog.
     #[must_use]
     pub fn from_catalog(catalog: &Catalog) -> Self {
+        // Source phases live on skin bases; fall back to the mirrored SKU
+        // phase when a legacy/custom catalog only carries it on variants.
+        let sku_phase_by_base = source_phases_by_base(catalog);
         let bases: BTreeMap<String, BaseMeta> = catalog
             .base_items
             .iter()
             .map(|base| {
+                let phase = base_source_phase(base, &sku_phase_by_base);
                 (
                     base.id.clone(),
                     BaseMeta {
@@ -280,6 +323,8 @@ impl CatalogIndex {
                         stackable: base.stackable,
                         provenance_class: base.provenance_class.clone(),
                         provenance_eligible: base.provenance_eligible,
+                        pattern: base.pattern.clone(),
+                        phase,
                         wear_available: base.wear_available.clone(),
                         editions_available: base.editions_available.clone(),
                     },

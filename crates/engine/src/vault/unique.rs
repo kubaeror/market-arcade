@@ -65,7 +65,41 @@ pub fn wear_band(wear: Option<&str>) -> (i64, i64) {
     }
 }
 
+/// Maps a source-authored phase (`Ruby`, `Sapphire`, `Black Pearl`, `Emerald`,
+/// `Phase 1`–`Phase 4`) to its deterministic `(tier, label)` pair.
+///
+/// Returns `None` when the phase is empty so callers can fall back to the
+/// unphased paint-seed roll.
+#[must_use]
+pub fn pattern_from_phase(phase: &str) -> Option<(Option<String>, Option<String>)> {
+    let trimmed = phase.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (tier, label) = match lower.as_str() {
+        "ruby" => (Some("ruby"), "Ruby".to_string()),
+        "sapphire" => (Some("sapphire"), "Sapphire".to_string()),
+        "black pearl" | "black_pearl" => (Some("black_pearl"), "Black Pearl".to_string()),
+        "emerald" => (Some("emerald"), "Emerald".to_string()),
+        _ => {
+            if let Some(rest) = lower.strip_prefix("phase ")
+                && let Ok(number) = rest.trim().parse::<u8>()
+            {
+                (None, format!("Phase {number}"))
+            } else {
+                (None, trimmed.to_string())
+            }
+        }
+    };
+    Some((tier.map(str::to_string), Some(label)))
+}
+
 /// Deterministic pattern family classification for a SKU base and seed.
+///
+/// Phased skin bases honor their source-authored phase deterministically
+/// (`Ruby`, `Sapphire`, `Black Pearl`, `Emerald`, `Phase 1`–`Phase 4`).
+/// Unphased finish bases keep the paint-seed-derived roll behavior.
 #[must_use]
 pub fn pattern_for(
     world: &crate::world::World,
@@ -78,6 +112,11 @@ pub fn pattern_for(
     let Some(base) = world.catalog.base(&meta.base_id) else {
         return (None, None);
     };
+    if let Some(phase) = base.phase.as_deref().or(meta.phase.as_deref())
+        && let Some(derived) = pattern_from_phase(phase)
+    {
+        return derived;
+    }
     let name = base.name.as_str();
     if name.contains("Doppler") {
         let roll = seed % 1_000;

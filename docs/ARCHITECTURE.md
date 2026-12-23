@@ -767,6 +767,12 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota
   and house treasury/reserve accounting.
+- Unique instance attributes are deterministic from the world seed and SKU
+  stream. Source-authored phased bases (`base.phase`: Ruby, Sapphire, Black
+  Pearl, Emerald, Phase 1–4) always produce their matching pattern label/tier
+  across seeded stock, virtual offers, container opens and trade-ups; unphased
+  finish bases keep the paint-seed roll for Doppler, Fade, Case Hardened and
+  Crimson Web.
 - Every public fill (Market, Vault retail/buyback, Exchange, Wanted, OTC, Bundle,
   Auction, Liquidation) creates exactly one Global Tape print per SKU leg and a
   TapePrint MIB signal; Quiet Desk is private and off-tape.
