@@ -118,4 +118,54 @@ describe('screener API helper', () => {
     })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('chunks more than 32 saved screens into follow-up queries without dropping any', async () => {
+    const requests: Array<URLSearchParams> = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      requests.push(url.searchParams)
+      const screens = JSON.parse(url.searchParams.get('screens') ?? '[]') as Array<{
+        id: string
+        include_skus?: boolean
+      }>
+      return jsonResponse({
+        items: [],
+        total: 0,
+        page: Number(url.searchParams.get('page') ?? '1'),
+        per_page: Number(url.searchParams.get('per_page') ?? '50'),
+        total_pages: 1,
+        market_count: 1,
+        consensus_count: 0,
+        screens: screens.map((screen) => ({
+          id: screen.id,
+          total: 1,
+          ...(screen.include_skus ? { skus: [screen.id] } : {}),
+        })),
+        revision: 1,
+        world_time_ms: 0,
+      } satisfies ScreenerResponse)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const screens = Array.from({ length: 37 }, (_, index) => ({
+      id: `s${index}`,
+      logic: 'and' as const,
+      conditions: [{ field: 'price_cents', op: 'gte', value: '1' }],
+      include_skus: index % 2 === 0,
+    }))
+    const result = await fetchScreener({
+      page: 1,
+      perPage: 50,
+      logic: 'and',
+      conditions: [],
+      screens,
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.screens).toHaveLength(37)
+    expect(result.screens.map((screen) => screen.id)).toEqual(
+      screens.map((screen) => screen.id),
+    )
+    expect(result.screens[0].skus).toEqual(['s0'])
+    expect(requests[0].get('per_page')).toBe('50')
+    expect(requests[1].get('per_page')).toBe('1')
+  })
 })
