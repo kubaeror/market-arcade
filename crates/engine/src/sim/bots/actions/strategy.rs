@@ -50,7 +50,18 @@ struct VariantValue {
 }
 
 impl World {
-    /// Builds the transient per-tick bot order-book cache once.
+    fn bot_ask_less(a: &BotBestAsk, b: &BotBestAsk) -> bool {
+        (a.price_cents, a.seq, a.order_id.as_str()) < (b.price_cents, b.seq, b.order_id.as_str())
+    }
+
+    fn bot_ask_insert_sorted(asks: &mut Vec<BotBestAsk>, ask: BotBestAsk) {
+        let index = asks.partition_point(|existing| !Self::bot_ask_less(&ask, existing));
+        asks.insert(index, ask);
+    }
+
+    /// Builds the transient per-tick bot order-book cache once. Every open
+    /// ask per SKU is retained in sorted order; later invalidations mark the
+    /// affected SKU dirty and force a direct sku-filtered order scan.
     pub(crate) fn bot_book_cache_init(&mut self) {
         let mut cache = BotBookCache::default();
         let mut recent_seen: BTreeSet<String> = BTreeSet::new();
@@ -111,30 +122,34 @@ impl World {
                         .entry(order.owner_id.clone())
                         .or_insert(0);
                     *count = count.saturating_add(1);
-                    let replace = cache.best_asks.get(&order.sku).is_none_or(|best| {
-                        price < best.price_cents
-                            || (price == best.price_cents
-                                && (order.seq < best.seq
-                                    || (order.seq == best.seq && order.id < best.order_id)))
-                    });
-                    if replace {
-                        cache.best_asks.insert(
-                            order.sku.clone(),
-                            BotBestAsk {
-                                price_cents: price,
-                                seq: order.seq,
-                                order_id: order.id.clone(),
-                                owner_id: order.owner_id.clone(),
-                            },
-                        );
-                    }
+                    cache
+                        .asks
+                        .entry(order.sku.clone())
+                        .or_default()
+                        .push(BotBestAsk {
+                            price_cents: price,
+                            seq: order.seq,
+                            order_id: order.id.clone(),
+                            owner_id: order.owner_id.clone(),
+                        });
                 }
             }
+        }
+        for asks in cache.asks.values_mut() {
+            asks.sort_by(|a, b| {
+                (a.price_cents, a.seq, a.order_id.as_str()).cmp(&(
+                    b.price_cents,
+                    b.seq,
+                    b.order_id.as_str(),
+                ))
+            });
         }
         self.bots.book_cache = Some(cache);
     }
 
-    /// Updates the transient book cache after a bot rests an order.
+    /// Updates the transient book cache after a bot rests an order. Asks are
+    /// merged into the complete sorted list only for clean SKUs; dirty SKUs
+    /// stay dirty and are read by direct scan.
     pub(crate) fn bot_book_cache_note_placed(&mut self, order_id: &str) {
         let Some(order) = self.market.orders.get(order_id) else {
             return;
@@ -162,7 +177,7 @@ impl World {
                     .open_buy_skus
                     .entry(owner_id.clone())
                     .or_default()
-                    .insert(sku.clone());
+                    .insert(sku);
                 let count = cache.open_buy_counts.entry(owner_id).or_insert(0);
                 *count = count.saturating_add(1);
             }
@@ -174,41 +189,86 @@ impl World {
                     .insert(sku.clone());
                 let count = cache.open_sell_counts.entry(owner_id.clone()).or_insert(0);
                 *count = count.saturating_add(1);
-                let replace = cache.best_asks.get(&sku).is_none_or(|best| {
-                    price < best.price_cents || (price == best.price_cents && seq < best.seq)
-                });
-                if replace {
-                    cache.best_asks.insert(
-                        sku,
-                        BotBestAsk {
-                            price_cents: price,
-                            seq,
-                            order_id: order_id.to_string(),
-                            owner_id,
-                        },
-                    );
+                if !cache.dirty_asks.contains(&sku) {
+                    let ask = BotBestAsk {
+                        price_cents: price,
+                        seq,
+                        order_id: order_id.to_string(),
+                        owner_id,
+                    };
+                    Self::bot_ask_insert_sorted(cache.asks.entry(sku).or_default(), ask);
                 }
             }
         }
     }
 
-    /// Removes all cached open-order entries for one owner after bulk cancel.
+    /// Marks one SKU unknown after a fill/cancel changed its book.
+    pub(crate) fn bot_book_cache_invalidate_sku(&mut self, sku: &str) {
+        if let Some(cache) = self.bots.book_cache.as_mut() {
+            cache.dirty_asks.insert(sku.to_string());
+            cache.asks.remove(sku);
+        }
+    }
+
+    /// Updates the cache after public fills: affected SKUs become dirty and
+    /// fully filled maker orders are removed from cached open-order counts.
+    pub(crate) fn bot_book_cache_note_trades(&mut self, trades: &[crate::market::TradeView]) {
+        if trades.is_empty() {
+            return;
+        }
+        let mut dirty: BTreeSet<String> = BTreeSet::new();
+        let mut terminal_makers: Vec<(String, OrderSide, String)> = Vec::new();
+        for trade in trades {
+            dirty.insert(trade.sku.clone());
+            if let Some(maker_id) = &trade.maker_order_id
+                && let Some(order) = self.market.orders.get(maker_id)
+                && (!order.status.is_open() || order.remaining_qty == 0)
+            {
+                terminal_makers.push((order.owner_id.clone(), order.side, order.sku.clone()));
+            }
+        }
+        let Some(cache) = self.bots.book_cache.as_mut() else {
+            return;
+        };
+        for sku in dirty {
+            cache.dirty_asks.insert(sku.clone());
+            cache.asks.remove(&sku);
+        }
+        for (owner_id, side, _sku) in terminal_makers {
+            match side {
+                OrderSide::Buy => {
+                    let count = cache.open_buy_counts.entry(owner_id.clone()).or_insert(0);
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        cache.open_buy_skus.remove(&owner_id);
+                    }
+                }
+                OrderSide::Sell => {
+                    let count = cache.open_sell_counts.entry(owner_id.clone()).or_insert(0);
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        cache.open_sell_skus.remove(&owner_id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes all cached open-order entries for one owner after bulk cancel
+    /// and marks every affected sell SKU dirty for exact direct reads.
     pub(crate) fn bot_book_cache_clear_owner(&mut self, owner_id: &str) {
         let Some(cache) = self.bots.book_cache.as_mut() else {
             return;
         };
+        if let Some(skus) = cache.open_sell_skus.remove(owner_id) {
+            for sku in skus {
+                cache.dirty_asks.insert(sku.clone());
+                cache.asks.remove(&sku);
+            }
+        }
         cache.open_buy_skus.remove(owner_id);
-        cache.open_sell_skus.remove(owner_id);
         cache.open_buy_counts.remove(owner_id);
         cache.open_sell_counts.remove(owner_id);
-        cache.best_asks.retain(|_, best| best.owner_id != owner_id);
-    }
-
-    /// Invalidates a cached best ask after a marketable IOC take changed it.
-    pub(crate) fn bot_book_cache_clear_best_ask(&mut self, sku: &str) {
-        if let Some(cache) = self.bots.book_cache.as_mut() {
-            cache.best_asks.remove(sku);
-        }
     }
 
     /// `PriceBook` confidence proxy in bps: live mapped median higher than
@@ -645,28 +705,38 @@ impl World {
     }
 
     fn bot_best_ask_instance(&self, sku: &str, taker_actor: &str) -> Option<(i64, ItemInstance)> {
-        if let Some(cache) = &self.bots.book_cache {
-            let best = cache.best_asks.get(sku)?;
-            if best.owner_id == taker_actor {
-                return None;
-            }
-            let order = self.market.orders.get(&best.order_id)?;
-            if order.side != OrderSide::Sell
-                || order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.owner_id == taker_actor
-            {
-                return None;
-            }
-            let price = order.price_cents.filter(|price| *price > 0)?;
-            for id in &order.escrow.instance_ids {
-                if let Some(instance) = self.inventory.instances.get(id) {
-                    return Some((price, instance.clone()));
+        if let Some(cache) = &self.bots.book_cache
+            && !cache.dirty_asks.contains(sku)
+        {
+            let asks = cache.asks.get(sku)?;
+            for ask in asks {
+                if ask.owner_id == taker_actor {
+                    continue;
                 }
+                let order = self.market.orders.get(&ask.order_id)?;
+                if order.owner_id != ask.owner_id
+                    || order.side != OrderSide::Sell
+                    || order.kind != OrderKind::Limit
+                    || !order.status.is_open()
+                    || order.remaining_qty == 0
+                {
+                    continue;
+                }
+                let price = order.price_cents.filter(|price| *price > 0)?;
+                if price != ask.price_cents || order.seq != ask.seq {
+                    continue;
+                }
+                for id in &order.escrow.instance_ids {
+                    if let Some(instance) = self.inventory.instances.get(id) {
+                        return Some((price, instance.clone()));
+                    }
+                }
+                return None;
             }
             return None;
         }
+        // Dirty/uncached SKU: direct sku-filtered scan matching the engine's
+        // price/seq/id maker selection and skipping the taker's own asks.
         let mut best: Option<&crate::market::Order> = None;
         for order in self.market.orders.values() {
             if order.sku != sku
@@ -678,17 +748,15 @@ impl World {
             {
                 continue;
             }
-            let Some(price) = order.price_cents else {
+            let Some(price) = order.price_cents.filter(|price| *price > 0) else {
                 continue;
             };
-            if price <= 0 {
-                continue;
-            }
             let better = match best {
                 None => true,
                 Some(current) => {
-                    price < current.price_cents.unwrap_or(i64::MAX)
-                        || (price == current.price_cents.unwrap_or(i64::MAX)
+                    let current_price = current.price_cents.unwrap_or(i64::MAX);
+                    price < current_price
+                        || (price == current_price
                             && (order.seq < current.seq
                                 || (order.seq == current.seq && order.id < current.id)))
                 }
@@ -698,7 +766,7 @@ impl World {
             }
         }
         let order = best?;
-        let price = order.price_cents?;
+        let price = order.price_cents.filter(|price| *price > 0)?;
         for id in &order.escrow.instance_ids {
             if let Some(instance) = self.inventory.instances.get(id) {
                 return Some((price, instance.clone()));
@@ -1773,5 +1841,274 @@ impl World {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+    use domain::enums::Difficulty;
+
+    use super::*;
+    use crate::ledger::LedgerKind;
+    use crate::market::requests::OrderRequest;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn load_world() -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let content = parse_content(&documents).expect("content parses");
+        let mut world =
+            initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world");
+        world.rules.booms.enabled = false;
+        world.world_events.active_booms.clear();
+        world
+            .world_events
+            .events
+            .retain(|event| event.tier != "boom");
+        world.vault.promo_campaigns.clear();
+        world.vault.promos.clear();
+        world.vault.promo_overhangs.clear();
+        world.world_events.content.promo_campaigns.clear();
+        world
+    }
+
+    fn profile(world: &mut World, name: &str) -> String {
+        world
+            .create_profile(name, Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id
+    }
+
+    fn unique_sku(world: &World) -> String {
+        world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(_, meta)| !meta.stackable && meta.min_float_micro.is_some())
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("unique sku")
+    }
+
+    fn mint_unique(world: &mut World, owner: &str, sku: &str) -> String {
+        let meta = world.catalog.sku(sku).cloned().expect("meta");
+        world
+            .mint_instance(
+                owner,
+                sku,
+                meta.min_float_micro.unwrap_or(0),
+                meta.wear.clone(),
+                meta.edition.clone(),
+                100,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint instance")
+    }
+
+    fn place_ask(
+        world: &mut World,
+        seller: &str,
+        sku: &str,
+        price: i64,
+        instance_id: &str,
+    ) -> String {
+        let outcome = world
+            .place_order(
+                seller,
+                &OrderRequest {
+                    kind: "limit".to_string(),
+                    side: "sell".to_string(),
+                    sku: sku.to_string(),
+                    price_cents: Some(price),
+                    qty: 1,
+                    instance_ids: Some(vec![instance_id.to_string()]),
+                    ..OrderRequest::default()
+                },
+                world.world_time_ms,
+            )
+            .expect("ask");
+        outcome.order.id
+    }
+
+    #[test]
+    fn bot_book_cache_tracks_all_asks_cancellations_fills_and_own_asks() {
+        let mut world = load_world();
+        let seller_a = profile(&mut world, "SellerA");
+        let seller_b = profile(&mut world, "SellerB");
+        let seller_c = profile(&mut world, "SellerC");
+        let buyer = profile(&mut world, "Buyer");
+        if let Some(profile) = world.profile_mut(&buyer) {
+            profile.balances.market_cents = 1_000_000;
+        }
+        let sku = unique_sku(&world);
+        let inst_a = mint_unique(&mut world, &seller_a, &sku);
+        let inst_b = mint_unique(&mut world, &seller_b, &sku);
+        let ask_a = place_ask(&mut world, &seller_a, &sku, 1_000, &inst_a);
+        let ask_b = place_ask(&mut world, &seller_b, &sku, 1_100, &inst_b);
+        world.bot_book_cache_init();
+        let (price, instance) = world
+            .bot_best_ask_instance(&sku, "taker")
+            .expect("best ask");
+        assert_eq!(price, 1_000);
+        assert_eq!(instance.id, inst_a);
+        // The owner's own best ask must be skipped for the next eligible ask.
+        let (price_own, instance_own) = world
+            .bot_best_ask_instance(&sku, &seller_a)
+            .expect("next eligible");
+        assert_eq!(price_own, 1_100);
+        assert_eq!(instance_own.id, inst_b);
+        // Cancelling the best ask reveals the next ask through the owner clear.
+        world
+            .cancel_order(&seller_a, &ask_a, world.world_time_ms)
+            .expect("cancel best");
+        world.bot_book_cache_clear_owner(&seller_a);
+        let (price_next, instance_next) = world
+            .bot_best_ask_instance(&sku, "taker")
+            .expect("next ask after cancel");
+        assert_eq!(price_next, 1_100);
+        assert_eq!(instance_next.id, inst_b);
+        // While the SKU is dirty/invalidated, another owner placing a worse ask
+        // must not replace the still-cheaper existing ask.
+        let ask_a2 = place_ask(&mut world, &seller_a, &sku, 1_200, &inst_a);
+        world.bot_book_cache_note_placed(&ask_a2);
+        let (price_dirty, instance_dirty) = world
+            .bot_best_ask_instance(&sku, "taker")
+            .expect("dirty fallback best");
+        assert_eq!(price_dirty, 1_100);
+        assert_eq!(instance_dirty.id, inst_b);
+        // A clean cache merges a newly placed better ask into the full sorted list.
+        world.bot_book_cache_init();
+        let inst_c = mint_unique(&mut world, &seller_c, &sku);
+        let ask_c = place_ask(&mut world, &seller_c, &sku, 900, &inst_c);
+        world.bot_book_cache_note_placed(&ask_c);
+        let (price_c, instance_c) = world
+            .bot_best_ask_instance(&sku, "taker")
+            .expect("new best");
+        assert_eq!(price_c, 900);
+        assert_eq!(instance_c.id, inst_c);
+        // Filling the best ask invalidates it and leaves the next ask visible.
+        let outcome = world
+            .place_order(
+                &buyer,
+                &OrderRequest {
+                    kind: "market".to_string(),
+                    side: "buy".to_string(),
+                    sku: sku.clone(),
+                    qty: 1,
+                    max_price_per_unit_cents: Some(900),
+                    ..OrderRequest::default()
+                },
+                world.world_time_ms,
+            )
+            .expect("market buy");
+        assert_eq!(outcome.trades.len(), 1);
+        world.bot_book_cache_note_trades(&outcome.trades);
+        let (price_after_fill, instance_after_fill) = world
+            .bot_best_ask_instance(&sku, "taker")
+            .expect("next ask after fill");
+        assert_eq!(price_after_fill, 1_100);
+        assert_eq!(instance_after_fill.id, inst_b);
+        let _ = (ask_b, ask_a2, ask_c);
+    }
+
+    #[test]
+    fn sniper_variant_buy_values_and_matches_actual_best_eligible_ask() {
+        let mut world = load_world();
+        let seller_a = profile(&mut world, "SnSellA");
+        let seller_b = profile(&mut world, "SnSellB");
+        world.ensure_bots_initialized(T0);
+        let sniper = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.archetype == "sniper" && bot.is_active())
+            .cloned()
+            .expect("sniper");
+        let mut firm = sniper.clone();
+        firm.focus_skus = vec![];
+        firm.weekly_budget_cents = 500_000_000;
+        firm.weekly_spent_cents = 0;
+        if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
+            bot.weekly_budget_cents = firm.weekly_budget_cents;
+            bot.weekly_spent_cents = 0;
+        }
+        let _ = world.credit_venue_wallet(
+            &sniper.actor_id,
+            Wallet::Market,
+            100_000_000,
+            LedgerKind::ExternalFlow,
+            None,
+            "test",
+            T0,
+        );
+        let sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| {
+                !meta.stackable
+                    && meta.min_float_micro.is_some()
+                    && world
+                        .bots
+                        .bots
+                        .values()
+                        .all(|bot| !bot.focus_skus.contains(sku))
+            })
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("non-focus unique");
+        firm.focus_skus = vec![sku.clone()];
+        let inst_a = mint_unique(&mut world, &seller_a, &sku);
+        let inst_b = mint_unique(&mut world, &seller_b, &sku);
+        let fair = crate::vault::pricing::instance_value_cents(
+            &world,
+            world.inventory.instances.get(&inst_a).expect("instance"),
+        )
+        .max(1);
+        let ask_low = (fair * 8 / 10).max(1);
+        let ask_high = (fair * 9 / 10).max(1);
+        let _ = place_ask(&mut world, &seller_a, &sku, ask_low, &inst_a);
+        let _ = place_ask(&mut world, &seller_b, &sku, ask_high, &inst_b);
+        world.bot_book_cache_init();
+        let bought = world.bot_sniper_variant_buy(&firm, &[], 1, world.world_time_ms, 1);
+        assert_eq!(bought, 1, "sniper buys best eligible ask");
+        assert_eq!(
+            world
+                .inventory
+                .instances
+                .get(&inst_a)
+                .map(|instance| instance.owner_id.clone()),
+            Some(sniper.actor_id.clone()),
+            "sniper must buy the valued best-ask instance A"
+        );
+        assert_eq!(
+            world
+                .inventory
+                .instances
+                .get(&inst_b)
+                .map(|instance| instance.owner_id.clone()),
+            Some(seller_b.clone()),
+            "higher-priced instance B remains unsold"
+        );
     }
 }

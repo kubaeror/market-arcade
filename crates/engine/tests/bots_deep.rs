@@ -919,7 +919,6 @@ fn full_production_catalog_bot_ticks_bounded_deterministic_and_restart_safe() {
     if let Some(bot) = original.bots.bots.get_mut(&target_bot.id) {
         bot.weekly_budget_cents = 500_000_000;
         bot.weekly_spent_cents = 0;
-        bot.focus_skus = vec![];
     }
     fund_bot(
         &mut original,

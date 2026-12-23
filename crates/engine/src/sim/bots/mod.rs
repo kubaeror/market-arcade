@@ -65,7 +65,10 @@ pub(crate) struct BotBookCache {
     pub(crate) open_sell_skus: BTreeMap<String, BTreeSet<String>>,
     pub(crate) open_buy_counts: BTreeMap<String, usize>,
     pub(crate) open_sell_counts: BTreeMap<String, usize>,
-    pub(crate) best_asks: BTreeMap<String, BotBestAsk>,
+    /// All open limit asks per SKU sorted by `(price, seq, order_id)`.
+    pub(crate) asks: BTreeMap<String, Vec<BotBestAsk>>,
+    /// SKUs invalidated after a fill/cancel and read by direct sku scan.
+    pub(crate) dirty_asks: BTreeSet<String>,
     pub(crate) recent_sell_skus: Vec<String>,
 }
 
