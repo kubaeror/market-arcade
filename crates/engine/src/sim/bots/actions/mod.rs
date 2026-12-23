@@ -189,6 +189,8 @@ impl World {
                     order.budget_week = week;
                 }
             }
+            self.bot_book_cache_note_placed(&outcome.order.id);
+            self.bot_book_cache_note_trades(&outcome.trades);
             if !outcome.trades.is_empty() {
                 self.bot_note_action(firm_id, now_ms);
             }
@@ -259,6 +261,8 @@ impl World {
         let outcome = self.place_order(&firm.actor_id, &request, now_ms);
         self.bot_sync_market_post(&firm.actor_id);
         if let Ok(outcome) = outcome {
+            self.bot_book_cache_invalidate_sku(sku);
+            self.bot_book_cache_note_trades(&outcome.trades);
             let filled_qty: u64 = outcome.trades.iter().map(|trade| trade.qty).sum();
             let gross: i64 = outcome
                 .trades
@@ -318,6 +322,7 @@ impl World {
         }
         self.cancel_all_orders_for_owner(&firm.actor_id, now_ms);
         self.bot_sync_market_post(&firm.actor_id);
+        self.bot_book_cache_clear_owner(&firm.actor_id);
         self.bot_refund_budget(firm_id, refund);
         count
     }
@@ -475,3 +480,4 @@ impl World {
 
 mod market;
 mod orchestrate;
+mod strategy;

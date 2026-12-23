@@ -39,6 +39,34 @@ values are integer cents/bps/micros.
   Final Trade+Catalog+perf integration harness metrics are refreshed in the
   tables below (short + long, seed 730).
 
+## Deeper finite-capital bot behavior (MM-3)
+
+- Bot decisions stay bounded per firm/tick over hot + focus + indexed owned +
+  deterministic samples; `CatalogIndex` keeps derived collection/category/
+  edition/container SKU vectors (not persisted) instead of per-tick full
+  catalog scans, and container/stack checks use the transient owner index.
+- Sniper unique orders are evaluated with attribute-adjusted fair value and
+  cash-out caps (float, pattern tier/phase, sticker uplift capped by cost
+  basis, edition-specific SKUs), promo-aware buy caps, budget/position limits,
+  purchase locks and fee-aware relist targets; promo/cashout loops stay
+  impossible because overpaying above the cash-out cap is rejected.
+- Unboxer/alchemist specialist paths open only inside EV thresholds adjusted
+  by `PriceBook` supply tier/confidence (tier-0 finite supply raises the bar,
+  caps opens and demands deeper specialist discounts; Scarce/Thin tiers add
+  additional specialist buy edge guards), require expected fee-adjusted net
+  listing proceeds above the ask, charge normal non-promo replacement cost
+  for EV margin, and list outputs on the Market at fee-aware targets over
+  prorated partial-stack basis while respecting locks/collateral.
+- Bot order-book reads share one transient per-tick cache (cleared before
+  tick return, never persisted); owned-stack/instance selections use bounded
+  inspected index windows rather than collecting/sorting full inventories.
+- Collector funds/whales add deterministic funded Wanted/Market-bid demand for
+  souvenirs, collection completion, rare pattern/float crafts and booster
+  containers; wanted ads charge the weekly budget and escrow from the finite
+  Vault wallet, whale bids escrow finite Market cash, and no new path creates
+  external inflow, Vault buyback/promo extraction, credit/collateral value or
+  self/wash trades.
+
 ## Trade+ partner books & lock notifications (Faza 1 extras)
 
 - **Bot/contact backfill:** `ensure_partner_bot_assortment` (idempotent,

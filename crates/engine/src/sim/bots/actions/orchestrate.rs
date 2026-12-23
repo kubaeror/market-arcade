@@ -43,6 +43,8 @@ impl World {
 
     /// Main per-tick bot actions entry point. Deterministic sorted ordering.
     pub fn on_sim_bots_actions(&mut self, tick_end_ms: i64) {
+        self.bots.book_cache = None;
+        self.inventory.ensure_owner_index();
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
         if self.bots.last_tick_index == Some(tick_index) {
@@ -57,6 +59,7 @@ impl World {
         }
         let hot = self.bot_hot_skus(24);
         self.bots.hot_skus.clone_from(&hot);
+        self.bot_book_cache_init();
         let firm_ids: Vec<String> = self.bots.bots.keys().cloned().collect();
         for firm_id in firm_ids {
             let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
@@ -100,6 +103,7 @@ impl World {
         for bot in self.bots.bots.values_mut() {
             bot.memory.last_regime.clone_from(&regime_label);
         }
+        self.bots.book_cache = None;
         self.bots.last_tick_index = Some(tick_index);
     }
 

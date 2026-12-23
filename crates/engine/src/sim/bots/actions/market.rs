@@ -254,6 +254,7 @@ impl World {
     pub(crate) fn bot_sniper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         let regime = self.sim_regime_label();
         let risk_mult = regime_risk_multiplier_bps(&regime);
+        let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         let mut candidates: Vec<String> = firm.focus_skus.iter().take(3).cloned().collect();
         for sku in hot.iter().take(4) {
             if !candidates.contains(sku) {
@@ -272,6 +273,11 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
+            if !self.catalog.sku(sku).is_some_and(|meta| meta.stackable) {
+                // Unique variants are valued in the attribute-aware variant
+                // pass below (float/pattern/sticker/edition/cashout limits).
+                continue;
+            }
             let edge_bps = mul_div_sat(900, risk_mult, 10_000).max(300);
             let fomo = self.boom_fomo_bps_for_sku(sku);
             let threshold = if fomo > 0 {
@@ -280,16 +286,16 @@ impl World {
                 mul_div_sat(fvm, (10_000 - edge_bps + fomo / 4).max(500), 10_000).max(1)
             };
             if ask <= threshold {
-                let qty = if fomo > 0 && self.catalog.sku(sku).is_some_and(|m| m.stackable) {
-                    2
-                } else {
-                    1
-                };
+                let qty = if fomo > 0 { 2 } else { 1 };
                 if self.bot_market_take(&firm.id, "buy", sku, qty, ask.saturating_add(1), now_ms) {
                     bought += 1;
                 }
             }
         }
+        let remaining = 2usize.saturating_sub(bought);
+        bought =
+            bought.saturating_add(self.bot_sniper_variant_buy(firm, hot, tick, now_ms, remaining));
+        let _ = self.bot_sniper_relist(firm, now_ms);
         if bought == 0 {
             // Snag limited Vault promo stock.
             let promos = self.vault_active_promos();
