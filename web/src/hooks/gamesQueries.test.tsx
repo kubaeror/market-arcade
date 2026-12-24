@@ -7,6 +7,8 @@ import { queryKeys } from '../api/queryKeys'
 import {
   envelope,
   jsonResponse,
+  makeBattleQuote,
+  makeBattleResult,
   makeCasesOverview,
   makeOpenResult,
   makeUpgradePreviewResult,
@@ -15,6 +17,8 @@ import {
 } from '../test/gamesFixtures'
 import { invalidateGames } from '../lib/invalidation'
 import {
+  useBattleQuote,
+  useExecuteBattle,
   useExecuteUpgrade,
   useGameFeed,
   useGameHistory,
@@ -67,6 +71,12 @@ describe('gamesQueryKeys', () => {
       'upgrader',
       'preview',
       '{"target_sku":"a"}',
+    ])
+    expect(queryKeys.games.battleQuote('{"opponents":1}')).toEqual([
+      'games',
+      'battles',
+      'quote',
+      '{"opponents":1}',
     ])
   })
 })
@@ -247,6 +257,56 @@ describe('gamesQueries hooks', () => {
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ 'X-Idempotency-Key': 'up-key-1' }),
+      }),
+    )
+    expect(invalidateSpy).toHaveBeenCalled()
+  })
+
+  it('runs read-only battle quote and executes battle with idempotency key', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/games/battles/quote') {
+        return jsonResponse(envelope(makeBattleQuote()))
+      }
+      return jsonResponse(envelope(makeBattleResult()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = wrapperFor(client)
+    const request = { case_ids: ['gcase_0001'], opponents: 1, mode: 'highest' as const }
+
+    const disabledQuote = renderHook(() => useBattleQuote(request, false), { wrapper })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(disabledQuote.result.current.fetchStatus).toBe('idle')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const invalidQuote = renderHook(
+      () => useBattleQuote({ case_ids: [], opponents: 1, mode: 'highest' }, true),
+      { wrapper },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(invalidQuote.result.current.fetchStatus).toBe('idle')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const quote = renderHook(() => useBattleQuote(request, true), { wrapper })
+    await waitFor(() => expect(quote.result.current.isSuccess).toBe(true))
+    expect(quote.result.current.data?.entry_fee_cents).toBe(2_500)
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/games/battles/quote',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    const execute = renderHook(() => useExecuteBattle(), { wrapper })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    execute.result.current.mutate({ body: request, idempotencyKey: 'battle-key-1' })
+    await waitFor(() => expect(execute.result.current.isSuccess).toBe(true))
+    const executeCall = fetchMock.mock.calls.find(
+      ([url]) => String(url) === '/api/games/battles',
+    ) as unknown as [string, RequestInit] | undefined
+    expect(executeCall?.[1]).toEqual(
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Idempotency-Key': 'battle-key-1' }),
       }),
     )
     expect(invalidateSpy).toHaveBeenCalled()

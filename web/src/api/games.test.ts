@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from './client'
 import {
   gamesApi,
+  type BattleRequest,
   type GameCaseQueryParams,
   type GameResultSellRequest,
   type UpgradeRequest,
@@ -12,6 +13,8 @@ import {
   envelope,
   errorResponse,
   jsonResponse,
+  makeBattleQuote,
+  makeBattleResult,
   makeCaseDetail,
   makeCasesOverview,
   makeOpenResult,
@@ -231,6 +234,48 @@ describe('gamesApi', () => {
     expect(execUrl).toBe('/api/games/result-actions/sell-to-vault')
     expect(execInit.method).toBe('POST')
     expect(execInit.headers).toMatchObject({ 'X-Idempotency-Key': 'sell-key-1' })
+    expect(JSON.parse(String(execInit.body))).toEqual(request)
+  })
+
+  it('posts battle quote without idempotency and execute with X-Idempotency-Key', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/games/battles/quote') {
+        return jsonResponse(envelope(makeBattleQuote()))
+      }
+      return jsonResponse(envelope(makeBattleResult()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const request: BattleRequest = {
+      case_ids: ['gcase_0001', 'gcase_0002'],
+      opponents: 2,
+      mode: 'underdog',
+    }
+    const quote = await gamesApi.battleQuote(request)
+    expect(quote.valid).toBe(true)
+    expect(quote.entry_fee_cents).toBe(2_500)
+    const result = await gamesApi.executeBattle(request, 'battle-key-1')
+    expect(result.record_id).toBe('game_000020')
+
+    const [quoteUrl, quoteInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(quoteUrl).toBe('/api/games/battles/quote')
+    expect(quoteInit.method).toBe('POST')
+    expect(quoteInit.headers).not.toHaveProperty('X-Idempotency-Key')
+    expect(JSON.parse(String(quoteInit.body))).toEqual(request)
+
+    const [execUrl, execInit] = fetchMock.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(execUrl).toBe('/api/games/battles')
+    expect(execInit.method).toBe('POST')
+    expect(execInit.headers).toMatchObject({
+      'X-Idempotency-Key': 'battle-key-1',
+      'Content-Type': 'application/json',
+    })
     expect(JSON.parse(String(execInit.body))).toEqual(request)
   })
 

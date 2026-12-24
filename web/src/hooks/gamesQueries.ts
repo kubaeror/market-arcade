@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   gamesApi,
+  type BattleRequest,
   type GameCaseQueryParams,
   type GamePreferencesPatch,
   type GamePreferencesResponse,
@@ -205,6 +206,58 @@ export function useExecuteUpgrade() {
   return useMutation({
     mutationFn: ({ body, idempotencyKey }: ExecuteUpgradeVariables) =>
       gamesApi.executeUpgrade(body, idempotencyKey),
+    onSuccess: () => invalidateGames(queryClient),
+  })
+}
+
+const EMPTY_BATTLE_REQUEST: BattleRequest = {
+  case_ids: [],
+  opponents: 1,
+  mode: 'highest',
+}
+
+function isStructurallyValidBattleRequest(
+  request: BattleRequest | null,
+): request is BattleRequest {
+  if (!request) {
+    return false
+  }
+  if (request.case_ids.length < 1 || request.case_ids.length > 5) {
+    return false
+  }
+  if (request.case_ids.some((caseId) => !caseId.trim())) {
+    return false
+  }
+  if (!Number.isInteger(request.opponents) || request.opponents < 1 || request.opponents > 3) {
+    return false
+  }
+  return request.mode === 'highest' || request.mode === 'underdog'
+}
+
+/** Read-only Case Battle quote keyed by the exact request payload; disabled
+ * until a structurally valid case sequence and opponent count exist. */
+export function useBattleQuote(request: BattleRequest | null, enabled = true) {
+  const validRequest = isStructurallyValidBattleRequest(request) ? request : null
+  const requestKey = request ? JSON.stringify(request) : ''
+  const queryEnabled = enabled && validRequest != null
+  return useQuery({
+    queryKey: queryKeys.games.battleQuote(requestKey),
+    queryFn: () => gamesApi.battleQuote(validRequest ?? EMPTY_BATTLE_REQUEST),
+    enabled: queryEnabled,
+    staleTime: 0,
+  })
+}
+
+export interface ExecuteBattleVariables {
+  body: BattleRequest
+  idempotencyKey: string
+}
+
+export function useExecuteBattle() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ body, idempotencyKey }: ExecuteBattleVariables) =>
+      gamesApi.executeBattle(body, idempotencyKey),
     onSuccess: () => invalidateGames(queryClient),
   })
 }

@@ -277,6 +277,29 @@ describe('GamesHistoryPage', () => {
     expect(requestsNoMutation()).toBe(true)
   })
 
+  it('opens a battle replay dialog from stored compact seats without mutation calls', async () => {
+    mockApi({
+      historyPages: {
+        default: { items: [makeBattleRecord()], next_cursor: null, total: 1 },
+      },
+    })
+    renderHistory()
+    const record = await screen.findByTestId('game-history-record')
+    expect(record).toHaveTextContent('Underdog')
+    const user = userEvent.setup()
+    await user.click(within(record).getByRole('button', { name: /Replay/i }))
+    const dialog = await screen.findByRole('dialog', { name: /Replay game record/i })
+    const panel = within(dialog).getByTestId('game-replay-panel')
+    expect(panel).toHaveAttribute('data-kind', 'battle')
+    expect(panel).toHaveTextContent('Underdog')
+    expect(panel).toHaveTextContent('Seat 0')
+    expect(panel).toHaveTextContent('Alice')
+    await waitFor(() => {
+      expect(within(panel).getByText('AK-47 | Target')).toBeInTheDocument()
+    })
+    expect(requestsNoMutation()).toBe(true)
+  })
+
   it('falls back to raw case ids when the overview catalog is unavailable', async () => {
     mockApi({
       overviewError: true,

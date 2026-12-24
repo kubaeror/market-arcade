@@ -148,6 +148,86 @@ export interface BattleRulesView {
   max_opponents: number
 }
 
+export interface BattleCaseInfo {
+  id: string
+  name: string
+  price_cents: number
+  rarity: GameCaseRarity
+  pool_type: PoolType
+  available: boolean
+  unavailable_reason: GameCaseUnavailableReason | null
+  theme: GameCaseTheme
+}
+
+export interface BattleBotView {
+  firm_id: string
+  actor_id: string
+  name: string
+  archetype: string
+  initials: string
+  avatar_color: string
+  vault_balance_cents: number
+  weekly_budget_remaining_cents: number
+}
+
+export interface BattleRequest {
+  case_ids: string[]
+  opponents: number
+  mode: BattleMode
+}
+
+export interface BattleQuote {
+  valid: boolean
+  errors: GameValidationIssue[]
+  mode: BattleMode
+  case_ids: string[]
+  case_cards: BattleCaseInfo[]
+  entry_fee_cents: number | null
+  opponents: number
+  eligible_bots: BattleBotView[]
+  selected_bots: BattleBotView[]
+  can_execute: boolean
+}
+
+/** Compact per-seat battle outcome envelope with its case sequence index. */
+export interface BattleOutcomeWire {
+  case_index: number
+  outcome: GameOutcomeWire
+}
+
+export interface BattleSeatResult {
+  seat_index: number
+  actor_id: string
+  actor_kind: string
+  actor_name: string
+  is_winner: boolean
+  entry_fee_cents: number
+  outcome_value_cents: number
+  outcomes: BattleOutcomeWire[]
+}
+
+export interface BattleTieBreak {
+  tied_seats: number[]
+  roll_bps: number
+  winner_seat: number
+}
+
+export interface BattleResult {
+  record_id: string
+  serial: number
+  mode: BattleMode
+  case_ids: string[]
+  case_cards: BattleCaseInfo[]
+  entry_fee_cents: number
+  seats: BattleSeatResult[]
+  winner_seat: number
+  tie_break: BattleTieBreak | null
+  player_net_cents: number
+  player_outcome_value_cents: number
+  total_outcome_value_cents: number
+  message: string
+}
+
 export interface GameCasesOverview {
   available: boolean
   games_version: string | null
@@ -617,6 +697,8 @@ export type GameResultSellResultResponse = GameEnvelope & GameResultSellResult
 export type UpgraderTargetResponse = GameEnvelope & UpgraderTargetPage
 export type UpgradePreviewResponse = GameEnvelope & UpgradePreviewResult
 export type UpgradeResultResponse = GameEnvelope & UpgradeResult
+export type BattleQuoteResponse = GameEnvelope & BattleQuote
+export type BattleResultResponse = GameEnvelope & BattleResult
 
 function gameQuery(params: GameCaseQueryParams): QueryParams {
   const query: QueryParams = {}
@@ -688,6 +770,17 @@ export const gamesApi = {
     }),
   executeUpgrade: (body: UpgradeRequest, idempotencyKey: string) =>
     request<UpgradeResultResponse>('/games/upgrader/execute', {
+      method: 'POST',
+      body,
+      headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
+    }),
+  battleQuote: (body: BattleRequest) =>
+    request<BattleQuoteResponse>('/games/battles/quote', {
+      method: 'POST',
+      body,
+    }),
+  executeBattle: (body: BattleRequest, idempotencyKey: string) =>
+    request<BattleResultResponse>('/games/battles', {
       method: 'POST',
       body,
       headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },

@@ -19,6 +19,7 @@ const GamesCasesPage = page('gamesCases', 'GamesCasesPage')
 const GameCaseDetailPage = page('gamesCases', 'GameCaseDetailPage')
 const GamesUpgraderPage = page('gamesUpgrader', 'GamesUpgraderPage')
 const GamesHistoryPage = page('gamesHistory', 'GamesHistoryPage')
+const GamesBattlesPage = page('gamesBattles', 'GamesBattlesPage')
 const CollectionsPage = page('collections', 'CollectionsPage')
 const HallOfFamePage = page('hallOfFame', 'HallOfFamePage')
 const VaultPage = page('vault', 'VaultPage')
@@ -93,6 +94,7 @@ export function AppRoutes() {
           <Route path="/games/cases" element={<GamesCasesPage />} />
           <Route path="/games/cases/:caseId" element={<GameCaseDetailPage />} />
           <Route path="/games/upgrader" element={<GamesUpgraderPage />} />
+          <Route path="/games/battles" element={<GamesBattlesPage />} />
           <Route path="/games/history" element={<GamesHistoryPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
           <Route path="/hall-of-fame" element={<HallOfFamePage />} />

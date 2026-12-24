@@ -115,17 +115,17 @@ the Auto-Buy / Sniper rules drawer and VAULT730 Games Arcade route chunks):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (181 chunks) | 2,211,434 B | 2,260,000 B | 672,280 B | 686,000 B |
-| Total CSS (1 file) | 156,597 B | 165,000 B | 21,015 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 454,863 B | 600,000 B | 140,645 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 454,863 B | 600,000 B | 140,645 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 156,597 B | 165,000 B | 21,015 B | 22,500 B |
+| Total JS (187 chunks) | 2,288,458 B | 2,335,000 B | 695,589 B | 710,000 B |
+| Total CSS (1 file) | 157,935 B | 165,000 B | 21,116 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 455,822 B | 600,000 B | 140,901 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 455,822 B | 600,000 B | 140,901 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 157,935 B | 165,000 B | 21,116 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
-reduces the entry payload substantially (`543→454 kB` raw) while aggregate
+reduces the entry payload substantially (`543→456 kB` raw) while aggregate
 gzip rises as chunks compress independently; the total-JS raw/gzip budgets
-were raised deliberately to 2,260,000 B / 686,000 B for the Games Arcade route
-chunks. To update after an intentional size change: run the build and script,
+were raised deliberately to 2,335,000 B / 710,000 B for the Case Battles route
+chunk and shared battle picker/mode/reveal components. To update after an intentional size change: run the build and script,
 confirm the increase is expected/reviewed (e.g. a new dependency or route),
 then update `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table
 above in the same change.

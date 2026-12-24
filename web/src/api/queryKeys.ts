@@ -55,6 +55,8 @@ export const queryKeys = {
       ['games', 'upgrader', 'targets', params] as const,
     upgraderPreview: (requestKey: string) =>
       ['games', 'upgrader', 'preview', requestKey] as const,
+    battleQuote: (requestKey: string) =>
+      ['games', 'battles', 'quote', requestKey] as const,
   },
   marketData: {
     all: ['market-data'] as const,
