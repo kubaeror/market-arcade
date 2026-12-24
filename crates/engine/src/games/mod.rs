@@ -4,6 +4,7 @@
 pub mod battles;
 pub mod cases;
 pub mod catalog;
+pub mod leaderboards;
 pub mod prizes;
 pub mod progression;
 pub mod read_models;
@@ -22,6 +23,10 @@ pub use catalog::{
     BattleRulesView, CaseAvailability, CaseUnavailableReason, GameCaseCard, GameCaseDetail,
     GameCaseDropView, GameCaseLiveEconomics, GameCaseQuery, GameCaseSort, GameCasesOverview,
     GamesCatalog, SeasonInfoView, SortOrder, UpgraderRulesView,
+};
+pub use leaderboards::{
+    GameLeaderboardBoard, GameLeaderboardEntry, GameLeaderboardPage, GameLeaderboardQuery,
+    GameLeaderboardScope,
 };
 pub use prizes::{
     GamePrizeOutcome, OutcomeKind, RolledPrizeAttrs, UniqueCollisionSet, mint_exact_sku_prize,
