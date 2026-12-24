@@ -331,3 +331,56 @@ fn non_rfc3339_generated_at_is_rejected() {
     catalog.generated_at = "2026-12-20 00:00:00".to_owned();
     assert_invalid(&catalog, &dir, "RFC 3339");
 }
+
+#[test]
+fn collection_contains_unknown_base_item_is_rejected() {
+    let (mut catalog, dir) = committed();
+    catalog.collections[0]
+        .contains_base_ids
+        .push("base-does-not-exist".to_owned());
+    assert_invalid(&catalog, &dir, "contains unknown base item");
+}
+
+#[test]
+fn base_collections_unknown_collection_is_rejected() {
+    let (mut catalog, dir) = committed();
+    catalog.base_items[0]
+        .collections
+        .push("collection-does-not-exist".to_owned());
+    assert_invalid(&catalog, &dir, "unknown collection");
+}
+
+#[test]
+fn collection_membership_duplicates_are_rejected() {
+    let (mut catalog, dir) = committed();
+    let base_id = catalog.base_items[0].id.clone();
+    let collection_id = catalog.collections[0].id.clone();
+    catalog.collections[0].contains_base_ids = vec![base_id.clone(), base_id.clone()];
+    catalog.base_items[0].collections = vec![collection_id.clone()];
+    assert_invalid(&catalog, &dir, "lists duplicate base item");
+
+    let (mut reverse, dir) = committed();
+    let base_id = reverse.base_items[0].id.clone();
+    let collection_id = reverse.collections[0].id.clone();
+    reverse.collections[0].contains_base_ids = vec![base_id];
+    reverse.base_items[0].collections = vec![collection_id.clone(), collection_id];
+    assert_invalid(&reverse, &dir, "lists duplicate collection");
+}
+
+#[test]
+fn one_sided_collection_membership_is_rejected() {
+    let (mut catalog, dir) = committed();
+    let base_id = catalog.base_items[0].id.clone();
+    catalog.collections[0].contains_base_ids = vec![base_id];
+    assert_invalid(&catalog, &dir, "does not list that collection");
+
+    let (mut reverse, dir) = committed();
+    let base = reverse
+        .base_items
+        .iter_mut()
+        .find(|base| base.collection.is_some())
+        .unwrap();
+    let collection_id = base.collection.clone().unwrap();
+    base.collections = vec![collection_id];
+    assert_invalid(&reverse, &dir, "does not contain that base");
+}

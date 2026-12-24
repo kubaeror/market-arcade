@@ -117,6 +117,7 @@ fn select_crates<'a>(
                             id: collection.id.clone(),
                             name: collection.name.clone(),
                             release_date: collection.release_date.clone(),
+                            contains_base_ids: Vec::new(),
                         });
                     collection.id.clone()
                 });

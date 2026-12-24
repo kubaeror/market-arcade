@@ -18,7 +18,7 @@ private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/` |
 | Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
 | Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
-| Committed `catalog.json` | 53982457 bytes |
+| Committed `catalog.json` | 54256420 bytes |
 | Committed `data/images/` | 17986 files, 244360172 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
@@ -88,14 +88,17 @@ Conventions:
 - Rarity: `id` (source rarity id), `name`, `color` (`#rrggbb`), `tier` (global sort axis:
   0 Base Grade, 1 Consumer, 2 Industrial, 3 Mil-Spec/High Grade, 4 Restricted/Remarkable,
   5 Classified/Exotic, 6 Covert/Extraordinary, 7 Contraband).
-- Collection: `id`, `name`, `release_date` (nullable `YYYY-MM-DD`).
+- Collection: `id`, `name`, `release_date` (nullable `YYYY-MM-DD`), and optional
+`contains_base_ids` (sorted, deduplicated base item ids from source collection `contains`
+items plus associated `crates`; omitted when empty).
 
 ### `base_items[]`
 
 `id`, `name`, `type` (`skin`, `sticker`, `container`, `key`, `collectible`, `charm`,
 `agent`, `music_kit`, `pin`, `patch`, `graffiti`), `weapon` (skins only), `kind`
 (container kind / collectible or stackable subtype / agent team, nullable), `category`,
-`rarity`, `collection` (nullable id), `image` (filename inside `data/images/`),
+`rarity`, `collection` (nullable primary collection id), optional `collections` (sorted,
+deduplicated membership ids; omitted when empty), `image` (filename inside `data/images/`),
 `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`
 (skins only), `wear_available[]`, `editions_available[]`, `stackable`,
 `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,
@@ -695,7 +698,9 @@ cargo run -p importer -- validate --data-dir data
 
 The validator checks: schema/top-level unit constants and source attribution; unique
 categories/rarities/collections/base items/SKUs/containers; safe ids and filenames; base
-references and minimum counts per category plus total 350+ (full source); SKU-to-base/category/rarity
+references and minimum counts per category plus total 350+ (full source); collection
+membership refs/duplicates and bidirectional `Collection.contains_base_ids` /
+`BaseItem.collections` consistency; SKU-to-base/category/rarity
 references; positive integer seed prices; SKU kind/stackable consistency; wear/edition/
 float ranges and per-base availability; optional phase values; image files exist and match
 extension magic (or placeholder SVG); container/key SKU references; drop-table

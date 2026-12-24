@@ -23,6 +23,7 @@ fn minimal_catalog() -> Catalog {
         category: "rifles".to_owned(),
         rarity: "rarity_rare_weapon".to_owned(),
         collection: None,
+        collections: Vec::new(),
         image: PLACEHOLDER_FILENAME.to_owned(),
         description: None,
         min_float_micro: Some(0),

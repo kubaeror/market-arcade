@@ -78,6 +78,21 @@ pub(super) fn validate_base_items<'a>(
                 base.id
             );
         }
+        let mut seen_collections = BTreeSet::new();
+        for collection in &base.collections {
+            if !collection_ids.contains(collection.as_str()) {
+                bail!(
+                    "base `{}` references unknown collection `{collection}` in collections",
+                    base.id
+                );
+            }
+            if !seen_collections.insert(collection.as_str()) {
+                bail!(
+                    "base `{}` lists duplicate collection `{collection}`",
+                    base.id
+                );
+            }
+        }
         let expected_type = CATEGORY_TYPES
             .iter()
             .find(|(category, _)| *category == base.category)

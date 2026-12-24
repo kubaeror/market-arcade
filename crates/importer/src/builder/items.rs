@@ -229,6 +229,7 @@ pub(super) fn build_skin(
                 id: collection.id.clone(),
                 name: collection.name.clone(),
                 release_date: None,
+                contains_base_ids: Vec::new(),
             });
         collection.id.clone()
     });
@@ -248,6 +249,7 @@ pub(super) fn build_skin(
         category: category.to_owned(),
         rarity: rarity.clone(),
         collection: collection_id,
+        collections: Vec::new(),
         image: "placeholder-item.svg".to_owned(),
         description: plain_description(skin.description.as_deref()),
         min_float_micro: Some(range.0),
@@ -448,6 +450,7 @@ pub(super) fn build_skin_full(
                 id: collection.id.clone(),
                 name: collection.name.clone(),
                 release_date: None,
+                contains_base_ids: Vec::new(),
             });
         collection.id.clone()
     });
@@ -473,6 +476,7 @@ pub(super) fn build_skin_full(
         category: category.to_owned(),
         rarity: rarity.clone(),
         collection: collection_id,
+        collections: Vec::new(),
         image: "placeholder-item.svg".to_owned(),
         description: plain_description(skin.description.as_deref()),
         min_float_micro: base_range.map(|(min, _)| min),

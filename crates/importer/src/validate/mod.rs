@@ -136,6 +136,7 @@ pub fn validate_catalog(catalog: &Catalog, images_dir: &Path) -> Result<Validati
     let rarity_ids: BTreeSet<&str> = validate_rarities(catalog)?;
     let collection_ids: BTreeSet<&str> = validate_collections(catalog)?;
     let bases = items::validate_base_items(catalog, &category_ids, &rarity_ids, &collection_ids)?;
+    validate_collection_memberships(catalog, &bases, &collection_ids)?;
     items::validate_category_minimums(catalog)?;
     commerce::validate_skus(catalog, &bases)?;
     let container_stats = commerce::validate_containers(catalog, &bases)?;
@@ -316,6 +317,88 @@ fn validate_rarities(catalog: &Catalog) -> Result<BTreeSet<&str>> {
         }
     }
     Ok(ids)
+}
+
+fn validate_collection_memberships(
+    catalog: &Catalog,
+    bases: &BTreeMap<&str, &crate::model::BaseItem>,
+    collection_ids: &BTreeSet<&str>,
+) -> Result<()> {
+    let collections_by_id: BTreeMap<&str, &crate::model::Collection> = catalog
+        .collections
+        .iter()
+        .map(|collection| (collection.id.as_str(), collection))
+        .collect();
+    for collection in &catalog.collections {
+        let mut seen = BTreeSet::new();
+        for base_id in &collection.contains_base_ids {
+            if !seen.insert(base_id.as_str()) {
+                bail!(
+                    "collection `{}` lists duplicate base item `{base_id}`",
+                    collection.id
+                );
+            }
+            let Some(base) = bases.get(base_id.as_str()) else {
+                bail!(
+                    "collection `{}` contains unknown base item `{base_id}`",
+                    collection.id
+                );
+            };
+            if !base
+                .collections
+                .iter()
+                .any(|collection_id| collection_id == &collection.id)
+            {
+                bail!(
+                    "collection `{}` contains base `{base_id}` but the base does not list that collection",
+                    collection.id
+                );
+            }
+        }
+    }
+    for base in &catalog.base_items {
+        let mut seen = BTreeSet::new();
+        for collection_id in &base.collections {
+            if !seen.insert(collection_id.as_str()) {
+                bail!(
+                    "base `{}` lists duplicate collection `{collection_id}`",
+                    base.id
+                );
+            }
+            if !collection_ids.contains(collection_id.as_str()) {
+                bail!(
+                    "base `{}` references unknown collection `{collection_id}` in collections",
+                    base.id
+                );
+            }
+            let Some(collection) = collections_by_id.get(collection_id.as_str()) else {
+                bail!(
+                    "base `{}` references unknown collection `{collection_id}`",
+                    base.id
+                );
+            };
+            if !collection
+                .contains_base_ids
+                .iter()
+                .any(|base_id| base_id == &base.id)
+            {
+                bail!(
+                    "base `{}` lists collection `{collection_id}` but the collection does not contain that base",
+                    base.id
+                );
+            }
+        }
+        if let Some(primary) = &base.collection
+            && !base.collections.is_empty()
+            && !base.collections.iter().any(|id| id == primary)
+        {
+            bail!(
+                "base `{}` primary collection `{primary}` is missing from collections",
+                base.id
+            );
+        }
+    }
+    Ok(())
 }
 
 fn validate_collections(catalog: &Catalog) -> Result<BTreeSet<&str>> {

@@ -37,9 +37,10 @@ pub struct CollectionCategoryBreakdown {
 /// valid active-session cookie resolved to a non-retired profile.
 #[derive(Debug, Clone, Serialize)]
 pub struct CollectionProgress {
-    /// Distinct base items owned (at least one unit).
+    /// Distinct base items owned (at least one unit); a multi-collection item
+    /// is counted once per collection it belongs to.
     pub owned_distinct: usize,
-    /// Total distinct base items in the collection.
+    /// Total distinct member base items in the collection.
     pub total_distinct: usize,
     /// Owned units across member base items (instances count 1, stacks add
     /// their quantity).
@@ -88,9 +89,9 @@ pub struct CollectionSummary {
     pub name: String,
     /// Release date (`YYYY-MM-DD`) when known.
     pub release_date: Option<String>,
-    /// Number of member base items.
+    /// Number of member base items from full collection membership.
     pub item_count: usize,
-    /// Category breakdown.
+    /// Category breakdown over all member base items.
     pub categories: Vec<CollectionCategoryBreakdown>,
     /// Up to four preview items (rarest first, deterministic).
     pub preview_items: Vec<CollectionPreviewItem>,
@@ -105,11 +106,12 @@ pub struct CollectionAlbumProgress {
     pub started_count: usize,
     /// Number of collections fully completed (empty collections never count).
     pub completed_count: usize,
-    /// Distinct owned collection base items across all collections.
+    /// Distinct owned collection base items summed across collections
+    /// (multi-collection items count once per collection).
     pub owned_distinct: usize,
-    /// Distinct collection base items across all collections.
+    /// Distinct collection base items summed across collections.
     pub total_distinct: usize,
-    /// Owned units across all collection base items.
+    /// Owned units summed across collection memberships.
     pub owned_units: u64,
     /// Overall completion in basis points.
     pub completion_bps: u32,
@@ -139,9 +141,9 @@ pub struct CollectionDetailResponse {
     pub name: String,
     /// Release date (`YYYY-MM-DD`) when known.
     pub release_date: Option<String>,
-    /// Number of member base items.
+    /// Number of member base items from full collection membership.
     pub item_count: usize,
-    /// Category breakdown.
+    /// Category breakdown over all member base items.
     pub categories: Vec<CollectionCategoryBreakdown>,
     /// Viewer progress; `null` for anonymous requests.
     pub progress: Option<CollectionProgress>,

@@ -51,6 +51,7 @@ fn record_collection(
                 id: collection.id.clone(),
                 name: collection.name.clone(),
                 release_date: None,
+                contains_base_ids: Vec::new(),
             });
         collection.id.clone()
     })
@@ -117,6 +118,7 @@ fn build_stackable_base(
         category: input.category.to_owned(),
         rarity: rarity.id.clone(),
         collection: input.collection,
+        collections: Vec::new(),
         image: "placeholder-item.svg".to_owned(),
         description: plain_description(input.description),
         min_float_micro: None,
@@ -393,6 +395,7 @@ pub(super) fn build_key(
         category: "keys".to_owned(),
         rarity: "rarity_common".to_owned(),
         collection: None,
+        collections: Vec::new(),
         image: "placeholder-item.svg".to_owned(),
         description: plain_description(key.description.as_deref()),
         min_float_micro: None,

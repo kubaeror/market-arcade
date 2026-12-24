@@ -315,14 +315,27 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     assert!(public_list.json["viewer_progress"].is_null());
     let public_items = public_list.json["items"].as_array().expect("collections");
     assert!(public_items.iter().all(|item| item["progress"].is_null()));
-    let empty = public_items
+    assert!(
+        public_items
+            .iter()
+            .all(|item| item["item_count"].as_u64().is_some_and(|count| count > 0)),
+        "all 110 source collections have full membership"
+    );
+    let graffiti = public_items
         .iter()
         .find(|item| item["id"] == "collection-4617")
-        .expect("empty collection");
-    assert_eq!(empty["item_count"], 0);
-    assert_eq!(empty["preview_items"], serde_json::json!([]));
-    assert_eq!(empty["categories"], serde_json::json!([]));
-    assert_eq!(empty["release_date"], "2017-02-15");
+        .expect("graffiti collection");
+    assert_eq!(graffiti["item_count"], 304);
+    assert_eq!(graffiti["release_date"], "2017-02-15");
+    assert_eq!(
+        graffiti["categories"],
+        serde_json::json!([{"category": "graffiti", "category_name": "Graffiti", "count": 304}])
+    );
+    assert_eq!(
+        graffiti["preview_items"].as_array().map(Vec::len),
+        Some(4),
+        "graffiti collection now exposes preview items"
+    );
     let spy_public = public_items
         .iter()
         .find(|item| item["id"] == "collection-set-spy-tech")
@@ -442,6 +455,18 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
         world
             .mint_stack(&alice, &fruit_sku, 3, 300, "test", None, None)
             .expect("mint fruit stack");
+        // Souvenir package shared by seven collections counts in each.
+        let shared_crate_sku = state
+            .catalog
+            .skus
+            .iter()
+            .find(|sku| sku.base_id == "crate-4006")
+            .expect("shared crate sku")
+            .id
+            .clone();
+        world
+            .mint_stack(&alice, &shared_crate_sku, 2, 200, "test", None, None)
+            .expect("mint shared crate stack");
         // Bot/house holdings must never contribute to a profile's album.
         world
             .mint_instance(
@@ -488,12 +513,18 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     );
 
     let viewer_progress = &auth_list.json["viewer_progress"];
-    assert_eq!(viewer_progress["started_count"], 3);
+    assert_eq!(viewer_progress["started_count"], 10);
     assert_eq!(viewer_progress["completed_count"], 1);
-    assert_eq!(viewer_progress["owned_distinct"], 3);
-    assert_eq!(viewer_progress["total_distinct"], 1_936);
-    assert_eq!(viewer_progress["owned_units"], 5);
-    assert_eq!(viewer_progress["completion_bps"], 15);
+    assert_eq!(
+        viewer_progress["owned_distinct"], 10,
+        "multi-collection crate counts once in each of its seven collections"
+    );
+    assert_eq!(viewer_progress["total_distinct"], 2_918);
+    assert_eq!(
+        viewer_progress["owned_units"], 19,
+        "shared crate units also count in each of its seven collections"
+    );
+    assert_eq!(viewer_progress["completion_bps"], 34);
     let auth_items = auth_list.json["items"].as_array().expect("items");
     let blacksite = auth_items
         .iter()
@@ -537,20 +568,41 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
             "completed": false
         })
     );
-    let auth_empty = auth_items
+    let auth_graffiti = auth_items
         .iter()
         .find(|item| item["id"] == "collection-4617")
-        .expect("empty");
+        .expect("graffiti collection");
     assert_eq!(
-        auth_empty["progress"],
+        auth_graffiti["progress"],
         serde_json::json!({
             "owned_distinct": 0,
-            "total_distinct": 0,
+            "total_distinct": 304,
             "owned_units": 0,
             "completion_bps": 0,
             "completed": false
         })
     );
+    let bank = auth_items
+        .iter()
+        .find(|item| item["id"] == "collection-set-bank")
+        .expect("bank collection");
+    assert_eq!(
+        bank["progress"],
+        serde_json::json!({
+            "owned_distinct": 1,
+            "total_distinct": 17,
+            "owned_units": 2,
+            "completion_bps": 588,
+            "completed": false
+        })
+    );
+    let dust2 = auth_items
+        .iter()
+        .find(|item| item["id"] == "collection-set-dust-2")
+        .expect("dust2 collection");
+    assert_eq!(dust2["progress"]["owned_distinct"], 1);
+    assert_eq!(dust2["progress"]["total_distinct"], 29);
+    assert_eq!(dust2["progress"]["owned_units"], 2);
 
     let spy_detail = get(
         &app,
@@ -597,6 +649,22 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
         .expect("owned fruit item");
     assert_eq!(owned_fruit["owned"], serde_json::json!(true));
     assert_eq!(owned_fruit["owned_units"], 3);
+
+    let bank_detail = get(
+        &app,
+        "/api/collections/collection-set-bank",
+        Some(&alice_cookie),
+    )
+    .await;
+    assert_eq!(bank_detail.status, StatusCode::OK);
+    let bank_crate = bank_detail.json["items"]
+        .as_array()
+        .expect("bank items")
+        .iter()
+        .find(|item| item["base_id"] == "crate-4006")
+        .expect("shared crate in bank collection");
+    assert_eq!(bank_crate["owned"], serde_json::json!(true));
+    assert_eq!(bank_crate["owned_units"], 2);
 
     let (bob_cookie, _) = select_profile(&app, &bob, true).await;
     let bob_list = get(&app, "/api/collections", Some(&bob_cookie)).await;

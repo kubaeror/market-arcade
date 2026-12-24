@@ -155,12 +155,15 @@ fn push_schema(out: &mut String, catalog: &Catalog) {
          ### `categories` / `rarities` / `collections`\n\n\
          - Category: `id`, `name`, `slug`, `order` (1-based display order).\n\
          - Rarity: `id` (source rarity id), `name`, `color` (`#rrggbb`), `tier` (global sort axis:\n  0 Base Grade, 1 Consumer, 2 Industrial, 3 Mil-Spec/High Grade, 4 Restricted/Remarkable,\n  5 Classified/Exotic, 6 Covert/Extraordinary, 7 Contraband).\n\
-         - Collection: `id`, `name`, `release_date` (nullable `YYYY-MM-DD`).\n\n\
+         - Collection: `id`, `name`, `release_date` (nullable `YYYY-MM-DD`), and optional\n\
+         `contains_base_ids` (sorted, deduplicated base item ids from source collection `contains`\n\
+         items plus associated `crates`; omitted when empty).\n\n\
          ### `base_items[]`\n\n\
          `id`, `name`, `type` (`skin`, `sticker`, `container`, `key`, `collectible`, `charm`,\n\
          `agent`, `music_kit`, `pin`, `patch`, `graffiti`), `weapon` (skins only), `kind`\n\
          (container kind / collectible or stackable subtype / agent team, nullable), `category`,\n\
-         `rarity`, `collection` (nullable id), `image` (filename inside `data/images/`),\n\
+         `rarity`, `collection` (nullable primary collection id), optional `collections` (sorted,\n\
+         deduplicated membership ids; omitted when empty), `image` (filename inside `data/images/`),\n\
          `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`\n\
          (skins only), `wear_available[]`, `editions_available[]`, `stackable`,\n\
          `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,\n\
@@ -285,7 +288,9 @@ fn push_images_and_validation(out: &mut String) {
          ```\n\n\
          The validator checks: schema/top-level unit constants and source attribution; unique\n\
          categories/rarities/collections/base items/SKUs/containers; safe ids and filenames; base\n\
-         references and minimum counts per category plus total 350+ (full source); SKU-to-base/category/rarity\n\
+         references and minimum counts per category plus total 350+ (full source); collection\n\
+         membership refs/duplicates and bidirectional `Collection.contains_base_ids` /\n\
+         `BaseItem.collections` consistency; SKU-to-base/category/rarity\n\
          references; positive integer seed prices; SKU kind/stackable consistency; wear/edition/\n\
          float ranges and per-base availability; optional phase values; image files exist and match\n\
          extension magic (or placeholder SVG); container/key SKU references; drop-table\n\

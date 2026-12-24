@@ -193,6 +193,46 @@ fn add_all_crates<'a>(
         .collect())
 }
 
+/// Applies complete source collection membership (both `contains` items and
+/// associated `crates`) to collections and base items. Primary
+/// `BaseItem.collection` values are preserved for engine/trade-up
+/// compatibility; the complete membership lives in sorted deduplicated
+/// `Collection.contains_base_ids` and `BaseItem.collections`.
+fn apply_collection_membership(source: &SourceBundle, state: &mut BuildState) -> Result<()> {
+    let base_ids: BTreeSet<&str> = state
+        .base_items
+        .iter()
+        .map(|base| base.id.as_str())
+        .collect();
+    let mut by_base: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for collection in &source.collections {
+        let mut member_ids: BTreeSet<String> = BTreeSet::new();
+        for reference in collection.contains.iter().chain(collection.crates.iter()) {
+            if !base_ids.contains(reference.id.as_str()) {
+                bail!(
+                    "collection `{}` references unknown base item `{}`",
+                    collection.id,
+                    reference.id
+                );
+            }
+            member_ids.insert(reference.id.clone());
+            by_base
+                .entry(reference.id.clone())
+                .or_default()
+                .insert(collection.id.clone());
+        }
+        if let Some(entry) = state.collections.get_mut(&collection.id) {
+            entry.contains_base_ids = member_ids.into_iter().collect();
+        }
+    }
+    for base in &mut state.base_items {
+        if let Some(memberships) = by_base.remove(&base.id) {
+            base.collections = memberships.into_iter().collect();
+        }
+    }
+    Ok(())
+}
+
 fn load_collections(source: &SourceBundle, state: &mut BuildState) -> Result<()> {
     for collection in &source.collections {
         if state.collections.contains_key(&collection.id) {
@@ -204,6 +244,7 @@ fn load_collections(source: &SourceBundle, state: &mut BuildState) -> Result<()>
                 id: collection.id.clone(),
                 name: collection.name.clone(),
                 release_date: collection.release_date.clone(),
+                contains_base_ids: Vec::new(),
             },
         );
     }
@@ -239,6 +280,7 @@ pub fn build_full_catalog(
     add_all_patches(source, &mut state)?;
     add_all_graffiti(source, &mut state)?;
     let openable_crates = add_all_crates(source, &mut state)?;
+    apply_collection_membership(source, &mut state)?;
     apply_collection_release_dates(&mut state.collections, &source.collections);
     sort_base_items(&mut state.base_items);
     sort_skus(&mut state.skus, &state.base_items);

@@ -126,6 +126,11 @@ pub struct Collection {
     pub name: String,
     /// Source release date (`YYYY-MM-DD`) when known.
     pub release_date: Option<String>,
+    /// Sorted, deduplicated base item ids in this collection (source
+    /// `contains` items plus associated crates). Omitted when empty for
+    /// backward compatibility with older catalogs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contains_base_ids: Vec<String>,
 }
 
 /// A real CS2 base item before wear/edition variants are expanded.
@@ -148,8 +153,12 @@ pub struct BaseItem {
     pub category: String,
     /// Rarity id matching [`Catalog::rarities`].
     pub rarity: String,
-    /// Collection id matching [`Catalog::collections`], when applicable.
+    /// Primary collection id matching [`Catalog::collections`], when applicable.
     pub collection: Option<String>,
+    /// Sorted, deduplicated collection ids containing this base item; empty
+    /// for older catalogs or items outside every collection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collections: Vec<String>,
     /// Image filename inside `data/images/` (or `placeholder-item.svg`).
     pub image: String,
     /// Plain-text description (HTML stripped, bounded length).
@@ -355,8 +364,9 @@ impl Catalog {
     ///
     /// Checks schema/version sanity, unique ids and the cross-entity
     /// references the engine relies on (SKU -> base/category/rarity,
-    /// container -> base/SKU/key/drop targets, key requirements, non-positive
-    /// drop probabilities and drop-table probability sums).
+    /// collection membership base/collection ids, container ->
+    /// base/SKU/key/drop targets, key requirements, non-positive drop
+    /// probabilities and drop-table probability sums).
     /// It intentionally does not duplicate the full importer validation
     /// (text hygiene, image files, curated minimum counts), which runs in CI
     /// and during the Docker build.
@@ -438,6 +448,7 @@ impl Catalog {
                 )));
             }
         }
+        self.validate_collection_membership_refs(&collection_ids, &base_ids)?;
         for sku in &self.skus {
             let Some(base) = base_by_id.get(sku.base_id.as_str()).copied() else {
                 return Err(crate::error::DomainError::Validation(format!(
@@ -463,6 +474,34 @@ impl Catalog {
             }
         }
         self.validate_container_refs(&base_ids, &sku_ids)
+    }
+
+    fn validate_collection_membership_refs(
+        &self,
+        collection_ids: &std::collections::BTreeSet<&str>,
+        base_ids: &std::collections::BTreeSet<&str>,
+    ) -> Result<(), crate::error::DomainError> {
+        for item in &self.base_items {
+            for collection in &item.collections {
+                if !collection_ids.contains(collection.as_str()) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "base item `{}` references unknown collection `{collection}` in collections",
+                        item.id
+                    )));
+                }
+            }
+        }
+        for collection in &self.collections {
+            for base_id in &collection.contains_base_ids {
+                if !base_ids.contains(base_id.as_str()) {
+                    return Err(crate::error::DomainError::Validation(format!(
+                        "collection `{}` references unknown base item `{base_id}`",
+                        collection.id
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_container_refs(

@@ -2811,17 +2811,27 @@ sort.
 
 ## Collections album
 
-Public read-only collection album derived from `BaseItem.collection` membership
-in the loaded catalog. All 110 catalog collections are returned, including
-collections with no assigned base items (3 in the shipped data: `item_count: 0`,
-empty `categories`/`preview_items`, completion `0` and `completed: false`).
-Optional active-session cookies attach viewer-scoped progress using exactly the
-resolved active non-retired profile (invalid/stale cookies are treated as
-anonymous); ownership scans only inventory instances/stacks with
-`owner_id == viewer`, summing stack quantities and counting each unique
-instance as one unit, so bot/house and other-profile holdings never contribute.
-Collection membership is defined over base items; a base item counts as owned
-when any of its SKUs is held.
+Public read-only collection album derived from full collection membership in
+the loaded catalog. New catalogs carry complete bidirectional membership in
+`Collection.contains_base_ids` (sorted, deduplicated base-item ids from source
+collection `contains` items plus associated `crates`) and `BaseItem.collections`
+(sorted, deduplicated collection ids); older catalogs without those fields fall
+back to the primary `BaseItem.collection` link. All 110 catalog collections are
+returned, including any empty collection with `item_count: 0`, empty
+`categories`/`preview_items`, completion `0` and `completed: false`. The shipped
+full catalog populates all 110 collections with 2,918 memberships over 2,907
+distinct base items (2,711 source `contains` item memberships plus 207 container
+crate associations; two souvenir packages belong to seven and six collections
+and count in each). `BaseItem.collection` remains the single primary collection
+for engine/trade-up compatibility. Optional active-session cookies attach
+viewer-scoped progress using exactly the resolved active non-retired profile
+(invalid/stale cookies are treated as anonymous); ownership scans only
+inventory instances/stacks with `owner_id == viewer`, summing stack quantities
+and counting each unique instance as one unit, so bot/house and other-profile
+holdings never contribute. Collection membership is defined over base items; a
+base item counts as owned when any of its SKUs is held, and progress counts
+distinct base items per collection (a multi-collection item counts once in each
+collection it belongs to).
 
 ### `GET /api/collections`
 
@@ -2840,8 +2850,9 @@ for empty collections, `completed` is true only when `total_distinct > 0` and
 `owned_distinct == total_distinct`. `CollectionAlbumProgress` (present only
 with an active session viewer) is `{ "started_count", "completed_count",
 "owned_distinct", "total_distinct", "owned_units", "completion_bps" }`
-aggregated across all collections; anonymous responses return `null` for both
-per-collection `progress` and `viewer_progress`. Responses carry a strong
+aggregated by summing per-collection progress, so a multi-collection base item
+counts once in each collection it belongs to; anonymous responses return `null`
+for both per-collection `progress` and `viewer_progress`. Responses carry a strong
 `ETag` keyed by catalog/content versions, world revision/time and resolved
 viewer, plus optional-cookie cache headers (`Vary: Cookie`; `private, no-cache`
 with a viewer, public policy otherwise) and support `If-None-Match` 304 before

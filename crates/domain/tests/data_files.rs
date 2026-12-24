@@ -297,3 +297,38 @@ fn cross_crate_content_envelope_version_matches_importer_schema() {
     assert_eq!(bundle.schema_version, 1);
     assert_eq!(bundle.content_version, "1.0.0");
 }
+
+#[test]
+fn catalog_runtime_validation_rejects_broken_collection_membership() {
+    let value: serde_json::Value = serde_json::from_str(&catalog_text()).expect("catalog value");
+
+    let mut bad_collection_member = value.clone();
+    let base_id = bad_collection_member["base_items"][0]["id"]
+        .as_str()
+        .expect("base id")
+        .to_owned();
+    let collection = bad_collection_member["collections"]
+        .as_array_mut()
+        .expect("collections")
+        .iter_mut()
+        .find(|collection| collection["id"] == "collection-set-spy-tech")
+        .expect("collection");
+    collection["contains_base_ids"] = serde_json::json!([base_id, "base-missing"]);
+    let err =
+        parse_catalog_value(bad_collection_member).expect_err("unknown collection member rejected");
+    assert!(
+        err.to_string()
+            .contains("references unknown base item `base-missing`"),
+        "{err}"
+    );
+
+    let mut bad_base_collection = value;
+    bad_base_collection["base_items"][0]["collections"] = serde_json::json!(["collection-missing"]);
+    let err =
+        parse_catalog_value(bad_base_collection).expect_err("unknown base collection rejected");
+    assert!(
+        err.to_string()
+            .contains("references unknown collection `collection-missing`"),
+        "{err}"
+    );
+}

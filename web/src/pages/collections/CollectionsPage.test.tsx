@@ -64,12 +64,22 @@ const collectionsResponse: CollectionsResponse = {
       id: 'collection-4617',
       name: 'CS:GO Graffiti #3 Collection',
       release_date: '2017-02-15',
-      item_count: 0,
-      categories: [],
-      preview_items: [],
+      item_count: 304,
+      categories: [{ category: 'graffiti', category_name: 'Graffiti', count: 304 }],
+      preview_items: [
+        {
+          base_id: 'graffiti-4631_1',
+          name: 'Sealed Graffiti | Recoil AK-47',
+          image: 'graffiti-4631_1.webp',
+          category: 'graffiti',
+          rarity: 'rarity_common',
+          rarity_name: 'Base Grade',
+          rarity_color: '#b0c3d9',
+        },
+      ],
       progress: {
         owned_distinct: 0,
-        total_distinct: 0,
+        total_distinct: 304,
         owned_units: 0,
         completion_bps: 0,
         completed: false,
@@ -106,9 +116,9 @@ const collectionsResponse: CollectionsResponse = {
     started_count: 2,
     completed_count: 1,
     owned_distinct: 4,
-    total_distinct: 24,
+    total_distinct: 328,
     owned_units: 5,
-    completion_bps: 1667,
+    completion_bps: 122,
   },
   revision: 12,
   world_time_ms: 1_766_210_000_000,
@@ -207,7 +217,7 @@ describe('CollectionsPage', () => {
     expect(screen.getAllByTestId('collection-card')).toHaveLength(4)
     expect(screen.getByText('The Blacksite Collection')).toBeInTheDocument()
     expect(screen.getByText('17 items')).toBeInTheDocument()
-    expect(screen.getByText('No catalog items mapped yet')).toBeInTheDocument()
+    expect(screen.getByText('304 items')).toBeInTheDocument()
     expect(screen.getAllByText('Completed').length).toBeGreaterThan(0)
     expect(screen.getByText('Album progress')).toBeInTheDocument()
 
@@ -227,6 +237,11 @@ describe('CollectionsPage', () => {
 
     await user.click(screen.getByRole('tab', { name: /All/ }))
     const search = screen.getByRole('searchbox', { name: 'Search collections' })
+    await user.type(search, 'Recoil')
+    expect(screen.getAllByTestId('collection-card')).toHaveLength(1)
+    expect(screen.getByText('CS:GO Graffiti #3 Collection')).toBeInTheDocument()
+
+    await user.clear(search)
     await user.type(search, 'Aztec')
     expect(screen.getAllByTestId('collection-card')).toHaveLength(1)
     expect(screen.getByText('The Aztec Collection')).toBeInTheDocument()

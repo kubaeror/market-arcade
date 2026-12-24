@@ -750,14 +750,24 @@ fn fixture() -> SourceBundle {
             name: "Test Collection".to_owned(),
             release_date: Some("2020-01-01".to_owned()),
             crates: vec![named("crate-case", "Test Case")],
-            contains: Vec::new(),
+            contains: vec![
+                named("sticker-rare-0", "Sticker | Taxonomy"),
+                named("skin-knife-0", "★ Test Knife 0"),
+                named("graffiti-0", "Sealed Graffiti | Test 0"),
+                named("skin-rifle-0", "AK-47 | Same Name"),
+                // Duplicate source references deduplicate deterministically.
+                named("skin-knife-0", "★ Test Knife 0"),
+            ],
         },
         SourceCollection {
             id: "collection-unused".to_owned(),
             name: "Unused Collection".to_owned(),
             release_date: None,
             crates: Vec::new(),
-            contains: Vec::new(),
+            contains: vec![
+                named("skin-rifle-0", "AK-47 | Same Name"),
+                named("graffiti-1", "Sealed Graffiti | Test 1"),
+            ],
         },
     ];
 
@@ -822,12 +832,54 @@ fn full_catalog_includes_every_source_row_and_validates() {
     assert_eq!(summary.category_counts.get("equipment"), Some(&1));
     assert_eq!(summary.category_counts.get("pins"), Some(&12));
     assert_eq!(summary.category_counts.get("collectibles"), Some(&5));
-    assert!(
-        catalog
-            .collections
-            .iter()
-            .any(|collection| collection.id == "collection-unused")
+    let test_collection = catalog
+        .collections
+        .iter()
+        .find(|collection| collection.id == "collection-test")
+        .unwrap();
+    assert_eq!(
+        test_collection.contains_base_ids,
+        vec![
+            "crate-case",
+            "graffiti-0",
+            "skin-knife-0",
+            "skin-rifle-0",
+            "sticker-rare-0"
+        ]
     );
+    let unused_collection = catalog
+        .collections
+        .iter()
+        .find(|collection| collection.id == "collection-unused")
+        .unwrap();
+    assert_eq!(
+        unused_collection.contains_base_ids,
+        vec!["graffiti-1", "skin-rifle-0"]
+    );
+    let rifle_zero = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "skin-rifle-0")
+        .unwrap();
+    assert_eq!(rifle_zero.collection.as_deref(), Some("collection-test"));
+    assert_eq!(
+        rifle_zero.collections,
+        vec!["collection-test", "collection-unused"]
+    );
+    let graffiti_zero = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "graffiti-0")
+        .unwrap();
+    assert_eq!(graffiti_zero.collection, None);
+    assert_eq!(graffiti_zero.collections, vec!["collection-test"]);
+    let crate_case = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "crate-case")
+        .unwrap();
+    assert_eq!(crate_case.collection.as_deref(), Some("collection-test"));
+    assert_eq!(crate_case.collections, vec!["collection-test"]);
     assert_eq!(
         catalog
             .base_items
@@ -1060,4 +1112,22 @@ fn full_catalog_includes_every_source_row_and_validates() {
     assert_eq!(empty_base.kind.as_deref(), Some("sticker_capsule"));
     assert!(catalog.sku("crate-empty_stack").is_some());
     assert!(catalog.container("crate-empty").is_none());
+}
+
+#[test]
+fn full_catalog_rejects_collection_reference_to_unknown_base_item() {
+    let mut source = fixture();
+    source.collections[0].contains = vec![named("does-not-exist", "Missing Item")];
+    let err = build_full_catalog(
+        &source,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .expect_err("unknown collection member rejected");
+    let rendered = format!("{err:#}");
+    assert!(
+        rendered
+            .contains("collection `collection-test` references unknown base item `does-not-exist`"),
+        "{rendered}"
+    );
 }

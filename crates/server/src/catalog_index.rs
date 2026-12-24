@@ -72,7 +72,7 @@ pub(crate) struct CollectionCatalogEntry {
 pub(crate) struct BaseCollectionRef {
     /// Index into [`CatalogIndex::collection_catalog`].
     pub(crate) collection_index: usize,
-    /// Total `BaseItem.collection` members in that non-empty collection.
+    /// Total member base items in that non-empty collection.
     pub(crate) total_items: usize,
 }
 
@@ -86,9 +86,10 @@ pub(crate) struct CatalogIndex {
     skus: BTreeMap<String, usize>,
     collection_catalog: Vec<CollectionCatalogEntry>,
     collection_catalog_by_id: BTreeMap<String, usize>,
-    base_collections: BTreeMap<String, BaseCollectionRef>,
+    base_collections: BTreeMap<String, Vec<BaseCollectionRef>>,
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_collection_catalog(catalog: &Catalog) -> Vec<CollectionCatalogEntry> {
     let category_info: BTreeMap<&str, &Category> = catalog
         .categories
@@ -100,35 +101,83 @@ fn build_collection_catalog(catalog: &Catalog) -> Vec<CollectionCatalogEntry> {
         .iter()
         .map(|rarity| (rarity.id.as_str(), rarity))
         .collect();
-    let mut by_collection: BTreeMap<&str, Vec<CollectionCatalogItem>> = BTreeMap::new();
-    for base in &catalog.base_items {
-        let Some(collection) = base.collection.as_deref() else {
-            continue;
-        };
-        let rarity = rarity_info.get(base.rarity.as_str()).copied();
-        by_collection
-            .entry(collection)
-            .or_default()
-            .push(CollectionCatalogItem {
-                base_id: base.id.clone(),
-                name: base.name.clone(),
-                item_type: base.item_type.clone(),
-                category: base.category.clone(),
-                rarity: base.rarity.clone(),
-                rarity_name: rarity.map_or_else(|| base.rarity.clone(), |entry| entry.name.clone()),
-                rarity_color: rarity
-                    .map_or_else(|| "#8b8b8b".to_string(), |entry| entry.color.clone()),
-                image: base.image.clone(),
-                rarity_tier: rarity.map_or(0, |entry| entry.tier),
-            });
+    let base_by_id: BTreeMap<&str, &BaseItem> = catalog
+        .base_items
+        .iter()
+        .map(|base| (base.id.as_str(), base))
+        .collect();
+    let collection_ids: BTreeSet<&str> = catalog
+        .collections
+        .iter()
+        .map(|collection| collection.id.as_str())
+        .collect();
+    let has_explicit_membership = catalog
+        .collections
+        .iter()
+        .any(|collection| !collection.contains_base_ids.is_empty())
+        || catalog
+            .base_items
+            .iter()
+            .any(|base| !base.collections.is_empty());
+    let mut by_collection: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    if has_explicit_membership {
+        for collection in &catalog.collections {
+            let members = by_collection.entry(collection.id.as_str()).or_default();
+            for base_id in &collection.contains_base_ids {
+                if base_by_id.contains_key(base_id.as_str()) {
+                    members.insert(base_id.as_str());
+                }
+            }
+        }
+        for base in &catalog.base_items {
+            for collection_id in &base.collections {
+                if collection_ids.contains(collection_id.as_str()) {
+                    by_collection
+                        .entry(collection_id.as_str())
+                        .or_default()
+                        .insert(base.id.as_str());
+                }
+            }
+        }
+    } else {
+        // Older catalogs only carry the primary `BaseItem.collection` link.
+        for base in &catalog.base_items {
+            if let Some(collection) = base.collection.as_deref()
+                && collection_ids.contains(collection)
+            {
+                by_collection
+                    .entry(collection)
+                    .or_default()
+                    .insert(base.id.as_str());
+            }
+        }
     }
     catalog
         .collections
         .iter()
         .map(|collection| {
-            let mut items = by_collection
+            let mut items: Vec<CollectionCatalogItem> = by_collection
                 .remove(collection.id.as_str())
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|base_id| {
+                    let base = base_by_id.get(base_id).copied()?;
+                    let rarity = rarity_info.get(base.rarity.as_str()).copied();
+                    Some(CollectionCatalogItem {
+                        base_id: base.id.clone(),
+                        name: base.name.clone(),
+                        item_type: base.item_type.clone(),
+                        category: base.category.clone(),
+                        rarity: base.rarity.clone(),
+                        rarity_name: rarity
+                            .map_or_else(|| base.rarity.clone(), |entry| entry.name.clone()),
+                        rarity_color: rarity
+                            .map_or_else(|| "#8b8b8b".to_string(), |entry| entry.color.clone()),
+                        image: base.image.clone(),
+                        rarity_tier: rarity.map_or(0, |entry| entry.tier),
+                    })
+                })
+                .collect();
             items.sort_by(|a, b| {
                 let a_order = category_info
                     .get(a.category.as_str())
@@ -187,8 +236,8 @@ fn build_collection_catalog(catalog: &Catalog) -> Vec<CollectionCatalogEntry> {
 
 fn build_base_collections(
     collection_catalog: &[CollectionCatalogEntry],
-) -> BTreeMap<String, BaseCollectionRef> {
-    let mut map = BTreeMap::new();
+) -> BTreeMap<String, Vec<BaseCollectionRef>> {
+    let mut map: BTreeMap<String, Vec<BaseCollectionRef>> = BTreeMap::new();
     for (collection_index, entry) in collection_catalog.iter().enumerate() {
         if entry.items.is_empty() {
             continue;
@@ -196,7 +245,8 @@ fn build_base_collections(
         let total_items = entry.items.len();
         for item in &entry.items {
             map.entry(item.base_id.clone())
-                .or_insert(BaseCollectionRef {
+                .or_default()
+                .push(BaseCollectionRef {
                     collection_index,
                     total_items,
                 });
@@ -304,6 +354,11 @@ impl CatalogIndex {
         &self.collection_catalog
     }
 
+    /// Whether a base item belongs to at least one catalog collection.
+    pub(crate) fn has_collection_membership(&self, base_id: &str) -> bool {
+        self.base_collections.contains_key(base_id)
+    }
+
     /// Precomputed collection entry by id.
     pub(crate) fn collection_entry(&self, id: &str) -> Option<&CollectionCatalogEntry> {
         self.collection_catalog_by_id
@@ -323,13 +378,15 @@ impl CatalogIndex {
         }
         let mut owned_by_collection: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         for base_id in owned_bases {
-            let Some(meta) = self.base_collections.get(base_id.as_str()) else {
+            let Some(memberships) = self.base_collections.get(base_id.as_str()) else {
                 continue;
             };
-            let entry = owned_by_collection
-                .entry(meta.collection_index)
-                .or_insert((0, meta.total_items));
-            entry.0 = entry.0.saturating_add(1);
+            for meta in memberships {
+                let entry = owned_by_collection
+                    .entry(meta.collection_index)
+                    .or_insert((0, meta.total_items));
+                entry.0 = entry.0.saturating_add(1);
+            }
         }
         let mut started = 0usize;
         let mut completed = 0usize;

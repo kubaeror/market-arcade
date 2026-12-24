@@ -52,7 +52,7 @@ fn owned_units_by_base(index: &CatalogIndex, world: &World, viewer: &str) -> BTr
         let Some(base) = index.base(sku.base_id.as_str()) else {
             continue;
         };
-        if base.collection.is_none() {
+        if !index.has_collection_membership(base.id.as_str()) {
             continue;
         }
         let entry = by_base.entry(base.id.clone()).or_insert(0);
@@ -68,7 +68,7 @@ fn owned_units_by_base(index: &CatalogIndex, world: &World, viewer: &str) -> BTr
         let Some(base) = index.base(sku.base_id.as_str()) else {
             continue;
         };
-        if base.collection.is_none() {
+        if !index.has_collection_membership(base.id.as_str()) {
             continue;
         }
         let entry = by_base.entry(base.id.clone()).or_insert(0);
