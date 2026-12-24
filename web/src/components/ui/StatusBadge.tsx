@@ -12,8 +12,8 @@ const STATUS_TONE_TO_BADGE: Record<StatusTone, BadgeTone> = {
   positive: 'profit',
   negative: 'loss',
   warning: 'warn',
-  info: 'lavender-dim',
-  brand: 'brand',
+  info: 'info',
+  brand: 'lavender',
 }
 
 export interface StatusBadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'children'> {

@@ -78,7 +78,7 @@ export function RecentTradesList({
               trade.venue === 'vault_retail'
                 ? 'lavender'
                 : trade.venue === 'vault_buyback'
-                  ? 'lavender-dim'
+                  ? 'info'
                   : 'neutral'
             }
             className="px-1.5 py-0 text-micro"

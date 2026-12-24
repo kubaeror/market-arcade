@@ -85,7 +85,7 @@ export function OfficeGuestbook({
                         note.author_kind === 'rival'
                           ? 'warn'
                           : note.author_kind === 'contact'
-                            ? 'lavender-dim'
+                            ? 'info'
                             : 'neutral'
                       }
                       className="px-1.5 py-0 text-micro"

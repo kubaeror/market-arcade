@@ -86,6 +86,14 @@ describe('TradeOfferBar', () => {
     expect(screen.getByTestId('offer-balance-after')).toHaveTextContent('$999.99')
     const terms = document.getElementById('trade-offer-terms') as HTMLElement
     expect(terms.className).toContain('hidden')
+    // Decision/reason stay visible in the compact summary strip even when terms are collapsed on mobile.
+    const status = screen.getByTestId('trade-offer-status')
+    expect(status).toHaveTextContent('Partner will counter')
+    expect(status).toHaveTextContent('Partner counters')
+    expect(within(status).getByText('Partner will counter')).toHaveAttribute(
+      'data-decision-tone',
+      'warn',
+    )
     const toggle = screen.getByRole('button', { name: /Terms/ })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await user.click(toggle)
@@ -118,5 +126,16 @@ describe('TradeOfferBar', () => {
       'href',
       '/exchange?tab=offers',
     )
+  })
+
+  it('surfaces preview and top-up errors in the always-visible status strip', () => {
+    renderBar({
+      preview: null,
+      profileTopupError: 'Top-up is too large',
+      previewError: new Error('Preview failed'),
+    })
+    const status = screen.getByTestId('trade-offer-status')
+    expect(status).toHaveTextContent('Top-up is too large')
+    expect(status).toHaveTextContent('Preview failed')
   })
 })

@@ -172,7 +172,7 @@ export function ContactDetailModal({
                         {contact.name}
                       </h2>
                       {contact.nickname && <Badge tone="lavender">“{contact.nickname}”</Badge>}
-                      <Badge tone={contact.unlocked ? 'lavender-dim' : 'warn'} className="gap-1">
+                      <Badge tone={contact.unlocked ? 'info' : 'warn'} className="gap-1">
                         {contact.unlocked ? `Trust L${contact.level}` : 'Locked'}
                       </Badge>
                     </div>

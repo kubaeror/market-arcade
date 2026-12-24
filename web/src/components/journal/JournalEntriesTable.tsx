@@ -154,7 +154,7 @@ export function JournalEntriesTable({
                           <Badge
                             tone={
                               entry.side === 'buy'
-                                ? 'lavender-dim'
+                                ? 'info'
                                 : entry.side === 'sell'
                                   ? 'lavender'
                                   : 'neutral'

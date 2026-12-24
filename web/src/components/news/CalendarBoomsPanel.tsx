@@ -58,7 +58,7 @@ export function CalendarBoomsPanel({
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-1.5 font-display text-sm font-semibold text-text">
                       {boom.title}
-                      <Badge tone={boom.is_bust ? 'warn' : 'mint'}>
+                      <Badge tone={boom.is_bust ? 'warn' : 'profit'}>
                         {boom.is_bust ? 'Bust wave' : humanizeKey(boom.phase)}
                       </Badge>
                     </p>

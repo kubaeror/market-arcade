@@ -70,7 +70,7 @@ export function partnerKindLabel(kind: string): string {
 
 export interface OfferStatusMeta {
   label: string
-  tone: 'neutral' | 'lavender' | 'lavender-dim' | 'profit' | 'loss' | 'warn' | 'info' | 'outline'
+  tone: 'neutral' | 'lavender' | 'profit' | 'loss' | 'warn' | 'info' | 'outline'
 }
 
 export const OFFER_STATUS_META: Record<string, OfferStatusMeta> = {

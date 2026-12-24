@@ -135,13 +135,13 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
         className={cn(
           'flex items-start gap-2 rounded-control border px-3 py-2 text-body-lg leading-relaxed',
           decision.tone === 'profit' && 'border-profit/30 bg-profit/8 text-profit',
-          decision.tone === 'lavender' && 'border-lavender/30 bg-lavender/8 text-lavender',
+          decision.tone === 'warn' && 'border-warn/30 bg-warn/8 text-warn',
           decision.tone === 'loss' && 'border-loss/30 bg-loss/8 text-loss',
         )}
       >
         {decision.tone === 'profit' ? (
           <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        ) : decision.tone === 'lavender' ? (
+        ) : decision.tone === 'warn' ? (
           <Clock3 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         ) : (
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />

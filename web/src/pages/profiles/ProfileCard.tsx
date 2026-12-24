@@ -8,7 +8,7 @@ import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 
 function difficultyTone(difficulty: ProfileSummary['difficulty']) {
-  return difficulty === 'casual' ? 'profit' : difficulty === 'hardcore' ? 'loss' : 'brand'
+  return difficulty === 'casual' ? 'profit' : difficulty === 'hardcore' ? 'loss' : 'lavender'
 }
 
 export function ProfileCard({

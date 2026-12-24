@@ -155,7 +155,7 @@ export function OfficeSidebar({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge tone={selectedSlot ? 'lavender-dim' : 'neutral'} mono>
+            <Badge tone={selectedSlot ? 'info' : 'neutral'} mono>
               {selectedSlotLabel}
             </Badge>
             <button

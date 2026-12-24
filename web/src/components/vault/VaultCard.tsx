@@ -88,10 +88,12 @@ export function VaultCard({
       : 0
     : 0
 
+  const promoBps = item.promo ? (item.promo.discount_bps ?? 0) : 0
+  const effectivePromoBps = promoBps > 0 ? promoBps : undefined
+  const effectiveDiscountBps =
+    !item.promo && discount != null && discount > 0 ? discount : undefined
   const showBadges =
-    Boolean(item.promo && (item.promo.discount_bps ?? 0) > 0) ||
-    (discount != null && discount > 0) ||
-    item.provenance_eligible
+    effectivePromoBps != null || effectiveDiscountBps != null || item.provenance_eligible
 
   return (
     <SkinCard
@@ -106,8 +108,8 @@ export function VaultCard({
       topBadges={
         showBadges ? (
           <CardBadgeSet
-            promoBps={item.promo?.discount_bps}
-            discountBps={item.promo ? null : discount}
+            promoBps={effectivePromoBps}
+            discountBps={effectiveDiscountBps}
             provenanceEligible={item.provenance_eligible}
           />
         ) : null

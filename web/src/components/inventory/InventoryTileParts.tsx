@@ -79,7 +79,7 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
 }
 
 export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; compact?: boolean }) {
-  const badges: Array<{ key: string; tone: 'lavender' | 'lavender-dim' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
+  const badges: Array<{ key: string; tone: 'lavender' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
   if (entry.status === 'listed') {
     badges.push({ key: 'listed', tone: 'info', label: 'Listed' })
   }

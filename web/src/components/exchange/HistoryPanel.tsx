@@ -204,9 +204,7 @@ export function HistoryPanel({
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="font-display text-xs font-semibold text-text">{wantedAdTitle(ad)}</p>
-                      <span className={cn('inline-flex')}>
-                        <WantedStatusBadge status={ad.status} />
-                      </span>
+                      <WantedStatusBadge status={ad.status} />
                       <span className="text-micro text-text3">
                         {ad.filled_units}/{ad.quantity} filled · {formatUsd(ad.price_per_unit_cents)}/unit
                       </span>

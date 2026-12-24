@@ -141,7 +141,7 @@ export function OfferCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="font-display text-sm font-semibold text-text">{partnerName}</h3>
-              <Badge tone={incoming ? 'lavender-dim' : 'lavender'}>{incoming ? 'Incoming' : 'Outgoing'}</Badge>
+              <Badge tone={incoming ? 'info' : 'lavender'}>{incoming ? 'Incoming' : 'Outgoing'}</Badge>
               <Badge tone={status.tone}>{status.label}</Badge>
             </div>
             <p className="mt-0.5 text-micro text-text3">

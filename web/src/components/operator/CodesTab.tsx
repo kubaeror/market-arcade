@@ -351,7 +351,7 @@ export function CodesTab({
                     )}
                   </TD>
                   <TD>
-                    <Badge tone={entry.wallet === 'market' ? 'lavender-dim' : 'lavender'} className="text-micro uppercase">
+                    <Badge tone={entry.wallet === 'market' ? 'info' : 'lavender'} className="text-micro uppercase">
                       {entry.wallet}
                     </Badge>
                   </TD>

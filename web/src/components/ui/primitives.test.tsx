@@ -312,6 +312,19 @@ describe('ViewToggle, sections and filter primitives', () => {
     expect(screen.getByText('Active')).toBeInTheDocument()
   })
 
+  it('FilterChips keeps the single-clear affordance when exactly one chip is active', async () => {
+    const user = userEvent.setup()
+    const onClearAll = vi.fn()
+    render(
+      <FilterChips
+        chips={[{ key: 'cat', label: 'Stickers', onRemove: vi.fn() }]}
+        onClearAll={onClearAll}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(onClearAll).toHaveBeenCalledTimes(1)
+  })
+
   it('FilterDrawer shares bottom sheet shell and Reset + Show results footer', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()

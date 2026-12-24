@@ -145,7 +145,7 @@ export function MyLotsPanel({
                       <Badge
                         tone={
                           bid.status === 'active'
-                            ? 'lavender-dim'
+                            ? 'info'
                             : bid.status === 'won'
                               ? 'profit'
                               : bid.status === 'outbid'

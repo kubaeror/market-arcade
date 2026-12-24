@@ -398,7 +398,7 @@ export function FilterChips({
           </IconButton>
         </span>
       ))}
-      {onClearAll && chips.length > 1 && (
+      {onClearAll && chips.length > 0 && (
         <button
           type="button"
           onClick={onClearAll}

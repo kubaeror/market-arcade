@@ -9,12 +9,12 @@ import { Tooltip } from '../ui/Tooltip'
 const CONFIDENCE_BADGE: Record<IndicativeConfidence, { label: string; tone: BadgeTone; hint: string }> = {
   live: {
     label: 'Live ref',
-    tone: 'mint',
+    tone: 'profit',
     hint: 'Effective FVM reference comes from a live PriceBook median; no confidence penalty is applied.',
   },
   heuristic: {
     label: 'Heuristic ref',
-    tone: 'lavender-dim',
+    tone: 'info',
     hint: 'No live PriceBook median is mapped for this SKU; the catalog heuristic reference is used.',
   },
   stale: {

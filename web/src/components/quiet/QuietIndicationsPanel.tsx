@@ -141,8 +141,8 @@ function IndicationTable({
             className={cn(
               'size-2 rounded-full',
               tone === 'lavender'
-                ? 'bg-lavender shadow-[0_0_8px_rgb(128_108_245)]'
-                : 'bg-lavender-dim shadow-[0_0_8px_rgb(204_210_255)]',
+                ? 'bg-lavender shadow-[0_0_8px_var(--color-lavender)]'
+                : 'bg-lavender-dim shadow-[0_0_8px_var(--color-lavender-dim)]',
             )}
             aria-hidden
           />
@@ -151,7 +151,7 @@ function IndicationTable({
       }
       subtitle={subtitle}
       action={
-        <Badge tone={tone === 'lavender' ? 'lavender' : 'lavender-dim'} className="num">
+        <Badge tone={tone === 'lavender' ? 'lavender' : 'info'} className="num">
           {items.length}
         </Badge>
       }

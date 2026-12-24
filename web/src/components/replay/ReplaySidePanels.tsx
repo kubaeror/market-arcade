@@ -105,7 +105,7 @@ export function ReplaySidePanels({
                                   {skuDisplayName(order.sku)}
                                 </TD>
                                 <TD>
-                                  <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'lavender'} className="text-micro uppercase">
+                                  <Badge tone={order.side === 'buy' ? 'info' : 'lavender'} className="text-micro uppercase">
                                     {order.side}
                                   </Badge>
                                 </TD>
@@ -122,7 +122,7 @@ export function ReplaySidePanels({
                                       order.status === 'filled'
                                         ? 'profit'
                                         : order.status === 'open' || order.status === 'partially_filled'
-                                          ? 'lavender-dim'
+                                          ? 'info'
                                           : 'neutral'
                                     }
                                     className="text-micro"

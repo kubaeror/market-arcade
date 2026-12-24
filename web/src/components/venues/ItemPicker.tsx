@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { PackageOpen, Search } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
+import { cn } from '../../lib/cn'
 import { wearText } from '../../lib/enumLabels'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -62,7 +63,7 @@ export function ItemPicker({
         placeholder="Search your inventory…"
         inputSize="sm"
       />
-      <div className={`space-y-1.5 overflow-y-auto pr-1 ${heightClass}`}>
+      <div className={cn('space-y-1.5 overflow-y-auto pr-1', heightClass)}>
         {filtered.length === 0 ? (
           <InlineEmpty
             icon={<Search className="size-3.5" aria-hidden />}

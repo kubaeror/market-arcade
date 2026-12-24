@@ -173,7 +173,7 @@ export function LeagueJoinedView({
                             </span>
                           </TD>
                           <TD>
-                            <Badge tone={row.participant_type === 'profile' ? 'lavender-dim' : 'warn'}>
+                            <Badge tone={row.participant_type === 'profile' ? 'info' : 'warn'}>
                               {row.participant_type === 'profile' ? 'Profile' : 'Bot firm'}
                             </Badge>
                           </TD>

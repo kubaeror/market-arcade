@@ -6,10 +6,10 @@ import { formatCountdown, humanizeKey } from './format'
 
 export { lotKindLabel, lotStatusLabel, lotBidStatusLabel } from './enumLabels'
 
-export function lotStatusTone(status: string): 'lavender-dim' | 'profit' | 'neutral' | 'loss' | 'outline' {
+export function lotStatusTone(status: string): 'info' | 'profit' | 'neutral' | 'loss' | 'outline' {
   switch (status) {
     case 'live':
-      return 'lavender-dim'
+      return 'info'
     case 'settled':
       return 'profit'
     case 'unsold':

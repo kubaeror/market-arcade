@@ -145,12 +145,124 @@ describe('design-system guards', () => {
     }
   })
 
-  it('uses canonical Badge tones in production JSX (legacy aliases remain public API only)', () => {
+  it('uses canonical Badge tones in production JSX, including dynamic tone expressions (legacy aliases remain public API only)', () => {
+    const legacyAlias = /['"](?:lavender-dim|mint|brand)['"]/
     const offenders: string[] = []
-    const legacyBadgeTone = /<Badge\b[^>]*\btone=["'](?:lavender-dim|mint|brand)["']/s
     for (const [file, text] of production) {
-      if (legacyBadgeTone.test(text)) {
-        offenders.push(relative(file))
+      const rel = relative(file)
+      if (rel === 'components/ui/Badge.tsx') {
+        continue
+      }
+      for (const match of text.matchAll(/<Badge\b/g)) {
+        const start = match.index ?? 0
+        let index = start + match[0].length
+        let braces = 0
+        let quote: string | null = null
+        let tagEnd = -1
+        while (index < text.length) {
+          const char = text[index]
+          if (quote) {
+            if (char === '\\') {
+              index += 2
+              continue
+            }
+            if (char === quote) {
+              quote = null
+            }
+          } else if (char === "'" || char === '"' || char === '`') {
+            quote = char
+          } else if (char === '{') {
+            braces += 1
+          } else if (char === '}') {
+            braces -= 1
+          } else if (char === '>' && braces === 0) {
+            tagEnd = index
+            break
+          }
+          index += 1
+        }
+        if (tagEnd < 0) {
+          continue
+        }
+        const tag = text.slice(start, tagEnd + 1)
+        if (/\btone\s*=/.test(tag) && legacyAlias.test(tag)) {
+          const line = text.slice(0, start).split('\n').length
+          offenders.push(`${rel}:${line}: ${tag.split('\n')[0]?.trim()}`)
+        }
+      }
+      // Helper maps/functions typed as BadgeTone must use canonical values too.
+      if (text.includes('BadgeTone')) {
+        text.split('\n').forEach((line, index) => {
+          const trimmed = line.trim()
+          if (
+            trimmed.startsWith('*') ||
+            trimmed.startsWith('|') ||
+            /\b(?:export\s+)?type\s/.test(line)
+          ) {
+            return
+          }
+          if (legacyAlias.test(line)) {
+            offenders.push(`${rel}:${index + 1}: ${trimmed}`)
+          }
+        })
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('gives icon-only buttons an accessible label', () => {
+    const iconOnly = /^(?:<[A-Za-z][^>]*?\/>\s*)+$/
+    const offenders: string[] = []
+    for (const [file, text] of production) {
+      if (!/\.tsx$/.test(file)) {
+        continue
+      }
+      for (const match of text.matchAll(/<button\b/g)) {
+        const start = match.index ?? 0
+        let index = start + match[0].length
+        let braces = 0
+        let quote: string | null = null
+        let tagEnd = -1
+        while (index < text.length) {
+          const char = text[index]
+          if (quote) {
+            if (char === '\\') {
+              index += 2
+              continue
+            }
+            if (char === quote) {
+              quote = null
+            }
+          } else if (char === "'" || char === '"' || char === '`') {
+            quote = char
+          } else if (char === '{') {
+            braces += 1
+          } else if (char === '}') {
+            braces -= 1
+          } else if (char === '>' && braces === 0) {
+            tagEnd = index
+            break
+          }
+          index += 1
+        }
+        if (tagEnd < 0) {
+          continue
+        }
+        const tag = text.slice(start, tagEnd + 1)
+        const close = text.indexOf('</button>', tagEnd)
+        if (close < 0) {
+          continue
+        }
+        const inner = text.slice(tagEnd + 1, close).trim()
+        if (
+          /aria-label|aria-labelledby/.test(tag) ||
+          inner.includes('sr-only') ||
+          !(iconOnly.test(inner) || inner === '{icon}' || inner === '{Icon}')
+        ) {
+          continue
+        }
+        const line = text.slice(0, start).split('\n').length
+        offenders.push(`${relative(file)}:${line}: ${inner.slice(0, 60)}`)
       }
     }
     expect(offenders).toEqual([])

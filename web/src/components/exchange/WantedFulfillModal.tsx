@@ -295,7 +295,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>
                           </div>
-                          <Badge tone={selected ? 'lavender-dim' : 'outline'}>{selected ? 'Selected' : 'Select'}</Badge>
+                          <Badge tone={selected ? 'info' : 'outline'}>{selected ? 'Selected' : 'Select'}</Badge>
                         </button>
                       )
                     }
@@ -315,7 +315,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                               Stackable · {match.qty} matching of {item?.qty ?? match.qty} owned
                             </p>
                           </div>
-                          <Badge tone={selectedQty > 0 ? 'lavender-dim' : 'outline'}>×{formatQty(selectedQty)}</Badge>
+                          <Badge tone={selectedQty > 0 ? 'info' : 'outline'}>×{formatQty(selectedQty)}</Badge>
                         </div>
                         <div className="mt-2 flex justify-end">
                           <QuantityStepper

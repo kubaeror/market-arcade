@@ -202,7 +202,7 @@ export function InstanceDetailDrawer({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone="neutral">{entry.category_name}</Badge>
-              <Badge tone={entry.provenance_eligible ? 'lavender-dim' : 'neutral'}>
+              <Badge tone={entry.provenance_eligible ? 'info' : 'neutral'}>
                 <ShieldCheck className="size-3" aria-hidden />
                 {entry.provenance_eligible ? 'Pedigree eligible' : 'Standard item'}
               </Badge>

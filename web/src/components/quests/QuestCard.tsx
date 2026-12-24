@@ -30,9 +30,9 @@ import { QuestChoiceModal } from './QuestChoiceModal'
 import { QuestObjectives } from './QuestObjectives'
 import { RewardChips } from './QuestRewards'
 
-const CATEGORY_TONE: Record<string, 'lavender' | 'lavender-dim' | 'info' | 'profit' | 'warn' | 'outline'> = {
+const CATEGORY_TONE: Record<string, 'lavender' | 'info' | 'profit' | 'warn' | 'outline'> = {
   campaign: 'lavender',
-  contact: 'lavender-dim',
+  contact: 'info',
   weekly: 'info',
   daily: 'profit',
   job: 'warn',

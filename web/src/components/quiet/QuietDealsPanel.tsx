@@ -173,7 +173,7 @@ export function QuietDealsPanel({
                   <h3 className="font-display text-sm font-semibold text-text">{deal.label}</h3>
                   <Badge tone={statusTone}>{quietDealStatusLabel(deal.status)}</Badge>
                   <Badge tone="outline">{quietArchetypeLabel(deal.archetype)}</Badge>
-                  <Badge tone={deal.initiator === 'profile' ? 'lavender' : 'lavender-dim'}>
+                  <Badge tone={deal.initiator === 'profile' ? 'lavender' : 'info'}>
                     {deal.initiator === 'profile' ? 'You initiated' : 'Counterparty initiated'}
                   </Badge>
                 </div>

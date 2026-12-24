@@ -141,6 +141,25 @@ export function TradeOfferBar({
         </div>
       </div>
 
+      {(preview || previewLoading || previewError != null || topupError) && (
+        <div
+          className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-micro"
+          data-testid="trade-offer-status"
+        >
+          {previewLoading && <span className="text-text3">Previewing offer…</span>}
+          {preview && <DecisionBadge decision={preview.decision} />}
+          {preview && (
+            <span className="num text-text3">
+              Commission {formatUsd(preview.commission_cents)} · Vault required{' '}
+              {formatUsd(preview.profile_required_vault_cents)}
+            </span>
+          )}
+          {preview?.reason && <span className="text-text2">{preview.reason}</span>}
+          {topupError && <span className="text-loss">{topupError}</span>}
+          {previewError != null && <InlineError error={previewError} onRetry={onRetryPreview} />}
+        </div>
+      )}
+
       <div
         id="trade-offer-terms"
         className={cn('mt-2 border-t border-line/70 pt-2', termsOpen ? 'block' : 'hidden lg:block')}
@@ -222,21 +241,6 @@ export function TradeOfferBar({
           </div>
         </div>
 
-        {(preview || previewLoading || previewError != null || topupError) && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-micro">
-            {previewLoading && <span className="text-text3">Previewing offer…</span>}
-            {preview && <DecisionBadge decision={preview.decision} />}
-            {preview && (
-              <span className="num text-text3">
-                Commission {formatUsd(preview.commission_cents)} · Vault required{' '}
-                {formatUsd(preview.profile_required_vault_cents)}
-              </span>
-            )}
-            {preview?.reason && <span className="text-text2">{preview.reason}</span>}
-            {topupError && <span className="text-loss">{topupError}</span>}
-            {previewError != null && <InlineError error={previewError} onRetry={onRetryPreview} />}
-          </div>
-        )}
       </div>
     </section>
   )

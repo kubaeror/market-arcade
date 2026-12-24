@@ -31,7 +31,7 @@ export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
                               )}
                             >
                               <div className="flex items-center gap-1.5 sm:flex-col sm:items-start">
-                                <Badge tone={perk.unlocked ? 'lavender-dim' : 'outline'}>L{perk.level}</Badge>
+                                <Badge tone={perk.unlocked ? 'info' : 'outline'}>L{perk.level}</Badge>
                                 <span className="text-[10px] text-text3">Trust L{perk.level}</span>
                               </div>
                               <div className="min-w-0">

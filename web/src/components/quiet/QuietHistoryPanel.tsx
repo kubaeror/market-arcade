@@ -112,7 +112,7 @@ export function QuietHistoryPanel({
                 <TD>
                   <p className="font-display text-xs font-semibold text-text">{entry.label}</p>
                   <p className="text-micro text-text3">{quietArchetypeLabel(entry.archetype)}</p>
-                  <Badge tone={entry.initiator === 'profile' ? 'lavender' : 'lavender-dim'} className="mt-1 text-micro">
+                  <Badge tone={entry.initiator === 'profile' ? 'lavender' : 'info'} className="mt-1 text-micro">
                     {entry.initiator === 'profile' ? 'You initiated' : 'Counterparty'}
                   </Badge>
                 </TD>

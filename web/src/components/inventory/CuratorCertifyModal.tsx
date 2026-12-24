@@ -220,7 +220,7 @@ export function CuratorCertifyModal({
                   {instanceDisplayName(instance.instance_id ?? instance.id)}
                 </p>
               </div>
-              <Badge tone={instance.provenance_eligible ? 'lavender-dim' : 'neutral'}>
+              <Badge tone={instance.provenance_eligible ? 'info' : 'neutral'}>
                 <ShieldCheck className="size-3" aria-hidden />
                 {instance.provenance_eligible ? 'Pedigree eligible' : 'Not eligible'}
               </Badge>

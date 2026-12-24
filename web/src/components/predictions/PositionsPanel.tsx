@@ -193,7 +193,7 @@ export function PositionsPanel({
                         <Badge
                           tone={
                             position.status === 'open'
-                              ? 'lavender-dim'
+                              ? 'info'
                               : position.status === 'closed'
                                 ? 'warn'
                                 : 'neutral'

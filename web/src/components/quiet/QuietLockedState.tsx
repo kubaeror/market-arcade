@@ -115,7 +115,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                     {cipher?.role ?? 'Private broker; owns the Quiet Desk'}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-1">
-                    <Badge tone={cipher?.unlocked ? 'lavender-dim' : 'outline'}>
+                    <Badge tone={cipher?.unlocked ? 'info' : 'outline'}>
                       {cipher?.unlocked ? `Trust L${cipher.level}` : 'Not in network'}
                     </Badge>
                     {cipher && <Badge tone="lavender">{cipher.xp} trust XP</Badge>}

@@ -41,7 +41,7 @@ import { Tabs } from '../../components/ui/Tabs'
 
 function ownerTone(owner: HallOwner): BadgeTone {
   if (owner.kind === 'profile') {
-    return 'lavender-dim'
+    return 'info'
   }
   if (owner.kind === 'bot') {
     return 'info'
@@ -131,7 +131,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
         </ItemFrame>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start justify-between gap-1.5">
-            <Badge tone={entry.rank === 1 ? 'mint' : 'lavender'} mono>
+            <Badge tone={entry.rank === 1 ? 'profit' : 'lavender'} mono>
               #{entry.rank}
             </Badge>
             <div className="flex flex-wrap justify-end gap-1">
@@ -248,7 +248,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone={entry.rank === 1 ? 'mint' : 'lavender'} mono>
+              <Badge tone={entry.rank === 1 ? 'profit' : 'lavender'} mono>
                 #{entry.rank}
               </Badge>
               <RarityPill label={entry.rarity_name} color={entry.rarity_color} />
@@ -319,7 +319,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
 }
 
 function rankTone(rank: number): BadgeTone {
-  if (rank === 1) return 'mint'
+  if (rank === 1) return 'profit'
   if (rank === 2) return 'lavender'
   if (rank === 3) return 'info'
   return 'neutral'
