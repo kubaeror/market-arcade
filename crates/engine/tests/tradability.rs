@@ -11,18 +11,19 @@ use engine::WorldError;
 use engine::auto_buy::AutoBuyRuleRequest;
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest};
 use engine::exchange::{
-    ExchangeOfferRequest, OtcQuoteRequest, PartnerItemSide, PartnerModel, TradeSelectBudgetRequest,
-    partner_inventory, partner_line_value_cents, resolve_partner, select_trade_within_budget,
+    ExchangeOfferRequest, OfferStatus, OtcQuoteRequest, PartnerItemSide, PartnerModel,
+    TradeSelectBudgetRequest, partner_inventory, partner_line_value_cents, resolve_partner,
+    select_trade_within_budget,
 };
-use engine::lots::{CreateAuctionRequest, CreateBundleRequest};
+use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
 use engine::market::requests::{LadderRequest, OrderRequest};
-use engine::quiet::QuietDealStatus;
+use engine::quiet::{QuietDealEscrow, QuietDealStatus};
 use engine::quiet::{
     QuietDealRequest, QuietIndication, QuietIndicationRequest, QuietIndicationSide,
 };
 use engine::vault::{
     BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest, HOUSE_RETAIL_ACTOR,
-    Promo,
+    Promo, PromoCampaign,
 };
 use engine::venues::StackLine;
 use engine::wanted::{
@@ -1858,7 +1859,7 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
 }
 
 #[test]
-fn legacy_snapshot_auto_buy_rules_on_non_tradables_validate_and_stay_inert() {
+fn legacy_snapshot_auto_buy_rules_on_non_tradables_are_pruned_on_hydration() {
     let (mut world, alice) = setup("Alice");
     world.bots.initialized = true;
     world.bots.bots.clear();
@@ -1903,13 +1904,508 @@ fn legacy_snapshot_auto_buy_rules_on_non_tradables_validate_and_stay_inert() {
     decoded
         .validate_against_catalog(&catalog)
         .expect("legacy non-tradable auto-buy rules must validate without failing load");
-    assert_eq!(decoded.auto_buy_rules(&alice).expect("rules").len(), 2);
-    // They are inert: a tick does not fill or panic on the non-tradable rules.
-    decoded.world_time_ms = T0;
-    decoded.advance_ticks(2);
-    for rule in decoded.auto_buy_rules(&alice).expect("rules") {
-        assert_eq!(rule.rule.triggers.len(), 0);
+    assert!(
+        decoded.auto_buy_rules(&alice).expect("rules").is_empty(),
+        "legacy non-tradable auto-buy rules are pruned on hydration"
+    );
+    // Idempotent second hydration pass keeps the world clean.
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("second hydration");
+    assert_eq!(decoded.auto_buy_rules(&alice).expect("rules").len(), 0);
+    assert!(!decoded.auto_buy.has_rules());
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idempotent() {
+    let (mut world, alice) = setup("Alice");
+    let bob = world
+        .create_profile("Bob", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    fund_profile(&mut world, &alice, 50_000_000, 50_000_000);
+    unlock(&mut world, &alice, ContactId::CipherNowak, 1);
+    unlock(&mut world, &alice, ContactId::IrisChen, 3);
+    world
+        .mint_stack(&alice, STICKER, 100, 1_000, "test", None, None)
+        .expect("stack");
+
+    // Open buy order (cash escrow) moved onto a non-tradable SKU.
+    let buy = world
+        .place_order(
+            &alice,
+            &OrderRequest {
+                kind: "limit".into(),
+                side: "buy".into(),
+                sku: STICKER.into(),
+                price_cents: Some(1),
+                qty: 1,
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("buy order");
+    let buy_id = buy.order.id.clone();
+    world.market.orders.get_mut(&buy_id).expect("order").sku = KEY.into();
+
+    // Open sell order (stack escrow) on a non-tradable SKU.
+    let sell = world
+        .place_order(
+            &alice,
+            &OrderRequest {
+                kind: "limit".into(),
+                side: "sell".into(),
+                sku: STICKER.into(),
+                price_cents: Some(10_000_000),
+                qty: 2,
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("sell order");
+    let sell_id = sell.order.id.clone();
+    {
+        let order = world.market.orders.get_mut(&sell_id).expect("order");
+        order.sku = KEY.into();
+        for lot in &mut order.escrow.stack_lots {
+            lot.sku = KEY.into();
+        }
     }
+
+    // Open iceberg (hidden reserve escrow) on a non-tradable SKU.
+    let ice = world
+        .place_order(
+            &alice,
+            &OrderRequest {
+                kind: "iceberg".into(),
+                side: "sell".into(),
+                sku: STICKER.into(),
+                price_cents: Some(20_000_000),
+                qty: 4,
+                tip_qty: Some(1),
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("iceberg");
+    let iceberg_id = ice.iceberg.as_ref().expect("iceberg group").id.clone();
+    let tip_id = ice.order.id.clone();
+    {
+        let group = world
+            .market
+            .icebergs
+            .get_mut(&iceberg_id)
+            .expect("iceberg group");
+        group.sku = KEY.into();
+        for lot in &mut group.hidden_escrow.stack_lots {
+            lot.sku = KEY.into();
+        }
+        let order = world.market.orders.get_mut(&tip_id).expect("tip order");
+        order.sku = KEY.into();
+        for lot in &mut order.escrow.stack_lots {
+            lot.sku = KEY.into();
+        }
+    }
+
+    // Ladder buy with cash escrow moved onto a non-tradable SKU.
+    let ladder = world
+        .create_ladder(
+            &alice,
+            &LadderRequest {
+                side: "buy".into(),
+                sku: STICKER.into(),
+                total_qty: 2,
+                start_price_cents: Some(1),
+                end_price_cents: Some(2),
+                steps: 2,
+                distribution: "equal".into(),
+                ..LadderRequest::default()
+            },
+            T0,
+        )
+        .expect("ladder");
+    let ladder_id = ladder.ladder.id.clone();
+    {
+        let stored = world.market.ladders.get_mut(&ladder_id).expect("ladder");
+        stored.sku = KEY.into();
+        let child_ids = stored.child_order_ids.clone();
+        for id in child_ids {
+            world.market.orders.get_mut(&id).expect("child").sku = KEY.into();
+        }
+    }
+
+    // Auto-buy rules targeting non-tradables.
+    let buy_rule = |sku: Option<&str>, base: Option<&str>| AutoBuyRuleRequest {
+        label: "Legacy rule".into(),
+        enabled: true,
+        sku: sku.map(str::to_string),
+        base_id: base.map(str::to_string),
+        max_unit_price_cents: 100,
+        budget_cents: 10_000,
+        total_qty: 1,
+        max_qty_per_fill: 1,
+        ..AutoBuyRuleRequest::default()
+    };
+    let r1 = world
+        .create_auto_buy_rule(&alice, &buy_rule(Some(STICKER), None))
+        .expect("rule1");
+    let r2 = world
+        .create_auto_buy_rule(&alice, &buy_rule(Some(STICKER), None))
+        .expect("rule2");
+    {
+        let rules = world.auto_buy.profiles.get_mut(&alice).expect("rules map");
+        rules.get_mut(&r1.rule.id).expect("r1").sku = Some(KEY.into());
+        let rule2 = rules.get_mut(&r2.rule.id).expect("r2");
+        rule2.sku = None;
+        rule2.base_id = Some(KEY_BASE.into());
+    }
+
+    // Legacy promos, overhang, and campaigns.
+    world.vault.promos.push(legacy_promo(KEY, T0));
+    let mut keep_promo = legacy_promo(STICKER, T0);
+    keep_promo.id = "promo_keep_sticker".into();
+    world.vault.promos.push(keep_promo);
+    world.vault.promo_campaigns.push(PromoCampaign {
+        id: "camp_legacy_mixed".into(),
+        featured_skus: vec![KEY.into(), STICKER.into()],
+        ..PromoCampaign::default()
+    });
+    world.vault.promo_campaigns.push(PromoCampaign {
+        id: "camp_legacy_drop".into(),
+        featured_skus: vec![KEY.into()],
+        ..PromoCampaign::default()
+    });
+
+    // Pending Exchange offer with a non-tradable give stack.
+    let offer = world
+        .create_exchange_offer(
+            &alice,
+            &ExchangeOfferRequest {
+                partner_id: format!("{}{}", engine::venues::PROFILE_PREFIX, bob),
+                give_stacks: vec![StackLine {
+                    sku: STICKER.into(),
+                    qty: 1,
+                }],
+                partner_topup_cents: 1_000,
+                ..ExchangeOfferRequest::default()
+            },
+            T0,
+        )
+        .expect("exchange offer");
+    assert_eq!(
+        world.exchange.offers[&offer.id].status,
+        OfferStatus::Pending
+    );
+    world
+        .exchange
+        .offers
+        .get_mut(&offer.id)
+        .expect("offer")
+        .profile_gives_stacks[0]
+        .sku = KEY.into();
+
+    // Quiet indication + open Quiet deal with escrowed cash.
+    let _ = world.quiet_indications(&alice).expect("quiet books");
+    let (catalog, _content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("quiet counterparty")
+        .clone();
+    world.quiet.indications.insert(
+        "qind_legacy_key".into(),
+        QuietIndication {
+            id: "qind_legacy_key".into(),
+            counterparty_id: cp.id.clone(),
+            label: cp.label.clone(),
+            side: QuietIndicationSide::Bid,
+            sku: KEY.into(),
+            stackable: true,
+            qty_total: 2,
+            qty_remaining: 2,
+            pct_bps: 10_000,
+            created_at_ms: T0,
+            expires_at_ms: T0 + DAY,
+        },
+    );
+    let incoming = world
+        .create_incoming_quiet_offer(
+            &alice,
+            &QuietDealRequest {
+                counterparty_id: Some(cp.id.clone()),
+                give_stacks: vec![StackLine {
+                    sku: STICKER.into(),
+                    qty: 1,
+                }],
+                counterparty_topup_cents: 1_000,
+                ..QuietDealRequest::default()
+            },
+            T0,
+        )
+        .expect("quiet deal");
+    let quiet_cash = 500i64;
+    world
+        .lock_profile_vault_escrow(
+            &alice,
+            quiet_cash,
+            engine::ledger::LedgerKind::QuietSettlement,
+            Some(incoming.id.clone()),
+            "legacy quiet escrow",
+            T0,
+        )
+        .expect("lock quiet escrow");
+    {
+        let stored = world.quiet.deals.get_mut(&incoming.id).expect("deal");
+        stored.escrow = Some(QuietDealEscrow {
+            instance_ids: Vec::new(),
+            stack_lots: Vec::new(),
+            locked_cash_cents: quiet_cash,
+        });
+        stored.give_stacks[0].sku = KEY.into();
+    }
+
+    // Open Wanted ad targeting a non-tradable (escrowed Vault Balance).
+    let wanted = world
+        .create_wanted_ad(
+            &alice,
+            &WantedAdRequest {
+                criteria: WantedCriteria {
+                    sku: Some(STICKER.into()),
+                    ..WantedCriteria::default()
+                },
+                quantity: 2,
+                price_per_unit_cents: 100,
+                partial_fill: false,
+                duration_ms: Some(DAY),
+                title: "Legacy wanted".into(),
+            },
+            T0,
+        )
+        .expect("wanted ad");
+    world
+        .wanted
+        .ads
+        .get_mut(&wanted.id)
+        .expect("ad")
+        .criteria
+        .sku = Some(KEY.into());
+
+    // Live bundle lot escrowing one unit whose recorded SKU becomes a key.
+    let bundle = world
+        .create_bundle_lot(
+            &alice,
+            &CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: STICKER.into(),
+                    qty: 1,
+                }],
+                price_cents: 10_000,
+                duration_days: 7,
+                title: "Legacy bundle".into(),
+                ..CreateBundleRequest::default()
+            },
+            T0,
+        )
+        .expect("bundle lot");
+    world.lots.lots.get_mut(&bundle.id).expect("lot").items[0].sku = KEY.into();
+
+    let revision_before = world.revision;
+    let (market_before, market_escrow_before, vault_before, vault_escrow_before) = {
+        let profile = world.profile(&alice).expect("profile");
+        (
+            profile.balances.market_cents,
+            profile.escrow.market_cents,
+            profile.balances.vault_cents,
+            profile.escrow.vault_cents,
+        )
+    };
+    assert!(market_escrow_before > 0, "legacy cash escrow seeded");
+    assert!(vault_escrow_before >= quiet_cash + 200);
+
+    let stats = world.sanitize_non_tradable_state();
+    assert_eq!(
+        world.revision, revision_before,
+        "cleanup is revision-neutral"
+    );
+    assert_eq!(stats.cancelled_icebergs, 1);
+    assert_eq!(stats.cancelled_ladders, 1);
+    assert_eq!(stats.cancelled_orders, 2);
+    assert_eq!(stats.removed_auto_buy_rules, 2);
+    assert!(stats.removed_promos >= 1);
+    assert_eq!(stats.pruned_campaign_skus, 2);
+    assert_eq!(stats.dropped_campaigns, 1);
+    assert_eq!(stats.cancelled_exchange_offers, 1);
+    assert_eq!(stats.removed_quiet_indications, 1);
+    assert_eq!(stats.cancelled_quiet_deals, 1);
+    assert_eq!(stats.cancelled_wanted_ads, 1);
+    assert_eq!(stats.cancelled_lots, 1);
+
+    // Escrow refunds and item returns.
+    let profile = world.profile(&alice).expect("profile");
+    assert_eq!(profile.escrow.market_cents, 0);
+    assert_eq!(profile.escrow.vault_cents, 0);
+    assert_eq!(
+        profile.balances.market_cents,
+        market_before + market_escrow_before
+    );
+    assert_eq!(
+        profile.balances.vault_cents,
+        vault_before + vault_escrow_before
+    );
+    let key_units: u64 = world
+        .owned_stacks(&alice)
+        .into_iter()
+        .filter(|stack| stack.sku == KEY)
+        .map(|stack| stack.qty)
+        .sum();
+    assert_eq!(key_units, 2 + 4 + 1, "returned sell/iceberg/lot units");
+
+    // State cleaned and history preserved.
+    assert_eq!(
+        world.market.orders[&buy_id].status,
+        engine::market::OrderStatus::Cancelled
+    );
+    assert_eq!(
+        world.market.orders[&sell_id].status,
+        engine::market::OrderStatus::Cancelled
+    );
+    assert_eq!(
+        world.market.icebergs[&iceberg_id].status,
+        engine::market::IcebergStatus::Cancelled
+    );
+    assert!(world.market.ladders[&ladder_id].cancelled);
+    assert_eq!(world.auto_buy_rules(&alice).expect("rules").len(), 0);
+    assert!(!world.vault.promos.iter().any(|promo| promo.sku == KEY));
+    assert!(
+        world
+            .vault
+            .promos
+            .iter()
+            .any(|promo| promo.id == "promo_keep_sticker")
+    );
+    let mixed = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| campaign.id == "camp_legacy_mixed")
+        .expect("mixed campaign kept");
+    assert_eq!(mixed.featured_skus, vec![STICKER.to_string()]);
+    assert!(
+        !world
+            .vault
+            .promo_campaigns
+            .iter()
+            .any(|campaign| campaign.id == "camp_legacy_drop")
+    );
+    assert_eq!(
+        world.exchange.offers[&offer.id].status,
+        OfferStatus::Cancelled
+    );
+    assert!(!world.quiet.indications.contains_key("qind_legacy_key"));
+    let deal = &world.quiet.deals[&incoming.id];
+    assert_eq!(deal.status, QuietDealStatus::Cancelled);
+    assert!(deal.escrow.is_none());
+    assert_eq!(world.wanted.ads[&wanted.id].status, WantedStatus::Cancelled);
+    assert_eq!(world.wanted.ads[&wanted.id].escrow_remaining_cents, 0);
+    assert_eq!(world.lots.lots[&bundle.id].status, LotStatus::Cancelled);
+
+    // Read models hide the now-targeted Wanted ad and profile items remain.
+    assert!(matches!(
+        world.wanted_ad(Some(&alice), &wanted.id),
+        Err(WorldError::WantedAdNotFound)
+    ));
+    assert!(world.profile(&alice).is_some());
+    assert!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == alice && stack.sku == KEY)
+    );
+
+    // Idempotent second pass mutates nothing.
+    let snapshot_once = world.to_snapshot_value().expect("snapshot");
+    let second = world.sanitize_non_tradable_state();
+    assert_eq!(second, engine::world::NonTradableCleanup::default());
+    assert_eq!(
+        world.to_snapshot_value().expect("snapshot"),
+        snapshot_once,
+        "second cleanup pass is a no-op"
+    );
+    world
+        .validate_against_catalog(&catalog)
+        .expect("cleaned world validates");
+}
+
+#[test]
+fn hydration_cleans_legacy_non_tradable_state_roundtrip_and_validation() {
+    let (mut world, alice) = setup("Alice");
+    fund_profile(&mut world, &alice, 50_000_000, 5_000_000);
+    world
+        .mint_stack(&alice, STICKER, 10, 100, "test", None, None)
+        .expect("stack");
+    let buy = world
+        .place_order(
+            &alice,
+            &OrderRequest {
+                kind: "limit".into(),
+                side: "buy".into(),
+                sku: STICKER.into(),
+                price_cents: Some(1),
+                qty: 2,
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("buy order");
+    let order_id = buy.order.id.clone();
+    world.vault.promos.push(legacy_promo(KEY, T0));
+    let mut snapshot = world.to_snapshot_value().expect("snapshot");
+    snapshot["market"]["orders"][&order_id]["sku"] = serde_json::json!(KEY);
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut decoded = World::from_snapshot_value(snapshot).expect("decode legacy snapshot");
+    let revision_before = decoded.revision;
+    let balance_before = decoded
+        .profile(&alice)
+        .expect("profile")
+        .balances
+        .market_cents;
+    let escrow_before = decoded
+        .profile(&alice)
+        .expect("profile")
+        .escrow
+        .market_cents;
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate legacy snapshot");
+    assert_eq!(decoded.revision, revision_before);
+    assert_eq!(
+        decoded.market.orders[&order_id].status,
+        engine::market::OrderStatus::Cancelled
+    );
+    assert!(!decoded.vault.promos.iter().any(|promo| promo.sku == KEY));
+    let profile = decoded.profile(&alice).expect("profile");
+    assert_eq!(profile.escrow.market_cents, 0);
+    assert_eq!(
+        profile.balances.market_cents,
+        balance_before + escrow_before
+    );
+    decoded
+        .validate_against_catalog(&catalog)
+        .expect("hydrated world validates");
+    let once = decoded.to_snapshot_value().expect("snapshot");
+    let roundtripped = World::from_snapshot_value(once.clone()).expect("roundtrip decode");
+    roundtripped
+        .validate_invariants()
+        .expect("roundtrip validates");
+    let mut hydrated_again = decoded.clone();
+    hydrated_again
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("second hydration idempotent");
+    assert_eq!(hydrated_again, decoded);
 }
 
 #[test]

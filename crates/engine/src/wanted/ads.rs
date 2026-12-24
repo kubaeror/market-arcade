@@ -408,6 +408,9 @@ impl crate::world::World {
             .ads
             .get(ad_id)
             .ok_or(WorldError::WantedAdNotFound)?;
+        if self.wanted_ad_targets_non_tradable(ad) {
+            return Err(WorldError::WantedAdNotFound);
+        }
         Ok(self.wanted_matches_for_profile(profile_id, ad))
     }
 }

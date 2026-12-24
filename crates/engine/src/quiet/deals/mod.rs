@@ -78,6 +78,9 @@ impl crate::world::World {
         if deal.profile_id != profile_id {
             return Err(WorldError::QuietDealNotFound);
         }
+        if deal.status.is_open() && self.quiet_deal_has_non_tradable(&deal) {
+            return Err(WorldError::QuietDealNotFound);
+        }
         Ok(deal)
     }
 
@@ -347,6 +350,7 @@ impl crate::world::World {
             .deals
             .values()
             .filter(|deal| deal.profile_id == profile_id)
+            .filter(|deal| !(deal.status.is_open() && self.quiet_deal_has_non_tradable(deal)))
             .filter(|deal| {
                 filter
                     .status

@@ -16,6 +16,9 @@ impl crate::world::World {
             .ads
             .get(ad_id)
             .ok_or(WorldError::WantedAdNotFound)?;
+        if self.wanted_ad_targets_non_tradable(ad) {
+            return Err(WorldError::WantedAdNotFound);
+        }
         let match_units = viewer.map_or(0, |profile_id| {
             self.wanted_matches_for_profile(profile_id, ad)
                 .into_iter()
@@ -54,6 +57,9 @@ impl crate::world::World {
         }
         let mut views = Vec::new();
         for ad in self.wanted.ads.values() {
+            if self.wanted_ad_targets_non_tradable(ad) {
+                continue;
+            }
             if let Some(status) = &filter.status
                 && status != "all"
                 && ad.status.as_str() != status

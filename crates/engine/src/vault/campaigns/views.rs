@@ -411,7 +411,7 @@ impl World {
                 .vault
                 .promos
                 .iter()
-                .filter(|promo| promo.is_active(now_ms))
+                .filter(|promo| promo.is_active(now_ms) && self.is_sku_promo_eligible(&promo.sku))
                 .count(),
             active_boom_kinds: self.active_boom_kinds_at(now_ms),
             headline,

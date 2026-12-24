@@ -30,6 +30,7 @@ use crate::tape::TapeState;
 use crate::venues::VenueAccountsState;
 use crate::wanted::WantedState;
 
+mod cleanup;
 mod codes;
 mod daily;
 mod hydration;
@@ -42,6 +43,7 @@ mod session;
 pub mod snapshot;
 mod tradability;
 
+pub use cleanup::NonTradableCleanup;
 pub use init::*;
 pub use public_profile::{PublicPrintView, PublicProfileView, PublicTitleView};
 pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};

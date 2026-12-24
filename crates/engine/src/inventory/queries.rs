@@ -11,6 +11,7 @@ use crate::vault::pricing;
 
 /// One unique instance with cost basis, FVM value and P&L.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InventoryInstanceView {
     /// Instance id.
     pub id: String,
@@ -65,10 +66,20 @@ pub struct InventoryInstanceView {
     /// Promo-purchase marker (capped Vault buyback for life).
     #[serde(default)]
     pub promo_purchase: bool,
+    /// Whether the SKU is tradable at player venues (false for keys and the
+    /// five hidden collectible medal/trophy kinds; legacy owned items remain
+    /// owned).
+    #[serde(default)]
+    pub tradable: bool,
+    /// Whether this entry can be sold to VAULT730 buyback (false for
+    /// non-tradables such as keys).
+    #[serde(default)]
+    pub sellable_to_vault: bool,
 }
 
 /// One stack with average cost, FVM value and P&L.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InventoryStackView {
     /// Stack id.
     pub id: String,
@@ -117,6 +128,15 @@ pub struct InventoryStackView {
     /// Promo-purchase marker (capped Vault buyback for life).
     #[serde(default)]
     pub promo_purchase: bool,
+    /// Whether the SKU is tradable at player venues (false for keys and the
+    /// five hidden collectible medal/trophy kinds; legacy owned items remain
+    /// owned).
+    #[serde(default)]
+    pub tradable: bool,
+    /// Whether this stack can be sold to VAULT730 buyback (false for
+    /// non-tradables such as keys).
+    #[serde(default)]
+    pub sellable_to_vault: bool,
 }
 
 /// Locker summary with item counters and FVM.
@@ -215,6 +235,8 @@ impl crate::world::World {
                 provenance: instance.provenance.clone(),
                 tags: meta.tags.clone(),
                 promo_purchase: instance.promo_purchase,
+                tradable: self.is_sku_tradable(&instance.sku),
+                sellable_to_vault: self.is_sku_tradable(&instance.sku),
             });
         }
         let mut stacks = Vec::new();
@@ -281,6 +303,8 @@ impl crate::world::World {
                     .and_then(|base| base.kind.clone()),
                 is_container: container.is_some(),
                 promo_purchase: stack.promo_purchase,
+                tradable: self.is_sku_tradable(&stack.sku),
+                sellable_to_vault: self.is_sku_tradable(&stack.sku),
             });
         }
         let instances_value: i64 = instances

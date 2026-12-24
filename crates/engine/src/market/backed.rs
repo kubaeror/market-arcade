@@ -534,17 +534,24 @@ impl World {
         // active only orders tracked in quote_order_ids are retained (any
         // untracked stray is cancelled deterministically).
         let mut dedup = BTreeSet::new();
+        let active_set: BTreeSet<&str> = self
+            .market_maker
+            .active_skus
+            .iter()
+            .map(String::as_str)
+            .collect();
         let mut ids: Vec<String> = self
             .market_maker
             .quote_order_ids
             .iter()
             .filter(|id| {
                 dedup.insert((*id).clone())
-                    && self
-                        .market
-                        .orders
-                        .get(*id)
-                        .is_some_and(|order| order.owner_id == actor && order.status.is_open())
+                    && self.market.orders.get(*id).is_some_and(|order| {
+                        order.owner_id == actor
+                            && order.status.is_open()
+                            && self.is_sku_tradable(&order.sku)
+                            && active_set.contains(order.sku.as_str())
+                    })
             })
             .cloned()
             .collect();
