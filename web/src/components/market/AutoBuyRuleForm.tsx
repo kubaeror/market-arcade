@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Search } from 'lucide-react'
 
 import { marketApi } from '../../api/endpoints'
@@ -16,6 +16,7 @@ import {
 } from '../../lib/autoBuy'
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { filterTradableItems } from '../../lib/tradability'
 import { StickerSkuPicker } from '../ui/StickerSkuPicker'
 import { Button } from '../ui/Button'
 import { SearchInput } from '../ui/SearchInput'
@@ -98,7 +99,10 @@ export function AutoBuyRuleForm({
   })
   const lookup = useSkuLookup(form.sku ? [form.sku] : [], undefined, Boolean(form.sku))
   const lookupItem = form.sku ? lookup.get(form.sku) : undefined
-  const results = itemsQuery.data?.items ?? []
+  const results = useMemo(
+    () => filterTradableItems(itemsQuery.data?.items ?? []),
+    [itemsQuery.data?.items],
+  )
   const targetLabel =
     form.targetLabel ||
     (lookupItem ? itemDisplayName({ name: lookupItem.name, base_name: lookupItem.base_name, sku: lookupItem.sku }) : '') ||

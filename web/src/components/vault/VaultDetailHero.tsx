@@ -24,6 +24,11 @@ import { editionLabel } from '../../lib/catalogFacets'
 import { wearText } from '../../lib/enumLabels'
 import { intakeMeta } from '../../lib/vault'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemTradable,
+} from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Countdown } from '../ui/Countdown'
@@ -78,6 +83,8 @@ export function VaultDetailHero({
 }) {
   const soldOut = orderable <= 0
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
+  const tradable = isItemTradable(detail)
+  const activePromo = tradable ? promo : null
   const limited = !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
   return (
     <section
@@ -100,12 +107,12 @@ export function VaultDetailHero({
             glowColor={detail.rarity_color}
             eager
           />
-          {promo && (
+          {activePromo && (
             <span className="num absolute top-3 left-3 inline-flex items-center gap-1 rounded-md bg-lavender px-2 py-1 text-xs font-extrabold text-[#14121b] shadow-sm">
-              PROMO {formatDiscountBps(promo.discount_bps)}
+              PROMO {formatDiscountBps(activePromo.discount_bps)}
             </span>
           )}
-          {!promo && discount > 0 && (
+          {!activePromo && discount > 0 && (
             <span className="num absolute top-3 left-3 rounded-md bg-mint px-2 py-1 text-xs font-extrabold text-[#06170e] shadow-sm">
               {formatDiscountBps(discount)} vs Steam
             </span>
@@ -128,6 +135,11 @@ export function VaultDetailHero({
             {detail.collection_name && <Badge tone="outline">{detail.collection_name}</Badge>}
             <IntakeStateBadge state={detail.intake_state} scope="SKU" />
             <IntakeStateBadge state={detail.category_state} scope="Category" />
+            {!tradable && (
+              <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+                {NOT_TRADABLE_LABEL}
+              </Badge>
+            )}
             <Badge
               tone={
                 detail.demand_label === 'heating'
@@ -239,7 +251,14 @@ export function VaultDetailHero({
             )}
             <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Buyback quote</p>
-              {detail.buyback_available && detail.buyback_cents != null ? (
+              {!tradable ? (
+                <p
+                  className="mt-0.5 text-sm font-semibold text-text2"
+                  title={NON_TRADABLE_REASON}
+                >
+                  Not tradable
+                </p>
+              ) : detail.buyback_available && detail.buyback_cents != null ? (
                 <p className="num mt-0.5 text-sm font-semibold text-mint">
                   {formatUsd(detail.buyback_cents)}
                 </p>
@@ -263,15 +282,15 @@ export function VaultDetailHero({
             <p className="mt-3 max-w-3xl text-xs leading-relaxed text-text2">{detail.description}</p>
           )}
 
-          {promo && (
+          {activePromo && (
             <div className="mt-3 max-w-xl rounded-card border border-purple/35 bg-purple/10 px-3 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-lavender">
                   <Timer className="size-3.5" aria-hidden /> Flash deal · limit{' '}
-                  {formatQty(promo.qty_sold)} / {formatQty(promo.qty_limit)} sold
+                  {formatQty(activePromo.qty_sold)} / {formatQty(activePromo.qty_limit)} sold
                 </span>
                 <Countdown
-                  targetMs={promo.end_at_ms}
+                  targetMs={activePromo.end_at_ms}
                   nowMs={worldTimeMs}
                   prefix="Ends in"
                   className="text-lavender-dim"
@@ -284,7 +303,7 @@ export function VaultDetailHero({
                 />
               </div>
               <p className="num mt-1 text-[10px] text-text3">
-                {formatQty(promo.remaining_qty)} of {formatQty(promo.qty_limit)} promo units left ·
+                {formatQty(activePromo.remaining_qty)} of {formatQty(activePromo.qty_limit)} promo units left ·
                 promo purchases keep a capped Vault buyback guard
               </p>
             </div>
@@ -349,12 +368,20 @@ export function VaultDetailHero({
                   <Button variant="primary" size="md" disabled={soldOut} onClick={onBuyStackNow}>
                     {soldOut ? 'Sold out' : `Buy now · ${formatUsd(detail.sale_cents * effectiveQty)}`}
                   </Button>
-                  <Link
-                    to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
-                    className="inline-flex h-10 items-center rounded-control border border-line bg-raised px-3 text-xs font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
-                  >
-                    Trade
-                  </Link>
+                  {tradable ? (
+                    <Link
+                      to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
+                      className="inline-flex h-10 items-center rounded-control border border-line bg-raised px-3 text-xs font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
+                    >
+                      Trade
+                    </Link>
+                  ) : (
+                    <span title={NON_TRADABLE_REASON}>
+                      <Button variant="secondary" size="md" disabled>
+                        Trade unavailable
+                      </Button>
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -367,13 +394,27 @@ export function VaultDetailHero({
                 unique instance{detail.instances.length === 1 ? '' : 's'} in retail stock —
                 choose float, pattern and stickers in the list below.
               </span>
-              <Link
-                to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
-                className="inline-flex h-9 shrink-0 items-center rounded-control border border-line bg-raised px-3 text-xs font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
-              >
-                Trade
-              </Link>
+              {tradable ? (
+                <Link
+                  to={`/trade?search=${encodeURIComponent(detail.base_name)}`}
+                  className="inline-flex h-9 shrink-0 items-center rounded-control border border-line bg-raised px-3 text-xs font-semibold text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
+                >
+                  Trade
+                </Link>
+              ) : (
+                <span title={NON_TRADABLE_REASON}>
+                  <Button variant="secondary" size="sm" disabled>
+                    Trade unavailable
+                  </Button>
+                </span>
+              )}
             </div>
+          )}
+          {!tradable && (
+            <p role="note" className="mt-2 flex items-start gap-1.5 text-[11px] text-text2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
+              {NON_TRADABLE_REASON} Vault retail purchase remains available at normal price.
+            </p>
           )}
 
           {ownedUnits > 0 && (
@@ -408,7 +449,7 @@ export function VaultDetailHero({
                   <span className="text-[11px] text-warn">{sellDisabledReason}</span>
                 )}
               </div>
-              {blocked && (
+              {blocked && tradable && (
                 <div className="flex flex-wrap items-center gap-2 rounded-card border border-loss/25 bg-loss/[0.04] p-2.5 text-[11px] text-text2">
                   <AlertTriangle className="size-3.5 shrink-0 text-loss" aria-hidden />
                   <span>Intake FULL — sell elsewhere or get notified when Vault buys again:</span>

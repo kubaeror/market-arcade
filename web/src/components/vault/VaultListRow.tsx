@@ -4,6 +4,11 @@ import { ShoppingCart } from 'lucide-react'
 import { useVaultCart } from '../../context/vaultCart'
 import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemTradable,
+} from '../../lib/tradability'
 import { intakeMeta } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -29,6 +34,8 @@ export function VaultListRow({
   const toast = useToast()
   const detailPath = `/vault/${encodeURIComponent(item.sku)}`
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+  const tradable = isItemTradable(item)
+  const promo = tradable ? item.promo : null
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const discount = item.discount_vs_reference_bps
@@ -45,7 +52,7 @@ export function VaultListRow({
       variantLine: variantLineFor(item),
       unitPriceCents: item.sale_cents,
       stockLimit: orderable,
-      promoId: item.promo?.id ?? null,
+      promoId: promo?.id ?? null,
     })
     toast.success(`${displayName} added to your VAULT730 cart.`, 'Added to cart')
   }
@@ -70,9 +77,9 @@ export function VaultListRow({
           glowColor={item.rarity_color}
         />
         <RarityBar color={item.rarity_color} className="absolute bottom-0" />
-        {item.promo && (
+        {promo && (
           <span className="num absolute top-1.5 left-1.5 rounded-md bg-lavender px-1.5 py-0.5 text-[10px] font-extrabold text-[#14121b]">
-            {formatDiscountBps(item.promo.discount_bps)}
+            {formatDiscountBps(promo.discount_bps)}
           </span>
         )}
       </Link>
@@ -87,6 +94,11 @@ export function VaultListRow({
           </Link>
           <RarityPill label={item.rarity_name} color={item.rarity_color} />
           <Badge tone="neutral">{item.category_name}</Badge>
+          {!tradable && (
+            <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+              {NOT_TRADABLE_LABEL}
+            </Badge>
+          )}
           {item.provenance_eligible && <Badge tone="lavender">Pedigree</Badge>}
         </div>
         <p className="mt-0.5 text-xs text-text3">
@@ -96,7 +108,7 @@ export function VaultListRow({
           <span className="num">
             Steam <span className="text-text2">{formatUsd(item.reference_price_cents)}</span>
           </span>
-          <span className="num">
+          <span className="num" title={!tradable ? NON_TRADABLE_REASON : undefined}>
             Buyback{' '}
             {item.buyback_available && item.buyback_cents != null ? (
               <span className="text-mint">{formatUsd(item.buyback_cents)}</span>
@@ -107,9 +119,9 @@ export function VaultListRow({
           <span className="num">
             FVM <span className="text-text2">{formatUsd(item.fvm_cents)}</span>
           </span>
-          {item.promo && (
+          {promo && (
             <Countdown
-              targetMs={item.promo.end_at_ms}
+              targetMs={promo.end_at_ms}
               nowMs={worldTimeMs}
               prefix="promo ends"
               className="text-lavender"

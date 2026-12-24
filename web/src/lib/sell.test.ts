@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest'
 
-import { sellToVaultCtaLabel } from './sell'
+import type { InventoryItem } from '../api/types'
+import { sellCandidateFromInventory, sellToVaultCtaLabel } from './sell'
+
+describe('sellCandidateFromInventory', () => {
+  it('marks explicit tradable:false candidates non-tradable and defaults missing flags to tradable', () => {
+    const base = {
+      kind: 'stack',
+      id: 'stk_1',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      image: 'key.png',
+      rarity_color: '#b0c3d9',
+      qty: 2,
+      unit_value_cents: 250,
+      edition: null,
+      wear_name: null,
+      float_micro: null,
+      locked: false,
+      status: 'available',
+    } as unknown as InventoryItem
+    expect(sellCandidateFromInventory(base).tradable).toBe(true)
+    expect(sellCandidateFromInventory({ ...base, tradable: false }).tradable).toBe(false)
+  })
+})
 
 describe('sellToVaultCtaLabel', () => {
   it('never flashes a zero-item or zero-dollar CTA while quoting', () => {

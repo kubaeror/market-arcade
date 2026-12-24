@@ -24,6 +24,7 @@ import {
   normalizeSelectableInventory,
   type ItemSelection,
 } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -76,6 +77,10 @@ export function TradeBuilder({
   const partners = useMemo(() => partnersQuery.data?.items ?? [], [partnersQuery.data?.items])
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const contactsById = useMemo(
@@ -302,6 +307,7 @@ export function TradeBuilder({
             onChange={setGive}
             emptyTitle="No tradable inventory"
             emptyDescription="Locked, listed or escrowed items cannot be offered."
+            excludedNonTradableCount={hiddenNonTradableCount}
           />
         </div>
       </Panel>

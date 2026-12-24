@@ -6,6 +6,8 @@
  * directly.
  */
 
+import { NON_TRADABLE_ERROR_MESSAGE } from '../lib/tradability'
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
@@ -36,6 +38,9 @@ export function isApiError(error: unknown): error is ApiError {
 /** User-facing message with a graceful fallback for non-API failures. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'item_not_tradable') {
+      return NON_TRADABLE_ERROR_MESSAGE
+    }
     return error.message
   }
   if (error instanceof Error && error.message) {
@@ -50,6 +55,9 @@ export function errorMessage(error: unknown): string {
  */
 export function formatApiError(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'item_not_tradable') {
+      return NON_TRADABLE_ERROR_MESSAGE
+    }
     return error.message?.trim() || 'Something went wrong. Please try again.'
   }
   if (error && typeof error === 'object' && 'message' in error) {

@@ -2,6 +2,11 @@ import type { SellCandidate } from '../../lib/sell'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemTradable,
+} from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -83,13 +88,15 @@ export function SellCandidateList({
                   const displayName = itemDisplayName({ name: candidate.name, sku: candidate.sku })
                   const qty = selection[candidate.key] ?? 0
                   const selected = qty > 0
+                  const tradable = isItemTradable(candidate)
+                  const rowDisabled = candidate.locked || !tradable || submitting
                   const intakeStatus = intakeBySku.get(candidate.sku)
                   return (
                     <div
                       key={candidate.key}
                       className={cn(
                         'rounded-card border p-2 transition-colors',
-                        candidate.locked
+                        candidate.locked || !tradable
                           ? 'border-line/70 bg-bg/30 opacity-65'
                           : selected
                             ? 'border-lavender/35 bg-lavender/[0.04]'
@@ -100,9 +107,10 @@ export function SellCandidateList({
                         <input
                           type="checkbox"
                           checked={selected}
-                          disabled={candidate.locked || submitting}
+                          disabled={rowDisabled}
                           onChange={() => toggleCandidate(candidate)}
-                          aria-label={`Select ${displayName}`}
+                          aria-label={`Select ${displayName}${tradable ? '' : ' (not tradable)'}`}
+                          title={!tradable ? NON_TRADABLE_REASON : undefined}
                           className="mt-1 size-4 shrink-0 accent-purple disabled:opacity-40"
                         />
                         <span
@@ -132,6 +140,11 @@ export function SellCandidateList({
                                 <IntakeStateBadge state={intakeStatus.intake_state} scope="SKU" />
                               </span>
                             )}
+                            {!tradable && (
+                              <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+                                {NOT_TRADABLE_LABEL}
+                              </Badge>
+                            )}
                             {candidate.locked && (
                               <Badge tone="warn">
                                 {candidate.status === 'listed' ? 'Listed' : 'Locked'}
@@ -151,7 +164,7 @@ export function SellCandidateList({
                                 max={candidate.available}
                                 onChange={(value) => setStackQty(candidate, value)}
                                 label={`Sell quantity for ${displayName}`}
-                                disabled={submitting}
+                                disabled={submitting || !tradable}
                                 showSlider={candidate.available > 5}
                                 presets={[1, 5, 10].filter(
                                   (preset) =>

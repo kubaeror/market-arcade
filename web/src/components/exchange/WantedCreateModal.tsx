@@ -11,6 +11,7 @@ import { EDITION_OPTIONS, WEAR_OPTIONS } from '../../lib/catalogFacets'
 import { PATTERN_TIER_OPTIONS } from '../../lib/enumLabels'
 import { StickerSkuPicker } from '../ui/StickerSkuPicker'
 import { formatUsd, parseUsdToCents } from '../../lib/format'
+import { filterTradableItems } from '../../lib/tradability'
 import { invalidateVenues } from '../../lib/invalidation'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -80,7 +81,10 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
     { search: debounced, per_page: 16, page: 1, sort: 'top_volume' },
     open && debounced.length >= 2,
   )
-  const results = useMemo(() => searchQuery.data?.items ?? [], [searchQuery.data?.items])
+  const results = useMemo(
+    () => filterTradableItems(searchQuery.data?.items ?? []),
+    [searchQuery.data?.items],
+  )
   const baseOptions = useMemo(() => {
     const map = new Map<string, MarketItemSummary>()
     for (const item of results) {

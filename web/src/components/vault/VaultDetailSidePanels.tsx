@@ -3,6 +3,7 @@ import { Coins, Gauge, ShieldCheck } from 'lucide-react'
 import type { QuotaSummary, VaultCategorySummary, VaultItemDetail } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatPercentBps, formatQty, formatUsd } from '../../lib/format'
+import { NON_TRADABLE_REASON, NOT_TRADABLE_LABEL, isItemTradable } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { IntakeStateBadge, QuotaSummaryLine } from './IntakeParts'
@@ -20,6 +21,7 @@ export function VaultDetailSidePanels({
   worldTimeMs: number
   categoryStatus: VaultCategorySummary | undefined
 }) {
+  const tradable = isItemTradable(detail)
   const quoteRows = [
     {
       label: 'Retail sale',
@@ -33,8 +35,16 @@ export function VaultDetailSidePanels({
     },
     {
       label: 'Buyback quote',
-      value: detail.buyback_cents != null ? formatUsd(detail.buyback_cents) : 'Unavailable',
-      accent: detail.buyback_cents != null ? 'text-mint' : 'text-loss',
+      value: !tradable
+        ? 'Not tradable'
+        : detail.buyback_cents != null
+          ? formatUsd(detail.buyback_cents)
+          : 'Unavailable',
+      accent: !tradable
+        ? 'text-text2'
+        : detail.buyback_cents != null
+          ? 'text-mint'
+          : 'text-loss',
     },
     {
       label: 'Liquidity tier',
@@ -65,6 +75,11 @@ export function VaultDetailSidePanels({
         <div className="flex flex-wrap items-center gap-2">
           <IntakeStateBadge state={detail.intake_state} scope="SKU" />
           <IntakeStateBadge state={detail.category_state} scope="Category" />
+          {!tradable && (
+            <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+              {NOT_TRADABLE_LABEL}
+            </Badge>
+          )}
           {detail.provenance_eligible && (
             <Badge tone="lavender">
               <ShieldCheck className="size-3" aria-hidden /> Pedigree eligible
@@ -154,15 +169,24 @@ export function VaultDetailSidePanels({
         </dl>
 
         <p className="rounded-lg border border-line bg-canvas/40 px-3 py-2 text-[11px] leading-relaxed text-text3">
-          Buyback is capped by a hard guard at{' '}
-          <span className="num text-text2">
-            {formatPercentBps(10_000 - detail.quote.min_buyback_margin_bps, {
-              signed: false,
-              decimals: 0,
-            })}
-          </span>{' '}
-          of the effective sale price (promos included). Items bought during a promo carry a capped
-          buyback until resold on a public venue.
+          {tradable ? (
+            <>
+              Buyback is capped by a hard guard at{' '}
+              <span className="num text-text2">
+                {formatPercentBps(10_000 - detail.quote.min_buyback_margin_bps, {
+                  signed: false,
+                  decimals: 0,
+                })}
+              </span>{' '}
+              of the effective sale price (promos included). Items bought during a promo carry a capped
+              buyback until resold on a public venue.
+            </>
+          ) : (
+            <>
+              {NON_TRADABLE_REASON} Buyback, promos and trading are disabled; Vault retail purchase
+              remains at normal price.
+            </>
+          )}
         </p>
       </Panel>
 

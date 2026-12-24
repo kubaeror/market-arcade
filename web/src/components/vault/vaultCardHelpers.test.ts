@@ -12,6 +12,16 @@ describe('vaultCardHelpers', () => {
     expect(variantLineFor({ stackable: false, wear_name: null, edition: null })).toBe('')
   })
 
+  it('ignores promo remaining qty for non-tradable keys and returns stock units', () => {
+    const key = {
+      stock_units: 5,
+      tradable: false,
+      promo: { remaining_qty: 0 },
+    } as VaultItemSummary
+    expect(maxOrderableQty(key)).toBe(5)
+    expect(maxOrderableQty({ ...key, tradable: undefined, stock_units: 2 })).toBe(0)
+  })
+
   it('bounds orderable quantity by stock and promo remaining qty', () => {
     const item = { stock_units: 12 } as VaultItemSummary
     expect(maxOrderableQty(item)).toBe(12)

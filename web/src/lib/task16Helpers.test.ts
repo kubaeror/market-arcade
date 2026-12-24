@@ -21,6 +21,7 @@ import {
   ltvTone,
   creditErrorGuidance,
   creditGaugeMarkers,
+  collateralRequestFromItems,
   eligibleCollateralItems,
 } from './credit'
 import {
@@ -216,6 +217,12 @@ describe('credit helpers', () => {
     const listed: InventoryItem = { ...base, id: 'inst_4', status: 'listed', escrow_order_id: 'ord_1' }
     const eligible = eligibleCollateralItems([base, pledged, locked, listed], ['inst_2'])
     expect(eligible.map((item) => item.id)).toEqual(['inst_1'])
+    const key = { ...base, id: 'inst_key', sku: 'key-cs20_stack', tradable: false }
+    expect(eligibleCollateralItems([base, key], []).map((item) => item.id)).toEqual(['inst_1'])
+    expect(collateralRequestFromItems([base, key])).toEqual({
+      instance_ids: ['inst_1'],
+      stacks: [],
+    })
   })
 })
 

@@ -18,6 +18,7 @@ import {
   selectionUnitCount,
   type ItemSelection,
 } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { Modal } from '../ui/Modal'
@@ -60,6 +61,10 @@ export function CreateBundleLotModal({
   const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const [step, setStep] = useState(1)
@@ -261,6 +266,7 @@ export function CreateBundleLotModal({
                 emptyDescription="Locked, listed or escrowed items cannot enter a bundle lot."
                 heightClass="max-h-[400px]"
                 disabledReason="Unlock or acquire items first."
+                excludedNonTradableCount={hiddenNonTradableCount}
               />
             </div>
           )}

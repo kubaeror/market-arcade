@@ -1,6 +1,7 @@
 /** Inventory selection helpers shared by Exchange, Wanted, Quiet and Lot House. */
 
 import type { InventoryItem, StackLine } from '../api/types'
+import { isItemTradable } from './tradability'
 
 export interface ItemSelection {
   instances: string[]
@@ -64,7 +65,7 @@ export function normalizeSelectableInventory(items: InventoryItem[]): InventoryI
   const stacks = new Map<string, InventoryItem>()
   const result: InventoryItem[] = []
   for (const item of items) {
-    if (!isInventoryAvailable(item)) {
+    if (!isInventoryAvailable(item) || !isItemTradable(item)) {
       continue
     }
     if (item.kind === 'stack') {

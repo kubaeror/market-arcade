@@ -40,8 +40,8 @@ describe('ContainerTileCard', () => {
       </MemoryRouter>,
     )
     expect(screen.getByText(/Missing key/i)).toBeInTheDocument()
-    const findKeys = screen.getByRole('link', { name: /Find keys on Market/i })
-    expect(findKeys).toHaveAttribute('href', '/market?search=key-cs20_stack')
+    const findKeys = screen.getByRole('link', { name: /Find keys in VAULT730/i })
+    expect(findKeys).toHaveAttribute('href', '/vault?search=key-cs20_stack')
     expect(screen.getByRole('button', { name: 'Open 1' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Open all possible' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Open keyless' })).toBeDisabled()

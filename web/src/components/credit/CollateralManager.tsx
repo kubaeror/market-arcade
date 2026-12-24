@@ -23,6 +23,7 @@ import {
 } from '../../lib/credit'
 import { formatRateBps, formatUsd } from '../../lib/format'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { NON_TRADABLE_REASON, countNonTradableItems } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/ToastContext'
@@ -68,6 +69,10 @@ export function CollateralManager({
   const selectedRemoveItems = useMemo(
     () => summary.collateral.filter((item) => selectedIds.includes(item.id)),
     [summary.collateral, selectedIds],
+  )
+  const hiddenNonTradable = useMemo(
+    () => countNonTradableItems(inventoryItems),
+    [inventoryItems],
   )
   const selectionKey = selectedIds.join(',')
 
@@ -225,6 +230,16 @@ export function CollateralManager({
               <h3 className="mb-1.5 text-[10px] tracking-wide text-text3 uppercase">
                 Eligible inventory ({eligible.length})
               </h3>
+              {hiddenNonTradable > 0 && (
+                <p
+                  role="note"
+                  className="mb-2 rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-[11px] leading-relaxed text-text3"
+                  title={NON_TRADABLE_REASON}
+                >
+                  {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} excluded
+                  from new collateral.
+                </p>
+              )}
               {eligible.length === 0 ? (
                 <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-xs text-text3">
                   No free inventory items available to add. Items already pledged or locked are

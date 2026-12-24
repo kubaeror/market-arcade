@@ -12,6 +12,7 @@ import {
   toggleSelectionInstance,
   type ItemSelection,
 } from '../../lib/items'
+import { NON_TRADABLE_REASON, filterTradableItems } from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -26,6 +27,7 @@ export interface ItemPickerProps {
   emptyDescription?: string
   heightClass?: string
   disabledReason?: string
+  excludedNonTradableCount?: number
 }
 
 /**
@@ -41,15 +43,29 @@ export function ItemPicker({
   emptyDescription = 'Unlock or acquire items to add them to this trade.',
   heightClass = 'max-h-[420px]',
   disabledReason,
+  excludedNonTradableCount = 0,
 }: ItemPickerProps) {
   const [query, setQuery] = useState('')
-  const filtered = useMemo(() => filterInventoryItems(items, query), [items, query])
+  const tradableItems = useMemo(() => filterTradableItems(items), [items])
+  const hiddenNonTradable = Math.max(
+    excludedNonTradableCount,
+    items.length - tradableItems.length,
+  )
+  const filtered = useMemo(
+    () => filterInventoryItems(tradableItems, query),
+    [tradableItems, query],
+  )
 
-  if (items.length === 0) {
+  if (tradableItems.length === 0) {
     return (
       <EmptyState
-        title={emptyTitle}
-        description={disabledReason ?? emptyDescription}
+        title={hiddenNonTradable > 0 ? 'No tradable items available' : emptyTitle}
+        description={
+          disabledReason ??
+          (hiddenNonTradable > 0
+            ? `${NON_TRADABLE_REASON} Non-tradable items stay owned in your inventory but cannot be selected for trades.`
+            : emptyDescription)
+        }
         icon={<PackageOpen className="size-5" />}
         className="py-8"
       />
@@ -58,6 +74,15 @@ export function ItemPicker({
 
   return (
     <div className="space-y-2.5">
+      {hiddenNonTradable > 0 && (
+        <p
+          role="note"
+          className="rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-[10px] leading-relaxed text-text3"
+        >
+          {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} hidden — keys and
+          collectible medals/trophies cannot be traded.
+        </p>
+      )}
       <SearchInput
         value={query}
         onChange={setQuery}

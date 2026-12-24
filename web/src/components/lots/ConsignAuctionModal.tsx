@@ -9,6 +9,7 @@ import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, selectionUnitCount, type ItemSelection } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { AUCTION_DURATIONS_MS, auctionDurationLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -48,6 +49,10 @@ export function ConsignAuctionModal({
   const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const [selection, setSelection] = useState<ItemSelection>(clearSelection())
@@ -213,6 +218,7 @@ export function ConsignAuctionModal({
               emptyTitle="No available items"
               emptyDescription="Locked, listed or escrowed items cannot be consigned."
               heightClass="max-h-[320px]"
+              excludedNonTradableCount={hiddenNonTradableCount}
             />
             {touched && itemsError && <p className="text-[11px] text-loss">{itemsError}</p>}
           </div>
