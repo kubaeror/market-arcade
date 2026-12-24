@@ -1,5 +1,5 @@
 //! Engine game history, stats, feed and preferences read models.
-#![allow(clippy::too_many_lines)]
+#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
 
 mod common;
 
@@ -18,7 +18,7 @@ use domain::pricebook::{MAX_PRICE_CENTS, PriceBook, parse_pricebook};
 use engine::WorldError;
 use engine::games::{
     CompactOutcome, GameFeedEntry, GamePreferencesPatch, GameRecord, GamesCatalog,
-    GamesPreferences, OutcomeKind, OpenGameCasesRequest, is_games_eligible_sku,
+    GamesPreferences, OpenGameCasesRequest, OutcomeKind, is_games_eligible_sku,
 };
 use engine::progression::time::DAY_MS;
 use engine::world::World;
@@ -128,7 +128,7 @@ fn eligible_target(world: &World) -> String {
         .keys()
         .find(|sku| is_games_eligible_sku(world, sku))
         .cloned()
-        .unwrap_or_else(|| panic!("full world has an eligible game target SKU"))
+        .expect("full world has an eligible game target SKU")
 }
 
 fn vanilla_unique_sku(world: &World) -> String {
@@ -140,7 +140,7 @@ fn vanilla_unique_sku(world: &World) -> String {
             !meta.stackable && (meta.min_float_micro.is_none() || meta.max_float_micro.is_none())
         })
         .map(|(sku, _)| sku.clone())
-        .unwrap_or_else(|| panic!("full catalog has a vanilla/no-float unique"))
+        .expect("full catalog has a vanilla/no-float unique")
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -191,11 +191,7 @@ fn history_is_newest_first_bounded_cursor_and_readable_without_artifact() {
     assert_eq!(stored.history.len(), GAME_HISTORY_LIMIT);
     assert_eq!(stored.history[0].id(), "game_000060");
     assert_eq!(
-        stored
-            .history
-            .last()
-            .expect("history tail")
-            .id(),
+        stored.history.last().expect("history tail").id(),
         "game_000011"
     );
 
@@ -276,10 +272,7 @@ fn history_is_newest_first_bounded_cursor_and_readable_without_artifact() {
         .game_history(&profile, None, None)
         .expect("history readable without artifact");
     assert_eq!(without_artifact, default_page);
-    assert_eq!(
-        without_artifact.items[0].id(),
-        "game_000060"
-    );
+    assert_eq!(without_artifact.items[0].id(), "game_000060");
 
     // Retired/purged profiles keep no readable games history.
     world
@@ -536,8 +529,12 @@ fn feed_is_bounded_newest_first_public_safe() {
     for key in expected_keys {
         assert!(item_object.contains_key(key), "feed entry has `{key}`");
     }
-    let text = serde_json::to_string(&page).expect("feed string").to_lowercase();
-    for forbidden in ["balance", "wallet", "password", "secret", "email", "private"] {
+    let text = serde_json::to_string(&page)
+        .expect("feed string")
+        .to_lowercase();
+    for forbidden in [
+        "balance", "wallet", "password", "secret", "email", "private",
+    ] {
         assert!(!text.contains(forbidden), "feed leaks `{forbidden}`");
     }
     assert_eq!(
@@ -645,9 +642,7 @@ fn preferences_defaults_roundtrip_bounds_and_validation() {
     assert_eq!(world.games.next_serial, 1);
 
     // Unknown fields are rejected by serde.
-    assert!(
-        serde_json::from_str::<GamePreferencesPatch>(r#"{"stop_on_win":true}"#).is_err()
-    );
+    assert!(serde_json::from_str::<GamePreferencesPatch>(r#"{"stop_on_win":true}"#).is_err());
     assert!(serde_json::from_str::<GamePreferencesPatch>(r#"{"unknown":1}"#).is_err());
 
     // Prepare a valid-catalog SKU that lacks a usable PriceBook reference.
@@ -659,10 +654,7 @@ fn preferences_defaults_roundtrip_bounds_and_validation() {
         .find(|sku| is_games_eligible_sku(&world, sku))
         .cloned()
         .expect("second eligible target SKU");
-    world
-        .market
-        .pricebook_references
-        .remove(&no_price_target);
+    world.market.pricebook_references.remove(&no_price_target);
     let vanilla = vanilla_unique_sku(&world);
     assert!(!is_games_eligible_sku(&world, &vanilla));
 
@@ -762,7 +754,9 @@ fn preferences_defaults_roundtrip_bounds_and_validation() {
     );
     // Reads remain available without the artifact.
     assert_eq!(
-        world.game_preferences(&profile).expect("read without artifact"),
+        world
+            .game_preferences(&profile)
+            .expect("read without artifact"),
         cleared
     );
     world.games_catalog = saved_catalog;

@@ -201,8 +201,8 @@ impl From<&SeasonProgress> for SeasonProgressView {
             largest_upgrade_value_cents: season.largest_upgrade_value_cents,
             largest_upgrade_multiplier_bps: season.largest_upgrade_multiplier_bps,
             largest_upgrade_at_ms: season.largest_upgrade_at_ms,
-            claimed_tier_count: u32::from(season.claimed_tiers_mask.count_ones()),
-            claimed_mission_count: u32::from(season.claimed_missions_mask.count_ones()),
+            claimed_tier_count: season.claimed_tiers_mask.count_ones(),
+            claimed_mission_count: season.claimed_missions_mask.count_ones(),
             xp_at_ms: season.xp_at_ms,
             last_battle_win_at_ms: season.last_battle_win_at_ms,
             last_underdog_win_at_ms: season.last_underdog_win_at_ms,
@@ -347,13 +347,7 @@ impl World {
             )));
         }
         let total = self.games.feed.len();
-        let items = self
-            .games
-            .feed
-            .iter()
-            .take(limit)
-            .cloned()
-            .collect();
+        let items = self.games.feed.iter().take(limit).cloned().collect();
         Ok(GameFeedPage { items, total })
     }
 

@@ -645,6 +645,7 @@ fn virtual_category_caps_and_buyback_guards_match_tracked_supply() {
             instance_id: Some(instance_id),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let balance_before = world
@@ -728,6 +729,7 @@ fn virtual_default_caps_leave_buyback_headroom_and_curated_stays_unscaled() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let availability = world.vault_buyback_availability(&profile, &stack_sku);
@@ -814,6 +816,7 @@ fn virtual_default_caps_reject_buyback_once_category_is_full() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let availability = world.vault_buyback_availability(&profile, &stack_sku);
@@ -942,6 +945,7 @@ fn virtual_scaled_share_cap_still_rejects_buyback_when_hit() {
             instance_id: Some(instance_id),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let balance_before = world
@@ -1150,6 +1154,7 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(2),
+            stack_id: None,
         }],
     };
     assert!(world.preview_buyback(&profile, &stack_buyback).is_err());
@@ -1212,6 +1217,7 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
             instance_id: Some(instance_id.clone()),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let unique_preview = world
@@ -1529,6 +1535,7 @@ fn pricebook_supply_tiers_transaction_restart_catchup_and_no_restock() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(2),
+            stack_id: None,
         }],
     };
     let stack_preview = world
@@ -1544,6 +1551,7 @@ fn pricebook_supply_tiers_transaction_restart_catchup_and_no_restock() {
             instance_id: Some(bought.purchased_instances[0].clone()),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let unique_preview = world
@@ -1860,6 +1868,7 @@ fn pricebook_tier_rotation_preserves_concrete_house_stock() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(2),
+            stack_id: None,
         }],
     };
     let _ = world
@@ -1870,6 +1879,7 @@ fn pricebook_tier_rotation_preserves_concrete_house_stock() {
             instance_id: Some(instance_id.clone()),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let _ = world
@@ -1972,6 +1982,7 @@ fn pricebook_tier_rotation_recomputes_materialized_intake_state_open_full() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(3),
+            stack_id: None,
         }],
     };
     let _ = world
@@ -2033,6 +2044,7 @@ fn pricebook_tier_rotation_recomputes_materialized_intake_state_open_full() {
             instance_id: None,
             sku: Some(stack_sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let rejected = world
@@ -2617,6 +2629,7 @@ fn full_catalog_virtual_stock_manual_verification() {
             instance_id: Some(unique_id),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let availability = world.vault_buyback_availability(&profile, &unique_sku);

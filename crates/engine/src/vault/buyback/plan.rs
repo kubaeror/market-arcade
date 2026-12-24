@@ -12,6 +12,7 @@ use crate::vault::state::IntakeState;
 pub(super) struct PlannedBuybackLine {
     pub(super) kind: String,
     pub(super) instance_id: Option<String>,
+    pub(super) stack_id: Option<String>,
     pub(super) sku: String,
     pub(super) qty: u64,
     pub(super) unit_price_cents: i64,
@@ -46,6 +47,9 @@ pub(super) fn plan_buyback(
     }
     let mut seen_instances = BTreeSet::new();
     let mut seen_stack_skus = BTreeSet::new();
+    let mut seen_stack_ids = BTreeSet::new();
+    let mut seen_exact_skus = BTreeSet::new();
+    let mut planned_sku_units: BTreeMap<String, u64> = BTreeMap::new();
     let mut lines = Vec::new();
     let now = world.world_time_ms;
     let min_margin = i64::try_from(world.rules.vault.min_buyback_margin_bps)
@@ -58,6 +62,11 @@ pub(super) fn plan_buyback(
         if has_instance == has_sku {
             return Err(WorldError::InvalidQty(
                 "each buyback line needs exactly one of instance_id or sku".to_string(),
+            ));
+        }
+        if has_instance && item.stack_id.is_some() {
+            return Err(WorldError::InvalidQty(
+                "stack_id is only valid on stack lines".to_string(),
             ));
         }
         if let Some(instance_id) = &item.instance_id {
@@ -145,16 +154,21 @@ pub(super) fn plan_buyback(
                 quoted_price
             };
             let stock = world.vault_stock_units(&instance.sku);
-            if stock.saturating_add(1) > world.vault_hard_cap_units(&instance.sku) {
+            let planned_units = planned_sku_units.get(&instance.sku).copied().unwrap_or(0);
+            if stock.saturating_add(planned_units).saturating_add(1)
+                > world.vault_hard_cap_units(&instance.sku)
+            {
                 return Err(WorldError::VaultIntakeFull {
                     sku: instance.sku.clone(),
                 });
             }
+            *planned_sku_units.entry(instance.sku.clone()).or_insert(0) += 1;
             lines.push((
                 index,
                 PlannedBuybackLine {
                     kind: "instance".to_string(),
                     instance_id: item.instance_id.clone(),
+                    stack_id: None,
                     sku: instance.sku.clone(),
                     qty: 1,
                     unit_price_cents: unit_price,
@@ -169,11 +183,6 @@ pub(super) fn plan_buyback(
                 .sku
                 .clone()
                 .ok_or_else(|| WorldError::InvalidSku(String::new()))?;
-            if !seen_stack_skus.insert(sku.clone()) {
-                return Err(WorldError::InvalidQty(format!(
-                    "combine `{sku}` stack lines into one quantity"
-                )));
-            }
             let meta = world
                 .catalog
                 .sku(&sku)
@@ -189,12 +198,38 @@ pub(super) fn plan_buyback(
                     "buyback quantity must be positive".to_string(),
                 ));
             }
-            // Validates ownership, unlocks and availability of stack units. We
-            // inspect the planned takes so promo-purchased units stay capped
-            // to their purchase basis on Vault buyback.
-            let takes = match world.plan_sell(profile_id, &sku, true, qty, None)? {
-                crate::inventory::SellPlan::Stacks(takes) => takes,
-                crate::inventory::SellPlan::Instances(_) => Vec::new(),
+            let exact_stack_id = item.stack_id.as_ref();
+            let takes = if let Some(stack_id) = exact_stack_id {
+                if !seen_stack_ids.insert(stack_id.clone()) {
+                    return Err(WorldError::InvalidQty(format!(
+                        "duplicate stack id `{stack_id}`"
+                    )));
+                }
+                if seen_stack_skus.contains(&sku) {
+                    return Err(WorldError::InvalidQty(format!(
+                        "combine `{sku}` exact stack lines or SKU quantity lines, not both"
+                    )));
+                }
+                seen_exact_skus.insert(sku.clone());
+                vec![world.plan_stack_take_exact(profile_id, &sku, stack_id, qty)?]
+            } else {
+                if seen_exact_skus.contains(&sku) {
+                    return Err(WorldError::InvalidQty(format!(
+                        "combine `{sku}` exact stack lines or SKU quantity lines, not both"
+                    )));
+                }
+                if !seen_stack_skus.insert(sku.clone()) {
+                    return Err(WorldError::InvalidQty(format!(
+                        "combine `{sku}` stack lines into one quantity"
+                    )));
+                }
+                // Validates ownership, unlocks and availability of stack units. We
+                // inspect the planned takes so promo-purchased units stay capped
+                // to their purchase basis on Vault buyback.
+                match world.plan_sell(profile_id, &sku, true, qty, None)? {
+                    crate::inventory::SellPlan::Stacks(takes) => takes,
+                    crate::inventory::SellPlan::Instances(_) => Vec::new(),
+                }
             };
             let mut promo_cap_unit: Option<i64> = None;
             for take in &takes {
@@ -239,14 +274,19 @@ pub(super) fn plan_buyback(
                 quoted_price
             };
             let stock = world.vault_stock_units(&sku);
-            if stock.saturating_add(qty) > world.vault_hard_cap_units(&sku) {
+            let planned_units = planned_sku_units.get(&sku).copied().unwrap_or(0);
+            if stock.saturating_add(planned_units).saturating_add(qty)
+                > world.vault_hard_cap_units(&sku)
+            {
                 return Err(WorldError::VaultIntakeFull { sku });
             }
+            *planned_sku_units.entry(sku.clone()).or_insert(0) += qty;
             lines.push((
                 index,
                 PlannedBuybackLine {
                     kind: "stack".to_string(),
                     instance_id: None,
+                    stack_id: exact_stack_id.cloned(),
                     sku: sku.clone(),
                     qty,
                     unit_price_cents: unit_price,

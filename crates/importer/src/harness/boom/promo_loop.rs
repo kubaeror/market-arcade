@@ -261,6 +261,7 @@ pub fn run_promo_loop_scenario(
             instance_id: None,
             sku: Some(sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let buyback_proceeds_cents = world

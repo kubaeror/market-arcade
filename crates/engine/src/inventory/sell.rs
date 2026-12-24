@@ -89,6 +89,77 @@ impl crate::world::World {
         self.plan_auto_instances(owner_id, sku, qty)
     }
 
+    /// Validates and plans an exact take from one owned stack lot.
+    ///
+    /// Consumes a requested `qty` only from the referenced stack lot, using
+    /// the same half-up proportional basis split as automatic stack selection.
+    /// A partial take keeps the remaining lot and its remaining basis.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for zero quantity,
+    /// [`WorldError::InsufficientItems`] for unknown/wrong-owner/mismatched or
+    /// insufficient stacks, [`WorldError::CollateralLocked`] for pledged
+    /// collateral and [`WorldError::ItemLocked`] for a live lock.
+    pub fn plan_stack_take_exact(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stack_id: &str,
+        qty: u64,
+    ) -> Result<StackTake, WorldError> {
+        if qty == 0 {
+            return Err(WorldError::InvalidQty(
+                "quantity must be positive".to_string(),
+            ));
+        }
+        let Some(stack) = self.inventory.stacks.get(stack_id) else {
+            return Err(WorldError::InsufficientItems {
+                sku: sku.to_string(),
+                requested: qty,
+                available: 0,
+            });
+        };
+        if stack.owner_id != owner_id || stack.sku != sku {
+            return Err(WorldError::InsufficientItems {
+                sku: sku.to_string(),
+                requested: qty,
+                available: 0,
+            });
+        }
+        if stack.is_collateral() {
+            return Err(WorldError::CollateralLocked {
+                item_id: stack_id.to_string(),
+            });
+        }
+        let now = self.world_time_ms;
+        if let Some(unlock_at_ms) = stack.unlock_at_ms
+            && unlock_at_ms > now
+        {
+            return Err(WorldError::ItemLocked {
+                item_id: stack_id.to_string(),
+                unlock_at_ms,
+            });
+        }
+        if stack.qty < qty {
+            return Err(WorldError::InsufficientItems {
+                sku: sku.to_string(),
+                requested: qty,
+                available: stack.qty,
+            });
+        }
+        let cost_basis_cents = if qty == stack.qty {
+            stack.cost_basis_total_cents
+        } else {
+            split_basis(stack.cost_basis_total_cents, qty, stack.qty)?
+        };
+        Ok(StackTake {
+            stack_id: stack_id.to_string(),
+            qty,
+            cost_basis_cents,
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn plan_stack_sell(&self, owner_id: &str, sku: &str, qty: u64) -> Result<SellPlan, WorldError> {
         let now = self.world_time_ms;

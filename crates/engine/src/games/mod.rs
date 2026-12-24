@@ -5,6 +5,7 @@ pub mod cases;
 pub mod catalog;
 pub mod prizes;
 pub mod read_models;
+pub mod results;
 pub mod state;
 pub mod value;
 
@@ -20,6 +21,10 @@ pub use prizes::{
 };
 pub use read_models::{
     GameFeedPage, GameHistoryPage, GameStatsView, ProfileGameStatsView, SeasonProgressView,
+};
+pub use results::{
+    GameResultItemError, GameResultItemKind, GameResultItemRef, GameResultSellLine,
+    GameResultSellPreview, GameResultSellRequest, GameResultSellResult, GameResultSoldLine,
 };
 pub use state::{
     BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, BotGameStats, CompactOutcome,

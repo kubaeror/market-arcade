@@ -27,6 +27,9 @@ pub struct BuybackLineRequest {
     /// Stackable quantity (defaults to 1 when omitted).
     #[serde(default)]
     pub qty: Option<u64>,
+    /// Optional exact owned stack-lot id for internal game result batches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_id: Option<String>,
 }
 
 /// Buyback preview/execute request.
@@ -300,9 +303,13 @@ impl crate::world::World {
                 ));
                 sold_instances.push(instance_id);
             } else {
-                let takes = match self.plan_sell(profile_id, &sku, true, line.qty, None)? {
-                    crate::inventory::SellPlan::Stacks(takes) => takes,
-                    crate::inventory::SellPlan::Instances(_) => Vec::new(),
+                let takes = if let Some(stack_id) = line.stack_id.as_deref() {
+                    vec![self.plan_stack_take_exact(profile_id, &sku, stack_id, line.qty)?]
+                } else {
+                    match self.plan_sell(profile_id, &sku, true, line.qty, None)? {
+                        crate::inventory::SellPlan::Stacks(takes) => takes,
+                        crate::inventory::SellPlan::Instances(_) => Vec::new(),
+                    }
                 };
                 let sold_basis_cents = takes
                     .iter()
