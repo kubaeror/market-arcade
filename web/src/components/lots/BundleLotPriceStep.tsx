@@ -65,7 +65,7 @@ export function BundleLotPriceStep({
               )}
             />
           </div>
-          {priceError && <span className="text-[11px] text-loss">{priceError}</span>}
+          {priceError && <span className="text-body-lg text-loss">{priceError}</span>}
         </label>
         {preview && (
           <button
@@ -75,7 +75,7 @@ export function BundleLotPriceStep({
           >
             <span>
               <span className="block font-display font-semibold text-lavender">Suggested price</span>
-              <span className="text-[10px] text-text3">
+              <span className="text-micro text-text3">
                 FVM {formatUsd(preview.fvm_total_cents)} × suggested discount{' '}
                 {formatPercentBps(preview.suggested_discount_bps, { signed: false, decimals: 0 })}
               </span>
@@ -110,7 +110,7 @@ export function BundleLotPriceStep({
         </label>
       </div>
       <div className="space-y-3">
-        <div className="rounded-xl border border-line bg-bg/50 p-3">
+        <div className="rounded-card border border-line bg-bg/50 p-3">
           <p className="micro-label text-text3">Server bundle preview</p>
           {previewLoading && !preview ? (
             <p className="mt-2 text-xs text-text3">Calculating FVM and suggested price…</p>
@@ -154,11 +154,11 @@ export function BundleLotPriceStep({
           )}
         </div>
         {preview?.price_warning && (
-          <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+          <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
             {preview.price_warning}
           </p>
         )}
-        <div className="rounded-xl border border-line bg-bg/50 p-3 text-[11px] leading-relaxed text-text3">
+        <div className="rounded-card border border-line bg-bg/50 p-3 text-body-lg leading-relaxed text-text3">
           <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
             <Sparkles className="size-3.5 text-lavender" aria-hidden /> Fee note
           </p>

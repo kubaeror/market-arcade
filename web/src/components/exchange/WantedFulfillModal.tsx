@@ -202,7 +202,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
       >
         {result ? (
           <div className="space-y-3">
-            <div className="flex items-start gap-3 rounded-xl border border-profit/30 bg-profit/8 p-4">
+            <div className="flex items-start gap-3 rounded-card border border-profit/30 bg-profit/8 p-4">
               <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-profit" aria-hidden />
               <div className="space-y-1 text-xs">
                 <p className="font-display text-sm font-semibold text-text">{result.message}</p>
@@ -224,7 +224,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                 </p>
               </div>
             </div>
-            <div className="rounded-xl border border-line bg-bg/50 p-3 text-[11px] text-text3">
+            <div className="rounded-card border border-line bg-bg/50 p-3 text-body-lg text-text3">
               Received items are delivered to the buyer with a 30-minute purchase lock; your Vault Balance payout
               is available immediately after settlement.
             </div>
@@ -255,7 +255,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
               />
             ) : (
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-text3">
+                <div className="flex items-center justify-between text-body-lg text-text3">
                   <span>
                     Matches in your inventory: <span className="num text-text2">{matchesQuery.data?.total_units ?? 0}</span>{' '}
                     units
@@ -289,7 +289,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                             >
                               {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
-                            <p className="mt-0.5 truncate text-[10px] text-text3">
+                            <p className="mt-0.5 truncate text-micro text-text3">
                               {instanceDisplayName(id)}
                               {item?.wear ? ` · ${wearText(item.wear)}` : ''}
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
@@ -311,7 +311,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                             >
                               {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
-                            <p className="mt-0.5 text-[10px] text-text3">
+                            <p className="mt-0.5 text-micro text-text3">
                               Stackable · {match.qty} matching of {item?.qty ?? match.qty} owned
                             </p>
                           </div>
@@ -336,12 +336,12 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
               </div>
             )}
 
-            <div className="rounded-xl border border-line bg-bg/50 p-3 text-xs">
+            <div className="rounded-card border border-line bg-bg/50 p-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-text3">Estimated payout (server finalizes)</span>
                 <span className="num font-semibold text-lavender">{formatUsd(estimatedPayoutCents)}</span>
               </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-text3">
+              <div className="mt-1 flex items-center justify-between text-body-lg text-text3">
                 <span>Deposit: your Vault Balance · no seller commission in v1</span>
                 <span className="num">
                   {selectedUnits} × {formatUsd(ad.price_per_unit_cents)}
@@ -350,13 +350,13 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
             </div>
 
             {!fullFillValid && selectedUnits > 0 && (
-              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
                 This ad requires a full fill of {requiredUnits} unit{requiredUnits === 1 ? '' : 's'}. Select{' '}
                 {requiredUnits - selectedUnits} more or deselect items.
               </p>
             )}
             {selectedUnits > requiredUnits && (
-              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-[11px] text-loss">
+              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg text-loss">
                 Only {requiredUnits} unit{requiredUnits === 1 ? '' : 's'} remain on this ad.
               </p>
             )}

@@ -114,7 +114,7 @@ function PartnerSelectorCard({
       disabled={!unlocked}
       aria-pressed={selected}
       className={cn(
-        'flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-all',
+        'flex items-start gap-2.5 rounded-card border p-2.5 text-left transition-all',
         selected
           ? 'border-lavender/50 bg-lavender/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
           : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
@@ -131,7 +131,7 @@ function PartnerSelectorCard({
           <p className="truncate font-display text-xs font-semibold text-text">{partner.name}</p>
           {selected && <Pill active className="px-1.5 py-0 text-micro">Selected</Pill>}
         </div>
-        <p className="mt-0.5 truncate text-[10px] text-text3">
+        <p className="mt-0.5 truncate text-micro text-text3">
           {partnerKindLabel(partner.kind)} · {partnerModelMeta(partner.model).label}
         </p>
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -149,7 +149,7 @@ function PartnerSelectorCard({
             </Badge>
           )}
           {unlocked && (
-            <span className="num text-[10px] text-text3">{formatUsd(partner.vault_balance_cents)} Vault</span>
+            <span className="num text-micro text-text3">{formatUsd(partner.vault_balance_cents)} Vault</span>
           )}
         </div>
       </div>

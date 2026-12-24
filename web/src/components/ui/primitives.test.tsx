@@ -8,6 +8,7 @@ import { exchangePreviewDecisionMeta } from '../../lib/exchange'
 import { PageShell } from '../layout/PageShell'
 import { PageHeader, StorefrontPageHeader } from '../layout/PageHeader'
 import { ButtonLink } from './ButtonLink'
+import { Panel } from './Card'
 import { CatalogToolbar } from './CatalogToolbar'
 import { DiscountField, FacetCheckboxGroup, FilterChips, FilterDrawer, FilterSection, FilterSidebar, PriceField, FloatField, FacetCheckbox } from './Filters'
 import { IconButton } from './IconButton'
@@ -68,6 +69,25 @@ describe('PageShell and headers', () => {
     expect(screen.getByText('12')).toBeInTheDocument()
     expect(screen.getByText('Deep discounts')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'See all' })).toBeInTheDocument()
+  })
+})
+
+describe('Panel header variants', () => {
+  it('renders feature intro headers with icon, description and action and omits an empty body', () => {
+    const { container } = render(
+      <Panel
+        headerVariant="feature"
+        tone="lavender"
+        title="Wanted Board"
+        subtitle="Post escrowed buy orders."
+        icon={<span>icon</span>}
+        action={<button type="button">New wanted ad</button>}
+      />,
+    )
+    expect(screen.getByRole('heading', { level: 2, name: 'Wanted Board' })).toBeInTheDocument()
+    expect(screen.getByText('Post escrowed buy orders.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New wanted ad' })).toBeInTheDocument()
+    expect(container.querySelector('section > div')).toBeNull()
   })
 })
 
@@ -368,12 +388,16 @@ describe('Tabs variants and keyboard contract', () => {
 })
 
 describe('Shared loading skeletons', () => {
-  it('SkeletonGrid and PageLoadingState expose status/aria-busy semantics', () => {
+  it('SkeletonGrid and PageLoadingState expose one status label without duplicate aria-label', () => {
     const { rerender } = render(<SkeletonGrid count={2} label="Loading SKUs" />)
-    expect(screen.getByRole('status', { name: 'Loading SKUs' })).toHaveAttribute('aria-busy', 'true')
+    const gridStatus = screen.getByRole('status')
+    expect(gridStatus).toHaveAttribute('aria-busy', 'true')
+    expect(gridStatus).not.toHaveAttribute('aria-label')
+    expect(within(gridStatus).getByText('Loading SKUs')).toHaveClass('sr-only')
     rerender(<PageLoadingState count={3} label="Loading vault" />)
-    const status = screen.getByRole('status', { name: 'Loading vault' })
+    const status = screen.getByRole('status')
     expect(status).toHaveAttribute('aria-busy', 'true')
+    expect(status).not.toHaveAttribute('aria-label')
     expect(within(status).getByText('Loading vault')).toHaveClass('sr-only')
   })
 })

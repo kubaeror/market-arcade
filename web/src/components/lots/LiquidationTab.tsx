@@ -14,7 +14,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/buttonClasses'
 import { Card } from '../ui/Card'
-import { SkeletonCard } from '../ui/Skeleton'
+import { SkeletonGrid } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
 import { LotContents } from './LotParts'
@@ -48,7 +48,7 @@ export function LiquidationTab({
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-warn/30 bg-warn/10 text-warn">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-card border border-warn/30 bg-warn/10 text-warn">
             <Building2 className="size-5" aria-hidden />
           </span>
           <div>
@@ -87,11 +87,11 @@ export function LiquidationTab({
       />
 
       {lotsQuery.isLoading ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
+        <SkeletonGrid
+          count={3}
+          label="Loading liquidation lots"
+          columnsClassName="gap-3 md:grid-cols-2 xl:grid-cols-3"
+        />
       ) : lotsQuery.isError ? (
         <ErrorState error={lotsQuery.error} onRetry={() => void lotsQuery.refetch()} />
       ) : visible.length === 0 ? (
@@ -139,7 +139,7 @@ export function LiquidationTab({
                       <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
                       <Badge tone="outline">{firm}</Badge>
                     </div>
-                    <p className="mt-0.5 text-[10px] text-text3">
+                    <p className="mt-0.5 text-micro text-text3">
                       <span className="num" title={lot.id}>
                         {shortRef(lot.id)}
                       </span>{' '}
@@ -204,7 +204,7 @@ function LiquidationCard({
           <h3 className="mt-1.5 line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
             {lotTitle(lot)}
           </h3>
-          <p className="mt-0.5 text-[10px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             <span className="num" title={lot.id}>
               {shortRef(lot.id)}
             </span>{' '}
@@ -220,7 +220,7 @@ function LiquidationCard({
       </header>
 
       {lot.description && (
-        <p className="line-clamp-2 text-[11px] leading-relaxed text-text2">{lot.description}</p>
+        <p className="line-clamp-2 text-body-lg leading-relaxed text-text2">{lot.description}</p>
       )}
 
       {lot.preview_locked ? (
@@ -231,7 +231,7 @@ function LiquidationCard({
             previewLocked
             previewRequiresTrust={lot.preview_requires_trust}
           />
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-warn/25 bg-warn/6 px-2.5 py-2 text-[10px] text-warn">
+          <div className="flex items-center justify-between gap-2 rounded-inner border border-warn/25 bg-warn/6 px-2.5 py-2 text-micro text-warn">
             <span className="flex items-center gap-1">
               <Lock className="size-3" aria-hidden /> Upgrade with Elias Ward to inspect contents
             </span>
@@ -261,8 +261,8 @@ function LiquidationCard({
         {lot.extensions > 0 && <Badge tone="warn">Extended {lot.extensions}/6</Badge>}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-[11px]">
-        <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
+      <div className="grid grid-cols-2 gap-2 text-body-lg">
+        <div className="rounded-inner border border-line bg-bg/50 px-2.5 py-2">
           <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
             <Clock3 className="size-2.5" aria-hidden />{' '}
             {lot.status === 'live' && !timeState.ended ? 'Ends in' : 'Status'}
@@ -270,16 +270,16 @@ function LiquidationCard({
           <p className={timeState.endingSoon ? 'num mt-0.5 text-sm font-semibold text-warn' : 'num mt-0.5 text-sm font-semibold text-text'}>
             {lot.status === 'live' && !timeState.ended ? timeState.label : lotStatusLabel(lot.status)}
           </p>
-          <p className="text-[10px] text-text3">
+          <p className="text-micro text-text3">
             {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching
           </p>
         </div>
-        <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
+        <div className="rounded-inner border border-line bg-bg/50 px-2.5 py-2">
           <p className="text-micro tracking-wide text-text3 uppercase">Min next bid</p>
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {formatUsd(lot.min_next_bid_cents ?? lot.start_price_cents)}
           </p>
-          <p className="text-[10px] text-text3">
+          <p className="text-micro text-text3">
             {lot.status === 'live' ? formatCountdown(Math.max(0, lot.end_at_ms - nowMs)) : lotStatusLabel(lot.status)}
           </p>
         </div>

@@ -14,6 +14,7 @@ import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
 export interface HistoryPanelProps {
@@ -71,28 +72,23 @@ export function HistoryPanel({
 
   return (
     <div className="space-y-4">
-      <div className="panel-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-lavender/30 bg-lavender/10 text-lavender">
-            <History className="size-5" aria-hidden />
-          </span>
-          <div>
-            <h2 className="font-display text-base font-semibold text-text">Venue history</h2>
-            <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-text2">
-              Closed Exchange offers and Wanted ad fills for your profile. Settled trades show realized P&amp;L,
-              commission and public tape prints; private Quiet trades stay inside the Quiet Desk ledger.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" leftIcon={<Gavel className="size-3.5" />} onClick={() => onOpenTab('lots')}>
-            Lot House history
-          </Button>
-          <Button variant="secondary" size="sm" leftIcon={<EyeOff className="size-3.5" />} onClick={() => onOpenTab('quiet')}>
-            Quiet ledger
-          </Button>
-        </div>
-      </div>
+      <Panel
+        headerVariant="feature"
+        title="Venue history"
+        subtitle="Closed Exchange offers and Wanted ad fills for your profile. Settled trades show realized P&L, commission and public tape prints; private Quiet trades stay inside the Quiet Desk ledger."
+        icon={<History className="size-5" aria-hidden />}
+        tone="lavender"
+        action={
+          <>
+            <Button variant="secondary" size="sm" leftIcon={<Gavel className="size-3.5" aria-hidden />} onClick={() => onOpenTab('lots')}>
+              Lot House history
+            </Button>
+            <Button variant="secondary" size="sm" leftIcon={<EyeOff className="size-3.5" aria-hidden />} onClick={() => onOpenTab('quiet')}>
+              Quiet ledger
+            </Button>
+          </>
+        }
+      />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <HistoryStat label="Accepted Exchange trades" value={formatQty(totals.accepted)} />
@@ -203,7 +199,7 @@ export function HistoryPanel({
         ) : (
           <div className="space-y-3">
             {myAds.map((ad) => (
-              <div key={ad.id} className="rounded-xl border border-line bg-bg/40 p-3">
+              <div key={ad.id} className="rounded-card border border-line bg-bg/40 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -211,7 +207,7 @@ export function HistoryPanel({
                       <span className={cn('inline-flex')}>
                         <WantedStatusBadge status={ad.status} />
                       </span>
-                      <span className="text-[10px] text-text3">
+                      <span className="text-micro text-text3">
                         {ad.filled_units}/{ad.quantity} filled · {formatUsd(ad.price_per_unit_cents)}/unit
                       </span>
                     </div>
@@ -223,12 +219,12 @@ export function HistoryPanel({
                       ))}
                     </div>
                   </div>
-                  <span className="num text-[11px] text-text3">
+                  <span className="num text-body-lg text-text3">
                     Posted {formatWorldTime(ad.created_at_ms)}
                   </span>
                 </div>
                 {ad.fills.length > 0 && (
-                  <div className="mt-2 overflow-hidden rounded-lg border border-line">
+                  <div className="mt-2 overflow-hidden rounded-inner border border-line">
                     <Table>
                       <THead>
                         <TR>
@@ -242,15 +238,15 @@ export function HistoryPanel({
                       <TBody>
                         {ad.fills.map((fill) => (
                           <TR key={fill.id}>
-                            <TD className="num text-[10px] text-text3" title={fill.id}>
+                            <TD className="num text-micro text-text3" title={fill.id}>
                               {shortRef(fill.id)}
                             </TD>
-                            <TD className="text-[11px] text-text2" title={fill.seller_id}>
+                            <TD className="text-body-lg text-text2" title={fill.seller_id}>
                               {directory.label(fill.seller_id, 'Trader')}
                             </TD>
                             <TD className="num text-right text-text">{fill.qty}</TD>
                             <TD className="num text-right text-lavender">{formatUsd(fill.total_cents)}</TD>
-                            <TD className="text-[11px] text-text3">{formatWorldTime(fill.at_ms)}</TD>
+                            <TD className="text-body-lg text-text3">{formatWorldTime(fill.at_ms)}</TD>
                           </TR>
                         ))}
                       </TBody>
@@ -268,14 +264,9 @@ export function HistoryPanel({
 
 function WantedStatusBadge({ status }: { status: string }) {
   return (
-    <span
-      className={cn(
-        'inline-flex rounded-full border px-2 py-0.5 text-[10px] capitalize',
-        status === 'open' || status === 'filled' ? 'border-profit/30 text-profit' : 'border-line text-text3',
-      )}
-    >
+    <StatusBadge tone={status === 'open' || status === 'filled' ? 'positive' : 'neutral'}>
       {wantedStatusLabel(status)}
-    </span>
+    </StatusBadge>
   )
 }
 
@@ -304,37 +295,36 @@ function ClosedOfferRow({
     <TR>
       <TD>
         <p className="text-xs font-semibold text-text">{name}</p>
-        <p className="num text-[10px] text-text3">
+        <p className="num text-micro text-text3">
           <span title={offer.id}>{shortRef(offer.id)}</span> · {partnerKind}
         </p>
       </TD>
       <TD>
-        <span className="text-[11px] text-text2">{incoming ? 'Incoming' : 'Outgoing'}</span>
+        <span className="text-body-lg text-text2">{incoming ? 'Incoming' : 'Outgoing'}</span>
       </TD>
       <TD>
-        <span
-          className={cn(
-            'inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium',
+        <StatusBadge
+          tone={
             offer.status === 'accepted'
-              ? 'border-profit/30 bg-profit/10 text-profit'
+              ? 'positive'
               : offer.status === 'declined'
-                ? 'border-loss/30 bg-loss/10 text-loss'
+                ? 'negative'
                 : offer.status === 'expired'
-                  ? 'border-line text-text3'
-                  : 'border-line text-text2',
-          )}
+                  ? 'neutral'
+                  : 'info'
+          }
         >
           {status.label}
-        </span>
+        </StatusBadge>
         {offer.decline_reason && (
-          <p className="mt-1 max-w-[200px] text-[10px] text-text3">{offer.decline_reason}</p>
+          <p className="mt-1 max-w-[200px] text-micro text-text3">{offer.decline_reason}</p>
         )}
       </TD>
-      <TD className="num text-right text-[11px] text-text2">
+      <TD className="num text-right text-body-lg text-text2">
         {formatUsd(giveValue)} → {formatUsd(receiveValue)}
       </TD>
-      <TD className="num text-right text-[11px] text-text2">{formatUsd(offer.commission_cents)}</TD>
-      <TD className="num text-right text-[11px]">
+      <TD className="num text-right text-body-lg text-text2">{formatUsd(offer.commission_cents)}</TD>
+      <TD className="num text-right text-body-lg">
         {offer.settlement ? (
           <span className={offer.settlement.realized_pnl_cents >= 0 ? 'text-profit' : 'text-loss'}>
             {formatSignedUsd(offer.settlement.realized_pnl_cents)}
@@ -343,7 +333,7 @@ function ClosedOfferRow({
           <span className="text-text3">—</span>
         )}
       </TD>
-      <TD className="text-[10px] text-text3">
+      <TD className="text-micro text-text3">
         {offer.settlement
           ? formatWorldTime(offer.settlement.settled_at_ms)
           : offer.status === 'expired' || offer.expires_at_ms <= worldTimeMs
@@ -367,7 +357,7 @@ function HistoryStat({
 }) {
   return (
     <div className="card-surface px-3 py-2.5">
-      <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
           'num mt-1 font-display text-lg font-bold',
@@ -376,7 +366,7 @@ function HistoryStat({
       >
         {value}
       </p>
-      {sub && <p className="mt-0.5 text-[10px] text-text3">{sub}</p>}
+      {sub && <p className="mt-0.5 text-micro text-text3">{sub}</p>}
     </div>
   )
 }

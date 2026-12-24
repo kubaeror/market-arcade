@@ -101,7 +101,7 @@ export function WantedTargetSection({
         </div>
       )}
       {debounced.length >= 2 && (
-        <div className="max-h-[190px] space-y-1 overflow-y-auto rounded-xl border border-line bg-bg/50 p-1.5">
+        <div className="max-h-[190px] space-y-1 overflow-y-auto rounded-card border border-line bg-bg/50 p-1.5">
           {searchLoading ? (
             <p className="p-3 text-center text-xs text-text3">Searching catalog…</p>
           ) : searchError != null ? (
@@ -122,7 +122,7 @@ export function WantedTargetSection({
                   if (item.edition) onEditionChange(item.edition)
                 }}
                 className={cn(
-                  'flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/5',
+                  'flex w-full items-center justify-between gap-3 rounded-inner px-2.5 py-2 text-left transition-colors hover:bg-white/5',
                   selectedSku?.sku === item.sku && 'bg-lavender-dim/8',
                 )}
               >
@@ -153,7 +153,7 @@ export function WantedTargetSection({
                   onSkuChange(null)
                 }}
                 className={cn(
-                  'flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/5',
+                  'flex w-full items-center justify-between gap-3 rounded-inner px-2.5 py-2 text-left transition-colors hover:bg-white/5',
                   selectedBaseId === item.base_id && 'bg-lavender-dim/8',
                 )}
               >

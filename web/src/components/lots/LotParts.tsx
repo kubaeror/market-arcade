@@ -28,19 +28,19 @@ export function LotContents({
 
   if (previewLocked) {
     return (
-      <div className="rounded-xl border border-dashed border-line-strong bg-bg/50 p-4">
+      <div className="rounded-card border border-dashed border-line-strong bg-bg/50 p-4">
         <div className="flex items-start gap-2.5">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-warn/30 bg-warn/10 text-warn">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-card border border-warn/30 bg-warn/10 text-warn">
             <Lock className="size-4" aria-hidden />
           </span>
           <div>
             <p className="font-display text-xs font-semibold text-text">Contents preview locked</p>
-            <p className="mt-1 text-[11px] leading-relaxed text-text2">
+            <p className="mt-1 text-body-lg leading-relaxed text-text2">
               Full lot contents are hidden at your current Elias Ward trust. Reach{' '}
               <span className="font-semibold text-text">Trust L{previewRequiresTrust ?? 2}</span> to inspect item
               lists and FVM before bidding. Smaller liquidation lots bid access opens at L2, larger lots at L3.
             </p>
-            <p className="mt-1.5 text-[10px] text-text3">
+            <p className="mt-1.5 text-micro text-text3">
               Position count and units remain visible so you can judge lot size. Upgrade via the Network tab.
             </p>
           </div>
@@ -51,7 +51,7 @@ export function LotContents({
 
   if (grouped.length === 0) {
     return (
-      <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[11px] text-text3">
+      <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-body-lg text-text3">
         No contents listed.
       </p>
     )
@@ -69,10 +69,10 @@ export function LotContents({
           return (
             <div
               key={entry.key}
-              className="relative flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-line bg-bg/60"
+              className="relative flex aspect-square items-center justify-center overflow-hidden rounded-inner border border-line bg-bg/60"
               style={{
                 background: detail
-                  ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 82%)`
+                  ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, var(--color-canvas) 82%)`
                   : undefined,
               }}
               title={`${displayName} ×${entry.qty}`}
@@ -87,13 +87,13 @@ export function LotContents({
           )
         })}
         {grouped.length > 8 && (
-          <div className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-line text-[10px] text-text3">
+          <div className="flex aspect-square items-center justify-center rounded-inner border border-dashed border-line text-micro text-text3">
             +{grouped.length - 8}
           </div>
         )}
       </div>
 
-      <div className="rounded-xl border border-line bg-bg/40">
+      <div className="rounded-card border border-line bg-bg/40">
         <ul className={cn('divide-y divide-line/60', expanded && 'max-h-[260px] overflow-y-auto')}>
           {visible.map((entry) => {
             const detail = lookup.get(entry.sku)
@@ -104,25 +104,25 @@ export function LotContents({
                   className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line"
                   style={{
                     background: detail
-                      ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 82%)`
+                      ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, var(--color-canvas) 82%)`
                       : undefined,
                   }}
                 >
                   <ItemImage image={detail?.image} alt={displayName} className="size-full p-0.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[11px] font-semibold text-text" title={displayName}>
+                  <p className="truncate text-body-lg font-semibold text-text" title={displayName}>
                     {displayName}
                   </p>
-                  <p className="flex flex-wrap items-center gap-1 text-[10px] text-text3">
+                  <p className="flex flex-wrap items-center gap-1 text-micro text-text3">
                     {entry.kind === 'stack' ? 'Stack' : 'Unique instance'}
                     {detail?.wear_name ? ` · ${detail.wear_name}` : ''}
                     {entry.positions > 1 && entry.kind === 'stack' ? ` · ${entry.positions} positions` : ''}
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="num text-[11px] font-semibold text-text">×{formatQty(entry.qty)}</p>
-                  <p className="num text-[10px] text-text3">{formatUsd(entry.fvmCents)}</p>
+                  <p className="num text-body-lg font-semibold text-text">×{formatQty(entry.qty)}</p>
+                  <p className="num text-micro text-text3">{formatUsd(entry.fvmCents)}</p>
                 </div>
               </li>
             )
@@ -132,7 +132,7 @@ export function LotContents({
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
-            className="flex w-full items-center justify-center gap-1 border-t border-line px-2 py-1.5 text-[11px] font-semibold text-lavender-dim hover:bg-lavender-dim/5"
+            className="flex w-full items-center justify-center gap-1 border-t border-line px-2 py-1.5 text-body-lg font-semibold text-lavender-dim hover:bg-lavender-dim/5"
           >
             {expanded ? (
               <>

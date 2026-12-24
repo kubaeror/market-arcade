@@ -41,7 +41,7 @@ export function LotBidForm({
   const directory = useActorDirectory(profileId)
   return (
     <>
-      <section className="space-y-3 rounded-xl border border-lavender-dim/25 bg-lavender-dim/4 p-3">
+      <section className="space-y-3 rounded-card border border-lavender-dim/25 bg-lavender-dim/4 p-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-[180px] flex-1 space-y-1">
               <label className="block">
@@ -64,7 +64,7 @@ export function LotBidForm({
                   />
                 </div>
               </label>
-              <div className="flex flex-wrap items-center gap-2 text-[10px] text-text3">
+              <div className="flex flex-wrap items-center gap-2 text-micro text-text3">
                 <button
                   type="button"
                   onClick={() => setBidInput(centsToInput(minNext))}
@@ -97,13 +97,13 @@ export function LotBidForm({
               Place bid {bidCents != null ? formatUsd(bidCents) : ''}
             </Button>
           </div>
-          {bidInput && bidError && <p className="text-[11px] text-loss">{bidError}</p>}
+          {bidInput && bidError && <p className="text-body-lg text-loss">{bidError}</p>}
           {bidShortfall && (
-            <p className="text-[11px] text-loss">
+            <p className="text-body-lg text-loss">
               Bid exceeds your Vault Balance of {formatUsd(vaultBalanceCents)}.
             </p>
           )}
-          <div className="grid gap-1 text-[11px] text-text3 sm:grid-cols-2">
+          <div className="grid gap-1 text-body-lg text-text3 sm:grid-cols-2">
             <span>
               Escrow for this bid:{' '}
               <span className="num text-text">{formatUsd(bidCents ?? 0)}</span> from Vault Balance
@@ -116,12 +116,12 @@ export function LotBidForm({
             </span>
           </div>
           {lot.bid_count > 0 && !leading && (
-            <p className="text-[10px] text-text3">
+            <p className="text-micro text-text3">
               Leading bid is {formatUsd(currentBid)} by {bidderLabel(lot.highest_bidder_id ?? 'unknown', profileId, { names: directory.names })}.
             </p>
           )}
           {leading && (
-            <p className="text-[10px] text-profit">
+            <p className="text-micro text-profit">
               You currently lead at {formatUsd(currentBid)}. A new bid must be at least {formatUsd(minNext)}.
             </p>
           )}

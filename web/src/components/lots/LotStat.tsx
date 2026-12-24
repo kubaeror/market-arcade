@@ -12,7 +12,7 @@ export function Stat({
   tone?: 'default' | 'lavender' | 'warn'
 }) {
   return (
-    <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
+    <div className="rounded-card border border-line bg-bg/50 px-3 py-2">
       <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
@@ -22,7 +22,7 @@ export function Stat({
       >
         {value}
       </p>
-      {sub && <p className="mt-0.5 text-[10px] text-text3">{sub}</p>}
+      {sub && <p className="mt-0.5 text-micro text-text3">{sub}</p>}
     </div>
   )
 }

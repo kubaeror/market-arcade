@@ -43,7 +43,7 @@ export function AuctionCard({
         <h3 className="line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
           {lotTitle(lot)}
         </h3>
-        <p className="mt-0.5 text-[10px] text-text3">
+        <p className="mt-0.5 text-micro text-text3">
           <span className="num" title={lot.id}>
             {shortRef(lot.id)}
           </span>{' '}
@@ -69,7 +69,7 @@ export function AuctionCard({
     <AuctionHighlights items={lot} lookup={lookup} />
 
     {lot.description && (
-      <p className="line-clamp-2 text-[11px] leading-relaxed text-text2">{lot.description}</p>
+      <p className="line-clamp-2 text-body-lg leading-relaxed text-text2">{lot.description}</p>
     )}
 
     <div className="flex flex-wrap gap-1">
@@ -88,17 +88,17 @@ export function AuctionCard({
       {!leading && myBid && <Badge tone="neutral">Your bid {formatUsd(myBid.amount)}</Badge>}
     </div>
 
-    <div className="grid grid-cols-2 gap-2 text-[11px]">
-      <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
+    <div className="grid grid-cols-2 gap-2 text-body-lg">
+      <div className="rounded-inner border border-line bg-bg/50 px-2.5 py-2">
         <p className="text-micro tracking-wide text-text3 uppercase">
           {lot.bid_count > 0 ? 'Current bid' : 'Start price'}
         </p>
         <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">{formatUsd(currentBid)}</p>
-        <p className="num mt-0.5 text-[10px] text-text3">
+        <p className="num mt-0.5 text-micro text-text3">
           min bid {formatUsd(minNextBidCents(lot))}
         </p>
       </div>
-      <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
+      <div className="rounded-inner border border-line bg-bg/50 px-2.5 py-2">
         <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
           <Clock3 className="size-2.5" aria-hidden />{' '}
           {lot.status === 'live' && !timeState.ended ? 'Ends in' : 'Status'}
@@ -111,14 +111,14 @@ export function AuctionCard({
         >
           {lot.status === 'live' && !timeState.ended ? timeState.label : lotStatusLabel(lot.status)}
         </p>
-        <p className="text-[10px] text-text3">
+        <p className="text-micro text-text3">
           {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching
         </p>
       </div>
     </div>
 
     <footer className="mt-auto flex items-center justify-between gap-2 border-t border-line pt-3">
-      <span className="num text-[10px] text-text3">
+      <span className="num text-micro text-text3">
         {lot.item_count} pos · {formatQty(lot.unit_count)}u
       </span>
       <div className="flex items-center gap-2">

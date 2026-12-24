@@ -32,7 +32,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
           className="pointer-events-none absolute inset-0 opacity-80"
           style={{
             background:
-              'radial-gradient(80% 120% at 15% 0%, rgba(128,108,245,0.14), transparent 55%), radial-gradient(70% 110% at 90% 20%, rgba(183,167,255,0.10), transparent 60%), linear-gradient(180deg, #221f2c 0%, #100f14 100%)',
+              'radial-gradient(80% 120% at 15% 0%, rgba(128,108,245,0.14), transparent 55%), radial-gradient(70% 110% at 90% 20%, rgba(183,167,255,0.10), transparent 60%), linear-gradient(180deg, var(--color-hero-mid) 0%, var(--color-canvas) 100%)',
           }}
         />
         <div className="relative grid gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:p-8">
@@ -70,10 +70,10 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                   body: 'Large or risky trades raise Exposure. High Exposure risks leaks and cooling-off.',
                 },
               ].map((item) => (
-                <div key={item.title} className="rounded-xl border border-line bg-bg/55 p-3">
+                <div key={item.title} className="rounded-card border border-line bg-bg/55 p-3">
                   <item.icon className="size-4 text-lavender" aria-hidden />
                   <p className="mt-2 font-display text-xs font-semibold text-text">{item.title}</p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-text3">{item.body}</p>
+                  <p className="mt-1 text-body-lg leading-relaxed text-text3">{item.body}</p>
                 </div>
               ))}
             </div>
@@ -85,7 +85,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                 View The Vault Files campaign
               </Link>
             </div>
-            <p className="text-[11px] leading-relaxed text-text3">
+            <p className="text-body-lg leading-relaxed text-text3">
               {trustGate
                 ? `Cipher is in your network, but the Quiet Desk perk needs Trust L${required ?? 1} (current L${current ?? 0}). Earn trust through Cipher’s questline and Exchange activity.`
                 : 'Cipher is not in your network yet. Progress The Vault Files campaign chapter 7 (“The Quiet Invitation”), or reach the alternative Exchange-volume / net-worth milestones to unlock him.'}
@@ -93,7 +93,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
           </div>
 
           <div className="relative">
-            <div className="rounded-2xl border border-line bg-bg/70 p-4 backdrop-blur">
+            <div className="rounded-panel border border-line bg-bg/70 p-4 backdrop-blur">
               <div className="flex items-center gap-3">
                 {cipher ? (
                   <Avatar
@@ -110,7 +110,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                   <p className="font-display text-sm font-semibold text-text">
                     {cipher?.name ?? 'Tomasz “Cipher” Nowak'}
                   </p>
-                  <p className="text-[11px] text-text2">
+                  <p className="text-body-lg text-text2">
                     {cipher?.nickname ? `“${cipher.nickname}” · ` : ''}
                     {cipher?.role ?? 'Private broker; owns the Quiet Desk'}
                   </p>
@@ -123,30 +123,30 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                 </div>
               </div>
               {cipher?.bio && (
-                <p className="mt-3 text-[11px] leading-relaxed text-text2">{cipher.bio}</p>
+                <p className="mt-3 text-body-lg leading-relaxed text-text2">{cipher.bio}</p>
               )}
               <div className="mt-4 space-y-1.5">
                 <p className="micro-label text-text3">Quiet Desk perk chain</p>
                 {quietPerks.length === 0 ? (
-                  <p className="text-[11px] text-text3">
+                  <p className="text-body-lg text-text3">
                     Meet Cipher in the Network to reveal his Quiet Desk trust perks.
                   </p>
                 ) : (
                   quietPerks.map((perk) => (
                     <div
                       key={`${perk.level}-${perk.id}`}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface/70 px-2.5 py-2"
+                      className="flex items-start justify-between gap-2 rounded-inner border border-line bg-surface/70 px-2.5 py-2"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-[11px] font-semibold text-text">{perk.name}</p>
-                        <p className="text-[10px] text-text3">Trust L{perk.level}</p>
+                        <p className="truncate text-body-lg font-semibold text-text">{perk.name}</p>
+                        <p className="text-micro text-text3">Trust L{perk.level}</p>
                       </div>
                       <div className="shrink-0 text-right">
                         <Badge tone={perk.unlocked ? 'lavender' : 'outline'} className="text-micro">
                           {perk.unlocked ? 'Active' : 'Locked'}
                         </Badge>
                         {perk.params.cut_bps != null && (
-                          <p className="num mt-1 text-[10px] text-text2">
+                          <p className="num mt-1 text-micro text-text2">
                             {formatRateBps(perk.params.cut_bps, 1)} cut
                           </p>
                         )}

@@ -74,7 +74,7 @@ export function LotSummarySection({
       </div>
 
       {lot.description && (
-        <p className="rounded-xl border border-line bg-bg/40 px-3 py-2.5 text-xs leading-relaxed text-text2">
+        <p className="rounded-card border border-line bg-bg/40 px-3 py-2.5 text-xs leading-relaxed text-text2">
           {lot.description}
         </p>
       )}
@@ -120,7 +120,7 @@ export function LotSummarySection({
         />
       </div>
 
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-text3">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-body-lg text-text3">
         <span>
           Seller <span className="text-text2">{seller}</span>
         </span>
@@ -144,7 +144,7 @@ export function LotSummarySection({
       </div>
 
       {auctionLike && live && (
-        <p className="flex items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2 text-[11px] leading-relaxed text-text3">
+        <p className="flex items-start gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-body-lg leading-relaxed text-text3">
           <Clock3 className="mt-0.5 size-3.5 shrink-0 text-lavender-dim" aria-hidden />
           <span>
             <span className="font-semibold text-text2">Anti-snipe:</span> a bid in the final 5 game minutes extends

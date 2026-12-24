@@ -18,7 +18,7 @@ import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
-import { SkeletonCard } from '../ui/Skeleton'
+import { SkeletonGrid } from '../ui/Skeleton'
 import { EmptyState, ErrorState, InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
 import { BundleLotCard } from './BundleLotCard'
@@ -126,11 +126,11 @@ export function BundleLotsTab({
       </div>
 
       {lotsQuery.isLoading ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
+        <SkeletonGrid
+          count={6}
+          label="Loading bundle lots"
+          columnsClassName="gap-3 md:grid-cols-2 xl:grid-cols-3"
+        />
       ) : lotsQuery.isError ? (
         <ErrorState error={lotsQuery.error} onRetry={() => void lotsQuery.refetch()} />
       ) : lots.length === 0 ? (
@@ -235,7 +235,7 @@ export function BundleLotsTab({
               </span>
             </div>
             {buyShortfall && (
-              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-[11px] text-loss">
+              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg text-loss">
                 Insufficient Vault Balance — you need {formatUsd(buyPrice - vaultBalance)} more.
               </p>
             )}
