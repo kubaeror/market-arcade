@@ -527,7 +527,7 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
 
     let facets = send_json(&app, Method::GET, "/api/market/facets", &[], None).await;
     assert_eq!(facets.status, StatusCode::OK);
-    assert_eq!(facets.json["total_skus"], 38_346);
+    assert_eq!(facets.json["total_skus"], 37_945);
     assert_eq!(facets.json["categories"].as_array().map(Vec::len), Some(17));
     assert_eq!(facets.json["rarities"].as_array().map(Vec::len), Some(19));
     assert_eq!(
@@ -544,8 +544,8 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     )
     .await;
     assert_eq!(market_items.status, StatusCode::OK);
-    assert_eq!(market_items.json["total"], 38_346);
-    assert_eq!(market_items.json["total_pages"], 19_173);
+    assert_eq!(market_items.json["total"], 37_945);
+    assert_eq!(market_items.json["total_pages"], 18_973);
     assert_eq!(market_items.json["items"].as_array().map(Vec::len), Some(2));
 
     let vault_items = send_json(
@@ -557,18 +557,18 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     )
     .await;
     assert_eq!(vault_items.status, StatusCode::OK);
-    assert_eq!(vault_items.json["total"], 38_346);
-    assert_eq!(vault_items.json["total_pages"], 19_173);
+    assert_eq!(vault_items.json["total"], 37_984);
+    assert_eq!(vault_items.json["total_pages"], 18_992);
     assert_eq!(vault_items.json["items"].as_array().map(Vec::len), Some(2));
 
     let screener = send_json(&app, Method::GET, "/api/screener", &[], None).await;
     assert_eq!(screener.status, StatusCode::OK);
-    assert_eq!(screener.json["total"], 38_346);
-    assert_eq!(screener.json["market_count"], 38_346);
-    assert_eq!(screener.json["consensus_count"], 38_346);
+    assert_eq!(screener.json["total"], 37_945);
+    assert_eq!(screener.json["market_count"], 37_945);
+    assert_eq!(screener.json["consensus_count"], 37_945);
     assert_eq!(screener.json["page"], 1);
     assert_eq!(screener.json["per_page"], 50);
-    assert_eq!(screener.json["total_pages"], 767);
+    assert_eq!(screener.json["total_pages"], 759);
     assert_eq!(screener.json["items"].as_array().map(Vec::len), Some(50));
     assert_eq!(screener.json["screens"], json!([]));
     let screener_row = &screener.json["items"][0];
@@ -601,14 +601,11 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     .await;
     assert_eq!(keys.status, StatusCode::OK);
     let keys_total = keys.json["total"].as_u64().expect("keys total");
-    assert!(keys_total > 0);
-    assert!(
-        keys.json["items"]
-            .as_array()
-            .expect("keys items")
-            .iter()
-            .all(|row| row["category"] == "keys")
+    assert_eq!(
+        keys_total, 0,
+        "non-tradable keys are excluded from screener rows"
     );
+    assert_eq!(keys.json["items"], json!([]));
     let screens = json!([
         {
             "id": "keys_alert",

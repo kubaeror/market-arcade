@@ -133,6 +133,31 @@ fn push_counts(out: &mut String, summary: &ValidationSummary) {
     out.push('\n');
 }
 
+fn push_tradability_policy(out: &mut String) {
+    out.push_str(
+        "### Non-tradable classification (marketplace policy)\n\n\
+         Single-source helper `domain::catalog::is_tradable_classification` (mirrored by\n\
+         `CatalogIndex::base_is_tradable` / `sku_is_tradable`, `is_sku_retail_sellable`\n\
+         and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:\n\n\
+         - all keys (`item_type == \"key\"` or `category == \"keys\"`): 39 base items in the\n  \
+         shipped catalog. Keys stay purchasable from VAULT730 at **normal price only**\n  \
+         (no promos, no buyback, no trading) and remain allowed as Armory rewards and\n  \
+         container-opening consumables.\n\
+         - five collectible medal/trophy kinds: `service_medal` (75),\n  \
+         `premier_season_coin` (145), `tournament_finalist_trophy` (100),\n  \
+         `old_pick_em_trophy` (33), `fantasy_trophy` (9) — 362 base items. Hidden from\n  \
+         Vault retail and excluded from every acquisition/minting source\n  \
+         (Armory/quests/containers/events/bot seeds/games) and all trading venues.\n\n\
+         Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,\n\
+         charms, agents, music kits, patches and graffiti remain tradable. Server read\n\
+         models apply these shared helpers (never duplicated kind lists) so lists,\n\
+         facets, totals, search, suggestions, cached rows and ETags stay consistent;\n\
+         legacy owned non-tradables remain in inventory with `tradable: false` until a\n\
+         reset, and hydration cleanly cancels/refunds legacy trading state referencing\n\
+         them (see `docs/API.md`).\n\n",
+    );
+}
+
 fn push_schema(out: &mut String, catalog: &Catalog) {
     let _ = writeln!(
         out,
@@ -346,6 +371,7 @@ pub fn write_catalog_docs(
     let mut out = String::new();
     push_header(&mut out, catalog, image_files, image_bytes, catalog_bytes);
     push_counts(&mut out, summary);
+    push_tradability_policy(&mut out);
     push_schema(&mut out, catalog);
     push_containers(&mut out, catalog);
     push_pricing(&mut out);

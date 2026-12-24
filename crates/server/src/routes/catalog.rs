@@ -108,7 +108,9 @@ pub async fn lookup(
     let mut missing = Vec::new();
     let cheapest_asks = crate::routes::market::read_list::cheapest_asks_by_sku(&world);
     for sku_id in requested {
-        if let Some(sku) = index.sku(&sku_id) {
+        if let Some(sku) = index.sku(&sku_id)
+            && world.is_sku_tradable(&sku.id)
+        {
             let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
             items.push(summary_for(
                 index,

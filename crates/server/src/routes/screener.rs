@@ -550,7 +550,11 @@ fn build_snapshot(
     let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer);
     let newest_listed = crate::routes::market::read_list::newest_listed_by_sku(world);
-    let consensus = world.analyst_consensus_list(world.world_time_ms);
+    let consensus: Vec<_> = world
+        .analyst_consensus_list(world.world_time_ms)
+        .into_iter()
+        .filter(|snapshot| world.is_sku_tradable(&snapshot.sku))
+        .collect();
     let consensus_count = consensus.len();
     let consensus_by_sku: BTreeMap<&str, _> = consensus
         .iter()
@@ -558,6 +562,9 @@ fn build_snapshot(
         .collect();
     let mut rows = Vec::with_capacity(state.catalog.skus.len());
     for sku in &state.catalog.skus {
+        if !world.is_sku_tradable(&sku.id) {
+            continue;
+        }
         let quote = world
             .quote_lite_with_book(&sku.id, viewer, &books)
             .map_err(ApiError::from)?;

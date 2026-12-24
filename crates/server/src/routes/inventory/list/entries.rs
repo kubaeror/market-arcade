@@ -144,6 +144,8 @@ pub(super) fn build_entries(
             container_opens_available: None,
             container_ev_per_open_cents: None,
             promo_purchase: item.promo_purchase,
+            tradable: item.tradable,
+            sellable_to_vault: item.sellable_to_vault,
         });
     }
     for stack in &snapshot.stacks {
@@ -244,6 +246,8 @@ pub(super) fn build_entries(
             container_opens_available: opens_available,
             container_ev_per_open_cents: ev,
             promo_purchase: stack.promo_purchase,
+            tradable: stack.tradable,
+            sellable_to_vault: stack.sellable_to_vault,
         });
     }
     (entries, snapshot.lockers, main_locker_id)

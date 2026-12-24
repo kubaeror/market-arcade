@@ -2038,7 +2038,7 @@ In addition to the shared auth/session/persistence codes:
 
 | Status | `error.code` | When |
 | --- | --- | --- |
-| 404 | `sku_not_found` | Unknown SKU on any Market route/preview/order |
+| 404 | `sku_not_found` | Unknown or non-tradable SKU on any Market route/preview/order |
 | 404 | `order_not_found` | Unknown order or order owned by another profile |
 | 404 | `ladder_not_found` | Unknown ladder or ladder owned by another profile |
 | 409 | `order_not_open` | Cancelling an already filled/cancelled order (or skipped preview) |
@@ -2055,12 +2055,59 @@ In addition to the shared auth/session/persistence codes:
 | 400 | `invalid_sort` | Unknown `sort` on `/api/market/items` |
 | 400 | `invalid_interval` | Candles `interval` is not `5m`, `1h` or `1d` |
 | 400 | `invalid_venue` | Unknown `venue` filter on tape/trades |
+| 409 | `item_not_tradable` | Order/trade/favorite targets a non-tradable SKU (keys and the five collectible medal/trophy kinds); adds `sku` |
 | 413/415 | `payload_too_large`/`unsupported_media_type` | Shared body/content-type rules |
+
+### Non-tradable items (keys and collectible medals/trophies)
+
+Catalog classification is single-sourced in `domain::catalog` (and mirrored in
+the engine catalog index): keys (`item_type == "key"` or `category == "keys"`)
+and the five collectible kinds `service_medal`, `premier_season_coin`,
+`tournament_finalist_trophy`, `old_pick_em_trophy` and `fantasy_trophy`
+(362 base items in the shipped catalog) are **non-tradable**. Normal skins,
+stickers, containers, pins and all other collectibles remain tradable. Policy:
+
+- Market (`/api/market/*`, `/api/catalog/lookup`, `/api/screener`) excludes all
+  non-tradables from lists, facets/mover/total/count calculations and cached
+  snapshot rows. Direct `/api/market/items/{sku}`, `/book`, `/trades` and
+  `/candles` reads for a non-tradable SKU return `404 sku_not_found` (never
+  304); `/api/catalog/lookup` reports non-tradable known SKUs in `missing`.
+  Market order/ladder/basket preview/placement, auto-buy rules and auto-buy
+  fills reject non-tradables with `409 item_not_tradable` (`sku` extra).
+- VAULT730 excludes the five collectible kinds completely: they are hidden from
+  `/api/vault/items`, detail (`404 sku_not_found`), intake rows, promos,
+  campaigns and deals, cannot be acquired from Vault/Armory/quests/containers/
+  events/bot seeds, and buyback/checkout reject them. **Keys remain visible and
+  purchasable in Vault at normal price only** — no promotions, no buyback
+  (`buyback_available: false`, `buyback_cents: null`) and no trading. Vault
+  detail for a key returns `tradable: false`; ordinary items return `true`.
+- `/api/exchange/*` trade inventory/partner books/suggestions/budget and
+  favorites exclude non-tradables (favorites hide legacy entries and reject new
+  favorite toggles with `409 item_not_tradable`); OTC quotes/execution reject
+  non-tradables with `409 item_not_tradable`. Open legacy Exchange/Quiet deals,
+  Wanted ads and live Lot House lots containing or targeting non-tradables are
+  hidden from read models (`404 offer_not_found`/`quiet_deal_not_found`/
+  `wanted_ad_not_found`/`lot_not_found` on direct reads) and rejected at use.
+  Terminal history remains visible.
+- Inventory keeps legacy owned non-tradables and adds `tradable: bool` (false
+  for keys and the five kinds) and `sellable_to_vault: bool` (false for
+  non-tradables) on entries; Vault item cards/detail add `tradable: bool`.
+- Hydration runs deterministic, idempotent, revision-neutral cleanup
+  (`World::sanitize_non_tradable_state()`) after rebuilding the catalog index:
+  open Market orders/icebergs/ladders on non-tradables are cancelled with the
+  standard escrow refunds; auto-buy rules targeting them are removed; legacy
+  Vault promos/overhangs/campaign featured SKUs are removed/pruned; open
+  Exchange offers/Quiet deals/indications/Wanted ads/live lots are
+  cancelled/expired/returned with refunds. Profile-owned items are never
+  removed (legacy owned items remain owned until a reset), and clean snapshots
+  hydrate byte-identically. Legacy non-tradable credit collateral remains
+  fail-closed (liquidation blocked, remove/repay available) until reset.
 
 ### `GET /api/market/facets`
 
 Public filter vocabulary derived from the loaded catalog for frontend filter
-panels. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
+panels. Non-tradable SKUs (keys + the five collectible medal/trophy kinds) are
+excluded from every count and from `total_skus`. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "count" }], "rarities": [{ "id", "name", "color", "tier", "count" }],
 "collections": [{ "id", "name", "count" }], "wears": [{ "id", "name",
 "count" }], "editions": [{ "id", "name", "count" }], "sticker_types": [{ "id",
@@ -2081,7 +2128,7 @@ no-cache, must-revalidate`); a matching `If-None-Match` (including `*`, weak
 
 ### `GET /api/market/movers`
 
-Public top movers for the ticker. Query `limit` defaults to 6 and clamps to
+Public top movers for the ticker; non-tradable SKUs are excluded. Query `limit` defaults to 6 and clamps to
 `1..=20`. **200 OK** returns `{ "limit", "gainers": [MarketMover],
 "losers": [MarketMover], "revision", "world_time_ms" }`, where each
 `MarketMover` is `{ "sku", "name", "category", "rarity", "image",
@@ -2099,7 +2146,10 @@ catalog/content versions. **Errors:** `400 invalid_request` for a non-integer
 
 ### `GET /api/market/items`
 
-Public paginated SKU catalog + live market summary. Query parameters:
+Public paginated SKU catalog + live market summary. Only tradable SKUs are
+listed, filtered, sorted, counted and paginated (keys and the five collectible
+medal/trophy kinds are excluded from `items`, `total`, `total_pages` and every
+filter/search match). Query parameters:
 
 - `search` (case-insensitive substring of SKU/base/display name),
 - `category`, `rarity`, `collection` (base collection id), `wear`, `edition`,
@@ -2180,10 +2230,10 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "promo_purchase": false
     }
   ],
-  "total": 38346,
+  "total": 37945,
   "page": 1,
   "per_page": 24,
-  "total_pages": 1598,
+  "total_pages": 1582,
   "revision": 12,
   "world_time_ms": 1766210000000
 }
@@ -2227,8 +2277,9 @@ comma-separated list of SKU ids (tokens trimmed, duplicates removed preserving
 first-seen order; max 100 unique SKUs and 8,192 raw bytes). Optional session
 cookie applies own-quote-excluded FVM like the market summary reads. **200
 OK** returns `{ "items": [MarketItemSummary], "missing": ["sku"], "revision",
-"world_time_ms" }`; known SKUs appear in request order, unknown ids are
-reported in `missing` instead of failing the whole request. Supports strong
+"world_time_ms" }`; tradable known SKUs appear in request order, unknown ids
+and non-tradable SKUs are reported in `missing` instead of failing the whole
+request. Supports strong
 `ETag` / `If-None-Match` 304 keyed by the parsed SKU order, viewer, revision/time
 and catalog/content versions; invalid `skus` requests return 400, never 304.
 **Errors:** `400 invalid_request` for a
@@ -2307,7 +2358,7 @@ revision/time, catalog/content versions and optional viewer; since the
 indicative payload is a pure function of that world state and content config,
 304 behavior is unchanged.
 
-**Errors:** `404 sku_not_found` (never 304 even with `If-None-Match: *`).
+**Errors:** `404 sku_not_found` for unknown or non-tradable SKUs (never 304 even with `If-None-Match: *`).
 Responses carry a strong `ETag` keyed by SKU, world revision/time, catalog/
 content versions and optional viewer; `If-None-Match` 304 skips snapshot,
 variants, trades, consensus and indicative-book work.
@@ -2355,7 +2406,7 @@ false; it never adds orders, matches or escrow. Backed executable quotes are
 ordinary Market orders and remain visible/executable through the normal
 preview/place endpoints.
 
-**Errors:** `400 invalid_request`; `404 sku_not_found`.
+**Errors:** `404 sku_not_found` for unknown or non-tradable SKUs; `400 invalid_request`.
 
 ### `GET /api/market/items/{sku}/trades`
 
@@ -2364,7 +2415,7 @@ Public recent public prints for a SKU. Accepts the same filters as
 `sku` is forced to the path value. Response is a `TapeResponse` envelope
 (`items`, `total`, `next_cursor`, `revision`, `world_time_ms`).
 
-**Errors:** `400 invalid_request`, `400 invalid_venue`; `404 sku_not_found`.
+**Errors:** `404 sku_not_found` for unknown or non-tradable SKUs; `400 invalid_request`, `400 invalid_venue`.
 
 ### `GET /api/market/items/{sku}/candles`
 
@@ -2827,9 +2878,11 @@ print.
 
 ### `GET /api/screener`
 
-Compact full-catalog Screener query. Optional session cookie applies
+Compact full-catalog Screener query over tradable SKUs only (keys and the five
+collectible medal/trophy kinds are excluded from rows, totals, saved-screen
+matches and `market_count`/`consensus_count`). Optional session cookie applies
 own-quote-excluded FVM and viewer-scoped ETags like `/api/market/items`. The
-server builds one compact row per catalog SKU (market quote, analyst consensus
+server builds one compact row per tradable catalog SKU (market quote, analyst consensus
 and Vault intake state) and caches the snapshot per world
 revision/time/viewer (bounded cache, at most two entries); subsequent queries
 in the same revision evaluate conditions/search/sort/pagination against the
@@ -2906,12 +2959,12 @@ saved-screen summaries):
       "consensus_high_target_cents": 89
     }
   ],
-  "total": 38346,
+  "total": 37945,
   "page": 1,
   "per_page": 50,
-  "total_pages": 767,
-  "market_count": 38346,
-  "consensus_count": 38346,
+  "total_pages": 759,
+  "market_count": 37945,
+  "consensus_count": 37945,
   "screens": [],
   "revision": 42,
   "world_time_ms": 1790000000000
@@ -3090,15 +3143,28 @@ and broadcast a revision event; public Vault reads are open and accept an
 optional session cookie to select the viewer's difficulty pricing/quota and to
 include viewer-scoped fields.
 
+**Non-tradable policy:** the five collectible kinds (`service_medal`,
+`premier_season_coin`, `tournament_finalist_trophy`, `old_pick_em_trophy`,
+`fantasy_trophy`) are hidden completely from Vault storefront/intake/promos/
+campaigns/deals and cannot be acquired or bought back; keys remain visible and
+purchasable from Vault retail at **normal price only**, with no promotions, no
+buyback (`buyback_available: false`, `buyback_cents: null`) and no trading.
+Vault promos/campaigns/deals exclude non-tradable SKUs (keys + five kinds) and
+campaign stock counts only promo-eligible SKUs. Vault item cards/detail expose
+`tradable: bool` (false for keys, true for ordinary items). Hydration removes
+legacy non-tradable promos/overhangs/campaign featured entries and cancels
+related legacy venue state; legacy owned items remain owned in inventory.
+
 ### Shared VAULT730 pricing and state contracts
 
 - **Books:** `vault_retail` owns the Retail Book inventory, `vault_trade_desk`
   owns the Exchange Trade Desk assortment, and `vault_treasury` accounts for
   the shared house reserve. Seeded initial stock is deterministic from the
   world seed: 1–6 unique instances per skin variant and 10–60 units per
-  stackable SKU, plus the rich deterministic Trade Desk assortment (307 total
-  positions: 251 stackables + 56 unique variants; 303 immediately available and
-  4 trade-locked showcase instances; legacy worlds backfilled idempotently).
+  stackable tradable SKU, plus the rich deterministic Trade Desk assortment (288
+  total positions: 232 stackables + 56 unique variants; 284 immediately
+  available and 4 trade-locked showcase instances; legacy worlds backfilled
+  idempotently).
   The initial category caps in `config.json` are calibrated to the curated catalog
   variant counts so the storefront starts open rather than immediately FULL. In
   virtual/large-catalog mode unit caps scale with category SKU growth, FVM caps
@@ -3206,7 +3272,11 @@ include viewer-scoped fields.
   component-wise for multi-item lots), OTC desk bids and negotiated sell band
   (`max_unit_price_cents` is capped at the promo-aware bid) when the user
   sells, Quiet counterparty Bid indications/general-deal valuations, and
-  Exchange partner valuations of received items. While a promo is active the
+  Exchange partner valuations of received items. Only promo-eligible
+  (tradable) SKUs participate: keys and the five collectible medal/trophy kinds
+  are never promo targets, clearance/campaign/event candidates skip them, and
+  legacy non-promo-eligible records are ignored by all promo reads/pricing and
+  removed on hydration. While a promo is active the
   cap is the promo sale quote; after expiry or early exhaustion a persisted
   per-SKU `promo_overhangs` entry (serde default, authoritative over promo
   history) ramps the cap linearly from the promo sale price back to the normal
@@ -3227,7 +3297,9 @@ include viewer-scoped fields.
 ### `GET /api/vault/items`
 
 Public storefront card list. No auth; optional session cookie selects viewer
-difficulty prices. Query parameters: `search`, `category`, `categories`
+difficulty prices. The five hidden collectible kinds are excluded from the
+list, filters, totals and pagination; keys remain listed at normal price with
+no promo. Query parameters: `search`, `category`, `categories`
 (comma-separated category ids, e.g. `knives,gloves`; trimmed, deduplicated and
 validated against the catalog — empty, blank-token or unknown categories return
 `400 invalid_request`; combines with `category` as an intersection), `rarity`,
@@ -3292,12 +3364,13 @@ over-Steam/zero-discount rows); no other sort filters rows.
     "preview_edition": null,
     "preview_stickers": [],
     "delivery_lock_ms": 1800000,
-    "promo_purchase": false
+    "promo_purchase": false,
+    "tradable": true
   }],
-  "total": 38346,
+  "total": 37984,
   "page": 1,
   "per_page": 24,
-  "total_pages": 1598,
+  "total_pages": 1583,
   "revision": 12,
   "world_time_ms": 1766210000000
 }
@@ -3314,7 +3387,10 @@ locked/escrowed) with SKU wear/edition fallback; `preview_float_percentile_bps`,
 float rarity metadata for that preview float against the SKU variant range
 (`null`/`[]` without a preview float); `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
-from an active promo (so a purchase carries the R14 capped-buyback marker).
+from an active promo (so a purchase carries the R14 capped-buyback marker);
+`tradable` is `false` for keys and `true` for ordinary items (keys have
+`promo: null`, `promo_purchase: false`, `buyback_available: false` and
+`buyback_cents: null`).
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
 `ETag` keyed by normalized filters/search/sort/page/per_page, world
@@ -3325,7 +3401,8 @@ authenticated) before catalog filters/quoting work. Errors are never 304.
 ### `GET /api/vault/items/{sku}`
 
 Public SKU detail with summary fields flattened at top level, `description`,
-sibling `variants` (`sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
+sibling `variants` (hidden five collectible kinds excluded; keys have
+`buyback_cents: null`; `sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
 `buyback_cents`, `stock_units`, `intake_state`), available house Retail Book
 `instances` (`id`, `float_micro`, `min_float_micro`, `max_float_micro`,
 `float_percentile_bps`, `float_tier`, `float_badges`, `wear`, `edition`,
@@ -3341,7 +3418,7 @@ Supports strong `ETag` / `If-None-Match` 304 keyed by SKU, world revision/time,
 catalog/content versions and optional viewer (304 skips variants, instances,
 quotes, history and trades work).
 
-**Errors:** `404 sku_not_found` (never 304).
+**Errors:** `404 sku_not_found` for unknown or hidden non-retail-sellable SKUs (never 304). Keys resolve normally with `tradable: false`, no promo, `buyback_available: false` and `buyback_cents: null`; ordinary items return `tradable: true`.
 
 ### `POST /api/vault/checkout/preview` and `POST /api/vault/cart/revalidate`
 
@@ -3463,14 +3540,17 @@ public provenance trades for eligible instances and returns `sold_instances`,
 `message`.
 
 **Errors:** `400 item_locked`, `400 insufficient_items`,
-`404 instance_not_found`, `409 vault_intake_full` (extra `sku`),
+`404 instance_not_found`, `409 item_not_tradable` (keys and the five hidden
+collectible medal/trophy kinds), `409 vault_intake_full` (extra `sku`),
 `409 vault_quota_exceeded` (extras `scope` = `units|value|sku_units`,
 `remaining`), `409 vault_reserve_low`, `409 vault_buyback_suspended` (extra
-`sku`), `401 unauthorized`, validation errors.
+`sku`, e.g. keys have no buyback quote), `401 unauthorized`, validation errors.
 
 ### `GET /api/vault/intake`
 
-Public intake summary; optional session cookie adds viewer quota. SKU rows are
+Public intake summary; optional session cookie adds viewer quota. Only tradable
+SKUs appear in `items`/`total` (keys and hidden collectible kinds are excluded);
+category status rows remain derived from the Vault catalog. SKU rows are
 paginated (sorted by SKU id): query `page` (1-based, default 1), `per_page`
 (default 100, clamps to `1..=500`), optional `category` (category id filter),
 optional `skus` (comma-separated filter bounded to 100 unique SKUs with the
@@ -3483,7 +3563,8 @@ summaries: `sku`, `category`, `stock_units`, `target_units_micro`,
 `demand_score_bps`, `demand_label`, `days_of_supply`), `total` (matching SKU
 count before pagination), `page`, `per_page`, `total_pages`, `user_quota`,
 `quota_reset_at_ms`, `window_ms`, `revision`, `world_time_ms`. The default
-page cap keeps the response bounded (~100 rows instead of all 38,346); clients
+page cap keeps the response bounded (~100 rows instead of all tradable catalog
+rows); clients
 that need every row fetch pages of 500 (the Screener uses the compact
 `GET /api/screener` query below). **Errors:** `400
 invalid_request` for malformed pagination or an invalid `skus` list.
@@ -3492,6 +3573,8 @@ invalid_request` for malformed pagination or an invalid `skus` list.
 
 Public promo views evaluated at effective projected idle time;
 `?include_history=true` returns bounded history (newest start first).
+Non-tradable SKUs (keys + five collectible kinds) never produce or appear in
+promo views; legacy records are ignored by reads and removed on hydration.
 **200 OK**: `items` (`PromoView` fields described above plus
 `campaign_id`/`campaign_kind`), `total`, `revision`, `world_time_ms` (the
 effective projected time used for `active`). **Errors:** `400 invalid_request`
@@ -3556,7 +3639,9 @@ sale), `sale_price_cents` (real promo sale), `discount_bps`, `promo_id`,
 ### `GET /api/vault/deals`
 
 Public CS.MONEY-style deals rows/carousels for the storefront, evaluated at
-effective projected idle time. Query: `limit` per section (default 8, clamp
+effective projected idle time. Non-tradable SKUs are excluded from every
+section/scan and campaign views only include promo-eligible featured items.
+Query: `limit` per section (default 8, clamp
 1–20). **200 OK**: `sections` (one `DealSectionView` per active hero campaign
 with id `campaign:<id>` plus generic rows `best_deals`, `knives_gloves`,
 `stickers`, `cases_capsules`, `under_5`), top-level `total` (number of sections
@@ -3706,7 +3791,9 @@ excluded when set).
     "container_keys_owned": null,
     "container_opens_available": null,
     "container_ev_per_open_cents": null,
-    "promo_purchase": false
+    "promo_purchase": false,
+    "tradable": true,
+    "sellable_to_vault": true
   }],
   "groups": [{ "key": "sku:sticker-34_stack", "label": "Sticker | ...", "items": [], "total_units": 3, "total_value_cents": 99, "total_pnl_cents": 39 }],
   "total": 1,
@@ -3738,7 +3825,10 @@ shared engine float helper (stack entries carry `null`/`[]`). `stickers` keeps t
 (empty for stacks) so Trade/Inventory cards render sticker thumbnails without
 N+1 lookups. Container stacks include key SKU, owned matching keys, available
 opens and EV per open. Lockers are not restrictions: moving items never
-changes ownership, locks/escrow or valuation.
+changes ownership, locks/escrow or valuation. Every entry (instance or stack)
+carries `tradable` and `sellable_to_vault`: both are `false` for non-tradable
+legacy keys and the five collectible kinds and `true` for ordinary tradable
+items; legacy owned non-tradables remain visible in inventory.
 
 **Errors:** `401 unauthorized`, `400 invalid_group_by`/`invalid_sort`/
 `invalid_sort_dir`/`invalid_request`.
@@ -4383,9 +4473,11 @@ read via `GET /api/offline-report`.
   same lock and fingerprint bump path (catch-up progress uses revision-neutral
   checkpoints). Startup validates the loaded catalog/content pack, applies
   ordered snapshot schema migrations (rejecting a newer, missing or malformed
-  `schema_version`), hydrates legacy fields per subsystem, accepts legacy
-  snapshots without metadata (attached in memory and persisted on the next
-  snapshot write) and logs catalog/content/config fingerprint drift as a
+  `schema_version`), hydrates legacy fields per subsystem (including the
+  deterministic revision-neutral non-tradable cleanup described in
+  **Non-tradable items** above; clean snapshots remain byte-identical), accepts
+  legacy snapshots without metadata (attached in memory and persisted on the
+  next snapshot write) and logs catalog/content/config fingerprint drift as a
   warning. Any persisted active session is recovered by clearing it and
   catching up elapsed real time offline at x1 within the bounded startup budget
   (`STARTUP_CATCHUP_MAX_TICKS`, default 32 ticks; deferring the remainder to
@@ -4481,8 +4573,10 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   `base_name`, `image`, `category`, `category_name`, `rarity`, `rarity_name`,
   `rarity_color`, `collection?`, `collection_name?`, `wear_name?`,
   `stickers[{slot,sticker_sku,name,image}]`, `reference_price_cents`,
-  `discount_vs_reference_bps` (unit basis) and `unlock_at_ms?`. Unknown
-  partner: `404 partner_not_found`.
+  `discount_vs_reference_bps` (unit basis) and `unlock_at_ms?`. Partner books,
+  trade inventory, suggestions, budget selection and partner counts exclude
+  non-tradables (keys and five collectible kinds); corrupted/blank rows are
+  skipped. Unknown partner: `404 partner_not_found`.
 - `GET /api/exchange/trade/items` — public (optional session cookie for viewer
   partner unlock / viewer-aware reference quote). Query params: `partner`
   (default `trade_desk`), `search`, `category` or `categories` (comma),
@@ -4514,12 +4608,13 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
   ignored for other lock modes (invalid values still return `400 invalid_request`). `sort=ending_soon` orders locked rows by unlock time ascending
   first, then unlocked rows by value descending. Invalid sort/param returns `400 invalid_request`
   (`invalid_request` code); unknown partner `404 partner_not_found`. The
-  deterministic Trade Desk seed/backfill stocks **307 positions** across all
-  current catalog categories: 251 stackables (stickers, cases/capsules, keys,
-  collectibles, charms, agents, music kits, pins, patches, graffiti) + 56 unique
-  variants (52 unlocked + 4 locked showcase instances; some with 1–4 applied
-  stickers and cost-basis-accounted seed stickers), i.e. **303 available + 4
-  locked** (counts grow with new stackable catalog SKUs). Legacy worlds are backfilled idempotently without
+  deterministic Trade Desk seed/backfill stocks **288 positions** across all
+  tradable current catalog categories after excluding non-tradable keys and the
+  five collectible medal/trophy kinds: stackables (stickers, cases/capsules,
+  tradable collectibles, charms, agents, music kits, pins, patches, graffiti) +
+  56 unique variants (52 unlocked + 4 locked showcase instances; some with 1–4 applied
+  stickers and cost-basis-accounted seed stickers), i.e. **284 available + 4
+  locked** (counts grow with new tradable stackable catalog SKUs). Legacy worlds are backfilled idempotently without
   resetting state, duplicating items, or minting to profiles; hydration
   propagates seed errors instead of ignoring them. When the server catalog has
   new SKUs, legacy hydration rebuilds the persisted `CatalogIndex`, adds
@@ -4561,9 +4656,12 @@ Desk inventory is a rich deterministic 307-position assortment (251 stackables
 - `GET /api/exchange/trade/favorites` / `POST /api/exchange/trade/favorites` —
   require session cookie. State is stored per profile (`profile.trade_favorites`
   sorted SKUs, never shared across profiles). `GET` returns `{ revision,
-  world_time_ms, items[], total }`. `POST` body `{ sku, favorite? }` (omitted
-  toggles) returns the updated list plus `sku` and `favorite`; unknown SKU
-  returns `404 sku_not_found`, invalid body/auth return standard errors.
+  world_time_ms, items[], total }` and hides legacy non-tradable favorites.
+  `POST` body `{ sku, favorite? }` (omitted toggles) returns the updated list
+  plus `sku` and `favorite`; unknown SKU returns `404 sku_not_found`, favoriting
+  a non-tradable returns `409 item_not_tradable`, invalid body/auth return
+  standard errors. Open Exchange offers containing non-tradables are hidden
+  from list/detail (`404 offer_not_found`) and rejected at settlement.
 - **Trade lock expiry notifications:** `on_venues_tick` calls
   `sweep_trade_lock_notifications(now_ms)`, which scans locked instances **and
   stacks** whose lock expired and records each `instance_id:unlock_at_ms` /
@@ -4660,7 +4758,9 @@ read from the contact perk chain (`commission_bps`, clamped to configured OTC
 range; Mara L3 250 / L4 175 / L5 100, Viktor L4 200 / L5 100, fallback
 midpoint 300 at L3). Min ticket = perk `min_volume_cents` (Mara $200, Viktor
 $500); max ticket = `min_ticket × 100`; quantity also capped by
-`risk_caps.max_order_units`. Desk inventory/cash are finite.
+`risk_caps.max_order_units`. Desk inventory/cash are finite and
+non-tradable SKUs are excluded from desk inventory, quotes and execution
+(`409 item_not_tradable`).
 
 - `GET /api/otc/desks` — public/optional viewer list `{ items: OtcDeskInfo[],
   total, revision, world_time_ms }` (`desk`, `name`, `contact`, `actor_id`,
@@ -4676,7 +4776,8 @@ $500); max ticket = `min_ticket × 100`; quantity also capped by
 - `POST /api/otc/execute` — auth same body; atomic settlement. Errors:
   `403 contact_locked`/`trust_too_low`, `404 otc_desk_not_found`, `400
   otc_price_out_of_range`, `400 otc_min_ticket`, `409 otc_limit`,
-  `insufficient_funds`/`insufficient_items`. Returns `OtcExecution` (`trade`
+  `409 item_not_tradable` (`sku` extra for keys/five collectible kinds on
+  quotes and execution), `insufficient_funds`/`insufficient_items`. Returns `OtcExecution` (`trade`
   record, `realized_pnl_cents` for sells = `gross − fee − cost basis`,
   balances after, received unique ids).
 - `GET /api/otc/history` — auth; own `{ items: OtcTradeRecord[], total,
@@ -4694,7 +4795,9 @@ unique instances get OTC pedigree. Desk cash/inventory never go negative.
 
 - `GET /api/wanted?status=&sku=&base_id=&poster=&for_you=&mine=` — public
   board; `mine=true`/`for_you=true` require a session cookie (`401
-  unauthorized` otherwise). Each `WantedAdView` flattens `WantedAd` and adds
+  unauthorized` otherwise). Ads whose criteria target non-tradable SKUs/bases
+  are excluded from the board, detail, matches and my-list (direct reads return
+  `404 wanted_ad_not_found`). Each `WantedAdView` flattens `WantedAd` and adds
   `match_units` and `for_you` (units in the viewer's inventory matching the
   criteria, respecting unlocked/unescrowed/locks). `poster` accepts `profile`,
   `contact`, `bot` or an exact poster id.
@@ -4721,7 +4824,8 @@ unique instances get OTC pedigree. Desk cash/inventory never go negative.
   instances get Wanted pedigree. One `venue: "wanted"` tape print per line
   (gross = price × qty). Errors: `wanted_ad_not_found`, `wanted_ad_closed`,
   `wanted_criteria_mismatch`, `invalid_wanted_ad` (e.g. self-fill or
-  full-fill-only partial attempt), `item_locked`, `insufficient_items`.
+  full-fill-only partial attempt), `item_locked`, `insufficient_items`,
+  `item_not_tradable` (non-tradable criteria/items).
 - `POST /api/wanted/{id}/cancel` — auth poster only; returns remaining escrow
   to Vault Balance (`cancelled`). Tick expiry does the same (`expired`).
 
@@ -4743,7 +4847,8 @@ handlers **never broadcast public SSE events** and settlements emit **no
 Counterparties: five deterministic private books (`qc_1`…`qc_5`, anonymous
 labels `Q-A1`…`Q-E5`, archetypes `impatient_fund`, `discreet_collector`,
 `stealth_accumulator`, `liquidity_seeker`, `rebalancing_desk`) with finite
-Vault accounts and private inventory. Indications are deterministic per
+Vault accounts and private inventory (non-tradable positions are excluded from
+`/api/quiet/counterparties` and all Quiet planning/settlement). Indications are deterministic per
 round and expire with `offer_expiry_ms`; asks are profile-buy quotes in
 `buy_premium_range_bps`, bids are profile-sell quotes in
 `sell_discount_range_bps`. Deal value = `FVM × pct_bps / 10 000`; cut =
@@ -4764,7 +4869,9 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
 - `GET /api/quiet/indications` — auth; active indications `{ items:
   QuietIndication[], total, revision, world_time_ms }` (`id`,
   `counterparty_id`, anonymous `label`, `side: "bid"|"ask"`, `sku`,
-  `stackable`, `qty_total`, `qty_remaining`, `pct_bps`, timestamps).
+  `stackable`, `qty_total`, `qty_remaining`, `pct_bps`, timestamps). Only
+  active indications on tradable SKUs are returned; legacy non-tradable
+  indications are ignored and removed on hydration.
 - `GET /api/quiet/counterparties` — auth; Cipher-gated private book list for the
   Quiet deal builder `{ items: QuietCounterpartyInventoryView[], total, revision,
   world_time_ms }`. Each row exposes opaque `id`, anonymous `label`, `archetype`,
@@ -4781,9 +4888,11 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   before/after, `leaked`, `leak_tier?`, `leaked_at_ms?`. Never returns other
   profiles.
 - `GET /api/quiet/deals?status=` — auth; own deals `{ items: QuietDeal[],
-  total, revision, world_time_ms }`.
+  total, revision, world_time_ms }`; open legacy deals containing non-tradable
+  items/indications are hidden.
 - `GET /api/quiet/deals/{id}` — auth; own deal only (`QuietDeal` includes
-  terms, status, `escrow?`, `settlement?`).
+  terms, status, `escrow?`, `settlement?`); hidden legacy open non-tradable
+  deals return `404 quiet_deal_not_found`.
 - `POST /api/quiet/quote` and `POST /api/quiet/preview` — auth. Body is
   either an indication request `{ indication_id, qty, give_instances?,
   give_stacks? }` or a builder `QuietDealRequest`:
@@ -4857,10 +4966,15 @@ with status `active|outbid|won|refunded`, watchers, listing fee, `source`,
 `reason?`, `settlement?`, `closed_at_ms?`). Every item is escrowed in exactly
 one lot; cancel/unsold returns instances/stack lots with preserved basis. All
 settlement uses Vault Balance. Bundle commission 3%, auction/liquidation
-seller commission 5%, auction listing fee $2 non-refundable.
+seller commission 5%, auction listing fee $2 non-refundable. Non-tradable
+contents (keys + five collectible kinds) are rejected on creation/bids/buy-now
+with `409 item_not_tradable`; live legacy lots containing them are hidden from
+reads (`404 lot_not_found` on detail) and cancelled/refunded on hydration.
 
 - `GET /api/lots?kind=&status=&owner=&watching=&search=` — public; optional
-  viewer cookie adds `watching`. `LotView` includes `preview_locked`,
+  viewer cookie adds `watching`. Live lots containing non-tradable items are
+  excluded from lists/detail/my/bids/watched (direct detail returns `404
+  lot_not_found`); terminal lot history remains visible. `LotView` includes `preview_locked`,
   `can_preview`, `preview_requires_trust?`, `bid_requires_trust?`, item views
   (empty when locked), `min_next_bid_cents?`, watcher count, bids (detail
   only). For locked liquidation lots `search` only matches public

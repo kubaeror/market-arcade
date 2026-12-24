@@ -1587,6 +1587,8 @@ export interface InventoryItem {
   container_opens_available?: number | null
   container_ev_per_open_cents?: number | null
   promo_purchase?: boolean
+  tradable?: boolean
+  sellable_to_vault?: boolean
 }
 
 export interface InventoryLockerSummary {
@@ -2182,6 +2184,7 @@ export interface VaultItemSummary {
   preview_stickers?: StickerPreview[]
   delivery_lock_ms?: number
   promo_purchase?: boolean
+  tradable?: boolean
 }
 
 export interface VaultItemsResponse {
