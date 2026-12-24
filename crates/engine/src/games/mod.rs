@@ -1,12 +1,21 @@
-//! VAULT730 Games Arcade engine primitives: shared intrinsic valuation and
-//! exact-SKU prize minting.
+//! VAULT730 Games Arcade engine primitives: shared intrinsic valuation,
+//! exact-SKU prize minting, runtime catalog and bounded persisted state.
 
+pub mod catalog;
 pub mod prizes;
+pub mod state;
 pub mod value;
 
+pub use catalog::GamesCatalog;
 pub use prizes::{
     GamePrizeOutcome, OutcomeKind, RolledPrizeAttrs, UniqueCollisionSet, mint_exact_sku_prize,
     mint_exact_sku_prize_prepared, roll_exact_sku_prize_attrs,
+};
+pub use state::{
+    BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, BotGameStats, CompactOutcome,
+    GameFeedEntry, GameOutcomeWire, GamePreferencesPatch, GameRecord, GameValidationIssue,
+    GamesPreferences, GamesState, ProfileGameStats, ProfileGamesState, SeasonProgress,
+    UpgradeInputRecord, UpgradeStepRecord, validate_preferences_shape,
 };
 pub use value::{
     expected_float_premium_bps_exact, expected_intrinsic_sku_value_cents,

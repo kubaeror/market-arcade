@@ -523,6 +523,7 @@ impl World {
         }
         self.validate_profiles_and_session()?;
         self.validate_auto_buy_invariants()?;
+        self.games.validate_invariants()?;
         self.validate_market_maker_invariants()
     }
 
@@ -719,6 +720,69 @@ impl World {
             return Err(WorldError::Snapshot(
                 "snapshot catalog index does not match loaded catalog".to_string(),
             ));
+        }
+        self.validate_stored_game_refs(catalog)?;
+        Ok(())
+    }
+
+    /// Validates stored game preferences/titles/achievements against the
+    /// loaded catalog and attached games artifact where present.
+    ///
+    /// Denormalized history/feed SKU and case references are intentionally
+    /// exempt so artifact drift never makes past readable history invalid;
+    /// missing games artifacts skip catalog-reference checks entirely.
+    fn validate_stored_game_refs(&self, catalog: &Catalog) -> Result<(), WorldError> {
+        let Some(artifact) = self.games_catalog.artifact() else {
+            return Ok(());
+        };
+        let title_ids: BTreeSet<&str> = artifact
+            .game_titles
+            .iter()
+            .map(|title| title.id.as_str())
+            .collect();
+        let achievement_ids: BTreeSet<&str> = artifact
+            .achievements
+            .iter()
+            .map(|achievement| achievement.id.as_str())
+            .collect();
+        for (profile_id, profile) in &self.games.profiles {
+            for case_id in &profile.preferences.favorite_case_ids {
+                if self.games_catalog.case(case_id).is_none() {
+                    return Err(WorldError::Snapshot(format!(
+                        "profile `{profile_id}` favorite game case `{case_id}` does not exist in attached games artifact"
+                    )));
+                }
+            }
+            for sku_id in &profile.preferences.favorite_target_skus {
+                let Some(sku) = catalog.skus.iter().find(|sku| sku.id == *sku_id) else {
+                    return Err(WorldError::Snapshot(format!(
+                        "profile `{profile_id}` favorite game target SKU `{sku_id}` does not exist in loaded catalog"
+                    )));
+                };
+                let vanilla_unique = !sku.stackable
+                    && (sku.min_float_micro.is_none() || sku.max_float_micro.is_none());
+                if !domain::games::ELIGIBLE_GAME_CATEGORIES.contains(&sku.category.as_str())
+                    || vanilla_unique
+                {
+                    return Err(WorldError::Snapshot(format!(
+                        "profile `{profile_id}` favorite game target SKU `{sku_id}` is not an eligible game target"
+                    )));
+                }
+            }
+            for title_id in profile.titles.keys() {
+                if !title_ids.contains(title_id.as_str()) {
+                    return Err(WorldError::Snapshot(format!(
+                        "profile `{profile_id}` game title `{title_id}` does not exist in attached games artifact"
+                    )));
+                }
+            }
+            for achievement_id in profile.achievements.keys() {
+                if !achievement_ids.contains(achievement_id.as_str()) {
+                    return Err(WorldError::Snapshot(format!(
+                        "profile `{profile_id}` game achievement `{achievement_id}` does not exist in attached games artifact"
+                    )));
+                }
+            }
         }
         Ok(())
     }
