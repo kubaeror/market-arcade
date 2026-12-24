@@ -1,7 +1,7 @@
 /** Exchange display helpers: partner models, offer directions and status copy. */
 
 import type { ExchangeOffer, PartnerModel } from '../api/types'
-import { formatCountdown } from './format'
+import { formatCountdown, humanizeKey } from './format'
 
 export interface ModelMeta {
   label: string
@@ -46,7 +46,7 @@ export const PARTNER_MODEL_META: Record<string, ModelMeta> = {
 export function partnerModelMeta(model: PartnerModel | string): ModelMeta {
   return (
     PARTNER_MODEL_META[model] ?? {
-      label: String(model).replace(/_/g, ' '),
+      label: humanizeKey(String(model)),
       blurb: 'Directional partner valuation model.',
     }
   )
@@ -63,7 +63,7 @@ export function partnerKindLabel(kind: string): string {
     case 'profile':
       return 'Local profile'
     default:
-      return kind.replace(/_/g, ' ')
+      return humanizeKey(kind)
   }
 }
 

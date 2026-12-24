@@ -1,7 +1,10 @@
 /** Auto-file rule form conversions and human-readable condition summaries. */
 
 import type { AutoFileConditions, AutoFileRuleInput } from '../api/types'
-import { humanizeIdentifier } from './inventory'
+import { collectionLabel, rarityLabel } from './catalogFacets'
+import { sourceLabel } from './inventory'
+import { categoryLabel } from './enumLabels'
+import { formatUsd } from './format'
 
 export const AUTO_FILE_SOURCES = [
   'vault',
@@ -127,15 +130,20 @@ export function hasAnyCondition(conditions: AutoFileConditions): boolean {
 
 export function conditionSummary(conditions: AutoFileConditions): string {
   const parts: string[] = []
-  if (conditions.category) parts.push(`Category ${humanizeIdentifier(conditions.category)}`)
-  if (conditions.container_type) parts.push(`Container ${humanizeIdentifier(conditions.container_type)}`)
-  if (conditions.rarity) parts.push(`Rarity ${humanizeIdentifier(conditions.rarity)}`)
-  if (conditions.collection) parts.push(`Collection ${humanizeIdentifier(conditions.collection)}`)
+  if (conditions.category) parts.push(`Category ${categoryLabel(conditions.category)}`)
+  if (conditions.container_type) {
+    const container =
+      AUTO_FILE_CONTAINER_TYPES.find((option) => option.value === conditions.container_type)?.label ??
+      categoryLabel(conditions.container_type)
+    parts.push(`Container ${container}`)
+  }
+  if (conditions.rarity) parts.push(`Rarity ${rarityLabel(conditions.rarity)}`)
+  if (conditions.collection) parts.push(`Collection ${collectionLabel(conditions.collection)}`)
   if (conditions.min_value_cents != null) {
-    parts.push(`Unit FVM ≥ $${(conditions.min_value_cents / 100).toFixed(2)}`)
+    parts.push(`Unit FVM ≥ ${formatUsd(conditions.min_value_cents)}`)
   }
   if (conditions.tag) parts.push(`Tag ${conditions.tag}`)
-  if (conditions.source) parts.push(`Source ${conditions.source}`)
+  if (conditions.source) parts.push(`Source ${sourceLabel(conditions.source)}`)
   if (conditions.armory === true) parts.push('Armory acquisitions')
   if (conditions.armory === false) parts.push('Non-Armory acquisitions')
   return parts.length > 0 ? parts.join(' · ') : 'No conditions'

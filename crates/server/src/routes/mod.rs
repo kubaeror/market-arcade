@@ -1,6 +1,7 @@
 //! API route modules. Each bounded domain owns one file and is registered in
 //! `app::build_router`.
 
+pub mod actors;
 pub mod analyst;
 pub mod armory;
 pub mod auto_buy;

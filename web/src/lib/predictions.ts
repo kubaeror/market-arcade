@@ -1,12 +1,16 @@
 /** Formatting and display helpers for Vault Predictions (no odds/price math:
  * every price, fee, payout and outcome comes from the server). */
 
+import { shortRef } from './actorLabels'
+import { categoryLabel, intakeStateLabel } from './enumLabels'
 import type {
   PredictionPositionRaw,
   PredictionSide,
   PredictionStatus,
   PredictionTradePreview,
 } from '../api/types'
+import { formatPercentBps, formatQty, formatUsd, formatWorldTime, humanizeKey } from './format'
+import { itemDisplayName } from './skuDisplay'
 
 export function formatSharesMicro(micro: number | null | undefined): string {
   if (micro == null || !Number.isFinite(micro)) {
@@ -196,4 +200,57 @@ export function predictionErrorGuidance(
         guidance: 'Review the ticket values and try again.',
       }
   }
+}
+
+/** Formats one resolver parameter value without leaking raw snake_case or
+ * `[object Object]`. Non-scalar values are omitted. */
+export function formatPredictionParam(key: string, value: unknown): string | null {
+  if (value == null || value === '') {
+    return null
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No'
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) {
+      return null
+    }
+    if (key === 'sku') {
+      return itemDisplayName({ sku: trimmed })
+    }
+    if (key === 'target_state') {
+      return intakeStateLabel(trimmed)
+    }
+    if (key === 'category') {
+      return categoryLabel(trimmed)
+    }
+    if (key === 'rival_firm_id' || key === 'profile_id') {
+      return shortRef(trimmed)
+    }
+    if (key.endsWith('_id')) {
+      return shortRef(trimmed)
+    }
+    if (key.endsWith('_ms')) {
+      const ms = Number(trimmed)
+      return Number.isFinite(ms) ? formatWorldTime(ms) : humanizeKey(trimmed)
+    }
+    return humanizeKey(trimmed)
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      return null
+    }
+    if (key.endsWith('_cents')) {
+      return formatUsd(value)
+    }
+    if (key.endsWith('_bps')) {
+      return formatPercentBps(value, { signed: false, decimals: 1 })
+    }
+    if (key.endsWith('_ms')) {
+      return formatWorldTime(value)
+    }
+    return formatQty(value)
+  }
+  return null
 }

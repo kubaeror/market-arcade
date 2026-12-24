@@ -137,6 +137,15 @@ export function formatClock(ms: number): string {
   return `${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}`
 }
 
+/** Formats an epoch-ms timestamp as a short UTC day label (`12 Jan`). */
+export function formatWorldDate(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) {
+    return '—'
+  }
+  const date = new Date(ms)
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`
+}
+
 /** Formats real UTC timestamps (e.g. last played) as `12 Jan 2026, 14:35`. */
 export function formatDateTime(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) {
@@ -212,4 +221,14 @@ export function formatIndexMicros(micros: number): string {
 export function humanizeKey(value: string): string {
   const words = value.replace(/_/g, ' ').trim()
   return words.length === 0 ? '' : words[0].toUpperCase() + words.slice(1)
+}
+
+/** Picks the singular/plural noun for a count without a numeric prefix. */
+export function pluralWord(count: number, singular: string, plural?: string): string {
+  return Math.abs(count) === 1 ? singular : (plural ?? `${singular}s`)
+}
+
+/** Formats a count with its singular/plural noun (`1 item`, `2 items`). */
+export function pluralize(count: number, singular: string, plural?: string): string {
+  return `${formatQty(count)} ${pluralWord(count, singular, plural)}`
 }

@@ -155,7 +155,7 @@ describe('wanted board helpers', () => {
     expect(chips).toContain('Wear: Field-Tested')
     expect(chips).toContain('Edition: StatTrak™')
     expect(chips).toContain('Float: 0.1000–0.2500')
-    expect(chips).toContain('Pattern: ruby')
+    expect(chips).toContain('Pattern: Ruby')
     expect(chips).toContain('≥ 2 stickers')
     expect(chips).toContain('Certified only')
     expect(chips).toContain('Featured only')

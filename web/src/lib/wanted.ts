@@ -2,7 +2,9 @@
 
 import type { WantedAdView, WantedCriteria } from '../api/types'
 import { editionLabel, wearLabel } from './catalogFacets'
-import { formatFloatMicro } from './format'
+import { actorDisplayName, type ActorLabelOptions } from './actorLabels'
+import { formatFloatMicro, pluralWord } from './format'
+import { patternTierLabel } from './enumLabels'
 import { skuDisplayName } from './skuDisplay'
 
 const FEATURE_CHIPS: Array<keyof WantedCriteria> = [
@@ -31,10 +33,10 @@ export function formatWantedCriteria(criteria: WantedCriteria): string[] {
     chips.push(`Float: ${min}–${max}`)
   }
   if (criteria.pattern_tier) {
-    chips.push(`Pattern: ${criteria.pattern_tier}`)
+    chips.push(`Pattern: ${patternTierLabel(criteria.pattern_tier) ?? criteria.pattern_tier}`)
   }
   if (criteria.min_stickers != null && criteria.min_stickers > 0) {
-    chips.push(`≥ ${criteria.min_stickers} sticker${criteria.min_stickers === 1 ? '' : 's'}`)
+    chips.push(`≥ ${criteria.min_stickers} ${pluralWord(criteria.min_stickers, 'sticker')}`)
   }
   if (criteria.required_sticker_sku) {
     chips.push(`Sticker: ${skuDisplayName(criteria.required_sticker_sku)}`)
@@ -76,17 +78,68 @@ export function wantedProgressPct(ad: Pick<WantedAdView, 'quantity' | 'filled_un
   return Math.min(100, Math.round((ad.filled_units / ad.quantity) * 100))
 }
 
-export function wantedPosterLabel(ad: Pick<WantedAdView, 'poster_kind' | 'poster_id' | 'poster_profile_id'>): string {
-  if (ad.poster_profile_id) {
-    return `Profile ${ad.poster_profile_id}`
+export function wantedStatusLabel(status: string): string {
+  switch (status) {
+    case 'open':
+      return 'Open'
+    case 'filled':
+      return 'Filled'
+    case 'cancelled':
+      return 'Cancelled'
+    case 'expired':
+      return 'Expired'
+    default:
+      return status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown'
   }
-  if (ad.poster_kind === 'contact') {
-    return ad.poster_id.replace(/^contact_/, '').replace(/_/g, ' ')
+}
+
+export function wantedKindLabel(kind: string): string {
+  switch (kind) {
+    case 'profile':
+      return 'Local trader'
+    case 'contact':
+      return 'Contact'
+    case 'bot':
+      return 'Firm desk'
+    default:
+      return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Trader'
+  }
+}
+
+export function wantedPosterLabel(
+  ad: Pick<WantedAdView, 'poster_kind' | 'poster_id' | 'poster_profile_id'>,
+  options: ActorLabelOptions = {},
+): string {
+  if (ad.poster_profile_id) {
+    return actorDisplayName(ad.poster_profile_id, {
+      ...options,
+      fallback: options.fallback ?? 'Trader',
+    })
   }
   if (ad.poster_kind === 'bot') {
-    return 'Firm desk'
+    return actorDisplayName(ad.poster_id, {
+      ...options,
+      fallback: options.fallback ?? 'Firm desk',
+    })
   }
-  return ad.poster_id
+  return actorDisplayName(ad.poster_id, {
+    ...options,
+    fallback: options.fallback ?? (ad.poster_kind === 'contact' ? 'Contact' : 'Trader'),
+  })
+}
+
+export function wantedAdTitle(
+  ad: Pick<WantedAdView, 'title' | 'criteria'>,
+): string {
+  const title = ad.title?.trim()
+  if (title) {
+    return title
+  }
+  const target = ad.criteria.sku ?? ad.criteria.base_id
+  if (target) {
+    return `${skuDisplayName(target)} wanted`
+  }
+  return 'Wanted ad'
 }
 
 export function wantedMatchesLabel(ad: Pick<WantedAdView, 'match_units' | 'remaining'>): string {
@@ -94,5 +147,5 @@ export function wantedMatchesLabel(ad: Pick<WantedAdView, 'match_units' | 'remai
     return 'No matching items in your inventory'
   }
   const usable = Math.min(ad.match_units, ad.remaining)
-  return `You can fulfill ${usable} unit${usable === 1 ? '' : 's'} now`
+  return `You can fulfill ${usable} ${pluralWord(usable, 'unit')} now`
 }

@@ -1,6 +1,7 @@
 /** Quiet Desk display helpers: exposure gauge, leak risk and deal state copy. */
 
 import type { QuietDeal } from '../api/types'
+import { humanizeKey } from './format'
 
 export function quietArchetypeLabel(archetype: string): string {
   switch (archetype) {
@@ -15,7 +16,7 @@ export function quietArchetypeLabel(archetype: string): string {
     case 'rebalancing_desk':
       return 'Rebalancing desk'
     default:
-      return archetype.replace(/_/g, ' ')
+      return humanizeKey(archetype)
   }
 }
 
@@ -159,7 +160,7 @@ export function quietDealStatusLabel(status: string): string {
     case 'expired':
       return 'Expired'
     default:
-      return status.replace(/_/g, ' ')
+      return humanizeKey(status)
   }
 }
 
