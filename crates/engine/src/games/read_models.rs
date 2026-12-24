@@ -6,11 +6,12 @@ use domain::games::{GAME_HISTORY_LIMIT, GameCaseFamily, PoolType};
 use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
+use crate::games::progression::effective_season_progress;
 use crate::games::state::{
-    GamesPreferences, ProfileGameStats, SeasonProgress, validate_preferences_shape,
+    GamesPreferences, ProfileGameStats, ProfileGamesState, SeasonProgress,
+    validate_preferences_shape,
 };
 use crate::games::value::is_games_eligible_sku;
-use crate::progression::time::day_index;
 use crate::world::World;
 
 /// Default page size for [`World::game_history`].
@@ -314,18 +315,10 @@ impl World {
         ensure_active_profile(self, profile_id)?;
         let stored = self.games.profile(profile_id);
         let stats = stored.map_or_else(ProfileGameStats::default, |p| p.stats.clone());
-        let current_season = day_index(self.world_time_ms) / domain::games::GAME_SEASON_DAYS;
-        let season_view = if let Some(season) = stored.map(|p| &p.season)
-            && season.season_number == current_season
-        {
-            SeasonProgressView::from(season)
-        } else {
-            SeasonProgressView {
-                season_number: current_season,
-                season_index: u32::try_from(current_season % 4).unwrap_or(0),
-                ..SeasonProgressView::default()
-            }
-        };
+        let default_profile = ProfileGamesState::default();
+        let effective =
+            effective_season_progress(stored.unwrap_or(&default_profile), self.world_time_ms);
+        let season_view = SeasonProgressView::from(&effective);
         Ok(GameStatsView {
             lifetime: ProfileGameStatsView::from(&stats),
             season: season_view,

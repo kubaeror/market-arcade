@@ -11,7 +11,7 @@ use std::fmt;
 use domain::games::{
     BattleMode, GAME_ACHIEVEMENT_COUNT, GAME_BATTLE_MAX_CASES, GAME_CASE_BULK_MAX, GAME_FEED_LIMIT,
     GAME_HISTORY_LIMIT, GAME_HISTORY_RECORD_MAX_BYTES, GAME_MAX_TITLES, GAME_MISSIONS_PER_SEASON,
-    GAME_PASS_TIER_COUNT, GAME_PREFERENCES_MAX_FAVORITES, GAME_SEASON_DAYS,
+    GAME_PASS_TIER_COUNT, GAME_PREFERENCES_MAX_FAVORITES,
     GAME_UPGRADER_MAX_STAKE_UNITS, GAME_UPGRADER_MAX_STEPS, GameCaseFamily, GameCaseRarity,
     PoolType,
 };
@@ -22,7 +22,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::WorldError;
 use crate::games::prizes::OutcomeKind;
-use crate::progression::time::day_index;
 use crate::sim::bots::BotsState;
 
 /// Maximum number of persisted bot battle-stat entries (bounded map).
@@ -250,7 +249,7 @@ impl GamesState {
         won: bool,
         world_time_ms: i64,
     ) {
-        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
+        let season_number = crate::games::progression::current_season_number(world_time_ms);
         if !self.bot_stats.contains_key(bot_id) && self.bot_stats.len() >= GAME_BOT_STATS_MAX {
             return;
         }
@@ -609,8 +608,7 @@ impl ProfileGamesState {
         outcome_values: &[i64],
         world_time_ms: i64,
     ) {
-        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
-        self.ensure_season(season_number);
+        crate::games::progression::ensure_current_season_on_write(self, world_time_ms);
         let total_value_cents: i64 = outcome_values
             .iter()
             .fold(0_i64, |acc, value| acc.saturating_add(*value));
@@ -647,8 +645,7 @@ impl ProfileGamesState {
         total_outcome_value_cents: i64,
         world_time_ms: i64,
     ) {
-        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
-        self.ensure_season(season_number);
+        crate::games::progression::ensure_current_season_on_write(self, world_time_ms);
         self.stats.record_battle(
             mode,
             won,
@@ -681,8 +678,7 @@ impl ProfileGamesState {
         delivered_actual_value_cents: i64,
         world_time_ms: i64,
     ) {
-        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
-        self.ensure_season(season_number);
+        crate::games::progression::ensure_current_season_on_write(self, world_time_ms);
         let multiplier_bps = if initial_stake_value_cents > 0 {
             i128::from(delivered_actual_value_cents)
                 .checked_mul(10_000)

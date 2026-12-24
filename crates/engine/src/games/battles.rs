@@ -1089,17 +1089,21 @@ impl World {
         } else {
             &[]
         };
-        trial
-            .games
-            .profile_mut_or_insert(profile_id)
-            .record_battle(
-                request.mode,
-                winner_is_player,
-                fee,
-                player_outcome_values,
-                total_outcome_value_cents,
-                world_time_ms,
-            );
+        let games_profile = trial.games.profile_mut_or_insert(profile_id);
+        crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
+        games_profile.record_battle(
+            request.mode,
+            winner_is_player,
+            fee,
+            player_outcome_values,
+            total_outcome_value_cents,
+            world_time_ms,
+        );
+        let _ = crate::games::progression::sync_lifetime_achievements(
+            &mut trial,
+            profile_id,
+            world_time_ms,
+        );
         trial.games.prune_inactive_bot_stats(&trial.bots);
         for (offset, bot) in selected_bots.iter().enumerate() {
             let bot_won = winner_seat == u8::try_from(offset + 1).unwrap_or(u8::MAX);

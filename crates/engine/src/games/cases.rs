@@ -247,17 +247,21 @@ impl World {
         }
         trial.games.next_serial = serial.saturating_add(1);
         trial.games.push_history(profile_id, record);
-        trial
-            .games
-            .profile_mut_or_insert(profile_id)
-            .record_case_open(
-                case.family,
-                case.pool_type,
-                qty,
-                total_cost_cents,
-                &outcome_values,
-                world_time_ms,
-            );
+        let games_profile = trial.games.profile_mut_or_insert(profile_id);
+        crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
+        games_profile.record_case_open(
+            case.family,
+            case.pool_type,
+            qty,
+            total_cost_cents,
+            &outcome_values,
+            world_time_ms,
+        );
+        let _ = crate::games::progression::sync_lifetime_achievements(
+            &mut trial,
+            profile_id,
+            world_time_ms,
+        );
         for (index, (wire, big_pull)) in outcomes.iter().zip(&outcome_big_pull).enumerate() {
             if wire.estimated_value_cents >= GAME_FEED_MIN_VALUE_CENTS {
                 trial.games.push_feed(GameFeedEntry {

@@ -5,6 +5,7 @@ pub mod battles;
 pub mod cases;
 pub mod catalog;
 pub mod prizes;
+pub mod progression;
 pub mod read_models;
 pub mod results;
 pub mod state;
@@ -25,6 +26,10 @@ pub use catalog::{
 pub use prizes::{
     GamePrizeOutcome, OutcomeKind, RolledPrizeAttrs, UniqueCollisionSet, mint_exact_sku_prize,
     mint_exact_sku_prize_prepared, roll_exact_sku_prize_attrs,
+};
+pub use progression::{
+    AchievementView, ClaimGameProgressionRequest, ClaimGameProgressionResult, EarnedTitleView,
+    GameProgressionView, MissionView, PassTierView, ProgressionClaimTarget,
 };
 pub use read_models::{
     GameFeedPage, GameHistoryPage, GameStatsView, ProfileGameStatsView, SeasonProgressView,

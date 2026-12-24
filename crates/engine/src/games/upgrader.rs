@@ -920,17 +920,21 @@ impl World {
                 "upgrade history record exceeds {GAME_HISTORY_RECORD_MAX_BYTES} bytes"
             )));
         }
-        trial
-            .games
-            .profile_mut_or_insert(profile_id)
-            .record_upgrade(
-                plan.stake_value_cents,
-                resolved.len(),
-                won,
-                delivered_expected.unwrap_or(0),
-                delivered_actual.unwrap_or(0),
-                world_time_ms,
-            );
+        let games_profile = trial.games.profile_mut_or_insert(profile_id);
+        crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
+        games_profile.record_upgrade(
+            plan.stake_value_cents,
+            resolved.len(),
+            won,
+            delivered_expected.unwrap_or(0),
+            delivered_actual.unwrap_or(0),
+            world_time_ms,
+        );
+        let _ = crate::games::progression::sync_lifetime_achievements(
+            &mut trial,
+            profile_id,
+            world_time_ms,
+        );
         if won {
             trial.games.push_feed(GameFeedEntry {
                 id: format!("game_feed_{serial}_0"),
