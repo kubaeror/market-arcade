@@ -138,7 +138,7 @@ export function PathsView({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h3 className="font-display text-base font-semibold text-text">{path.name}</h3>
                     {path.active && (
-                      <Badge tone="lavender-dim" className="gap-1">
+                      <Badge tone="info" className="gap-1">
                         <Check className="size-3" aria-hidden /> Active path
                       </Badge>
                     )}
@@ -213,7 +213,7 @@ export function PathsView({
                       : `Reach campaign chapter 8 to declare (currently chapter ${currentChapter}).`}
                 </span>
                 {path.active ? (
-                  <Badge tone="lavender-dim">Current</Badge>
+                  <Badge tone="info">Current</Badge>
                 ) : gateLocked ? (
                   <Button
                     variant="secondary"

@@ -14,6 +14,12 @@ export interface PageHeaderProps {
   hero?: boolean
   /** Optional supporting content rendered under the header row (hero stats etc.). */
   children?: ReactNode
+  /** Accessible name for the header landmark region. */
+  ariaLabel?: string
+  /** ID of an external element labelling the region. */
+  ariaLabelledBy?: string
+  /** Optional id applied to the heading (for `ariaLabelledBy` wiring). */
+  titleId?: string
   className?: string
   testId?: string
 }
@@ -34,6 +40,9 @@ export function PageHeader({
   headingLevel = 'h1',
   hero = false,
   children,
+  ariaLabel,
+  ariaLabelledBy,
+  titleId,
   className,
   testId,
 }: PageHeaderProps) {
@@ -41,6 +50,8 @@ export function PageHeader({
   return (
     <section
       data-testid={testId}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       className={cn(
         'relative overflow-hidden rounded-panel border border-line shadow-card',
         hero ? 'hero-surface' : 'bg-surface',
@@ -62,7 +73,10 @@ export function PageHeader({
               <p className="micro-label flex items-center gap-1.5 text-lavender-dim">{eyebrow}</p>
             )}
             <div className="mt-0.5 flex flex-wrap items-center gap-2">
-              <Heading className="font-display text-xl leading-tight font-bold tracking-tight text-text sm:text-2xl">
+              <Heading
+                id={titleId}
+                className="font-display text-xl leading-tight font-bold tracking-tight text-text sm:text-2xl"
+              >
                 {title}
               </Heading>
               {badges}

@@ -44,7 +44,7 @@ export function BorrowPreviewPanel({
 }) {
   const amountValid = amountInput.trim() !== '' && parsedAmount != null
   return (
-      <div className="space-y-3 xl:sticky xl:top-24">
+      <div className="space-y-3 xl:sticky xl:top-[var(--shell-sticky-top)]">
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <div>

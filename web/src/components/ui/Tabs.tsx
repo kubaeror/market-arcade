@@ -15,6 +15,8 @@ export interface TabsProps<T extends string = string> {
   value: T
   onChange: (value: T) => void
   variant?: 'underline' | 'pills' | 'segment'
+  /** Segment track styling: panel (surface box) or control (compact control). */
+  segmentAppearance?: 'panel' | 'control'
   size?: 'sm' | 'md'
   ariaLabel?: string
   className?: string
@@ -27,6 +29,7 @@ export function Tabs<T extends string = string>({
   value,
   onChange,
   variant = 'underline',
+  segmentAppearance = 'panel',
   size = 'md',
   ariaLabel,
   className,
@@ -80,7 +83,10 @@ export function Tabs<T extends string = string>({
         'flex min-w-0 max-w-full items-center gap-1 overflow-x-auto scrollbar-none',
         variant === 'underline' && 'border-b border-line',
         variant === 'pills' && 'p-0.5',
-        variant === 'segment' && 'rounded-panel border border-line bg-surface/70 p-1',
+        variant === 'segment' &&
+          (segmentAppearance === 'control'
+            ? 'rounded-control border border-line bg-bg/60 p-0.5'
+            : 'rounded-panel border border-line bg-surface/70 p-1'),
         fullWidth && 'w-full',
         className,
       )}

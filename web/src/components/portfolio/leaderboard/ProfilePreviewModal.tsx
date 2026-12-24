@@ -79,7 +79,7 @@ export function ProfilePreviewModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="font-display text-lg font-bold text-text">{selected.name}</h3>
                 {selected.participant_type === 'profile' ? (
-                  <Badge tone="lavender-dim">{difficultyLabel(selected.difficulty)}</Badge>
+                  <Badge tone="info">{difficultyLabel(selected.difficulty)}</Badge>
                 ) : (
                   <Badge tone="warn">{humanizeKey(selected.archetype ?? 'bot firm')}</Badge>
                 )}
@@ -134,7 +134,7 @@ export function ProfilePreviewModal({
               <p className="mt-1 leading-relaxed text-text2">{rival.firm.bio}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Badge tone="neutral">Path {humanizeKey(rival.firm.path)}</Badge>
-                <Badge tone="lavender-dim">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
+                <Badge tone="info">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
                 <Badge tone="lavender">Capital tier {rival.firm.capital_tier}</Badge>
               </div>
             </div>

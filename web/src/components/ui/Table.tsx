@@ -5,13 +5,25 @@ import { cn } from '../../lib/cn'
 export function Table({
   className,
   wrapperClassName,
+  compact = false,
   ...rest
-}: TableHTMLAttributes<HTMLTableElement> & { wrapperClassName?: string }) {
+}: TableHTMLAttributes<HTMLTableElement> & {
+  wrapperClassName?: string
+  /** Compact 11px table body copy for dense ticket/preview panels. */
+  compact?: boolean
+}) {
   return (
     // `relative` keeps a wide table's overflow scoped to this scroll container
     // (otherwise Chromium can widen the document scroll area at narrow widths).
     <div className={cn('relative w-full overflow-x-auto', wrapperClassName)}>
-      <table className={cn('w-full border-collapse text-left text-xs', className)} {...rest} />
+      <table
+        className={cn(
+          'w-full border-collapse text-left',
+          compact ? 'text-micro' : 'text-xs',
+          className,
+        )}
+        {...rest}
+      />
     </div>
   )
 }

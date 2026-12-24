@@ -148,7 +148,7 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
       {preview.levels.length > 0 && (
         <div>
           <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Immediate fill walk</p>
-          <Table wrapperClassName="overflow-hidden rounded-card border border-line" className="text-micro">
+          <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
             <THead className="bg-raised/60">
               <TR>
                 <TH className="px-2 py-1 font-medium">Price</TH>
@@ -190,7 +190,7 @@ export function LadderPreviewSummary({ preview }: { preview: LadderPreview }) {
         <Metric label="Total gross (limits)" value={formatUsd(preview.total_gross_cents)} />
         <Metric label="Items escrowed" value={`${formatQty(preview.total_escrow_required_units)} units`} />
       </MetricGrid>
-      <Table wrapperClassName="overflow-hidden rounded-card border border-line" className="text-micro">
+      <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
         <THead className="bg-raised/60">
           <TR>
             <TH className="px-2 py-1 font-medium">Step</TH>

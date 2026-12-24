@@ -145,6 +145,17 @@ describe('design-system guards', () => {
     }
   })
 
+  it('uses canonical Badge tones in production JSX (legacy aliases remain public API only)', () => {
+    const offenders: string[] = []
+    const legacyBadgeTone = /<Badge\b[^>]*\btone=["'](?:lavender-dim|mint|brand)["']/s
+    for (const [file, text] of production) {
+      if (legacyBadgeTone.test(text)) {
+        offenders.push(relative(file))
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('keeps Tabs as the single tab implementation with no dead segment marker', () => {
     const tabs = production.find(([file]) => file.endsWith('/ui/Tabs.tsx'))?.[1] ?? ''
     expect(tabs).toContain('role="tablist"')

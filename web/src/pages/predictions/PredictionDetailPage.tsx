@@ -311,7 +311,7 @@ export function PredictionDetailPage() {
           <RulesExplainer />
         </div>
 
-        <div className="lg:sticky lg:top-24">
+        <div className="lg:sticky lg:top-[var(--shell-sticky-top)]">
           <PredictionTradeTicket
             detail={detail}
             positions={positions}

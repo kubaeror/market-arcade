@@ -144,7 +144,7 @@ function PartnerSelectorCard({
               Trust L{contact.level}
             </Badge>
           ) : (
-            <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
+            <Badge tone="info" className="px-1.5 py-0 text-micro">
               {partner.inventory_positions} positions
             </Badge>
           )}

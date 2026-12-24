@@ -76,7 +76,7 @@ export function TradeUpSlots({
             >
               <Link
                 to={`/inventory?search=${encodeURIComponent(item.sku)}`}
-                className="absolute inset-0 z-10"
+                className="absolute inset-0 z-10 rounded-inner focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-lavender"
                 aria-label={`Open ${displayName} in inventory`}
               />
             </ItemFrame>

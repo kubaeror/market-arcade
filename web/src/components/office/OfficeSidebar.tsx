@@ -328,7 +328,7 @@ export function OfficeSidebar({
                 <h3 className="text-[10px] font-semibold tracking-[0.12em] text-text3 uppercase">
                   Showcase inventory {activeDisplaySlot != null ? `· placing into display slot ${activeDisplaySlot + 1}` : ''}
                 </h3>
-                <Badge tone="lavender-dim" className="gap-1">
+                <Badge tone="info" className="gap-1">
                   <Sparkles className="size-2.5" aria-hidden /> {inventoryItems.length} owned
                 </Badge>
               </div>

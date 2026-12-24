@@ -182,7 +182,7 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
                 <p className="mt-0.5 text-body-lg text-text2">{cipher?.role ?? 'Private broker; owns the Quiet Desk'}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <Badge tone="lavender">Cipher trust L{cipher?.level ?? 1}</Badge>
-                  <Badge tone="lavender-dim">Your cut {formatRateBps(cutBps, 1)}</Badge>
+                  <Badge tone="info">Your cut {formatRateBps(cutBps, 1)}</Badge>
                   {exposure.penalty_bps > 0 && (
                     <Badge tone="warn">Penalty +{formatRateBps(exposure.penalty_bps, 1)}</Badge>
                   )}

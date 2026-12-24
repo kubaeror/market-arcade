@@ -230,7 +230,7 @@ export function CampaignView({
               {selectedCompleted ? 'Completed' : selectedCurrent ? 'Active chapter' : chapterStatusLabel(selectedChapter)}
             </Badge>
             {activePathName && selectedChapter >= 13 && (
-              <Badge tone="lavender-dim" className="gap-1">
+              <Badge tone="info" className="gap-1">
                 <Route className="size-3" aria-hidden /> {activePathName} variant
               </Badge>
             )}

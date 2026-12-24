@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Radio } from 'lucide-react'
 
 import { useMarketCandles, useMarketTape, useMyOrders, useMe } from '../../hooks/queries'
@@ -21,7 +21,7 @@ import { ReplayPrintsPanel } from '../../components/replay/ReplayPrintsPanel'
 import { ReplaySidePanels } from '../../components/replay/ReplaySidePanels'
 import { ReplayTimelineControls } from '../../components/replay/ReplayTimelineControls'
 import { Badge } from '../../components/ui/Badge'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { PageHeader } from '../../components/layout/PageHeader'
 import { PageShell } from '../../components/layout/PageShell'
 import { EmptyState } from '../../components/ui/States'
@@ -213,15 +213,22 @@ export function ReplayPage() {
         }
         actions={
           <>
-            <Link to="/news?tab=tape" className={buttonClasses('secondary', 'sm')}>
-              <ArrowLeft className="size-3.5" aria-hidden /> Global Tape
-            </Link>
-            <Link
-              to={`/news?tab=tape&sku=${encodeURIComponent(querySku)}`}
-              className={buttonClasses('ghost', 'sm')}
+            <ButtonLink
+              to="/news?tab=tape"
+              variant="secondary"
+              size="sm"
+              leftIcon={<ArrowLeft className="size-3.5" aria-hidden />}
             >
-              Tape tab <ArrowRight className="size-3.5" aria-hidden />
-            </Link>
+              Global Tape
+            </ButtonLink>
+            <ButtonLink
+              to={`/news?tab=tape&sku=${encodeURIComponent(querySku)}`}
+              variant="ghost"
+              size="sm"
+              rightIcon={<ArrowRight className="size-3.5" aria-hidden />}
+            >
+              Tape tab
+            </ButtonLink>
           </>
         }
       />
@@ -243,9 +250,9 @@ export function ReplayPage() {
               title="Select an event to replay"
               description="Choose a recent big print, auction settlement, Quiet Desk leak, macro headline or one of your own fills from the list. Replay reconstructs price candles, tape prints, headlines and your own orders up to a scrubbable world-time cursor — without changing the world."
               action={
-                <Link to="/news?tab=tape" className={buttonClasses('market', 'sm')}>
+                <ButtonLink to="/news?tab=tape" variant="market" size="sm">
                   Browse Global Tape
-                </Link>
+                </ButtonLink>
               }
             />
           ) : (

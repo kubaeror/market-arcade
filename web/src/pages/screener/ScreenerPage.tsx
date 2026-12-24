@@ -25,6 +25,7 @@ import { useBasket } from '../../context/basket'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { PageShell } from '../../components/layout/PageShell'
+import { PageLoadingState } from '../../components/ui/States'
 import { useMe } from '../../hooks/queries'
 import { useScreenerData } from '../../hooks/screenerQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -478,7 +479,7 @@ export function ScreenerPage() {
   if (me.isLoading && !me.data) {
     return (
       <PageShell width="wide">
-        <div className="panel-surface h-32 animate-pulse" aria-hidden />
+        <PageLoadingState label="Loading screener…" count={6} />
       </PageShell>
     )
   }

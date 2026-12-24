@@ -37,7 +37,7 @@ export function ConsensusRow({
         <div className="mt-0.5 flex flex-wrap items-center gap-1 text-micro text-text3">
           <span className="num">{row.sku}</span>
           {isFocus && (
-            <Badge tone="lavender-dim" className="px-1 py-0 text-micro">
+            <Badge tone="info" className="px-1 py-0 text-micro">
               focus
             </Badge>
           )}

@@ -26,7 +26,7 @@ export function NewsDailyRecapCard({ recap }: { recap: DailyRecap | null | undef
             {recap.headline}
           </h2>
         </div>
-        <Badge tone="lavender-dim">{humanizeKey(recap.regime)}</Badge>
+        <Badge tone="info">{humanizeKey(recap.regime)}</Badge>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded-card border border-line bg-raised/35 px-3 py-2">

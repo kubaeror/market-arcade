@@ -122,7 +122,7 @@ function CampaignBoomBadgesView({
       ))}
       {booms.length === 0 &&
         boomKinds.slice(0, 1).map((kind) => (
-          <Badge key={kind} tone="mint">
+          <Badge key={kind} tone="profit">
             <Flame className="size-3" aria-hidden /> {humanizeKey(kind)}
           </Badge>
         ))}

@@ -127,7 +127,7 @@ export function ProfilesTab({
                   </div>
                 </TD>
                 <TD>
-                  <Badge tone="lavender-dim">{humanizeKey(profile.difficulty)}</Badge>
+                  <Badge tone="info">{humanizeKey(profile.difficulty)}</Badge>
                 </TD>
                 <TD>
                   <div className="flex flex-wrap items-center gap-1">

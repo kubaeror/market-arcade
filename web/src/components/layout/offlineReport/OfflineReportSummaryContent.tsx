@@ -203,7 +203,7 @@ export function OfflineReportSummaryContent({
               </Badge>
             ))}
             {watchlistAlerts.length > 0 && (
-              <Badge tone="lavender-dim">{pluralize(watchlistAlerts.length, 'watchlist alert')}</Badge>
+              <Badge tone="info">{pluralize(watchlistAlerts.length, 'watchlist alert')}</Badge>
             )}
             {missedCount > 0 && <Badge tone="warn">{pluralize(missedCount, 'missed item')}</Badge>}
             {autoFileEvents.length > 0 && (

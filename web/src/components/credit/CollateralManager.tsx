@@ -183,7 +183,7 @@ export function CollateralManager({
                 No pledged collateral.
               </p>
             ) : (
-              <Table wrapperClassName="overflow-hidden rounded-card border border-line" className="text-micro">
+              <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
                 <THead>
                   <TR>
                     {mode === 'remove' && <TH className="w-8 px-2 py-1.5" />}

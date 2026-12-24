@@ -9,6 +9,7 @@ import { PageShell } from '../layout/PageShell'
 import { PageHeader, StorefrontPageHeader } from '../layout/PageHeader'
 import { ButtonLink } from './ButtonLink'
 import { Panel } from './Card'
+import { Table, TBody, TD, TH, THead, TR } from './Table'
 import { CatalogToolbar } from './CatalogToolbar'
 import { DiscountField, FacetCheckboxGroup, FilterChips, FilterDrawer, FilterSection, FilterSidebar, PriceField, FloatField, FacetCheckbox } from './Filters'
 import { IconButton } from './IconButton'
@@ -55,6 +56,23 @@ describe('PageShell and headers', () => {
     expect(container.querySelector('.hero-surface')).toBeTruthy()
   })
 
+  it('PageHeader supports aria-label and aria-labelledby region wiring', () => {
+    const { rerender } = render(
+      <PageHeader ariaLabel="Hall of Fame overview" title="Hall of Fame" />,
+    )
+    expect(screen.getByRole('region', { name: 'Hall of Fame overview' })).toBeInTheDocument()
+    rerender(
+      <PageHeader
+        ariaLabelledBy="quests-title"
+        titleId="quests-title"
+        title="Quests"
+      />,
+    )
+    const heading = screen.getByRole('heading', { name: 'Quests' })
+    expect(heading).toHaveAttribute('id', 'quests-title')
+    expect(screen.getByRole('region', { name: 'Quests' })).toBeInTheDocument()
+  })
+
   it('renders PageHeader supporting children below the compact header', () => {
     render(
       <PageHeader hero title="Quests" subtitle="Progress">
@@ -65,14 +83,39 @@ describe('PageShell and headers', () => {
     expect(screen.getByText('Hero stats')).toBeInTheDocument()
   })
 
-  it('ItemFrame renders a token-backed rarity frame with overlay children', () => {
-    render(
+  it('ItemFrame renders a token-backed rarity frame with overlay children and focus-within ring', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
       <ItemFrame image="skin.png" alt="AK-47 | Test" color="#ff0000" className="size-20">
-        <span>×3</span>
+        <a href="#media" className="absolute inset-0">
+          Open media
+        </a>
       </ItemFrame>,
     )
-    expect(screen.getByText('×3')).toBeInTheDocument()
+    expect((container.firstElementChild as HTMLElement).className).toContain(
+      'has-[:focus-visible]:ring-2',
+    )
     expect(screen.getByAltText('AK-47 | Test')).toHaveAttribute('src', '/images/skin.png')
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'Open media' })).toHaveFocus()
+  })
+
+  it('Table compact density overrides the default body font size explicitly', () => {
+    const { rerender } = render(
+      <Table>
+        <THead><TR><TH>Head</TH></TR></THead>
+        <TBody><TR><TD>Cell</TD></TR></TBody>
+      </Table>,
+    )
+    expect(document.querySelector('table')?.className).toContain('text-xs')
+    rerender(
+      <Table compact>
+        <THead><TR><TH>Head</TH></TR></THead>
+        <TBody><TR><TD>Cell</TD></TR></TBody>
+      </Table>,
+    )
+    expect(document.querySelector('table')?.className).toContain('text-micro')
+    expect(document.querySelector('table')?.className).not.toContain('text-xs')
   })
 
   it('SectionHeading renders the shared scale, count and action', () => {
@@ -405,6 +448,21 @@ describe('Tabs variants and keyboard contract', () => {
       />,
     )
     expect(screen.getByRole('tablist', { name: 'Segmented' }).className).toContain('rounded-panel')
+    rerender(
+      <SegmentedControl
+        ariaLabel="Compact segmented"
+        segmentAppearance="control"
+        value="a"
+        onChange={vi.fn()}
+        items={[
+          { id: 'a', label: 'A' },
+          { id: 'b', label: 'B' },
+        ]}
+      />,
+    )
+    const compactTrack = screen.getByRole('tablist', { name: 'Compact segmented' })
+    expect(compactTrack.className).toContain('rounded-control')
+    expect(compactTrack.className).not.toContain('rounded-panel')
   })
 })
 

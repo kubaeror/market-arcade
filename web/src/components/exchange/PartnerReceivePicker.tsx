@@ -169,7 +169,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                           <span className="num text-micro text-text3">{formatFloatMicro(item.float_micro)}</span>
                         )}
                         {item.pattern_tier && (
-                          <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
+                          <Badge tone="info" className="px-1.5 py-0 text-micro">
                             {patternTierLabel(item.pattern_tier) ?? item.pattern_tier}
                           </Badge>
                         )}

@@ -275,7 +275,7 @@ export function PedigreePanel({
                         </Badge>
                         {entry.big_pull && <Badge tone="lavender" className="px-1.5 py-0 text-micro">BIG PULL</Badge>}
                         {entry.venue && (
-                          <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
+                          <Badge tone="info" className="px-1.5 py-0 text-micro">
                             {venueLabel(entry.venue)}
                           </Badge>
                         )}

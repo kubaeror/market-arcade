@@ -17,7 +17,7 @@ export function VaultRecentTradesPanel({ trades }: { trades: TapeEntry[] }) {
                 Global Tape.
               </p>
             ) : (
-              <Table className="text-micro">
+              <Table compact>
                 <THead>
                   <TR>
                     <TH className="px-2 py-1.5 font-medium">World time</TH>

@@ -91,7 +91,7 @@ export function OrderBookPanel({ sku }: { sku: string }) {
           <div className="flex items-center gap-1.5">
             {hasMarketMakerQuotes && (
               <Badge
-                tone="lavender-dim"
+                tone="info"
                 title="Backed Market Maker orders are real escrowed limit orders executable through normal matching"
               >
                 MM quotes

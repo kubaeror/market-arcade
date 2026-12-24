@@ -150,7 +150,7 @@ export function AutoBuyRuleForm({
                 { id: 'sku', label: 'Exact SKU' },
                 { id: 'base', label: 'Base item (all variants)' },
               ]}
-              className="rounded-control border border-line bg-bg/60 p-0.5"
+              segmentAppearance="control"
             />
           </div>
           <p className="mt-2 text-xs font-medium text-text" aria-live="polite">

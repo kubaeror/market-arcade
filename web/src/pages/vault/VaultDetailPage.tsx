@@ -316,7 +316,7 @@ export function VaultDetailPage() {
               subtitle="Each instance is a separate retail item with its own float, pattern, stickers and price"
               tone="brand"
               action={
-                <Badge tone="brand">
+                <Badge tone="lavender">
                   {detail.instances.length} available
                 </Badge>
               }

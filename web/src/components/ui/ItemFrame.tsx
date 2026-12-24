@@ -32,7 +32,10 @@ export function ItemFrame({
   const tint = color ? `${color}26` : 'rgb(129 126 143 / 0.16)'
   return (
     <div
-      className={cn('relative overflow-hidden border border-line/80', className)}
+      className={cn(
+        'relative overflow-hidden border border-line/80 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-lavender has-[:focus-visible]:ring-inset',
+        className,
+      )}
       style={{
         background: `radial-gradient(120% 100% at 50% 0%, ${tint} 0%, var(--color-hero-to) 68%)`,
       }}

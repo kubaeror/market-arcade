@@ -53,7 +53,7 @@ export function PortfolioJournalTab() {
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="lavender-dim">{notes.length} annotated entr{notes.length === 1 ? 'y' : 'ies'}</Badge>
+            <Badge tone="info">{notes.length} annotated entr{notes.length === 1 ? 'y' : 'ies'}</Badge>
             <Badge tone="lavender">{tagged} tagged</Badge>
             <Link
               to="/journal"
@@ -91,7 +91,7 @@ export function PortfolioJournalTab() {
                   {note.tags.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {note.tags.map((tag) => (
-                        <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-micro">
+                        <Badge key={tag} tone="info" className="px-1.5 py-0 text-micro">
                           {humanizeKey(tag)}
                         </Badge>
                       ))}

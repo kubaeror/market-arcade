@@ -63,8 +63,11 @@ export function OfficePublicPage() {
   if (publicQuery.isLoading && !view) {
     return (
       <PageShell width="public">
-        <div className="panel-surface h-32 animate-pulse" aria-hidden />
-        <Skeleton className="aspect-[16/9] w-full rounded-panel" />
+        <div role="status" aria-busy="true">
+          <div className="panel-surface h-32 animate-pulse" aria-hidden />
+          <Skeleton className="aspect-[16/9] w-full rounded-panel" />
+          <span className="sr-only">Loading office…</span>
+        </div>
       </PageShell>
     )
   }

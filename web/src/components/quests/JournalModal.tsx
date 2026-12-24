@@ -233,7 +233,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                         </Badge>
                       )}
                       {entry.flag && (
-                        <Badge tone="lavender-dim" className="text-micro">
+                        <Badge tone="info" className="text-micro">
                           flag: {entry.flag}
                         </Badge>
                       )}

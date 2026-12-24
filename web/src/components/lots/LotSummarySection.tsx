@@ -66,7 +66,7 @@ export function LotSummarySection({
           </Badge>
         )}
         {myBids.length > 0 && !leading && <Badge tone="neutral">{myBids.length} {myBids.length === 1 ? 'bid' : 'bids'} from you</Badge>}
-        {lot.watching && <Badge tone="lavender-dim">Watching</Badge>}
+        {lot.watching && <Badge tone="info">Watching</Badge>}
         {reserveLabel && <Badge tone={reserveLabel === 'No reserve' ? 'profit' : 'outline'}>{reserveLabel}</Badge>}
         {lot.kind === 'liquidation' && (
           <Badge tone="warn">Former firm: {sourceFirm}</Badge>

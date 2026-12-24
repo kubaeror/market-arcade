@@ -76,7 +76,7 @@ export function WantedTargetSection({
           <span className="min-w-0 flex-1 truncate font-semibold text-text" title={itemDisplayName({ name: selectedSku.name, sku: selectedSku.sku })}>
             {itemDisplayName({ name: selectedSku.name, sku: selectedSku.sku })}
           </span>
-          <Badge tone="lavender-dim" title={selectedSku.sku}>
+          <Badge tone="info" title={selectedSku.sku}>
             {selectedSku.wear_name ?? itemDisplayName({ name: selectedSku.name, sku: selectedSku.sku })}
           </Badge>
           <button type="button" className="text-micro text-text3 underline" onClick={() => onSkuChange(null)}>
@@ -88,7 +88,7 @@ export function WantedTargetSection({
         <div className="flex items-center gap-2 rounded-control border border-lavender-dim/30 bg-lavender-dim/6 px-3 py-2 text-xs">
           <Check className="size-3.5 text-lavender-dim" aria-hidden />
           <span className="min-w-0 flex-1 truncate font-semibold text-text">{selectedBaseName}</span>
-          <Badge tone="lavender-dim">Any wear / edition</Badge>
+          <Badge tone="info">Any wear / edition</Badge>
           <button
             type="button"
             className="text-micro text-text3 underline"

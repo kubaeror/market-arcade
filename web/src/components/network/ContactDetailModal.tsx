@@ -188,7 +188,7 @@ export function ContactDetailModal({
                         </Badge>
                       ))}
                       {contact.ally_of.map((pathId) => (
-                        <Badge key={pathId} tone="lavender-dim">
+                        <Badge key={pathId} tone="info">
                           Ally of {humanizeKey(pathId)}
                         </Badge>
                       ))}

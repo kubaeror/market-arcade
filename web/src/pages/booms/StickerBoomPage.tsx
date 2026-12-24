@@ -128,10 +128,13 @@ export function StickerBoomPage() {
           onRetry={() => void boomsQuery.refetch()}
         />
       ) : boomsQuery.isLoading && !data ? (
-        <div className="grid gap-3 md:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <Skeleton key={index} className="h-44 rounded-panel" />
-          ))}
+        <div role="status" aria-busy="true">
+          <div className="grid gap-3 md:grid-cols-2" aria-hidden>
+            {Array.from({ length: 4 }).map((_, index) => (
+              <Skeleton key={index} className="h-44 rounded-panel" />
+            ))}
+          </div>
+          <span className="sr-only">Loading boom data…</span>
         </div>
       ) : (
         <>

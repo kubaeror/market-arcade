@@ -56,7 +56,7 @@ export function NewsAnalystPanel({
             </div>
           )}
           {consensusMovers.length > 0 ? (
-            <Table className="text-micro">
+            <Table compact>
               <THead>
                 <TR>
                   <TH className="py-1.5 pr-2 font-medium">Item</TH>

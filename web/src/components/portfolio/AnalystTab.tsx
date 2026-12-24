@@ -266,7 +266,7 @@ export function AnalystTab() {
           </Panel>
         </div>
 
-        <div className="space-y-4 xl:sticky xl:top-24">
+        <div className="space-y-4 xl:sticky xl:top-[var(--shell-sticky-top)]">
           <Panel
             title="Sentiment Poll"
             subtitle="Daily bot sentiment split"

@@ -131,7 +131,7 @@ export function TradeUpPreviewSummary({
         </h3>
         <Table
           wrapperClassName="max-h-[min(38vh,340px)] overflow-auto rounded-card border border-line"
-          className="text-micro"
+          compact
         >
           <THead className="sticky top-0 z-10 bg-raised/95 backdrop-blur">
             <TR>

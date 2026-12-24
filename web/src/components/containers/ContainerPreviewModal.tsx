@@ -180,7 +180,7 @@ export function ContainerPreviewModal({
             </div>
             <Table
               wrapperClassName="max-h-[min(42vh,380px)] overflow-auto rounded-card border border-line"
-              className="text-micro"
+              compact
             >
               <THead className="sticky top-0 z-10 bg-raised/95 backdrop-blur">
                 <TR>

@@ -76,7 +76,7 @@ export function ExchangeSummaryPanel({
                 {partnerModelMeta(selectedPartner.model).blurb}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                <Badge tone="lavender-dim">{partnerKindLabel(selectedPartner.kind)}</Badge>
+                <Badge tone="info">{partnerKindLabel(selectedPartner.kind)}</Badge>
                 <Badge tone="outline">Margin {formatRateBps(selectedPartner.margin_bps, 1)}</Badge>
                 <Badge tone="outline">Counter band {formatRateBps(selectedPartner.counter_max_shortfall_bps, 1)}</Badge>
               </div>

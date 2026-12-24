@@ -77,7 +77,7 @@ export function BulkMarketLinksModal({
                 <p className="num truncate text-[10px] text-text3">{sku}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
+                <Badge tone="info" className="px-1.5 py-0 text-micro">
                   Ticket per SKU
                 </Badge>
                 <Link

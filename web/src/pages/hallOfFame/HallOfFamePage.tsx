@@ -126,7 +126,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
           <Link
             to={itemPath}
             aria-label={`View ${entry.name} on the Market`}
-            className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+            className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-lavender"
           />
         </ItemFrame>
         <div className="min-w-0 flex-1">
@@ -241,7 +241,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
         <Link
           to={itemPath}
           aria-label={`View ${entry.name} on the Market`}
-          className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+          className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-lavender"
         />
       </ItemFrame>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -494,6 +494,7 @@ export function HallOfFamePage() {
     <PageShell width="wide">
       <PageHeader
         hero
+        ariaLabel="Hall of Fame overview"
         icon={<Trophy className="size-5" aria-hidden />}
         eyebrow="Public Hall of Fame · Float Museum"
         title="The rarest floats, crafts and collectors"

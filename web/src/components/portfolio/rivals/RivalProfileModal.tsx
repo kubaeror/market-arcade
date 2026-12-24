@@ -84,7 +84,7 @@ export function RivalProfileModal({
               <p className="mt-1.5 text-xs leading-relaxed text-text2">{profile.firm.bio}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {profile.firm.home_categories.map((category) => (
-                  <Badge key={category} tone="lavender-dim">
+                  <Badge key={category} tone="info">
                     {humanizeKey(category)}
                   </Badge>
                 ))}

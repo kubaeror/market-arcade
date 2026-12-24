@@ -104,7 +104,7 @@ export function ContactCard({
           </Badge>
         ))}
         {allyPaths.map((pathId) => (
-          <Badge key={`ally-${pathId}`} tone="lavender-dim">
+          <Badge key={`ally-${pathId}`} tone="info">
             Ally · {pathName(paths, pathId)}
           </Badge>
         ))}

@@ -252,7 +252,7 @@ export function TradeUpPage() {
                   label: `Covert · ${TRADE_UP_COVERT_INPUTS} slots`,
                 },
               ]}
-              className="rounded-control border border-line bg-bg/60 p-0.5"
+              segmentAppearance="control"
             />
             <p className="text-right text-micro text-text3">{modeDefaults}</p>
           </div>

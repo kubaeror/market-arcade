@@ -157,7 +157,7 @@ export function IndicativeBookPanel({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <Badge tone="lavender-dim">{book.liquidity_tier} liquidity</Badge>
+        <Badge tone="info">{book.liquidity_tier} liquidity</Badge>
         {book.supply_tier && <Badge tone="neutral">{book.supply_tier} supply</Badge>}
         <Badge tone="neutral" mono>
           {book.source}

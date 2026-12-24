@@ -66,7 +66,7 @@ export function ApplyRulesPreviewModal({
                 {pluralize(preview.moved_instances, 'instance')} · {pluralize(preview.moved_stacks, 'stack row')}
               </span>
             </div>
-            <Table wrapperClassName="overflow-hidden rounded-card border border-line" className="text-micro">
+            <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
               <THead className="bg-raised/60">
                 <TR>
                   <TH className="px-2 py-1.5 font-medium">Item</TH>

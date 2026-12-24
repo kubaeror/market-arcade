@@ -21,7 +21,7 @@ export function ReplayEventList({
   onSelectEvent: (event: ReplayEventOption) => void
 }) {
   return (
-          <section className="panel-surface overflow-hidden xl:sticky xl:top-24">
+          <section className="panel-surface overflow-hidden xl:sticky xl:top-[var(--shell-sticky-top)]">
             <header className="border-b border-line px-4 py-3">
               <h2 className="font-display text-sm font-semibold text-text">Events</h2>
               <p className="text-[11px] text-text3">

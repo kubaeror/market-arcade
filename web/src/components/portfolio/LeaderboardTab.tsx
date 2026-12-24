@@ -176,7 +176,7 @@ export function LeaderboardTab() {
                     </TD>
                     <TD>
                       {item.participant_type === 'profile' ? (
-                        <Badge tone="lavender-dim">
+                        <Badge tone="info">
                           {item.difficulty ? humanizeKey(item.difficulty) : 'Profile'}
                         </Badge>
                       ) : (

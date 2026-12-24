@@ -41,6 +41,7 @@ export function CollectionsPage() {
     <PageShell width="wide">
       <PageHeader
         hero
+        ariaLabel="Collection album overview"
         icon={<Layers className="size-5" aria-hidden />}
         eyebrow="Collection album"
         title="Track every collection"

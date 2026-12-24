@@ -29,6 +29,7 @@ export function InventoryPageHeader({
       eyebrow="Inventory · Stacks · instances · storage"
       title="Inventory"
       testId="inventory-header"
+      ariaLabel="Inventory overview"
       badges={
         <>
           {fetching && (
