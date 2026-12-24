@@ -7,6 +7,7 @@ use domain::enums::ContactId;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
+use crate::vault::floats::draw_unique_float_attributes_with_fallback;
 use crate::venues::{bot_actor, contact_actor};
 
 use super::data::{
@@ -80,6 +81,7 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
             world.mint_stack(&actor, sku, qty, basis, VENUE_INITIAL_SOURCE, None, None)?;
         }
         let mut seen_unique = BTreeSet::new();
+        let mut seen_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
         for _ in 0..unique_count {
             let pick = if deep {
                 u64::try_from(seen_unique.len()).unwrap_or(0)
@@ -97,15 +99,16 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
             };
             let count = if deep { 4 } else { 1 };
             for _ in 0..count {
-                let min = meta.min_float_micro.unwrap_or(50_000).clamp(0, 1_000_000);
-                let max = meta
-                    .max_float_micro
-                    .unwrap_or(250_000)
-                    .clamp(min, 1_000_000);
-                let float_micro = rng
-                    .range_i64(min, max.saturating_add(1))
-                    .clamp(0, 1_000_000);
-                let seed = rng.next_u32();
+                let (float_micro, seed) = draw_unique_float_attributes_with_fallback(
+                    &mut rng,
+                    meta.min_float_micro,
+                    meta.max_float_micro,
+                    meta.wear.as_deref(),
+                    50_000,
+                    250_000,
+                    |float, seed| seen_attrs.contains(&(sku.clone(), float, seed)),
+                );
+                seen_attrs.insert((sku.clone(), float_micro, seed));
                 let id = world.mint_instance(
                     &actor,
                     sku,

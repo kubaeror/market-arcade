@@ -15,7 +15,6 @@ import {
   collectorProfilePath,
   collectorTitleNames,
   craftComboLabels,
-  floatBadgeLabels,
   floatPercentileLabel,
   HALL_TABS,
   hallBoardCounts,
@@ -28,6 +27,7 @@ import {
 import { formatFloatMicro, formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge, RarityPill, type BadgeTone } from '../../components/ui/Badge'
+import { FloatBadges } from '../../components/ui/FloatBadges'
 import { ItemImage } from '../../components/ui/ItemImage'
 import { ProgressBar } from '../../components/ui/ProgressBar'
 import { Skeleton, SkeletonCard } from '../../components/ui/Skeleton'
@@ -104,7 +104,6 @@ function StickerStrip({
 
 function FloatCard({ entry }: { entry: HallFloatEntry }) {
   const itemPath = marketItemPath(entry.sku)
-  const badges = floatBadgeLabels(entry.badges)
   return (
     <article
       className="group flex min-w-0 flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-card transition-colors hover:border-purple/45"
@@ -128,11 +127,11 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
               #{entry.rank}
             </Badge>
             <div className="flex flex-wrap justify-end gap-1">
-              {badges.map((badge) => (
-                <Badge key={badge} tone="lavender-dim">
-                  {badge}
-                </Badge>
-              ))}
+              <FloatBadges
+                badges={entry.badges}
+                tier={entry.float_tier}
+                testId="hall-float-badges"
+              />
             </div>
           </div>
           <Link

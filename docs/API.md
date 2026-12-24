@@ -2139,6 +2139,9 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "discount_vs_reference_bps": null,
       "demand": { "score_bps": 10000, "label": "steady" },
       "preview_float_micro": null,
+      "preview_float_percentile_bps": null,
+      "preview_float_tier": null,
+      "preview_float_badges": [],
       "preview_wear": null,
       "preview_edition": null,
       "preview_stickers": [],
@@ -2167,7 +2170,13 @@ enrichment is resolved from one per-request cheapest-ask pass.
 Card enrichment fields: `preview_float_micro`, `preview_wear`,
 `preview_edition` and `preview_stickers[]` come from the cheapest open ask's
 escrowed instance (falling back to SKU wear/edition when no instance is
-attached); `delivery_lock_ms` is the effective purchase lock applied to fills
+attached); `preview_float_percentile_bps` is the half-up normalized position
+within the SKU variant `[min_float_micro, max_float_micro]` range
+(`0..=10_000`), `preview_float_tier` is the best rare-float tier key and
+`preview_float_badges[]` carries the deterministic achievement badge ids
+(`min_float`, `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
+`top_10_pct`); all three are `null`/`[]` when no instance float is attached.
+`delivery_lock_ms` is the effective purchase lock applied to fills
 (`purchase_lock_ms × trade-lock multiplier`); `promo_purchase` is always
 `false` on Market cards (capped-buyback promo marker belongs to Vault
 purchases).
@@ -2991,12 +3000,17 @@ HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
   better), then rarity tier descending, display value descending and instance
   id ascending. Each entry exposes instance/SKU/base names, image, category,
   rarity metadata, collection, wear/edition, `float_micro`, range bounds,
-  `float_percentile_bps`, pattern label/tier, bounded applied sticker previews
+  `float_percentile_bps`, `float_tier` (best tier key: `min_float` at exact
+  variant minimum / percentile `0`, else `top_0_01_pct` ≤ 1 bp,
+  `top_0_1_pct` ≤ 10, `top_1_pct` ≤ 100, `top_5_pct` ≤ 500,
+  `top_10_pct` ≤ 1 000, otherwise `null`), pattern label/tier, bounded
+  applied sticker previews
   (`slot`, `sticker_sku`, `name`, `image`, `value_cents`), `display_value_cents`
   (`instance_value_cents`), owner descriptor and deterministic `badges`:
-  `min_float` at percentile `0` plus the best threshold badge
-  (`top_0_1_pct` ≤ 10 bps, `top_1_pct` ≤ 100, `top_5_pct` ≤ 500,
-  `top_10_pct` ≤ 1_000).
+  `min_float` at exact variant minimum plus the best threshold badge
+  (`top_0_01_pct` ≤ 1 bp, `top_0_1_pct` ≤ 10 bps, `top_1_pct` ≤ 100,
+  `top_5_pct` ≤ 500, `top_10_pct` ≤ 1 000). Thresholds and rounding come from
+  the shared engine float helper used by all read DTOs.
 - **`top_crafts`** — concrete public instances with at least one applied
   sticker ranked by engine `sticker_uplift_cents` descending, sticker reference
   value sum descending, sticker count descending, display value descending and
@@ -3061,6 +3075,20 @@ include viewer-scoped fields.
   applied `PriceBook` supply tier when mapped (tier 0 finite 1 unit through tier
   5 deeper stock; tier 0 is never restocked by campaigns/events; unmapped SKUs
   keep the seed-range fallback). Curated worlds keep eager stock unchanged.
+  Generated unique floats (seeded stock, virtual offers, container opens,
+  seeded venue/partner/quiet/market-maker books, campaigns/booms and
+  rewards/trade-desk items) use the shared engine deterministic generator:
+  94.5% uniform within the resolved SKU/variant range and wear band plus an
+  authored 5.5% low-float tail (4.5% top 1%, 0.8% top 0.1%, 0.15% top 0.01%,
+  0.05% top 0.001%, with uniform overlap yielding ~6.45% top 1%, ~1.55% top
+  0.1%, ~0.34% top 0.01% and ~0.08% top 0.001% aggregate). Container openings
+  draw over the target row's full variant range without a wear-band clamp and
+  derive wear/variant SKU from the float as before. Vanilla/no-float SKUs keep
+  their legacy untailed fallback (`uniform`/fixed per-path bounds).
+  Generated `(sku, float_micro,
+  pattern_seed)` pairs dedupe within pools/active offers via deterministic
+  rerolls and a bounded salt phase; trade-up outputs keep the normalized
+  average float mapping unchanged.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
@@ -3222,6 +3250,9 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "promo": null,
     "discount_vs_reference_bps": -1212,
     "preview_float_micro": null,
+    "preview_float_percentile_bps": null,
+    "preview_float_tier": null,
+    "preview_float_badges": [],
     "preview_wear": null,
     "preview_edition": null,
     "preview_stickers": [],
@@ -3243,7 +3274,10 @@ sort/filter modes use compact per-SKU pricing keys and still build full
 summaries only for the page. Card enrichment: `preview_float_micro`,
 `preview_wear`, `preview_edition` and `preview_stickers[]` come from a
 deterministic available house retail instance (lowest instance id not
-locked/escrowed) with SKU wear/edition fallback; `delivery_lock_ms` is the
+locked/escrowed) with SKU wear/edition fallback; `preview_float_percentile_bps`,
+`preview_float_tier` and `preview_float_badges[]` project the shared engine
+float rarity metadata for that preview float against the SKU variant range
+(`null`/`[]` without a preview float); `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker).
 
@@ -3258,9 +3292,10 @@ authenticated) before catalog filters/quoting work. Errors are never 304.
 Public SKU detail with summary fields flattened at top level, `description`,
 sibling `variants` (`sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
 `buyback_cents`, `stock_units`, `intake_state`), available house Retail Book
-`instances` (`id`, `float_micro`, `wear`, `edition`, `pattern_seed`,
-`pattern_label`, `pattern_tier`, `stickers`, `provenance`, `sale_cents`,
-`buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
+`instances` (`id`, `float_micro`, `min_float_micro`, `max_float_micro`,
+`float_percentile_bps`, `float_tier`, `float_badges`, `wear`, `edition`,
+`pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`, `provenance`,
+`sale_cents`, `buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
 `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
@@ -3599,6 +3634,11 @@ excluded when set).
     "collection_name": null,
     "qty": 3,
     "float_micro": null,
+    "min_float_micro": null,
+    "max_float_micro": null,
+    "float_percentile_bps": null,
+    "float_tier": null,
+    "float_badges": [],
     "wear": null,
     "wear_name": null,
     "edition": null,
@@ -3654,7 +3694,9 @@ excluded when set).
 
 Stack entries calculate average unit cost, total/unit FVM value and P&L;
 unique instance entries include float/wear/pattern/stickers/provenance and
-certificate fields. `stickers` keeps the raw `AppliedSticker[]` contract
+certificate fields, plus variant range bounds and deterministic
+`float_percentile_bps`/`float_tier`/`float_badges` metadata computed by the
+shared engine float helper (stack entries carry `null`/`[]`). `stickers` keeps the raw `AppliedSticker[]` contract
 (`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
 `sticker_previews` adds display previews
 `[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
@@ -3795,9 +3837,10 @@ emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
 provenance (BIG PULL flag) for eligible instances and returns `revision`,
 `world_time_ms`, `sku`, `opened_qty`, `consumed_containers`, `consumed_keys`,
 `key_sku`, `results` (`sku`, `base_id`, `rarity`, `group`,
-`is_rare_special`, `instance_id`, `stack_id`, `float_micro`, `wear`,
-`edition`, `pattern_seed`, `pattern_label`, `stat_trak`,
-`estimated_value_cents`, `cost_basis_cents`, `big_pull`),
+`is_rare_special`, `instance_id`, `stack_id`, `float_micro`,
+`min_float_micro`, `max_float_micro`, `float_percentile_bps`, `float_tier`,
+`float_badges`, `wear`, `edition`, `pattern_seed`, `pattern_label`,
+`stat_trak`, `estimated_value_cents`, `cost_basis_cents`, `big_pull`),
 `total_estimated_value_cents`, `best_value_cents`, `big_pulls`,
 `lock_until_ms`, `message`.
 

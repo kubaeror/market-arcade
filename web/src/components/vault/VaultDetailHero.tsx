@@ -26,6 +26,7 @@ import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Countdown } from '../ui/Countdown'
+import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { RarityBar } from '../ui/RarityBar'
@@ -160,6 +161,11 @@ export function VaultDetailHero({
                     Float <span className="text-text2">{formatFloatMicro(detail.preview_float_micro)}</span>
                   </span>
                 )}
+                <FloatBadges
+                  badges={detail.preview_float_badges}
+                  tier={detail.preview_float_tier}
+                  testId="vault-detail-float-badges"
+                />
                 {(detail.preview_edition ?? detail.edition) && (
                   <span className="rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
                     Edition{' '}

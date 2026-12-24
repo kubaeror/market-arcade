@@ -63,8 +63,9 @@ describe('hallOfFame helpers', () => {
   })
 
   it('maps float badges, percentile labels and craft combo labels', () => {
-    expect(floatBadgeLabels(['min_float', 'top_0_1_pct', 'custom_badge'])).toEqual([
+    expect(floatBadgeLabels(['min_float', 'top_0_01_pct', 'top_0_1_pct', 'custom_badge'])).toEqual([
       'Min float',
+      'Top 0.01% float',
       'Top 0.1% float',
       'Custom badge',
     ])

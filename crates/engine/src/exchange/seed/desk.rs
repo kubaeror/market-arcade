@@ -6,6 +6,7 @@ use domain::enums::LockKind;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
+use crate::vault::floats::draw_unique_float_attributes;
 
 use super::data::{
     TRADE_DESK_CATEGORY_TARGETS, TRADE_DESK_SOURCE, TRADE_DESK_STACK_SEED, TRADE_DESK_UNIQUE_SEED,
@@ -186,6 +187,7 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
     } else {
         planned
     };
+    let mut seen_unique_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
     for (index, (sku, _category, wear, edition, min_float, max_float)) in
         planned_uniques.into_iter().enumerate()
     {
@@ -197,13 +199,14 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
             TRADE_DESK_UNIQUE_SEED,
             fnv1a(format!("{sku}:{index}").as_bytes()),
         );
-        let min = min_float.unwrap_or(0).clamp(0, 1_000_000);
-        let max = max_float.unwrap_or(1_000_000).clamp(min, 1_000_000);
-        let (band_min, band_max) = crate::vault::pricing::wear_band(wear.as_deref());
-        let lo = min.max(band_min).min(1_000_000);
-        let hi = max.min(band_max).max(lo).min(1_000_000);
-        let float_micro = rng.range_i64(lo, hi.saturating_add(1)).clamp(0, 1_000_000);
-        let pattern_seed = rng.next_u32();
+        let (float_micro, pattern_seed) = draw_unique_float_attributes(
+            &mut rng,
+            min_float.or(meta.min_float_micro),
+            max_float.or(meta.max_float_micro),
+            wear.as_deref().or(meta.wear.as_deref()),
+            |float, seed| seen_unique_attrs.contains(&(sku.clone(), float, seed)),
+        );
+        seen_unique_attrs.insert((sku.clone(), float_micro, pattern_seed));
         let locked = index >= locked_start;
         let unlock_at_ms = if locked {
             Some(

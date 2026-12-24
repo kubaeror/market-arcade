@@ -52,6 +52,9 @@ const summary: MarketItemSummary = {
   discount_vs_reference_bps: 500,
   demand: { score_bps: 10_000, label: 'steady' },
   preview_float_micro: 42_000,
+  preview_float_percentile_bps: 4_200,
+  preview_float_tier: 'top_1_pct',
+  preview_float_badges: ['top_1_pct'],
   preview_wear: 'fn',
   preview_edition: 'stattrak',
   preview_stickers: [
@@ -281,6 +284,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getAllByText('$95.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Steam reference')).toBeInTheDocument()
     expect(screen.getByText('0.0420')).toBeInTheDocument()
+    expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% float')
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('link', { name: /Trade/ })).toHaveAttribute(

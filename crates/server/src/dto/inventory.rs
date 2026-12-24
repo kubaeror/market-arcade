@@ -48,6 +48,16 @@ pub struct InventoryEntryDto {
     pub qty: u64,
     /// Float in micro-units for unique instances.
     pub float_micro: Option<i64>,
+    /// Variant minimum float in micro-units for unique instances.
+    pub min_float_micro: Option<i64>,
+    /// Variant maximum float in micro-units for unique instances.
+    pub max_float_micro: Option<i64>,
+    /// Normalized float percentile within variant range in bps.
+    pub float_percentile_bps: Option<i64>,
+    /// Best rare-float tier key when applicable.
+    pub float_tier: Option<String>,
+    /// Deterministic rare-float achievement badges.
+    pub float_badges: Vec<String>,
     /// Wear code.
     pub wear: Option<String>,
     /// Wear display name.

@@ -17,6 +17,7 @@ use crate::error::WorldError;
 use crate::market::indicative::{compute_quote_anchor, ladder_prices};
 use crate::market::requests::OrderRequest;
 use crate::market::state::OrderSide;
+use crate::vault::floats::draw_unique_float_attributes;
 use crate::venues::{ActorVenueAccount, allocate_proportional};
 use crate::world::World;
 
@@ -441,16 +442,16 @@ impl World {
                     "market_maker_seed",
                     crate::util::fnv1a(format!("{actor}:{sku}").as_bytes()),
                 );
-                let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-                let max_float = meta
-                    .max_float_micro
-                    .unwrap_or(1_000_000)
-                    .clamp(min_float, 1_000_000);
+                let mut seen_attrs: BTreeSet<(i64, u32)> = BTreeSet::new();
                 for _ in 0..units {
-                    let float_micro = rng
-                        .range_i64(min_float, max_float.saturating_add(1))
-                        .clamp(0, 1_000_000);
-                    let pattern_seed = rng.next_u32();
+                    let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                        &mut rng,
+                        meta.min_float_micro,
+                        meta.max_float_micro,
+                        meta.wear.as_deref(),
+                        |float, seed| seen_attrs.contains(&(float, seed)),
+                    );
+                    seen_attrs.insert((float_micro, pattern_seed));
                     let id = self.mint_instance(
                         actor,
                         sku,

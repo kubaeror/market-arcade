@@ -49,6 +49,7 @@ const fixture: HallOfFameResponse = {
       min_float_micro: 100_000,
       max_float_micro: 200_000,
       float_percentile_bps: 10,
+      float_tier: 'top_0_1_pct',
       pattern_label: 'Blue Gem',
       pattern_tier: 'blue_gem',
       sticker_count: 1,

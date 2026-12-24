@@ -71,6 +71,9 @@ const marketItem: MarketItemSummary = {
   discount_vs_reference_bps: 500,
   demand: { score_bps: 10_000, label: 'steady' },
   preview_float_micro: 42_000,
+  preview_float_percentile_bps: 4_200,
+  preview_float_tier: 'top_1_pct',
+  preview_float_badges: ['top_1_pct'],
   preview_wear: 'fn',
   preview_edition: 'stattrak',
   preview_stickers: base.stickers,
@@ -129,6 +132,9 @@ const vaultItem: VaultItemSummary = {
   },
   discount_vs_reference_bps: 1_100,
   preview_float_micro: 42_000,
+  preview_float_percentile_bps: 4_200,
+  preview_float_tier: 'top_1_pct',
+  preview_float_badges: ['top_1_pct'],
   preview_wear: 'fn',
   preview_edition: 'stattrak',
   preview_stickers: base.stickers,
@@ -208,12 +214,23 @@ describe('shared SkinCard', () => {
     ).toBe(true)
   })
 
-  it('renders market adapter preview float, stickers and below-Steam discount', () => {
+  it('renders market adapter preview float, float badges, stickers and below-Steam discount', () => {
     const data = cardFromMarketItem(marketItem)
     expect(data.float_micro).toBe(42_000)
+    expect(data.float_percentile_bps).toBe(4_200)
+    expect(data.float_tier).toBe('top_1_pct')
+    expect(data.float_badges).toEqual(['top_1_pct'])
     expect(data.stickers).toHaveLength(1)
     expect(data.price_cents).toBe(9_500)
     expect(data.below_steam).toBe(true)
+    render(
+      <MemoryRouter>
+        <SkinCard mode="market" item={data} href="/market/skin-x_fn_stattrak" />
+      </MemoryRouter>,
+    )
+    const badges = screen.getByTestId('skin-card-float-badges')
+    expect(badges).toHaveAccessibleName('Rare float: Top 1% float')
+    expect(badges).toHaveTextContent('Top 1% float')
   })
 
   it('renders the market variant with link semantics and quick action slot', () => {

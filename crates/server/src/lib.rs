@@ -17,6 +17,7 @@ pub mod config;
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod float_view;
 pub mod hardening;
 pub mod http_cache;
 pub mod idempotency;

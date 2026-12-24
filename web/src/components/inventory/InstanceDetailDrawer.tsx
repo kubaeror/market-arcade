@@ -30,6 +30,7 @@ import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/buttonClasses'
 import { Drawer } from '../ui/Drawer'
+import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
 import { RarityBar } from '../ui/RarityBar'
 import { Tabs } from '../ui/Tabs'
@@ -154,6 +155,11 @@ export function InstanceDetailDrawer({
       subtitle={
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <span>{variantLine}</span>
+          <FloatBadges
+            badges={entry.float_badges}
+            tier={entry.float_tier}
+            testId="instance-drawer-float-badges"
+          />
           {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-[9px]">Listed</Badge>}
           {entry.locked && entry.status !== 'listed' && (
             <Badge tone="warn" className="px-1.5 py-0 text-[9px]">Locked</Badge>

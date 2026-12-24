@@ -24,6 +24,7 @@ import {
 } from '../../lib/stickerScrapeErrors'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { FloatBadges } from '../ui/FloatBadges'
 import { useToast } from '../ui/ToastContext'
 
 export type CollateralStatus = 'known' | 'pending' | 'error'
@@ -185,7 +186,15 @@ export function InstanceOverviewTab({
               <>
                 <div>
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">Float</dt>
-                  <dd className="num mt-0.5 text-text">{formatFloatMicro(entry.float_micro)}</dd>
+                  <dd className="num mt-0.5 text-text">
+                    {formatFloatMicro(entry.float_micro)}
+                    <FloatBadges
+                      badges={entry.float_badges}
+                      tier={entry.float_tier}
+                      testId="instance-float-badges"
+                      className="mt-1"
+                    />
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">Wear / edition</dt>
