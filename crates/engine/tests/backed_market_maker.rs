@@ -15,6 +15,7 @@ use domain::pricebook::{
     PriceBookSource, SCHEMA_VERSION, SKINPORT_API_BASE, SKINPORT_HISTORY_URL, SKINPORT_ITEMS_URL,
     SourceEndpoint,
 };
+use engine::auto_buy::AutoBuyRuleRequest;
 use engine::market::backed::{
     BACKED_MARKET_MAKER_SOURCE, MARKET_MAKER_ACTOR_ID, MARKET_MAKER_SEED_SOURCE,
     MAX_BACKED_MARKET_MAKER_ACTIVE_SKUS, MarketMakerVenueStatus,
@@ -792,6 +793,71 @@ fn player_buy_of_unique_ask_transfers_real_instance_with_trade_lock() {
         .filter(|instance| instance.owner_id == MARKET_MAKER_ACTOR_ID && instance.sku == sku)
         .count();
     assert_eq!(mm_instances_after, mm_instances_before - 1);
+    assert_mm_invariants(world);
+}
+
+#[test]
+fn auto_buy_fill_against_mm_ask_raises_requote_pending_and_forces_requote() {
+    let mut fixture = fixture_with(752, |config| {
+        config.market_maker.requote_interval_ticks = 5;
+        config.market_maker.quote_ttl_ticks = 50;
+        config.market_maker.levels_per_side = 1;
+        config.market_maker.max_active_skus = 4;
+    });
+    let buyer = funded_profile(&mut fixture.world, "Auto-buy Sniper");
+    let sku = active_sku_with_quotes(&fixture, true);
+    let world = &mut fixture.world;
+    // Isolate from bots so only the auto-buy fill can touch MM quotes.
+    world.bots.initialized = true;
+    world.bots.bots.clear();
+    let ask = mm_best_ask(world, &sku).expect("MM ask");
+    let quote_ids_before = world.market_maker.quote_order_ids.clone();
+    let last_requote_before = world.market_maker.last_requote_tick;
+    assert!(!world.market_maker.requote_pending);
+    world
+        .create_auto_buy_rule(
+            &buyer,
+            &AutoBuyRuleRequest {
+                label: "MM ask sniper".into(),
+                enabled: true,
+                sku: Some(sku),
+                max_unit_price_cents: ask,
+                budget_cents: ask,
+                total_qty: 1,
+                max_qty_per_fill: 1,
+                ..AutoBuyRuleRequest::default()
+            },
+        )
+        .expect("create rule");
+
+    world.advance_ticks(1);
+    let rules = world.auto_buy_rules(&buyer).expect("rules");
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        rules[0].rule.filled_qty, 1,
+        "auto-buy fills against the backed MM ask"
+    );
+    assert_eq!(rules[0].rule.trigger_count, 1);
+    // The auto-buy hook runs after the MM requote inside the tick, so the
+    // post-trade hook arms a deferred requote instead of repricing mid-tick.
+    assert!(
+        world.market_maker.requote_pending,
+        "fill touching the MM must raise requote_pending"
+    );
+    assert_eq!(
+        world.market_maker.quote_order_ids, quote_ids_before,
+        "quotes stay untouched until the next tick"
+    );
+
+    // The next tick honors requote_pending immediately despite interval 5
+    // and the long TTL, replacing the MM quotes instead of waiting.
+    world.advance_ticks(1);
+    assert!(!world.market_maker.requote_pending);
+    assert_ne!(
+        world.market_maker.quote_order_ids, quote_ids_before,
+        "MM requotes on the next tick after an auto-buy fill"
+    );
+    assert!(world.market_maker.last_requote_tick > last_requote_before);
     assert_mm_invariants(world);
 }
 

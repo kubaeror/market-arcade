@@ -324,6 +324,10 @@ pub struct AutoBuyRuleRequest {
 
 /// Partial update request. Scalar fields keep their current value when
 /// omitted; nullable fields use `null` to clear a predicate/selector/expiry.
+///
+/// Serialization (used for idempotency request hashing) skips omitted fields
+/// while serializing explicit `null` on nullable fields, so the two remain
+/// distinguishable.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct AutoBuyRuleUpdate {
@@ -334,43 +338,95 @@ pub struct AutoBuyRuleUpdate {
     #[serde(default)]
     pub enabled: Option<bool>,
     /// New exact SKU selector (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sku: Option<Option<String>>,
     /// New base selector (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub base_id: Option<Option<String>>,
     /// New wear predicate (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub wear: Option<Option<String>>,
     /// New edition predicate (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub edition: Option<Option<String>>,
     /// New float minimum (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub float_min_micro: Option<Option<i64>>,
     /// New float maximum (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub float_max_micro: Option<Option<i64>>,
     /// New float percentile maximum (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub float_percentile_max_bps: Option<Option<i64>>,
     /// New pattern tier predicate (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pattern_tier: Option<Option<String>>,
     /// New phase predicate (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub phase: Option<Option<String>>,
     /// New minimum sticker count (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub min_stickers: Option<Option<u8>>,
     /// New maximum sticker count (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub max_stickers: Option<Option<u8>>,
     /// New required sticker SKU (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub required_sticker_sku: Option<Option<String>>,
     /// New required sticker slot (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub required_sticker_slot: Option<Option<u8>>,
     /// New certified flag.
     #[serde(default)]
@@ -385,7 +441,11 @@ pub struct AutoBuyRuleUpdate {
     #[serde(default)]
     pub max_unit_price_cents: Option<i64>,
     /// New minimum discount (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub min_discount_bps: Option<Option<i64>>,
     /// New maximum units per fill.
     #[serde(default)]
@@ -400,7 +460,11 @@ pub struct AutoBuyRuleUpdate {
     #[serde(default)]
     pub cooldown_ms: Option<i64>,
     /// New expiry (null clears).
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub expires_at_ms: Option<Option<i64>>,
 }
 

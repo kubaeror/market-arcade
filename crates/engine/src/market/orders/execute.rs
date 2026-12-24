@@ -362,6 +362,11 @@ impl crate::world::World {
         let trade = trades.into_iter().next().ok_or(WorldError::NoLiquidity)?;
         debug_assert_eq!(order.id, order_id);
         debug_assert_eq!(order.status, OrderStatus::Filled);
+        if trade.buyer_id == crate::market::MARKET_MAKER_ACTOR_ID
+            || trade.seller_id == crate::market::MARKET_MAKER_ACTOR_ID
+        {
+            self.market_maker_after_trade(request.now_ms);
+        }
         Ok(trade)
     }
 

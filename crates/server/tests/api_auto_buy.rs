@@ -457,3 +457,248 @@ async fn auto_buy_tick_fills_ask_emits_notification_and_respects_limits() {
     assert_eq!(resume.status, StatusCode::BAD_REQUEST);
     assert_eq!(resume.json["error"]["code"], "invalid_auto_buy_rule");
 }
+
+#[tokio::test]
+async fn auto_buy_patch_idempotency_is_rule_scoped_and_distinguishes_null_from_omitted() {
+    let (app, _state) = test_app_with_helpers(9503).await;
+    let alice = create_profile(&app, "Idem Sniper", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+
+    let created1 = call(
+        &app,
+        Method::POST,
+        "/api/me/auto-buy-rules",
+        Some(&cookie),
+        Some(rule_body("Rule one")),
+    )
+    .await;
+    assert_eq!(created1.status, StatusCode::OK, "{:?}", created1.json);
+    let rule1 = created1.json["rule"]["id"]
+        .as_str()
+        .expect("rule 1")
+        .to_string();
+    let created2 = call(
+        &app,
+        Method::POST,
+        "/api/me/auto-buy-rules",
+        Some(&cookie),
+        Some(rule_body("Rule two")),
+    )
+    .await;
+    assert_eq!(created2.status, StatusCode::OK, "{:?}", created2.json);
+    let rule2 = created2.json["rule"]["id"]
+        .as_str()
+        .expect("rule 2")
+        .to_string();
+    assert_ne!(rule1, rule2);
+
+    // Same rule + same key + identical PATCH body replays the cached result.
+    let patch_body = json!({ "label": "First label" });
+    let patched = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule1}"),
+        &cookie,
+        "patch-same-rule",
+        Some(patch_body.clone()),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.json);
+    assert_eq!(patched.json["rule"]["label"], "First label");
+    let replay = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule1}"),
+        &cookie,
+        "patch-same-rule",
+        Some(patch_body.clone()),
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::OK);
+    assert_eq!(
+        replay.json, patched.json,
+        "identical PATCH request replays the original response"
+    );
+
+    // Reusing the key on a different rule must conflict, not replay rule 1.
+    let cross_rule = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule2}"),
+        &cookie,
+        "patch-same-rule",
+        Some(patch_body),
+    )
+    .await;
+    assert_eq!(cross_rule.status, StatusCode::CONFLICT);
+    assert_eq!(cross_rule.json["error"]["code"], "idempotency_key_reused");
+    let list = call(
+        &app,
+        Method::GET,
+        "/api/me/auto-buy-rules",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    let rule2_row = list.json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["id"].as_str() == Some(rule2.as_str()))
+        .expect("rule 2 present");
+    assert_eq!(rule2_row["label"], "Rule two");
+
+    // Omitted nullable field and explicit null are different requests.
+    let created3 = call(
+        &app,
+        Method::POST,
+        "/api/me/auto-buy-rules",
+        Some(&cookie),
+        Some(json!({
+            "label": "Wear sniper",
+            "sku": STACK,
+            "wear": "fn",
+            "max_unit_price_cents": 200,
+            "budget_cents": 250,
+            "max_qty_per_fill": 2,
+            "total_qty": 2,
+            "cooldown_ms": 0
+        })),
+    )
+    .await;
+    assert_eq!(created3.status, StatusCode::OK, "{:?}", created3.json);
+    let rule3 = created3.json["rule"]["id"]
+        .as_str()
+        .expect("rule 3")
+        .to_string();
+    let omitted = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule3}"),
+        &cookie,
+        "patch-null-key",
+        Some(json!({ "label": "Keep wear" })),
+    )
+    .await;
+    assert_eq!(omitted.status, StatusCode::OK, "{:?}", omitted.json);
+    assert_eq!(omitted.json["rule"]["wear"], "fn");
+    let explicit_null = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule3}"),
+        &cookie,
+        "patch-null-key",
+        Some(json!({ "label": "Keep wear", "wear": null })),
+    )
+    .await;
+    assert_eq!(explicit_null.status, StatusCode::CONFLICT);
+    assert_eq!(
+        explicit_null.json["error"]["code"],
+        "idempotency_key_reused"
+    );
+    let list = call(
+        &app,
+        Method::GET,
+        "/api/me/auto-buy-rules",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    let rule3_row = list.json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["id"].as_str() == Some(rule3.as_str()))
+        .expect("rule 3 present");
+    assert_eq!(rule3_row["label"], "Keep wear");
+    assert_eq!(
+        rule3_row["wear"], "fn",
+        "conflicting explicit-null request must not clear the predicate"
+    );
+
+    // Explicit-null PATCH replays for its own identical body, but conflicts
+    // with an omitted-field body reusing the same key.
+    let cleared = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule3}"),
+        &cookie,
+        "patch-clear-key",
+        Some(json!({ "wear": null })),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.json);
+    assert_eq!(cleared.json["rule"]["wear"], Value::Null);
+    let clear_replay = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule3}"),
+        &cookie,
+        "patch-clear-key",
+        Some(json!({ "wear": null })),
+    )
+    .await;
+    assert_eq!(clear_replay.status, StatusCode::OK);
+    assert_eq!(clear_replay.json, cleared.json);
+    let omitted_conflict = call_idem(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/auto-buy-rules/{rule3}"),
+        &cookie,
+        "patch-clear-key",
+        Some(json!({ "label": "Rule three relabeled" })),
+    )
+    .await;
+    assert_eq!(omitted_conflict.status, StatusCode::CONFLICT);
+    assert_eq!(
+        omitted_conflict.json["error"]["code"],
+        "idempotency_key_reused"
+    );
+
+    // Toggle and delete idempotency still replay correctly.
+    let toggled = call_idem(
+        &app,
+        Method::POST,
+        &format!("/api/me/auto-buy-rules/{rule2}/toggle"),
+        &cookie,
+        "toggle-key",
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(toggled.status, StatusCode::OK, "{:?}", toggled.json);
+    assert_eq!(toggled.json["rule"]["enabled"], false);
+    let toggle_replay = call_idem(
+        &app,
+        Method::POST,
+        &format!("/api/me/auto-buy-rules/{rule2}/toggle"),
+        &cookie,
+        "toggle-key",
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(toggle_replay.status, StatusCode::OK);
+    assert_eq!(toggle_replay.json, toggled.json);
+
+    let deleted = call_idem(
+        &app,
+        Method::DELETE,
+        &format!("/api/me/auto-buy-rules/{rule1}"),
+        &cookie,
+        "delete-key",
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.json);
+    assert_eq!(deleted.json["removed"], true);
+    let delete_replay = call_idem(
+        &app,
+        Method::DELETE,
+        &format!("/api/me/auto-buy-rules/{rule1}"),
+        &cookie,
+        "delete-key",
+        None,
+    )
+    .await;
+    assert_eq!(delete_replay.status, StatusCode::OK);
+    assert_eq!(delete_replay.json, deleted.json);
+}

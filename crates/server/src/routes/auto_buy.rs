@@ -139,7 +139,7 @@ pub async fn update_rule(
 ) -> Result<Response, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let key = idempotency_key(&headers)?;
-    let hash = request_hash(&update)?;
+    let hash = request_hash(&(rule_id.as_str(), &update))?;
     let commit = state
         .commit_idempotent_mutation(
             &claims.profile_id,
