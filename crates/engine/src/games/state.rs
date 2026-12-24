@@ -582,6 +582,68 @@ impl ProfileGamesState {
             world_time_ms,
         );
     }
+
+    /// Updates lifetime stats, pulls, timestamps and season progression for
+    /// one Upgrader attempt.
+    ///
+    /// Applies season-on-write rollover. A loss updates only lifetime attempt
+    /// counters and never touches season XP/timestamps/best fields.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_upgrade(
+        &mut self,
+        initial_stake_value_cents: i64,
+        plan_step_count: usize,
+        won: bool,
+        terminal_target_expected_value_cents: i64,
+        delivered_actual_value_cents: i64,
+        world_time_ms: i64,
+    ) {
+        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
+        self.ensure_season(season_number);
+        let multiplier_bps = if initial_stake_value_cents > 0 {
+            i128::from(delivered_actual_value_cents)
+                .checked_mul(10_000)
+                .and_then(|value| value.checked_div(i128::from(initial_stake_value_cents)))
+                .and_then(|value| i64::try_from(value).ok())
+                .unwrap_or(i64::MAX)
+        } else {
+            0
+        };
+        self.stats.upgrade_attempts = self.stats.upgrade_attempts.saturating_add(1);
+        self.stats.upgrade_staked_value_cents = self
+            .stats
+            .upgrade_staked_value_cents
+            .saturating_add(initial_stake_value_cents);
+        if won {
+            self.stats.upgrade_wins = self.stats.upgrade_wins.saturating_add(1);
+            if plan_step_count > 1 {
+                self.stats.upgrade_plan_wins = self.stats.upgrade_plan_wins.saturating_add(1);
+            }
+            self.stats.upgrade_target_expected_value_cents = self
+                .stats
+                .upgrade_target_expected_value_cents
+                .saturating_add(terminal_target_expected_value_cents);
+            self.stats.upgrade_delivered_value_cents = self
+                .stats
+                .upgrade_delivered_value_cents
+                .saturating_add(delivered_actual_value_cents);
+            self.stats
+                .record_pull(delivered_actual_value_cents, world_time_ms);
+            self.stats.record_upgrade_win(
+                delivered_actual_value_cents,
+                initial_stake_value_cents,
+                world_time_ms,
+            );
+            self.season.record_xp(5, world_time_ms);
+            self.season.record_upgrade_win(
+                delivered_actual_value_cents,
+                multiplier_bps,
+                world_time_ms,
+            );
+            self.season
+                .record_pull(delivered_actual_value_cents, world_time_ms);
+        }
+    }
 }
 
 /// Fixed-size lifetime per-profile game stats.

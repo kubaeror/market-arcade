@@ -303,7 +303,7 @@ pub(crate) fn plan_upgrade_stake(
 ///
 /// Emits negative `game_upgrade_consume` MIB supply signals. The plan has
 /// already been validated, so this function performs no fallible lookups.
-#[allow(dead_code)]
+#[allow(clippy::unnecessary_wraps)]
 pub(crate) fn apply_upgrade_stake_consumption(
     world: &mut World,
     _profile_id: &str,
@@ -364,10 +364,7 @@ pub(crate) fn resolve_upgrade_steps(
     request: &UpgradeRequest,
 ) -> Result<Vec<UpgradeStepRequest>, WorldError> {
     match (&request.target_sku, &request.steps) {
-        (Some(_), Some(_)) => Err(WorldError::InvalidUpgradePlan(
-            "provide exactly one of target_sku or steps".to_string(),
-        )),
-        (None, None) => Err(WorldError::InvalidUpgradePlan(
+        (Some(_), Some(_)) | (None, None) => Err(WorldError::InvalidUpgradePlan(
             "provide exactly one of target_sku or steps".to_string(),
         )),
         (Some(target_sku), None) => Ok(vec![UpgradeStepRequest {

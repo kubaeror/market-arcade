@@ -36,8 +36,8 @@ pub use state::{
 };
 pub use upgrader::{
     UpgradeInputSummary, UpgradePreset, UpgradePreview, UpgradePreviewResult, UpgradeRequest,
-    UpgradeStackInput, UpgradeStepPreview, UpgradeStepRequest, UpgraderTargetPage,
-    UpgraderTargetRequest, UpgraderTargetView,
+    UpgradeResult, UpgradeStackInput, UpgradeStepPreview, UpgradeStepRequest, UpgradeStepResult,
+    UpgraderTargetPage, UpgraderTargetRequest, UpgraderTargetView,
 };
 pub use value::{
     expected_float_premium_bps_exact, expected_intrinsic_sku_value_cents,
