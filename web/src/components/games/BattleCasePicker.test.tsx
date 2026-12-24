@@ -44,15 +44,15 @@ const epic = makeCard({
 
 function Harness({ initial = [] as string[] }) {
   const [sequence, setSequence] = useState<string[]>(initial)
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      }),
+  )
   return (
     <MemoryRouter initialEntries={['/games/battles']}>
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-          })
-        }
-      >
+      <QueryClientProvider client={client}>
         <BattleCasePicker sequence={sequence} onSequenceChange={setSequence} />
         <output data-testid="sequence-state">{sequence.join(',')}</output>
       </QueryClientProvider>
@@ -191,6 +191,29 @@ describe('BattleCasePicker', () => {
     expect(screen.getByTestId('battle-pinned-favorites')).toHaveTextContent(
       'Favorite Rare Case',
     )
+  })
+
+  it('favoritesOnlyFilterHidesNonFavoriteCases', async () => {
+    const user = userEvent.setup()
+    setupApi()
+    render(<Harness />)
+
+    expect(await screen.findAllByTestId('battle-case-option')).toHaveLength(3)
+    await user.click(screen.getByLabelText('Favorites only'))
+
+    await waitFor(() => {
+      const options = screen.getAllByTestId('battle-case-option')
+      expect(options).toHaveLength(1)
+      expect(options[0]).toHaveAttribute('data-case-id', 'gcase_0002')
+    })
+    expect(screen.queryByText('Alpha Case')).not.toBeInTheDocument()
+    expect(screen.queryByText('Epic Case')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Favorite Rare Case').length).toBeGreaterThan(0)
+
+    await user.click(screen.getByLabelText('Favorites only'))
+    await waitFor(() => {
+      expect(screen.getAllByTestId('battle-case-option')).toHaveLength(3)
+    })
   })
 
   it('shows sequence order, remove, reorder, repetition and fee total', async () => {

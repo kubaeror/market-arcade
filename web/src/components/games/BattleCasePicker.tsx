@@ -89,16 +89,19 @@ export function BattleCasePicker({
 
   const filteredCards = useMemo(() => {
     const cards = filteredQuery.data?.cases ?? []
+    const scoped = filters.favorites
+      ? cards.filter((card) => favoriteSet.has(card.id))
+      : cards
     const needle = search.trim().toLowerCase()
     if (!needle) {
-      return cards
+      return scoped
     }
-    return cards.filter(
+    return scoped.filter(
       (card) =>
         card.name.toLowerCase().includes(needle) ||
         card.id.toLowerCase().includes(needle),
     )
-  }, [filteredQuery.data?.cases, search])
+  }, [favoriteSet, filteredQuery.data?.cases, filters.favorites, search])
 
   const pinnedCards = useMemo(
     () => catalogCards.filter((card) => favoriteSet.has(card.id)),

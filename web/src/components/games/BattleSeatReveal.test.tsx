@@ -199,6 +199,75 @@ describe('BattleSeatReveal', () => {
     expect(panel).toHaveAttribute('aria-busy', 'false')
   })
 
+  it('auto-completes chunked reveal through all outcomes without skipping', () => {
+    setReducedMotion(false)
+    vi.useFakeTimers()
+    const result = makeBattleResult({
+      case_ids: ['gcase_0001', 'gcase_0002'],
+      case_cards: [
+        makeBattleCaseInfo(),
+        makeBattleCaseInfo({ id: 'gcase_0002', name: 'Second Case', price_cents: 1_000 }),
+      ],
+      seats: [
+        makeBattleSeatResult({
+          outcomes: [
+            makeBattleOutcomeWire({ case_index: 0 }),
+            makeBattleOutcomeWire({
+              case_index: 1,
+              outcome: makeOutcome({ item_id: 'inst_p2', sku: 'skin-target' }),
+            }),
+          ],
+        }),
+        makeBattleSeatResult({
+          seat_index: 1,
+          actor_id: 'bot_1',
+          actor_kind: 'bot',
+          actor_name: 'Alpha Bot',
+          is_winner: false,
+          outcomes: [
+            makeBattleOutcomeWire({
+              case_index: 0,
+              outcome: makeOutcome({ item_id: 'inst_b1', sku: 'skin-target' }),
+            }),
+            makeBattleOutcomeWire({
+              case_index: 1,
+              outcome: makeOutcome({
+                item_id: 'inst_b2',
+                sku: 'skin-ak47-redline_ft_normal',
+              }),
+            }),
+          ],
+        }),
+      ],
+      winner_seat: 0,
+      player_outcome_value_cents: 6_000,
+      total_outcome_value_cents: 6_000,
+      player_net_cents: 3_500,
+    })
+    render(<BattleSeatReveal result={result} />)
+
+    const panel = screen.getByTestId('battle-seat-reveal')
+    expect(panel).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryAllByTestId('game-outcome')).toHaveLength(0)
+
+    for (let done = 1; done <= 4; done += 1) {
+      act(() => {
+        vi.advanceTimersByTime(650)
+      })
+      expect(screen.getAllByTestId('game-outcome')).toHaveLength(done)
+      if (done < 4) {
+        expect(panel).toHaveAttribute('aria-busy', 'true')
+        expect(screen.queryByTestId('battle-winner-summary')).not.toBeInTheDocument()
+      }
+    }
+
+    expect(panel).toHaveAttribute('aria-busy', 'false')
+    expect(screen.getByTestId('battle-winner-summary')).toHaveTextContent(
+      /Highest total wins/i,
+    )
+    expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+
   it('shows the losing player state without claiming result actions', () => {
     setReducedMotion(true)
     const result = makeBattleResult({

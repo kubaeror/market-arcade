@@ -56,7 +56,7 @@ export function BattleSeatReveal({
       setRevealedCount((current) => Math.min(totalCells, current + chunk))
     }, REVEAL_CHUNK_MS)
     return () => window.clearTimeout(timer)
-  }, [chunk, done, totalCells])
+  }, [chunk, done, revealedCount, totalCells])
 
   const winner =
     seats.find((seat) => seat.seat_index === result.winner_seat) ?? seats[0] ?? null
