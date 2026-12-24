@@ -1,18 +1,15 @@
-import { ArrowLeftRight, CheckCircle2, Clock3, Sparkles, TriangleAlert } from 'lucide-react'
+import { ArrowLeftRight, Sparkles } from 'lucide-react'
 
 import type { Contact, ExchangePreview, PartnerInfo } from '../../api/types'
 import { cn } from '../../lib/cn'
-import {
-  exchangePreviewDecisionMeta,
-  partnerKindLabel,
-  partnerModelMeta,
-} from '../../lib/exchange'
+import { partnerKindLabel, partnerModelMeta } from '../../lib/exchange'
 import { formatRateBps, formatUsd } from '../../lib/format'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { InlineError } from '../ui/States'
+import { DecisionBadge } from '../ui/StatusBadge'
 import { PartnerAvatar } from './PartnerSelector'
 
 export interface ExchangeSummaryPanelProps {
@@ -52,11 +49,10 @@ export function ExchangeSummaryPanel({
   isPending,
   onSubmit,
 }: ExchangeSummaryPanelProps) {
-  const decisionMeta = preview ? exchangePreviewDecisionMeta(preview.decision) : null
   const proposerDecision =
     preview && counterId === null && preview.partner.kind === 'profile'
-      ? exchangePreviewDecisionMeta('manual')
-      : decisionMeta
+      ? 'manual'
+      : preview?.decision ?? null
 
   return (
     <Panel
@@ -158,26 +154,7 @@ export function ExchangeSummaryPanel({
               )}
 
               {proposerDecision && (
-                <div
-                  className={cn(
-                    'space-y-1 rounded-control border px-3 py-2',
-                    proposerDecision.tone === 'profit' && 'border-profit/35 bg-profit/8',
-                    proposerDecision.tone === 'lavender' && 'border-lavender/35 bg-lavender/8',
-                    proposerDecision.tone === 'loss' && 'border-loss/35 bg-loss/8',
-                    proposerDecision.tone === 'info' && 'border-info/35 bg-info/8',
-                  )}
-                >
-                  <p className="flex items-center gap-1.5 font-display text-xs font-semibold">
-                    {proposerDecision.tone === 'profit' ? (
-                      <CheckCircle2 className="size-3.5" aria-hidden />
-                    ) : proposerDecision.tone === 'loss' ? (
-                      <TriangleAlert className="size-3.5" aria-hidden />
-                    ) : (
-                      <Clock3 className="size-3.5" aria-hidden />
-                    )}
-                    {proposerDecision.label}
-                  </p>
-                  <p className="text-[11px] leading-relaxed text-text2">{proposerDecision.note}</p>
+                <DecisionBadge decision={proposerDecision} block>
                   {preview.counter_profile_topup_cents != null && preview.counter_profile_topup_cents > 0 && (
                     <Button
                       size="xs"
@@ -188,7 +165,7 @@ export function ExchangeSummaryPanel({
                       Set top-up to {formatUsd(preview.counter_profile_topup_cents)}
                     </Button>
                   )}
-                </div>
+                </DecisionBadge>
               )}
 
               {(!preview.items_valid || !preview.profile_can_afford || !preview.partner_can_afford) && (

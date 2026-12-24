@@ -14,16 +14,17 @@ import {
 
 import { useMe } from '../../hooks/queries'
 import { useWorldNow } from '../../hooks/useWorldNow'
-import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { lazyNamed } from '../../lib/lazyNamed'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
 import { buttonClasses } from '../../components/ui/buttonClasses'
-import { Skeleton } from '../../components/ui/Skeleton'
+import { SegmentedControl } from '../../components/ui/Tabs'
 import { ErrorState } from '../../components/ui/States'
+import { Skeleton } from '../../components/ui/Skeleton'
 import { CampaignBoomBadges } from '../../components/storefront/CampaignBoomBadges'
 import { SectionSkeleton } from '../../components/layout/RouteSkeleton'
+import { PageShell } from '../../components/layout/PageShell'
 
 const OverviewTab = lazyNamed<Record<string, never>>(
   () => import('../../components/portfolio/OverviewTab'),
@@ -87,7 +88,7 @@ export function PortfolioPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1520px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+    <PageShell width="reading">
       <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
         <div
           aria-hidden
@@ -138,12 +139,12 @@ export function PortfolioPage() {
                   {me.titles.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {me.titles.slice(0, 4).map((title) => (
-                        <Badge key={title} tone="lavender" className="text-[9px]">
+                        <Badge key={title} tone="lavender" className="text-micro">
                           {humanizeKey(title)}
                         </Badge>
                       ))}
                       {me.titles.length > 4 && (
-                        <span className="num text-[10px] text-text3">+{me.titles.length - 4}</span>
+                        <span className="num text-micro text-text3">+{me.titles.length - 4}</span>
                       )}
                     </div>
                   )}
@@ -165,33 +166,12 @@ export function PortfolioPage() {
         </div>
       </section>
 
-      <div
-        role="tablist"
-        aria-label="Portfolio sections"
-        className="flex items-center gap-1 overflow-x-auto rounded-panel border border-line bg-surface/70 p-1 scrollbar-none"
-      >
-        {TABS.map((entry) => {
-          const selected = entry.id === tab
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => setTab(entry.id)}
-              className={cn(
-                'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] px-3 font-display text-[13px] font-semibold whitespace-nowrap transition-colors',
-                selected
-                  ? 'bg-raised2 text-text shadow-sm'
-                  : 'text-text3 hover:bg-white/5 hover:text-text2',
-              )}
-            >
-              {entry.icon}
-              {entry.label}
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        ariaLabel="Portfolio sections"
+        value={tab}
+        onChange={setTab}
+        items={TABS.map((entry) => ({ id: entry.id, label: <>{entry.icon}{entry.label}</> }))}
+      />
 
       <Suspense fallback={<SectionSkeleton label="Loading portfolio section…" />}>
         {tab === 'overview' && <OverviewTab />}
@@ -201,6 +181,6 @@ export function PortfolioPage() {
         {tab === 'league' && <LeagueTab />}
         {tab === 'journal' && <PortfolioJournalTab />}
       </Suspense>
-    </div>
+    </PageShell>
   )
 }

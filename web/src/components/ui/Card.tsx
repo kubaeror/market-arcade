@@ -62,7 +62,7 @@ export function Panel({
             {icon && (
               <span
                 className={cn(
-                  'flex size-8 shrink-0 items-center justify-center rounded-[9px] border border-line bg-raised',
+                  'flex size-8 shrink-0 items-center justify-center rounded-card border border-line bg-raised',
                   tone === 'mint'
                     ? 'text-mint'
                     : tone === 'brand' || tone === 'lavender'

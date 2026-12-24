@@ -32,7 +32,7 @@ export function FloatBadges({
         <Badge
           key={key}
           tone={key === 'min_float' ? 'mint' : 'lavender-dim'}
-          className="px-1.5 py-0 text-[9px]"
+          className="px-1.5 py-0 text-micro"
         >
           {labels[index]}
         </Badge>

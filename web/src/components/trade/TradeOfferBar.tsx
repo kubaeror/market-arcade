@@ -3,10 +3,10 @@ import { ArrowRight, Calculator, Wallet } from 'lucide-react'
 
 import type { ExchangePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { exchangePreviewDecisionMeta } from '../../lib/exchange'
 import { formatSignedUsd, formatUsd } from '../../lib/format'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
+import { DecisionBadge } from '../ui/StatusBadge'
 
 export interface TradeOfferBarProps {
   vaultBalanceCents: number
@@ -62,7 +62,6 @@ export function TradeOfferBar({
   const balanceAfter = preview
     ? preview.profile_vault_balance_cents - preview.profile_required_vault_cents
     : vaultBalanceCents
-  const decisionMeta = preview ? exchangePreviewDecisionMeta(preview.decision) : null
   const counterCents =
     preview?.decision === 'counter' ? (preview.counter_profile_topup_cents ?? null) : null
   const diff =
@@ -204,25 +203,10 @@ export function TradeOfferBar({
         </div>
       </div>
 
-      {(decisionMeta || previewLoading || previewError != null || topupError) && (
+      {(preview || previewLoading || previewError != null || topupError) && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-[11px]">
           {previewLoading && <span className="text-text3">Previewing offer…</span>}
-          {decisionMeta && (
-            <span
-              className={cn(
-                'font-semibold',
-                decisionMeta.tone === 'profit'
-                  ? 'text-mint'
-                  : decisionMeta.tone === 'lavender'
-                    ? 'text-warn'
-                    : decisionMeta.tone === 'loss'
-                      ? 'text-loss'
-                      : 'text-lavender',
-              )}
-            >
-              {decisionMeta.label}
-            </span>
-          )}
+          {preview && <DecisionBadge decision={preview.decision} />}
           {preview && (
             <span className="num text-text3">
               Commission {formatUsd(preview.commission_cents)} · Vault required{' '}

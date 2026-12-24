@@ -111,7 +111,7 @@ export function offerCanAccept(offer: ExchangeOffer, profileId: string): boolean
 
 export function exchangePreviewDecisionMeta(decision: string): {
   label: string
-  tone: 'profit' | 'lavender' | 'loss' | 'info'
+  tone: 'profit' | 'warn' | 'loss' | 'info'
   note: string
 } {
   switch (decision) {
@@ -124,7 +124,7 @@ export function exchangePreviewDecisionMeta(decision: string): {
     case 'counter':
       return {
         label: 'Partner will counter',
-        tone: 'lavender',
+        tone: 'warn',
         note: 'The partner will ask for an adjusted Vault top-up.',
       }
     case 'decline':

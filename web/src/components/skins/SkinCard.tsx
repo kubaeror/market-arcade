@@ -4,13 +4,15 @@ import { Check, Lock, Maximize2, Star } from 'lucide-react'
 
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatPercentBps, formatUsd, formatWorldTime } from '../../lib/format'
+import { formatUsd, formatWorldTime } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatTradeLockRemaining, tradeVariantLine } from '../../lib/trade'
 import { FloatBadges } from '../ui/FloatBadges'
+import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
 import { patternTierLabel } from '../../lib/enumLabels'
+import { PriceBlock } from './CardParts'
 
 export type SkinCardMode = 'trade' | 'market' | 'vault' | 'inventory'
 
@@ -73,7 +75,7 @@ function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
         <span
           key={`${sticker.slot}:${sticker.sticker_sku}`}
           title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
-          className="flex size-[22px] shrink-0 items-center justify-center rounded-[5px] border border-line bg-canvas/70 p-0.5"
+          className="flex size-[22px] shrink-0 items-center justify-center rounded-chip border border-line bg-canvas/70 p-0.5"
         >
           {sticker.image ? (
             <img
@@ -84,14 +86,14 @@ function StickerRow({ stickers }: { stickers: StickerPreview[] }) {
               className="max-h-full max-w-full object-contain"
             />
           ) : (
-            <span className="text-[9px] font-bold text-text3" aria-hidden>
+            <span className="text-micro font-bold text-text3" aria-hidden>
               S
             </span>
           )}
         </span>
       ))}
       {stickers.length > visible.length && (
-        <span className="num text-[10px] text-text3">+{stickers.length - visible.length}</span>
+        <span className="num text-micro text-text3">+{stickers.length - visible.length}</span>
       )}
     </div>
   )
@@ -209,7 +211,7 @@ export function SkinCard({
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {lockLabel && (
           <span
-            className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/80 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-text2"
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/80 px-1.5 py-0.5 text-micro leading-none font-semibold text-text2"
             aria-label={lockAriaLabel}
           >
             <Lock className="size-2.5" aria-hidden /> {lockLabel}
@@ -230,7 +232,7 @@ export function SkinCard({
   const imageBox = (
     <div
       className={cn(
-        'relative isolate flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[6px]',
+        'relative isolate flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-inner',
         layout === 'grid' && 'mt-1',
       )}
       style={{
@@ -267,12 +269,12 @@ export function SkinCard({
   const infoBlock = (
     <div className={cn('min-w-0', layout === 'grid' ? 'mt-1.5' : 'mt-1')}>
       <p
-        className="line-clamp-2 min-h-[2.1em] text-[13px] leading-[1.08] font-semibold text-white"
+        className="line-clamp-2 min-h-[2.1em] text-body-lg leading-[1.08] font-semibold text-white"
         title={displayName}
       >
         {displayName}
       </p>
-      <p className="num mt-1 truncate text-[10px] font-medium tracking-wide text-text3 uppercase">
+      <p className="num mt-1 truncate text-micro font-medium tracking-wide text-text3 uppercase">
         {variant}
         {variantExtra ? ` · ${variantExtra}` : ''}
         {item.pattern_tier ? ` · ${patternTierLabel(item.pattern_tier) ?? item.pattern_tier}` : ''}
@@ -284,51 +286,25 @@ export function SkinCard({
         className="mt-1"
       />
       {statusLabel && (
-        <p className="mt-0.5 text-[10px] text-warn capitalize">{statusLabel}</p>
+        <p className="mt-0.5 text-micro text-warn capitalize">{statusLabel}</p>
       )}
     </div>
   )
 
   const priceRow = (
-    <div className="mt-1.5 flex items-end justify-between gap-1">
-      <div className="min-w-0">
-        <p className="num text-[16px] leading-none font-bold tracking-tight text-white">
-          {price} {priceSuffix}
-        </p>
-        {priceCaption && (
-          <p className="mt-1 text-[10px] leading-none text-text3">{priceCaption}</p>
-        )}
-        {belowPrice}
-        {showSteamLine && (
-          <div className="mt-1 flex min-h-[14px] flex-wrap items-center gap-1">
-            {below ? (
-              <span className="num text-[10px] leading-none font-semibold text-mint">
-                Below Steam
-                {discount > 0
-                  ? ` · -${formatPercentBps(discount, { signed: false, decimals: 1 })}`
-                  : ''}
-              </span>
-            ) : above ? (
-              <span className="num text-[10px] leading-none font-semibold text-text2">
-                +{formatPercentBps(Math.abs(discount), { signed: false, decimals: 1 })} over
-                Steam
-              </span>
-            ) : null}
-            {referenceDiffers && (
-              <span
-                className={cn(
-                  'num text-[10px] leading-none text-text3',
-                  below && 'line-through decoration-text3/60',
-                )}
-              >
-                Steam {formatUsd(item.reference_price_cents!)}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-      {meta && <div className="shrink-0 text-right text-[10px] leading-tight text-text3">{meta}</div>}
-    </div>
+    <PriceBlock
+      price={price}
+      priceSuffix={priceSuffix}
+      priceCaption={priceCaption}
+      below={below}
+      above={above}
+      referenceDiffers={referenceDiffers}
+      discountBps={discount}
+      referencePriceCents={item.reference_price_cents}
+      showSteamLine={showSteamLine}
+      belowPrice={belowPrice}
+      meta={meta}
+    />
   )
 
   const cardBody =
@@ -423,42 +399,45 @@ export function SkinCard({
         >
           {cornerActions}
           {onInspect && (
-            <button
-              type="button"
+            <IconButton
+              label={onInspectLabel ?? `Inspect ${displayName}`}
+              title="Inspect item"
+              size="xs"
+              tone="ghost"
+              className="border border-line bg-canvas/85 hover:border-lavender-dim/60 hover:text-lavender"
               onClick={(event) => {
                 event.stopPropagation()
                 onInspect()
               }}
-              aria-label={onInspectLabel ?? `Inspect ${displayName}`}
-              title="Inspect item"
-              className="flex size-6 items-center justify-center rounded-md border border-line bg-canvas/85 text-text2 transition-colors hover:border-lavender-dim/60 hover:text-lavender"
             >
               <Maximize2 className="size-3" aria-hidden />
-            </button>
+            </IconButton>
           )}
           {onToggleFavorite && (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                onToggleFavorite()
-              }}
-              aria-label={
+            <IconButton
+              label={
                 favorite
                   ? `Remove ${displayName} from favorites`
                   : `Add ${displayName} to favorites`
               }
-              aria-pressed={favorite}
               title={favorite ? 'Remove from favorites' : 'Add to favorites'}
+              size="xs"
+              tone="ghost"
+              active={favorite}
+              aria-pressed={favorite}
               className={cn(
-                'flex size-6 items-center justify-center rounded-md border bg-canvas/85 transition-colors',
+                'border bg-canvas/85',
                 favorite
                   ? 'border-warn/50 text-warn'
                   : 'border-line text-text2 hover:border-warn/50 hover:text-warn',
               )}
+              onClick={(event) => {
+                event.stopPropagation()
+                onToggleFavorite()
+              }}
             >
               <Star className="size-3" fill={favorite ? 'currentColor' : 'none'} aria-hidden />
-            </button>
+            </IconButton>
           )}
         </div>
       )}

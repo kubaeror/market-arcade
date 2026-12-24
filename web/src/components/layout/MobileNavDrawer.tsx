@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Lock, LogOut, Repeat, Search, ShieldCheck, Zap } from 'lucide-react'
+import { Lock, LogOut, Repeat, Search, ShieldCheck } from 'lucide-react'
 
 import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
@@ -9,6 +9,7 @@ import { WorldClockSpeed } from './WorldClockSpeed'
 import { Drawer } from '../ui/Drawer'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { InstantSellButton } from '../ui/InstantSellButton'
 
 export function MobileNavDrawer({
   open,
@@ -53,16 +54,14 @@ export function MobileNavDrawer({
       bodyClassName="space-y-5"
     >
       {onOpenInstantSell && (
-        <button
-          type="button"
+        <InstantSellButton
+          size="md"
+          fullWidth
           onClick={() => {
             onClose()
             onOpenInstantSell()
           }}
-          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[9px] bg-gradient-to-r from-[#a4ffc0] via-[#7dffaa] to-mint text-sm font-black tracking-tight text-[#08150d] uppercase italic"
-        >
-          <Zap className="size-4 fill-current" aria-hidden /> Instant Sell
-        </button>
+        />
       )}
       {onOpenPalette && (
         <button
