@@ -29,6 +29,7 @@ import {
 } from '../../lib/format'
 import { Badge, RarityPill } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { buttonClasses } from '../../components/ui/buttonClasses'
 import { FloatBadges } from '../../components/ui/FloatBadges'
 import { Panel } from '../../components/ui/Card'
@@ -125,15 +126,15 @@ export function MarketDetailPage() {
   if (detailQuery.isError || !detail) {
     const notFound = isApiError(detailQuery.error) && detailQuery.error.code === 'sku_not_found'
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="wide">
         {notFound ? (
           <EmptyState
             title="SKU not found"
             description="That market SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
             action={
-              <Link to="/market" className={buttonClasses('market', 'sm')}>
+              <ButtonLink to="/market" variant="market" size="sm">
                 Back to Market
-              </Link>
+              </ButtonLink>
             }
           />
         ) : (
@@ -143,7 +144,7 @@ export function MarketDetailPage() {
             onRetry={() => void detailQuery.refetch()}
           />
         )}
-      </div>
+      </PageShell>
     )
   }
 

@@ -24,7 +24,7 @@ import {
   type SavedView,
 } from '../../lib/filters'
 import { readMarketSavedViews, writeMarketSavedViews } from '../../lib/storage'
-import { PageHeader } from '../../components/layout/PageHeader'
+import { StorefrontPageHeader } from '../../components/layout/PageHeader'
 import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
 import { FilterDrawer, FilterSidebar } from '../../components/ui/Filters'
@@ -164,7 +164,7 @@ export function MarketPage() {
 
   return (
     <PageShell width="wide">
-      <PageHeader
+      <StorefrontPageHeader
         title="Market"
         eyebrow={
           <>

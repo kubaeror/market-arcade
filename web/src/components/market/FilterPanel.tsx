@@ -68,17 +68,6 @@ export function FilterPanel({
   const vocab = facetVocabularyFromApi(facets)
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order)
 
-  const categoryOptions: FacetOption[] =
-    facets?.categories && facets.categories.length > 0
-      ? [...facets.categories]
-          .sort((a, b) => a.order - b.order)
-          .map((category) => ({
-            value: category.id,
-            label: category.name,
-            count: category.count,
-          }))
-      : sortedCategories.map((category) => ({ value: category.id, label: category.name }))
-
   const wearOptions = facetOptions(facets?.wears, vocab.wears)
   const editionOptions = facetOptions(facets?.editions, vocab.editions)
   const rarityOptions = facetOptions(facets?.rarities, vocab.rarities)
@@ -157,27 +146,17 @@ export function FilterPanel({
         </FilterSection>
 
         <FilterSection title="Category / weapon" defaultOpen>
-          <div className="space-y-2">
-            <Select
-              aria-label="Category"
-              size="sm"
-              value={filters.category}
-              onChange={(value) => onChange({ category: value })}
-              placeholder="All categories"
-              options={sortedCategories.map((category) => ({
-                value: category.id,
-                label: category.name,
-              }))}
-            />
-            <FacetCheckboxGroup
-              ariaLabel="Categories"
-              options={categoryOptions}
-              selected={(value) => filters.category === value}
-              onToggle={(value, checked) => onChange({ category: checked ? value : '' })}
-              maxHeightClass="max-h-40"
-              emptyLabel="No categories reported"
-            />
-          </div>
+          <Select
+            aria-label="Category"
+            size="sm"
+            value={filters.category}
+            onChange={(value) => onChange({ category: value })}
+            placeholder="All categories"
+            options={sortedCategories.map((category) => ({
+              value: category.id,
+              label: category.name,
+            }))}
+          />
         </FilterSection>
 
         <FilterSection title="Wear / exterior">

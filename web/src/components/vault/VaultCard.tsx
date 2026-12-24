@@ -89,7 +89,7 @@ export function VaultCard({
     : 0
 
   const showBadges =
-    Boolean(item.promo) ||
+    Boolean(item.promo && (item.promo.discount_bps ?? 0) > 0) ||
     (discount != null && discount > 0) ||
     item.provenance_eligible
 

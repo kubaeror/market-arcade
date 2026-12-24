@@ -28,7 +28,7 @@ import {
   vaultFiltersToSearch,
   type VaultFilters,
 } from '../../lib/vaultFilters'
-import { PageHeader } from '../../components/layout/PageHeader'
+import { StorefrontPageHeader } from '../../components/layout/PageHeader'
 import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
 import { FilterDrawer, FilterSidebar } from '../../components/ui/Filters'
@@ -207,7 +207,7 @@ export function VaultPage() {
 
   return (
     <PageShell width="wide">
-      <PageHeader
+      <StorefrontPageHeader
         title={
           <>
             VAULT730 <span className="text-lavender-dim">Storefront</span>

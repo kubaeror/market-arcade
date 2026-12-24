@@ -4,9 +4,7 @@ import { Link } from 'react-router-dom'
 import { cn } from '../../lib/cn'
 import { buttonClasses, type ButtonSize, type ButtonVariant } from './buttonClasses'
 
-export interface ButtonLinkProps {
-  to?: string
-  href?: string
+interface ButtonLinkBaseProps {
   variant?: ButtonVariant
   size?: ButtonSize
   fullWidth?: boolean
@@ -19,6 +17,9 @@ export interface ButtonLinkProps {
   target?: string
   rel?: string
 }
+
+export type ButtonLinkProps = ButtonLinkBaseProps &
+  ({ to: string; href?: never } | { href: string; to?: never })
 
 /** Shared router/anchor link styled with the Button contract. */
 export function ButtonLink({
@@ -44,7 +45,7 @@ export function ButtonLink({
     )
   }
   return (
-    <a href={href ?? '#'} className={classes} {...rest}>
+    <a href={href} className={classes} {...rest}>
       {leftIcon}
       {children}
       {rightIcon}

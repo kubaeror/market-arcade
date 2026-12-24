@@ -17,7 +17,7 @@ import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../..
 import { sellCandidateFromInventory } from '../../lib/sell'
 import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { Badge } from '../../components/ui/Badge'
 import { Panel } from '../../components/ui/Card'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
@@ -112,15 +112,15 @@ export function VaultDetailPage() {
   if (detailQuery.isError || !detail) {
     const notFound = isApiError(detailQuery.error) && detailQuery.error.code === 'sku_not_found'
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="wide">
         {notFound ? (
           <EmptyState
             title="SKU not found on the VAULT730 shelf"
             description="That SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
             action={
-              <Link to="/vault" className={buttonClasses('primary', 'sm')}>
+              <ButtonLink to="/vault" variant="primary" size="sm">
                 Back to VAULT730
-              </Link>
+              </ButtonLink>
             }
           />
         ) : (
@@ -130,7 +130,7 @@ export function VaultDetailPage() {
             onRetry={() => void detailQuery.refetch()}
           />
         )}
-      </div>
+      </PageShell>
     )
   }
 

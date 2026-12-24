@@ -154,7 +154,7 @@ export function PriceBlock({
   className,
 }: PriceBlockProps) {
   const referenceDiffers =
-    referenceDiffersProp ?? (referencePriceCents != null && referencePriceCents !== undefined)
+    referenceDiffersProp ?? referencePriceCents != null
   const above = aboveProp ?? (referenceDiffers && !below && discountBps < 0)
   return (
     <div className={cn('mt-1.5 flex items-end justify-between gap-1', className)}>

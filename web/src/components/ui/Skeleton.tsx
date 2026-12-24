@@ -59,12 +59,21 @@ export function SkeletonCard({ className, variant = 'default' }: SkeletonCardPro
   )
 }
 
-export function SkeletonRows({ rows = 5 }: { rows?: number }) {
-  return (
+export function SkeletonRows({ rows = 5, label }: { rows?: number; label?: string }) {
+  const rowsNode = (
     <div className="space-y-2" aria-hidden>
       {Array.from({ length: rows }).map((_, index) => (
         <Skeleton key={index} className="h-10 w-full" />
       ))}
+    </div>
+  )
+  if (!label) {
+    return <div aria-hidden>{rowsNode}</div>
+  }
+  return (
+    <div role="status" aria-busy="true" aria-live="polite">
+      {rowsNode}
+      <span className="sr-only">{label}</span>
     </div>
   )
 }
@@ -74,24 +83,21 @@ export function SkeletonGrid({
   count = 12,
   label = 'Loading catalog…',
   className,
+  columnsClassName = 'grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6',
   cardClassName,
   variant = 'skin',
 }: {
   count?: number
   label?: string
   className?: string
+  /** Override the responsive column contract for denser grids (e.g. Trade). */
+  columnsClassName?: string
   cardClassName?: string
   variant?: 'default' | 'skin'
 }) {
   return (
-    <div role="status" aria-busy="true" aria-live="polite" aria-label={label}>
-      <div
-        className={cn(
-          'grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6',
-          className,
-        )}
-        aria-hidden
-      >
+    <div role="status" aria-busy="true" aria-live="polite">
+      <div className={cn('grid', columnsClassName, className)} aria-hidden>
         {Array.from({ length: count }).map((_, index) => (
           <SkeletonCard key={index} variant={variant} className={cardClassName} />
         ))}
