@@ -27,6 +27,26 @@ runbook, backup/restore tooling and a post-deploy smoke script are included
 controller performs the external GitHub push and Coolify deployment at
 `market.local`.
 
+- **VAULT730 Games Arcade:** 100 generated game cases across 7 families
+  (`standard 24`, `seasonal 20`, `chance_1 14`, `chance_5 12`, `chance_10 12`,
+  `coinflip_50_50 8`, `ultra_0_1 10`; 56 percentage-based), 6 case rarity tiers,
+  7 pool types and 4 deterministic seasons; explicit drop tables/odds, Case of
+  the Day, reference + live EV/RTP disclosure, bulk `qty` 1..=100 atomic open,
+  exact-SKU prize delivery, and compact 32 KiB wire / 12 KiB history budgets.
+  Includes Upgrader (5% house edge, 80% chance cap, 1% raw floor, 1..=5-step
+  all-or-nothing ladder, advisory presets and favorites), Case Battles
+  (Highest/Underdog free-for-all vs eligible bots with game-time weekly
+  budgets), atomic batch Sell-below-to-Vault result actions, history/replay/
+  feed/stats, game-owned Arcade Pass (10 tiers, 5 missions/season, 12
+  achievements, cosmetic titles only), derived leaderboards, per-profile
+  preferences/favorites and aggregated watchlist/Wanted alerts. All game math
+  uses the shared FVM-estimated intrinsic value contract (stickers/provenance
+  excluded) and debits/credits only `Wallet::Vault`; games are simulated
+  items-only outcomes with deterministic audit trails (not provably-fair
+  real-money claims), and reference EV is disclosed against real buyback/fee
+  realization. Generated artifact `data/games.json` and `docs/GAMES.md` are
+  optional at bootstrap (absent fails closed with `games_unavailable`; curated
+  tests never require the artifact).
 - **VAULT730 Faza 2 (shared SkinCard + 1:1 storefront):** every Trade,
   Market, VAULT730 and Inventory grid uses one CS.MONEY-style `SkinCard`
   (`#282633` surface, 9px radius, 4:3 image, 2-line name, `ST / FN / float` or
@@ -102,8 +122,10 @@ controller performs the external GitHub push and Coolify deployment at
   TanStack Query server state, SSE live updates, and a Playwright Chromium E2E
   suite against the deterministic test stack with axe accessibility and
   horizontal-overflow checks.
-- Tooling: `importer validate`, `validate-content`, deterministic `gen-content`,
-  catalog importer, and the headless balance harness (`harness`, `--long`).
+- Tooling: `importer validate`, `validate-content`, `validate-games`,
+  deterministic `gen-content` and `gen-games` (regenerates `data/games.json` +
+  `docs/GAMES.md` and fails on drift), catalog/PriceBook importers, and the
+  headless balance harness (`harness`, `--long`).
 - Documentation: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (devcontainer,
   one-command local stack/seeding, local dev secrets/cookies, test commands,
   reset/teardown, troubleshooting), [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
@@ -112,6 +134,8 @@ controller performs the external GitHub push and Coolify deployment at
   scripts, retention, offsite hook, restore drills), [`docs/API.md`](docs/API.md) (every route, auth,
   error index, SSE reference, test helpers, idempotency/atomicity),
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+  [`docs/GAMES.md`](docs/GAMES.md) (generated Games Arcade odds, EV/RTP,
+  intrinsic value, progression, leaderboards and idempotency rules),
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),
   [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/CONTENT.md`](docs/CONTENT.md),
   [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (dependency/container/action
@@ -268,10 +292,20 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# Catalog/content validation and deterministic generation check
+# Catalog/content/games validation and deterministic generation checks
 cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data
+cargo run --locked -p importer -- validate-games --data-dir data
 make gen-content-check          # regenerates and asserts no diff in data/content
+make gen-games-check            # regenerates data/games.json + docs/GAMES.md; asserts no diff
+make validate-data              # validate + validate-content + validate-games
+
+# Focused games tests (data/parity/HTTP gates; full subset in docs/TESTING.md)
+cargo test -p domain --test games --test games_data
+cargo test -p importer --test games
+cargo test -p server --test api_error_codes --test api_docs_inventory \
+  --test api_games_cases --test api_games_results --test api_games_upgrader \
+  --test api_games_battles --test api_games_meta --test api_games_full
 
 # Offline PriceBook (schema/importer/validator; see docs/PRICEBOOK.md)
 cargo run -p importer -- import-pricebook --data-dir data \
@@ -313,8 +347,9 @@ Task 12 integration evidence lives in `crates/server/tests`:
 `crates/engine/tests/riskless_loops.rs` covers targeted no-arbitrage loops
 (promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
 prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
-tests, `validate`, `validate-content`, `gen-content` determinism diff, the
-short harness, web typecheck/Vitest/coverage/lint/build/bundle budget,
+tests, `validate`, `validate-content`, `validate-games`, `gen-content` and
+`gen-games` determinism diffs, the short harness, web
+typecheck/Vitest/coverage/lint/build/bundle budget,
 Playwright E2E (Chromium, axe + responsive) and `docker compose config -q`
 for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
 and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
@@ -369,10 +404,10 @@ crates/domain        Pure types, JSON parsing, catalog/content/pricebook schemas
 crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
 crates/persistence   Postgres snapshot store, migrations, in-memory store
 crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CLI, test helpers
-crates/importer      Catalog/content/PriceBook CLI: import-catalog, import-pricebook, validators, docs, balance harness
-web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA; Vitest tests in src/, Playwright specs in e2e/
-data/                Committed catalog.json + images/ + content/ JSON (pricebook.json generated offline)
-docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, PRICEBOOK.md, TESTING.md
+crates/importer      Catalog/content/games/PriceBook CLI: import-catalog, import-pricebook, gen-content, gen-games, validators, docs, balance harness
+web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA (incl. Games Arcade pages); Vitest tests in src/, Playwright specs in e2e/
+data/                Committed catalog.json + images/ + content/ JSON + games.json (pricebook.json generated offline)
+docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, GAMES.md, PRICEBOOK.md, TESTING.md
 compose.yaml         Local-dev api + db + web topology (web on localhost:8080)
 compose.coolify.yaml Production Coolify/Traefik compose resource (web only public)
 Caddyfile            Edge proxy: SPA, /api/*, /api/events SSE, /events, /images/*, security/cache headers
@@ -390,8 +425,8 @@ deployed as a single Docker Compose resource on the existing Coolify host
 (Traefik 3.8) at `http://market.local`: only `web` is routed by Traefik;
 `api` and `db` have no host ports and stay on the private network; `pgdata`
 is the persistent Postgres volume and catalog/content/images are baked
-read-only into the `api` image at `/data` (local dev `compose.yaml` bind-mounts
-`./data:/data:ro`). Production secrets live in Coolify env, `TEST_HELPERS` is pinned
+read-only into the `api` image at `/data` (including `data/games.json`; local
+dev `compose.yaml` bind-mounts `./data:/data:ro`). Production secrets live in Coolify env, `TEST_HELPERS` is pinned
 to `0`, and containers have healthchecks, restart policy, log rotation and
 resource limits.
 

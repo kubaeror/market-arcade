@@ -232,7 +232,9 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            has no display names/images/repeated blobs; the UI resolves metadata from the\n  \
            catalog with SKU fallback. History is bounded to `{GAME_HISTORY_LIMIT}` records per\n  \
            profile, newest first, and remains readable without the artifact via denormalized\n  \
-           fallback keys/values.\n"
+           fallback keys/values. The persisted `World.games` state is omitted while empty so\n  \
+           legacy snapshots without game usage serialize byte-identically\n  \
+           (`WORLD_SCHEMA_VERSION` stays `1`).\n"
     );
 
     let _ = writeln!(
@@ -248,8 +250,9 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
          (strict comparator) and whose Vault buyback is available. Preview shows each buyback\n\
          quote and total. Execution is **all-or-nothing atomic**: every selected item is\n\
          validated (game-origin ref, ownership, unlocked, non-promo, buyback available/state)\n\
-         before delegating to existing buyback execution; any failure rejects with no mutation\n\
-         and identifies the failing item/reason. Exact stack-lot semantics are preserved by\n\
+         before delegating to existing buyback execution; any failure returns\n\
+         `400 game_result_action_failed` with exact `item_id`/`item_code` extras (plus\n\
+         `message`) and no mutation. Exact stack-lot semantics are preserved by\n\
          consuming the referenced stack lots through internal buyback `stack_id` with existing\n\
          half-up basis handling; missing usable price refs fail closed (`games_unavailable`,\n\
          never zero). No buyback step-downs, margins or suspension are bypassed. Auto-sell\n\
@@ -298,7 +301,7 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
         out,
         "## Standard and seasonal rarity top-chance mapping\n\n\
          Standard and seasonal cases derive `top_chance_bps` exactly from case rarity:\n\n\
-         | Case rarity | Top chance (bps) |\n| --- | ---: |\n"
+         | Case rarity | Top chance (bps) |\n| --- | ---: |"
     );
     for (rarity, bps) in GAME_STANDARD_TOP_CHANCE_BPS {
         let _ = writeln!(out, "| `{}` | {bps} |", rarity.as_str());
@@ -412,8 +415,9 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            key. Unclaimed tiers/missions forfeit at rollover with visible countdown/warning.\n  \
            `GET progression` is strictly read-only and never mutates/resets (it derives the\n  \
            effective current-season view when stored season is old); persisted reset/rollover\n  \
-           happens only on the next mutating game/claim action. Claims, retire and purge clear or\n  \
-           remove state appropriately.\n\
+           happens only on the next mutating game/claim action. Retire/purge removes profile\n  \
+           games state/history/stats/preferences/progression and profile-authored feed entries;\n  \
+           inactive/retired/bankrupt bots are pruned from bot stats and leaderboards.\n\
          - Leaderboards are derived on read from bounded profile stats and bounded bot battle\n  \
            stats (no stored top-20 structures), top **20** (`limit` 1..=20), sorted value desc\n  \
            then earliest achievement `world_time_ms` asc then `actor_id` asc. Boards:\n  \
@@ -438,7 +442,10 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
          Every game mutation requires `X-Idempotency-Key` and goes through existing\n\
          `commit_idempotent_mutation` with a canonical scope plus request hash covering profile,\n\
          route, case/item ids, qty, mode, plan steps, refs, season and threshold (preference\n\
-         patch canonical JSON distinguishes absent field from explicit `null`). Replaying a key\n\
+         patch canonical JSON distinguishes absent field from explicit `null`). Scopes are\n\
+         `games.cases.open`, `games.preferences.patch`, `games.progression.claim`,\n\
+         `games.upgrader.execute`, `games.battles.execute` and\n\
+         `games.result_actions.sell_to_vault`. Replaying a key\n\
          after restart returns the identical compact response without recharging, rerolling or\n\
          duplicate claiming. Key reuse with a different body returns `409\n\
          idempotency_key_reused`; missing/invalid key returns `400 invalid_request` (reusing\n\

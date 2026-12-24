@@ -23,12 +23,12 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 
 | Crate | Responsibility | Key modules |
 | --- | --- | --- |
-| `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook JSON schemas, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
-| `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
+| `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook/games JSON schemas and validators, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook.rs`, `games.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
+| `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `games/` (catalog, state, cases, upgrader, battles, results, progression, leaderboards, alerts, prizes, read_models, validation, value), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
 | `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
-| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, optional offline PriceBook loader (`pricebook.rs`; fail-closed validation, no network, no hot reload), operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `pricebook.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, market_data, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
-| `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, PriceBook offline importer/validator (`import-pricebook`, `validate-pricebook`; see `docs/PRICEBOOK.md`), validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog` and `import-pricebook`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `pricebook.rs`, `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
-| `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
+| `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, optional offline PriceBook loader (`pricebook.rs`; fail-closed validation, no network, no hot reload), operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `pricebook.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, market_data, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, games, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
+| `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, PriceBook offline importer/validator (`import-pricebook`, `validate-pricebook`; see `docs/PRICEBOOK.md`), games artifact generator/validator/docs (`gen-games`, `validate-games`; see `docs/GAMES.md`), validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog` and `import-pricebook`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `pricebook.rs`, `games/` (blueprint/generate/validate/docs/progression), `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
+| `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Games Arcade (hub/cases/upgrader/battles/history/progression/leaderboards), Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
 
 ## Data loading and startup
 
@@ -207,6 +207,118 @@ reports, catch-up progress and bounded idempotency-response cache. The compact
 they are kept in memory only and never serialized. Snapshots use serde
 defaults so newer fields hydrate older snapshots; server bootstrap hydrates
 derived catalog/seeds and legacy market anchors/content definitions.
+
+### VAULT730 Games Arcade
+
+- **Modules:** `crates/domain/src/games.rs` owns the artifact schema, constants
+  (`PRICE_BASIS_LIVE_MEDIAN = "pricebook_live_listing_median_price_cents"`,
+  `GAME_FEED_MIN_VALUE_CENTS = 500`, Upgrader/case/battle/limit constants),
+  family/rarity/pool enums, PriceBook eligibility/version helpers and pure
+  structural/catalog/event validators. `crates/engine/src/games/` splits the
+  runtime into `catalog.rs` (immutable resolved catalog + bounded expected
+  premium cache), `state.rs` (persisted bounded state/records/preferences),
+  `cases.rs`, `upgrader.rs`, `battles.rs`, `results.rs`, `progression.rs`,
+  `leaderboards.rs`, `alerts.rs`, `prizes.rs` (shared exact-SKU minting),
+  `read_models.rs`, `validation.rs` and `value.rs`. The importer owns
+  `crates/importer/src/games/` (blueprint, deterministic generator, validator,
+  docs generator, fixed progression definitions); the server owns
+  `crates/server/src/games.rs` (one-time artifact loader), `routes/games.rs`
+  and `dto/games.rs`. Generated rules/disclosure live in `docs/GAMES.md`.
+- **Intrinsic value contract:** all game chance/EV/basis/reporting math uses
+  `engine::games::value`: `base_usable_reference_cents * (10_000 +
+  float_premium_bps + pattern_premium_bps) / 10_000` with half-up `i128`
+  intermediates, exact expected premiums over the real engine
+  `FloatTailWeights::DEFAULT` distribution and `pattern_for` rules capped by
+  `crafting.unique_pricing`. Stickers and provenance never contribute; usable
+  PriceBook reference is only positive `live_listing` median with the
+  `(market_hash_name, version)` composite key (`version = phase` only for
+  `Phase 1..4`, `Ruby`, `Sapphire`, `Black Pearl`, `Emerald`); suggested-only,
+  unavailable, zero/fallback prices and vanilla/no-float uniques are excluded.
+  Missing usable pricing fails closed with `games_unavailable` (never 0).
+  `instance_value_cents` remains display-only in inventory/Market.
+- **Bounded premium cache:** `GamesCatalog` is immutable validated runtime
+  data attached to `World.games_catalog` (`#[serde(skip)]`, never persisted or
+  fingerprinted). `cached_expected_premiums_bps_exact` memoizes exact reduced
+  rational expected float/pattern premiums keyed by `(sku, float_cap,
+  pattern_cap, total_cap)` in a transient `RwLock<BTreeMap>` bounded by the
+  bound `CatalogIndex` SKU count; `bind_catalog` clears it when a different
+  catalog index is attached, and `expected_premium_computes` exposes
+  diagnostics for bounded-cache tests.
+- **State and snapshot compatibility:** `World.games: GamesState` is
+  `#[serde(default, skip_serializing_if = "GamesState::is_empty")]` and holds
+  `next_serial` (starts at 1), bounded `profiles` (history `<= 50` records per
+  profile, each record `<= 12,288` bytes with `<= 100` compact outcome tuples,
+  stats, preferences favorites `<= 50` strings `<= 64` chars, progression
+  season masks/claims), global `feed <= 50` and `bot_stats <= 512` entries.
+  `GamesState::validate_invariants` checks bounds, monotonic record serials,
+  unique ids, non-negative values, preference/claim shapes and record byte
+  budgets on snapshot load (`validate_against_catalog` calls
+  `validate_stored_game_refs`). `WORLD_SCHEMA_VERSION` stays `1` with no
+  migration; legacy snapshots without a `games` field decode to empty state and
+  serialize byte-identically (empty games usage never changes the golden
+  snapshot), while hydrated/restarted worlds reattach the transient catalog.
+- **Stored-ref validation and artifact drift:** `validate_stored_game_refs`
+  runs only when an artifact is attached: it validates favorite case ids,
+  favorite target SKUs (loaded catalog eligibility/non-vanilla) and earned
+  title/achievement ids against the attached artifact. Denormalized history
+  and feed SKU/case references are intentionally exempt so artifact drift never
+  invalidates readable past history; a missing artifact skips catalog-ref
+  checks entirely and still permits persisted history/stats/feed/preferences
+  reads. Operations that need absent case/season/mission/title definitions or
+  missing pricing reject `games_unavailable` (or the relevant missing-target
+  error) without mutation. `GameCaseDetail`, progression/claims, case open,
+  Upgrader, battles and result actions all fail closed when the artifact is
+  absent.
+- **Load, reset and packaging:** bootstrap calls `load_games_data` once:
+  missing `DATA_DIR/games.json` is valid (games unavailable); a present file is
+  parsed and validated for schema/structure, catalog references, long-lived
+  event tags and PriceBook usable pricing (a present games artifact requires a
+  loaded `pricebook.json` and usable positive live-listing references for every
+  drop and hero SKU), and any failure aborts startup fail-closed. The validated
+  `Arc<GamesCatalog>` is attached transiently after snapshot hydration or new
+  world initialization and reattached after operator HTTP world reset and CLI
+  `reset` via `attach_games_catalog_arc`; `/api/bootstrap` reports games
+  availability/version/counts. Docker and both compose manifests package
+  `data/games.json` with `/data`; curated tests never require it.
+- **Atomicity, RNG and idempotency:** mutations execute on a trial clone and
+  commit only on full success, so failures leave the world byte-identical with
+  no serial/RNG consumption. `GamesState.next_serial` increments once per
+  successful mutation (bulk case open once per request, ladder plan once,
+  battle once); streams are `StreamRng::derive(seed, "games_case_open", serial)`,
+  `"games_upgrade"` and `"games_battle"` with documented roll order (case
+  opens sequentially; ladder steps sequentially, stopping on loss; battles
+  seat `0..N` then case order, with the tie draw after all outcome rolls).
+  Preview/quote/GET never consume RNG, serial or mutate world. Every mutation
+  requires `X-Idempotency-Key` and goes through
+  `commit_idempotent_mutation` with scopes `games.cases.open`,
+  `games.preferences.patch`, `games.progression.claim`,
+  `games.upgrader.execute`, `games.battles.execute`,
+  `games.result_actions.sell_to_vault`; canonical hashes cover profile/route,
+  ids, qty, mode, plan steps, refs, season and threshold, with the preference
+  patch canonical JSON preserving absent vs explicit `null`. Successful
+  responses persist in the bounded idempotency cache for restart-identical
+  replay; validation failures are never cached; key reuse with a different
+  body returns `409 idempotency_key_reused`. Result-action batches delegate
+  selected items to existing VAULT buyback with exact internal `stack_id` lot
+  identity and half-up basis handling, fail closed on missing usable pricing,
+  and surface per-item failures as `game_result_action_failed` extras
+  `item_id`/`item_code`.
+- **Bot budget charging and cleanup:** battle quote uses the read-only
+  effective-week helper (`week_index(world.world_time_ms)`, full budget after a
+  week rollover, otherwise `weekly_budget_cents - weekly_spent_cents`) and
+  never calls mutating `bot_roll_week`. Execute prevalidates on a trial clone,
+  rolls selected bot weeks using `trial.world_time_ms`, re-checks active
+  non-analyst bots plus actor venue balance and budget, charges each selected
+  bot via `bot_charge_budget(fee)` before any wallet debit, and rejects
+  `insufficient_battle_bots` atomically without partial table/subsidy. Bot
+  prizes use the bot-safe mint path (no profile-only notifications/lockers/
+  quests/preferences/auto-file). `World::retire_profile`,
+  `purge_retired_profile_internal` and `purge_profile_state` call
+  `games.cleanup_profile` (removes profile games state/history/stats/
+  preferences/progression/titles and profile-authored feed entries) and
+  `games.prune_inactive_bot_stats` (retains only active non-analyst bots);
+  leaderboards derive on read and exclude retired profiles and inactive/
+  retired/bankrupt bots.
 
 ### Snapshot schema versioning and migrations
 

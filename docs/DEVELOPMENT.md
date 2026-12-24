@@ -198,10 +198,12 @@ From the repository root:
 
 | Command | Scope |
 | --- | --- |
-| `make test` | Rust workspace tests, catalog/content validators, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
-| `make check` | **Fast CI parity (excludes E2E):** `lint` + `test` + `gen-content-check` (byte-for-byte content determinism diff) + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml`. |
+| `make test` | Rust workspace tests, catalog/content/games validators, games generation determinism check, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
+| `make check` | **Fast CI parity (excludes E2E):** `lint` + `test` + `gen-content-check` + `gen-games-check` (byte-for-byte content and `data/games.json`/`docs/GAMES.md` determinism diffs) + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml`. |
 | `make lint` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, web typecheck + oxlint (`--deny-warnings`). |
+| `make validate-data` | Runs `validate`, `validate-content` and `validate-games` over `data/`. |
 | `make gen-content-check` | Regenerates content and asserts no diff under `data/content`. |
+| `make gen-games-check` | Regenerates `data/games.json` + `docs/GAMES.md` and asserts no diff. |
 | `make e2e` | Playwright Chromium E2E against an isolated in-memory API (`TEST_HELPERS=1`) and Vite dev server. Requires Chromium once: `cd web && npx playwright install chromium` (or `--with-deps chromium` on Linux/CI). |
 | `make build` | Release Rust workspace build + web production build. |
 | `make harness` / `make harness-long` | Short CI harness (1 game day per difficulty) / long balance harness (2 simulated weeks per difficulty, release). |
@@ -215,6 +217,9 @@ cargo test -p engine
 cargo test -p server --test api_journey_core
 cargo test -p importer
 cargo run --locked -p importer -- validate --data-dir data
+cargo run --locked -p importer -- validate-content --data-dir data
+cargo run --locked -p importer -- validate-games --data-dir data
+cargo test -p domain --test games --test games_data
 
 # Web
 npm --prefix web run typecheck
@@ -229,10 +234,10 @@ make check && make e2e
 What runs when:
 
 - **Every PR check locally:** `make check` matches CI fast gates except E2E
-  (CI runs the same fmt/clippy/workspace tests/validators/gen-content
-  determinism/short harness, web install/typecheck/test/lint/build and both
-  compose config validations). `make check` is the **fast CI parity (excludes
-  E2E)** target.
+  (CI runs the same fmt/clippy/workspace tests/validators/gen-content and
+  gen-games determinism/short harness, web install/typecheck/test/lint/build
+  and both compose config validations). `make check` is the **fast CI parity
+  (excludes E2E)** target.
 - **UI/E2E changes and before merge when Playwright may be affected:** run
   `make e2e` (CI runs it in its own `e2e` job as part of the workflow, not an
   optional/continue-on-error job).

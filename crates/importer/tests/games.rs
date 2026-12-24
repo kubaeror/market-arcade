@@ -955,6 +955,19 @@ fn validate_games_cli_summary_and_docs_contain_required_sections() {
         "provably-fair",
         "FVM",
         "buyback",
+        "price_basis = \"pricebook_live_listing_median_price_cents\"",
+        "GAME_FEED_MIN_VALUE_CENTS = 500",
+        "GAME_WIRE_MAX_BYTES = 32768",
+        "GAME_HISTORY_RECORD_MAX_BYTES = 12288",
+        "POST /api/games/result-actions/sell-to-vault/preview",
+        "strictly `< threshold_cents`",
+        "games.cases.open",
+        "games.preferences.patch",
+        "games.progression.claim",
+        "games.upgrader.execute",
+        "games.battles.execute",
+        "games.result_actions.sell_to_vault",
+        "| `common` | 250 |",
     ] {
         assert!(docs.contains(needle), "GAMES.md missing `{needle}`");
     }

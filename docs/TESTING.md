@@ -9,7 +9,7 @@ and how to run/update them locally. For dependency/action pins see
 
 | Gate | Where | Trigger | Notes |
 | --- | --- | --- | --- |
-| Rust fmt, clippy, workspace tests, validators, short balance harness | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate |
+| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate |
 | PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
 | `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
 | Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
@@ -54,6 +54,88 @@ use:
 ```sh
 npm --prefix web run e2e -- --repeat-each=2
 ```
+
+## Games Arcade tests and gates
+
+VAULT730 Games Arcade has dedicated data, runtime, API, docs-parity and web
+coverage wired into the existing fast gates:
+
+- **Domain / committed data:** `crates/domain/tests/games.rs` covers artifact
+  schema/validators, family/rarity/pool/odds rules, PriceBook eligibility,
+  event tags and enum wire strings; `crates/domain/tests/games_data.rs`
+  (`committed_games_json_parses_and_passes_domain_validation`) reads committed
+  `data/games.json` and validates structural/catalog/event rules.
+- **Importer:** `crates/importer/tests/games.rs` covers blueprint hash/counts,
+  byte-identical deterministic generation, economic bounds, validator mutation
+  rejections, generated `docs/GAMES.md` sections/constants/scopes, CLI output
+  and no catalog/content/PriceBook edits.
+- **Engine:** `crates/engine/tests/games_*.rs` covers intrinsic value/premium
+  cache, cases/bulk open, Upgrader single/ladder, battle quote/execute
+  (Highest/Underdog), result sell-below batch, progression/claims,
+  leaderboards, alerts, event cases, read models, cleanup, state and snapshot
+  compatibility.
+- **Server:** `crates/server/tests/api_games_{cases,upgrader,battles,meta,
+  results,full}.rs` cover HTTP auth/bounds/idempotency/replay/error envelopes
+  and full-catalog flows; `api_error_codes.rs` pins the error-code index
+  (single status per code plus the documented 400/422 `invalid_request` split
+  and exact `game_result_action_failed` `item_id`/`item_code` extras);
+  `api_docs_inventory.rs` checks every registered route row, auth class and
+  Games docs contract links/strings.
+- **Web:** Games API/hook/component/page tests live under `web/src/` (Games
+  hub/cases/detail/upgrader/battles/history/progression/leaderboards, result
+  actions, preferences, replay, notification links); Playwright E2E runs
+  against the isolated in-memory API with `TEST_HELPERS=1`.
+
+Focused commands:
+
+```sh
+cargo test -p domain --test games --test games_data
+cargo test -p importer --test games
+cargo test -p engine --test games_value --test games_cases --test games_cases_bulk \
+  --test games_upgrader --test games_upgrader_plan --test games_battles \
+  --test games_battles_execute --test games_results --test games_progression \
+  --test games_leaderboards --test games_alerts --test games_cleanup \
+  --test games_events --test games_read_models --test games_state --test games_snapshot
+cargo test -p server --test api_error_codes --test api_docs_inventory \
+  --test api_games_cases --test api_games_results --test api_games_upgrader \
+  --test api_games_battles --test api_games_meta --test api_games_full
+cargo run --locked -p importer -- validate-games --data-dir data
+cargo run --locked -p importer -- gen-games --data-dir data --docs-dir docs
+git diff --exit-code -- data/games.json docs/GAMES.md
+npm --prefix web test -- --run src/pages/games src/components/games \
+  src/api/games.test.ts src/hooks/gamesQueries.test.tsx
+```
+
+Gate wiring:
+
+- `make validate-data` runs `validate`, `validate-content` and `validate-games`;
+  `make test` also runs `cargo test --workspace` and `gen-games-check`
+  (regenerates and asserts byte-identical `data/games.json` + `docs/GAMES.md`);
+  `make check` adds `lint`, `gen-content-check`, `gen-games-check` and both
+  compose config validations.
+- `.github/workflows/ci.yml` `rust` job runs fmt/clippy/workspace tests,
+  `validate`, `validate-content`, `validate-games`, content and games
+  generation determinism diffs and the short balance harness. The `web` job
+  runs typecheck/Vitest/coverage/lint/build/bundle-size; `e2e` runs Playwright.
+- `Dockerfile` builds `vault730-importer` in the build stage and runs
+  `validate` + `validate-content` + `validate-games` over `data/` before the
+  runtime image bakes `/data` (including `games.json`) read-only.
+- `.github/workflows/nightly.yml` runs release/ignored slow tests and the long
+  balance harness; full workspace/coverage/E2E gates stay in PR CI.
+
+Curated-vs-full isolation:
+
+- Curated tests (`testdata/curated`) never require or inherit
+  `data/games.json`; without the artifact, public overview reports
+  `available: false`, mutations/detail/progression return `503
+  games_unavailable`, and persisted history/stats/feed/preferences reads remain
+  available.
+- Full-catalog tests (including `api_games_full.rs` and full-data E2E) use
+  the committed full `data/` directory with `data/games.json`; `validate-games`
+  and `gen-games-check` validate the committed artifact against the full
+  catalog, content events and PriceBook. A present malformed/mismatched
+  artifact fails bootstrap closed; a missing artifact is valid (fail-closed at
+  the operation boundary). Docker and compose package `data/games.json`.
 
 ## Web coverage baseline
 
@@ -110,16 +192,17 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer and VAULT730 Games Arcade route chunks):
+Baseline and budgets on 2026-12-25 (Node 26, Vite production build; includes
+the Auto-Buy / Sniper rules drawer and all VAULT730 Games Arcade route chunks,
+including progression/leaderboards pages):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (187 chunks) | 2,288,458 B | 2,335,000 B | 695,589 B | 710,000 B |
-| Total CSS (1 file) | 157,935 B | 165,000 B | 21,116 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 455,822 B | 600,000 B | 140,901 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 455,822 B | 600,000 B | 140,901 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 157,935 B | 165,000 B | 21,116 B | 22,500 B |
+| Total JS (190 chunks) | 2,317,063 B | 2,335,000 B | 703,339 B | 710,000 B |
+| Total CSS (1 file) | 158,082 B | 165,000 B | 21,146 B | 22,500 B |
+| Largest JS chunk (`assets/index-CWKt4iDt.js`) | 456,596 B | 600,000 B | 141,117 B | 175,000 B |
+| Entry JS (`assets/index-CWKt4iDt.js`) | 456,596 B | 600,000 B | 141,117 B | 175,000 B |
+| Entry CSS (`assets/index-fw5HfKUb.css`) | 158,082 B | 165,000 B | 21,146 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→456 kB` raw) while aggregate
@@ -172,10 +255,26 @@ Measured next step (after the nightly workflow has run green for a few days):
   `nightly-rust-logs` / `nightly-harness-long-logs` artifact and check the
   captured output; local equivalents are the commands in the table below.
 
+## Long-gate execution guidance
+
+Full Rust workspace tests/clippy, web coverage/build/bundle checks and the
+Playwright E2E suite can exceed a 10-minute foreground shell/tool wait. Run
+each long gate in background mode (or with an explicit timeout longer than 10
+minutes where the tool supports it), redirect full output to a log file, wait
+for process exit, and inspect the exit code and log before marking the gate
+passed. Never treat a timeout, interruption or truncated foreground wait as
+success. Split long gates into separate jobs when useful (for example
+`cargo test --workspace --no-fail-fast`, clippy, web coverage/build/bundle and
+E2E separately), use the focused fast subsets above while iterating, and if a
+gate truly cannot run in the environment record exactly what could not run and
+why.
+
 ## Local commands
 
 ```sh
 # Quick gates
+make validate-data
+make gen-games-check
 npm --prefix web run typecheck
 npm --prefix web run lint
 npm --prefix web test -- --run

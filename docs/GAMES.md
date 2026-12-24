@@ -130,7 +130,9 @@ from game math; `instance_value_cents` remains display-only in inventory/Market.
   has no display names/images/repeated blobs; the UI resolves metadata from the
   catalog with SKU fallback. History is bounded to `50` records per
   profile, newest first, and remains readable without the artifact via denormalized
-  fallback keys/values.
+  fallback keys/values. The persisted `World.games` state is omitted while empty so
+  legacy snapshots without game usage serialize byte-identically
+  (`WORLD_SCHEMA_VERSION` stays `1`).
 
 ## Result actions and sell-below batch
 
@@ -145,8 +147,9 @@ returned outcomes whose estimated intrinsic value is **strictly `< threshold_cen
 (strict comparator) and whose Vault buyback is available. Preview shows each buyback
 quote and total. Execution is **all-or-nothing atomic**: every selected item is
 validated (game-origin ref, ownership, unlocked, non-promo, buyback available/state)
-before delegating to existing buyback execution; any failure rejects with no mutation
-and identifies the failing item/reason. Exact stack-lot semantics are preserved by
+before delegating to existing buyback execution; any failure returns
+`400 game_result_action_failed` with exact `item_id`/`item_code` extras (plus
+`message`) and no mutation. Exact stack-lot semantics are preserved by
 consuming the referenced stack lots through internal buyback `stack_id` with existing
 half-up basis handling; missing usable price refs fail closed (`games_unavailable`,
 never zero). No buyback step-downs, margins or suspension are bypassed. Auto-sell
@@ -194,7 +197,6 @@ Standard and seasonal cases derive `top_chance_bps` exactly from case rarity:
 
 | Case rarity | Top chance (bps) |
 | --- | ---: |
-
 | `common` | 250 |
 | `uncommon` | 300 |
 | `rare` | 400 |
@@ -303,8 +305,9 @@ content `events.json` or `quests.json`; no `ObjectiveKind` change in v1).
   key. Unclaimed tiers/missions forfeit at rollover with visible countdown/warning.
   `GET progression` is strictly read-only and never mutates/resets (it derives the
   effective current-season view when stored season is old); persisted reset/rollover
-  happens only on the next mutating game/claim action. Claims, retire and purge clear or
-  remove state appropriately.
+  happens only on the next mutating game/claim action. Retire/purge removes profile
+  games state/history/stats/preferences/progression and profile-authored feed entries;
+  inactive/retired/bankrupt bots are pruned from bot stats and leaderboards.
 - Leaderboards are derived on read from bounded profile stats and bounded bot battle
   stats (no stored top-20 structures), top **20** (`limit` 1..=20), sorted value desc
   then earliest achievement `world_time_ms` asc then `actor_id` asc. Boards:
@@ -327,7 +330,10 @@ content `events.json` or `quests.json`; no `ObjectiveKind` change in v1).
 Every game mutation requires `X-Idempotency-Key` and goes through existing
 `commit_idempotent_mutation` with a canonical scope plus request hash covering profile,
 route, case/item ids, qty, mode, plan steps, refs, season and threshold (preference
-patch canonical JSON distinguishes absent field from explicit `null`). Replaying a key
+patch canonical JSON distinguishes absent field from explicit `null`). Scopes are
+`games.cases.open`, `games.preferences.patch`, `games.progression.claim`,
+`games.upgrader.execute`, `games.battles.execute` and
+`games.result_actions.sell_to_vault`. Replaying a key
 after restart returns the identical compact response without recharging, rerolling or
 duplicate claiming. Key reuse with a different body returns `409
 idempotency_key_reused`; missing/invalid key returns `400 invalid_request` (reusing
