@@ -8,7 +8,7 @@ import { ToastProvider } from './ui/ToastProvider'
 import { PriceAlertControl } from './market/PriceAlertControl'
 import { FirstStepsTour } from './layout/FirstStepsTour'
 import { NotificationsDrawer } from './layout/NotificationsDrawer'
-import { deepLinkFor } from './layout/notificationLinks'
+import { deepLinkFor, notificationTabFor } from './layout/notificationLinks'
 import { NewsDailyRecapCard } from './news/NewsDailyRecapCard'
 
 const { alertsMock, setAlertMock, removeAlertMock } = vi.hoisted(() => ({
@@ -199,6 +199,15 @@ describe('NotificationsDrawer filters', () => {
         message: 'Up to -50% on stickers.',
         read: false,
       },
+      {
+        id: 5,
+        at_ms: 1_800_000_000_000,
+        world_time_ms: 1_800_000_000_000,
+        kind: 'game_wanted_match',
+        title: 'Wanted match: AWP | Dragon Lore',
+        message: 'A fresh game drop matched your Wanted ad.',
+        read: false,
+      },
     ]
     renderWithProviders(
       <NotificationsDrawer
@@ -215,6 +224,7 @@ describe('NotificationsDrawer filters', () => {
     expect(screen.getByText('Price target hit: Sticker | Banana')).toBeInTheDocument()
     expect(screen.getByText('Sticker Boom is live')).toBeInTheDocument()
     expect(screen.getByText('Promo live: Sticker Boom')).toBeInTheDocument()
+    expect(screen.getByText('Wanted match: AWP | Dragon Lore')).toBeInTheDocument()
     expect(screen.queryByText('Order filled')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Unread only' }))
     expect(screen.getByText('Price target hit: Sticker | Banana')).toBeInTheDocument()
@@ -252,5 +262,32 @@ describe('notification deep links for immersion alerts', () => {
       to: '/vault',
       label: 'Open VAULT730',
     })
+  })
+
+  it('maps game alert kinds to game history under Alerts without generic watchlist/wanted links', () => {
+    for (const kind of [
+      'game_watchlist_match',
+      'game_wanted_match',
+      'game_case_open',
+      'game_upgrade_win',
+      'game_upgrade_loss',
+      'game_battle_win',
+      'game_battle_loss',
+    ]) {
+      expect(deepLinkFor(kind)).toEqual({
+        to: '/games/history',
+        label: 'Open game history',
+      })
+      expect(notificationTabFor(kind)).toBe('alerts')
+    }
+    expect(deepLinkFor('watchlist_price_alert')).toEqual({
+      to: '/vault',
+      label: 'Open VAULT730',
+    })
+    expect(deepLinkFor('wanted_match')).toEqual({
+      to: '/exchange',
+      label: 'Open Exchange',
+    })
+    expect(notificationTabFor('wanted_match')).toBe('orders')
   })
 })

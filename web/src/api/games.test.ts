@@ -4,6 +4,7 @@ import { ApiError } from './client'
 import {
   gamesApi,
   type BattleRequest,
+  type ClaimGameProgressionRequest,
   type GameCaseQueryParams,
   type GameResultSellRequest,
   type UpgradeRequest,
@@ -17,7 +18,10 @@ import {
   makeBattleResult,
   makeCaseDetail,
   makeCasesOverview,
+  makeClaimResult,
+  makeLeaderboardPage,
   makeOpenResult,
+  makeProgressionView,
   makePreferences,
   makeStats,
   makeUpgradePreviewResult,
@@ -351,5 +355,83 @@ describe('gamesApi', () => {
       'Content-Type': 'application/json',
     })
     expect(JSON.parse(String(executeInit.body))).toEqual(executeRequest)
+  })
+
+  it('reads progression and leaderboards with exact queries and claims with idempotency key', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/games/leaderboards')) {
+        return jsonResponse(
+          envelope(makeLeaderboardPage({ scope: 'season', board: 'battle_wins' })),
+        )
+      }
+      if (url === '/api/games/progression/claim') {
+        return jsonResponse(envelope(makeClaimResult()))
+      }
+      return jsonResponse(envelope(makeProgressionView()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const progression = await gamesApi.progression()
+    expect(progression.season.name).toBe('Spring')
+    expect(progression.tiers).toHaveLength(10)
+
+    const claimBody: ClaimGameProgressionRequest = {
+      season_index: 0,
+      target: { kind: 'pass_tier', tier: 3 },
+    }
+    const claim = await gamesApi.claimProgression(claimBody, 'claim-key-1')
+    expect(claim.claimed).toBe(true)
+
+    const page = await gamesApi.leaderboards({
+      scope: 'season',
+      board: 'battle_wins',
+      limit: 20,
+    })
+    expect(page.entries).toHaveLength(2)
+
+    const [progressionUrl, progressionInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(progressionUrl).toBe('/api/games/progression')
+    expect(progressionInit.method).toBe('GET')
+    expect(progressionInit.headers).not.toHaveProperty('X-Idempotency-Key')
+
+    const [claimUrl, claimInit] = fetchMock.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(claimUrl).toBe('/api/games/progression/claim')
+    expect(claimInit.method).toBe('POST')
+    expect(claimInit.headers).toMatchObject({
+      'X-Idempotency-Key': 'claim-key-1',
+      'Content-Type': 'application/json',
+    })
+    expect(JSON.parse(String(claimInit.body))).toEqual({
+      season_index: 0,
+      target: { kind: 'pass_tier', tier: 3 },
+    })
+
+    const [leaderboardUrl, leaderboardInit] = fetchMock.mock.calls[2] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(leaderboardUrl).toBe(
+      '/api/games/leaderboards?scope=season&board=battle_wins&limit=20',
+    )
+    expect(leaderboardInit.method).toBe('GET')
+    expect(leaderboardInit.headers).not.toHaveProperty('X-Idempotency-Key')
+
+    const missionBody: ClaimGameProgressionRequest = {
+      season_index: 0,
+      target: { kind: 'mission', mission_id: 'game_mission_spring_cases_opened' },
+    }
+    await gamesApi.claimProgression(missionBody, 'claim-key-2')
+    const [, missionInit] = fetchMock.mock.calls[3] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(missionInit.body))).toEqual({
+      season_index: 0,
+      target: { kind: 'mission', mission_id: 'game_mission_spring_cases_opened' },
+    })
   })
 })

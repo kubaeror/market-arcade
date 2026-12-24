@@ -4,7 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   gamesApi,
   type BattleRequest,
+  type ClaimGameProgressionRequest,
   type GameCaseQueryParams,
+  type GameLeaderboardQueryParams,
   type GamePreferencesPatch,
   type GamePreferencesResponse,
   type GameResultSellRequest,
@@ -60,6 +62,41 @@ export function useOpenGameCase() {
     mutationFn: ({ caseId, body, idempotencyKey }: OpenGameCaseVariables) =>
       gamesApi.openCase(caseId, body, idempotencyKey),
     onSuccess: () => invalidateGames(queryClient),
+  })
+}
+
+export function useGameProgression(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.games.progression,
+    queryFn: () => gamesApi.progression(),
+    enabled,
+    staleTime: 2_000,
+  })
+}
+
+export interface ClaimGameProgressionVariables {
+  body: ClaimGameProgressionRequest
+  idempotencyKey: string
+}
+
+export function useClaimGameProgression() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ body, idempotencyKey }: ClaimGameProgressionVariables) =>
+      gamesApi.claimProgression(body, idempotencyKey),
+    onSuccess: () => invalidateGames(queryClient),
+  })
+}
+
+export function useGameLeaderboards(
+  params: GameLeaderboardQueryParams,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.games.leaderboards(params),
+    queryFn: () => gamesApi.leaderboards(params),
+    enabled,
+    staleTime: 5_000,
   })
 }
 

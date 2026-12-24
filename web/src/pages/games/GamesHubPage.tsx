@@ -1,5 +1,15 @@
 import { Link } from 'react-router-dom'
-import { Clock3, Gamepad2, History, Layers, Sparkles, Swords, TrendingUp } from 'lucide-react'
+import {
+  Award,
+  Clock3,
+  Gamepad2,
+  History,
+  Layers,
+  Sparkles,
+  Swords,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react'
 
 import { useGamesOverview } from '../../hooks/gamesQueries'
 import { formatCountdown, formatQty } from '../../lib/format'
@@ -122,7 +132,7 @@ export function GamesHubPage() {
         <>
           {caseOfDay && <GameCaseSpotlight card={caseOfDay} />}
 
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             <Link
               to="/games/upgrader"
               {...routePrefetchHandlers('/games/upgrader')}
@@ -159,6 +169,48 @@ export function GamesHubPage() {
                 <span className="mt-0.5 block text-xs text-text3">
                   Battle 1–3 bots over an ordered 1–5 case sequence in Highest or Underdog
                   mode; the winner takes all opened items.
+                </span>
+              </span>
+              <span className="text-[11px] font-semibold text-lavender group-hover:underline">
+                Open
+              </span>
+            </Link>
+            <Link
+              to="/games/progression"
+              {...routePrefetchHandlers('/games/progression')}
+              className="group card-surface flex min-w-0 items-center gap-3 border-line p-4 transition-colors hover:border-lavender-dim/55"
+            >
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-lavender/25 bg-lavender/10 text-lavender">
+                <Award className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display text-sm font-semibold text-text">
+                  Arcade Pass &amp; progression
+                </span>
+                <span className="mt-0.5 block text-xs text-text3">
+                  Season XP tiers, five season missions, lifetime achievements and cosmetic
+                  titles and badges.
+                </span>
+              </span>
+              <span className="text-[11px] font-semibold text-lavender group-hover:underline">
+                Open
+              </span>
+            </Link>
+            <Link
+              to="/games/leaderboards"
+              {...routePrefetchHandlers('/games/leaderboards')}
+              className="group card-surface flex min-w-0 items-center gap-3 border-line p-4 transition-colors hover:border-lavender-dim/55"
+            >
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-lavender/25 bg-lavender/10 text-lavender">
+                <Trophy className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display text-sm font-semibold text-text">
+                  Leaderboards
+                </span>
+                <span className="mt-0.5 block text-xs text-text3">
+                  Lifetime and season boards for largest pulls, upgrade results, battle wins
+                  and season XP.
                 </span>
               </span>
               <span className="text-[11px] font-semibold text-lavender group-hover:underline">

@@ -69,6 +69,14 @@ describe('GamesHubPage', () => {
       'href',
       '/games/battles',
     )
+    expect(screen.getByRole('link', { name: /Arcade Pass/i })).toHaveAttribute(
+      'href',
+      '/games/progression',
+    )
+    expect(screen.getByRole('link', { name: /Leaderboards/i })).toHaveAttribute(
+      'href',
+      '/games/leaderboards',
+    )
   })
 
   it('shows an unavailable explanation when the games artifact is not loaded', async () => {

@@ -1,4 +1,5 @@
 import type {
+  AchievementView,
   BattleBotView,
   BattleCaseInfo,
   BattleOutcomeWire,
@@ -9,8 +10,15 @@ import type {
   GameCaseCard,
   GameCaseDetail,
   GameCaseDropView,
+  ClaimGameProgressionResult,
+  EarnedTitleView,
   GameCasesOverview,
   GameFeedEntry,
+  GameLeaderboardEntry,
+  GameLeaderboardPage,
+  GameProgressionView,
+  MissionView,
+  PassTierView,
   GameOutcomeWire,
   GameRecord,
   GameResultSellPreview,
@@ -18,6 +26,7 @@ import type {
   GamesPreferences,
   GameStatsView,
   OpenGameCasesResult,
+  SeasonInfo,
   UpgradeInputSummary,
   UpgradePreview,
   UpgradePreviewResult,
@@ -860,6 +869,215 @@ export function makeSellResult(
     ],
     total_proceeds_cents: 1_500,
     wallet_vault_after_cents: 101_500,
+    ...overrides,
+  }
+}
+
+
+export function makeSeasonInfo(overrides: Partial<SeasonInfo> = {}): SeasonInfo {
+  return {
+    season_index: 0,
+    season_number: 12,
+    id: 'spring',
+    name: 'Spring',
+    theme: { palette: 'spring', icon: 'flower', accent: '#34d399' },
+    started_at_ms: GAME_NOW - 86_400_000,
+    ends_at_ms: GAME_NOW + 2 * 86_400_000 + 5 * 3_600_000,
+    remaining_ms: 2 * 86_400_000 + 5 * 3_600_000,
+    next_season_id: 'summer',
+    day_index: 360,
+    ...overrides,
+  }
+}
+
+const PASS_THRESHOLDS = [100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200, 4000]
+
+export function makePassTier(overrides: Partial<PassTierView> = {}): PassTierView {
+  const tier = overrides.tier ?? 1
+  return {
+    tier,
+    xp_required: PASS_THRESHOLDS[tier - 1] ?? tier * 100,
+    title_id: `game_title_tier_${tier}`,
+    title_name: `Pass Title ${tier}`,
+    unlocked: tier <= 3,
+    claimed: tier === 1,
+    ...overrides,
+  }
+}
+
+export function makeMission(overrides: Partial<MissionView> = {}): MissionView {
+  const index = overrides.id?.includes('upgrade')
+    ? 2
+    : overrides.id?.includes('battle')
+      ? 3
+      : overrides.id?.includes('underdog')
+        ? 4
+        : 0
+  const counters = [
+    'cases_opened',
+    'knife_only_cases_opened',
+    'upgrade_wins',
+    'battle_wins',
+    'underdog_wins',
+  ] as const
+  const targets = [25, 3, 3, 3, 1]
+  const xpRewards = [200, 300, 300, 400, 500]
+  return {
+    id: `game_mission_spring_${counters[index]}`,
+    season_id: 'spring',
+    counter: counters[index],
+    target: targets[index],
+    progress: index === 0 ? 25 : 1,
+    xp_reward: xpRewards[index],
+    title_id: `game_badge_${counters[index]}`,
+    title_name: `Mission Badge ${index + 1}`,
+    complete: index === 0,
+    claimed: false,
+    ...overrides,
+  }
+}
+
+export function makeAchievement(
+  overrides: Partial<AchievementView> = {},
+): AchievementView {
+  return {
+    id: 'game_achievement_first_case',
+    name: 'First open',
+    description: 'Open your first game case.',
+    title_id: 'game_badge_first_open',
+    title_name: 'First Opener',
+    threshold: 1,
+    progress: 1,
+    earned: true,
+    earned_at_ms: GAME_NOW - 60_000,
+    ...overrides,
+  }
+}
+
+export function makeEarnedTitle(overrides: Partial<EarnedTitleView> = {}): EarnedTitleView {
+  return {
+    id: 'game_title_tier_1',
+    name: 'Pass Title 1',
+    kind: 'title',
+    earned_at_ms: GAME_NOW - 30_000,
+    season_id: 'spring',
+    ...overrides,
+  }
+}
+
+export function makeProgressionView(
+  overrides: Partial<GameProgressionView> = {},
+): GameProgressionView {
+  const achievements = Array.from({ length: 12 }, (_, index) =>
+    makeAchievement({
+      id: index === 0 ? 'game_achievement_first_case' : `game_achievement_${index + 1}`,
+      name: index === 0 ? 'First open' : `Achievement ${index + 1}`,
+      description: index === 0 ? 'Open your first game case.' : `Reach milestone ${index + 1}.`,
+      title_id: `game_badge_${index + 1}`,
+      title_name: `Achievement Badge ${index + 1}`,
+      threshold: index === 0 ? 1 : index * 100,
+      progress: index === 0 ? 1 : Math.min(index * 100, index * 50),
+      earned: index === 0,
+      earned_at_ms: index === 0 ? GAME_NOW - 60_000 : null,
+    }),
+  )
+  const missions = Array.from({ length: 5 }, (_, index) => {
+    const counters = [
+      'cases_opened',
+      'knife_only_cases_opened',
+      'upgrade_wins',
+      'battle_wins',
+      'underdog_wins',
+    ] as const
+    const targets = [25, 3, 3, 3, 1]
+    const xpRewards = [200, 300, 300, 400, 500]
+    return makeMission({
+      id: `game_mission_spring_${counters[index]}`,
+      counter: counters[index],
+      target: targets[index],
+      progress: index === 0 ? 25 : 1,
+      xp_reward: xpRewards[index],
+      title_id: `game_badge_${counters[index]}`,
+      title_name: `Mission Badge ${index + 1}`,
+      complete: index === 0,
+    })
+  })
+  return {
+    season: makeSeasonInfo(),
+    xp: 450,
+    current_tier: 3,
+    tiers: PASS_THRESHOLDS.map((_, index) => makePassTier({ tier: index + 1 })),
+    missions,
+    achievements,
+    titles: [
+      makeEarnedTitle(),
+      makeEarnedTitle({
+        id: 'game_badge_first_open',
+        name: 'First Opener',
+        kind: 'badge',
+        earned_at_ms: GAME_NOW - 60_000,
+        season_id: null,
+      }),
+    ],
+    forfeiting_unclaimed_tiers: 2,
+    forfeiting_unclaimed_missions: 1,
+    forfeit_warning: '2 unlocked tiers and 1 completed mission forfeit at season rollover.',
+    ...overrides,
+  }
+}
+
+export function makeClaimResult(
+  overrides: Partial<ClaimGameProgressionResult> = {},
+): ClaimGameProgressionResult {
+  return {
+    claimed: true,
+    target: { kind: 'pass_tier', tier: 3 },
+    season_index: 0,
+    title_id: 'game_title_tier_3',
+    xp_awarded: 0,
+    xp_total: 450,
+    ...overrides,
+  }
+}
+
+export function makeLeaderboardEntry(
+  overrides: Partial<GameLeaderboardEntry> = {},
+): GameLeaderboardEntry {
+  return {
+    rank: 1,
+    actor_id: 'p_1',
+    actor_kind: 'profile',
+    display_name: 'Alice Trader',
+    avatar_initials: 'AT',
+    avatar_color: '#806cf5',
+    value: 125_000,
+    value_unit: 'cents',
+    achieved_at_world_time_ms: GAME_NOW - 120_000,
+    season_index: null,
+    ...overrides,
+  }
+}
+
+export function makeLeaderboardPage(
+  overrides: Partial<GameLeaderboardPage> = {},
+): GameLeaderboardPage {
+  return {
+    scope: 'lifetime',
+    board: 'largest_pull',
+    limit: 20,
+    season: makeSeasonInfo(),
+    entries: [
+      makeLeaderboardEntry(),
+      makeLeaderboardEntry({
+        rank: 2,
+        actor_id: 'p_2',
+        display_name: 'Bob Collector',
+        avatar_initials: 'BC',
+        avatar_color: '#22c55e',
+        value: 75_000,
+        achieved_at_world_time_ms: GAME_NOW - 240_000,
+      }),
+    ],
     ...overrides,
   }
 }

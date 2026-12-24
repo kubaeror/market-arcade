@@ -9,6 +9,8 @@ export type RoutePageKey =
   | 'gamesUpgrader'
   | 'gamesHistory'
   | 'gamesBattles'
+  | 'gamesProgression'
+  | 'gamesLeaderboards'
   | 'marketDetail'
   | 'collections'
   | 'hallOfFame'
@@ -44,6 +46,8 @@ const pageLoaders: Record<RoutePageKey, PageLoader> = {
   gamesUpgrader: () => import('../pages/games/GamesUpgraderPage'),
   gamesHistory: () => import('../pages/games/GamesHistoryPage'),
   gamesBattles: () => import('../pages/games/GamesBattlesPage'),
+  gamesProgression: () => import('../pages/games/GamesProgressionPage'),
+  gamesLeaderboards: () => import('../pages/games/GamesLeaderboardsPage'),
   profilePicker: () => import('../pages/profiles/ProfilePickerPage'),
   market: () => import('../pages/market/MarketPage'),
   marketDetail: () => import('../pages/market/MarketDetailPage'),

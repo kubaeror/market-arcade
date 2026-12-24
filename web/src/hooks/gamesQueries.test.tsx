@@ -10,6 +10,9 @@ import {
   makeBattleQuote,
   makeBattleResult,
   makeCasesOverview,
+  makeClaimResult,
+  makeLeaderboardPage,
+  makeProgressionView,
   makeOpenResult,
   makeUpgradePreviewResult,
   makeUpgradeResult,
@@ -18,11 +21,14 @@ import {
 import { invalidateGames } from '../lib/invalidation'
 import {
   useBattleQuote,
+  useClaimGameProgression,
   useExecuteBattle,
   useExecuteUpgrade,
   useGameFeed,
   useGameHistory,
+  useGameLeaderboards,
   useGamePreferences,
+  useGameProgression,
   useGameStats,
   useGamesOverview,
   useGameCase,
@@ -77,6 +83,18 @@ describe('gamesQueryKeys', () => {
       'battles',
       'quote',
       '{"opponents":1}',
+    ])
+    expect(queryKeys.games.progression).toEqual(['games', 'progression'])
+    expect(
+      queryKeys.games.leaderboards({
+        scope: 'season',
+        board: 'battle_wins',
+        limit: 20,
+      }),
+    ).toEqual([
+      'games',
+      'leaderboards',
+      { scope: 'season', board: 'battle_wins', limit: 20 },
     ])
   })
 })
@@ -310,5 +328,64 @@ describe('gamesQueries hooks', () => {
       }),
     )
     expect(invalidateSpy).toHaveBeenCalled()
+  })
+
+  it('reads progression and leaderboards and invalidates games plus me on claim', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/games/leaderboards')) {
+        return jsonResponse(
+          envelope(makeLeaderboardPage({ scope: 'season', board: 'season_xp' })),
+        )
+      }
+      if (url === '/api/games/progression/claim') {
+        return jsonResponse(envelope(makeClaimResult()))
+      }
+      return jsonResponse(envelope(makeProgressionView()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = wrapperFor(client)
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    const progression = renderHook(() => useGameProgression(), { wrapper })
+    await waitFor(() => expect(progression.result.current.isSuccess).toBe(true))
+    expect(progression.result.current.data?.xp).toBe(450)
+
+    const leaderboards = renderHook(
+      () => useGameLeaderboards({ scope: 'season', board: 'season_xp', limit: 20 }),
+      { wrapper },
+    )
+    await waitFor(() => expect(leaderboards.result.current.isSuccess).toBe(true))
+    expect(leaderboards.result.current.data?.entries).toHaveLength(2)
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls).toContain('/api/games/progression')
+    expect(urls).toContain(
+      '/api/games/leaderboards?scope=season&board=season_xp&limit=20',
+    )
+
+    const claim = renderHook(() => useClaimGameProgression(), { wrapper })
+    claim.result.current.mutate({
+      body: { season_index: 0, target: { kind: 'pass_tier', tier: 3 } },
+      idempotencyKey: 'claim-key-1',
+    })
+    await waitFor(() => expect(claim.result.current.isSuccess).toBe(true))
+    const claimCall = fetchMock.mock.calls.find(
+      ([url]) => String(url) === '/api/games/progression/claim',
+    ) as unknown as [string, RequestInit] | undefined
+    expect(claimCall?.[1]).toEqual(
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Idempotency-Key': 'claim-key-1' }),
+      }),
+    )
+    expect(JSON.parse(String(claimCall?.[1].body))).toEqual({
+      season_index: 0,
+      target: { kind: 'pass_tier', tier: 3 },
+    })
+    const keys = invalidateSpy.mock.calls.map(([filters]) => filters?.queryKey)
+    expect(keys).toEqual(
+      expect.arrayContaining([queryKeys.games.all, queryKeys.me]),
+    )
   })
 })

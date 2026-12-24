@@ -41,6 +41,10 @@ describe('route chunk prefetching', () => {
     expect(pageKeyForPath('/games/upgrader/')).toBe('gamesUpgrader')
     expect(pageKeyForPath('/games/battles')).toBe('gamesBattles')
     expect(pageKeyForPath('/games/battles/')).toBe('gamesBattles')
+    expect(pageKeyForPath('/games/progression')).toBe('gamesProgression')
+    expect(pageKeyForPath('/games/progression/')).toBe('gamesProgression')
+    expect(pageKeyForPath('/games/leaderboards')).toBe('gamesLeaderboards')
+    expect(pageKeyForPath('/games/leaderboards/')).toBe('gamesLeaderboards')
     expect(pageKeyForPath('/does-not-exist')).toBeNull()
   })
 
@@ -56,10 +60,16 @@ describe('route chunk prefetching', () => {
     expect(typeof upgrader.GamesUpgraderPage).toBe('function')
     const battles = await loadRoutePage('gamesBattles')
     expect(typeof battles.GamesBattlesPage).toBe('function')
+    const progression = await loadRoutePage('gamesProgression')
+    expect(typeof progression.GamesProgressionPage).toBe('function')
+    const leaderboards = await loadRoutePage('gamesLeaderboards')
+    expect(typeof leaderboards.GamesLeaderboardsPage).toBe('function')
     expect(PRIMARY_PREFETCH_PATHS).toContain('/games')
     expect(PRIMARY_PREFETCH_PATHS).toContain('/games/history')
     expect(PRIMARY_PREFETCH_PATHS).toContain('/games/upgrader')
     expect(PRIMARY_PREFETCH_PATHS).toContain('/games/battles')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/progression')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/leaderboards')
   })
 
   it('respects Save-Data and slow 2G connections', () => {

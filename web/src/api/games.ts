@@ -680,6 +680,126 @@ export interface UpgraderTargetPage {
   next_cursor: string | null
 }
 
+
+export type MissionCounter =
+  | 'cases_opened'
+  | 'knife_only_cases_opened'
+  | 'upgrade_wins'
+  | 'battle_wins'
+  | 'underdog_wins'
+
+export type GameTitleKind = 'title' | 'badge'
+
+export interface PassTierView {
+  tier: number
+  xp_required: number
+  title_id: string
+  title_name: string
+  unlocked: boolean
+  claimed: boolean
+}
+
+export interface MissionView {
+  id: string
+  season_id: string
+  counter: MissionCounter
+  target: number
+  progress: number
+  xp_reward: number
+  title_id: string
+  title_name: string
+  complete: boolean
+  claimed: boolean
+}
+
+export interface AchievementView {
+  id: string
+  name: string
+  description: string
+  title_id: string
+  title_name: string
+  threshold: number
+  progress: number
+  earned: boolean
+  earned_at_ms: number | null
+}
+
+export interface EarnedTitleView {
+  id: string
+  name: string
+  kind: GameTitleKind
+  earned_at_ms: number
+  season_id: string | null
+}
+
+export interface GameProgressionView {
+  season: SeasonInfo
+  xp: number
+  current_tier: number
+  tiers: PassTierView[]
+  missions: MissionView[]
+  achievements: AchievementView[]
+  titles: EarnedTitleView[]
+  forfeiting_unclaimed_tiers: number
+  forfeiting_unclaimed_missions: number
+  forfeit_warning: string
+}
+
+export type ProgressionClaimTarget =
+  | { kind: 'pass_tier'; tier: number }
+  | { kind: 'mission'; mission_id: string }
+
+export interface ClaimGameProgressionRequest {
+  season_index: number
+  target: ProgressionClaimTarget
+}
+
+export interface ClaimGameProgressionResult {
+  claimed: boolean
+  target: ProgressionClaimTarget
+  season_index: number
+  title_id: string | null
+  xp_awarded: number
+  xp_total: number
+}
+
+export type GameLeaderboardScope = 'lifetime' | 'season'
+
+export type GameLeaderboardBoard =
+  | 'largest_pull'
+  | 'upgrader_value'
+  | 'upgrader_multiplier'
+  | 'battle_wins'
+  | 'underdog_wins'
+  | 'season_xp'
+
+export interface GameLeaderboardQueryParams {
+  scope: GameLeaderboardScope
+  board: GameLeaderboardBoard
+  limit?: number
+}
+
+export interface GameLeaderboardEntry {
+  rank: number
+  actor_id: string
+  actor_kind: string
+  display_name: string
+  avatar_initials: string | null
+  avatar_color: string | null
+  value: number
+  value_unit: string
+  achieved_at_world_time_ms: number
+  season_index: number | null
+}
+
+export interface GameLeaderboardPage {
+  scope: GameLeaderboardScope
+  board: GameLeaderboardBoard
+  limit: number
+  season: SeasonInfo | null
+  entries: GameLeaderboardEntry[]
+}
+
 export interface GameEnvelope {
   revision: number
   world_time_ms: number
@@ -699,6 +819,9 @@ export type UpgradePreviewResponse = GameEnvelope & UpgradePreviewResult
 export type UpgradeResultResponse = GameEnvelope & UpgradeResult
 export type BattleQuoteResponse = GameEnvelope & BattleQuote
 export type BattleResultResponse = GameEnvelope & BattleResult
+export type GameProgressionResponse = GameEnvelope & GameProgressionView
+export type ClaimGameProgressionResponse = GameEnvelope & ClaimGameProgressionResult
+export type GameLeaderboardResponse = GameEnvelope & GameLeaderboardPage
 
 function gameQuery(params: GameCaseQueryParams): QueryParams {
   const query: QueryParams = {}
@@ -784,5 +907,24 @@ export const gamesApi = {
       method: 'POST',
       body,
       headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
+    }),
+  progression: () => request<GameProgressionResponse>('/games/progression'),
+  claimProgression: (
+    body: ClaimGameProgressionRequest,
+    idempotencyKey: string,
+  ) =>
+    request<ClaimGameProgressionResponse>('/games/progression/claim', {
+      method: 'POST',
+      body,
+      headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
+    }),
+  leaderboards: (params: GameLeaderboardQueryParams) =>
+    request<GameLeaderboardResponse>('/games/leaderboards', {
+      method: 'GET',
+      query: {
+        scope: params.scope,
+        board: params.board,
+        limit: params.limit,
+      },
     }),
 }

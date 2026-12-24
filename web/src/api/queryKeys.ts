@@ -8,7 +8,11 @@ import type {
   VaultIntakeQuery,
   VaultItemsParams,
 } from './endpoints'
-import type { GameCaseQueryParams, UpgraderTargetRequest } from './games'
+import type {
+  GameCaseQueryParams,
+  GameLeaderboardQueryParams,
+  UpgraderTargetRequest,
+} from './games'
 
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
@@ -57,6 +61,9 @@ export const queryKeys = {
       ['games', 'upgrader', 'preview', requestKey] as const,
     battleQuote: (requestKey: string) =>
       ['games', 'battles', 'quote', requestKey] as const,
+    progression: ['games', 'progression'] as const,
+    leaderboards: (params: GameLeaderboardQueryParams) =>
+      ['games', 'leaderboards', params] as const,
   },
   marketData: {
     all: ['market-data'] as const,
