@@ -95,20 +95,24 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   (including the semantic `active` toggle tone), InstantSellButton, IconButton
   (xs/sm/md + round/control shapes), Card/Panel (compact + `feature` intro
   header variants), ItemRow (shared compact Exchange/Quiet/Inventory picker
-  row), Badge/StatusBadge/DecisionBadge/RarityPill, Tabs/PageTabs/
+  row), ItemFrame (shared rarity-tinted media frame with overlay slot),
+  Badge/StatusBadge/DecisionBadge/RarityPill, Tabs/PageTabs/
   SegmentedControl/PageNav, SectionHeading, Pagination, ViewToggle,
   CatalogToolbar, filters (`Filters.tsx`: FilterSection/FilterField/
-  FilterControls/FacetCheckbox/FilterChips/FilterDrawer/FilterSidebar), Table,
-  Modal, Drawer, Tooltip, QuantityStepper/QuantityModal, ToastProvider,
+  FilterControls/FacetCheckbox/FilterChips/FilterDrawer/FilterSidebar), Table
+  (with wrapper/compact overrides), Modal, Drawer, Tooltip,
+  QuantityStepper/QuantityModal, ToastProvider,
   Skeleton/SkeletonGrid/SkeletonRows/SkeletonCard (default + skin geometry),
   Empty/Error/PageLoading/InlineEmpty states, SearchInput, Countdown, Select,
   ProgressBar, Sparkline, CandleChart, ItemImage, RarityBar, USD/Change
   helpers, ConfirmDialog. Modal/Drawer share a focus trap + Escape hook
   (`useDialog`).
 - `src/components/layout/` — `PageShell` owns the three approved page widths
-  (`wide` 1720 for Market/Vault/Trade/Exchange/Inventory/secondary trading
-  screens, `reading` 1320, `public` 1200), responsive gutters and vertical
-  rhythm; `PageHeader`/`StorefrontPageHeader` provide the compact page header
+  (`wide` 1720 for Market/Vault/Trade/Exchange/Inventory/Trade-Up and secondary
+  trading/library screens, `reading` 1320 for Credit/Predictions detail/Office/
+  Operator, `public` 1200 for public office pages), responsive gutters and
+  vertical rhythm; `PageHeader`/`StorefrontPageHeader` provide the compact page
+  header with optional `hero` surface and supporting children for hero stats
   (Market and Vault use `StorefrontPageHeader`); the shared sticky offset is
   the CSS variable `--shell-sticky-top`. Also hosts the SSE
   `LiveEventsProvider` (`/api/events` with reconnect + throttled invalidation
@@ -193,6 +197,14 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   primitives and keeps its dense three-column workspace with a collapsible
   mobile offer bar (`TradeOfferBar`); Exchange/Quiet/Lots use `PageShell`,
   compact `PageHeader`, shared `Panel` intro headers and `ItemRow` pickers.
+  Inventory/Container Bay/Trade-Up/Auto-Buy use compact `PageHeader`,
+  `CatalogToolbar`/`ViewToggle`, shared `Select`/`FilterDrawer`/fields, `ItemFrame`
+  card media and shared skeletons; secondary pages (Armory, Collections,
+  Hall of Fame, Newsroom, Journal, Network, Quests, Predictions, Portfolio,
+  Credit, Office, Operator, Screener, Replay, Sticker Boom) use `PageShell`
+  widths, `PageHeader` (or the `hero-surface` token), shared `Table`/tabs/
+  pagination and token colors. Only the profile picker/landing legacy widths
+  and OfficeScene art hex remain in the design-system guard allowlists.
 - Campaign/deals wiring: `/api/vault/campaigns` drives the hero carousel and
   `/api/vault/deals` drives the storefront rows; `/vault?campaign=...&promo_only=true`
   CTA links translate to `only_sale=true` plus campaign filter metadata.

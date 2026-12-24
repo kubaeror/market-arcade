@@ -101,8 +101,11 @@ Legacy files queued for later phases are listed in explicit allowlists inside
 the test; shrink those sets as pages migrate and never add new entries for new
 UI. Shared primitives have focused component tests in
 `web/src/components/ui/primitives.test.tsx`,
-`web/src/components/skins/CardParts.test.tsx`, and the existing
-`FilterPanel`/`SkinCard`/card storefront suites.
+`web/src/components/skins/CardParts.test.tsx`,
+`web/src/components/inventory/InventoryPageHeader.test.tsx`, and the existing
+`FilterPanel`/`SkinCard`/card storefront suites. Remaining allowlist entries
+are limited to the decorative OfficeScene art and the profile picker/landing
+legacy widths.
 
 ## Web bundle-size budget
 
@@ -123,19 +126,20 @@ budgets.
 
 Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
 the Auto-Buy / Sniper rules drawer chunk). After Phase H0/H1 foundations +
-Market/Vault and H2/H3 Trade + Exchange/Quiet/Lots alignment the measured
-build was 2,119,772 B raw / 655,568 B gzip total JS (one shared bundle per
-route + entry; CSS counted separately), 156,396 B raw / 21,366 B gzip CSS and
-456,010 B raw / 140,823 B gzip entry JS — still within the unchanged budgets
+Market/Vault, H2/H3 Trade + Exchange/Quiet/Lots, and H4/H5 Inventory,
+Containers, Trade-Up, Auto-Buy and secondary-page alignment the measured
+build was 2,090,999 B raw / 650,472 B gzip total JS (one shared bundle per
+route + entry; CSS counted separately), 152,088 B raw / 20,913 B gzip CSS and
+456,246 B raw / 140,885 B gzip entry JS — still within the unchanged budgets
 below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,119,772 B | 2,160,000 B | 655,568 B | 665,000 B |
-| Total CSS (1 file) | 156,396 B | 165,000 B | 21,366 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 456,010 B | 600,000 B | 140,823 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 456,010 B | 600,000 B | 140,823 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 156,396 B | 165,000 B | 21,366 B | 22,500 B |
+| Total JS (all chunks) | 2,090,999 B | 2,160,000 B | 650,472 B | 665,000 B |
+| Total CSS (1 file) | 152,088 B | 165,000 B | 20,913 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 456,246 B | 600,000 B | 140,885 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 456,246 B | 600,000 B | 140,885 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 152,088 B | 165,000 B | 20,913 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate
