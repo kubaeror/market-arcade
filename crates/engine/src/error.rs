@@ -359,6 +359,12 @@ pub enum WorldError {
     /// Auto-file rule fields failed validation.
     #[error("invalid auto-file rule: {0}")]
     InvalidAutoFileRule(String),
+    /// Auto-buy rule fields failed validation.
+    #[error("invalid auto-buy rule: {0}")]
+    InvalidAutoBuyRule(String),
+    /// Auto-buy rule id not found for the profile.
+    #[error("auto-buy rule not found")]
+    AutoBuyRuleNotFound,
     /// Auto-file rule id not found.
     #[error("auto-file rule not found")]
     RuleNotFound,
@@ -658,6 +664,8 @@ impl WorldError {
             Self::LockerLimit { .. } => "locker_limit",
             Self::InvalidLocker(_) => "invalid_locker",
             Self::InvalidAutoFileRule(_) => "invalid_auto_file_rule",
+            Self::InvalidAutoBuyRule(_) => "invalid_auto_buy_rule",
+            Self::AutoBuyRuleNotFound => "auto_buy_rule_not_found",
             Self::RuleNotFound => "rule_not_found",
             Self::InstanceNotFound { .. } => "instance_not_found",
             Self::PartnerNotFound(_) => "partner_not_found",

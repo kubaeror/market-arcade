@@ -110,15 +110,16 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-23 (Node 26, Vite production build):
+Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
+the Auto-Buy / Sniper rules drawer chunk):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (171 chunks) | 2,081,237 B | 2,100,000 B | 636,531 B | 650,000 B |
-| Total CSS (1 file) | 153,934 B | 165,000 B | 20,720 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 451,960 B | 600,000 B | 139,729 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 451,960 B | 600,000 B | 139,729 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 153,934 B | 165,000 B | 20,720 B | 22,500 B |
+| Total JS (173 chunks) | 2,114,224 B | 2,160,000 B | 645,350 B | 665,000 B |
+| Total CSS (1 file) | 154,632 B | 165,000 B | 20,791 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 452,416 B | 600,000 B | 139,853 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 452,416 B | 600,000 B | 139,853 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 154,632 B | 165,000 B | 20,791 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate

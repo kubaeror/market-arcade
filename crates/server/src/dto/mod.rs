@@ -1,5 +1,6 @@
 //! API data transfer objects, grouped by endpoint area.
 
+pub mod auto_buy;
 pub mod codes;
 pub mod collections;
 pub mod hall_of_fame;
@@ -16,6 +17,7 @@ pub mod session;
 pub mod vault;
 pub mod world;
 
+pub use auto_buy::*;
 pub use codes::*;
 pub use collections::*;
 pub use hall_of_fame::*;

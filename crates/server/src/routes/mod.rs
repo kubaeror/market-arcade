@@ -3,6 +3,7 @@
 
 pub mod analyst;
 pub mod armory;
+pub mod auto_buy;
 pub mod booms;
 pub mod calendar;
 pub mod catalog;

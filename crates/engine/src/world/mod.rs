@@ -188,6 +188,13 @@ pub struct World {
     /// Profile-scoped trade journal annotations (tags, notes, thesis).
     #[serde(default)]
     pub trade_journal: crate::trade_journal::TradeJournalState,
+    /// Persistent player Auto-Buy / Sniper rules (omitted from snapshots when
+    /// no rules exist so legacy snapshot shape stays unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::auto_buy::AutoBuyState::is_empty"
+    )]
+    pub auto_buy: crate::auto_buy::AutoBuyState,
     /// Bounded server idempotency-response cache for retried mutating
     /// commands; persisted so retries survive restarts.
     #[serde(default)]

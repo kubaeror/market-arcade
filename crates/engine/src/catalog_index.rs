@@ -269,6 +269,9 @@ pub struct CatalogIndex {
     /// Sorted SKU ids per edition code (`normal`, `stattrak`, `souvenir`).
     #[serde(default)]
     pub edition_skus: BTreeMap<String, Vec<String>>,
+    /// Sorted SKU ids per base item id (derived; never persisted).
+    #[serde(default)]
+    pub base_skus: BTreeMap<String, Vec<String>>,
     /// Sorted container SKU ids (derived; never persisted).
     #[serde(default)]
     pub container_skus: Vec<String>,
@@ -387,7 +390,12 @@ impl CatalogIndex {
         let mut collection_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut edition_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut base_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (sku_id, meta) in &skus {
+            base_skus
+                .entry(meta.base_id.clone())
+                .or_default()
+                .push(sku_id.clone());
             category_skus
                 .entry(meta.category.clone())
                 .or_default()
@@ -419,6 +427,7 @@ impl CatalogIndex {
             collection_skus,
             category_skus,
             edition_skus,
+            base_skus,
             container_skus,
         }
     }
@@ -499,12 +508,18 @@ impl CatalogIndex {
         if self.collection_skus.is_empty()
             || self.category_skus.is_empty()
             || self.edition_skus.is_empty()
+            || self.base_skus.is_empty()
             || self.container_skus.is_empty()
         {
             let mut collection_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
             let mut category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
             let mut edition_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut base_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for (sku_id, meta) in &self.skus {
+                base_skus
+                    .entry(meta.base_id.clone())
+                    .or_default()
+                    .push(sku_id.clone());
                 category_skus
                     .entry(meta.category.clone())
                     .or_default()
@@ -525,6 +540,7 @@ impl CatalogIndex {
             self.collection_skus = collection_skus;
             self.category_skus = category_skus;
             self.edition_skus = edition_skus;
+            self.base_skus = base_skus;
             self.container_skus = self.containers_by_sku.keys().cloned().collect();
         }
     }
@@ -547,6 +563,12 @@ impl CatalogIndex {
     #[must_use]
     pub fn skus_in_edition(&self, edition: &str) -> &[String] {
         self.edition_skus.get(edition).map_or(&[], Vec::as_slice)
+    }
+
+    /// Sorted SKU ids belonging to `base_id` (all wear/edition variants).
+    #[must_use]
+    pub fn skus_for_base(&self, base_id: &str) -> &[String] {
+        self.base_skus.get(base_id).map_or(&[], Vec::as_slice)
     }
 
     /// Sorted container SKU ids.

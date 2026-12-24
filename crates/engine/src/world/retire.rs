@@ -473,6 +473,9 @@ impl World {
             profile.prediction_value_cents = 0;
             profile.debt_cents = 0;
         }
+        if self.remove_auto_buy_rules_for_profile(profile_id) {
+            changed = true;
+        }
         let (market_escrow, vault_escrow) = self.profile(profile_id).map_or((0, 0), |profile| {
             (
                 profile.escrow.market_cents.max(0),
@@ -712,6 +715,7 @@ impl World {
             self.catchup_progress = None;
         }
         self.trade_journal.profiles.remove(profile_id);
+        self.auto_buy.profiles.remove(profile_id);
         self.offline_reports.remove(profile_id);
         for code in self.codes.values_mut() {
             code.redeemed_by.retain(|id| id != profile_id);

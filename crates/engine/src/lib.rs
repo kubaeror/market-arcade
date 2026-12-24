@@ -11,6 +11,7 @@
 //! catch-up, contact catalogue, append-only ledger, operator codes and
 //! subsystem states (with serde defaults for older snapshots).
 
+pub mod auto_buy;
 pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
