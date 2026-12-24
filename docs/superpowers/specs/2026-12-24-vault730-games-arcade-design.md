@@ -156,11 +156,14 @@ here so content, docs, UI and tests agree.
   - Upgrader house edge: **500 bps (5%)** (fixed constant).
   - Upgrader max chance: **8000 bps (80%)**; min eligible raw chance: **100 bps (1%)**.
   - Upgrader max stake: **20 item units** per request.
-  - Case bulk open: 1..=10 units per request.
+  - Case bulk open: 1..=100 units per request (max 100 at once).
   - Battle seats: 1..=4 (player + 1..=3 bots); rounds/cases: 1..=5.
   - Max case drop-table entries: 24 per case; probabilities are integer bps summing to
     10,000 exactly.
   - Max per-profile history: 50 game records; max global live-feed entries: 50.
+  - Case rarity tiers (ordered `common < uncommon < rare < epic < legendary < mythic`):
+    explicit generated field `rarity` on each case definition, validated and exposed in
+    every case card/detail/battle/feed DTO.
   - Bounded display strings in records/DTOs (ids/names/skus/images) to prevent snapshot
     bloat; reject oversized request arrays/strings.
 - New trade lock kind `LockKind::Game` (`"game"`, reward duration, added to `ALL` and UI
@@ -238,36 +241,38 @@ here so content, docs, UI and tests agree.
 **Artifact and families**
 - `data/games.json` (schema versioned) contains metadata, season definitions, upgrader
   target policy constants are engine code, and exactly **100 case definitions**.
-- Family counts (exact, validated):
-  - `standard`: 44 cases — classic multi-tier tables; top-tier probability is explicit
+- Family counts (exact, validated; percentage-based families intentionally dominate):
+  - `standard`: 24 cases — classic multi-tier tables; top-tier probability is explicit
     (not fixed to a single family value).
-  - `seasonal`: 16 cases — 4 per season across 4 seasons.
-  - `chance_1`: 12 cases — entries flagged `is_top_tier` sum to exactly 100 bps (1%).
-  - `chance_5`: 10 cases — top tier sums to exactly 500 bps (5%).
-  - `chance_10`: 10 cases — top tier sums to exactly 1,000 bps (10%).
-  - `coinflip_50_50`: 4 cases — exactly 2 drop entries, each 5,000 bps; a 50/50 case.
-  - `ultra_0_1`: 4 cases — top tier sums to exactly 10 bps (0.1% ultra rare).
-- Total = 44 + 16 + 12 + 10 + 10 + 4 + 4 = **100 definitions**. With 4 seasonal cases
-  active at a time, 88 cases are purchasable while 12 seasonal cases are shown as
+  - `seasonal`: 20 cases — 5 per season across 4 seasons.
+  - `chance_1`: 14 cases — entries flagged `is_top_tier` sum to exactly 100 bps (1%).
+  - `chance_5`: 12 cases — top tier sums to exactly 500 bps (5%).
+  - `chance_10`: 12 cases — top tier sums to exactly 1,000 bps (10%).
+  - `coinflip_50_50`: 8 cases — exactly 2 drop entries, each 5,000 bps; a 50/50 case.
+  - `ultra_0_1`: 10 cases — top tier sums to exactly 10 bps (0.1% ultra rare).
+- Total = 24 + 20 + 14 + 12 + 12 + 8 + 10 = **100 definitions**; **56** are percentage-
+  based families (14+12+12+8+10) and 44 are standard/seasonal. With 5 seasonal cases
+  active at a time, 85 cases are purchasable while 15 seasonal cases are shown as
   locked/archived for their off-season. Families are filterable; every case displays its
-  family and top-tier probability.
+  family, rarity and top-tier probability.
 
 **Case definition fields** (minimum): id (`gcase_...` stable), name, description, family,
-price_cents, season_id (seasonal only), theme palette/icon key, hero SKU id(s) for cover
-art (catalog item images; no new binary assets required), drop_table entries
-`{sku, probability_bps, is_top_tier}` (1..=24 entries), `target_rtp_bps`,
+`rarity` (one of the 6 ordered tiers; deterministic generator assignment validated
+against blueprint), price_cents, season_id (seasonal only), theme palette/icon key, hero
+SKU id(s) for cover art (catalog item images; no new binary assets required), drop_table
+entries `{sku, probability_bps, is_top_tier}` (1..=24 entries), `target_rtp_bps`,
 `reference_ev_cents`, optional tags. Prices are fixed integers; drop entries sum to 10,000
 bps. Entry SKUs must resolve to catalog items in the 15-category prize allowlist from
 6.2 (`cases_capsules` and `keys` excluded).
 
 **Roll and delivery**
 - Opening one case costs `price_cents` from Vault wallet (house revenue booked), consumes
-  one unit per open. Bulk qty 1..=10 is atomic for the whole request: validate all funds
-  upfront, debit total `qty * price_cents`, roll sequentially from
-  `StreamRng::derive(seed, "games_case_open", serial)` (one `below(10_000)` per open plus
-  shared unique attribute generation where needed), and increment the serial once per
-  request (not per open) so retries/restarts cannot reissue rolls. Each open's roll and
-  chosen SKU are recorded.
+  one unit per open. Bulk qty **1..=100** is atomic for the whole request: validate all
+  funds (`qty * price_cents` checked/saturating) upfront, debit total once, roll
+  sequentially from `StreamRng::derive(seed, "games_case_open", serial)` (one
+  `below(10_000)` per open plus shared unique attribute generation where needed), and
+  increment the serial once per request (not per open) so retries/restarts cannot
+  reissue rolls. Each open's roll and chosen SKU are returned and compactly audited.
 - Choose the first drop entry whose cumulative probability exceeds the roll.
 - Deliver each outcome as a normal inventory item: stackable → stack qty 1; unique →
   unique instance via the shared unique roller with pattern metadata. Cost basis = that
@@ -276,10 +281,17 @@ bps. Entry SKUs must resolve to catalog items in the 15-category prize allowlist
   signal, big-pull detection as per existing thresholds (emit AttentionSignal if large).
 - On insufficient funds/unknown/unavailable case (off-season, games unavailable), reject
   before any mutation.
-- Return outcomes with display summary/value/rarity/float/pattern/edition/item ids,
-  total spent, total estimated value, per-open rolls, and messages. History records one
-  open or bulk record (bounded outcomes max 10); a bulk request may produce one history
-  record containing up to 10 outcomes.
+- Return all outcomes (up to 100) with display summary/value/rarity/float/pattern/edition/
+  item ids, total spent, total estimated value, per-open rolls, and messages. The HTTP
+  response/cached idempotent result must stay within the existing idempotency byte cap
+  (bounded outcome fields; verify with 100-outcome test).
+- Persisted history keeps one compact record per bulk request (not one per open) to bound
+  snapshots: `qty`, spend/total estimated value, `rolls_bps` array (≤100 `u16` values),
+  `outcome_counts` per distinct SKU (≤24 entries: count + value sum), and
+  `top_outcomes` (≤10 full outcome summaries with item ids/display data). Small bulk
+  opens (≤10) therefore retain every outcome inline; larger opens retain aggregate
+  counts, audit rolls and the 10 best outcomes. The response to the opening request is
+  always full (all up to 100 outcomes). History/stats counters increment by qty.
 
 **Seasons**
 - Deterministic calendar: seasons are 30 game days long, anchored at game day 0
@@ -364,11 +376,13 @@ bps. Entry SKUs must resolve to catalog items in the 15-category prize allowlist
 
 ### 6.5 Related surfaces
 
-- **Game history**: per-profile bounded list (50) with kind/id/time/case(s)/input summaries/
-  target/outcomes/values/chance/roll/won/opponents/winner/net informational; newest first;
-  detail/audit fields included in the same record (no hidden RNG). Store denormalized
-  display fields needed to render history even if catalog/artifact later changes, while
-  validating catalog refs during creation.
+- **Game history**: per-profile bounded list (50) with kind/id/time/case(s) (including
+  case rarity)/input summaries/target/outcomes/values/chance/roll/won/opponents/winner/net
+  informational; newest first; detail/audit fields included in the same record (no hidden
+  RNG). Bulk case opens persist the compact representation from 6.3 (`qty`, aggregate
+  counts/top outcomes/rolls) rather than up to 100 full rows. Store denormalized display
+  fields needed to render history even if catalog/artifact later changes, while validating
+  catalog refs during creation.
 - **Public live-drop feed**: last 50 real game events (case drops valued above a
   configurable visibility floor, upgrader wins, battle winners; bot battle wins included
   from player-initiated battles). Bounded, persisted, removed on profile retire/purge
@@ -381,10 +395,11 @@ bps. Entry SKUs must resolve to catalog items in the 15-category prize allowlist
   reads these lifetime totals; history rows remain the retained last 50 events.
 - **Progression**: add three `ObjectiveKind` variants (`OpenGameCase`, `WinUpgrade`,
   `WinCaseBattle`) to the domain vocabulary and ALL lists, emit `ProgressEvent`s from
-  successful operations (quantity 1 per opened case/upgrade win/battle win, value_cents
-  where sensible), and add a small deterministic Arcade quest chain to generated
-  `quests.json` content (no new contacts/trust required) using existing quest reward
-  primitives. Regenerate content fixture/golden metadata as required.
+  successful operations (quantity = opened case count for a bulk case request, 1 per
+  upgrade win / battle win, value_cents where sensible), and add a small deterministic
+  Arcade quest chain to generated `quests.json` content (no new contacts/trust required)
+  using existing quest reward primitives. Regenerate content fixture/golden metadata as
+  required.
 - **Notifications/journal/SSE**: push profile notifications and journal entries for
   outcomes/battle results; mutations bump world revision and existing tick/revision SSE
   invalidation refreshes game queries. No new SSE frame types are required.
@@ -466,11 +481,14 @@ envelopes. Add DTO modules/routes and document every route/error in `docs/API.md
 Proposed endpoints (names may be finalized in the plan; behavior is fixed):
 
 - `GET /api/games/overview` — public: current season/rotation countdown, 100 case cards
-  (availability/family/price/live RTP/top probability/theme/hero image), upgrader rules
-  summary (edge/caps/limits), battle formats/rules, games availability/version.
+  (availability/family/rarity/price/live RTP/top probability/theme/hero image), sorted
+  server-side via `sort=rarity|price|family|name|top_chance|season` and
+  `order=asc|desc` plus optional family/season/availability filters (stable id tie-break),
+  upgrader rules summary (edge/caps/limits), battle formats/rules, games availability/
+  version.
 - `GET /api/games/cases/{case_id}` — public: case detail, full explicit drop table with
-  display metadata/images and live values, EV/RTP, season status, open price, top-tier
-  disclosure.
+  display metadata/images and live values, EV/RTP, season status, rarity, open price,
+  top-tier disclosure.
 - `GET /api/games/upgrader/targets` — public/session-optional searchable target list
   (`q`, `min_value_cents`, `max_value_cents`, `category`, cursor/limit bounded) returning
   SKU display data and current server value; supports existing catalog image metadata.
@@ -479,16 +497,18 @@ Proposed endpoints (names may be finalized in the plan; behavior is fixed):
   capped flag, validation errors as structured errors or preview validity.
 - `POST /api/games/upgrader/execute` — session + idempotency; executes `{instance_ids,
   stacks, target_sku}`; returns result including roll/chance/won/delivered item data.
-- `POST /api/games/cases/{case_id}/open` — session + idempotency; `{qty: 1..=10}`
-  (default 1); returns outcomes, spend, rolls, messages.
+- `POST /api/games/cases/{case_id}/open` — session + idempotency; `{qty: 1..=100}`
+  (default 1); returns all outcomes, spend, rolls, messages (compact persisted history as
+  6.3).
 - `POST /api/games/battles/quote` — session; `{case_ids, opponents}`; returns entry fee,
-  selected/eligible bots preview, availability/errors (no mutation).
+  selected/eligible bots preview, availability/errors, case rarity/cards (no mutation).
 - `POST /api/games/battles` — session + idempotency; same request; executes and returns
-  seats/outcomes/winner/rolls/entry fee.
-- `GET /api/games/history?cursor=&limit=` — session; bounded profile history.
-- `GET /api/games/stats` — session; personal game stats.
-- `GET /api/games/feed` — public; bounded live-drop feed with case/item/value/actor
-  display/season info.
+  seats/outcomes/winner/rolls/entry fee, case rarity metadata.
+- `GET /api/games/history?cursor=&limit=` — session; bounded profile history (compact
+  bulk records as 6.3).
+- `GET /api/games/stats` — session; personal lifetime game stats.
+- `GET /api/games/feed` — public; bounded live-drop feed with case/item/value/case rarity/
+  actor display/season info.
 
 Error handling: reuse existing error codes (`insufficient_funds`, validation/auth/
 idempotency codes) where possible; add documented game-specific codes such as
@@ -505,23 +525,38 @@ bad input.
   (or tabbed hub preserving deep links), using existing `AppShell`, theme, components
   (`SkinCard`, image helpers, formatUsd, SkuLookup/search pickers, query hooks,
   accessible dialogs/drawers).
-- **Cases**: grid/list with family/season/price/availability filters, seasonal banner and
-  countdown, case cards showing price/family/top chance, detail view with explicit
-  odds table, estimated EV/RTP disclosure, open qty 1/5/10, and animated reveal of
-  server-returned outcomes (respecting `prefers-reduced-motion`); outcome cards link to
-  items/inventory/Market detail.
+- **Cases**: grid/list with family/season/price/availability filters **and shared
+  sorting controls including case rarity (`common`…`mythic`, asc/desc)**, price, family,
+  name and top chance; seasonal banner and countdown; case cards with rarity badge
+  showing price/family/rarity/top chance; detail view with explicit odds table,
+  estimated EV/RTP disclosure; quantity picker up to **100** (quick presets
+  1/5/10/25/50/100 plus bounded numeric input, live total cost, disabled if funds
+  insufficient), and animated reveal of server-returned outcomes (respecting
+  `prefers-reduced-motion`, chunked/skippable reveal for large bulk opens); outcome
+  cards link to items/inventory/Market detail.
+- **Retry/repeat UX (shared)**: result screens offer quick actions — cases: **Open
+  again** (same case+qty) and **Repeat last**; battles: **Rematch** (same case sequence
+  + opponent count, fresh quote) and **Replay reveal**; upgrader: **Replay** and **New
+  upgrade with same target** (inputs cleared because consumed). Transport/unknown-state
+  failures keep the exact request payload + `X-Idempotency-Key` and show **Retry**
+  (same-key replay cannot double-charge); after a confirmed result or validation
+  failure, any intentional repeat/rematch uses a fresh key. User-corrected inputs use a
+  fresh key. Error states preserve user selections where possible.
 - **Upgrader**: inventory item picker (unique/stack units, count up to 20, disabled if
   locked/escrowed/promo), selected stake list, searchable target picker with current
   server value, live server-preview chance bar/wheel, clear 5% edge / 80% cap / 1% floor
   disclosure, disabled states for invalid/too-cheap/too-low/funds, execute with result
   animation and history entry; loading/error/empty states; accessible labels and keyboard
   path.
-- **Case Battles**: case sequence builder (1–5), opponent count selector (1v1/3-way/4-way),
-  entry fee/cases summary, bot roster preview (names/capital status from quote), execute,
-  staged client reveal of rounds/seats/totals/winner, clear no-pending-room semantics; on
-  errors show structured messages; accessible.
+- **Case Battles**: case sequence builder (1–5) using the **same case picker, rarity
+  badges and rarity/family/price/name sorting controls as the Cases browser**, opponent
+  count selector (1v1/3-way/4-way), entry fee/cases summary, bot roster preview
+  (names/capital status from quote), execute, staged client reveal of rounds/seats/
+  totals/winner, clear no-pending-room semantics; on errors show structured messages;
+  accessible.
 - **History & feed**: personal history with expandable audit details (values/chance/roll/
-  won/serial), stats cards; live drop feed; responsive 360–1680 px, no horizontal overflow.
+  won/serial; compact bulk aggregate/top outcomes/rolls), stats cards; live drop feed
+  with case rarity; responsive 360–1680 px, no horizontal overflow.
 - Queries under a `games` query-key prefix invalidated on mutation success and existing
   tick/revision SSE invalidation. Add Vitest component/lib/API tests; update route chunks,
   nav tests, bundle budgets per documented procedure if the new lazy route chunk needs it;
@@ -546,8 +581,9 @@ bad input.
    committed mutation; server idempotency includes full request/case ids so retries do
    not double-open/double-buy/double-roll.
 7. **Bounded memory/snapshot**: history 50/profile, feed 50 global, record outcomes
-   bounded (upgrades 20 inputs, cases 10 bulk, battles 20 outcomes), strings bounded;
-   retired/purged profiles cleaned.
+   bounded (upgrades 20 inputs, battle 20 outcomes, case bulk response max 100 outcomes
+   with compact persisted history: ≤100 rolls, ≤24 SKU counts, ≤10 full top outcomes),
+   strings bounded; retired/purged profiles cleaned.
 8. **Determinism**: identical seed/world/serial inputs produce identical results across
    restart, hydration, catch-up and replay; preview never mutates.
 9. **Transparency**: odds/EV/RTP/family/price always shown from server data; audited
@@ -556,38 +592,50 @@ bad input.
 ## 9. Testing and verification expectations
 
 - Domain: parse/validate valid and invalid games artifacts; family/probability/EV/RTP/
-  season/SKU/count rules; serialization defaults/backward compatibility.
+  season/SKU/rarity-tier/order/count rules; case sort/filter parameter contract;
+  serialization defaults/backward compatibility.
 - Importer: deterministic generation byte-identical rerun; 100 cases and exact family
-  counts; all SKUs resolve against full catalog; generated blueprint prices/EV/RTP bounds;
-  `validate-games` failure cases; content/quest generation updates and docs.
+  counts (24/20/14/12/12/8/10, 56 percentage-based), rarity assignment/order; all SKUs
+  resolve against full catalog; generated blueprint prices/EV/RTP bounds; `validate-games`
+  failure cases; content/quest generation updates and docs.
 - Engine: upgrader values/formula/cap/floor/20-unit limit/target allowlist/atomicity/
   failed-validation byte-identical state/lock/promo/escrow rejection/basis carry/unique
   attribute generation/history/stats/progression/snapshot roundtrip/hydration/replay;
-  case open probabilities/rolls/bulk/serial/delivery/locks/source/provenance/house cash
-  conservation/insufficient funds/off-season; battle bot eligibility/selection/funds/
-  weekly budget/debits/winner/tie-breaks/outcomes to winner/bot winner/insufficient bots/
-  replay/restart/history bounds; retirement/purge cleanup; empty snapshot shape unchanged
-  and golden fixture compatibility.
-- Server: auth, public reads, CRUD/open/upgrade/battle routes, validation/error
-  envelopes/codes, idempotency per route/path, revision envelopes, SSE invalidation,
-  history/stats/feed, unavailable games behavior, docs route/error index parity.
-- Web: component/API/hook tests for case hub/detail/open, upgrader picker/preview/
-  validation/result, battle quote/execute/reveal, history/audit/stats/feed, nav/route
-  tests, reduced motion/accessibility; Vitest/lint/typecheck/build/bundle check.
+  case open probabilities/rolls/bulk 1..=100/serial/delivery/locks/source/provenance/
+  house cash conservation/all-or-nothing insufficient funds/off-season/compact history
+  bounds/top-outcome/outcome-count/roll-array encoding; battle bot eligibility/selection/
+  funds/weekly budget/debits/winner/tie-breaks/outcomes to winner/bot winner/insufficient
+  bots/rematch quote/replay/restart/history bounds; retirement/purge cleanup; empty
+  snapshot shape unchanged and golden fixture compatibility.
+- Server: auth, public reads (including server-side sort/filter by rarity/family/price/
+  name/top-chance), CRUD/open/upgrade/battle routes, validation/error envelopes/codes,
+  idempotency per route/path including replay of a 100-outcome bulk open and retry-after-
+  failure semantics, revision envelopes, SSE invalidation, history/stats/feed/unavailable
+  games behavior, docs route/error index parity.
+- Web: component/API/hook tests for case hub/detail/open, rarity badges and sorting in
+  both Cases browser and Case Battle case picker, quantity picker up to 100/live cost/
+  disabled states, retry/repeat/rematch/replay actions and preserved idempotency key on
+  transport retry, upgrader picker/preview/validation/result/new-upgrade-with-target,
+  battle quote/execute/reveal, history/compact bulk audit/stats/feed, nav/route tests,
+  reduced motion/accessibility; Vitest/lint/typecheck/build/bundle check.
 - Integration/full data: full-catalog smoke with `data/catalog.json` + `data/games.json`
-  (100 cases, all available families/seasonal rotation), Playwright E2E happy paths and
-  error states; existing workspace tests/clippy/fmt/diff check/validators/golden fixtures
-  must pass.
-- Documentation: `docs/API.md`, `docs/GAMES.md`, `docs/ARCHITECTURE.md`/`docs/TESTING.md`
-  updates as needed; `validate-games`/docs generator wired into gates.
+  (100 cases, all available families/seasonal rotation/rarities/sorting, bulk 100,
+  retry/rematch), Playwright E2E happy paths and error states; existing workspace tests/
+  clippy/fmt/diff check/validators/golden fixtures must pass.
+- Documentation: `docs/API.md`, `docs/GAMES.md` (odds, rarity tiers/sorting, bulk 100,
+  retry/idempotency semantics), `docs/ARCHITECTURE.md`/`docs/TESTING.md` updates as
+  needed; `validate-games`/docs generator wired into gates.
 
 ## 10. Suggested delivery slices (for the implementation plan)
 
 1. Artifact + domain + importer generation/validation + engine catalog/state + skeleton
    routes/UI availability. (No mutations yet; golden fixture stays valid.)
-2. Game cases: generation of all 100 cases, opening engine + API + UI + tests/feed/history.
-3. Upgrader: preview/execute + API + UI + tests/audit.
-4. Case Battles: bot selection/atomic resolution + API + UI + tests.
+2. Game cases: generation of all 100 cases (including 56 percentage-based cases and
+   rarities), opening engine + API (bulk up to 100, sorting) + UI (rarity sorting, bulk
+   qty, retry/repeat) + tests/feed/history.
+3. Upgrader: preview/execute + API + UI (replay/new-with-target/retry) + tests/audit.
+4. Case Battles: bot selection/atomic resolution + API + UI (same rarity sorting picker,
+   rematch/replay/retry) + tests.
 5. Seasons, stats, progression events/quests, feed polish, docs; full verification and
    final combined gate.
 
@@ -623,3 +671,24 @@ part of the approved design, not open items:
    `pistols`, `smgs`, `heavy`, `equipment`, `stickers`, `charms`, `agents`, `music_kits`,
    `pins`, `patches`, `graffiti`, `collectibles`); only `cases_capsules` and `keys` are
    excluded from Upgrader targets and case drop tables.
+
+## 13. User feedback revisions (2026-12-24)
+
+After reviewing the first design draft, the user requested and this document now
+incorporates:
+
+1. **More percentage cases**: family mix rebalanced to 56 percentage-based cases out of
+   100 (14×1%, 12×5%, 12×10%, 8×50/50, 10×0.1%) plus 24 standard and 20 seasonal (5 per
+   season; 85 purchasable at a time).
+2. **Sort by case rarity in UI, including Case Battle**: 6 ordered rarity tiers
+   (`common < uncommon < rare < epic < legendary < mythic`) as an explicit validated case
+   field; shared sorting/filter controls and rarity badges in the Cases browser and the
+   Case Battle case picker (plus server-side `sort`/`order` support).
+3. **Bulk opening up to 100 cases at once**: case open qty 1..=100, atomic single debit,
+   one serial per request, 100 sequential deterministic rolls, full response up to 100
+   outcomes, compact bounded persisted history, stats incremented by qty, UI quantity
+   presets up to 100 and chunked/skippable reveal.
+4. **Retry options**: safe transport/unknown-state retry with the same idempotency key;
+   quick actions after results — Open again / Repeat last for cases, Rematch / Replay
+   reveal for battles (fresh quote), Replay / New upgrade with same target for Upgrader;
+   fresh keys for intentional repeats and corrected inputs.
