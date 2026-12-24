@@ -260,6 +260,11 @@ impl crate::world::World {
                         available: u64::try_from(selected.len()).unwrap_or(0),
                     });
                 }
+                if let Some(cap) = self.promo_purchase_unit_cap_for_instances(&selected)
+                    && quote.unit_price_cents > cap
+                {
+                    return Err(WorldError::OtcPriceOutOfRange);
+                }
                 for id in &selected {
                     let basis = self
                         .inventory

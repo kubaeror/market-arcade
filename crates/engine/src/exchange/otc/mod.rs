@@ -409,7 +409,18 @@ impl crate::world::World {
         // sale or post-promo cooling ramp) plus the permanent A-1 promo
         // purchase cost-basis guard.
         let promo_basis_cap = if side == "sell" {
-            self.promo_purchase_sale_unit_cap(profile_id, &request.sku, request.qty)
+            if meta.stackable {
+                self.promo_purchase_sale_unit_cap(profile_id, &request.sku, request.qty)
+            } else {
+                // Match execution selection exactly: OTC unique sells pick the
+                // lowest instance ids, so the guard must consider those ids
+                // rather than plan_sell's non-promo-first ordering.
+                let selected: Vec<String> = available_instances(self, profile_id, &request.sku)
+                    .into_iter()
+                    .take(usize::try_from(request.qty).unwrap_or(usize::MAX))
+                    .collect();
+                self.promo_purchase_unit_cap_for_instances(&selected)
+            }
         } else {
             None
         };

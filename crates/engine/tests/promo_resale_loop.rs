@@ -747,7 +747,9 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
         sale
     );
     // Stale resting bot quotes after the negotiated OTC print are refreshed by
-    // the next simulation tick; the post-expiry block below rechecks the cap.
+    // the next simulation tick, re-establishing the promo-aware cap invariant.
+    advance_ticks_by(&mut world, 1);
+    assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
 
     // Linear overhang cap and real post-expiry market resale.
     let desired = world.sku_fvm_cents(sku).max(1);

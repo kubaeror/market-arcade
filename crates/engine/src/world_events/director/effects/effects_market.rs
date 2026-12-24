@@ -21,7 +21,11 @@ pub(super) fn event_promo_capacity(world: &World, now_ms: i64, clearance: bool) 
             .vault
             .promos
             .iter()
-            .filter(|promo| promo.is_active(now_ms) && promo.kind == "clearance")
+            .filter(|promo| {
+                promo.is_active(now_ms)
+                    && promo.kind == "clearance"
+                    && world.is_sku_promo_eligible(&promo.sku)
+            })
             .count();
         capacity = capacity.min(max_clearance.saturating_sub(active_clearance));
     }

@@ -68,7 +68,7 @@ impl crate::world::World {
                 minimum_cents: minimum,
             });
         }
-        if self.profile(profile_id).is_none() && lot.items.iter().any(|item| item.promo_purchase) {
+        if self.profile(profile_id).is_none() && self.lot_has_promo_guard(&lot) {
             let max_price = self.bot_lot_max_buy_price(&lot, 9_500);
             if amount_cents > max_price {
                 return Err(WorldError::InvalidPrice(
@@ -261,7 +261,7 @@ impl crate::world::World {
                 sku: item.sku.clone(),
             });
         }
-        if self.profile(profile_id).is_none() && lot.items.iter().any(|item| item.promo_purchase) {
+        if self.profile(profile_id).is_none() && self.lot_has_promo_guard(&lot) {
             let max_price = self.bot_lot_max_buy_price(&lot, 11_000);
             if price_cents > max_price {
                 return Err(WorldError::InvalidPrice(

@@ -487,7 +487,7 @@ mod tests {
         };
         let candidates =
             world.template_candidates(&all_template, None, &BTreeSet::new(), world.world_time_ms);
-        assert!(candidates.len() >= 1);
+        assert!(candidates.first().is_some());
         assert!(
             candidates
                 .iter()

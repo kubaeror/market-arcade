@@ -156,8 +156,8 @@ impl World {
             } else {
                 i64::try_from(item.qty).unwrap_or(i64::MAX)
             };
-            if item.promo_purchase {
-                let basis_cap = self.promo_purchase_guard_cap(item.cost_basis_cents) / qty.max(1);
+            if let Some(basis) = self.lot_item_promo_guard_basis(item) {
+                let basis_cap = self.promo_purchase_guard_cap(basis) / qty.max(1);
                 unit_cap = unit_cap.min(basis_cap);
             }
             if unit_cap < unit_desired {

@@ -624,19 +624,6 @@ impl CatalogIndex {
         }
     }
 
-    /// Whether a SKU id is known and belongs to the key category/type. Keys
-    /// remain purchasable from Vault retail but are non-tradable everywhere.
-    #[must_use]
-    pub fn sku_is_key(&self, sku: &str) -> bool {
-        let Some((meta, base)) = self.sku_base_meta(sku) else {
-            return false;
-        };
-        match base {
-            Some(base) => base.item_type == "key" || base.category == "keys",
-            None => meta.category == "keys",
-        }
-    }
-
     /// Whether a SKU id is known and sellable from Vault retail (ordinary
     /// tradable items plus keys; the five hidden collectible kinds are not).
     #[must_use]

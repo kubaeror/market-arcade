@@ -181,6 +181,70 @@ impl World {
         }
     }
 
+    /// Guarded market value for a pledged/offered unique instance. Promo
+    /// purchase collateral is capped at the same permanent cost-basis guard
+    /// used by liquidation so origination/LTV cannot exceed liquidation
+    /// recovery.
+    #[must_use]
+    pub(crate) fn credit_guarded_instance_market_value(
+        &self,
+        instance: &crate::inventory::ItemInstance,
+    ) -> i64 {
+        let value = crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
+        if instance.promo_purchase {
+            value.min(self.promo_purchase_guard_cap(instance.cost_basis_cents))
+        } else {
+            value
+        }
+    }
+
+    /// Guarded market value for `take` units from one owned/collateral stack.
+    /// Promo-purchased stack lots are capped at their proportional permanent
+    /// cost-basis guard; non-promo lots keep full stack unit value.
+    #[must_use]
+    pub(crate) fn credit_guarded_stack_units_market_value(
+        &self,
+        stack: &crate::inventory::ItemStack,
+        take: u64,
+    ) -> i64 {
+        if take == 0 || stack.qty == 0 {
+            return 0;
+        }
+        let take = take.min(stack.qty);
+        let unit = crate::vault::pricing::stack_unit_value_cents(self, &stack.sku).max(1);
+        let value = unit.saturating_mul(i64::try_from(take).unwrap_or(i64::MAX));
+        if stack.promo_purchase {
+            let basis_take = mul_div_sat(
+                stack.cost_basis_total_cents,
+                i64::try_from(take).unwrap_or(i64::MAX),
+                i64::try_from(stack.qty).unwrap_or(1),
+            );
+            value.min(self.promo_purchase_guard_cap(basis_take))
+        } else {
+            value
+        }
+    }
+
+    /// Guarded market value for a planned sale of `qty` units of `sku` owned
+    /// by `owner_id`, applying the permanent promo guard only to promo-
+    /// purchased stack lots.
+    #[must_use]
+    pub(crate) fn credit_guarded_stack_line_market_value(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+    ) -> i64 {
+        if qty == 0 {
+            return 0;
+        }
+        let unit = crate::vault::pricing::stack_unit_value_cents(self, sku).max(1);
+        if let Some(line) = self.promo_purchase_stack_guard_line(owner_id, sku, qty, unit) {
+            return line.total_cents;
+        }
+        unit.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))
+    }
+
     /// Haircut bps and collateralized/market values for one SKU's FVM value.
     #[must_use]
     pub fn credit_collateral_value_for_sku(
@@ -210,8 +274,7 @@ impl World {
             if let Some(instance) = self.inventory.instances.get(id)
                 && instance.owner_id == actor_id
             {
-                let value =
-                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
+                let value = self.credit_guarded_instance_market_value(instance);
                 let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, value);
                 market = market.saturating_add(value);
                 collateral = collateral.saturating_add(coll);
@@ -221,8 +284,7 @@ impl World {
             if let Some(stack) = self.inventory.stacks.get(id)
                 && stack.owner_id == actor_id
             {
-                let unit = crate::vault::pricing::stack_unit_value_cents(self, &stack.sku).max(1);
-                let value = unit.saturating_mul(i64::try_from(stack.qty).unwrap_or(i64::MAX));
+                let value = self.credit_guarded_stack_units_market_value(stack, stack.qty);
                 let (coll, _) = self.credit_collateral_value_for_sku(&stack.sku, value);
                 market = market.saturating_add(value);
                 collateral = collateral.saturating_add(coll);

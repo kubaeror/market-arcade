@@ -1363,10 +1363,7 @@ impl World {
                 if owned_set.contains(sku) {
                     continue;
                 }
-                if let Some(meta) = self.catalog.sku(sku)
-                    && self.is_sku_tradable(sku)
-                    && (!meta.stackable || meta.category != "keys")
-                {
+                if self.catalog.sku(sku).is_some() && self.is_sku_tradable(sku) {
                     return Some((sku.clone(), collection.clone()));
                 }
             }

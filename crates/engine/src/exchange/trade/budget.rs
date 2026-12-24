@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use super::query::trade_item_base;
 use super::types::TradeInventoryItem;
 use crate::error::WorldError;
-use crate::exchange::partners::{PartnerItemSide, partner_line_value_cents, resolve_partner};
+use crate::exchange::partners::{
+    PartnerItemSide, partner_line_value_cents, partner_line_value_cents_for_owner, resolve_partner,
+};
 use crate::exchange::state::PartnerRef;
 use crate::valuation::mul_div_sat;
 use crate::venues::StackLine;
@@ -108,6 +110,7 @@ pub(crate) fn actor_trade_items(
         apply_side_value(
             world,
             partner,
+            actor_id,
             side,
             &instance.sku,
             Some(&instance.id),
@@ -133,7 +136,7 @@ pub(crate) fn actor_trade_items(
         item.qty = qty;
         item.stickers.clear();
         item.sticker_count = 0;
-        apply_side_value(world, partner, side, &sku, None, &mut item);
+        apply_side_value(world, partner, actor_id, side, &sku, None, &mut item);
         items.push(item);
     }
     items
@@ -142,12 +145,44 @@ pub(crate) fn actor_trade_items(
 pub(crate) fn apply_side_value(
     world: &crate::world::World,
     partner: &PartnerRef,
+    owner_id: &str,
     side: PartnerItemSide,
     sku: &str,
     instance_id: Option<&str>,
     item: &mut TradeInventoryItem,
 ) {
-    let value = partner_line_value_cents(world, partner.model, sku, instance_id, 1, side).max(1);
+    let mut value = partner_line_value_cents_for_owner(
+        world,
+        partner.model,
+        owner_id,
+        sku,
+        instance_id,
+        1,
+        side,
+    )
+    .max(1);
+    if side == PartnerItemSide::PartnerReceives
+        && instance_id.is_none()
+        && item.kind == "stack"
+        && item.qty > 0
+    {
+        // Card/budget unit value must reflect the owner-aware promo guard for
+        // the whole stack so selecting multiple mixed units can never price
+        // them above the guarded aggregate.
+        let guarded = partner_line_value_cents_for_owner(
+            world,
+            partner.model,
+            owner_id,
+            sku,
+            None,
+            item.qty,
+            side,
+        );
+        let unguarded = partner_line_value_cents(world, partner.model, sku, None, item.qty, side);
+        if guarded < unguarded {
+            value = value.min((guarded / i64::try_from(item.qty).unwrap_or(1)).max(1));
+        }
+    }
     item.partner_value_cents = value;
     let reference = item.reference_price_cents.max(1);
     item.discount_vs_reference_bps =

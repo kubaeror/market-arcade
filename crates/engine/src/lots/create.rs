@@ -224,6 +224,56 @@ impl crate::world::World {
         Ok(())
     }
 
+    /// Effective basis used for the permanent automated promo guard on a lot
+    /// position, or `None` when the item is a normal tradable item with known
+    /// non-promo basis.
+    ///
+    /// Pre-B1 lots stored zero cost basis and `promo_purchase = false` for
+    /// every position. For instances we can recover the live inventory
+    /// instance's promo flag/basis; for stack positions without metadata we
+    /// conservatively guard the position at its current FVM component so
+    /// automated bids/buy-now can never exceed a safe guard cap.
+    pub(crate) fn lot_item_promo_guard_basis(&self, item: &LotItem) -> Option<i64> {
+        let instance = if item.kind == "instance" {
+            item.instance_id
+                .as_deref()
+                .and_then(|id| self.inventory.instances.get(id))
+        } else {
+            None
+        };
+        let promo = item.promo_purchase || instance.is_some_and(|instance| instance.promo_purchase);
+        let basis = instance
+            .map(|instance| instance.cost_basis_cents)
+            .filter(|basis| *basis > 0)
+            .unwrap_or(item.cost_basis_cents);
+        if promo || basis <= 0 {
+            let fallback = if basis > 0 {
+                basis
+            } else {
+                let qty = if item.kind == "instance" {
+                    1
+                } else {
+                    item.qty.max(1)
+                };
+                let unit = self
+                    .venue_unit_fvm_cents(&item.sku, item.instance_id.as_deref())
+                    .max(1);
+                unit.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))
+            };
+            return Some(fallback.max(1));
+        }
+        None
+    }
+
+    /// Whether any lot position needs the permanent promo cost-basis guard
+    /// (promo-purchased or legacy missing metadata).
+    #[must_use]
+    pub fn lot_has_promo_guard(&self, lot: &Lot) -> bool {
+        lot.items
+            .iter()
+            .any(|item| self.lot_item_promo_guard_basis(item).is_some())
+    }
+
     /// Escrows item inputs into lot positions.
     pub(super) fn escrow_lot_items(
         &mut self,

@@ -262,15 +262,24 @@ pub(super) fn promo_aware_line_value_cents(
     for line in stacks {
         let fvm = world.venue_unit_fvm_cents(&line.sku, None).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let mut cap = world.promo_aware_max_buy_price(&line.sku, desired);
-        if let Some(cost_cap) = world.promo_purchase_stack_unit_cap(owner_id, &line.sku, line.qty) {
-            cap = cap.min(cost_cap);
-        }
+        let cap = world.promo_aware_max_buy_price(&line.sku, desired);
         if cap < desired {
             any_capped = true;
         }
-        components = components
-            .saturating_add(cap.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)));
+        let line_total = if let Some(guarded) =
+            world.promo_purchase_stack_guard_line(owner_id, &line.sku, line.qty, cap)
+        {
+            if guarded.any_promo
+                && guarded.total_cents
+                    < cap.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX))
+            {
+                any_capped = true;
+            }
+            guarded.total_cents
+        } else {
+            cap.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX))
+        };
+        components = components.saturating_add(line_total);
     }
     if any_capped { components.max(1) } else { 0 }
 }

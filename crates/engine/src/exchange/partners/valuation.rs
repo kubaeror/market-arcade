@@ -124,9 +124,14 @@ pub fn partner_line_value_cents_for_owner(
     if side == PartnerItemSide::PartnerReceives
         && model != PartnerModel::Profile
         && instance_id.is_none()
-        && let Some(unit_cap) = world.promo_purchase_stack_unit_cap(owner_id, sku, qty)
+        && qty > 0
     {
-        return value.min(unit_cap.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)));
+        let unit_value = partner_line_value_cents(world, model, sku, None, 1, side);
+        if let Some(line) = world.promo_purchase_stack_guard_line(owner_id, sku, qty, unit_value)
+            && line.any_promo
+        {
+            return line.total_cents;
+        }
     }
     value
 }

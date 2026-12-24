@@ -87,26 +87,16 @@ pub(super) fn validate_fulfill_request(
         total_qty = total_qty.saturating_add(line.qty);
     }
     for (sku, qty) in &stack_totals {
-        let plan = world.plan_sell(seller_id, sku, true, *qty, None)?;
-        if automated_poster && let crate::inventory::SellPlan::Stacks(takes) = &plan {
-            let cap = takes
-                .iter()
-                .filter_map(|take| {
-                    let stack = world.inventory.stacks.get(&take.stack_id)?;
-                    stack.promo_purchase.then(|| {
-                        world.promo_purchase_guard_cap(take.cost_basis_cents)
-                            / i64::try_from(take.qty.max(1)).unwrap_or(i64::MAX)
-                    })
-                })
-                .min();
-            if let Some(cap) = cap {
-                promo_discount = promo_discount.saturating_add(
-                    ad.price_per_unit_cents
-                        .saturating_sub(cap)
-                        .max(0)
-                        .saturating_mul(i64::try_from(*qty).unwrap_or(i64::MAX)),
-                );
-            }
+        let _ = world.plan_sell(seller_id, sku, true, *qty, None)?;
+        if automated_poster
+            && let Some(discount) = world.promo_purchase_stack_discount_cents(
+                seller_id,
+                sku,
+                *qty,
+                ad.price_per_unit_cents,
+            )
+        {
+            promo_discount = promo_discount.saturating_add(discount);
         }
     }
     if total_qty == 0 {

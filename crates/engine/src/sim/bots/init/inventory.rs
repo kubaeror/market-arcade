@@ -18,6 +18,9 @@ impl World {
         let mut rng = StreamRng::derive(self.seed, "bot_goods", fnv1a(actor_id.as_bytes()));
         let mut picks: Vec<String> = focus.to_vec();
         if matches!(archetype, "unboxer_alchemist" | "casual_cohort") {
+            // Keys are non-tradable (Vault retail/Armory only) and are never
+            // seeded into bot inventories; unboxer bots buy them from Vault
+            // retail when opening cases.
             let mut containers: Vec<String> = self
                 .catalog
                 .skus
@@ -27,25 +30,11 @@ impl World {
                 })
                 .map(|(sku, _)| sku.clone())
                 .collect();
-            let mut keys: Vec<String> = self
-                .catalog
-                .skus
-                .iter()
-                .filter(|(sku, meta)| {
-                    meta.stackable && meta.category == "keys" && self.is_sku_tradable(sku)
-                })
-                .map(|(sku, _)| sku.clone())
-                .collect();
             containers.sort();
-            keys.sort();
             if let Some(sku) =
                 containers.get(usize::try_from(rng.below(containers.len() as u64)).unwrap_or(0))
             {
                 picks.insert(0, sku.clone());
-            }
-            if let Some(sku) = keys.get(usize::try_from(rng.below(keys.len() as u64)).unwrap_or(0))
-            {
-                picks.insert(1.min(picks.len()), sku.clone());
             }
         }
         let mut seen = BTreeSet::new();

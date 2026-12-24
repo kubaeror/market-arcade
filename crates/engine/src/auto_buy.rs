@@ -856,16 +856,26 @@ impl crate::world::World {
     ) -> Result<(), WorldError> {
         normalize_auto_buy_rule(rule);
         validate_auto_buy_rule_bounds(rule, now_ms, is_new || expiry_must_be_future)?;
-        self.validate_auto_buy_rule_catalog(rule)
+        self.validate_auto_buy_rule_catalog(rule, false)
     }
 
-    fn validate_auto_buy_rule_catalog(&self, rule: &AutoBuyRule) -> Result<(), WorldError> {
+    /// Catalog validation for one rule. `allow_legacy_non_tradable` is set
+    /// only for hydrated snapshot rules: pre-B1 snapshots may contain rules
+    /// targeting now-non-tradable SKUs/bases. Those rules validate and remain
+    /// persisted but are inert (candidate/ask selection and auto-buy fill
+    /// defense reject non-tradables); fresh create/update passes `false` and
+    /// rejects them with `ItemNotTradable`.
+    fn validate_auto_buy_rule_catalog(
+        &self,
+        rule: &AutoBuyRule,
+        allow_legacy_non_tradable: bool,
+    ) -> Result<(), WorldError> {
         match (&rule.sku, &rule.base_id) {
             (Some(sku), None) => {
                 if !self.market.seeds.contains_key(sku) && !self.catalog.skus.contains_key(sku) {
                     return Err(WorldError::InvalidSku(sku.clone()));
                 }
-                if self.catalog.sku(sku).is_some() {
+                if self.catalog.sku(sku).is_some() && !allow_legacy_non_tradable {
                     self.ensure_sku_tradable(sku)?;
                 }
                 let stackable = self.catalog.sku(sku).map_or_else(
@@ -884,7 +894,7 @@ impl crate::world::World {
                         "unknown base item `{base}`"
                     )));
                 };
-                if !self.is_base_tradable(base) {
+                if !allow_legacy_non_tradable && !self.is_base_tradable(base) {
                     return Err(WorldError::ItemNotTradable { sku: base.clone() });
                 }
                 if !meta.stackable && rule.max_qty_per_fill != 1 {
@@ -1338,12 +1348,13 @@ impl crate::world::World {
     pub(crate) fn validate_auto_buy_against_catalog(&self) -> Result<(), WorldError> {
         for rules in self.auto_buy.profiles.values() {
             for rule in rules.values() {
-                self.validate_auto_buy_rule_catalog(rule).map_err(|err| {
-                    WorldError::Snapshot(format!(
-                        "snapshot auto_buy rule `{}` references invalid catalog data: {err}",
-                        rule.id
-                    ))
-                })?;
+                self.validate_auto_buy_rule_catalog(rule, true)
+                    .map_err(|err| {
+                        WorldError::Snapshot(format!(
+                            "snapshot auto_buy rule `{}` references invalid catalog data: {err}",
+                            rule.id
+                        ))
+                    })?;
             }
         }
         Ok(())
