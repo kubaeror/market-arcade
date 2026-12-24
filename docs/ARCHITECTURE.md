@@ -343,9 +343,18 @@ derived catalog/seeds and legacy market anchors/content definitions.
   `GET /api/market-data/status` reports availability/provenance/age/staleness/
   applied version+hash/coverage/entry/fallback/supply-tier counts. There is no
   network fetch or runtime hot reload.
+- Optional games artifact (`docs/GAMES.md`): server bootstrap loads
+  `DATA_DIR/games.json` once when present (missing leaves games unavailable;
+  malformed, invalid, catalog-reference, event-tag or PriceBook-mismatched
+  present files fail bootstrap closed). Every drop and hero SKU must resolve
+  to a usable positive live-listing PriceBook median; the validated immutable
+  `Arc<GamesCatalog>` is reattached transiently after hydration and operator/
+  admin world resets (never persisted or fingerprinted), while persisted
+  `World.games` state stays readable when the artifact is absent.
 - Build/CI: `Dockerfile` builds `vault730-importer` in the build stage and runs
-  `validate` + `validate-content` over `data/` before the runtime image is
-  created; CI already runs both validators and deterministic `gen-content`.
+  `validate` + `validate-content` + `validate-games` over `data/` before the
+  runtime image is created; CI already runs the validators and deterministic
+  `gen-content`/games generation checks.
 - Cross-crate schema compatibility:
   `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
   pack through importer and runtime models and checks envelope/version

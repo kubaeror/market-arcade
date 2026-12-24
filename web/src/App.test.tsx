@@ -54,6 +54,12 @@ const bootstrap: BootstrapResponse = {
   },
   active_session: null,
   server_time_ms: 1_766_210_000_000,
+  games: {
+    available: false,
+    version: null,
+    case_count: 0,
+    season_count: 0,
+  },
 }
 
 const status: WorldStatusResponse = {

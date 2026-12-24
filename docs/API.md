@@ -1011,6 +1011,12 @@ Public config subset for the app shell and profile picker. No auth.
       "badge": "UP TO -50%", "theme": "sticker_boom", "accent": "#38bdf8",
       "discount_bps": 5120, "ends_at_ms": 604886400000, "countdown_ms": 43200000
     }
+  },
+  "games": {
+    "available": true,
+    "version": "1.0.0",
+    "case_count": 100,
+    "season_count": 4
   }
 }
 ```
@@ -1018,7 +1024,11 @@ Public config subset for the app shell and profile picker. No auth.
 `active_session` is either `null` or a `SessionInfo`. Exact catalog/content
 counts reflect the loaded data files. `campaign_summary` is the Batch P shell
 ticker summary (active/upcoming hero campaigns, active promo count, active
-boom kinds and the headline campaign).
+boom kinds and the headline campaign). `games` reports the optional
+`DATA_DIR/games.json` artifact loaded fail-closed at bootstrap: `available` is
+`false`, `version` is `null`, and counts are `0` when the file is absent;
+otherwise `version` is the artifact games version with loaded case and season
+counts.
 
 ### `GET /api/world/status`
 

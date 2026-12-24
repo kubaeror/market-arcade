@@ -117,6 +117,12 @@ export interface BootstrapResponse {
   active_session: SessionInfo | null
   server_time_ms: number
   campaign_summary?: CampaignSummary
+  games?: {
+    available: boolean
+    version: string | null
+    case_count: number
+    season_count: number
+  }
 }
 
 export interface IndexSummary {
