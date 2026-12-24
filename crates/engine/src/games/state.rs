@@ -238,6 +238,54 @@ impl GamesState {
         self.feed.truncate(GAME_FEED_LIMIT);
     }
 
+    /// Updates bounded battle stats for one participating bot firm.
+    ///
+    /// Season counters/timestamps reset when the stored season differs from
+    /// `world_time_ms`'s season. New entries are skipped when the fixed-size
+    /// map is already at its cap.
+    pub fn record_bot_battle(
+        &mut self,
+        bot_id: &str,
+        mode: BattleMode,
+        won: bool,
+        world_time_ms: i64,
+    ) {
+        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
+        if !self.bot_stats.contains_key(bot_id) && self.bot_stats.len() >= GAME_BOT_STATS_MAX {
+            return;
+        }
+        let stats = self
+            .bot_stats
+            .entry(bot_id.to_string())
+            .or_insert_with(|| BotGameStats {
+                bot_id: bot_id.to_string(),
+                season_number,
+                ..BotGameStats::default()
+            });
+        if stats.season_number != season_number {
+            stats.season_number = season_number;
+            stats.season_battles_played = 0;
+            stats.season_battle_wins = 0;
+            stats.season_underdog_wins = 0;
+            stats.season_last_battle_win_at_ms = 0;
+            stats.season_last_underdog_win_at_ms = 0;
+        }
+        stats.battles_played = stats.battles_played.saturating_add(1);
+        stats.season_battles_played = stats.season_battles_played.saturating_add(1);
+        if won {
+            stats.battle_wins = stats.battle_wins.saturating_add(1);
+            stats.last_battle_win_at_ms = world_time_ms;
+            stats.season_battle_wins = stats.season_battle_wins.saturating_add(1);
+            stats.season_last_battle_win_at_ms = world_time_ms;
+            if mode == BattleMode::Underdog {
+                stats.underdog_wins = stats.underdog_wins.saturating_add(1);
+                stats.last_underdog_win_at_ms = world_time_ms;
+                stats.season_underdog_wins = stats.season_underdog_wins.saturating_add(1);
+                stats.season_last_underdog_win_at_ms = world_time_ms;
+            }
+        }
+    }
+
     /// Removes profile game state and profile-authored feed entries.
     ///
     /// Bot stats are keyed separately and left for [`Self::prune_inactive_bot_stats`].
@@ -584,6 +632,41 @@ impl ProfileGamesState {
     }
 
     /// Updates lifetime stats, pulls, timestamps and season progression for
+    /// one Case Battle result.
+    ///
+    /// Applies season-on-write rollover. On a player loss only lifetime
+    /// played/spend counters update; season XP, win counters/timestamps and
+    /// largest-pull fields stay unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_battle(
+        &mut self,
+        mode: BattleMode,
+        won: bool,
+        entry_fee_cents: i64,
+        outcome_values: &[i64],
+        total_outcome_value_cents: i64,
+        world_time_ms: i64,
+    ) {
+        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
+        self.ensure_season(season_number);
+        self.stats.record_battle(
+            mode,
+            won,
+            entry_fee_cents,
+            outcome_values,
+            total_outcome_value_cents,
+            world_time_ms,
+        );
+        if won {
+            self.season.record_battle_win(mode, world_time_ms);
+            self.season.record_xp(10, world_time_ms);
+            for &value in outcome_values {
+                self.season.record_pull(value, world_time_ms);
+            }
+        }
+    }
+
+    /// Updates lifetime stats, pulls, timestamps and season progression for
     /// one Upgrader attempt.
     ///
     /// Applies season-on-write rollover. A loss updates only lifetime attempt
@@ -771,6 +854,51 @@ impl ProfileGameStats {
         if value_cents > self.largest_single_pull_value_cents {
             self.largest_single_pull_value_cents = value_cents;
             self.largest_single_pull_at_ms = world_time_ms;
+        }
+    }
+
+    /// Records one Case Battle result: mode-aware played/spend counters and,
+    /// on a player win, wins/prize value/pull/timestamps.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_battle(
+        &mut self,
+        mode: BattleMode,
+        won: bool,
+        entry_fee_cents: i64,
+        outcome_values: &[i64],
+        total_outcome_value_cents: i64,
+        world_time_ms: i64,
+    ) {
+        match mode {
+            BattleMode::Highest => {
+                self.battles_played_highest = self.battles_played_highest.saturating_add(1);
+            }
+            BattleMode::Underdog => {
+                self.battles_played_underdog = self.battles_played_underdog.saturating_add(1);
+            }
+        }
+        self.battle_entry_spend_cents = self
+            .battle_entry_spend_cents
+            .saturating_add(entry_fee_cents);
+        if won {
+            match mode {
+                BattleMode::Highest => {
+                    self.battles_won_highest = self.battles_won_highest.saturating_add(1);
+                }
+                BattleMode::Underdog => {
+                    self.battles_won_underdog = self.battles_won_underdog.saturating_add(1);
+                }
+            }
+            self.battle_prize_value_cents = self
+                .battle_prize_value_cents
+                .saturating_add(total_outcome_value_cents);
+            self.last_battle_win_at_ms = world_time_ms;
+            if mode == BattleMode::Underdog {
+                self.last_underdog_win_at_ms = world_time_ms;
+            }
+            for &value in outcome_values {
+                self.record_pull(value, world_time_ms);
+            }
         }
     }
 

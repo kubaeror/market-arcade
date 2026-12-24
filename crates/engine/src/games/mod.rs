@@ -13,7 +13,8 @@ pub(crate) mod validation;
 pub mod value;
 
 pub use battles::{
-    BattleBotView, BattleCaseInfo, BattleQuote, BattleRequest,
+    BattleBotView, BattleCaseInfo, BattleOutcomeWire, BattleQuote, BattleRequest, BattleResult,
+    BattleSeatResult, BattleTieBreakWire,
 };
 pub use cases::{OpenGameCasesRequest, OpenGameCasesResult, select_case_drop_entry};
 pub use catalog::{
