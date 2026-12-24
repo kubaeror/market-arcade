@@ -50,8 +50,13 @@ async fn screener_rows_match_market_consensus_and_intake_contracts() {
     assert_eq!(first.json["items"].as_array().map(Vec::len), Some(50));
     assert_eq!(first.json["screens"], json!([]));
 
-    let _consensus_count = get(&app, "/api/analyst/consensus?per_page=1").await;
+    let consensus_count = get(&app, "/api/analyst/consensus?per_page=1").await;
+    assert_eq!(
+        first.json["consensus_count"], consensus_count.json["total"],
+        "screener consensus_count must match the filtered analyst consensus endpoint"
+    );
     assert_eq!(first.json["consensus_count"], first.json["total"]);
+    assert_eq!(consensus_count.json["total"], 4089);
 
     for sku in ["sticker-34_stack", "skin-24736fc09703_fn_normal"] {
         let market = get(&app, &format!("/api/market/items?search={sku}&per_page=10")).await;

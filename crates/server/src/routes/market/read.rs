@@ -29,7 +29,7 @@ use super::read_list::{cheapest_asks_by_sku, summary_for};
 ///
 /// # Errors
 ///
-/// Returns `404 sku_not_found` for unknown SKUs.
+/// Returns `404 sku_not_found` for unknown or non-tradable SKUs.
 #[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,

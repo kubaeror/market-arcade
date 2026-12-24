@@ -67,7 +67,7 @@ and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:
   `premier_season_coin` (145), `tournament_finalist_trophy` (100),
   `old_pick_em_trophy` (33), `fantasy_trophy` (9) — 362 base items. Hidden from
   Vault retail and excluded from every acquisition/minting source
-  (Armory/quests/containers/events/bot seeds/games) and all trading venues.
+  (Armory/quests/containers/events/bot seeds) and all trading venues.
 
 Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,
 charms, agents, music kits, patches and graffiti remain tradable. Server read

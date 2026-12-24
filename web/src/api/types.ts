@@ -1588,7 +1588,6 @@ export interface InventoryItem {
   container_ev_per_open_cents?: number | null
   promo_purchase?: boolean
   tradable?: boolean
-  sellable_to_vault?: boolean
 }
 
 export interface InventoryLockerSummary {

@@ -15,6 +15,7 @@ use engine::lots::CreateBundleRequest;
 use engine::quiet::{QuietDealRequest, QuietIndication, QuietIndicationSide};
 use engine::vault::{HOUSE_RETAIL_ACTOR, Promo};
 use engine::venues::{PROFILE_PREFIX, StackLine, trade_desk_actor};
+use engine::wanted::WantedStatus;
 use serde_json::{Value, json};
 use server::state::AppState;
 
@@ -179,6 +180,20 @@ async fn market_reads_facets_lookup_screener_and_cache_exclude_non_tradables() {
     let screener_key = get(&app, "/api/screener?search=key-1385", None).await;
     assert_eq!(screener_key.status, StatusCode::OK);
     assert_eq!(screener_key.json["total"], 0);
+
+    // Analyst consensus uses the same tradable-only read model.
+    let consensus = get(&app, "/api/analyst/consensus?per_page=100", None).await;
+    assert_eq!(consensus.status, StatusCode::OK);
+    assert_eq!(consensus.json["total"], tradable_count);
+    assert!(keys_not_present(
+        consensus.json["items"].as_array().expect("consensus items")
+    ));
+    let consensus_key = get(&app, &format!("/api/analyst/consensus?sku={KEY}"), None).await;
+    assert_eq!(consensus_key.status, StatusCode::NOT_FOUND);
+    assert_eq!(consensus_key.json["error"]["code"], "sku_not_found");
+    let consensus_keys_category = get(&app, "/api/analyst/consensus?category=keys", None).await;
+    assert_eq!(consensus_keys_category.status, StatusCode::OK);
+    assert_eq!(consensus_keys_category.json["total"], 0);
 
     // Conditional caching stays consistent on filtered market reads.
     let list_uri = "/api/market/items?category=stickers";
@@ -371,7 +386,7 @@ async fn vault_keys_are_visible_at_normal_price_without_promos_or_buyback_and_fl
     assert_eq!(buyback_exec.status, StatusCode::CONFLICT);
     assert_eq!(buyback_exec.json["error"]["code"], "item_not_tradable");
 
-    // Inventory DTO exposes tradable/sellable_to_vault flags and keeps keys.
+    // Inventory DTO exposes tradable flag and keeps legacy keys owned.
     let inventory = get(&app, "/api/inventory?per_page=100", Some(&cookie)).await;
     assert_eq!(inventory.status, StatusCode::OK);
     let rows = inventory.json["items"].as_array().expect("inventory items");
@@ -380,13 +395,13 @@ async fn vault_keys_are_visible_at_normal_price_without_promos_or_buyback_and_fl
         .find(|row| row["sku"] == KEY)
         .expect("key entry present in inventory");
     assert_eq!(key_entry["tradable"], false);
-    assert_eq!(key_entry["sellable_to_vault"], false);
+    assert!(key_entry.get("sellable_to_vault").is_none());
     let sticker_entry = rows
         .iter()
         .find(|row| row["sku"] == STICKER)
         .expect("sticker entry");
     assert_eq!(sticker_entry["tradable"], true);
-    assert_eq!(sticker_entry["sellable_to_vault"], true);
+    assert!(sticker_entry.get("sellable_to_vault").is_none());
 
     // Vault ETag conditional behavior unchanged.
     let keys_list = get(&app, "/api/vault/items?category=keys&per_page=50", None).await;
@@ -394,6 +409,64 @@ async fn vault_keys_are_visible_at_normal_price_without_promos_or_buyback_and_fl
     let etag = etag_of(&keys_list);
     let cached = get_conditional(&app, "/api/vault/items?category=keys&per_page=50", &etag).await;
     assert_eq!(cached.status, StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn market_order_ladder_and_auto_buy_reject_non_tradables_with_item_not_tradable() {
+    let (app, state) = test_app(74).await;
+    let alice = create_profile(&app, "Alice", "casual").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    {
+        let mut world = state.world.lock().await;
+        let profile = world.profile_mut(&alice).expect("alice");
+        profile.balances.market_cents = 50_000_000;
+        profile.balances.vault_cents = 50_000_000;
+    }
+    let order_body = json!({
+        "kind": "limit",
+        "side": "buy",
+        "sku": KEY,
+        "price_cents": 100,
+        "qty": 1
+    });
+    for uri in ["/api/market/orders/preview", "/api/market/orders"] {
+        let response = post(&app, uri, Some(&cookie), order_body.clone()).await;
+        assert_eq!(response.status, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(response.json["error"]["code"], "item_not_tradable", "{uri}");
+        assert_eq!(response.json["error"]["sku"], KEY, "{uri}");
+    }
+    let ladder_body = json!({
+        "side": "buy",
+        "sku": KEY,
+        "total_qty": 2,
+        "start_price_cents": 100,
+        "end_price_cents": 200,
+        "steps": 2,
+        "distribution": "equal"
+    });
+    for uri in ["/api/market/ladders/preview", "/api/market/ladders"] {
+        let response = post(&app, uri, Some(&cookie), ladder_body.clone()).await;
+        assert_eq!(response.status, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(response.json["error"]["code"], "item_not_tradable", "{uri}");
+        assert_eq!(response.json["error"]["sku"], KEY, "{uri}");
+    }
+    let rule = post(
+        &app,
+        "/api/me/auto-buy-rules",
+        Some(&cookie),
+        json!({
+            "label": "Key rule",
+            "sku": KEY,
+            "max_unit_price_cents": 100,
+            "budget_cents": 1_000,
+            "max_qty_per_fill": 1,
+            "total_qty": 1
+        }),
+    )
+    .await;
+    assert_eq!(rule.status, StatusCode::CONFLICT);
+    assert_eq!(rule.json["error"]["code"], "item_not_tradable");
+    assert_eq!(rule.json["error"]["sku"], KEY);
 }
 
 #[tokio::test]
@@ -716,6 +789,26 @@ async fn trading_venue_reads_hide_non_tradables_and_reject_direct_reads() {
     let hidden_matches = get(&app, &format!("/api/wanted/{ad_id}/matches"), Some(&cookie)).await;
     assert_eq!(hidden_matches.status, StatusCode::NOT_FOUND);
     assert_eq!(hidden_matches.json["error"]["code"], "wanted_ad_not_found");
+    // Terminal wanted history stays visible after the legacy ad closes.
+    {
+        let mut world = state.world.lock().await;
+        world.wanted.ads.get_mut(&ad_id).expect("ad").status = WantedStatus::Cancelled;
+    }
+    let terminal_ad = get(&app, &format!("/api/wanted/{ad_id}"), None).await;
+    assert_eq!(terminal_ad.status, StatusCode::OK);
+    assert_eq!(terminal_ad.json["ad"]["id"], ad_id);
+    assert_eq!(terminal_ad.json["ad"]["status"], "cancelled");
+    let cancelled_board = get(&app, "/api/wanted?status=cancelled", None).await;
+    assert_eq!(cancelled_board.status, StatusCode::OK);
+    assert!(
+        cancelled_board.json["items"]
+            .as_array()
+            .expect("wanted")
+            .iter()
+            .any(|ad| ad["id"] == ad_id)
+    );
+    let terminal_matches = get(&app, &format!("/api/wanted/{ad_id}/matches"), Some(&cookie)).await;
+    assert_eq!(terminal_matches.status, StatusCode::OK);
 
     // OTC quote on a key is rejected.
     unlock(&state, &alice, ContactId::MaraVoss, 3).await;

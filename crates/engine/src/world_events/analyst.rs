@@ -127,6 +127,9 @@ impl World {
         day: u64,
         updated_at_ms: i64,
     ) -> Option<ConsensusSnapshot> {
+        if !self.is_sku_tradable(sku) {
+            return None;
+        }
         let meta = self.catalog.sku(sku)?;
         let state = self.market.skus.get(sku);
         let reference = state.map_or_else(
@@ -395,17 +398,27 @@ impl World {
         self.compute_analyst_consensus(sku, day, now_ms)
     }
 
-    /// Consensus for every catalog SKU at `now_ms` (bounded stored state or
-    /// pure computation for the requested day).
+    /// Consensus for every tradable catalog SKU at `now_ms` (bounded stored
+    /// state or pure computation for the requested day); non-tradable keys and
+    /// collectible medal/trophy kinds are excluded consistently with the
+    /// Market/Vault/Screener read models.
     #[must_use]
     pub fn analyst_consensus_list(&self, now_ms: i64) -> Vec<ConsensusSnapshot> {
         let day = day_index(now_ms);
         if self.leagues.analyst.consensus_day == day {
-            return self.leagues.analyst.consensus.values().cloned().collect();
+            return self
+                .leagues
+                .analyst
+                .consensus
+                .values()
+                .filter(|snapshot| self.is_sku_tradable(&snapshot.sku))
+                .cloned()
+                .collect();
         }
         self.catalog
             .skus
             .keys()
+            .filter(|sku| self.is_sku_tradable(sku))
             .filter_map(|sku| self.compute_analyst_consensus(sku, day, now_ms))
             .collect()
     }

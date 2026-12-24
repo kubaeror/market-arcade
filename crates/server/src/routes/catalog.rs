@@ -70,9 +70,10 @@ pub(crate) fn parse_sku_list(raw: &str) -> Result<Vec<String>, ApiError> {
 }
 
 /// `GET /api/catalog/lookup?skus=a,b,c` — public bounded batch lookup
-/// returning market summary cards for known SKUs (max 100 unique SKUs).
+/// returning market summary cards for known tradable SKUs (max 100 unique
+/// SKUs); unknown and non-tradable SKUs are reported in `missing`.
 /// Optional session cookie applies own-quote-excluded FVM like the market
-/// summary routes; unknown SKUs are reported in `missing`.
+/// summary routes.
 ///
 /// # Errors
 ///

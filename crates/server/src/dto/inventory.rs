@@ -131,9 +131,6 @@ pub struct InventoryEntryDto {
     /// five hidden collectible medal/trophy kinds; legacy owned items are
     /// still returned in inventory).
     pub tradable: bool,
-    /// Whether this entry can be sold to VAULT730 buyback (false for
-    /// non-tradables such as keys).
-    pub sellable_to_vault: bool,
 }
 
 /// One grouped bucket of inventory entries.

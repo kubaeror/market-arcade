@@ -550,11 +550,7 @@ fn build_snapshot(
     let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer);
     let newest_listed = crate::routes::market::read_list::newest_listed_by_sku(world);
-    let consensus: Vec<_> = world
-        .analyst_consensus_list(world.world_time_ms)
-        .into_iter()
-        .filter(|snapshot| world.is_sku_tradable(&snapshot.sku))
-        .collect();
+    let consensus = world.analyst_consensus_list(world.world_time_ms);
     let consensus_count = consensus.len();
     let consensus_by_sku: BTreeMap<&str, _> = consensus
         .iter()

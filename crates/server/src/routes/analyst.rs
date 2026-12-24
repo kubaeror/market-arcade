@@ -41,7 +41,7 @@ async fn consensus(
     .unwrap_or(100);
     let world = state.world.lock().await;
     if let Some(sku) = &sku
-        && state.catalog.sku(sku).is_none()
+        && (state.catalog.sku(sku).is_none() || !world.is_sku_tradable(sku))
     {
         return Err(sku_not_found(sku));
     }

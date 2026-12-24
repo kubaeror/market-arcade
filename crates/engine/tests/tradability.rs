@@ -15,7 +15,7 @@ use engine::exchange::{
     TradeSelectBudgetRequest, partner_inventory, partner_line_value_cents, resolve_partner,
     select_trade_within_budget,
 };
-use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
+use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotBidStatus, LotStatus};
 use engine::market::requests::{LadderRequest, OrderRequest};
 use engine::quiet::{QuietDealEscrow, QuietDealStatus};
 use engine::quiet::{
@@ -2192,6 +2192,13 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
         .expect("ad")
         .criteria
         .sku = Some(KEY.into());
+    assert!(
+        matches!(
+            world.wanted_ad(Some(&alice), &wanted.id),
+            Err(WorldError::WantedAdNotFound)
+        ),
+        "open legacy non-tradable Wanted ad is hidden"
+    );
 
     // Live bundle lot escrowing one unit whose recorded SKU becomes a key.
     let bundle = world
@@ -2242,6 +2249,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
     assert_eq!(stats.cancelled_quiet_deals, 1);
     assert_eq!(stats.cancelled_wanted_ads, 1);
     assert_eq!(stats.cancelled_lots, 1);
+    assert_eq!(stats.failed_market_cancels, 0);
 
     // Escrow refunds and item returns.
     let profile = world.profile(&alice).expect("profile");
@@ -2312,11 +2320,11 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
     assert_eq!(world.wanted.ads[&wanted.id].escrow_remaining_cents, 0);
     assert_eq!(world.lots.lots[&bundle.id].status, LotStatus::Cancelled);
 
-    // Read models hide the now-targeted Wanted ad and profile items remain.
-    assert!(matches!(
-        world.wanted_ad(Some(&alice), &wanted.id),
-        Err(WorldError::WantedAdNotFound)
-    ));
+    // Open legacy Wanted ads hide; terminal cancelled history stays visible.
+    let visible_wanted = world
+        .wanted_ad(Some(&alice), &wanted.id)
+        .expect("terminal Wanted history visible");
+    assert_eq!(visible_wanted.ad.status, WantedStatus::Cancelled);
     assert!(world.profile(&alice).is_some());
     assert!(
         world
@@ -2338,6 +2346,238 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
     world
         .validate_against_catalog(&catalog)
         .expect("cleaned world validates");
+}
+
+#[test]
+fn cleanup_noop_preserves_empty_campaign_and_auto_buy_cursor() {
+    let (mut world, _alice) = setup("Clean");
+    world.auto_buy.last_tick_index = Some(77);
+    world.vault.promo_campaigns.push(PromoCampaign {
+        id: "camp_empty_existing".into(),
+        featured_skus: Vec::new(),
+        ..PromoCampaign::default()
+    });
+    let before = world.to_snapshot_value().expect("snapshot before");
+    let stats = world.sanitize_non_tradable_state();
+    assert_eq!(stats, engine::world::NonTradableCleanup::default());
+    assert_eq!(
+        world.to_snapshot_value().expect("snapshot after"),
+        before,
+        "clean world with pre-existing empty campaign/cursor is byte-identical"
+    );
+    assert_eq!(world.auto_buy.last_tick_index, Some(77));
+    assert!(
+        world
+            .vault
+            .promo_campaigns
+            .iter()
+            .any(|campaign| campaign.id == "camp_empty_existing")
+    );
+}
+
+#[test]
+fn cleanup_returns_unique_order_escrow_quiet_stack_and_auction_bid() {
+    let (mut world, alice) = setup("Alice");
+    let bob = world
+        .create_profile("Bob", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    fund_profile(&mut world, &alice, 50_000_000, 50_000_000);
+    fund_profile(&mut world, &bob, 50_000_000, 50_000_000);
+    unlock(&mut world, &alice, ContactId::CipherNowak, 1);
+    unlock(&mut world, &alice, ContactId::IrisChen, 3);
+    world
+        .mint_stack(&alice, STICKER, 5, 500, "test", None, None)
+        .expect("sticker stack");
+    let unique_id = world
+        .mint_instance(
+            &alice, UNIQUE, 100_000, None, None, 1_000, "test", None, None,
+        )
+        .expect("unique instance");
+
+    // Unique-instance sell order escrow moved onto a non-tradable order SKU.
+    let sell = world
+        .place_order(
+            &alice,
+            &OrderRequest {
+                kind: "limit".into(),
+                side: "sell".into(),
+                sku: UNIQUE.into(),
+                price_cents: Some(10_000_000),
+                qty: 1,
+                instance_ids: Some(vec![unique_id.clone()]),
+                ..OrderRequest::default()
+            },
+            T0,
+        )
+        .expect("unique sell order");
+    let sell_id = sell.order.id.clone();
+    assert_eq!(
+        world.inventory.instances[&unique_id]
+            .escrow_order_id
+            .as_deref(),
+        Some(sell_id.as_str())
+    );
+    world.market.orders.get_mut(&sell_id).expect("order").sku = KEY.into();
+
+    // Profile-initiated Quiet deal escrowing a stack, with give side moved to
+    // a non-tradable SKU so cleanup must release the real escrow.
+    let _ = world.quiet_indications(&alice).expect("quiet books");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("quiet counterparty")
+        .clone();
+    let give_fvm = world.venue_unit_fvm_cents(STICKER, None).max(1);
+    let quiet_deal = world
+        .create_quiet_deal(
+            &alice,
+            &QuietDealRequest {
+                counterparty_id: Some(cp.id.clone()),
+                give_stacks: vec![StackLine {
+                    sku: STICKER.into(),
+                    qty: 1,
+                }],
+                give_pct_bps: Some(10_000),
+                counterparty_topup_cents: give_fvm,
+                ..QuietDealRequest::default()
+            },
+            T0,
+        )
+        .expect("quiet deal");
+    assert!(quiet_deal.status.is_open(), "{:?}", quiet_deal.status);
+    assert!(
+        quiet_deal
+            .escrow
+            .as_ref()
+            .is_some_and(|escrow| !escrow.stack_lots.is_empty()),
+        "quiet stack escrow expected"
+    );
+    world
+        .quiet
+        .deals
+        .get_mut(&quiet_deal.id)
+        .expect("deal")
+        .give_stacks[0]
+        .sku = KEY.into();
+
+    // Live auction with a standing highest bid that must be refunded.
+    let duration_ms = world
+        .rules
+        .lot_house
+        .auction_durations_ms
+        .first()
+        .copied()
+        .and_then(|value| i64::try_from(value).ok())
+        .unwrap_or(21_600_000);
+    let auction = world
+        .create_auction_lot(
+            &alice,
+            &CreateAuctionRequest {
+                title: "Legacy key auction".into(),
+                stacks: vec![StackLine {
+                    sku: STICKER.into(),
+                    qty: 1,
+                }],
+                start_price_cents: 100,
+                duration_ms,
+                ..CreateAuctionRequest::default()
+            },
+            T0,
+        )
+        .expect("auction");
+    let bob_vault_before = world.profile(&bob).expect("bob").balances.vault_cents;
+    let bid = world
+        .place_lot_bid(&bob, &auction.id, 100, T0)
+        .expect("bid");
+    assert_eq!(bid.highest_bid_cents, Some(100));
+    assert!(
+        world.profile(&bob).expect("bob").escrow.vault_cents > 0,
+        "bid escrow expected"
+    );
+    world
+        .lots
+        .lots
+        .get_mut(&auction.id)
+        .expect("auction lot")
+        .items[0]
+        .sku = KEY.into();
+
+    let stats = world.sanitize_non_tradable_state();
+    assert_eq!(stats.cancelled_orders, 1);
+    assert_eq!(stats.cancelled_quiet_deals, 1);
+    assert_eq!(stats.cancelled_lots, 1);
+    assert_eq!(stats.failed_market_cancels, 0);
+
+    // Unique instance escrow released and still owned.
+    assert_eq!(
+        world.market.orders[&sell_id].status,
+        engine::market::OrderStatus::Cancelled
+    );
+    let instance = &world.inventory.instances[&unique_id];
+    assert_eq!(instance.owner_id, alice);
+    assert!(instance.escrow_order_id.is_none());
+
+    // Quiet escrow returned stack lots; terminal deal history remains.
+    let deal = &world.quiet.deals[&quiet_deal.id];
+    assert_eq!(deal.status, QuietDealStatus::Cancelled);
+    assert!(deal.escrow.is_none());
+
+    // Auction bid refunded and items returned to owner.
+    let lot = &world.lots.lots[&auction.id];
+    assert_eq!(lot.status, LotStatus::Cancelled);
+    assert_eq!(lot.highest_bid_cents, None);
+    assert_eq!(
+        lot.bids.first().map(|bid| bid.status),
+        Some(LotBidStatus::Refunded)
+    );
+    let bob_after = world.profile(&bob).expect("bob");
+    assert_eq!(bob_after.balances.vault_cents, bob_vault_before);
+    assert_eq!(bob_after.escrow.vault_cents, 0);
+    let alice_sticker_units: u64 = world
+        .owned_stacks(&alice)
+        .into_iter()
+        .filter(|stack| stack.sku == STICKER)
+        .map(|stack| stack.qty)
+        .sum();
+    let alice_key_units: u64 = world
+        .owned_stacks(&alice)
+        .into_iter()
+        .filter(|stack| stack.sku == KEY)
+        .map(|stack| stack.qty)
+        .sum();
+    assert_eq!(alice_sticker_units, 4, "quiet escrow returned one sticker");
+    assert_eq!(alice_key_units, 1, "auction returned recorded key item");
+}
+
+#[test]
+fn inventory_flags_mark_hidden_collectible_non_tradable() {
+    let mut world = hidden_collectible_world();
+    let alice = world
+        .create_profile("Alice", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    world
+        .mint_stack(&alice, HIDDEN_SKU, 2, 100, "test", None, None)
+        .expect("hidden stack");
+    world
+        .mint_stack(&alice, STICKER, 1, 10, "test", None, None)
+        .expect("sticker stack");
+    let snapshot = world.inventory_snapshot(&alice);
+    let hidden = snapshot
+        .stacks
+        .iter()
+        .find(|stack| stack.sku == HIDDEN_SKU)
+        .expect("hidden stack view");
+    assert!(!hidden.tradable);
+    let sticker = snapshot
+        .stacks
+        .iter()
+        .find(|stack| stack.sku == STICKER)
+        .expect("sticker view");
+    assert!(sticker.tradable);
 }
 
 #[test]

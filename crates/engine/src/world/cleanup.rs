@@ -46,6 +46,10 @@ pub struct NonTradableCleanup {
     pub cancelled_wanted_ads: usize,
     /// Cancelled live Lot House lots containing non-tradables.
     pub cancelled_lots: usize,
+    /// Failed Market cancel attempts during cleanup (normally 0). Recorded
+    /// instead of silently swallowing cancel errors; a post-cleanup
+    /// validation/test can assert this stays zero for valid legacy state.
+    pub failed_market_cancels: usize,
 }
 
 impl NonTradableCleanup {
@@ -70,7 +74,7 @@ impl NonTradableCleanup {
 impl crate::world::World {
     /// Whether an inventory instance exists and its SKU is tradable.
     #[must_use]
-    pub fn instance_is_tradable(&self, instance_id: &str) -> bool {
+    pub(crate) fn instance_is_tradable(&self, instance_id: &str) -> bool {
         self.inventory
             .instances
             .get(instance_id)
@@ -84,7 +88,7 @@ impl crate::world::World {
 
     /// Whether an Exchange offer references any non-tradable item.
     #[must_use]
-    pub fn exchange_offer_has_non_tradable(&self, offer: &ExchangeOffer) -> bool {
+    pub(crate) fn exchange_offer_has_non_tradable(&self, offer: &ExchangeOffer) -> bool {
         self.side_has_non_tradable(&offer.profile_gives_instances, &offer.profile_gives_stacks)
             || self.side_has_non_tradable(
                 &offer.profile_receives_instances,
@@ -95,7 +99,7 @@ impl crate::world::World {
     /// Whether a Quiet deal references non-tradable items or a linked
     /// non-tradable indication.
     #[must_use]
-    pub fn quiet_deal_has_non_tradable(&self, deal: &QuietDeal) -> bool {
+    pub(crate) fn quiet_deal_has_non_tradable(&self, deal: &QuietDeal) -> bool {
         if self.side_has_non_tradable(&deal.give_instances, &deal.give_stacks)
             || self.side_has_non_tradable(&deal.receive_instances, &deal.receive_stacks)
         {
@@ -109,7 +113,7 @@ impl crate::world::World {
 
     /// Whether a Lot House lot contains any non-tradable item.
     #[must_use]
-    pub fn lot_has_non_tradable(&self, lot: &Lot) -> bool {
+    pub(crate) fn lot_has_non_tradable(&self, lot: &Lot) -> bool {
         lot.items.iter().any(|item| {
             !self.is_sku_tradable(&item.sku)
                 || item.instance_id.as_deref().is_some_and(|id| {
@@ -123,7 +127,7 @@ impl crate::world::World {
 
     /// Whether Wanted criteria target a non-tradable SKU/base.
     #[must_use]
-    pub fn wanted_criteria_targets_non_tradable(&self, criteria: &WantedCriteria) -> bool {
+    pub(crate) fn wanted_criteria_targets_non_tradable(&self, criteria: &WantedCriteria) -> bool {
         criteria
             .sku
             .as_deref()
@@ -136,7 +140,7 @@ impl crate::world::World {
 
     /// Whether a Wanted ad targets a non-tradable SKU/base.
     #[must_use]
-    pub fn wanted_ad_targets_non_tradable(&self, ad: &WantedAd) -> bool {
+    pub(crate) fn wanted_ad_targets_non_tradable(&self, ad: &WantedAd) -> bool {
         self.wanted_criteria_targets_non_tradable(&ad.criteria)
     }
 
@@ -168,11 +172,13 @@ impl crate::world::World {
             .map(|group| (group.owner_id.clone(), group.id.clone()))
             .collect();
         for (owner_id, iceberg_id) in icebergs {
-            if self
-                .cancel_iceberg_group(&owner_id, &iceberg_id, None, now)
-                .is_ok()
-            {
-                stats.cancelled_icebergs = stats.cancelled_icebergs.saturating_add(1);
+            match self.cancel_iceberg_group(&owner_id, &iceberg_id, None, now) {
+                Ok(_) => {
+                    stats.cancelled_icebergs = stats.cancelled_icebergs.saturating_add(1);
+                }
+                Err(_) => {
+                    stats.failed_market_cancels = stats.failed_market_cancels.saturating_add(1);
+                }
             }
         }
         let ladders: Vec<(String, String)> = self
@@ -183,8 +189,13 @@ impl crate::world::World {
             .map(|ladder| (ladder.owner_id.clone(), ladder.id.clone()))
             .collect();
         for (owner_id, ladder_id) in ladders {
-            if self.cancel_ladder(&owner_id, &ladder_id, now).is_ok() {
-                stats.cancelled_ladders = stats.cancelled_ladders.saturating_add(1);
+            match self.cancel_ladder(&owner_id, &ladder_id, now) {
+                Ok(_) => {
+                    stats.cancelled_ladders = stats.cancelled_ladders.saturating_add(1);
+                }
+                Err(_) => {
+                    stats.failed_market_cancels = stats.failed_market_cancels.saturating_add(1);
+                }
             }
         }
         let orders: Vec<(String, String)> = self
@@ -195,8 +206,13 @@ impl crate::world::World {
             .map(|order| (order.owner_id.clone(), order.id.clone()))
             .collect();
         for (owner_id, order_id) in orders {
-            if self.cancel_order(&owner_id, &order_id, now).is_ok() {
-                stats.cancelled_orders = stats.cancelled_orders.saturating_add(1);
+            match self.cancel_order(&owner_id, &order_id, now) {
+                Ok(_) => {
+                    stats.cancelled_orders = stats.cancelled_orders.saturating_add(1);
+                }
+                Err(_) => {
+                    stats.failed_market_cancels = stats.failed_market_cancels.saturating_add(1);
+                }
             }
         }
 
@@ -235,7 +251,7 @@ impl crate::world::World {
                 self.auto_buy.profiles.remove(&profile_id);
             }
         }
-        if self.auto_buy.profiles.is_empty() {
+        if stats.removed_auto_buy_rules > 0 && self.auto_buy.profiles.is_empty() {
             self.auto_buy.last_tick_index = None;
         }
 
@@ -258,7 +274,7 @@ impl crate::world::World {
             stats.pruned_campaign_skus = stats
                 .pruned_campaign_skus
                 .saturating_add(before.saturating_sub(campaign.featured_skus.len()));
-            if campaign.featured_skus.is_empty() {
+            if before > 0 && campaign.featured_skus.is_empty() {
                 campaigns_to_drop.push(campaign.id.clone());
             }
         }

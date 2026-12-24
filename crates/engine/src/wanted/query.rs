@@ -16,7 +16,7 @@ impl crate::world::World {
             .ads
             .get(ad_id)
             .ok_or(WorldError::WantedAdNotFound)?;
-        if self.wanted_ad_targets_non_tradable(ad) {
+        if ad.status == WantedStatus::Open && self.wanted_ad_targets_non_tradable(ad) {
             return Err(WorldError::WantedAdNotFound);
         }
         let match_units = viewer.map_or(0, |profile_id| {
@@ -57,7 +57,9 @@ impl crate::world::World {
         }
         let mut views = Vec::new();
         for ad in self.wanted.ads.values() {
-            if self.wanted_ad_targets_non_tradable(ad) {
+            // Hide only open legacy ads that target non-tradables; terminal
+            // fills/cancelled/expired history stays visible.
+            if ad.status == WantedStatus::Open && self.wanted_ad_targets_non_tradable(ad) {
                 continue;
             }
             if let Some(status) = &filter.status

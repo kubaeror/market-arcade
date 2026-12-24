@@ -566,6 +566,42 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     assert_eq!(screener.json["total"], 37_945);
     assert_eq!(screener.json["market_count"], 37_945);
     assert_eq!(screener.json["consensus_count"], 37_945);
+
+    // Hidden collectible kinds are excluded from Market/Vault/analyst reads
+    // and direct detail routes return 404 (keys remain Vault-visible).
+    let hidden_sku = {
+        let catalog = &state.catalog;
+        catalog
+            .skus
+            .iter()
+            .find(|sku| {
+                catalog
+                    .base_item(&sku.base_id)
+                    .is_some_and(|base| base.kind.as_deref() == Some("service_medal"))
+            })
+            .expect("hidden service_medal SKU")
+            .id
+            .clone()
+    };
+    for uri in [
+        format!("/api/vault/items/{hidden_sku}"),
+        format!("/api/market/items/{hidden_sku}"),
+        format!("/api/analyst/consensus?sku={hidden_sku}"),
+    ] {
+        let hidden = send_json(&app, Method::GET, &uri, &[], None).await;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(hidden.json["error"]["code"], "sku_not_found", "{uri}");
+    }
+    for uri in [
+        format!("/api/vault/items?search={hidden_sku}&per_page=10"),
+        format!("/api/market/items?search={hidden_sku}&per_page=10"),
+        format!("/api/vault/intake?skus={hidden_sku}"),
+        format!("/api/screener?search={hidden_sku}"),
+    ] {
+        let hidden = send_json(&app, Method::GET, &uri, &[], None).await;
+        assert_eq!(hidden.status, StatusCode::OK, "{uri}");
+        assert_eq!(hidden.json["total"], 0, "{uri}");
+    }
     assert_eq!(screener.json["page"], 1);
     assert_eq!(screener.json["per_page"], 50);
     assert_eq!(screener.json["total_pages"], 759);
