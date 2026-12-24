@@ -60,6 +60,8 @@ describe('AutoBuyRuleForm', () => {
       </QueryClientProvider>,
     )
     expect(screen.getByText('Required sticker')).toBeInTheDocument()
+    expect(screen.getByText('Required sticker').closest('label')).toBeNull()
+    expect(screen.getByLabelText('Required sticker').tagName).toBe('INPUT')
     expect(screen.queryByPlaceholderText('e.g. sticker-34_stack')).not.toBeInTheDocument()
     await user.type(screen.getByLabelText('Search SKU to target'), 'redline')
     await waitFor(() => expect(screen.getByText('ask $59.20')).toBeInTheDocument())

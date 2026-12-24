@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatPredictionParam } from './predictions'
+import { formatPredictionParam, predictionPositionStatusLabel } from './predictions'
 
 describe('prediction resolver param formatting', () => {
   it('formats sample values from known resolver param fields', () => {
@@ -18,5 +18,17 @@ describe('prediction resolver param formatting', () => {
     expect(formatPredictionParam('target_state', null)).toBeNull()
     expect(formatPredictionParam('nested', { a: 1 })).toBeNull()
     expect(formatPredictionParam('list', [1, 2])).toBeNull()
+  })
+})
+
+describe('prediction position status labels', () => {
+  it('maps position status enums and past-close open positions to friendly labels', () => {
+    expect(predictionPositionStatusLabel('open', 2_000, 1_000)).toBe('Open')
+    expect(predictionPositionStatusLabel('open', 1_000, 1_000)).toBe('Closed')
+    expect(predictionPositionStatusLabel('closed', 2_000, 1_000)).toBe(
+      'Closed · awaiting resolution',
+    )
+    expect(predictionPositionStatusLabel('resolved', 2_000, 3_000)).toBe('Resolved')
+    expect(predictionPositionStatusLabel('void', 2_000, 3_000)).toBe('Void · configured payout')
   })
 })

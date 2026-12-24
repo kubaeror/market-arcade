@@ -66,6 +66,18 @@ export function predictionStatusLabel(
   }
 }
 
+/** Status label for a prediction position row (past-close open maps to Closed). */
+export function predictionPositionStatusLabel(
+  status: string,
+  closeAtMs: number,
+  worldNowMs: number,
+): string {
+  if (status === 'open' && closeAtMs <= worldNowMs) {
+    return 'Closed'
+  }
+  return predictionStatusLabel(status)
+}
+
 export function predictionStatusTone(
   status: PredictionStatus | string,
 ): 'lavender-dim' | 'warn' | 'profit' | 'neutral' {

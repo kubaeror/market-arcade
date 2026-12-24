@@ -9,7 +9,7 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLotDetail } from '../../hooks/venueQueries'
-import { lotTitle } from '../../lib/actorLabels'
+import { lotTitle, shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { centsToInput, formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
@@ -125,7 +125,10 @@ export function LotDetailModal({
       invalidateVenues(queryClient)
       setConfirm(null)
       setActionError(null)
-      toast.info(`${updated.id} cancelled — escrowed items returned to your inventory.`, 'Lot cancelled')
+      toast.info(
+        `Lot ${shortRef(updated.id)} cancelled — escrowed items returned to your inventory.`,
+        'Lot cancelled',
+      )
       onClose()
     },
     onError: (error) => {
@@ -155,7 +158,7 @@ export function LotDetailModal({
           }
         }}
         title={lot ? lotTitle(lot) : 'Lot details'}
-        description={lot ? `${lot.id} · ${lotKindLabel(lot.kind)}` : undefined}
+        description={lot ? `Lot ${shortRef(lot.id)} · ${lotKindLabel(lot.kind)}` : undefined}
         size="xl"
         footer={
           lot ? (

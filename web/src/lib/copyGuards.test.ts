@@ -83,4 +83,23 @@ describe('copy/formatting guards', () => {
     expect(source('pages/office/OfficePublicPage.tsx')).toContain('difficultyLabel')
     expect(source('components/market/OrderBookPanel.tsx')).toContain('orderStatusLabel')
   })
+
+  it('does not render raw API error-code prefixes in production copy', () => {
+    const offenders: string[] = []
+    for (const [file, text] of productionEntries) {
+      text.split('\n').forEach((line: string, index: number) => {
+        if (/\$\{[^}]*\.code\}: /.test(line)) {
+          offenders.push(`${file}:${index + 1}: ${line.trim()}`)
+        }
+      })
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('keeps residual contact/lot IDs as compact secondary references', () => {
+    expect(source('components/network/ContactInboxTab.tsx')).toContain('shortRef(offer.id)')
+    expect(source('components/network/ContactInboxTab.tsx')).not.toMatch(/>\s*\{offer\.id\}/)
+    expect(source('components/lots/LotDetailModal.tsx')).toContain('shortRef(updated.id)')
+    expect(source('components/lots/LotDetailModal.tsx')).toContain('shortRef(lot.id)')
+  })
 })

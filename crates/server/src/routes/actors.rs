@@ -6,9 +6,11 @@
 
 use std::collections::BTreeMap;
 
-use axum::Json;
 use axum::Router;
+use axum::body::Body;
 use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use engine::credit::HOUSE_LIQUIDATION_ACTOR;
 use engine::vault::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR};
@@ -16,6 +18,7 @@ use engine::venues::{TRADE_DESK_PARTNER_ID, contact_actor};
 use engine::world::World;
 use serde::Serialize;
 
+use crate::http_cache::{CacheMeta, body_etag, not_modified, with_cache_headers};
 use crate::state::AppState;
 
 const LEGACY_VENUE_BOTS: [(&str, &str); 4] = [
@@ -123,20 +126,39 @@ fn public_actor_directory(world: &World) -> Vec<ActorDirectoryEntry> {
         let actor_id = world.market_maker.actor_id.clone();
         insert_actor(&mut actors, &actor_id, "Backed Market Maker", "venue");
     }
+    // Legacy Exchange desk bots are addressable partner actors even before
+    // the simulation bot ecosystem initializes named firm entries.
     for (actor_id, handle) in LEGACY_VENUE_BOTS {
         insert_actor(&mut actors, actor_id, handle, "bot");
     }
     actors.into_values().collect()
 }
 
-/// `GET /api/actors` — public actor directory for display-name resolution.
-async fn list_actors(State(state): State<AppState>) -> Json<ActorDirectoryResponse> {
+/// `GET /api/actors` — public actor directory with public ETag/cache headers.
+async fn list_actors(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let world = state.world.lock().await;
     let items = public_actor_directory(&world);
-    Json(ActorDirectoryResponse {
+    let body = ActorDirectoryResponse {
         total: items.len(),
         items,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
-    })
+    };
+    let encoded = match serde_json::to_vec(&body) {
+        Ok(encoded) => encoded,
+        Err(err) => {
+            tracing::error!(?err, "failed to encode actor directory");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let cache = CacheMeta::public(body_etag(&encoded));
+    if let Some(response) = not_modified(&headers, &cache) {
+        return response;
+    }
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(encoded))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    with_cache_headers(response, &cache)
 }

@@ -96,10 +96,12 @@ export function BundleLotCard({
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         <span className="inline-flex items-center gap-1 text-[11px] text-text3">
           <Clock3 className="size-3.5" aria-hidden />
-          {lot.status === 'live' ? (
+          {live ? (
             <>
               Ends in <Countdown targetMs={lot.end_at_ms} nowMs={nowMs} className="text-text2" />
             </>
+          ) : lot.status === 'live' ? (
+            'Ended'
           ) : (
             lotStatusLabel(lot.status)
           )}

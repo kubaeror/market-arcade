@@ -488,14 +488,20 @@ export function AutoBuyRuleForm({
           </Field>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-[1fr_180px]">
-          <Field label="Required sticker" hint="Sticker that must be applied to the instance.">
+          <div className="block">
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Required sticker
+            </span>
             <StickerSkuPicker
               value={form.requiredStickerSku}
               onChange={(requiredStickerSku) => patch({ requiredStickerSku })}
               ariaLabel="Required sticker"
               placeholder="Search stickers by name…"
             />
-          </Field>
+            <span className="mt-1 block text-[10px] text-text3">
+              Sticker that must be applied to the instance.
+            </span>
+          </div>
           <Field label="Required sticker slot" hint="Optional 0–3.">
             <input
               type="number"

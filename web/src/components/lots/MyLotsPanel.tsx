@@ -209,8 +209,10 @@ export function MyLotsPanel({
                 </div>
                 <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
                   <span className="text-[11px] text-text3">
-                    {lot.status === 'live' ? (
+                    {lot.status === 'live' && lot.end_at_ms > worldTimeMs ? (
                       <>Ends in {formatCountdown(Math.max(0, lot.end_at_ms - worldTimeMs))}</>
+                    ) : lot.status === 'live' ? (
+                      'Ended'
                     ) : (
                       lotStatusLabel(lot.status)
                     )}
@@ -284,10 +286,12 @@ function MyLotCard({
       )}
       <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
         <span className="text-[11px] text-text3">
-          {open ? (
+          {open && lot.end_at_ms > nowMs ? (
             <>Ends in {formatCountdown(Math.max(0, lot.end_at_ms - nowMs))}</>
           ) : lot.closed_at_ms ? (
             `Closed ${formatWorldTime(lot.closed_at_ms)}`
+          ) : lot.status === 'live' ? (
+            'Ended'
           ) : (
             lotStatusLabel(lot.status)
           )}

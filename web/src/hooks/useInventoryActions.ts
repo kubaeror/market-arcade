@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../api/client'
+import { formatApiError } from '../api/client'
 import { marketApi } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
 import type { InventoryItem, StickerScrapeResultResponse } from '../api/types'
@@ -178,7 +178,7 @@ export function useInventoryActions() {
       )
     } catch (error) {
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Could not add to basket',
       )
     } finally {
@@ -206,7 +206,7 @@ export function useInventoryActions() {
       setCancelEntries([])
     } catch (error) {
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Could not cancel orders',
       )
     } finally {

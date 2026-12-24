@@ -149,17 +149,26 @@ export function HistoryPanel({
               </TR>
             </THead>
             <TBody>
-              {closedOffers.map((offer) => (
-                <ClosedOfferRow
-                  key={offer.id}
-                  offer={offer}
-                  profileId={profileId}
-                  partnerName={partners.get(offer.partner_id)?.name}
-                  partnerKind={partners.get(offer.partner_id) ? partnerKindLabel(partners.get(offer.partner_id)!.kind) : 'Partner'}
-                  partnerFallback={directory.label(offer.partner_id, 'Trader')}
-                  worldTimeMs={worldTimeMs}
-                />
-              ))}
+              {closedOffers.map((offer) => {
+                const swapped =
+                  offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
+                const partnerKey = swapped ? `profile_${offer.profile_id}` : offer.partner_id
+                const partner = partners.get(partnerKey)
+                return (
+                  <ClosedOfferRow
+                    key={offer.id}
+                    offer={offer}
+                    profileId={profileId}
+                    partnerName={partner?.name}
+                    partnerKind={partner ? partnerKindLabel(partner.kind) : swapped ? 'Local profile' : 'Partner'}
+                    partnerFallback={directory.label(
+                      swapped ? offer.profile_id : offer.partner_id,
+                      'Trader',
+                    )}
+                    worldTimeMs={worldTimeMs}
+                  />
+                )
+              })}
             </TBody>
           </Table>
         )}
@@ -287,7 +296,10 @@ function ClosedOfferRow({
 }) {
   const status = offerStatusMeta(offer.status)
   const incoming = isIncomingOffer(offer, profileId)
+  const swapped = offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
   const name = partnerName ?? partnerFallback
+  const giveValue = swapped ? offer.partner_gives_value_cents : offer.profile_gives_value_cents
+  const receiveValue = swapped ? offer.profile_gives_value_cents : offer.partner_gives_value_cents
   return (
     <TR>
       <TD>
@@ -319,7 +331,7 @@ function ClosedOfferRow({
         )}
       </TD>
       <TD className="num text-right text-[11px] text-text2">
-        {formatUsd(offer.profile_gives_value_cents)} → {formatUsd(offer.partner_gives_value_cents)}
+        {formatUsd(giveValue)} → {formatUsd(receiveValue)}
       </TD>
       <TD className="num text-right text-[11px] text-text2">{formatUsd(offer.commission_cents)}</TD>
       <TD className="num text-right text-[11px]">

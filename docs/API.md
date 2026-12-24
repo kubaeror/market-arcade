@@ -1092,7 +1092,9 @@ named bot firms, contacts (`contact_*`), house desks (`vault_trade_desk` /
 `trade_desk`, `vault_retail`, `vault_buyback`, `vault_treasury`,
 `vault_liquidation_desk`), the backed market maker (when seeded) and the legacy
 venue bots. Retired profiles and unknown actors are never included. Entries are
-sorted by id.
+sorted by id. Responses carry a strong `ETag` with
+`Cache-Control: public, no-cache, must-revalidate` and honor `If-None-Match`
+with `304 Not Modified` (no viewer-specific fields, no `Vary: Cookie`).
 
 **200 OK**
 

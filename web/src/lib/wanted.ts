@@ -78,20 +78,7 @@ export function wantedProgressPct(ad: Pick<WantedAdView, 'quantity' | 'filled_un
   return Math.min(100, Math.round((ad.filled_units / ad.quantity) * 100))
 }
 
-export function wantedStatusLabel(status: string): string {
-  switch (status) {
-    case 'open':
-      return 'Open'
-    case 'filled':
-      return 'Filled'
-    case 'cancelled':
-      return 'Cancelled'
-    case 'expired':
-      return 'Expired'
-    default:
-      return status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown'
-  }
-}
+export { wantedStatusLabel } from './enumLabels'
 
 export function wantedKindLabel(kind: string): string {
   switch (kind) {

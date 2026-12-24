@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { Mail, MessageSquare, Shield } from 'lucide-react'
 
 import type { ContactDetail, ContactMessage, ExchangeOffer } from '../../api/types'
+import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { offerStatusMeta, partnerKindLabel } from '../../lib/exchange'
@@ -116,7 +117,9 @@ export function ContactInboxTab({
                               >
                                 <div>
                                   <p className="flex items-center gap-1.5 text-xs font-semibold text-text">
-                                    {offer.id}
+                                    <span className="num" title={offer.id}>
+                                      Offer {shortRef(offer.id)}
+                                    </span>
                                     <Badge tone={status.tone}>{status.label}</Badge>
                                     <Badge tone="outline">{partnerKindLabel('contact')}</Badge>
                                   </p>
