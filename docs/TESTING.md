@@ -123,9 +123,9 @@ budgets.
 
 Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
 the Auto-Buy / Sniper rules drawer chunk). After Phase H0/H1 shared UI
-foundations + Market/Vault alignment the measured build was 2,130,448 B raw /
-655,619 B gzip total JS (181 JS assets + CSS), 156,436 B raw / 21,245 B gzip CSS and
-455,380 B raw / 140,662 B gzip entry JS — still within the unchanged budgets
+foundations + Market/Vault alignment the measured build was 2,130,704 B raw /
+655,599 B gzip total JS (181 JS assets + CSS), 156,532 B raw / 21,272 B gzip CSS and
+455,617 B raw / 140,708 B gzip entry JS — still within the unchanged budgets
 below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
