@@ -5,6 +5,7 @@ import type { WorldStatusResponse } from '../../api/types'
 import { useWorldStatus } from '../../hooks/queries'
 import { useWorldClock } from '../../hooks/useWorldClock'
 import { cn } from '../../lib/cn'
+import { humanizeKey } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Countdown } from '../ui/Countdown'
 
@@ -122,7 +123,7 @@ function CampaignBoomBadgesView({
       {booms.length === 0 &&
         boomKinds.slice(0, 1).map((kind) => (
           <Badge key={kind} tone="mint">
-            <Flame className="size-3" aria-hidden /> {kind.replace(/_/g, ' ')}
+            <Flame className="size-3" aria-hidden /> {humanizeKey(kind)}
           </Badge>
         ))}
     </div>

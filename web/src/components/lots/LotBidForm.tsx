@@ -1,6 +1,7 @@
 import { Gavel } from 'lucide-react'
 
 import type { LotView } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { cn } from '../../lib/cn'
 import { centsToInput, formatUsd } from '../../lib/format'
 import { Button } from '../ui/Button'
@@ -37,6 +38,7 @@ export function LotBidForm({
   busy: boolean
   onBid: () => void
 }) {
+  const directory = useActorDirectory(profileId)
   return (
     <>
       <section className="space-y-3 rounded-xl border border-lavender-dim/25 bg-lavender-dim/4 p-3">
@@ -115,7 +117,7 @@ export function LotBidForm({
           </div>
           {lot.bid_count > 0 && !leading && (
             <p className="text-[10px] text-text3">
-              Leading bid is {formatUsd(currentBid)} by {bidderLabel(lot.highest_bidder_id ?? 'unknown', profileId)}.
+              Leading bid is {formatUsd(currentBid)} by {bidderLabel(lot.highest_bidder_id ?? 'unknown', profileId, { names: directory.names })}.
             </p>
           )}
           {leading && (

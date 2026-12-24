@@ -6,7 +6,9 @@ import { itemSystemsApi, marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { editionText, patternTierLabel, wearText } from '../../lib/enumLabels'
 import { formatFloatMicro, formatPercentBps, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { certificateTierLabel } from '../../lib/vault'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import type { TradeCardData } from '../../lib/trade'
 import { ItemImage } from '../ui/ItemImage'
@@ -25,7 +27,7 @@ function FloatBar({ floatMicro, wear }: { floatMicro: number | null | undefined;
   if (floatMicro == null) {
     return (
       <p className="text-[11px] text-text3">
-        No individual float for stack items{wear ? ` · ${wear.toUpperCase()}` : ''}.
+        No individual float for stack items{wear ? ` · ${wearText(wear)}` : ''}.
       </p>
     )
   }
@@ -193,9 +195,8 @@ export function TradeInspectModal({
     return null
   }
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
-  const wearLabel = item.wear ? `${item.wear.toUpperCase()}${item.wear_name ? ` · ${item.wear_name}` : ''}` : null
-  const editionLabel =
-    item.edition && item.edition !== 'normal' ? humanizeKey(item.edition) : item.edition
+  const wearLabel = item.wear ? (wearText(item.wear) ?? null) : null
+  const editionLabel = item.edition && item.edition !== 'normal' ? editionText(item.edition) : null
   const reference = item.reference_price_cents ?? null
   const discount = item.discount_vs_reference_bps ?? 0
   const pedigree = pedigreeQuery.data
@@ -325,10 +326,10 @@ export function TradeInspectModal({
                 Pattern / phase
               </h3>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text">
-                {item.pattern_label ?? humanizeKey(item.pattern_tier ?? 'pattern')}
+                {item.pattern_label ?? patternTierLabel(item.pattern_tier) ?? 'Pattern'}
                 {item.pattern_tier && (
                   <span className="rounded-full border border-line px-1.5 py-0.5 text-[10px] text-text2">
-                    {humanizeKey(item.pattern_tier)}
+                    {patternTierLabel(item.pattern_tier)}
                   </span>
                 )}
                 {item.pattern_seed != null && (
@@ -395,7 +396,7 @@ export function TradeInspectModal({
                     <span>{pedigree.eligible ? 'Eligible' : 'Not eligible'}</span>
                     {pedigree.certificate && (
                       <span className="text-mint">
-                        Certificate {humanizeKey(String(pedigree.certificate.tier))}
+                        {certificateTierLabel(pedigree.certificate.tier)}
                       </span>
                     )}
                     {pedigree.premium_bps > 0 && (

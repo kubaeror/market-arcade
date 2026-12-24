@@ -134,6 +134,10 @@ describe('AutoBuyRulesDrawer', () => {
     expect(screen.getByText(/\$375\.00/)).toBeInTheDocument()
     expect(screen.getAllByText(/1 \/ 2/).length).toBeGreaterThan(0)
     expect(screen.getByText(/Min discount 5%/)).toBeInTheDocument()
+    expect(screen.getByText(/Wear Factory New/)).toBeInTheDocument()
+    expect(screen.getByText(/Edition Normal/)).toBeInTheDocument()
+    expect(screen.getByText(/Pattern Ruby/)).toBeInTheDocument()
+    expect(screen.queryByText(/Wear FN|Pattern ruby|Edition normal/)).not.toBeInTheDocument()
     expect(screen.getByText(/Last buy/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Pause Ruby sniper' }))

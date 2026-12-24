@@ -103,7 +103,6 @@ export function SellCandidateList({
                           disabled={candidate.locked || submitting}
                           onChange={() => toggleCandidate(candidate)}
                           aria-label={`Select ${displayName}`}
-                          title={candidate.id}
                           className="mt-1 size-4 shrink-0 accent-purple disabled:opacity-40"
                         />
                         <span

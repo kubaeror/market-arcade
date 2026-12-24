@@ -12,6 +12,7 @@ export const LIVE_INVALIDATION_DELAYS_MS: Record<LiveInvalidationKind, number> =
 
 /** Roots that poll/refresh explicitly or are admin-only and never refetch on live events. */
 export const SKIP_INVALIDATION_ROOTS = new Set([
+  'actors',
   'bootstrap',
   'screener',
   'operator',

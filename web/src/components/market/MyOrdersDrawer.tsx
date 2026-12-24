@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom'
 import { Layers, ListOrdered, RefreshCw, Snowflake } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import { useMyOrders } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
 import { itemDisplayName } from '../../lib/skuDisplay'
-import { formatQty, formatUsd } from '../../lib/format'
+import { sideLabel } from '../../lib/enumLabels'
+import { formatUsd, pluralize } from '../../lib/format'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { Drawer } from '../ui/Drawer'
@@ -45,7 +46,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
     mutationFn: (id: string) => marketApi.cancelOrder(id),
     onSuccess: (data) => {
       toast.success(
-        `Order cancelled — released ${formatUsd(data.released_cents)} and ${formatQty(data.released_units)} unit(s).`,
+        `Order cancelled — released ${formatUsd(data.released_cents)} and ${pluralize(data.released_units, 'unit')}.`,
         'Order cancelled',
       )
       setCancelTarget(null)
@@ -53,7 +54,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
     },
     onError: (error) => {
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Could not cancel order',
       )
       setCancelTarget(null)
@@ -65,7 +66,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
     mutationFn: (id: string) => marketApi.cancelLadder(id),
     onSuccess: (data) => {
       toast.success(
-        `Ladder cancelled (${data.cancelled_orders} open child order(s)); released ${formatUsd(data.released_cents)}.`,
+        `Ladder cancelled (${pluralize(data.cancelled_orders, 'open child order')}); released ${formatUsd(data.released_cents)}.`,
         'Ladder cancelled',
       )
       setCancelTarget(null)
@@ -73,7 +74,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
     },
     onError: (error) => {
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Could not cancel ladder',
       )
       setCancelTarget(null)
@@ -181,7 +182,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                           setCancelTarget({
                             type: 'ladder',
                             id: ladder.id,
-                            label: `${ladder.side.toUpperCase()} ladder · ${itemDisplayName({ sku: ladder.sku })} · ${ladder.steps} steps`,
+                            label: `${sideLabel(ladder.side)} ladder · ${itemDisplayName({ sku: ladder.sku })} · ${ladder.steps} steps`,
                           })
                         }
                         cancelling={cancelLadder.isPending && cancelLadder.variables === ladder.id}

@@ -12,7 +12,7 @@ import {
 
 import type { ContainerOpenResultResponse, ContainerOutcome } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { isHitOutcome } from '../../lib/containers'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -431,8 +431,8 @@ export function ContainerResultsModal({
         )}
 
         <p className="num text-[10px] text-text3">
-          Opened {result.opened_qty} · consumed {result.consumed_containers} container(s) and{' '}
-          {result.consumed_keys} key(s) · total est. value{' '}
+          Opened {result.opened_qty} · consumed {pluralize(result.consumed_containers, 'container')} and{' '}
+          {pluralize(result.consumed_keys, 'key')} · total est. value{' '}
           {formatUsd(result.total_estimated_value_cents)} · best{' '}
           {formatUsd(result.best_value_cents)}
         </p>

@@ -633,6 +633,19 @@ export interface NotificationReadResponse {
   unread_count: number
 }
 
+export interface ActorDirectoryEntry {
+  id: string
+  name: string
+  kind: string
+}
+
+export interface ActorDirectoryResponse {
+  items: ActorDirectoryEntry[]
+  total: number
+  revision: number
+  world_time_ms: number
+}
+
 export interface ProfilesResponse {
   items: ProfileSummary[]
   total: number

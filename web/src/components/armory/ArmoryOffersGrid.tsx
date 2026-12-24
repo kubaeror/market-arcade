@@ -7,7 +7,7 @@ import { armoryApi } from '../../api/endpoints'
 import type { ArmoryOfferView, ArmoryRedeemResult, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { armoryOfferLimitLabel } from '../../lib/armory'
-import { formatQty, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { formatQty, formatUsd, formatWorldTime, humanizeKey, pluralize } from '../../lib/format'
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { invalidateArmory } from '../../lib/invalidation'
 import { Badge, RarityPill } from '../ui/Badge'
@@ -186,7 +186,7 @@ export function ArmoryOffersGrid({
                       {limitReached
                         ? `Redemption limit reached (${formatQty(offer.profile_limit)} total).`
                         : offer.affordable
-                          ? `${formatQty(offer.remaining_limit)} unit(s) still redeemable this rotation.`
+                          ? `${pluralize(offer.remaining_limit, 'unit')} still redeemable this rotation.`
                           : `Need ${formatQty(shortfall)} more credit${shortfall === 1 ? '' : 's'}.`}
                     </p>
                     <Button
@@ -312,7 +312,7 @@ export function ArmoryOffersGrid({
               {result.redemption.instance_id && (
                 <div className="flex justify-between">
                   <span className="text-text3">Instance</span>
-                  <span className="num text-text2" title={result.redemption.instance_id}>
+                  <span className="num text-text2" title={`Instance ID: ${result.redemption.instance_id}`}>
                     {instanceDisplayName(result.redemption.instance_id)}
                   </span>
                 </div>
@@ -320,7 +320,7 @@ export function ArmoryOffersGrid({
               {result.redemption.stack_id && (
                 <div className="flex justify-between">
                   <span className="text-text3">Stack</span>
-                  <span className="num text-text2" title={result.redemption.stack_id}>
+                  <span className="num text-text2" title={`Stack ID: ${result.redemption.stack_id}`}>
                     {stackDisplayName(result.redemption.stack_id)}
                   </span>
                 </div>

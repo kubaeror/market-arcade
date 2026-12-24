@@ -1,6 +1,8 @@
 import { ArrowDownLeft, ArrowUpRight, Clock3, MessageSquare, ShieldCheck } from 'lucide-react'
 
 import type { ExchangeOffer, PartnerInfo } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import {
   offerCanAccept,
@@ -9,7 +11,7 @@ import {
   partnerKindLabel,
   partnerModelMeta,
 } from '../../lib/exchange'
-import { formatRateBps, formatSignedUsd, formatUsd } from '../../lib/format'
+import { formatRateBps, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { instanceDisplayName, isRawItemId, itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -85,6 +87,7 @@ export function OfferCard({
   onCancel,
 }: OfferCardProps) {
   const status = offerStatusMeta(offer.status)
+  const directory = useActorDirectory(profileId)
   const swapped = offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
   const giveInstances = swapped ? offer.profile_receives_instances : offer.profile_gives_instances
   const giveStacks = swapped ? offer.profile_receives_stacks : offer.profile_gives_stacks
@@ -105,9 +108,7 @@ export function OfferCard({
   const expired = open && offer.expires_at_ms <= worldTimeMs
   const partnerName =
     partner?.name ??
-    (swapped
-      ? `Profile ${offer.profile_id}`
-      : offer.partner_id.replace(/^profile_/, 'Profile ').replace(/_/g, ' '))
+    directory.label(swapped ? offer.profile_id : offer.partner_id, 'Trader')
   const modelMeta = partnerModelMeta(offer.model)
   const effectiveTopup =
     offer.status === 'countered' && !swapped
@@ -144,7 +145,10 @@ export function OfferCard({
               <Badge tone={status.tone}>{status.label}</Badge>
             </div>
             <p className="mt-0.5 text-[10px] text-text3">
-              {offer.id} · {partner ? partnerKindLabel(partner.kind) : 'Partner'} · {modelMeta.label}
+              <span className="num" title={offer.id}>
+                {shortRef(offer.id)}
+              </span>{' '}
+              · {partner ? partnerKindLabel(partner.kind) : 'Partner'} · {modelMeta.label}
             </p>
             <p className="mt-1 flex items-center gap-1 text-[10px] text-text3">
               <Clock3 className="size-3" aria-hidden />
@@ -246,7 +250,7 @@ export function OfferCard({
             </span>
           </span>
           <span className="text-text3">Received basis {formatUsd(offer.settlement.received_cost_basis_cents)}</span>
-          <span className="num text-text3">{offer.settlement.tape_ids.length} public print(s)</span>
+          <span className="num text-text3">{offer.settlement.tape_ids.length} public {pluralWord(offer.settlement.tape_ids.length, 'print')}</span>
         </div>
       )}
 

@@ -6,7 +6,7 @@ import { useLeague, useLeaderboard } from '../../hooks/portfolioQueries'
 import { useMe } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
 import { ProfilePreviewModal } from './leaderboard/ProfilePreviewModal'
-import { formatSignedUsd, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { formatSignedUsd, formatUsd, formatWorldTime, humanizeKey, pluralize } from '../../lib/format'
 import {
   leaderboardFilterItems,
   uniqueArchetypes,
@@ -315,7 +315,7 @@ export function LeaderboardTab() {
                 Your trophy cabinet is empty. Compete in a division to earn promotion, season titles
                 and Vault Elite honours. Current season countdown:{' '}
                 <span className="num text-text2">
-                  {league ? `${league.weeks_remaining_in_season} week(s) remaining` : '—'}
+                  {league ? `${pluralize(league.weeks_remaining_in_season, 'week')} remaining` : '—'}
                 </span>
                 .
               </p>

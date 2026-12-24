@@ -2,11 +2,12 @@ import { useMemo } from 'react'
 import { EyeOff, History, RefreshCw, ShieldAlert } from 'lucide-react'
 
 import type { MarketItemSummary, QuietLedgerEntry } from '../../api/types'
+import { shortRef } from '../../lib/actorLabels'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import { formatSignedUsd, formatUsd, formatWorldTime } from '../../lib/format'
 import { leakTierLabel, quietArchetypeLabel, quietPctLabel } from '../../lib/quiet'
-import { itemDisplayName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -20,7 +21,7 @@ function lineList(
 ): string {
   const parts = [
     ...stacks.map((line) => `${itemDisplayName({ name: lookup.get(line.sku)?.name, sku: line.sku })} ×${line.qty}`),
-    ...instances.map((id) => `Unique ${id.replace(/^inst_/, '#').slice(0, 10)}`),
+    ...instances.map((id) => instanceDisplayName(id)),
   ]
   return parts.length > 0 ? parts.join(', ') : 'No items'
 }
@@ -104,7 +105,9 @@ export function QuietHistoryPanel({
               <TR key={entry.id}>
                 <TD className="whitespace-nowrap">
                   <p className="text-[11px] text-text2">{formatWorldTime(entry.at_ms)}</p>
-                  <p className="num text-[10px] text-text3">{entry.deal_id}</p>
+                  <p className="num text-[10px] text-text3" title={entry.deal_id}>
+                    {shortRef(entry.deal_id)}
+                  </p>
                 </TD>
                 <TD>
                   <p className="font-display text-xs font-semibold text-text">{entry.label}</p>

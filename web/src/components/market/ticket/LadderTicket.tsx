@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../../api/client'
+import { formatApiError } from '../../../api/client'
 import { marketApi } from '../../../api/endpoints'
 import type { LadderPreviewResponse, LadderRequest } from '../../../api/types'
-import { centsToInput } from '../../../lib/format'
+import { centsToInput, formatUsd, parseUsdToCents } from '../../../lib/format'
 import { Button } from '../../ui/Button'
 import { InlineError } from '../../ui/States'
 import { Select } from '../../ui/Select'
@@ -100,7 +100,7 @@ export function LadderTicket({
       setPrepared(null)
       setError(err)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Ladder preview rejected',
       )
     },
@@ -110,7 +110,7 @@ export function LadderTicket({
     mutationFn: (body: LadderRequest) => marketApi.createLadder(body),
     onSuccess: (data) => {
       toast.success(
-        `Ladder created with ${data.orders.length} child order(s) across ${data.ladder.steps} steps.`,
+        `Ladder created with ${data.orders.length} child ${data.orders.length === 1 ? 'order' : 'orders'} across ${data.ladder.steps} steps.`,
         'Ladder placed',
       )
       setPrepared(null)
@@ -121,7 +121,7 @@ export function LadderTicket({
       setError(err)
       setPrepared(null)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Ladder rejected',
       )
       invalidate()
@@ -231,8 +231,11 @@ export function LadderTicket({
         </label>
       </div>
       <p className="text-[10px] text-text3">
-        {stepsValue} steps · prices interpolate linearly from {startPrice ? `$${startPrice}` : 'start'} to{' '}
-        {endPrice ? `$${endPrice}` : 'end'}.
+        {stepsValue} steps · prices interpolate linearly from{' '}
+        {parseUsdToCents(startPrice) != null
+          ? formatUsd(parseUsdToCents(startPrice)!)
+          : 'start'}{' '}
+        to {parseUsdToCents(endPrice) != null ? formatUsd(parseUsdToCents(endPrice)!) : 'end'}.
       </p>
 
       {distribution === 'manual' && (

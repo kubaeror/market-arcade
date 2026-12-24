@@ -65,4 +65,35 @@ describe('AutoFileRuleRow', () => {
     expect(screen.getByRole('button', { name: 'Delete rule 2' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move rule 2 down' })).toBeDisabled()
   })
+
+  it('localizes condition summary enums and currency without raw keys', () => {
+    render(
+      <ol>
+        <AutoFileRuleRow
+          rule={{
+            ...rule,
+            conditions: {
+              rarity: 'rarity_mythical_weapon',
+              collection: 'collection-set-community-13',
+              min_value_cents: 123_456,
+              source: 'trade_up',
+            },
+          }}
+          index={0}
+          total={1}
+          lockerLabel="Main Shelf"
+          busyRuleId={null}
+          onToggle={vi.fn()}
+          onReorder={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </ol>,
+    )
+    expect(
+      screen.getByText(
+        'Rarity Restricted · Collection The Gamma Collection · Unit FVM ≥ $1,234.56 · Source Trade-Up',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/rarity_mythical_weapon|collection-set-community-13|trade_up/)).not.toBeInTheDocument()
+  })
 })

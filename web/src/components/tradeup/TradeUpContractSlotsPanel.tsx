@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { isApiError, formatApiError } from '../../api/client'
 import type { InventoryItem } from '../../api/types'
 import { RARITY_OPTIONS } from '../../lib/catalogFacets'
 import { Badge } from '../ui/Badge'
@@ -84,8 +84,7 @@ export function TradeUpContractSlotsPanel({
           <InlineError error={previewError} onRetry={onRetryPreview} />
           {isApiError(previewError) && (
             <p className="text-[11px] text-text3">
-              Server code <code className="num text-text2">{previewError.code}</code> — remove or
-              replace conflicting inputs until the preview succeeds.
+              Remove or replace conflicting inputs until the preview succeeds.
             </p>
           )}
         </div>
@@ -96,9 +95,7 @@ export function TradeUpContractSlotsPanel({
           role="alert"
           className="mt-3 rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
         >
-          {isApiError(executeError)
-            ? `${executeError.code}: ${executeError.message}`
-            : errorMessage(executeError)}
+          {formatApiError(executeError)}
         </p>
       )}
 

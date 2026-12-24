@@ -4,6 +4,7 @@ import { InlineError } from '../ui/States'
 import type { ApplyRulesResponse } from '../../api/types'
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
+import { pluralize } from '../../lib/format'
 
 export function ApplyRulesPreviewModal({
   preview,
@@ -59,9 +60,9 @@ export function ApplyRulesPreviewModal({
         ) : preview ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge tone="lavender">{preview.moves.length} planned move(s)</Badge>
+              <Badge tone="lavender">{pluralize(preview.moves.length, 'planned move')}</Badge>
               <span className="num text-text3">
-                {preview.moved_instances} instance(s) · {preview.moved_stacks} stack row(s)
+                {pluralize(preview.moved_instances, 'instance')} · {pluralize(preview.moved_stacks, 'stack row')}
               </span>
             </div>
             <div className="overflow-hidden rounded-card border border-line">
@@ -87,7 +88,7 @@ export function ApplyRulesPreviewModal({
                         </span>
                         <span
                           className="num block truncate text-[9px] text-text3"
-                          title={move.item_id}
+                          title={`${move.item_id.startsWith('stk_') ? 'Stack ID' : 'Instance ID'}: ${move.item_id}`}
                         >
                           {move.item_id.startsWith('stk_')
                             ? stackDisplayName(move.item_id)

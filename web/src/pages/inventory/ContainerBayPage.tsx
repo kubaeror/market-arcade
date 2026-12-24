@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Package, Search } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { containersApi } from '../../api/endpoints'
 import type {
   ContainerOpenRequest,
@@ -127,7 +127,7 @@ export function ContainerBayPage() {
     } catch (error) {
       setOpenError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Opening failed',
       )
     } finally {

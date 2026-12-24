@@ -29,7 +29,7 @@ function previewReasonLabel(preview: ContainerPreviewResponse): string {
     case 'container_not_openable':
       return 'This item is not an openable container.'
     default:
-      return preview.reason ? preview.reason.replace(/_/g, ' ') : 'This opening cannot proceed right now.'
+      return preview.reason ? humanizeKey(preview.reason) : 'This opening cannot proceed right now.'
   }
 }
 

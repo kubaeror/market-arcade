@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Minus, Plus, Tag } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { itemSystemsApi } from '../../api/endpoints'
 import type {
   InventoryItem,
@@ -14,7 +14,7 @@ import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd } from '../../lib/format'
+import { formatQty, formatUsd, pluralize } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { StickerCraftSummary } from './StickerCraftSummary'
@@ -153,14 +153,14 @@ export function StickerCraftModal({
       const result = await itemSystemsApi.stickerApply(instanceId, { stickers: requestLines })
       setSuccess(result)
       toast.success(
-        result.message || `Applied ${result.applied_qty} sticker(s) to ${instanceName}.`,
+        result.message || `Applied ${pluralize(result.applied_qty, 'sticker')} to ${instanceName}.`,
         'Sticker craft complete',
       )
       invalidateItemSystems(queryClient)
     } catch (error) {
       setApplyError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Sticker craft failed',
       )
     } finally {
@@ -368,9 +368,7 @@ export function StickerCraftModal({
               role="alert"
               className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
             >
-              {isApiError(applyError)
-                ? `${applyError.code}: ${applyError.message}`
-                : errorMessage(applyError)}
+              {formatApiError(applyError)}
             </p>
           )}
         </div>

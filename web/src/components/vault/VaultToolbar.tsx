@@ -1,7 +1,8 @@
 import { LayoutGrid, List, ShoppingCart, SlidersHorizontal, X } from 'lucide-react'
 
 import type { Category, MarketFacetsResponse } from '../../api/types'
-import { facetVocabularyFromApi } from '../../lib/catalogFacets'
+import { collectionLabel, facetVocabularyFromApi } from '../../lib/catalogFacets'
+import { categoryLabel, intakeStateLabel } from '../../lib/enumLabels'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import {
@@ -160,14 +161,14 @@ function VaultActiveChips({
   }
   if (filters.category) {
     const name =
-      categories.find((category) => category.id === filters.category)?.name ?? filters.category
+      categories.find((category) => category.id === filters.category)?.name ?? categoryLabel(filters.category)
     chips.push({ key: 'category', label: name, clear: { category: '' } })
   }
   if (filters.categories) {
     const label = filters.categories
       .split(',')
       .map(
-        (id) => categories.find((category) => category.id === id)?.name ?? id.replace(/_/g, ' '),
+        (id) => categories.find((category) => category.id === id)?.name ?? categoryLabel(id),
       )
       .join(' + ')
     chips.push({ key: 'categories', label, clear: { categories: '' } })
@@ -180,7 +181,7 @@ function VaultActiveChips({
   if (filters.collection) {
     const label =
       vocab.collections.find((option) => option.value === filters.collection)?.label ??
-      filters.collection
+      collectionLabel(filters.collection)
     chips.push({ key: 'collection', label, clear: { collection: '' } })
   }
   if (filters.wear) {
@@ -221,7 +222,7 @@ function VaultActiveChips({
   if (filters.intakeState) {
     chips.push({
       key: 'intake_state',
-      label: `Intake ${filters.intakeState}`,
+      label: `Intake ${intakeStateLabel(filters.intakeState)}`,
       clear: { intakeState: '' },
     })
   }

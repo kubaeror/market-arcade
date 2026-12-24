@@ -225,6 +225,7 @@ export function VaultPage() {
         <VaultCampaignBanner
           campaign={activeCampaign}
           filters={filters}
+          categories={categories}
           worldTimeMs={worldTimeMs}
           onClear={clearCampaign}
         />

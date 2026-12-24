@@ -5,6 +5,7 @@ import {
   AUTO_FILE_CONTAINER_TYPES,
   AUTO_FILE_SOURCES,
 } from '../../lib/autoFile'
+import { sourceLabel } from '../../lib/inventory'
 import { COLLECTION_OPTIONS, RARITY_OPTIONS } from '../../lib/catalogFacets'
 import type { Category, InventoryLockerSummary } from '../../api/types'
 
@@ -139,7 +140,10 @@ export function AutoFileRuleForm({
                     onChange={(value) => patchForm({ source: value })}
                     options={[
                       { value: '', label: 'Any source' },
-                      ...AUTO_FILE_SOURCES.map((source) => ({ value: source, label: source })),
+                      ...AUTO_FILE_SOURCES.map((source) => ({
+                        value: source,
+                        label: sourceLabel(source),
+                      })),
                     ]}
                   />
                 </div>

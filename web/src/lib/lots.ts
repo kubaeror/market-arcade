@@ -1,35 +1,10 @@
 /** Lot House presentation helpers (countdown, bid increment, discount). */
 
 import type { LotItemView, LotView } from '../api/types'
+import { actorDisplayName, type ActorLabelOptions } from './actorLabels'
 import { formatCountdown, humanizeKey } from './format'
 
-export function lotKindLabel(kind: string): string {
-  switch (kind) {
-    case 'bundle_buy_now':
-      return 'Bundle lot'
-    case 'collector_auction':
-      return 'Collector auction'
-    case 'liquidation':
-      return 'Liquidation lot'
-    default:
-      return kind.replace(/_/g, ' ')
-  }
-}
-
-export function lotStatusLabel(status: string): string {
-  switch (status) {
-    case 'live':
-      return 'Live'
-    case 'settled':
-      return 'Settled'
-    case 'unsold':
-      return 'Unsold'
-    case 'cancelled':
-      return 'Cancelled'
-    default:
-      return status
-  }
-}
+export { lotKindLabel, lotStatusLabel, lotBidStatusLabel } from './enumLabels'
 
 export function lotStatusTone(status: string): 'lavender-dim' | 'profit' | 'neutral' | 'loss' | 'outline' {
   switch (status) {
@@ -144,20 +119,19 @@ export function groupLotItems(items: LotItemView[]): GroupedLotItem[] {
   return [...map.values()].sort((a, b) => b.fvmCents - a.fvmCents || a.sku.localeCompare(b.sku))
 }
 
-export function lotSellerLabel(lot: Pick<LotView, 'owner_id' | 'owner_profile_id'>, profileId: string): string {
+export function lotSellerLabel(
+  lot: Pick<LotView, 'owner_id' | 'owner_profile_id'>,
+  profileId: string,
+  options: Omit<ActorLabelOptions, 'meId'> = {},
+): string {
   if (lot.owner_profile_id && lot.owner_profile_id === profileId) {
     return 'You'
   }
-  if (lot.owner_profile_id) {
-    return `Profile ${lot.owner_profile_id}`
-  }
-  if (lot.owner_id.startsWith('bot_')) {
-    return humanizeKey(lot.owner_id.slice(4))
-  }
-  if (lot.owner_id.startsWith('contact_')) {
-    return humanizeKey(lot.owner_id.slice(8))
-  }
-  return humanizeKey(lot.owner_id)
+  return actorDisplayName(lot.owner_profile_id ?? lot.owner_id, {
+    ...options,
+    meId: profileId,
+    fallback: lot.owner_profile_id ? 'Trader' : options.fallback,
+  })
 }
 
 export function lotSourceFirmLabel(source: string, ownerLabel: string): string {

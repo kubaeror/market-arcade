@@ -17,6 +17,7 @@ import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState, InlineError } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/ToastContext'
+import { shortRef } from '../../lib/actorLabels'
 import { OfferCard } from './OfferCard'
 
 type BoxFilter = 'incoming' | 'outgoing' | 'closed'
@@ -110,13 +111,13 @@ export function OfferInbox({
       setDeclineReason('')
       if (state.kind === 'accept') {
         toast.success(
-          `Offer ${offer.id} accepted — ${offer.settlement ? 'items and Vault top-ups settled atomically.' : 'settled.'}`,
+          `Offer ${shortRef(offer.id)} accepted — ${offer.settlement ? 'items and Vault top-ups settled atomically.' : 'settled.'}`,
           'Trade accepted',
         )
       } else if (state.kind === 'decline') {
-        toast.info(`Offer ${offer.id} declined.`, 'Offer declined')
+        toast.info(`Offer ${shortRef(offer.id)} declined.`, 'Offer declined')
       } else {
-        toast.info(`Offer ${offer.id} cancelled.`, 'Offer cancelled')
+        toast.info(`Offer ${shortRef(offer.id)} cancelled.`, 'Offer cancelled')
       }
     },
     onError: (error, state) => {
@@ -250,7 +251,9 @@ export function OfferInbox({
       >
         {confirm && (
           <div className="space-y-2 text-xs text-text2">
-            <p className="num text-text3">{confirm.offer.id}</p>
+            <p className="num text-text3" title={confirm.offer.id}>
+              Offer {shortRef(confirm.offer.id)}
+            </p>
             {confirm.kind === 'decline' && (
               <label className="block space-y-1">
                 <span className="micro-label text-text3">Reason (optional)</span>

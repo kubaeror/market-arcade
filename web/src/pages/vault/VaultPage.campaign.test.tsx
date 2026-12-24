@@ -271,7 +271,7 @@ describe('VaultPage campaign filter lifecycle', () => {
     })
 
     const banner = () => screen.getByLabelText('Active campaign filter')
-    expect(within(banner()).getByText('stickers')).toBeInTheDocument()
+    expect(within(banner()).getByText('Stickers')).toBeInTheDocument()
     expect(within(banner()).getByText('On sale')).toBeInTheDocument()
     expect(within(banner()).getByText('Under $5.00')).toBeInTheDocument()
 
@@ -282,7 +282,7 @@ describe('VaultPage campaign filter lifecycle', () => {
       expect(params.get('campaign_applied')).toBe('1')
     })
     await waitFor(() =>
-      expect(within(banner()).queryByText('stickers')).not.toBeInTheDocument(),
+      expect(within(banner()).queryByText('Stickers')).not.toBeInTheDocument(),
     )
     // The cleared category must not be re-seeded from the campaign filter.
     await new Promise((resolve) => setTimeout(resolve, 20))

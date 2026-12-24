@@ -3,7 +3,8 @@ import { BookOpen, EyeOff } from 'lucide-react'
 import type { BookLevel } from '../../api/types'
 import { useMarketBook } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
-import { formatPercentBps, formatQty, formatUsd } from '../../lib/format'
+import { orderStatusLabel, sideLabel } from '../../lib/enumLabels'
+import { formatPercentBps, formatQty, formatUsd, pluralize } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -97,7 +98,7 @@ export function OrderBookPanel({ sku }: { sku: string }) {
               </Badge>
             )}
             {book.own_orders.length > 0 ? (
-              <Badge tone="lavender">{book.own_orders.length} own order(s)</Badge>
+              <Badge tone="lavender">{pluralize(book.own_orders.length, 'own order')}</Badge>
             ) : (
               <span className="hidden items-center gap-1 text-[10px] text-text3 sm:inline-flex">
                 <EyeOff className="size-3" aria-hidden /> hidden reserves excluded
@@ -204,9 +205,9 @@ export function OrderBookPanel({ sku }: { sku: string }) {
                     key={order.id}
                     className="num rounded-md border border-lavender/25 bg-black/20 px-2 py-1 text-[10px] text-text2"
                   >
-                    {order.side.toUpperCase()} {formatQty(order.remaining_qty)} @{' '}
+                    {sideLabel(order.side)} {formatQty(order.remaining_qty)} @{' '}
                     {order.price_cents != null ? formatUsd(order.price_cents) : 'MKT'}
-                    <span className="ml-1 text-lavender">{order.status}</span>
+                    <span className="ml-1 text-lavender">{orderStatusLabel(order.status)}</span>
                   </span>
                 ))}
               </div>

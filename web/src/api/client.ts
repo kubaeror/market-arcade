@@ -44,6 +44,40 @@ export function errorMessage(error: unknown): string {
   return 'Something went wrong. Please try again.'
 }
 
+/**
+ * Friendly message for any thrown error (API envelope, plain engine error or
+ * unknown failure) without prefixing raw error codes into primary copy.
+ */
+export function formatApiError(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message?.trim() || 'Something went wrong. Please try again.'
+  }
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) {
+      return message.trim()
+    }
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim()
+  }
+  return 'Something went wrong. Please try again.'
+}
+
+/** Raw error code for secondary tooltips/disclosures (never primary copy). */
+export function apiErrorCode(error: unknown): string | null {
+  if (error instanceof ApiError && error.code) {
+    return error.code
+  }
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code
+    if (typeof code === 'string' && code.trim()) {
+      return code.trim()
+    }
+  }
+  return null
+}
+
 export type QueryParams = Record<
   string,
   string | number | boolean | null | undefined | Array<string | number>

@@ -312,7 +312,7 @@ export function MarketDetailPage() {
                   )}
                 >
                   {detail.discount_vs_reference_bps > 0 ? 'Below Steam' : 'Over Steam'}{' '}
-                  {formatPercentBps(detail.discount_vs_reference_bps, { signed: true })}
+                  {formatPercentBps(Math.abs(detail.discount_vs_reference_bps), { signed: false })}
                 </span>
               )}
               <span className="mb-0.5">
@@ -365,7 +365,7 @@ export function MarketDetailPage() {
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <DetailStat label="Wear">
                 <span className="text-text">
-                  {previewWear ? wearLabel(previewWear) ?? previewWear.toUpperCase() : '—'}
+                  {previewWear ? wearLabel(previewWear) ?? previewWear : '—'}
                 </span>
               </DetailStat>
               <DetailStat label="Edition">
@@ -436,7 +436,7 @@ export function MarketDetailPage() {
               {detail.variants.map((variant) => {
                 const active = variant.sku === currentVariantSku
                 const label = [
-                  variant.wear ? variant.wear.toUpperCase() : null,
+                  wearLabel(variant.wear),
                   variant.edition && variant.edition !== 'normal'
                     ? editionLabel(variant.edition)
                     : null,

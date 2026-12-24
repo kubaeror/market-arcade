@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Clock3, Wallet } from 'lucide-react'
 
 import type { CreditRepayPreview, CreditSummaryView } from '../../api/types'
+import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { formatRateBps, formatUsd, formatWorldTime, parseUsdToCents } from '../../lib/format'
 import { creditErrorGuidance, formatLtvPercent, ltvTone } from '../../lib/credit'
@@ -143,7 +144,7 @@ export function ActiveLoanPanel({
               <div>
                 <h2 className="font-display text-sm font-semibold text-text">Active loan</h2>
                 <p className="num text-[11px] text-text3">
-                  {loan.id} · opened {formatWorldTime(loan.opened_at_ms)}
+                  <span title={loan.id}>Loan {shortRef(loan.id)}</span> · opened {formatWorldTime(loan.opened_at_ms)}
                 </p>
               </div>
             </div>

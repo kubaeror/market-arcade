@@ -8,6 +8,8 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useMarketItems } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
 import { EDITION_OPTIONS, WEAR_OPTIONS } from '../../lib/catalogFacets'
+import { PATTERN_TIER_OPTIONS } from '../../lib/enumLabels'
+import { StickerSkuPicker } from '../ui/StickerSkuPicker'
 import { formatUsd, parseUsdToCents } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { Button } from '../ui/Button'
@@ -288,11 +290,17 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
           </label>
           <label className="space-y-1">
             <span className="micro-label text-text3">Pattern tier (optional)</span>
-            <input
+            <Select
               value={patternTier}
-              onChange={(event) => setPatternTier(event.target.value)}
-              placeholder="e.g. ruby, fade"
-              className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender-dim/50"
+              onChange={setPatternTier}
+              size="sm"
+              options={[
+                { value: '', label: 'Any pattern tier' },
+                ...PATTERN_TIER_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                })),
+              ]}
             />
           </label>
           <label className="space-y-1">
@@ -307,15 +315,15 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
           </label>
           {floatError && <p className="text-[11px] text-loss sm:col-span-2">{floatError}</p>}
           {minStickersError && <p className="text-[11px] text-loss sm:col-span-2">{minStickersError}</p>}
-          <label className="space-y-1 sm:col-span-2">
-            <span className="micro-label text-text3">Required sticker SKU (optional)</span>
-            <input
+          <div className="space-y-1 sm:col-span-2">
+            <span className="micro-label text-text3">Required sticker (optional)</span>
+            <StickerSkuPicker
               value={requiredSticker}
-              onChange={(event) => setRequiredSticker(event.target.value)}
-              placeholder="Sticker SKU that must be applied"
-              className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender-dim/50"
+              onChange={setRequiredSticker}
+              ariaLabel="Required sticker"
+              placeholder="Search stickers by name…"
             />
-          </label>
+          </div>
           <div className="flex flex-wrap gap-3 sm:col-span-2">
             {[
               { label: 'Certified only', checked: certifiedOnly, set: setCertifiedOnly },
