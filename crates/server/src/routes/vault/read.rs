@@ -20,6 +20,7 @@ use crate::dto::vault::{
     VaultItemDetail, VaultItemSummary, VaultItemsResponse, VaultVariantSummary,
 };
 use crate::error::ApiError;
+use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
 use crate::state::AppState;
@@ -122,6 +123,12 @@ fn summary_for(
         10_000,
         reference,
     );
+    let preview_float_micro = preview_instance.map(|instance| instance.float_micro);
+    let preview_float = FloatViewFields::optional(
+        preview_float_micro,
+        sku.min_float_micro,
+        sku.max_float_micro,
+    );
     Ok(VaultItemSummary {
         sku: sku.id.clone(),
         base_id: sku.base_id.clone(),
@@ -162,7 +169,10 @@ fn summary_for(
         promo_purchase: vault_quote.promo.is_some(),
         promo: vault_quote.promo.clone(),
         discount_vs_reference_bps,
-        preview_float_micro: preview_instance.map(|instance| instance.float_micro),
+        preview_float_micro,
+        preview_float_percentile_bps: preview_float.percentile_bps,
+        preview_float_tier: preview_float.tier,
+        preview_float_badges: preview_float.badges,
         preview_wear: preview_instance
             .and_then(|instance| instance.wear.clone())
             .or_else(|| sku.wear.clone()),
@@ -483,9 +493,19 @@ pub async fn item_detail(
     for instance in &available_instances {
         let iq = engine::vault::instance_quote(&world, instance, viewer.as_deref())
             .map_err(ApiError::from)?;
+        let float_view = FloatViewFields::optional(
+            Some(instance.float_micro),
+            sku.min_float_micro,
+            sku.max_float_micro,
+        );
         instances.push(VaultInstanceSummary {
             id: instance.id.clone(),
             float_micro: instance.float_micro,
+            min_float_micro: sku.min_float_micro,
+            max_float_micro: sku.max_float_micro,
+            float_percentile_bps: float_view.percentile_bps,
+            float_tier: float_view.tier,
+            float_badges: float_view.badges,
             wear: instance.wear.clone(),
             edition: instance.edition.clone(),
             pattern_seed: instance.pattern_seed,

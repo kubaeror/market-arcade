@@ -410,6 +410,7 @@ export interface HallFloatEntry {
   min_float_micro: number
   max_float_micro: number
   float_percentile_bps: number
+  float_tier?: string | null
   pattern_label: string | null
   pattern_tier: string | null
   sticker_count: number
@@ -945,6 +946,9 @@ export interface MarketItemSummary {
   discount_vs_reference_bps: number | null
   demand: DemandSignal | null
   preview_float_micro?: number | null
+  preview_float_percentile_bps?: number | null
+  preview_float_tier?: string | null
+  preview_float_badges?: string[]
   preview_wear?: string | null
   preview_edition?: string | null
   preview_stickers?: StickerPreview[]
@@ -1531,6 +1535,11 @@ export interface InventoryItem {
   collection_name: string | null
   qty: number
   float_micro: number | null
+  min_float_micro?: number | null
+  max_float_micro?: number | null
+  float_percentile_bps?: number | null
+  float_tier?: string | null
+  float_badges?: string[]
   wear: string | null
   wear_name: string | null
   edition: string | null
@@ -2152,6 +2161,9 @@ export interface VaultItemSummary {
   promo: PromoView | null
   discount_vs_reference_bps: number
   preview_float_micro?: number | null
+  preview_float_percentile_bps?: number | null
+  preview_float_tier?: string | null
+  preview_float_badges?: string[]
   preview_wear?: string | null
   preview_edition?: string | null
   preview_stickers?: StickerPreview[]
@@ -2184,6 +2196,11 @@ export interface VaultVariantSummary {
 export interface VaultInstanceSummary {
   id: string
   float_micro: number
+  min_float_micro?: number | null
+  max_float_micro?: number | null
+  float_percentile_bps?: number | null
+  float_tier?: string | null
+  float_badges?: string[]
   wear: string | null
   edition: string | null
   pattern_seed: number | null
@@ -2540,6 +2557,11 @@ export interface ContainerOutcome {
   instance_id: string | null
   stack_id: string | null
   float_micro: number | null
+  min_float_micro?: number | null
+  max_float_micro?: number | null
+  float_percentile_bps?: number | null
+  float_tier?: string | null
+  float_badges?: string[]
   wear: string | null
   edition: string | null
   pattern_seed: number | null

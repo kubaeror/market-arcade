@@ -7,6 +7,7 @@ use domain::enums::ContactId;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
+use crate::vault::floats::draw_unique_float_attributes;
 use crate::venues::{bot_actor, contact_actor};
 
 use super::data::{
@@ -80,6 +81,7 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
             world.mint_stack(&actor, sku, qty, basis, VENUE_INITIAL_SOURCE, None, None)?;
         }
         let mut seen_unique = BTreeSet::new();
+        let mut seen_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
         for _ in 0..unique_count {
             let pick = if deep {
                 u64::try_from(seen_unique.len()).unwrap_or(0)
@@ -96,16 +98,20 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
                 continue;
             };
             let count = if deep { 4 } else { 1 };
+            let fallback_min = meta.min_float_micro.unwrap_or(50_000).clamp(0, 1_000_000);
+            let fallback_max = meta
+                .max_float_micro
+                .unwrap_or(250_000)
+                .clamp(fallback_min, 1_000_000);
             for _ in 0..count {
-                let min = meta.min_float_micro.unwrap_or(50_000).clamp(0, 1_000_000);
-                let max = meta
-                    .max_float_micro
-                    .unwrap_or(250_000)
-                    .clamp(min, 1_000_000);
-                let float_micro = rng
-                    .range_i64(min, max.saturating_add(1))
-                    .clamp(0, 1_000_000);
-                let seed = rng.next_u32();
+                let (float_micro, seed) = draw_unique_float_attributes(
+                    &mut rng,
+                    Some(fallback_min),
+                    Some(fallback_max),
+                    meta.wear.as_deref(),
+                    |float, seed| seen_attrs.contains(&(sku.clone(), float, seed)),
+                );
+                seen_attrs.insert((sku.clone(), float_micro, seed));
                 let id = world.mint_instance(
                     &actor,
                     sku,

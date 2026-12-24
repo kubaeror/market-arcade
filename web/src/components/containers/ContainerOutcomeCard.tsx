@@ -7,6 +7,7 @@ import { formatFloatMicro, formatUsd, humanizeKey } from '../../lib/format'
 import { isHitOutcome } from '../../lib/containers'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
+import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
 
 /** Single opened container outcome card. */
@@ -113,6 +114,11 @@ export function ContainerOutcomeCard({
           <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
             {humanizeKey(outcome.group)}
           </Badge>
+          <FloatBadges
+            badges={outcome.float_badges}
+            tier={outcome.float_tier}
+            testId="container-float-badges"
+          />
         </div>
         {outcome.instance_id && (
           <p className="num mt-1 truncate text-[9px] text-text3" title={outcome.instance_id}>

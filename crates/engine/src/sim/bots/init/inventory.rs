@@ -95,19 +95,21 @@ impl World {
                 };
                 let max_affordable = (remaining / price.max(1)).max(0);
                 let count = i64::from(count).min(max_affordable).max(0);
+                let mut seen_attrs: std::collections::BTreeSet<(i64, u32)> =
+                    std::collections::BTreeSet::new();
                 for _ in 0..count {
                     if remaining < price {
                         break;
                     }
-                    let min_f = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-                    let max_f = meta
-                        .max_float_micro
-                        .unwrap_or(1_000_000)
-                        .clamp(min_f, 1_000_000);
-                    let float_micro = rng
-                        .range_i64(min_f, max_f.saturating_add(1))
-                        .clamp(0, 1_000_000);
-                    let pattern_seed = rng.next_u32();
+                    let (float_micro, pattern_seed) =
+                        crate::vault::floats::draw_unique_float_attributes(
+                            &mut rng,
+                            meta.min_float_micro,
+                            meta.max_float_micro,
+                            meta.wear.as_deref(),
+                            |float, seed| seen_attrs.contains(&(float, seed)),
+                        );
+                    seen_attrs.insert((float_micro, pattern_seed));
                     let Ok(id) = self.mint_instance(
                         actor_id,
                         &sku,

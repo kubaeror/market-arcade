@@ -9,7 +9,7 @@ use axum::http::{Method, StatusCode};
 use common::{TestResponse, create_profile, select_profile, send_json, test_app, test_config};
 use engine::inventory::{AppliedSticker, InventoryState};
 use persistence::{MemoryWorldStore, WorldStore};
-use serde_json::Value;
+use serde_json::{Value, json};
 use server::app::build_router;
 use server::bootstrap::{bootstrap_with_store, default_data_dir};
 use server::state::AppState;
@@ -321,13 +321,16 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
         first_float_row["badges"]
             .as_array()
             .is_some_and(|badges| badges.iter().any(|b| b == "min_float")
-                && badges.iter().any(|b| b == "top_0_1_pct"))
+                && badges.iter().any(|b| b == "top_0_01_pct"))
     );
+    assert_eq!(first_float_row["float_tier"], "min_float");
     let alice_b_float = floats
         .iter()
         .find(|row| row["instance_id"] == alice_b.as_str())
         .expect("alice_b in float museum");
     assert_eq!(alice_b_float["float_percentile_bps"], 77);
+    assert_eq!(alice_b_float["float_tier"], "top_1_pct");
+    assert_eq!(alice_b_float["badges"], json!(["top_1_pct"]));
     assert_eq!(alice_b_float["sticker_count"], 4);
     assert_eq!(alice_b_float["stickers"].as_array().map(Vec::len), Some(4));
 

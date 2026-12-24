@@ -9,28 +9,9 @@ import type {
   HallOwner,
   HallTitle,
 } from '../api/types'
-import { formatPercentBps, humanizeKey } from './format'
+import { humanizeKey } from './format'
 
-const BADGE_LABELS: Record<string, string> = {
-  min_float: 'Min float',
-  top_0_1_pct: 'Top 0.1% float',
-  top_1_pct: 'Top 1% float',
-  top_5_pct: 'Top 5% float',
-  top_10_pct: 'Top 10% float',
-}
-
-/** Maps server float badge ids to human labels (unknown ids are humanized). */
-export function floatBadgeLabels(badges: readonly string[]): string[] {
-  return badges.map((badge) => BADGE_LABELS[badge] ?? humanizeKey(badge))
-}
-
-/** Formats the normalized variant-range percentile as a "top X%" label. */
-export function floatPercentileLabel(percentileBps: number): string {
-  const clamped = Number.isFinite(percentileBps)
-    ? Math.min(10_000, Math.max(0, percentileBps))
-    : 0
-  return `Top ${formatPercentBps(clamped, { signed: false, decimals: 2, trim: true })}`
-}
+export { floatBadgeLabels, floatPercentileLabel } from './floatRarity'
 
 /** Market item detail path for a SKU. */
 export function marketItemPath(sku: string): string {

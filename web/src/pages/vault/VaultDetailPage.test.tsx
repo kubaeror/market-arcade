@@ -61,6 +61,9 @@ const summary: VaultItemSummary = {
   },
   discount_vs_reference_bps: 1_100,
   preview_float_micro: 42_000,
+  preview_float_percentile_bps: 4_200,
+  preview_float_tier: 'top_1_pct',
+  preview_float_badges: ['top_1_pct'],
   preview_wear: 'fn',
   preview_edition: 'stattrak',
   preview_stickers: [
@@ -255,6 +258,7 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     expect(screen.getAllByText('$89.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('$100.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('0.0420')).toBeInTheDocument()
+    expect(screen.getByTestId('vault-detail-float-badges')).toHaveTextContent('Top 1% float')
     expect(screen.getAllByTitle('Sticker | Banana').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/StatTrak/)).toBeInTheDocument()

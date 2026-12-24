@@ -17,7 +17,8 @@ use crate::error::WorldError;
 use crate::inventory::{ItemInstance, StackTake};
 use crate::items::provenance::InstanceProvenance;
 use crate::util::fnv1a;
-use crate::vault::pricing::{pattern_for, wear_band};
+use crate::vault::floats::draw_unique_float_attributes;
+use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::SupplyTier;
 use crate::world::World;
@@ -254,20 +255,19 @@ pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
     } else {
         range_pick(unique_range.0, unique_range.1, &mut rng).max(1)
     };
-    let meta_min = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-    let meta_max = meta
-        .max_float_micro
-        .unwrap_or(1_000_000)
-        .clamp(0, 1_000_000);
-    let (band_min, band_max) = wear_band(meta.wear.as_deref());
-    let lo = meta_min.max(band_min).min(1_000_000);
-    let hi = meta_max.min(band_max).max(lo);
     let cost = meta.seed_price_cents.max(1);
     let take = usize::try_from(count.min(255)).unwrap_or(255);
     let mut offers = Vec::with_capacity(take);
+    let mut seen_attrs: BTreeSet<(i64, u32)> = BTreeSet::new();
     for index in 0..take {
-        let float_micro = rng.range_i64(lo, hi.saturating_add(1)).clamp(0, 1_000_000);
-        let pattern_seed = rng.next_u32();
+        let (float_micro, pattern_seed) = draw_unique_float_attributes(
+            &mut rng,
+            meta.min_float_micro,
+            meta.max_float_micro,
+            meta.wear.as_deref(),
+            |float, seed| seen_attrs.contains(&(float, seed)),
+        );
+        seen_attrs.insert((float_micro, pattern_seed));
         let slot = u8::try_from(index).unwrap_or(0);
         offers.push(construct_offer(
             world,

@@ -1,5 +1,7 @@
 //! Deterministic quest/reward loot minting with reward locks and FVM basis.
 
+use std::collections::BTreeSet;
+
 use domain::content::LootSpec;
 use domain::enums::LockKind;
 use domain::rng::StreamRng;
@@ -7,6 +9,7 @@ use domain::rng::StreamRng;
 use super::rewards::LootGrant;
 use crate::error::WorldError;
 use crate::mib::MibSignal;
+use crate::vault::floats::draw_unique_float_attributes;
 use crate::world::World;
 
 pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
@@ -84,6 +87,7 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
 ///
 /// Returns structured catalog/loot or inventory errors.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 pub fn mint_loot(
     world: &mut World,
     profile_id: &str,
@@ -126,14 +130,25 @@ pub fn mint_loot(
             .sku(&sku)
             .cloned()
             .ok_or_else(|| WorldError::InvalidSku(sku.clone()))?;
-        let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-        let max_float = meta
-            .max_float_micro
-            .unwrap_or(1_000_000)
-            .clamp(min_float, 1_000_000);
-        let float_micro = rng
-            .range_i64(min_float, max_float.saturating_add(1))
-            .clamp(0, 1_000_000);
+        let mut seen_attrs: BTreeSet<(i64, u32)> = world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.sku == sku)
+            .filter_map(|instance| {
+                instance
+                    .pattern_seed
+                    .map(|seed| (instance.float_micro, seed))
+            })
+            .collect();
+        let (float_micro, pattern_seed) = draw_unique_float_attributes(
+            &mut rng,
+            meta.min_float_micro,
+            meta.max_float_micro,
+            meta.wear.as_deref(),
+            |float, seed| seen_attrs.contains(&(float, seed)),
+        );
+        seen_attrs.insert((float_micro, pattern_seed));
         let wear = meta.wear.clone();
         let edition = meta.edition.clone();
         let instance_id = world.mint_instance(
@@ -147,6 +162,12 @@ pub fn mint_loot(
             Some(unlock_at_ms),
             Some(LockKind::Reward),
         )?;
+        let (tier, label) = crate::vault::pricing::pattern_for(world, &sku, pattern_seed);
+        if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {
+            instance.pattern_seed = Some(pattern_seed);
+            instance.pattern_tier = tier;
+            instance.pattern_label = label;
+        }
         let basis = world
             .inventory
             .instances

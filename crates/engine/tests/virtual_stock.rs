@@ -2670,3 +2670,53 @@ fn full_catalog_virtual_stock_manual_verification() {
             .count(),
     );
 }
+
+#[test]
+fn virtual_offer_pool_attributes_are_unique_bounded_and_deterministic() {
+    let fixture = synthetic_virtual_fixture(735);
+    let world = &fixture.world;
+    for sku in [&fixture.unique_sku, &fixture.vanilla_sku] {
+        let meta = world.catalog.sku(sku).expect("virtual sku meta");
+        let (lo, hi) = engine::vault::resolve_float_bounds(
+            meta.min_float_micro,
+            meta.max_float_micro,
+            meta.wear.as_deref(),
+        );
+        let offers = engine::vault::virtual_offer_pool(world, sku);
+        assert!(!offers.is_empty(), "virtual pool for {sku}");
+        let mut seen_keys = BTreeSet::new();
+        for offer in &offers {
+            assert!(
+                offer.float_micro >= lo && offer.float_micro <= hi,
+                "{} float {} outside {lo}..={hi}",
+                offer.id,
+                offer.float_micro
+            );
+            let pattern_seed = offer.pattern_seed.expect("virtual pattern seed");
+            assert!(
+                seen_keys.insert((offer.float_micro, pattern_seed)),
+                "duplicate virtual offer attribute key for {}: float {} seed {}",
+                offer.id,
+                offer.float_micro,
+                pattern_seed
+            );
+        }
+        assert_eq!(
+            offers,
+            engine::vault::virtual_offer_pool(world, sku),
+            "virtual pool is deterministic"
+        );
+        let available = world.vault_available_offer_instances(sku);
+        assert_eq!(
+            available,
+            world.vault_available_offer_instances(sku),
+            "available virtual offers are stable"
+        );
+        assert!(
+            available
+                .iter()
+                .all(|offer| { offer.float_micro >= lo && offer.float_micro <= hi }),
+            "available virtual offers stay bounded"
+        );
+    }
+}

@@ -1,6 +1,8 @@
 //! Atomic deterministic container opening: consume containers/keys, roll
 //! outcomes, mint locked instances/stacks, inherit basis and emit MIB signals.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use domain::enums::LockKind;
@@ -13,6 +15,9 @@ use super::{
 use crate::error::WorldError;
 use crate::inventory::ItemInstance;
 use crate::mib::MibSignal;
+use crate::vault::floats::{
+    draw_unique_float_attributes, float_rarity_for_bounds, resolve_float_bounds,
+};
 use crate::vault::pricing::{pattern_for, wear_from_float};
 
 /// One opened outcome.
@@ -40,6 +45,21 @@ pub struct ContainerOutcome {
     pub stack_id: Option<String>,
     /// Float micro value for unique skins.
     pub float_micro: Option<i64>,
+    /// Variant minimum float in micro-units for unique skins.
+    #[serde(default)]
+    pub min_float_micro: Option<i64>,
+    /// Variant maximum float in micro-units for unique skins.
+    #[serde(default)]
+    pub max_float_micro: Option<i64>,
+    /// Normalized variant-range percentile (`0..=10_000`) for unique skins.
+    #[serde(default)]
+    pub float_percentile_bps: Option<i64>,
+    /// Best rare-float tier key (`min_float`, `top_0_01_pct`, …).
+    #[serde(default)]
+    pub float_tier: Option<String>,
+    /// Deterministic rare-float achievement badges.
+    #[serde(default)]
+    pub float_badges: Vec<String>,
     /// Derived wear code for unique skins.
     pub wear: Option<String>,
     /// Edition code for unique skins.
@@ -168,6 +188,7 @@ impl crate::world::World {
         let mut total_value = 0i64;
         let mut best_value = 0i64;
         let mut big_pulls = 0u64;
+        let mut opened_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
         for index in 0..opened_qty {
             let raw_roll = rng.below(10_000);
             let mut roll = i64::try_from(raw_roll).unwrap_or(0);
@@ -234,6 +255,11 @@ impl crate::world::World {
                 instance_id: None,
                 stack_id: None,
                 float_micro: None,
+                min_float_micro: None,
+                max_float_micro: None,
+                float_percentile_bps: None,
+                float_tier: None,
+                float_badges: Vec::new(),
                 wear: None,
                 edition: None,
                 pattern_seed: None,
@@ -274,15 +300,6 @@ impl crate::world::World {
                     related_id: Some(container.id.clone()),
                 });
             } else {
-                let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-                let max_float = meta
-                    .max_float_micro
-                    .unwrap_or(1_000_000)
-                    .clamp(min_float, 1_000_000);
-                let float_micro = rng
-                    .range_i64(min_float, max_float.saturating_add(1))
-                    .clamp(0, 1_000_000);
-                let derived_wear = wear_from_float(float_micro);
                 let edition = meta.edition.clone().unwrap_or_else(|| {
                     if stat_trak {
                         "stattrak".into()
@@ -290,15 +307,45 @@ impl crate::world::World {
                         "normal".into()
                     }
                 });
-                let resolved_sku = if meta.wear.as_deref() == Some(derived_wear) {
-                    output_sku.clone()
-                } else {
-                    self.catalog
-                        .variant_sku(&base_id, derived_wear, &edition)
-                        .map_or(output_sku.clone(), str::to_string)
+                let resolve_sku_for_float = |float_micro: i64| -> String {
+                    let derived_wear = wear_from_float(float_micro);
+                    if meta.wear.as_deref() == Some(derived_wear) {
+                        output_sku.clone()
+                    } else {
+                        self.catalog
+                            .variant_sku(&base_id, derived_wear, &edition)
+                            .map_or_else(|| output_sku.clone(), str::to_string)
+                    }
                 };
+                let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                    &mut rng,
+                    meta.min_float_micro,
+                    meta.max_float_micro,
+                    meta.wear.as_deref(),
+                    |float, seed| {
+                        let candidate_sku = resolve_sku_for_float(float);
+                        opened_attrs.contains(&(candidate_sku.clone(), float, seed))
+                            || self.inventory.instances.values().any(|instance| {
+                                instance.sku == candidate_sku
+                                    && instance.float_micro == float
+                                    && instance.pattern_seed == Some(seed)
+                            })
+                    },
+                );
+                let derived_wear = wear_from_float(float_micro);
+                let resolved_sku = resolve_sku_for_float(float_micro);
+                opened_attrs.insert((resolved_sku.clone(), float_micro, pattern_seed));
                 let resolved_meta = self.catalog.sku(&resolved_sku).cloned().unwrap_or(meta);
-                let pattern_seed = rng.next_u32();
+                let (resolved_min, resolved_max) = resolve_float_bounds(
+                    resolved_meta.min_float_micro,
+                    resolved_meta.max_float_micro,
+                    None,
+                );
+                let rarity = float_rarity_for_bounds(
+                    float_micro,
+                    resolved_meta.min_float_micro,
+                    resolved_meta.max_float_micro,
+                );
                 let (tier, label) = pattern_for(self, &resolved_sku, pattern_seed);
                 let instance_id = self.mint_instance(
                     profile_id,
@@ -366,6 +413,11 @@ impl crate::world::World {
                 };
                 outcome.instance_id = Some(instance_id);
                 outcome.float_micro = Some(float_micro);
+                outcome.min_float_micro = Some(resolved_min);
+                outcome.max_float_micro = Some(resolved_max);
+                outcome.float_percentile_bps = Some(rarity.percentile_bps);
+                outcome.float_tier = rarity.tier;
+                outcome.float_badges = rarity.badges;
                 outcome.wear = Some(derived_wear.to_string());
                 outcome.edition = resolved_meta.edition.clone().or(Some(edition.clone()));
                 outcome.pattern_seed = Some(pattern_seed);

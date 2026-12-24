@@ -1,9 +1,13 @@
 //! Optional deterministic dev/test liquidity helper (Task 11 bots replace
 //! this with the full market-maker ecosystem). Not called at world init.
 
+use domain::rng::StreamRng;
+
 use crate::error::WorldError;
 use crate::market::OrderSide;
 use crate::market::requests::OrderRequest;
+use crate::util::fnv1a;
+use crate::vault::floats::draw_unique_float_attributes;
 
 impl crate::world::World {
     /// Seeds a small resting bid/ask around the reference price for the first
@@ -16,6 +20,7 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns structured errors when the order book/actor limits are hit.
+    #[allow(clippy::too_many_lines)]
     pub fn seed_deterministic_liquidity(
         &mut self,
         sku_count: usize,
@@ -64,8 +69,39 @@ impl crate::world::World {
             if seed.stackable {
                 self.mint_stack(actor, &sku, qty_u64, 0, "seed", None, None)?;
             } else {
+                let meta = self.catalog.sku(&sku).cloned();
+                let mut rng = StreamRng::derive(self.seed, "seed_liquidity", fnv1a(sku.as_bytes()));
+                let mut seen_attrs = std::collections::BTreeSet::new();
                 for _ in 0..qty_u64 {
-                    self.mint_instance(actor, &sku, 100_000, None, None, 0, "seed", None, None)?;
+                    let min_float = meta.as_ref().and_then(|meta| meta.min_float_micro);
+                    let max_float = meta.as_ref().and_then(|meta| meta.max_float_micro);
+                    let wear = meta.as_ref().and_then(|meta| meta.wear.clone());
+                    let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                        &mut rng,
+                        min_float,
+                        max_float,
+                        wear.as_deref(),
+                        |float, pattern| seen_attrs.contains(&(float, pattern)),
+                    );
+                    seen_attrs.insert((float_micro, pattern_seed));
+                    let id = self.mint_instance(
+                        actor,
+                        &sku,
+                        float_micro,
+                        wear,
+                        meta.as_ref().and_then(|meta| meta.edition.clone()),
+                        0,
+                        "seed",
+                        None,
+                        None,
+                    )?;
+                    let (tier, label) =
+                        crate::vault::pricing::pattern_for(self, &sku, pattern_seed);
+                    if let Some(instance) = self.inventory.instances.get_mut(&id) {
+                        instance.pattern_seed = Some(pattern_seed);
+                        instance.pattern_tier = tier;
+                        instance.pattern_label = label;
+                    }
                 }
             }
             self.place_order(

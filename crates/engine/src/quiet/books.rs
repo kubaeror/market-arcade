@@ -1,7 +1,7 @@
 //! Quiet Desk access gating, deterministic counterparty books and private
 //! indications.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::enums::ContactId;
 use domain::rng::StreamRng;
@@ -9,6 +9,7 @@ use domain::rng::StreamRng;
 use super::books_state::{QuietCounterpartyInventoryView, QuietCounterpartyItemView};
 use super::state::{QuietArchetype, QuietCounterparty, QuietIndication, QuietIndicationSide};
 use crate::error::WorldError;
+use crate::vault::floats::draw_unique_float_attributes;
 
 /// Cipher contact id gating the Quiet Desk.
 pub const QUIET_CONTACT: ContactId = ContactId::CipherNowak;
@@ -149,16 +150,21 @@ impl crate::world::World {
                 let base = (index * 2 + pick_index) % uniques.len();
                 let (sku, meta) = uniques[base].clone();
                 let count = 4u64;
+                let mut seen_attrs: BTreeSet<(i64, u32)> = BTreeSet::new();
+                let fallback_min = meta.min_float_micro.unwrap_or(50_000).clamp(0, 1_000_000);
+                let fallback_max = meta
+                    .max_float_micro
+                    .unwrap_or(250_000)
+                    .clamp(fallback_min, 1_000_000);
                 for _ in 0..count {
-                    let min = meta.min_float_micro.unwrap_or(50_000).clamp(0, 1_000_000);
-                    let max = meta
-                        .max_float_micro
-                        .unwrap_or(250_000)
-                        .clamp(min, 1_000_000);
-                    let float_micro = rng
-                        .range_i64(min, max.saturating_add(1))
-                        .clamp(0, 1_000_000);
-                    let seed = rng.next_u32();
+                    let (float_micro, seed) = draw_unique_float_attributes(
+                        &mut rng,
+                        Some(fallback_min),
+                        Some(fallback_max),
+                        meta.wear.as_deref(),
+                        |float, seed| seen_attrs.contains(&(float, seed)),
+                    );
+                    seen_attrs.insert((float_micro, seed));
                     let id = self.mint_instance(
                         &actor_id,
                         &sku,

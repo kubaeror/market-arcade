@@ -5,6 +5,7 @@
 pub mod buyback;
 pub mod campaigns;
 pub mod checkout;
+pub mod floats;
 pub mod house;
 pub mod intake;
 pub mod meta;
@@ -29,6 +30,11 @@ pub use campaigns::{
 pub use checkout::{
     CheckoutLineRequest, CheckoutLineView, CheckoutPreview, CheckoutRequest, CheckoutResult,
     CheckoutStackResult,
+};
+pub use floats::{
+    FLOAT_MICRO_SCALE, FloatRarity, FloatTailWeights, draw_float_micro, draw_float_micro_in_range,
+    draw_float_micro_with_weights, draw_unique_float_attributes, float_percentile_bps,
+    float_rarity, float_rarity_for_bounds, resolve_float_bounds,
 };
 pub use intake::{BuybackAvailability, CategoryCapStatus, IntakeTransition, QuotaSummary};
 pub use meta::ClearanceCandidate;

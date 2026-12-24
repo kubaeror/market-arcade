@@ -106,6 +106,14 @@ pub struct VaultItemSummary {
     pub discount_vs_reference_bps: i64,
     /// Representative retail instance float in micro-units, if any.
     pub preview_float_micro: Option<i64>,
+    /// Representative retail float percentile within variant range in bps
+    /// (`0` = variant min, `10_000` = variant max, half-up).
+    pub preview_float_percentile_bps: Option<i64>,
+    /// Best rare-float tier key for the representative float when applicable.
+    pub preview_float_tier: Option<String>,
+    /// Deterministic rare-float achievement badges for the representative
+    /// float.
+    pub preview_float_badges: Vec<String>,
     /// Representative retail wear code (falls back to SKU wear).
     pub preview_wear: Option<String>,
     /// Representative retail edition code (falls back to SKU edition).
@@ -145,6 +153,16 @@ pub struct VaultInstanceSummary {
     pub id: String,
     /// Float in micro-units.
     pub float_micro: i64,
+    /// Variant minimum float in micro-units.
+    pub min_float_micro: Option<i64>,
+    /// Variant maximum float in micro-units.
+    pub max_float_micro: Option<i64>,
+    /// Normalized float percentile within variant range in bps.
+    pub float_percentile_bps: Option<i64>,
+    /// Best rare-float tier key when applicable.
+    pub float_tier: Option<String>,
+    /// Deterministic rare-float achievement badges.
+    pub float_badges: Vec<String>,
     /// Wear code.
     pub wear: Option<String>,
     /// Edition.

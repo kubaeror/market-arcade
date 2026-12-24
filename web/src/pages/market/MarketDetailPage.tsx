@@ -29,6 +29,7 @@ import {
 import { Badge, RarityPill } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { buttonClasses } from '../../components/ui/buttonClasses'
+import { FloatBadges } from '../../components/ui/FloatBadges'
 import { Panel } from '../../components/ui/Card'
 import { ItemImage } from '../../components/ui/ItemImage'
 import { RarityBar } from '../../components/ui/RarityBar'
@@ -369,6 +370,13 @@ export function MarketDetailPage() {
                 <span className="text-text">{previewStickers.length}/4</span>
               </DetailStat>
             </div>
+
+            <FloatBadges
+              badges={detail.preview_float_badges}
+              tier={detail.preview_float_tier}
+              testId="market-detail-float-badges"
+              className="mt-2"
+            />
 
             {previewStickers.length > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">

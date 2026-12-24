@@ -4,7 +4,8 @@
 use domain::rng::StreamRng;
 
 use crate::util::fnv1a;
-use crate::vault::pricing::{pattern_for, wear_band};
+use crate::vault::floats::draw_unique_float_attributes;
+use crate::vault::pricing::pattern_for;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::world::World;
 
@@ -12,6 +13,7 @@ impl World {
     /// Ensures featured stock exists for a campaign SKU via normal House
     /// supply top-ups (bounded below soft cap and category/house caps).
     /// Returns the added units.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn ensure_campaign_stock(&mut self, sku: &str, now_ms: i64) -> u64 {
         let Some(meta) = self.catalog.sku(sku).cloned() else {
             return 0;
@@ -77,17 +79,26 @@ impl World {
                 added = qty;
             }
         } else {
-            let meta_min = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-            let meta_max = meta
-                .max_float_micro
-                .unwrap_or(1_000_000)
-                .clamp(0, 1_000_000);
-            let (band_min, band_max) = wear_band(meta.wear.as_deref());
-            let lo = meta_min.max(band_min).min(1_000_000);
-            let hi = meta_max.min(band_max).max(lo);
+            let mut seen_attrs: std::collections::BTreeSet<(i64, u32)> = self
+                .inventory
+                .instances
+                .values()
+                .filter(|instance| instance.sku == sku)
+                .filter_map(|instance| {
+                    instance
+                        .pattern_seed
+                        .map(|seed| (instance.float_micro, seed))
+                })
+                .collect();
             while deficit > 0 {
-                let float_micro = rng.range_i64(lo, hi.saturating_add(1)).clamp(0, 1_000_000);
-                let pattern_seed = rng.next_u32();
+                let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                    &mut rng,
+                    meta.min_float_micro,
+                    meta.max_float_micro,
+                    meta.wear.as_deref(),
+                    |float, seed| seen_attrs.contains(&(float, seed)),
+                );
+                seen_attrs.insert((float_micro, pattern_seed));
                 let Ok(id) = self.mint_instance(
                     HOUSE_RETAIL_ACTOR,
                     sku,

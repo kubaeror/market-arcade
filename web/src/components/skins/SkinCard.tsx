@@ -8,6 +8,7 @@ import { formatPercentBps, formatUsd } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatTradeLockRemaining, tradeVariantLine } from '../../lib/trade'
+import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
 
 export type SkinCardMode = 'trade' | 'market' | 'vault' | 'inventory'
@@ -259,6 +260,12 @@ export function SkinCard({
         {variantExtra ? ` · ${variantExtra}` : ''}
         {item.pattern_tier ? ` · ${item.pattern_tier.replace(/_/g, ' ')}` : ''}
       </p>
+      <FloatBadges
+        badges={item.float_badges}
+        tier={item.float_tier}
+        testId="skin-card-float-badges"
+        className="mt-1"
+      />
       {statusLabel && (
         <p className="mt-0.5 text-[10px] text-warn capitalize">{statusLabel}</p>
       )}

@@ -6,7 +6,8 @@ use domain::rng::StreamRng;
 
 use crate::error::WorldError;
 use crate::util::fnv1a;
-use crate::vault::pricing::{pattern_for, wear_band};
+use crate::vault::floats::draw_unique_float_attributes;
+use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
@@ -106,17 +107,16 @@ pub fn seed_initial_vault(
             stock = qty;
         } else {
             let count = range_pick(unique_range.0, unique_range.1, &mut rng).max(1);
-            let meta_min = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-            let meta_max = meta
-                .max_float_micro
-                .unwrap_or(1_000_000)
-                .clamp(0, 1_000_000);
-            let (band_min, band_max) = wear_band(meta.wear.as_deref());
-            let lo = meta_min.max(band_min).min(1_000_000);
-            let hi = meta_max.min(band_max).max(lo);
+            let mut seen_attrs = std::collections::BTreeSet::new();
             for _ in 0..count {
-                let float_micro = rng.range_i64(lo, hi.saturating_add(1)).clamp(0, 1_000_000);
-                let pattern_seed = rng.next_u32();
+                let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                    &mut rng,
+                    meta.min_float_micro,
+                    meta.max_float_micro,
+                    meta.wear.as_deref(),
+                    |float, seed| seen_attrs.contains(&(float, seed)),
+                );
+                seen_attrs.insert((float_micro, pattern_seed));
                 let cost = meta.seed_price_cents.max(1);
                 let id = world.mint_instance(
                     HOUSE_RETAIL_ACTOR,

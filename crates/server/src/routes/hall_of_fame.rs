@@ -172,42 +172,6 @@ fn public_actors(world: &World) -> BTreeMap<String, PublicActor> {
     actors
 }
 
-fn float_percentile_bps(float_micro: i64, min_float: i64, max_float: i64) -> i64 {
-    let ceil = 1_000_000i64;
-    let lo = min_float.clamp(0, ceil);
-    let hi = max_float.clamp(lo, ceil);
-    if hi <= lo {
-        return 0;
-    }
-    let value = float_micro.clamp(lo, hi);
-    let offset = value.saturating_sub(lo);
-    mul_div_half_up(offset, 10_000, hi - lo)
-        .unwrap_or(0)
-        .clamp(0, 10_000)
-}
-
-fn float_badges(percentile_bps: i64) -> Vec<String> {
-    let mut badges = Vec::new();
-    if percentile_bps == 0 {
-        badges.push("min_float".to_string());
-    }
-    let tier = if percentile_bps <= 10 {
-        Some("top_0_1_pct")
-    } else if percentile_bps <= 100 {
-        Some("top_1_pct")
-    } else if percentile_bps <= 500 {
-        Some("top_5_pct")
-    } else if percentile_bps <= 1_000 {
-        Some("top_10_pct")
-    } else {
-        None
-    };
-    if let Some(tier) = tier {
-        badges.push(tier.to_string());
-    }
-    badges
-}
-
 fn full_set_layout(stickers: &[AppliedSticker], cfg_slots: usize) -> (bool, bool) {
     let slots = cfg_slots.clamp(1, 4);
     let four_sticker_combo = stickers.len() >= 4;
@@ -307,6 +271,7 @@ struct FloatSnapshot {
     stickers: Vec<StickerPreview>,
     value_cents: i64,
     percentile_bps: i64,
+    float_tier: Option<String>,
     min_float: i64,
     max_float: i64,
     badges: Vec<String>,
@@ -338,6 +303,7 @@ struct FloatRank<'a> {
     instance: &'a engine::ItemInstance,
     owner: &'a PublicActor,
     percentile_bps: i64,
+    float_tier: Option<String>,
     min_float: i64,
     max_float: i64,
     rarity_tier: i64,
@@ -454,6 +420,7 @@ fn float_entry(
         min_float_micro: snapshot.min_float,
         max_float_micro: snapshot.max_float,
         float_percentile_bps: snapshot.percentile_bps,
+        float_tier: snapshot.float_tier,
         pattern_label: snapshot.pattern_label,
         pattern_tier: snapshot.pattern_tier,
         sticker_count: snapshot.sticker_count,
@@ -561,7 +528,8 @@ fn collect_snapshot(
                 .max_float_micro
                 .unwrap_or(1_000_000)
                 .clamp(min_float, 1_000_000);
-            let percentile_bps = float_percentile_bps(instance.float_micro, min_float, max_float);
+            let rarity = engine::vault::float_rarity(instance.float_micro, min_float, max_float);
+            let percentile_bps = rarity.percentile_bps;
             let better_float = best_float.as_ref().is_none_or(|current| {
                 (percentile_bps, instance.float_micro, instance.id.as_str())
                     < (current.0, current.1, current.2.as_str())
@@ -576,6 +544,7 @@ fn collect_snapshot(
                 instance,
                 owner: actor,
                 percentile_bps,
+                float_tier: rarity.tier,
                 min_float,
                 max_float,
                 rarity_tier,
@@ -636,9 +605,15 @@ fn collect_snapshot(
                 stickers: previews,
                 value_cents: rank.value_cents,
                 percentile_bps: rank.percentile_bps,
+                float_tier: rank.float_tier,
                 min_float: rank.min_float,
                 max_float: rank.max_float,
-                badges: float_badges(rank.percentile_bps),
+                badges: engine::vault::float_rarity(
+                    rank.instance.float_micro,
+                    rank.min_float,
+                    rank.max_float,
+                )
+                .badges,
                 owner: rank.owner.to_owner(),
             }
         })
