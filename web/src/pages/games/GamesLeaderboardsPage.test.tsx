@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -220,5 +220,40 @@ describe('GamesLeaderboardsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText(/No leaderboard entries yet/i)).toBeInTheDocument()
     expect(harness.urls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('uses shared tab semantics with roving tabIndex and arrow-key navigation', async () => {
+    const harness = setupLeaderboards()
+    renderPage()
+    await screen.findAllByTestId('leaderboard-row')
+
+    const lifetimeTab = screen.getByRole('tab', { name: 'Lifetime' })
+    const seasonTab = screen.getByRole('tab', { name: 'Season' })
+    expect(lifetimeTab).toHaveAttribute('tabindex', '0')
+    expect(seasonTab).toHaveAttribute('tabindex', '-1')
+
+    lifetimeTab.focus()
+    fireEvent.keyDown(lifetimeTab, { key: 'ArrowRight' })
+    await waitFor(() => expect(seasonTab).toHaveAttribute('aria-selected', 'true'))
+    expect(document.activeElement).toBe(seasonTab)
+    await waitFor(() =>
+      expect(harness.urls).toContain(
+        '/api/games/leaderboards?scope=season&board=largest_pull&limit=20',
+      ),
+    )
+
+    const largestTab = screen.getByRole('tab', { name: 'Largest pull' })
+    const upgraderTab = screen.getByRole('tab', { name: 'Upgrader value' })
+    expect(largestTab).toHaveAttribute('tabindex', '0')
+    expect(upgraderTab).toHaveAttribute('tabindex', '-1')
+    largestTab.focus()
+    fireEvent.keyDown(largestTab, { key: 'ArrowRight' })
+    await waitFor(() => expect(upgraderTab).toHaveAttribute('aria-selected', 'true'))
+    expect(document.activeElement).toBe(upgraderTab)
+    await waitFor(() =>
+      expect(harness.urls).toContain(
+        '/api/games/leaderboards?scope=season&board=upgrader_value&limit=20',
+      ),
+    )
   })
 })

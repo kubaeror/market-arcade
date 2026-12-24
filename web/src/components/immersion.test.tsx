@@ -289,5 +289,10 @@ describe('notification deep links for immersion alerts', () => {
       label: 'Open Exchange',
     })
     expect(notificationTabFor('wanted_match')).toBe('orders')
+    expect(deepLinkFor('game_progression_claim')).toEqual({
+      to: '/games/progression',
+      label: 'Open Arcade Pass',
+    })
+    expect(notificationTabFor('game_progression_claim')).toBe('alerts')
   })
 })

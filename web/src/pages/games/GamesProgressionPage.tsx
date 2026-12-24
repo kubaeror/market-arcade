@@ -18,6 +18,7 @@ import {
   resolveGameRequest,
   type PendingGameRequest,
 } from '../../lib/gameRequests'
+import { formatQty } from '../../lib/format'
 import { GameAchievementsPanel } from '../../components/games/GameAchievementsPanel'
 import { GameMissionsPanel } from '../../components/games/GameMissionsPanel'
 import { GamePassPanel } from '../../components/games/GamePassPanel'
@@ -68,6 +69,11 @@ export function GamesProgressionPage() {
     } catch (error) {
       setClaimError(error)
       setPending(pendingRequestAfterError(request, error))
+      if (isApiError(error) && error.code === 'stale_season_claim') {
+        // The view holds an expired season index; refresh it before any
+        // retry so the next claim uses the current season_index.
+        await progressionQuery.refetch()
+      }
     } finally {
       setSubmittingKey(null)
     }
@@ -118,10 +124,11 @@ export function GamesProgressionPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/games/cases"
+            title="Favorite cases on the cases list; full game preferences are on any case detail page."
             className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
           >
-            <Sparkles className="mr-1.5 size-3.5" aria-hidden /> Game preferences &amp;
-            favorites
+            <Sparkles className="mr-1.5 size-3.5" aria-hidden /> Preferences &amp; favorites
+            in game cases
           </Link>
           <Link
             to="/games/leaderboards"
@@ -246,7 +253,8 @@ export function GamesProgressionPage() {
                   {view.current_tier} of {view.tiers.length}
                 </p>
                 <p className="num mt-2 text-xs text-text2">
-                  {view.xp} XP earned this season · {view.titles.length} cosmetic titles earned
+                  {formatQty(view.xp)} XP earned this season · {formatQty(view.titles.length)}{' '}
+                  cosmetic titles earned
                 </p>
               </section>
             </div>

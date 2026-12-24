@@ -88,8 +88,25 @@ describe('GameLeaderboardTable', () => {
         })}
       />,
     )
-    expect(screen.getByTestId('leaderboard-row')).toHaveTextContent('450 XP')
+    const xpRow = screen.getByTestId('leaderboard-row')
+    expect(xpRow).toHaveTextContent('450 XP')
+    expect(xpRow).toHaveTextContent('Spring')
+    expect(xpRow).not.toHaveTextContent('Season index')
     expect(screen.getByText(/Players only/i)).toBeInTheDocument()
+
+    rerender(
+      <GameLeaderboardTable
+        page={makeLeaderboardPage({
+          board: 'season_xp',
+          scope: 'season',
+          season: null,
+          entries: [makeLeaderboardEntry({ value: 10, value_unit: 'xp', season_index: 2 })],
+        })}
+      />,
+    )
+    const fallbackRow = screen.getByTestId('leaderboard-row')
+    expect(fallbackRow).toHaveTextContent('Season #3')
+    expect(fallbackRow).not.toHaveTextContent('Season index')
   })
 
   it('shows an empty state and keeps the table responsive inside an overflow container', () => {

@@ -8,9 +8,9 @@ import type {
 } from '../../api/games'
 import { useGameLeaderboards } from '../../hooks/gamesQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
-import { cn } from '../../lib/cn'
 import { formatCountdown } from '../../lib/format'
 import { GameLeaderboardTable } from '../../components/games/GameLeaderboardTable'
+import { Tabs } from '../../components/ui/Tabs'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 
@@ -98,29 +98,14 @@ export function GamesLeaderboardsPage() {
       </header>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Leaderboard scope"
-          className="flex flex-wrap gap-1.5"
-        >
-          {SCOPE_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={scope === tab.id}
-              onClick={() => setScope(tab.id)}
-              className={cn(
-                'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
-                scope === tab.id
-                  ? 'border-lavender-dim/45 bg-lavender-dim/12 text-lavender'
-                  : 'border-line bg-white/4 text-text2 hover:text-text',
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <Tabs<GameLeaderboardScope>
+          items={SCOPE_TABS}
+          value={scope}
+          onChange={setScope}
+          variant="pills"
+          size="sm"
+          ariaLabel="Leaderboard scope"
+        />
         <Link
           to="/games/progression"
           className="text-xs font-semibold text-lavender hover:underline"
@@ -129,29 +114,14 @@ export function GamesLeaderboardsPage() {
         </Link>
       </div>
 
-      <div
-        role="tablist"
-        aria-label="Leaderboard board"
-        className="flex flex-wrap gap-1.5"
-      >
-        {BOARD_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={board === tab.id}
-            onClick={() => setBoard(tab.id)}
-            className={cn(
-              'rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
-              board === tab.id
-                ? 'border-purple/50 bg-purple/15 text-lavender'
-                : 'border-line bg-white/4 text-text2 hover:border-line-strong hover:text-text',
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <Tabs<GameLeaderboardBoard>
+        items={BOARD_TABS}
+        value={board}
+        onChange={setBoard}
+        variant="pills"
+        size="sm"
+        ariaLabel="Leaderboard board"
+      />
 
       {leaderboardsQuery.isLoading && !page ? (
         <div

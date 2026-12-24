@@ -1,7 +1,7 @@
 import { Award, Trophy } from 'lucide-react'
 
 import type { GameProgressionView } from '../../api/games'
-import { formatQty, formatWorldTime } from '../../lib/format'
+import { formatQty, formatWorldTime, humanizeKey } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 
 /** Lifetime game achievements (12) and earned game-owned cosmetic titles and
@@ -134,7 +134,13 @@ export function GameAchievementsPanel({ view }: { view: GameProgressionView }) {
                 </div>
                 <p className="num mt-0.5 text-[10px] text-text3">
                   {formatWorldTime(title.earned_at_ms)}
-                  {title.season_id ? ` · ${title.season_id}` : ''}
+                  {title.season_id
+                    ? ` · ${
+                        title.season_id === view.season.id
+                          ? view.season.name
+                          : humanizeKey(title.season_id)
+                      }`
+                    : ''}
                 </p>
               </li>
             ))}

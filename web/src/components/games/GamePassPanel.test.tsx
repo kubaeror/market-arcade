@@ -40,6 +40,8 @@ describe('GamePassPanel', () => {
     expect(screen.getByRole('heading', { name: 'Arcade Pass' })).toBeInTheDocument()
     expect(screen.getByText('Spring')).toBeInTheDocument()
     expect(screen.getByText(/Season #13/)).toBeInTheDocument()
+    expect(screen.getByText(/Next: Summer/)).toBeInTheDocument()
+    expect(screen.queryByText(/Next: summer/)).not.toBeInTheDocument()
     expect(screen.getByTestId('pass-season-countdown')).toHaveTextContent('2d 05h')
     expect(screen.getAllByText('450 XP').length).toBeGreaterThan(0)
     expect(screen.getByText(/Tier 3 of 10/)).toBeInTheDocument()

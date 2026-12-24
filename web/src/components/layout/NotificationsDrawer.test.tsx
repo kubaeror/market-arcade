@@ -36,6 +36,20 @@ describe('notification deep links', () => {
     })
   })
 
+  it('routes progression claim notifications to Arcade Pass instead of game history', () => {
+    expect(deepLinkFor('game_progression_claim')).toEqual({
+      to: '/games/progression',
+      label: 'Open Arcade Pass',
+    })
+    expect(deepLinkFor('game_progression_claim').to).not.toBe('/games/history')
+    expect(notificationTabFor('game_progression_claim')).toBe('alerts')
+    // Other game notifications keep their history link/label.
+    expect(deepLinkFor('game_case_open')).toEqual({
+      to: '/games/history',
+      label: 'Open game history',
+    })
+  })
+
   it('keeps non-game watchlist and wanted links unchanged', () => {
     expect(deepLinkFor('watchlist_price_alert')).toEqual({
       to: '/vault',

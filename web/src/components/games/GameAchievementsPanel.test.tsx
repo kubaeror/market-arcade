@@ -39,6 +39,8 @@ describe('GameAchievementsPanel', () => {
     expect(titles).toHaveLength(2)
     expect(titles[0]).toHaveTextContent('Pass Title 1')
     expect(titles[0]).toHaveTextContent('Title')
+    expect(titles[0]).toHaveTextContent('Spring')
+    expect(titles[0]).not.toHaveTextContent('· spring')
     expect(titles[1]).toHaveTextContent('First Opener')
     expect(titles[1]).toHaveTextContent('Badge')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()

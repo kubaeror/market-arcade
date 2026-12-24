@@ -2,7 +2,7 @@ import { Clock3, Sparkles } from 'lucide-react'
 
 import type { GameProgressionView } from '../../api/games'
 import { useWorldNow } from '../../hooks/useWorldNow'
-import { formatCountdown, formatQty } from '../../lib/format'
+import { formatCountdown, formatQty, humanizeKey } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
@@ -62,7 +62,9 @@ export function GamePassPanel({
                 {formatCountdown(remainingMs)}
               </span>
             </span>
-            <span className="text-[10px] text-text3">Next: {season.next_season_id}</span>
+            <span className="text-[10px] text-text3">
+              Next: {humanizeKey(season.next_season_id)}
+            </span>
           </p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-3 py-2 text-right">

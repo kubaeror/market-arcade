@@ -1,9 +1,12 @@
 /** Deep links into the destination that owns each notification kind. */
 export function deepLinkFor(kind: string): { to: string; label: string } {
   const value = kind.toLowerCase()
-  // Game Arcade notification kinds (watchlist/wanted matches, case opens,
-  // upgrader and battle results) belong to game history and must win over the
-  // generic watchlist/wanted/offer branches below.
+  // Progression claims open the Arcade Pass; watchlist/wanted matches, case
+  // opens, upgrader and battle results belong to game history. These branches
+  // must win over the generic watchlist/wanted/offer branches below.
+  if (value === 'game_progression_claim') {
+    return { to: '/games/progression', label: 'Open Arcade Pass' }
+  }
   if (value.startsWith('game_')) {
     return { to: '/games/history', label: 'Open game history' }
   }

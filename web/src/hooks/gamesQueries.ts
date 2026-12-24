@@ -84,7 +84,14 @@ export function useClaimGameProgression() {
   return useMutation({
     mutationFn: ({ body, idempotencyKey }: ClaimGameProgressionVariables) =>
       gamesApi.claimProgression(body, idempotencyKey),
-    onSuccess: () => invalidateGames(queryClient),
+    // Await the games + me invalidations so callers keep claim controls
+    // disabled until the progression view reflects the confirmed claim.
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.games.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.me }),
+      ])
+    },
   })
 }
 

@@ -16,6 +16,7 @@ import {
   makeClaimResult,
   makePassTier,
   makeProgressionView,
+  makeSeasonInfo,
 } from '../../test/gamesFixtures'
 import { GamesProgressionPage } from './GamesProgressionPage'
 
@@ -140,6 +141,10 @@ describe('GamesProgressionPage', () => {
 
     const prefsLink = screen.getByRole('link', { name: /preferences/i })
     expect(prefsLink).toHaveAttribute('href', '/games/cases')
+    expect(prefsLink).toHaveAttribute(
+      'title',
+      expect.stringMatching(/case detail/i),
+    )
 
     expect(container.textContent).not.toMatch(/\$|cash|currency|wallet/i)
     expect(
@@ -274,9 +279,23 @@ describe('GamesProgressionPage', () => {
     )
   })
 
-  it('displays stale season claims and uses a fresh key on the next attempt', async () => {
+  it('displays stale season claims, refetches the new season and uses its season_index with a fresh key', async () => {
     const user = userEvent.setup()
+    let resolveRefetch: (response: Response) => void = () => undefined
+    const refetchPromise = new Promise<Response>((resolve) => {
+      resolveRefetch = resolve
+    })
+    const refreshedView = makeProgressionView({
+      season: makeSeasonInfo({
+        season_index: 3,
+        season_number: 15,
+        id: 'winter',
+        name: 'Winter',
+        next_season_id: 'spring',
+      }),
+    })
     const harness = setupProgression({
+      progressionHandler: (index) => (index === 1 ? undefined : refetchPromise),
       claimHandler: ({ body, index }) => {
         if (index === 1) {
           return errorResponse(
@@ -285,7 +304,14 @@ describe('GamesProgressionPage', () => {
             409,
           )
         }
-        return jsonResponse(envelope(makeClaimResult({ target: body.target })))
+        return jsonResponse(
+          envelope(
+            makeClaimResult({
+              target: body.target,
+              season_index: body.season_index,
+            }),
+          ),
+        )
       },
     })
     renderPage()
@@ -296,11 +322,56 @@ describe('GamesProgressionPage', () => {
     expect(alert).toHaveTextContent('stale_season_claim')
     expect(within(alert).queryByRole('button', { name: /Retry claim/i })).toBeNull()
 
-    const claimButton = screen.getByRole('button', { name: 'Claim tier 2' })
-    expect(claimButton).toBeEnabled()
-    await user.click(claimButton)
+    await waitFor(() => expect(harness.progressionCalls.count).toBe(2))
+    const pendingButton = screen.getByRole('button', { name: 'Claim tier 2' })
+    expect(pendingButton).toBeDisabled()
+
+    resolveRefetch(jsonResponse(envelope(refreshedView)))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Claim tier 2' })).toBeEnabled(),
+    )
+    expect(screen.getAllByText('Winter').length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('button', { name: 'Claim tier 2' }))
     await waitFor(() => expect(harness.claimCalls).toHaveLength(2))
+    expect(harness.claimCalls[1].body).toEqual({
+      season_index: 3,
+      target: { kind: 'pass_tier', tier: 2 },
+    })
     expect(harness.claimCalls[1].key).toBeTruthy()
+    expect(harness.claimCalls[1].key).not.toBe(harness.claimCalls[0].key)
+  })
+
+  it('keeps claim controls disabled until the post-success progression refetch settles', async () => {
+    const user = userEvent.setup()
+    let resolveRefetch: (response: Response) => void = () => undefined
+    const refetchPromise = new Promise<Response>((resolve) => {
+      resolveRefetch = resolve
+    })
+    const harness = setupProgression({
+      progressionHandler: (index) => (index === 2 ? refetchPromise : undefined),
+    })
+    renderPage()
+
+    const claimTier2 = await screen.findByRole('button', { name: 'Claim tier 2' })
+    await user.click(claimTier2)
+    await waitFor(() => expect(harness.claimCalls).toHaveLength(1))
+    await waitFor(() => expect(harness.progressionCalls.count).toBe(2))
+
+    expect(claimTier2).toBeDisabled()
+    const claimTier3 = screen.getByRole('button', { name: 'Claim tier 3' })
+    expect(claimTier3).toBeDisabled()
+    await user.click(claimTier3)
+    expect(harness.claimCalls).toHaveLength(1)
+
+    resolveRefetch(jsonResponse(envelope(harness.getView())))
+    await waitFor(() =>
+      expect(screen.getByTestId('pass-tier-2')).toHaveAttribute('data-state', 'claimed'),
+    )
+    const nextTier3 = screen.getByRole('button', { name: 'Claim tier 3' })
+    await waitFor(() => expect(nextTier3).toBeEnabled())
+    await user.click(nextTier3)
+    await waitFor(() => expect(harness.claimCalls).toHaveLength(2))
     expect(harness.claimCalls[1].key).not.toBe(harness.claimCalls[0].key)
   })
 })

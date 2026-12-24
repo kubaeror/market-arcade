@@ -33,6 +33,19 @@ function actorKindLabel(entry: GameLeaderboardEntry): string {
   return entry.actor_kind === 'bot' ? 'Bot' : 'Player'
 }
 
+function seasonLabelFor(
+  page: GameLeaderboardPage,
+  entry: GameLeaderboardEntry,
+): string | null {
+  if (entry.season_index == null) {
+    return null
+  }
+  if (page.season && page.season.season_index === entry.season_index) {
+    return page.season.name
+  }
+  return `Season #${entry.season_index + 1}`
+}
+
 /** Server-ranked leaderboard table. Values/units/ranks/actors come from the
  * server payload; rows stay in server order and scroll inside a min-w-0 table. */
 export function GameLeaderboardTable({ page }: { page: GameLeaderboardPage }) {
@@ -126,9 +139,9 @@ export function GameLeaderboardTable({ page }: { page: GameLeaderboardPage }) {
                             >
                               {actorKindLabel(entry)}
                             </Badge>
-                            {entry.season_index != null && (
+                            {seasonLabelFor(page, entry) && (
                               <span className="num text-[9px] text-text3">
-                                Season index {entry.season_index}
+                                {seasonLabelFor(page, entry)}
                               </span>
                             )}
                           </span>
